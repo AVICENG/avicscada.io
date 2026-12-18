@@ -1,6 +1,10 @@
 #include "value_codec.h"
 
+#include "bacnet/bacapp.h"
+
+#include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int expect_type(const char *name, const uint8_t *bytes, size_t length,
@@ -63,6 +67,17 @@ static int expect_text(const char *name, const uint8_t *bytes, size_t length,
     return ok;
 }
 
+static int expect_character_set(const uint8_t *bytes, size_t length,
+                                 json_int_t expected)
+{
+    json_t *result = avic_bacnet_decode_application_value(bytes, length);
+    json_t *encoding = result ? json_object_get(result, "character_set") : NULL;
+    int ok = json_is_integer(encoding) && json_integer_value(encoding) == expected;
+    if (!ok) fprintf(stderr, "character-string: encoding mismatch\n");
+    if (result) json_decref(result);
+    return ok;
+}
+
 static int expect_date(const uint8_t *bytes, size_t length)
 {
     json_t *result = avic_bacnet_decode_application_value(bytes, length);
@@ -103,6 +118,59 @@ static int expect_object_id(const uint8_t *bytes, size_t length)
     return ok;
 }
 
+static int expect_weekly_schedule_decode(void)
+{
+    BACNET_APPLICATION_DATA_VALUE source = { 0 };
+    uint8_t raw[4096] = { 0 };
+    source.tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
+    source.type.Weekly_Schedule.weeklySchedule[0].TV_Count = 1u;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hour = 7u;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.min = 30u;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.sec = 0u;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hundredths = 0u;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.tag =
+        BACNET_APPLICATION_TAG_BOOLEAN;
+    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.type.Boolean = true;
+    /* The pinned stack treats an omitted second day as Niagara-style
+     * single-day schedule data. Populate all seven days for this fixture. */
+    for (size_t day = 1u; day < BACNET_WEEKLY_SCHEDULE_SIZE; ++day) {
+        BACNET_DAILY_SCHEDULE *daily =
+            &source.type.Weekly_Schedule.weeklySchedule[day];
+        daily->TV_Count = 1u;
+        daily->Time_Values[0].Time.hour = 0u;
+        daily->Time_Values[0].Time.min = 0u;
+        daily->Time_Values[0].Time.sec = 0u;
+        daily->Time_Values[0].Time.hundredths = 0u;
+        daily->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_NULL;
+    }
+    int encoded = bacapp_encode_known_property(
+        raw, &source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
+    if (encoded <= 0) {
+        fprintf(stderr, "weekly-schedule: unable to encode property fixture\n");
+        return 0;
+    }
+    json_t *result = avic_bacnet_decode_weekly_schedule_property(
+        raw, (size_t)encoded);
+    json_t *type = result ? json_object_get(result, "value_type") : NULL;
+    json_t *week = result ? json_object_get(result, "value") : NULL;
+    json_t *monday = json_is_array(week) ? json_array_get(week, 0u) : NULL;
+    json_t *transition = json_is_array(monday) ? json_array_get(monday, 0u) : NULL;
+    json_t *time = transition ? json_object_get(transition, "time") : NULL;
+    json_t *typed = transition ? json_object_get(transition, "value") : NULL;
+    json_t *value = typed ? json_object_get(typed, "value") : NULL;
+    int ok = json_is_string(type) &&
+        strcmp(json_string_value(type), "weekly_schedule") == 0 &&
+        json_is_array(week) && json_array_size(week) == 7u &&
+        json_is_array(monday) && json_array_size(monday) == 1u &&
+        json_is_integer(json_object_get(time, "hour")) &&
+        json_integer_value(json_object_get(time, "hour")) == 7 &&
+        json_integer_value(json_object_get(time, "minute")) == 30 &&
+        json_is_boolean(value) && json_is_true(value);
+    if (!ok) fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch\n");
+    if (result) json_decref(result);
+    return ok;
+}
+
 static int expect_invalid(const char *name, const uint8_t *bytes, size_t length)
 {
     json_t *result = avic_bacnet_decode_application_value(bytes, length);
@@ -125,6 +193,45 @@ static int expect_ack_match(const char *name, uint32_t expected_object_type,
         actual_object_instance, actual_property_id, actual_array_index);
     if (actual != expected) fprintf(stderr, "%s: ReadProperty ACK correlation mismatch\n", name);
     return actual == expected;
+}
+
+static int expect_unsigned_sequence(void)
+{
+    const uint8_t bytes[] = { 0x21, 0x01, 0x21, 0x02 };
+    json_t *result = avic_bacnet_decode_application_value_or_sequence(
+        bytes, sizeof(bytes));
+    int ok = json_is_array(result) && json_array_size(result) == 2u;
+    if (ok) {
+        json_t *first = json_array_get(result, 0u);
+        json_t *second = json_array_get(result, 1u);
+        json_t *first_value = json_object_get(first, "value");
+        json_t *second_value = json_object_get(second, "value");
+        ok = json_is_integer(first_value) && json_integer_value(first_value) == 1
+            && json_is_integer(second_value) && json_integer_value(second_value) == 2;
+    }
+    if (!ok) fprintf(stderr, "application-value-sequence: decoded values mismatch\n");
+    if (result) json_decref(result);
+    return ok;
+}
+
+static int expect_large_character_string(void)
+{
+    /* Application CharacterString: charset octet + 4000 UTF-8 bytes. */
+    uint8_t raw[4005] = { 0x75, 0xfe, 0x0f, 0xa1, 0x00 };
+    memset(raw + 5, 'D', 4000u);
+    json_t *result = avic_bacnet_decode_application_value(raw, sizeof(raw));
+    if (!result) {
+        fprintf(stderr, "large-character-string: decoder rejected 4000-byte value\n");
+        return 0;
+    }
+    json_t *value = json_object_get(result, "value");
+    const char *decoded = json_is_string(value) ? json_string_value(value) : NULL;
+    int ok = decoded && json_string_length(value) == 4000u &&
+        memcmp(decoded, "DDDDDDDDDDDDDDDDDDDD", 20u) == 0 &&
+        decoded[3999] == 'D';
+    if (!ok) fprintf(stderr, "large-character-string: decoded value mismatch\n");
+    json_decref(result);
+    return ok;
 }
 
 int main(void)
@@ -157,6 +264,7 @@ int main(void)
     const uint8_t date_value[] = { 0xa4, 0x7e, 0x0c, 0x02, 0x03 };
     const uint8_t time_value[] = { 0xb4, 0x0e, 0x23, 0x30, 0x19 };
     const uint8_t object_id[] = { 0xc4, 0x00, 0x00, 0x00, 0x2a };
+    const uint8_t unsigned_array[] = { 0x21, 0x01, 0x21, 0x02 };
 
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
     failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
@@ -167,7 +275,9 @@ int main(void)
     failures += !expect_number("double", double_1_25, sizeof(double_1_25), "double", 1.25);
     failures += !expect_type("enumerated", enumerated_7, sizeof(enumerated_7), "enumerated");
     failures += !expect_type("character-string", character_ok, sizeof(character_ok), "character_string");
+    failures += !expect_large_character_string();
     failures += !expect_text("character-string-content", character_ok, sizeof(character_ok), "OK");
+    failures += !expect_character_set(character_ok, sizeof(character_ok), 0);
     failures += !expect_type("octet-string", octets, sizeof(octets), "octet_string");
     failures += !expect_text("octet-string-hex", octets, sizeof(octets), "aabb");
     failures += !expect_type("bit-string", bit_string, sizeof(bit_string), "bit_string");
@@ -176,11 +286,14 @@ int main(void)
     failures += !expect_date(date_value, sizeof(date_value));
     failures += !expect_time(time_value, sizeof(time_value));
     failures += !expect_object_id(object_id, sizeof(object_id));
+    failures += !expect_unsigned_sequence();
+    failures += !expect_weekly_schedule_decode();
+    failures += !expect_invalid("array-as-scalar", unsigned_array, sizeof(unsigned_array));
 
     if (failures) {
         fprintf(stderr, "bacnet_value_codec_failures=%d\n", failures);
         return 1;
     }
-    puts("bacnet_value_codec=passed types=13 malformed_rejected=2");
+    puts("bacnet_value_codec=passed types=13 malformed_rejected=2 application_sequences=1");
     return 0;
 }

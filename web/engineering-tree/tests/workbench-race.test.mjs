@@ -111,6 +111,169 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     page.on("pageerror", (error) => pageErrors.push(error.message));
 
     await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=alpha`);
+
+    const primaryValueProperties = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return [
+        module.bacnetLearnPrimaryValuePropertyId(8),
+        module.bacnetLearnPrimaryValuePropertyId(9),
+        module.bacnetLearnPrimaryValuePropertyId(10),
+        module.bacnetLearnPrimaryValuePropertyId(15),
+        module.bacnetLearnPrimaryValuePropertyId(16),
+        module.bacnetLearnPrimaryValuePropertyId(18),
+        module.bacnetLearnPrimaryValuePropertyId(20),
+        module.bacnetLearnPrimaryValuePropertyId(25),
+        module.bacnetLearnPrimaryValuePropertyId(27),
+        module.bacnetLearnPrimaryValuePropertyId(29),
+        module.bacnetLearnPrimaryValuePropertyId(0),
+      ];
+    });
+    assert.deepEqual(primaryValueProperties, [112,36,42,17,92,125,141,141,141,208,85],
+      "Workbench Learn table must use Niagara's object-type-specific primary property IDs");
+    const niagaraPointNames = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return {
+        presentValue:module.bacnetLearnDefaultPointName(
+          {object_type:0,object_instance:7},85,"presentValue",null,""
+        ),
+        description:module.bacnetLearnDefaultPointName(
+          {object_type:0,object_instance:7},28,"description",null,""
+        ),
+        arrayElement:module.bacnetLearnDefaultPointName(
+          {object_type:1,object_instance:12},87,"priorityArray",2,""
+        ),
+        namedObject:module.bacnetLearnDefaultPointName(
+          {object_type:0,object_instance:7},85,"presentValue",null,"AHU/Zone 1"
+        ),
+        escapedLeadingDigit:module.bacnetLearnSlotPathEscape("1Pump")
+      };
+    });
+    assert.deepEqual(niagaraPointNames,{
+      presentValue:"analogInput$3a7",
+      description:"analogInput$3a7$2ddescription",
+      arrayElement:"analogOutput$3a12$2dpriorityArray_2",
+      namedObject:"AHU$2eZone$201",
+      escapedLeadingDigit:"$31Pump"
+    },"PointLearn naming must use object identifier tags, property tags and SlotPath.escape");
+    const niagaraTypeCandidates = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      const labels = (objectType,asnType,type="",index=null) =>
+        module.bacnetLearnTypeCandidates(objectType,{asn_type:asnType,niagara_type:type},index)
+          .map(item=>item.type);
+      return {
+        boolean:labels(0,1),
+        unsigned:labels(0,2),
+        binaryEnum:labels(4,9,"bacnet:BacnetBinaryPv"),
+        arrayOutput:labels(1,-2,"",3),
+        arrayAnalogValue:labels(2,-2,"",3),
+        arrayBinaryOutput:labels(4,-2,"",3),
+        arrayLoop:labels(14,-2,"",3),
+        arrayReadOnly:labels(0,-2,"",3),
+        arrayWithoutElement:labels(0,-2,"",null),
+        constructed:labels(0,-1),
+        list:labels(0,-3),
+      };
+    });
+    assert.deepEqual(niagaraTypeCandidates, {
+      boolean:["BBooleanPoint","BBooleanWritable","BStringPoint","BStringWritable"],
+      unsigned:["BEnumPoint","BEnumWritable","BBooleanPoint","BBooleanWritable","BStringPoint","BStringWritable"],
+      binaryEnum:["BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BStringPoint","BStringWritable"],
+      arrayOutput:["BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BStringPoint","BStringWritable"],
+      arrayAnalogValue:["BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BStringPoint","BStringWritable"],
+      arrayBinaryOutput:["BBooleanWritable","BBooleanPoint","BEnumWritable","BEnumPoint","BNumericWritable","BNumericPoint","BStringPoint","BStringWritable"],
+      arrayLoop:["BEnumWritable","BEnumPoint","BNumericWritable","BNumericPoint","BBooleanWritable","BBooleanPoint","BStringPoint","BStringWritable"],
+      arrayReadOnly:["BNumericPoint","BNumericWritable","BBooleanPoint","BBooleanWritable","BEnumPoint","BEnumWritable","BStringPoint","BStringWritable"],
+      arrayWithoutElement:[],
+      constructed:[],
+      list:[],
+    },"Workbench must reproduce Niagara PointLearn.toTypes candidate order and early exits");
+    const niagaraPointManagerColumns = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return module.bacnetPointManagerColumnIds();
+    });
+    assert.deepEqual(niagaraPointManagerColumns,[
+      "path","name","type","out","enabled","object_id","property_id","array_index",
+      "tuning_policy","data_type","read_status","write_status","device_facets","facets",
+      "conversion","read_value","write_value","fault_cause"
+    ],"Point Manager must expose all 18 Niagara data columns; row icon is separate");
+
+    const niagaraTrendLogCandidates = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return module.bacnetTrendLogCandidates([
+        {object_type:20,object_instance:7,name:{value:"AHU Supply Air"}},
+        {object_type:27,object_instance:8,name:{value:"Energy Trend Multiple"}},
+        {object_type:17,object_instance:9,name:{value:"Schedule"}},
+        {object_type:20,object_instance:7,name:{value:"Duplicate Trend"}},
+        {object_type:20,object_instance:4194303,name:{value:"Invalid Instance"}},
+        {object_type:20,object_instance:-1,name:{value:"Negative Instance"}}
+      ]);
+    });
+    assert.deepEqual(niagaraTrendLogCandidates,[
+      {object_type:20,object_instance:7,name:"AHU Supply Air"},
+      {object_type:27,object_instance:8,name:"Energy Trend Multiple"}
+    ],"History Manager discovery must list unique, valid TrendLog and TrendLogMultiple objects only");
+
+    const niagaraHistoryRecordTypes = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return [0,1,2,3,4,5,6,7,8,9,10].map(tag=>module.bacnetHistoryDatumLabel(tag));
+    });
+    assert.deepEqual(niagaraHistoryRecordTypes,[
+      "Log Status","Boolean Trend Record","Numeric Trend Record","Enum Trend Record",
+      "Unsigned Trend Record","Signed Trend Record","BitString Trend Record","Null Trend Record",
+      "Failure Trend Record","Time Change Record","Any Trend Record"
+    ],"History Manager must preserve the BACnet LogRecord CHOICE type for Niagara typed TrendRecords");
+
+    const niagaraFacetRules = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      const facets = [
+        {property_id:106,name:"resolution",status:"success",typed_value:{value:0.1}},
+        {property_id:69,name:"min",status:"success",typed_value:{value:0}},
+        {property_id:65,name:"max",status:"success",typed_value:{value:100}},
+        {property_id:117,name:"units",status:"success",typed_value:{value:62}},
+        {property_id:87,name:"priPV",status:"success",typed_value:{value:true}},
+      ];
+      const ids = control => module.bacnetLearnPropertyFacetRows(
+        {facet_control:control},facets
+      ).map(item=>item.property_id);
+      return {no:ids("no"),units:ids("units"),all:ids("all"),enumeration:ids("enum")};
+    });
+    assert.deepEqual(niagaraFacetRules,{
+      no:[],units:[117],all:[106,69,65,117],enumeration:[106,69,65,117]
+    },"PointLearn must apply Niagara PropertyInfo.facetControl and keep priPV outside point facets");
+
+    const importability = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return {
+        properties:module.bacnetLearnImportableProperties([
+          {property_id:85,status:"read_error",property_metadata:{asn_type:4,is_array:false}},
+          {property_id:87,status:"success"},
+          {status:"success",property_metadata:{asn_type:4,is_array:false}},
+        ]).map(row=>row.property_id),
+        arrayIndices:module.bacnetLearnArrayIndices([
+          {array_index:1,status:"success"},
+          {array_index:2,status:"read_error"},
+          {array_index:null,status:"success"},
+        ]),
+      };
+    });
+    assert.deepEqual(importability,{properties:[85],arrayIndices:[1,2]},
+      "Niagara Learn keeps known properties and ARRAY elements importable when current reads fail");
+
+    const existingPointMatches = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      const existing = [
+        {point_id:"scalar-point",object_type:0,object_instance:7,property_id:85,array_index:null},
+        {point_id:"array-point-2",object_type:0,object_instance:7,property_id:87,array_index:2},
+      ];
+      const object = {object_type:0,object_instance:7};
+      return [
+        module.bacnetLearnExistingPoint(existing,object,85)?.point_id ?? null,
+        module.bacnetLearnExistingPoint(existing,object,87,2)?.point_id ?? null,
+        module.bacnetLearnExistingPoint(existing,object,87,3)?.point_id ?? null,
+      ];
+    });
+    assert.deepEqual(existingPointMatches, ["scalar-point","array-point-2",null],
+      "Workbench Learn existing-point matching must use Object ID + Property ID + Array Index");
     await page.locator("#project-id").fill("beta");
     await page.locator("#project-form button[type=submit]").click();
     await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("Project beta"));
@@ -438,3 +601,130 @@ async function expectText(locator, pattern) {
     throw new Error(`Expected text matching ${source}, received: ${element.innerText}`);
   }, pattern.source);
 }
+
+
+test("BACnet Device Manager reuses the authenticated Rust discovery inbox route", async () => {
+  const networkId = "application/app-1/station/station-1/networks/network/network-1";
+  const manager = {
+    node_id: networkId + "/manager/bacnet-device-manager",
+    parent_id: networkId,
+    kind: "bacnet_manager",
+    display_name: "Device Manager",
+    has_children: false,
+    object_revision: 3,
+    project_revision: 7,
+    config_state: "structural",
+    capabilities: ["select", "inspect"],
+  };
+  let discoveryRequests = 0;
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, "http://127.0.0.1");
+    const send = (status, body) => {
+      response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(JSON.stringify(body));
+    };
+    if (url.pathname === "/engineering-tree/" || url.pathname === "/engineering-tree/index.html") {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "index.html")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/tree.css") {
+      response.writeHead(200, { "content-type": "text/css; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "tree.css")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/tree.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "tree.js")));
+      return;
+    }
+    if (url.pathname === "/api/v1/projects/site-a/tree/children") {
+      const parentId = url.searchParams.get("parent_id");
+      if (parentId === "project/site-a") {
+        send(200, { parent_id: parentId, offset: 0, limit: 100, total: 1, nodes: [manager] });
+      } else if (parentId === networkId) {
+        send(200, {
+          parent_id: parentId, offset: 0, limit: 100, total: 1,
+          nodes: [{
+            node_id: networkId + "/driver/bacnet-1",
+            parent_id: networkId,
+            kind: "driver_instance",
+            display_name: "BACnet/IP",
+            has_children: false,
+            object_revision: 2,
+            project_revision: 7,
+            config_state: "configured",
+            capabilities: ["select", "inspect", "open"],
+          }],
+        });
+      } else send(200, { parent_id: parentId, offset: 0, limit: 100, total: 0, nodes: [] });
+      return;
+    }
+    if (url.pathname === "/api/v1/projects/site-a/applications/app-1/stations/station-1/networks/network-1/drivers/bacnet-1") {
+      send(200, {
+        network_id: "network-1",
+        network_name: "BACnet Network",
+        manifest: { protocol: "bacnet" },
+        driver: { id: "bacnet-1", transport: { kind: "ip" } },
+      });
+      return;
+    }
+    if (url.pathname === "/api/v1/projects/site-a/applications/app-1/stations/station-1/drivers/bacnet-1/discovery/inbox" && request.method === "POST") {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      discoveryRequests += 1;
+      assert.deepEqual(body.probe, {
+        low_device_instance: 0,
+        high_device_instance: 4194302,
+        timeout_ms: 10000,
+        max_devices: 128,
+      });
+      send(200, {
+        accepted: discoveryRequests,
+        observation_ids: ["observation-" + discoveryRequests],
+        generation: "generation-12",
+        application_revision: 7,
+        document_revision: 5,
+        station_revision: 3,
+      });
+      return;
+    }
+    if (url.pathname.endsWith("/tree/breadcrumbs")) {
+      send(200, []);
+      return;
+    }
+    send(404, { error: "not_found", path: url.pathname });
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const pageErrors = [];
+    page.on("pageerror", error => pageErrors.push(error.message));
+    await page.goto(`http://127.0.0.1:${address.port}/engineering-tree/?project=site-a`);
+    const row = page.locator(".tree-row").filter({ hasText: "Device Manager" });
+    await row.waitFor();
+    await row.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Обнаружить BACnet устройства" }).click();
+    await page.waitForFunction(() => document.querySelector("#status-message")?.textContent.includes("BACnet Discovery завершён"));
+    assert.equal(discoveryRequests, 1, "context menu action must use the existing discovery inbox endpoint");
+
+    await page.reload();
+    const refreshedRow = page.locator(".tree-row").filter({ hasText: "Device Manager" });
+    await refreshedRow.waitFor();
+    await refreshedRow.click();
+    const secondDiscovery = page.waitForResponse(response =>
+      response.url().includes("/discovery/inbox") && response.request().method() === "POST"
+    );
+    await page.getByRole("button", { name: "Обнаружить BACnet устройства" }).click();
+    await secondDiscovery;
+    assert.equal(discoveryRequests, 2, "manager Property Sheet action must use the same discovery endpoint");
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    await browser.close();
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});

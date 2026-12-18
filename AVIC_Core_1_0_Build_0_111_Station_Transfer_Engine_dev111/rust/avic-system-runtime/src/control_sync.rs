@@ -603,9 +603,9 @@ impl ControlBindingRegistry {
                 || binding.state != BindingState::Active
                 || binding.process_identity.is_none()
                 || binding.authenticated_key_id.is_none()
-                || !binding
+                || binding
                     .lease_deadline_ms
-                    .is_some_and(|deadline| now_ms < deadline)
+                    .is_none_or(|deadline| now_ms >= deadline)
             {
                 continue;
             }

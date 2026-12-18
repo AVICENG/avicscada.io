@@ -19,6 +19,7 @@ use crate::session_handshake::{
     SupervisorHandshake, MAX_HANDSHAKE_FRAME_BYTES,
 };
 use crate::station_control_service::StationRuntimeControlClient;
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -69,10 +70,10 @@ pub trait StationControlCredentialProvider: Send + Sync {
     ) -> io::Result<StationControlCredential>;
 }
 
-/// SecretStore record returned only by a trusted platform backend. The backend
-/// is responsible for protected persistence (Linux service-owned no-follow
-/// files or Windows service-SID/DPAPI storage); this wrapper enforces exact
-/// key and complete session-scope binding before the secret reaches handshake.
+/// Credential record returned only by a trusted platform backend. Ephemeral
+/// session keys may remain in zeroizing process memory; persistent secrets must
+/// use protected OS storage. This wrapper enforces exact key and complete
+/// session-scope binding before the secret reaches handshake.
 pub struct StoredStationControlCredential {
     key_id: String,
     expected_context: SessionContext,
@@ -83,6 +84,17 @@ pub struct StoredStationControlCredential {
 impl StoredStationControlCredential {
     pub fn expected_context(&self) -> &SessionContext {
         &self.expected_context
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn into_parts(mut self) -> (String, SessionContext, [u8; 32], Vec<u8>) {
+        let capability_digest = std::mem::take(&mut self.capability_digest);
+        (
+            std::mem::take(&mut self.key_id),
+            self.expected_context.clone(),
+            capability_digest,
+            std::mem::take(&mut self.secret),
+        )
     }
 
     pub fn new(
@@ -107,13 +119,137 @@ impl Drop for StoredStationControlCredential {
     }
 }
 
-/// Platform SecretStore boundary. Implementations must not accept a path,
-/// secret, capability or session scope from the IPC peer; key_id is only a
-/// lookup selector and the returned immutable record supplies the authorized
-/// scope. OS-backed implementations must validate owner/ACL and no-follow
-/// semantics before returning any bytes.
+/// Platform credential-store boundary. Implementations must not accept a
+/// path, secret, capability or session scope from the IPC peer; key_id is only
+/// a lookup selector and the returned immutable record supplies the authorized
+/// scope. Persistent OS-backed implementations must validate owner/ACL and
+/// no-follow semantics before returning any bytes.
 pub trait StationControlSecretStore: Send + Sync {
     fn load(&self, key_id: &str) -> io::Result<StoredStationControlCredential>;
+}
+
+/// Ephemeral in-process session credential store shared by the Supervisor
+/// and Station Runtime owners. Session keys are never written to disk; each
+/// record is zeroized when revoked or when the owner process exits. The host
+/// must disable same-UID ptrace before launching Worker processes.
+pub struct EphemeralStationControlSecretStore {
+    records: Mutex<BTreeMap<String, EphemeralStationControlSecretRecord>>,
+}
+
+struct EphemeralStationControlSecretRecord {
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    secret: Vec<u8>,
+}
+
+impl Drop for EphemeralStationControlSecretRecord {
+    fn drop(&mut self) {
+        self.capability_digest.zeroize();
+        self.secret.zeroize();
+    }
+}
+
+impl Default for EphemeralStationControlSecretStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl EphemeralStationControlSecretStore {
+    pub fn new() -> Self {
+        Self {
+            records: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    pub fn provision(
+        &self,
+        key_id: &str,
+        context: SessionContext,
+        mut capability_digest: [u8; 32],
+        mut secret: Vec<u8>,
+    ) -> io::Result<()> {
+        if key_id.trim().is_empty()
+            || key_id.len() > 128
+            || key_id
+                .bytes()
+                .any(|byte| !byte.is_ascii_alphanumeric() && !matches!(byte, b'-' | b'_' | b'.'))
+            || context.validate().is_err()
+            || !(32..=4096).contains(&secret.len())
+            || capability_digest.iter().all(|byte| *byte == 0)
+        {
+            capability_digest.zeroize();
+            secret.zeroize();
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "ephemeral credential scope or material rejected",
+            ));
+        }
+        let mut records = self.records.lock().map_err(|_| {
+            capability_digest.zeroize();
+            secret.zeroize();
+            io::Error::other("ephemeral credential store poisoned")
+        })?;
+        if records.contains_key(key_id) {
+            capability_digest.zeroize();
+            secret.zeroize();
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "ephemeral credential selector already provisioned",
+            ));
+        }
+        records.insert(
+            key_id.to_owned(),
+            EphemeralStationControlSecretRecord {
+                context,
+                capability_digest,
+                secret,
+            },
+        );
+        Ok(())
+    }
+
+    pub fn revoke(&self, key_id: &str) -> io::Result<()> {
+        let mut records = self
+            .records
+            .lock()
+            .map_err(|_| io::Error::other("ephemeral credential store poisoned"))?;
+        if records.remove(key_id).is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "ephemeral credential selector not found",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn record_count(&self) -> io::Result<usize> {
+        self.records
+            .lock()
+            .map(|records| records.len())
+            .map_err(|_| io::Error::other("ephemeral credential store poisoned"))
+    }
+}
+
+impl StationControlSecretStore for EphemeralStationControlSecretStore {
+    fn load(&self, key_id: &str) -> io::Result<StoredStationControlCredential> {
+        let records = self
+            .records
+            .lock()
+            .map_err(|_| io::Error::other("ephemeral credential store poisoned"))?;
+        let record = records.get(key_id).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "ephemeral credential selector not found",
+            )
+        })?;
+        Ok(StoredStationControlCredential::new(
+            key_id.to_owned(),
+            record.context.clone(),
+            record.capability_digest,
+            record.secret.clone(),
+        ))
+    }
 }
 
 /// Policy-enforcing credential provider shared by the UDS and Named Pipe

@@ -21,6 +21,7 @@
 #define RETRY_TOTAL_DEADLINE_MS 500u
 
 typedef struct {
+    uint32_t device_instance;
     uint32_t object_type;
     uint32_t object_instance;
     uint32_t property_id;
@@ -87,11 +88,13 @@ static int valid_text(const char *value, size_t maximum)
 static int parse_binding(json_t *value, point_binding *binding)
 {
     static const char *const allowed[] = {
-        "object_type", "object_instance", "property_id", "array_index", "point_id"
+        "device_instance", "object_type", "object_instance", "property_id", "array_index", "point_id"
     };
     uint32_t array_index = UINT32_MAX;
     const char *point_id;
     if (!exact_keys(value, allowed, sizeof(allowed) / sizeof(allowed[0]))
+        || !read_u32(value, "device_instance", &binding->device_instance)
+        || binding->device_instance > 4194302u
         || !read_u32(value, "object_type", &binding->object_type)
         || !read_u32(value, "object_instance", &binding->object_instance)
         || !read_u32(value, "property_id", &binding->property_id)) return 0;
@@ -207,7 +210,8 @@ int avic_bacnet_telemetry_publisher_configure(
         for (size_t previous = 0; previous < i; ++previous) {
             const point_binding *a = &publisher->bindings[previous];
             const point_binding *b = &publisher->bindings[i];
-            if ((a->object_type == b->object_type
+            if ((a->device_instance == b->device_instance
+                    && a->object_type == b->object_type
                     && a->object_instance == b->object_instance
                     && a->property_id == b->property_id
                     && a->array_index == b->array_index)
@@ -225,6 +229,7 @@ fail:
 
 int avic_bacnet_telemetry_publish_read(
     avic_bacnet_telemetry_publisher *publisher,
+    uint32_t device_instance,
     uint32_t object_type,
     uint32_t object_instance,
     uint32_t property_id,
@@ -250,7 +255,8 @@ int avic_bacnet_telemetry_publish_read(
     if (!typed_value) return -1;
     for (size_t i = 0; i < publisher->binding_count; ++i) {
         const point_binding *candidate = &publisher->bindings[i];
-        if (candidate->object_type == object_type
+        if (candidate->device_instance == device_instance
+            && candidate->object_type == object_type
             && candidate->object_instance == object_instance
             && candidate->property_id == property_id
             && candidate->array_index == array_index) {

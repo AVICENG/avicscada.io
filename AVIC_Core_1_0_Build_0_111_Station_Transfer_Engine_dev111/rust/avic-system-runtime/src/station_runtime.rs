@@ -33,6 +33,9 @@ use crate::startup_grace::{
 };
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
+use avic_engineering_core::bacnet_manager_contract::{
+    NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -235,6 +238,8 @@ pub struct StationRuntime {
     /// Single-writer FBD scan engine and its canonical Station Point bindings.
     fbd_engine: Option<FbdExecutionEngine>,
     fbd_scheduler: Option<FbdScanScheduler>,
+    /// Niagara-compatible BACnet PollList queues; the Station Runtime is the single owner.
+    bacnet_poll_scheduler: NiagaraPollScheduler,
     fbd_output_bindings: BTreeMap<String, (String, String)>,
     /// Artifact-declared Worker Point → FBD external input bindings.
     fbd_input_bindings: BTreeMap<String, String>,
@@ -284,6 +289,7 @@ impl StationRuntime {
             startup_readiness: None,
             fbd_engine: None,
             fbd_scheduler: None,
+            bacnet_poll_scheduler: NiagaraPollScheduler::default(),
             fbd_output_bindings: BTreeMap::new(),
             fbd_input_bindings: BTreeMap::new(),
             control_session_keys: BTreeMap::new(),
@@ -397,6 +403,87 @@ impl StationRuntime {
         }
         self.execute_fbd_tick(now_unix_ns)
             .map(|result| Some((decision.skipped_periods, result)))
+    }
+
+    /// Replace one Niagara BACnet polling bucket while the Station is prepared.
+    /// PollList identity is already device-scoped and validated by the compiler.
+    pub fn configure_bacnet_poll_bucket(
+        &mut self,
+        frequency: NiagaraPollFrequency,
+        lists: Vec<NiagaraPollList>,
+    ) -> Result<(), StationFbdError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        if lists.iter().any(|list| {
+            list.device_instance > 4_194_302
+                || list.entries.is_empty()
+                || list.entries.iter().any(|entry| {
+                    entry.point_id.trim().is_empty()
+                        || entry.device_instance != list.device_instance
+                })
+        }) {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        self.bacnet_poll_scheduler.replace_bucket(frequency, lists);
+        Ok(())
+    }
+
+    /// Niagara pollNow(): enqueue a device-scoped PollList on the DIBS LIFO stack.
+    pub fn queue_bacnet_poll_now(&mut self, list: NiagaraPollList) -> Result<(), StationFbdError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        if list.device_instance > 4_194_302
+            || list.entries.is_empty()
+            || list.entries.iter().any(|entry| {
+                entry.point_id.trim().is_empty() || entry.device_instance != list.device_instance
+            })
+        {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        self.bacnet_poll_scheduler.poll_now(list);
+        Ok(())
+    }
+
+    /// Drain DIBS first, then take at most one due PollList per Fast/Normal/Slow
+    /// bucket. The caller dispatches each returned list through Rust Host Control.
+    pub fn take_due_bacnet_poll_lists(
+        &mut self,
+        now_monotonic_ms: u64,
+    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, StationFbdError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        let mut due = Vec::new();
+        // Niagara BBacnetMultiPoll defaults maxDibsPolls to five per pass.
+        for _ in 0..5 {
+            let Some(list) = self.bacnet_poll_scheduler.pop_dibs() else {
+                break;
+            };
+            due.push((None, list));
+        }
+        due.extend(
+            self.bacnet_poll_scheduler
+                .poll_due(now_monotonic_ms)
+                .into_iter()
+                .map(|(frequency, list)| (Some(frequency), list)),
+        );
+        Ok(due)
+    }
+
+    /// Feed measured C Worker round-trip duration back into Niagara bucket spacing.
+    pub fn record_bacnet_poll_duration(
+        &mut self,
+        frequency: NiagaraPollFrequency,
+        duration_ms: u64,
+    ) -> Result<(), StationFbdError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_poll_scheduler
+            .record_poll_duration(frequency, duration_ms);
+        Ok(())
     }
 
     /// Bind one compiled FBD output to one canonical Station Point before start.
@@ -673,6 +760,7 @@ impl StationRuntime {
         self.points.clear();
         self.fbd_engine = None;
         self.fbd_scheduler = None;
+        self.bacnet_poll_scheduler = NiagaraPollScheduler::default();
         self.fbd_output_bindings.clear();
         // A new Artifact Generation must load its own signed dependency policy.
         self.startup_readiness = None;
@@ -1315,6 +1403,80 @@ impl StationRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bacnet_poll_list(device_instance: u32, point_id: &str) -> NiagaraPollList {
+        NiagaraPollList {
+            device_instance,
+            network_number: 7,
+            entries: vec![
+                avic_engineering_core::bacnet_manager_contract::NiagaraPollEntry {
+                    point_id: point_id.into(),
+                    device_instance,
+                    network_number: 7,
+                    estimated_data_size: 20,
+                },
+            ],
+            estimated_data_size: 20,
+        }
+    }
+
+    #[test]
+    fn station_runtime_owns_niagara_bacnet_poll_queues_and_dibs_priority() {
+        let mut runtime = StationRuntime::new("station-a", 3).unwrap();
+        runtime
+            .configure_bacnet_poll_bucket(
+                NiagaraPollFrequency::Normal,
+                vec![bacnet_poll_list(1001, "normal-point")],
+            )
+            .unwrap();
+        runtime.start().unwrap();
+        for index in 0..7 {
+            runtime
+                .queue_bacnet_poll_now(bacnet_poll_list(
+                    1002 + index,
+                    &format!("forced-point-{index}"),
+                ))
+                .unwrap();
+        }
+
+        let due = runtime.take_due_bacnet_poll_lists(0).unwrap();
+        assert_eq!(due.len(), 6);
+        assert_eq!(due[0].0, None);
+        assert_eq!(due[0].1.entries[0].point_id, "forced-point-6");
+        assert_eq!(due[4].0, None);
+        assert_eq!(due[4].1.entries[0].point_id, "forced-point-2");
+        assert_eq!(due[5].0, Some(NiagaraPollFrequency::Normal));
+        assert_eq!(due[5].1.device_instance, 1001);
+        assert_eq!(due[5].1.entries[0].point_id, "normal-point");
+
+        // Two DIBS entries remain queued for the next Station Runtime pass.
+        let remaining = runtime.take_due_bacnet_poll_lists(0).unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert_eq!(remaining[0].1.entries[0].point_id, "forced-point-1");
+        assert_eq!(remaining[1].1.entries[0].point_id, "forced-point-0");
+
+        runtime
+            .record_bacnet_poll_duration(NiagaraPollFrequency::Normal, 125)
+            .unwrap();
+    }
+
+    #[test]
+    fn station_runtime_rejects_mixed_device_poll_list() {
+        let mut runtime = StationRuntime::new("station-a", 3).unwrap();
+        let mut invalid = bacnet_poll_list(1001, "point-a");
+        invalid.entries.push(
+            avic_engineering_core::bacnet_manager_contract::NiagaraPollEntry {
+                point_id: "point-b".into(),
+                device_instance: 1002,
+                network_number: 7,
+                estimated_data_size: 20,
+            },
+        );
+        assert_eq!(
+            runtime.configure_bacnet_poll_bucket(NiagaraPollFrequency::Fast, vec![invalid]),
+            Err(StationFbdError::InvalidOutputBinding)
+        );
+    }
 
     fn point(generation: u64, sequence: u64) -> PointValue {
         PointValue {

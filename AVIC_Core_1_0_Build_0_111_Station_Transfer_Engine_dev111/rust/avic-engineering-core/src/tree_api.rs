@@ -31,9 +31,12 @@ pub enum TreeNodeKind {
     Station,
     NetworksFolder,
     Network,
+    BacnetManager,
     DriverInstance,
     Device,
     PointsFolder,
+    SchedulesFolder,
+    Schedule,
     VirtualPointsFolder,
     DerivedPointsFolder,
     Point,
@@ -66,6 +69,9 @@ pub struct TreeNode {
     /// Present only for physical Device nodes; Unknown is explicit and safe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_origin: Option<crate::station_model::DeviceOrigin>,
+    /// Protocol-native address from the canonical Station Device record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_address: Option<String>,
     pub display_name: String,
     pub has_children: bool,
     pub object_revision: u64,
@@ -307,6 +313,7 @@ fn node(
         parent_id,
         kind,
         device_origin: None,
+        protocol_address: None,
         display_name,
         has_children,
         object_revision,

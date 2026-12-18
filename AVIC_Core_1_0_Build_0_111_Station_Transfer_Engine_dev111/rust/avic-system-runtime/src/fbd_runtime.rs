@@ -148,7 +148,12 @@ pub struct FbdTickResult {
     pub tick_sequence: u64,
     pub generation: u64,
     pub artifact_id: String,
+    /// Internal block outputs, keyed by (block_id, port_id).
     pub outputs: BTreeMap<(String, String), FbdSignal>,
+    /// External output blocks expose proposals only. Station Runtime must pass
+    /// them through Command Engine authority, lease, arbitration, validation,
+    /// interlocks, audit and readback before any physical write is possible.
+    pub external_outputs: BTreeMap<String, FbdSignal>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,6 +206,12 @@ struct RuntimeBlock {
 }
 
 #[derive(Clone, Debug)]
+struct ExternalInput {
+    signal: FbdSignal,
+    received_at: Instant,
+}
+
+#[derive(Clone, Debug)]
 pub struct FbdExecutionEngine {
     generation: u64,
     artifact_id: String,
@@ -208,11 +219,14 @@ pub struct FbdExecutionEngine {
     incoming: BTreeMap<(String, String), (String, String)>,
     combinational_order: Vec<String>,
     stateful_blocks: Vec<String>,
-    external_inputs: BTreeMap<String, FbdSignal>,
+    external_inputs: BTreeMap<String, ExternalInput>,
     delay_state: BTreeMap<String, FbdSignal>,
     tick_sequence: u64,
     max_blocks_per_tick: usize,
     execution_budget: Duration,
+    /// Monotonic freshness bound. A silent/disconnected source becomes COMM_LOST
+    /// instead of leaving its last GOOD sample active indefinitely.
+    input_stale_after: Duration,
     faulted: bool,
 }
 
@@ -319,12 +333,23 @@ impl FbdExecutionEngine {
                     | "avic.logic.delay"
                     | "avic.io.bool_input"
                     | "avic.io.float64_input"
+                    | "avic.io.bool_output"
+                    | "avic.io.float64_output"
                     | "avic.math.add"
                     | "avic.math.subtract"
                     | "avic.math.multiply"
                     | "avic.math.divide"
+                    | "avic.math.minimum"
+                    | "avic.math.maximum"
+                    | "avic.math.average"
+                    | "avic.math.absolute"
+                    | "avic.compare.equal"
+                    | "avic.compare.not_equal"
                     | "avic.compare.greater_than"
+                    | "avic.compare.greater_than_equal"
                     | "avic.compare.less_than"
+                    | "avic.compare.less_than_equal"
+                    | "avic.logic.xor"
             );
             if !supported {
                 return Err(FbdExecutionError::UnsupportedBlockType {
@@ -418,6 +443,7 @@ impl FbdExecutionEngine {
             tick_sequence: 0,
             max_blocks_per_tick,
             execution_budget,
+            input_stale_after: Duration::from_secs(5),
             faulted: false,
         })
     }
@@ -428,6 +454,25 @@ impl FbdExecutionEngine {
         &mut self,
         block_id: &str,
         signal: FbdSignal,
+    ) -> Result<(), FbdExecutionError> {
+        self.set_external_input_at(block_id, signal, Instant::now())
+    }
+
+    /// Configure the monotonic input freshness bound. Values outside the
+    /// supported range are rejected instead of silently disabling freshness.
+    pub fn set_input_stale_after(&mut self, timeout: Duration) -> Result<(), FbdExecutionError> {
+        if timeout < Duration::from_millis(1) || timeout > Duration::from_secs(60) {
+            return Err(FbdExecutionError::InvalidLimits);
+        }
+        self.input_stale_after = timeout;
+        Ok(())
+    }
+
+    fn set_external_input_at(
+        &mut self,
+        block_id: &str,
+        signal: FbdSignal,
+        received_at: Instant,
     ) -> Result<(), FbdExecutionError> {
         if self.faulted {
             return Err(FbdExecutionError::RuntimeFaulted);
@@ -474,14 +519,20 @@ impl FbdExecutionEngine {
             }
         }
         if let Some(current) = self.external_inputs.get(block_id) {
-            if signal.sequence <= current.sequence {
+            if signal.sequence <= current.signal.sequence {
                 return Err(FbdExecutionError::StaleInputSequence {
-                    current: current.sequence,
+                    current: current.signal.sequence,
                     received: signal.sequence,
                 });
             }
         }
-        self.external_inputs.insert(block_id.to_owned(), signal);
+        self.external_inputs.insert(
+            block_id.to_owned(),
+            ExternalInput {
+                signal,
+                received_at,
+            },
+        );
         Ok(())
     }
 
@@ -523,18 +574,23 @@ impl FbdExecutionEngine {
         outputs: &BTreeMap<(String, String), FbdSignal>,
     ) -> FbdSignal {
         if type_id == "avic.io.bool_input" || type_id == "avic.io.float64_input" {
-            return self
-                .external_inputs
-                .get(block_id)
-                .cloned()
-                .unwrap_or_else(|| {
-                    FbdSignal::unavailable(
-                        FbdQuality::CommLost,
-                        self.tick_sequence,
-                        self.generation,
-                        &self.artifact_id,
-                    )
-                });
+            return match self.external_inputs.get(block_id) {
+                Some(input) if input.received_at.elapsed() <= self.input_stale_after => {
+                    input.signal.clone()
+                }
+                Some(input) => FbdSignal::unavailable(
+                    FbdQuality::CommLost,
+                    input.signal.sequence,
+                    self.generation,
+                    &self.artifact_id,
+                ),
+                None => FbdSignal::unavailable(
+                    FbdQuality::CommLost,
+                    self.tick_sequence,
+                    self.generation,
+                    &self.artifact_id,
+                ),
+            };
         }
 
         let input_ports: &[&str] = match type_id {
@@ -714,8 +770,30 @@ impl FbdExecutionEngine {
                 .blocks
                 .get(block_id)
                 .ok_or(FbdExecutionError::InvalidCombinationalOrder)?;
+            if matches!(
+                block.descriptor.type_id.as_str(),
+                "avic.io.bool_output" | "avic.io.float64_output"
+            ) {
+                // Sink blocks execute after their upstream producers and do
+                // not fabricate an internal OUT port.
+                continue;
+            }
             let signal = self.evaluate_block(block_id, &block.descriptor.type_id, &outputs);
             outputs.insert((block_id.clone(), "OUT".to_owned()), signal);
+        }
+
+        // Snapshot typed external outputs. This is not a physical command.
+        let mut external_outputs = BTreeMap::new();
+        for (block_id, block) in &self.blocks {
+            if matches!(
+                block.descriptor.type_id.as_str(),
+                "avic.io.bool_output" | "avic.io.float64_output"
+            ) {
+                external_outputs.insert(
+                    block_id.clone(),
+                    self.input_signal(block_id, "IN", &outputs),
+                );
+            }
         }
 
         // Stage all DELAY inputs, then commit together only after a full scan.
@@ -748,6 +826,7 @@ impl FbdExecutionEngine {
             generation: self.generation,
             artifact_id: self.artifact_id.clone(),
             outputs,
+            external_outputs,
         })
     }
 
@@ -764,6 +843,16 @@ impl FbdExecutionEngine {
         self.blocks
             .get(block_id)
             .is_some_and(|block| block.output_ports.contains(port_id))
+    }
+
+    /// Identifies a typed Station Runtime sink; does not grant command authority.
+    pub fn has_external_output(&self, block_id: &str) -> bool {
+        self.blocks.get(block_id).is_some_and(|block| {
+            matches!(
+                block.descriptor.type_id.as_str(),
+                "avic.io.bool_output" | "avic.io.float64_output"
+            ) && block.ports.contains("IN")
+        })
     }
 
     pub fn artifact_id(&self) -> &str {
@@ -1215,6 +1304,106 @@ mod tests {
         assert_eq!(value("ge"), Some(FbdValue::Bool(true)));
         assert_eq!(value("lt"), Some(FbdValue::Bool(false)));
         assert_eq!(value("le"), Some(FbdValue::Bool(true)));
+    }
+
+    #[test]
+    fn typed_external_output_exposes_good_value_as_runtime_intent() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("source", "avic.io.float64_input"),
+                    block("scale", "avic.math.multiply"),
+                    block("output", "avic.io.float64_output"),
+                ],
+                connections: vec![
+                    wire("w1", "source", "OUT", "scale", "A"),
+                    wire("w2", "source", "OUT", "scale", "B"),
+                    wire("w3", "scale", "OUT", "output", "IN"),
+                ],
+            },
+            10,
+        );
+        engine
+            .set_external_input(
+                "source",
+                FbdSignal::good_f64(3.0, Some(123), 1, 7, "artifact-7"),
+            )
+            .unwrap();
+        assert!(engine.has_external_output("output"));
+        let result = engine.tick().unwrap();
+        let signal = &result.external_outputs["output"];
+        assert_eq!(signal.value, Some(FbdValue::F64(9.0)));
+        assert_eq!(signal.quality, FbdQuality::Good);
+        assert_eq!(signal.generation, 7);
+        assert_eq!(signal.artifact_id, "artifact-7");
+        assert!(!result
+            .outputs
+            .contains_key(&("output".into(), "OUT".into())));
+    }
+
+    #[test]
+    fn external_output_preserves_comm_lost_without_fabricating_a_value() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("source", "avic.io.float64_input"),
+                    block("output", "avic.io.float64_output"),
+                ],
+                connections: vec![wire("w1", "source", "OUT", "output", "IN")],
+            },
+            10,
+        );
+        let result = engine.tick().unwrap();
+        let signal = &result.external_outputs["output"];
+        assert_eq!(signal.value, None);
+        assert_eq!(signal.quality, FbdQuality::CommLost);
+    }
+
+    #[test]
+    fn stale_external_input_is_demoted_to_comm_lost_without_reusing_value() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![
+                    block("source", "avic.io.float64_input"),
+                    block("abs", "avic.math.absolute"),
+                ],
+                connections: vec![wire("w1", "source", "OUT", "abs", "IN")],
+            },
+            10,
+        );
+        engine
+            .set_external_input_at(
+                "source",
+                FbdSignal::good_f64(42.0, Some(123), 1, 7, "artifact-7"),
+                Instant::now() - Duration::from_secs(6),
+            )
+            .unwrap();
+        let result = engine.tick().unwrap();
+        let signal = &result.outputs[&("abs".into(), "OUT".into())];
+        assert_eq!(signal.value, None);
+        assert_eq!(signal.quality, FbdQuality::CommLost);
+    }
+
+    #[test]
+    fn input_freshness_timeout_rejects_zero_and_excessive_values() {
+        let mut engine = engine(
+            FbdGraph {
+                blocks: vec![],
+                connections: vec![],
+            },
+            10,
+        );
+        assert_eq!(
+            engine.set_input_stale_after(Duration::ZERO),
+            Err(FbdExecutionError::InvalidLimits)
+        );
+        assert_eq!(
+            engine.set_input_stale_after(Duration::from_secs(61)),
+            Err(FbdExecutionError::InvalidLimits)
+        );
+        assert!(engine
+            .set_input_stale_after(Duration::from_millis(250))
+            .is_ok());
     }
 
     #[test]

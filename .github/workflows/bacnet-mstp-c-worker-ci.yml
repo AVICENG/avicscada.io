@@ -1,4 +1,5 @@
 name: AVIC BACnet MS/TP C Worker CI
+# Re-run after generation-fenced dlmstp adapter correction (2026-12-16).
 
 on:
   pull_request:
@@ -9,6 +10,7 @@ on:
   push:
     branches:
       - 'feature/c-native-workers-next-wave-dev353b'
+      - 'work/bacnet-manager-contracts'
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-mstp-c-worker/**'
       - '.github/workflows/bacnet-mstp-c-worker-ci.yml'

@@ -938,6 +938,7 @@ mod tests {
                 revision: 1,
                 networks: vec![],
                 points: vec![],
+                bacnet_schedules: vec![],
             }],
             discovery_inbox: vec![],
         }

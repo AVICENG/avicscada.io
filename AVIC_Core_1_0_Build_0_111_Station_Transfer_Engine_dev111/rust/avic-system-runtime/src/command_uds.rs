@@ -5,8 +5,6 @@
 //! the Supervisor-pinned process identity, then sends one typed command and
 //! validates the correlated device result. The caller must durably reserve
 //! the command in StationRuntime before invoking dispatch_one.
-#![cfg(target_os = "linux")]
-
 use crate::command_admission::{AdmittedCommand, CommandValue};
 use crate::command_channel::{
     read_device_result_frame, write_command_frame, BacnetWriteValue, CommandChannelError,

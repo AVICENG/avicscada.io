@@ -11,9 +11,10 @@ use crate::point_dependency_index::{
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
-    decode_station_document, encode_station_document, validate_station_write, Device,
-    DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
-    QualitySemantics, StationDomainDocument, StationWritePrecondition,
+    bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
+    validate_station_write, BacnetProxyExt, BacnetSchedule, Device, DiscoveryObservation, Point,
+    PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
+    StationDomainDocument, StationWritePrecondition,
 };
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
@@ -80,6 +81,67 @@ pub struct PhysicalPointCandidate {
     /// Protocol-native object/register/property reference, never a live value.
     pub source_binding: String,
     pub quality_semantics: QualitySemantics,
+    /// Present only for BACnet candidates; copied into the canonical Point ProxyExt.
+    pub bacnet_proxy: Option<BacnetProxyExt>,
+}
+
+/// Keep BACnet's protocol address and its typed ProxyExt inseparable.
+/// Non-BACnet physical point acceptance cannot smuggle in a BACnet binding.
+/// Niagara PointLearn.isExisting() identity is Object ID + Property ID + Array Index.
+/// Write priority is a command policy, not part of the physical point identity.
+fn same_bacnet_point_identity(left: &BacnetProxyExt, right: &BacnetProxyExt) -> bool {
+    left.device_instance == right.device_instance
+        && left.object_type == right.object_type
+        && left.object_instance == right.object_instance
+        && left.property_id == right.property_id
+        && left.array_index == right.array_index
+}
+
+fn physical_candidate_binding_matches_protocol(
+    protocol: &str,
+    candidate: &PhysicalPointCandidate,
+) -> bool {
+    match (protocol, candidate.bacnet_proxy.as_ref()) {
+        ("bacnet", Some(proxy)) if proxy.is_valid() => {
+            let expected = match proxy.array_index {
+                Some(index) => format!(
+                    "bacnet://device/{}/object/{}:{}/property/{}/array/{}",
+                    proxy.device_instance,
+                    proxy.object_type,
+                    proxy.object_instance,
+                    proxy.property_id,
+                    index
+                ),
+                None => format!(
+                    "bacnet://device/{}/object/{}:{}/property/{}",
+                    proxy.device_instance,
+                    proxy.object_type,
+                    proxy.object_instance,
+                    proxy.property_id
+                ),
+            };
+            candidate.source_binding == expected
+        }
+        ("bacnet", _) => false,
+        (_, None) => true,
+        (_, Some(_)) => false,
+    }
+}
+
+/// Explicit import of one fully-read BACnet Schedule candidate into the
+/// canonical Station configuration. Discovery alone never creates this record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetScheduleAcceptance {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub driver_id: String,
+    pub device_id: String,
+    pub expected_generation: String,
+    pub expected_application_revision: u64,
+    pub expected_document_revision: u64,
+    pub expected_station_revision: u64,
+    pub schedule: BacnetSchedule,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,6 +203,12 @@ pub struct TransactionalEngineeringStore {
 }
 
 impl TransactionalEngineeringStore {
+    /// Trusted root shared with Station-owned runtime stores; callers must keep
+    /// protocol data in dedicated subdirectories, never in the manifest namespace.
+    pub fn root_dir(&self) -> &std::path::Path {
+        self.inner.root_dir()
+    }
+
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, EngineeringSnapshotStoreError> {
         let inner = TransactionManifestStore::open(root)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
@@ -444,6 +512,182 @@ impl TransactionalEngineeringStore {
         )
     }
 
+    /// Import a selected Schedule after its complete detail page has been
+    /// read. The operation is Station-scoped, revision-fenced and refuses to
+    /// overwrite an existing BACnet object silently.
+    pub fn accept_bacnet_schedule(
+        &self,
+        transaction_id: &str,
+        request: &BacnetScheduleAcceptance,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty() || transaction_id.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid BACnet Schedule import actor or transaction".into(),
+            ));
+        }
+        let (generation, mut snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "no committed engineering generation".into(),
+            )
+        })?;
+        if generation != request.expected_generation || snapshot.project.id != request.project_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import generation or project scope conflict".into(),
+            ));
+        }
+        let application = snapshot
+            .project
+            .applications
+            .iter()
+            .find(|item| item.id == request.application_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule import application not found".into(),
+                )
+            })?;
+        if application.revision != request.expected_application_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import application revision conflict".into(),
+            ));
+        }
+        let document = snapshot
+            .stations
+            .iter_mut()
+            .find(|item| item.application_id == request.application_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule import Station document not found".into(),
+                )
+            })?;
+        if document.project_id != request.project_id
+            || document.revision != request.expected_document_revision
+            || document.application_revision != request.expected_application_revision
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import Station document scope or revision conflict".into(),
+            ));
+        }
+        let original_document = document.clone();
+        let station = document
+            .stations
+            .iter_mut()
+            .find(|item| item.id == request.station_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule import Station not found".into(),
+                )
+            })?;
+        if station.revision != request.expected_station_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import Station revision conflict".into(),
+            ));
+        }
+        let driver = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
+            .find(|driver| driver.id == request.driver_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule import driver does not belong to Station".into(),
+                )
+            })?;
+        let manifest = document
+            .driver_catalog
+            .iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule import driver manifest not found".into(),
+                )
+            })?;
+        if manifest.protocol.0 != "bacnet" {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule import requires a BACnet driver".into(),
+            ));
+        }
+        let schedule = &request.schedule;
+        if schedule.driver_id != request.driver_id || schedule.device_id != request.device_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule source driver/device does not match import target".into(),
+            ));
+        }
+        let device = driver
+            .devices
+            .iter()
+            .find(|device| device.id == request.device_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule source Device does not belong to selected driver".into(),
+                )
+            })?;
+        if bacnet_device_instance_from_protocol_address(&device.protocol_address)
+            != Some(schedule.device_instance)
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule Device Instance does not match configured Device identity".into(),
+            ));
+        }
+        if station.bacnet_schedules.iter().any(|existing| {
+            existing.id == schedule.id
+                || (existing.device_instance == schedule.device_instance
+                    && existing.object_instance == schedule.object_instance)
+        }) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule already exists in Station; explicit replace is not supported".into(),
+            ));
+        }
+        station.bacnet_schedules.push(schedule.clone());
+        let expected_station_revision = station.revision;
+        station.revision = station.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("Station revision overflow".into())
+        })?;
+        let expected_document_revision = document.revision;
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station document revision overflow".into(),
+            )
+        })?;
+        let committed_station_revision = station.revision;
+        let committed_document_revision = document.revision;
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == request.project_id
+                && binding.application_id == request.application_id
+                && binding.station_id == request.station_id
+        }) {
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station binding document revision overflow".into(),
+                )
+            })?;
+            binding.station_document_revision = committed_document_revision;
+            binding.station_revision = committed_station_revision;
+        }
+        validate_station_write(
+            &original_document,
+            document,
+            &request.station_id,
+            &StationWritePrecondition {
+                project_id: request.project_id.clone(),
+                application_id: request.application_id.clone(),
+                station_id: request.station_id.clone(),
+                expected_application_revision: request.expected_application_revision,
+                expected_document_revision,
+                expected_station_revision,
+            },
+        )
+        .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        self.commit(
+            transaction_id,
+            Some(&generation),
+            &snapshot,
+            actor,
+            registry,
+        )
+    }
+
     /// Promote one Discovery Inbox observation into a configured Device.
     /// The caller must enforce authentication, station.configure and audit.
     /// This operation revalidates every scope/revision, checks that the
@@ -570,6 +814,7 @@ impl TransactionalEngineeringStore {
             name: request.device_name.clone(),
             revision: 1,
             protocol_address: observation.protocol_address.clone(),
+            port_id: observation.port_id.clone(),
             origin: observation.origin,
             verified_identity: None,
         });
@@ -752,12 +997,25 @@ impl TransactionalEngineeringStore {
         }
 
         let mut candidate_ids = BTreeSet::new();
+        let mut candidate_bindings = BTreeSet::new();
         for candidate in &batch.points {
             if candidate.id.trim().is_empty()
                 || candidate.name.trim().is_empty()
                 || candidate.source_binding.trim().is_empty()
                 || !candidate_ids.insert(candidate.id.clone())
-                || station.points.iter().any(|point| point.id == candidate.id)
+                || !candidate_bindings.insert(candidate.source_binding.clone())
+                || station.points.iter().any(|point| {
+                    point.id == candidate.id
+                        || candidate
+                            .bacnet_proxy
+                            .as_ref()
+                            .is_some_and(|candidate_proxy| {
+                                point.bacnet_proxy.as_ref().is_some_and(|existing_proxy| {
+                                    same_bacnet_point_identity(existing_proxy, candidate_proxy)
+                                })
+                            })
+                })
+                || !physical_candidate_binding_matches_protocol(&batch.protocol, candidate)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                     "invalid or duplicate physical point identity/binding".into(),
@@ -779,6 +1037,7 @@ impl TransactionalEngineeringStore {
                     source_binding: candidate.source_binding.clone(),
                 },
                 quality_semantics: candidate.quality_semantics,
+                bacnet_proxy: candidate.bacnet_proxy.clone(),
             });
         }
         let expected_station_revision = station.revision;
@@ -1079,10 +1338,10 @@ mod tests {
     use crate::point_binding_store::FbdPointBinding;
     use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
     use crate::station_model::{
-        Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
-        PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics,
-        ScalarType as StationScalar, Station, TransportBinding, TransportKind, UnitDimension,
-        STATION_MODEL_SCHEMA_VERSION,
+        BacnetSchedule, BacnetScheduleValueKind, Device, DriverInstance, DriverManifest, Network,
+        NetworkKind, Point, PointAccess, PointDirection, PointOwner, PointValueType, ProtocolId,
+        QualitySemantics, ScalarType as StationScalar, Station, TransportBinding, TransportKind,
+        UnitDimension, STATION_MODEL_SCHEMA_VERSION,
     };
     use crate::{
         standard_logic_block_registry, BlockTypeDescriptor, FbdGraph, GraphBlock, InputCardinality,
@@ -1161,6 +1420,7 @@ mod tests {
             access: PointAccess::ReadOnly,
             owner: PointOwner::Virtual,
             quality_semantics: QualitySemantics::NotProvidedBySource,
+            bacnet_proxy: None,
         };
         let derived = Point {
             id: "calc.temp".into(),
@@ -1179,6 +1439,7 @@ mod tests {
                 port_id: "OUT".into(),
             },
             quality_semantics: QualitySemantics::NotProvidedBySource,
+            bacnet_proxy: None,
         };
         let station = StationDomainDocument {
             schema_version: STATION_MODEL_SCHEMA_VERSION,
@@ -1193,6 +1454,7 @@ mod tests {
                 revision: 1,
                 networks: vec![],
                 points: vec![point, derived],
+                bacnet_schedules: vec![],
             }],
             discovery_inbox: vec![],
         };
@@ -1259,16 +1521,91 @@ mod tests {
                     host: "127.0.0.1".into(),
                     port: 5020,
                 },
+                bacnet_ports: vec![],
                 devices: vec![Device {
                     id: "device-1".into(),
                     name: "Simulator".into(),
                     revision: 1,
                     protocol_address: "127.0.0.1:5020/unit/1".into(),
+                    port_id: None,
                     origin: crate::station_model::DeviceOrigin::Unknown,
                     verified_identity: None,
                 }],
             }],
         });
+    }
+
+    fn add_bacnet_device(snapshot: &mut EngineeringConfigurationSnapshot) {
+        let document = &mut snapshot.stations[0];
+        document.driver_catalog.push(DriverManifest {
+            id: "bacnet-ip".into(),
+            version: 1,
+            protocol: ProtocolId("bacnet".into()),
+            supported_transports: vec![TransportKind::Ip],
+        });
+        document.stations[0].networks.push(Network {
+            id: "bacnet-network".into(),
+            name: "BACnet/IP".into(),
+            revision: 1,
+            kind: NetworkKind::Ip,
+            drivers: vec![DriverInstance {
+                id: "bacnet-driver".into(),
+                name: "BACnet/IP".into(),
+                revision: 1,
+                manifest_id: "bacnet-ip".into(),
+                manifest_version: 1,
+                transport: TransportBinding::Ip {
+                    host: "192.0.2.10".into(),
+                    port: 47808,
+                },
+                bacnet_ports: vec![],
+                devices: vec![Device {
+                    id: "bacnet-device".into(),
+                    name: "BACnet Device 1001".into(),
+                    revision: 1,
+                    protocol_address: "192.0.2.10:47808/device-instance/1001".into(),
+                    port_id: None,
+                    origin: crate::station_model::DeviceOrigin::Unknown,
+                    verified_identity: None,
+                }],
+            }],
+        });
+    }
+
+    fn bacnet_acceptance(generation: &str) -> PhysicalPointAcceptanceBatch {
+        PhysicalPointAcceptanceBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            network_id: "bacnet-network".into(),
+            driver_id: "bacnet-driver".into(),
+            device_id: "bacnet-device".into(),
+            device_protocol_address: "192.0.2.10:47808/device-instance/1001".into(),
+            protocol: "bacnet".into(),
+            expected_generation: generation.into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            points: vec![PhysicalPointCandidate {
+                id: "bacnet.ai.7".into(),
+                name: "Supply Air Temperature".into(),
+                value_type: PointValueType {
+                    scalar: StationScalar::F64,
+                    dimension: UnitDimension::Temperature,
+                    unit_code: "degC".into(),
+                },
+                source_binding: "bacnet://device/1001/object/0:7/property/85".into(),
+                quality_semantics: QualitySemantics::ReportedBySource,
+                bacnet_proxy: Some(BacnetProxyExt {
+                    device_instance: 1001,
+                    object_type: 0,
+                    object_instance: 7,
+                    property_id: 85,
+                    array_index: None,
+                    write_priority: 16,
+                }),
+            }],
+        }
     }
 
     fn modbus_acceptance(generation: &str) -> PhysicalPointAcceptanceBatch {
@@ -1295,8 +1632,186 @@ mod tests {
                 },
                 source_binding: "holding_register:40001".into(),
                 quality_semantics: QualitySemantics::ReportedBySource,
+                bacnet_proxy: None,
             }],
         }
+    }
+
+    #[test]
+    fn bacnet_physical_candidate_requires_matching_typed_proxy_binding() {
+        let proxy = BacnetProxyExt {
+            device_instance: 1001,
+            object_type: 0,
+            object_instance: 7,
+            property_id: 85,
+            array_index: None,
+            write_priority: 16,
+        };
+        let mut candidate = PhysicalPointCandidate {
+            id: "bacnet.ai.7".into(),
+            name: "Supply Air Temperature".into(),
+            value_type: PointValueType {
+                scalar: StationScalar::F64,
+                dimension: UnitDimension::Temperature,
+                unit_code: "degC".into(),
+            },
+            source_binding: "bacnet://device/1001/object/0:7/property/85".into(),
+            quality_semantics: QualitySemantics::ReportedBySource,
+            bacnet_proxy: Some(proxy.clone()),
+        };
+        assert!(physical_candidate_binding_matches_protocol(
+            "bacnet", &candidate
+        ));
+
+        candidate.source_binding.push_str("/array/0");
+        assert!(!physical_candidate_binding_matches_protocol(
+            "bacnet", &candidate
+        ));
+        candidate.source_binding = "bacnet://device/1001/object/0:7/property/85".into();
+        candidate.bacnet_proxy = None;
+        assert!(!physical_candidate_binding_matches_protocol(
+            "bacnet", &candidate
+        ));
+
+        candidate.bacnet_proxy = Some(proxy);
+        assert!(!physical_candidate_binding_matches_protocol(
+            "modbus_tcp",
+            &candidate
+        ));
+    }
+
+    #[test]
+    fn accepts_bacnet_point_with_proxy_ext_and_rejects_duplicate_object_binding() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+
+        let committed = store
+            .accept_physical_input_points(
+                "generation-2",
+                &bacnet_acceptance("generation-1"),
+                "engineer",
+                &registry,
+            )
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-2");
+
+        let (generation, loaded, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        let point = loaded.stations[0].stations[0]
+            .points
+            .iter()
+            .find(|point| point.id == "bacnet.ai.7")
+            .unwrap();
+        assert_eq!(point.access, PointAccess::ReadOnly);
+        assert_eq!(
+            point.bacnet_proxy,
+            Some(BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 0,
+                object_instance: 7,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            })
+        );
+
+        let mut duplicate = bacnet_acceptance("generation-2");
+        duplicate.expected_document_revision = 2;
+        duplicate.expected_station_revision = 2;
+        duplicate.points[0].id = "bacnet.ai.7.duplicate".into();
+        // Niagara identity excludes write priority; changing it must not
+        // create a second point for the same Object/Property/Array Index.
+        duplicate.points[0]
+            .bacnet_proxy
+            .as_mut()
+            .unwrap()
+            .write_priority = 15;
+        assert!(store
+            .accept_physical_input_points("generation-3", &duplicate, "engineer", &registry)
+            .is_err());
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-2"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn imports_bacnet_schedule_into_station_with_generation_fencing() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+        let request = BacnetScheduleAcceptance {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "bacnet-driver".into(),
+            device_id: "bacnet-device".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            schedule: BacnetSchedule {
+                id: "bacnet.schedule.7".into(),
+                name: "Occupied Schedule".into(),
+                revision: 1,
+                driver_id: "bacnet-driver".into(),
+                device_id: "bacnet-device".into(),
+                device_instance: 1001,
+                object_instance: 7,
+                protocol_revision: 4,
+                value_kind: BacnetScheduleValueKind::Boolean,
+                schedule_default: Some(serde_json::json!({
+                    "value_type": "boolean",
+                    "value": false
+                })),
+                present_value: None,
+                weekly_schedule: Some(serde_json::json!({
+                    "value_type": "weekly_schedule",
+                    "value": []
+                })),
+                exception_count: 0,
+                exception_events: vec![],
+                reference_list: None,
+            },
+        };
+        let committed = store
+            .accept_bacnet_schedule("generation-2", &request, "engineer", &registry)
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-2");
+        let (generation, loaded, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert_eq!(actor, "engineer");
+        let document = &loaded.stations[0];
+        let station = &document.stations[0];
+        assert_eq!(document.revision, 2);
+        assert_eq!(station.revision, 2);
+        assert_eq!(loaded.bindings[0].revision, 2);
+        assert_eq!(loaded.bindings[0].station_document_revision, 2);
+        assert_eq!(loaded.bindings[0].station_revision, 2);
+        assert_eq!(station.bacnet_schedules, vec![request.schedule.clone()]);
+
+        let mut duplicate = request;
+        duplicate.expected_generation = "generation-2".into();
+        duplicate.expected_document_revision = 2;
+        duplicate.expected_station_revision = 2;
+        assert!(store
+            .accept_bacnet_schedule("generation-3", &duplicate, "engineer", &registry)
+            .is_err());
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-2"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1423,6 +1938,7 @@ mod tests {
                 source_driver_id: "driver-1".into(),
                 protocol: ProtocolId("modbus".into()),
                 protocol_address: "127.0.0.1:5020/unit/1".into(),
+                port_id: None,
                 origin: crate::station_model::DeviceOrigin::Unknown,
                 observed_at_unix_ms: 1_800_000_000_000,
                 confidence_basis_points: 10_000,
@@ -1478,6 +1994,7 @@ mod tests {
             source_driver_id: "driver-1".into(),
             protocol: ProtocolId("modbus".into()),
             protocol_address: "127.0.0.1:5020/unit/7".into(),
+            port_id: None,
             origin: crate::station_model::DeviceOrigin::Simulator,
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 9_500,
@@ -1596,6 +2113,7 @@ mod tests {
                 source_driver_id: "driver-1".into(),
                 protocol: ProtocolId("modbus".into()),
                 protocol_address: "127.0.0.1:5020/unit/7".into(),
+                port_id: None,
                 origin: crate::station_model::DeviceOrigin::Unknown,
                 observed_at_unix_ms: 1_800_000_000_000,
                 confidence_basis_points: 9_500,
@@ -1656,6 +2174,7 @@ mod tests {
             source_driver_id: "driver-1".into(),
             protocol: ProtocolId("modbus".into()),
             protocol_address: "127.0.0.1:5020/unit/1".into(),
+            port_id: None,
             origin: crate::station_model::DeviceOrigin::Unknown,
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 10_000,

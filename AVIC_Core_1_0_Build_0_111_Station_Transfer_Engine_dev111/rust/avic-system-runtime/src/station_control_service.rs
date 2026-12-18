@@ -21,12 +21,16 @@ use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
     WorkerIngressStats, WorkerPoint, WorkerPublishOutcome,
 };
-use std::collections::BTreeSet;
+use avic_engineering_core::bacnet_manager_contract::{NiagaraPollFrequency, NiagaraPollList};
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+type PendingBacnetPoll = (Option<NiagaraPollFrequency>, NiagaraPollList);
+type PendingBacnetPollQueue = Arc<Mutex<VecDeque<PendingBacnetPoll>>>;
 
 pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128;
 pub const DEFAULT_CONTROL_REPLY_TTL_NS: u64 = 2_000_000_000;
@@ -145,6 +149,10 @@ enum Command {
         point_ids: Vec<String>,
         response: SyncSender<StationPointSnapshotBatch>,
     },
+    QueueBacnetPollNow {
+        list: NiagaraPollList,
+        response: SyncSender<Result<(), crate::station_runtime::StationFbdError>>,
+    },
     RuntimeIdentity {
         response: SyncSender<StationRuntimeIdentitySnapshot>,
     },
@@ -213,6 +221,7 @@ pub struct StationRuntimeControlClient {
     sender: SyncSender<Command>,
     clock: StationMonotonicClock,
     accepting: Arc<Mutex<bool>>,
+    pending_bacnet_polls: PendingBacnetPollQueue,
 }
 
 /// Adapter used by Rust Host provisioning. It exposes only bounded
@@ -240,6 +249,15 @@ impl HostStationRuntimeControlAdapter {
 }
 
 impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeControlAdapter {
+    fn take_due_bacnet_poll_lists(
+        &self,
+        max_items: usize,
+    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, &'static str> {
+        self.client
+            .take_due_bacnet_poll_lists(max_items)
+            .map_err(|_| "station_runtime_bacnet_poll_drain_failed")
+    }
+
     fn register_worker_lane(
         &self,
         approval: DriverAdmissionApproval,
@@ -354,6 +372,55 @@ impl From<RuntimeControlError> for StationControlServiceError {
 }
 
 impl StationRuntimeControlClient {
+    /// Niagara forceRead/pollNow entry point. The Station owner validates and
+    /// queues the complete device-scoped PollList on its priority DIBS stack.
+    pub fn queue_bacnet_poll_now(
+        &self,
+        list: NiagaraPollList,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero()
+            || list.device_instance > 4_194_302
+            || list.entries.is_empty()
+            || list.entries.len() > 128
+            || list.entries.iter().any(|entry| {
+                entry.point_id.trim().is_empty()
+                    || entry.point_id.len() > 128
+                    || entry.device_instance != list.device_instance
+                    || entry.network_number != list.network_number
+            })
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::QueueBacnetPollNow {
+            list,
+            response: response_tx,
+        })?;
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
+            .map_err(|_| StationDataPlaneError::InvalidRequest)
+    }
+
+    /// Drain the bounded Niagara PollList outbox. The Host Control runtime
+    /// dispatches these batches to the BACnet Worker using the active fenced
+    /// Worker session; Station Runtime itself never performs Worker I/O.
+    pub fn take_due_bacnet_poll_lists(
+        &self,
+        max_items: usize,
+    ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, StationDataPlaneError> {
+        if max_items == 0 || max_items > 64 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let mut pending = self
+            .pending_bacnet_polls
+            .lock()
+            .map_err(|_| StationDataPlaneError::Stopped)?;
+        let count = max_items.min(pending.len());
+        Ok(pending.drain(..count).collect())
+    }
+
     fn enqueue_command(&self, command: Command) -> Result<(), StationDataPlaneError> {
         let accepting = self
             .accepting
@@ -931,14 +998,25 @@ impl StationRuntimeControlService {
         let (sender, receiver) = mpsc::sync_channel(STATION_CONTROL_QUEUE_CAPACITY);
         let thread_clock = clock.clone();
         let accepting = Arc::new(Mutex::new(true));
+        let pending_bacnet_polls = Arc::new(Mutex::new(VecDeque::new()));
+        let thread_pending_bacnet_polls = Arc::clone(&pending_bacnet_polls);
         let join = thread::Builder::new()
             .name("avic-station-runtime-control".to_owned())
-            .spawn(move || run_owner(runtime, ingress, receiver, thread_clock))?;
+            .spawn(move || {
+                run_owner(
+                    runtime,
+                    ingress,
+                    receiver,
+                    thread_clock,
+                    thread_pending_bacnet_polls,
+                )
+            })?;
         Ok(Self {
             client: StationRuntimeControlClient {
                 sender,
                 clock,
                 accepting,
+                pending_bacnet_polls,
             },
             join: Some(join),
         })
@@ -1019,6 +1097,7 @@ fn run_owner(
     mut ingress: WorkerIngressHub,
     receiver: Receiver<Command>,
     clock: StationMonotonicClock,
+    pending_bacnet_polls: PendingBacnetPollQueue,
 ) {
     loop {
         let wait = runtime
@@ -1032,6 +1111,7 @@ fn run_owner(
             Err(RecvTimeoutError::Timeout) => {
                 drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
                 run_due_fbd_scan(&mut runtime);
+                pump_due_bacnet_polls(&mut runtime, &pending_bacnet_polls, clock.now_ms());
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -1236,6 +1316,10 @@ fn run_owner(
             Command::PointSnapshot { point_id, response } => {
                 let _ = response.send(runtime.point_snapshot(&point_id));
             }
+            Command::QueueBacnetPollNow { list, response } => {
+                let result = runtime.queue_bacnet_poll_now(list);
+                let _ = response.send(result);
+            }
             Command::PointSnapshots {
                 point_ids,
                 response,
@@ -1306,14 +1390,47 @@ fn run_owner(
         }
         drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
         run_due_fbd_scan(&mut runtime);
+        pump_due_bacnet_polls(&mut runtime, &pending_bacnet_polls, clock.now_ms());
+    }
+}
+
+fn pump_due_bacnet_polls(
+    runtime: &mut StationRuntime,
+    pending: &PendingBacnetPollQueue,
+    now_monotonic_ms: u64,
+) {
+    let Ok(queue) = pending.lock() else {
+        eprintln!("AVIC BACnet PollList outbox lock poisoned; refusing to dispatch further polls");
+        runtime.fault_owner();
+        return;
+    };
+    // Leave headroom for the largest single pump (five DIBS plus three buckets).
+    if queue.len() > 248 {
+        return;
+    }
+    drop(queue);
+    match runtime.take_due_bacnet_poll_lists(now_monotonic_ms) {
+        Ok(due) => {
+            if let Ok(mut queue) = pending.lock() {
+                queue.extend(due);
+            } else {
+                eprintln!("AVIC BACnet PollList outbox lock poisoned; faulting Station");
+                runtime.fault_owner();
+            }
+        }
+        Err(crate::station_runtime::StationFbdError::InvalidRuntimeState(_)) => {}
+        Err(error) => {
+            eprintln!("AVIC BACnet PollList scheduler failed; faulting Station: {error:?}");
+            runtime.fault_owner();
+        }
     }
 }
 
 fn run_due_fbd_scan(runtime: &mut StationRuntime) {
     let now = Instant::now();
-    if !runtime
+    if runtime
         .next_fbd_deadline()
-        .is_some_and(|deadline| deadline <= now)
+        .is_none_or(|deadline| deadline > now)
     {
         return;
     }
@@ -2274,6 +2391,86 @@ mod tests {
             ),
             Err(StationDataPlaneError::NoActiveBinding)
         );
+        service.shutdown().unwrap();
+    }
+
+    #[test]
+    fn station_control_service_pumps_due_bacnet_poll_lists_to_bounded_outbox() {
+        let mut runtime = StationRuntime::new("station-a", 3).unwrap();
+        runtime
+            .configure_bacnet_poll_bucket(
+                NiagaraPollFrequency::Normal,
+                vec![NiagaraPollList {
+                    device_instance: 1001,
+                    network_number: 7,
+                    entries: vec![
+                        avic_engineering_core::bacnet_manager_contract::NiagaraPollEntry {
+                            point_id: "normal-point".into(),
+                            device_instance: 1001,
+                            network_number: 7,
+                            estimated_data_size: 20,
+                        },
+                    ],
+                    estimated_data_size: 20,
+                }],
+            )
+            .unwrap();
+        runtime.start().unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let client = service.client();
+        let host_adapter =
+            HostStationRuntimeControlAdapter::new(client.clone(), Duration::from_secs(1)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let due = loop {
+            let due = crate::host_control::StationRuntimeControlClient::take_due_bacnet_poll_lists(
+                &host_adapter,
+                8,
+            )
+            .unwrap();
+            if !due.is_empty() || Instant::now() >= deadline {
+                break due;
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].0, Some(NiagaraPollFrequency::Normal));
+        assert_eq!(due[0].1.device_instance, 1001);
+        assert_eq!(due[0].1.entries[0].point_id, "normal-point");
+        client
+            .queue_bacnet_poll_now(
+                NiagaraPollList {
+                    device_instance: 1002,
+                    network_number: 7,
+                    entries: vec![
+                        avic_engineering_core::bacnet_manager_contract::NiagaraPollEntry {
+                            point_id: "forced-point".into(),
+                            device_instance: 1002,
+                            network_number: 7,
+                            estimated_data_size: 20,
+                        },
+                    ],
+                    estimated_data_size: 20,
+                },
+                Duration::from_secs(1),
+            )
+            .unwrap();
+        let forced_deadline = Instant::now() + Duration::from_secs(1);
+        let forced = loop {
+            let forced =
+                crate::host_control::StationRuntimeControlClient::take_due_bacnet_poll_lists(
+                    &host_adapter,
+                    8,
+                )
+                .unwrap();
+            if !forced.is_empty() || Instant::now() >= forced_deadline {
+                break forced;
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(forced.len(), 1);
+        assert_eq!(forced[0].0, None);
+        assert_eq!(forced[0].1.entries[0].point_id, "forced-point");
         service.shutdown().unwrap();
     }
 

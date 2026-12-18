@@ -849,7 +849,9 @@ mod tests {
         }
         let mut bytes = fs::read(&path).unwrap();
         let index = bytes.iter().position(|b| *b == b'\n').unwrap() + 1;
-        bytes[index] = if bytes[index] == b'{' { b'[' } else { b'{' };
+        // Inject an invalid UTF-8 byte so the record is unambiguously
+        // corrupt regardless of the serialized JSON container shape.
+        bytes[index] = 0xff;
         fs::write(&path, bytes).unwrap();
         assert!(matches!(
             HostGenerationLedger::open(&path),

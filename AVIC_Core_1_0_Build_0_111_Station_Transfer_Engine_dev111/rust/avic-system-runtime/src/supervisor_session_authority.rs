@@ -12,6 +12,7 @@ use crate::host_control::{RuntimeHandshakeAttestation, SessionHandshakeAuthority
 use crate::ipc::WorkerScope;
 use crate::session_auth::{SessionContext, SessionReplayGuard, VerifiedSession};
 use crate::worker_registry::PreparedWorkerInstance;
+use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
@@ -21,8 +22,8 @@ use zeroize::Zeroize;
 pub trait StationControlIo: Read + Write + Send {}
 impl<T: Read + Write + Send> StationControlIo for T {}
 
-/// A single-use credential fetched from the service-owned SecretStore bridge.
-/// The exact context is provisioned out-of-band and is never accepted from IPC.
+/// A single-use ephemeral session credential bound to the exact verified
+/// Worker context. Neither its secret nor its context is accepted from IPC.
 pub struct SupervisorSessionCredential {
     pub key_id: String,
     pub context: SessionContext,
@@ -58,16 +59,49 @@ impl Drop for SupervisorSessionCredential {
 }
 
 /// Resolves a credential using the complete trusted Worker identity. A
-/// production implementation must read only service-owned SecretStore state
-/// and must not accept a key ID, context, or secret from the Worker itself.
+/// production implementation must use only service-owned credential state and
+/// must not accept a key ID, context, or secret from the Worker itself.
 pub trait SupervisorSessionCredentialSource: Send + Sync {
     fn resolve(
         &self,
         scope: &WorkerScope,
         prepared: &PreparedWorkerInstance,
+        artifact_id: &str,
         runtime_epoch: u64,
         process_identity: &ProcessIdentity,
     ) -> Result<SupervisorSessionCredential, &'static str>;
+
+    fn revoke(&self, _key_id: &str) -> Result<(), &'static str> {
+        Ok(())
+    }
+}
+
+struct SessionCredentialRevocationGuard<'a> {
+    source: &'a dyn SupervisorSessionCredentialSource,
+    key_id: String,
+    retain: bool,
+}
+
+impl<'a> SessionCredentialRevocationGuard<'a> {
+    fn new(source: &'a dyn SupervisorSessionCredentialSource, key_id: String) -> Self {
+        Self {
+            source,
+            key_id,
+            retain: false,
+        }
+    }
+
+    fn retain(&mut self) {
+        self.retain = true;
+    }
+}
+
+impl Drop for SessionCredentialRevocationGuard<'_> {
+    fn drop(&mut self) {
+        if !self.retain {
+            let _ = self.source.revoke(&self.key_id);
+        }
+    }
 }
 
 /// Verifies that the measured process identity still refers to the live Worker
@@ -82,6 +116,39 @@ pub trait LiveWorkerIdentityVerifier: Send + Sync {
     ) -> Result<(), &'static str>;
 }
 
+/// Production verifier backed by the OS process identity implementation used
+/// by WorkerSupervisor and the platform Data Plane endpoints. It pins the
+/// measured executable digest to the trusted WorkerRegistry descriptor before
+/// re-reading PID creation time and executable image from the operating system.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SupervisorProcessIdentityVerifier;
+
+impl LiveWorkerIdentityVerifier for SupervisorProcessIdentityVerifier {
+    fn verify_live_worker(
+        &self,
+        scope: &WorkerScope,
+        prepared: &PreparedWorkerInstance,
+        process_identity: &ProcessIdentity,
+    ) -> Result<(), &'static str> {
+        if scope.worker_id != prepared.spec.id
+            || scope.driver_instance_id != prepared.driver_instance_id
+            || process_identity.pid == 0
+            || process_identity.start_token == 0
+            || !process_identity
+                .executable_sha256
+                .eq_ignore_ascii_case(&prepared.spec.expected_executable_sha256)
+        {
+            return Err("supervisor_handshake_worker_identity_scope_mismatch");
+        }
+        let verified = crate::process_host::verify_process_identity(process_identity)
+            .map_err(|_| "supervisor_handshake_live_process_identity_unavailable")?;
+        if !verified {
+            return Err("supervisor_handshake_live_process_identity_mismatch");
+        }
+        Ok(())
+    }
+}
+
 /// Connects to the Station Runtime control endpoint. Implementations MUST
 /// authenticate the Runtime OS peer and wrap all I/O in one absolute deadline.
 pub trait StationRuntimeTransportConnector: Send + Sync {
@@ -92,7 +159,7 @@ pub trait StationRuntimeTransportConnector: Send + Sync {
     ) -> io::Result<Box<dyn StationControlIo>>;
 }
 
-/// Concrete protocol authority. Platform-specific transport and SecretStore
+/// Concrete protocol authority. Platform-specific transport and credential
 /// adapters are injected; absence of either means no production authority can
 /// be constructed. Replay history is retained for this Supervisor lifetime.
 pub struct SupervisorSessionHandshakeAuthority {
@@ -100,6 +167,7 @@ pub struct SupervisorSessionHandshakeAuthority {
     identity: Arc<dyn LiveWorkerIdentityVerifier>,
     transport: Arc<dyn StationRuntimeTransportConnector>,
     replay_guard: Mutex<SessionReplayGuard>,
+    active_credentials: Mutex<BTreeMap<String, String>>,
     lease_duration_ms: u64,
 }
 
@@ -120,6 +188,7 @@ impl SupervisorSessionHandshakeAuthority {
             identity,
             transport,
             replay_guard: Mutex::new(replay_guard),
+            active_credentials: Mutex::new(BTreeMap::new()),
             lease_duration_ms,
         })
     }
@@ -129,6 +198,7 @@ fn validate_credential_scope(
     context: &SessionContext,
     scope: &WorkerScope,
     prepared: &PreparedWorkerInstance,
+    artifact_id: &str,
     runtime_epoch: u64,
     capability_digest: &[u8; 32],
 ) -> Result<(), &'static str> {
@@ -141,6 +211,7 @@ fn validate_credential_scope(
         || context.worker_id != scope.worker_id
         || context.driver_instance_id != scope.driver_instance_id
         || context.driver_instance_id != prepared.driver_instance_id
+        || context.artifact_id != artifact_id
         || context.generation != prepared.artifact_generation
         || context.epoch != runtime_epoch
         || capability_digest.iter().all(|byte| *byte == 0)
@@ -155,6 +226,7 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
         &self,
         scope: &WorkerScope,
         prepared: &PreparedWorkerInstance,
+        artifact_id: &str,
         runtime_epoch: u64,
         process_identity: &ProcessIdentity,
     ) -> Result<RuntimeHandshakeAttestation, &'static str> {
@@ -173,13 +245,22 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
         self.identity
             .verify_live_worker(scope, prepared, process_identity)?;
 
-        let mut credential =
-            self.credentials
-                .resolve(scope, prepared, runtime_epoch, process_identity)?;
+        let mut credential = self.credentials.resolve(
+            scope,
+            prepared,
+            artifact_id,
+            runtime_epoch,
+            process_identity,
+        )?;
+        let mut credential_guard = SessionCredentialRevocationGuard::new(
+            self.credentials.as_ref(),
+            credential.key_id.clone(),
+        );
         validate_credential_scope(
             &credential.context,
             scope,
             prepared,
+            artifact_id,
             runtime_epoch,
             &credential.capability_digest,
         )?;
@@ -232,10 +313,35 @@ impl SessionHandshakeAuthority for SupervisorSessionHandshakeAuthority {
             protocol_version: context.protocol_version,
             lease_duration_ms: self.lease_duration_ms,
         };
+        let worker_id = context.worker_id.clone();
+        let key_id = credential.key_id.clone();
+        let mut active = self
+            .active_credentials
+            .lock()
+            .map_err(|_| "supervisor_handshake_credential_registry_poisoned")?;
+        if let Some(previous) = active.get(&worker_id) {
+            if previous != &key_id {
+                self.credentials.revoke(previous)?;
+            }
+        }
+        active.insert(worker_id, key_id);
+        credential_guard.retain();
         Ok(RuntimeHandshakeAttestation {
             descriptor,
             verified_session,
         })
+    }
+
+    fn revoke_worker_credentials(&self, worker_id: &str) -> Result<(), &'static str> {
+        let key_id = self
+            .active_credentials
+            .lock()
+            .map_err(|_| "supervisor_handshake_credential_registry_poisoned")?
+            .remove(worker_id);
+        if let Some(key_id) = key_id {
+            self.credentials.revoke(&key_id)?;
+        }
+        Ok(())
     }
 }
 
@@ -301,7 +407,8 @@ mod tests {
     #[test]
     fn credential_scope_accepts_exact_station_worker_driver_generation_and_epoch() {
         let (scope, prepared) = fixtures();
-        validate_credential_scope(&context(), &scope, &prepared, 11, &[1; 32]).unwrap();
+        validate_credential_scope(&context(), &scope, &prepared, "artifact-1", 11, &[1; 32])
+            .unwrap();
     }
 
     #[test]
@@ -309,26 +416,75 @@ mod tests {
         let (scope, prepared) = fixtures();
         let mut ctx = context();
         ctx.station_id = "other-station".into();
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err()
+        );
         let mut ctx = context();
         ctx.worker_id = "other-worker".into();
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err()
+        );
         let mut ctx = context();
         ctx.driver_instance_id = "other-driver".into();
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err()
+        );
         let mut ctx = context();
         ctx.generation = 8;
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err()
+        );
         let mut ctx = context();
         ctx.epoch = 12;
-        assert!(validate_credential_scope(&ctx, &scope, &prepared, 11, &[1; 32]).is_err());
+        assert!(
+            validate_credential_scope(&ctx, &scope, &prepared, "artifact-1", 11, &[1; 32]).is_err()
+        );
+        assert!(validate_credential_scope(
+            &context(),
+            &scope,
+            &prepared,
+            "different-artifact",
+            11,
+            &[1; 32]
+        )
+        .is_err());
     }
 
     #[test]
     fn rejects_empty_capability_digest_and_invalid_runtime_epoch() {
         let (scope, prepared) = fixtures();
-        assert!(validate_credential_scope(&context(), &scope, &prepared, 11, &[0; 32]).is_err());
-        assert!(validate_credential_scope(&context(), &scope, &prepared, 0, &[1; 32]).is_err());
+        assert!(validate_credential_scope(
+            &context(),
+            &scope,
+            &prepared,
+            "artifact-1",
+            11,
+            &[0; 32]
+        )
+        .is_err());
+        assert!(validate_credential_scope(
+            &context(),
+            &scope,
+            &prepared,
+            "artifact-1",
+            0,
+            &[1; 32]
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn live_worker_verifier_rejects_identity_outside_trusted_registry_scope() {
+        let (scope, prepared) = fixtures();
+        let identity = ProcessIdentity {
+            pid: 1,
+            start_token: 1,
+            executable_sha256: "c".repeat(64),
+        };
+        assert_eq!(
+            SupervisorProcessIdentityVerifier.verify_live_worker(&scope, &prepared, &identity),
+            Err("supervisor_handshake_worker_identity_scope_mismatch")
+        );
     }
 
     #[test]
@@ -355,6 +511,7 @@ mod tests {
             &self,
             _: &WorkerScope,
             _: &PreparedWorkerInstance,
+            _: &str,
             _: u64,
             _: &ProcessIdentity,
         ) -> Result<SupervisorSessionCredential, &'static str> {

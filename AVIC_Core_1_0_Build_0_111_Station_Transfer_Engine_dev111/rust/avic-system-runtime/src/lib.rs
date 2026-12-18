@@ -23,6 +23,7 @@ pub mod driver_admission;
 pub mod driver_instance;
 mod epoch;
 pub mod fbd_runtime;
+pub mod history_archive;
 pub mod host_control;
 #[cfg(windows)]
 pub mod host_control_named_pipe;
@@ -64,8 +65,12 @@ pub mod station_ingress;
 pub mod station_manifest_set;
 pub mod station_runtime;
 pub mod station_runtime_node;
+#[cfg(target_os = "linux")]
+pub mod station_runtime_owner_linux;
 pub mod station_transfer_preflight;
 pub mod supervisor_session_authority;
+#[cfg(target_os = "linux")]
+pub mod supervisor_session_credentials_linux;
 #[cfg(target_os = "linux")]
 pub mod supervisor_station_transport_linux;
 #[cfg(windows)]
@@ -454,6 +459,8 @@ struct ManagedWorker {
     outbound_sequence: u64,
     outstanding_requests: BTreeMap<String, Instant>,
     initialize_correlation_id: Option<String>,
+    /// Correlations of startup replies already validated by the lifecycle state machine.
+    completed_startup_correlations: BTreeSet<String>,
     pending_stop_ack: Option<StopAckExpectation>,
     startup_phase: StartupPhase,
     /// READY is a provisioning barrier until Host resumes configure/start.
@@ -502,6 +509,7 @@ impl ManagedWorker {
             outbound_sequence: 0,
             outstanding_requests: BTreeMap::new(),
             initialize_correlation_id: None,
+            completed_startup_correlations: BTreeSet::new(),
             pending_stop_ack: None,
             startup_phase: if startup_enabled {
                 StartupPhase::NeedInitialize
@@ -576,6 +584,11 @@ impl ManagedWorker {
         }
 
         let is_stop_ack = envelope.kind == "stop_ack";
+        let startup_ack_correlation = (!is_stop_ack
+            && self.startup_phase != StartupPhase::Complete
+            && matches!(envelope.kind.as_str(), "ready" | "configured" | "status"))
+        .then(|| envelope.correlation_id.clone())
+        .flatten();
         if is_stop_ack {
             let expected = self
                 .pending_stop_ack
@@ -729,6 +742,9 @@ impl ManagedWorker {
                 return Err(SupervisorError::Ipc(
                     "unsolicited or stale heartbeat ACK".to_owned(),
                 ));
+            }
+            if let Some(startup_ack) = startup_ack_correlation {
+                self.completed_startup_correlations.insert(startup_ack);
             }
             self.outstanding_requests.remove(correlation_id);
         } else if envelope.kind == "heartbeat_ack" {
@@ -1661,6 +1677,55 @@ pub struct WatchdogEvent {
     pub detail: Option<String>,
 }
 
+/// Only bounded, non-mutating protocol operations may cross this path.
+/// Physical writes are intentionally absent and remain Command Engine-owned.
+fn is_approved_read_only_worker_command(kind: &str) -> bool {
+    matches!(
+        kind,
+        "discover"
+            | "read"
+            | "poll_batch"
+            | "enumerate_point_objects"
+            | "discover_point_properties"
+            | "discover_point_array_elements"
+            | "discover_point_facets"
+            | "check_point_priority_array"
+            | "read_history"
+    )
+}
+
+#[cfg(test)]
+mod worker_command_contract_tests {
+    use super::is_approved_read_only_worker_command;
+
+    #[test]
+    fn permits_only_explicit_non_mutating_discovery_and_history_commands() {
+        for kind in [
+            "discover",
+            "read",
+            "poll_batch",
+            "enumerate_point_objects",
+            "discover_point_properties",
+            "discover_point_array_elements",
+            "discover_point_facets",
+            "check_point_priority_array",
+            "read_history",
+        ] {
+            assert!(is_approved_read_only_worker_command(kind), "{kind}");
+        }
+        for kind in [
+            "",
+            "write_property",
+            "write_point",
+            "schedule_export",
+            "reinitialize_device",
+            "unknown",
+        ] {
+            assert!(!is_approved_read_only_worker_command(kind), "{kind}");
+        }
+    }
+}
+
 /// Owns isolated child processes. It never interprets protocol payloads.
 pub struct WorkerSupervisor {
     workers: BTreeMap<String, ManagedWorker>,
@@ -2517,7 +2582,7 @@ impl WorkerSupervisor {
         payload: serde_json::Value,
         timeout: Duration,
     ) -> Result<Vec<u8>, SupervisorError> {
-        if kind != "discover"
+        if !is_approved_read_only_worker_command(kind)
             || !payload.is_object()
             || timeout.is_zero()
             || timeout > Duration::from_secs(30)
@@ -2571,6 +2636,22 @@ impl WorkerSupervisor {
             SupervisorError::Ipc(format!("Worker command serialization failed: {error}"))
         })?;
         self.send_frame_with_timeout(id, &body, timeout)?;
+        // The lifecycle dispatcher validates startup replies before commands run.
+        // Its mailbox can still contain those already-consumed replies, so drain
+        // only exact correlations accepted by that state machine.
+        if let Some(worker) = self.workers.get_mut(id) {
+            worker.inbound_mailbox.retain(|frame| {
+                let Ok(envelope) = IpcEnvelope::parse(frame) else {
+                    return true;
+                };
+                let is_completed_startup_reply =
+                    envelope.correlation_id.as_ref().is_some_and(|correlation| {
+                        worker.completed_startup_correlations.contains(correlation)
+                    }) && matches!(envelope.kind.as_str(), "ready" | "configured" | "status");
+                !is_completed_startup_reply
+            });
+            worker.inbound_mailbox_bytes = worker.inbound_mailbox.iter().map(Vec::len).sum();
+        }
         let deadline = Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -2584,13 +2665,26 @@ impl WorkerSupervisor {
                     if response.correlation_id.as_deref() == Some(message_id.as_str()) {
                         return Ok(frame);
                     }
-                    if response.kind == "heartbeat_ack" {
+                    // A lifecycle reply can still be queued in the raw reader after
+                    // startup validation. Ignore only exact correlations already
+                    // accepted by the startup state machine.
+                    let is_completed_startup_reply = self.workers.get(id).is_some_and(|worker| {
+                        response.correlation_id.as_ref().is_some_and(|correlation| {
+                            worker.completed_startup_correlations.contains(correlation)
+                        }) && matches!(response.kind.as_str(), "ready" | "configured" | "status")
+                    });
+                    if is_completed_startup_reply || response.kind == "heartbeat_ack" {
                         continue;
                     }
-                    return Err(SupervisorError::Ipc(
-                        "Worker returned an unexpected response while Discovery was outstanding"
-                            .to_owned(),
-                    ));
+                    return Err(SupervisorError::Ipc(format!(
+                        "Worker returned unexpected frame while {kind} was outstanding: kind={}, message_id={}, correlation_id={:?}, expected_correlation_id={}, startup_phase={:?}, startup_correlation_id={:?}",
+                        response.kind,
+                        response.message_id,
+                        response.correlation_id,
+                        message_id,
+                        self.workers.get(id).map(|worker| worker.startup_phase),
+                        self.workers.get(id).and_then(|worker| worker.startup_correlation_id.clone())
+                    )));
                 }
                 None => {
                     let events = self.watchdog_tick();

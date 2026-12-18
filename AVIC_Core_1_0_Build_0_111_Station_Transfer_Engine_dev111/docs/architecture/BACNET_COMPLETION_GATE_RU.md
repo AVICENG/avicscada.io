@@ -1,0 +1,95 @@
+# BACnet completion gate — AVIC
+
+Статус: **IN PROGRESS — не объявлять завершённым до прохождения всех acceptance gates**.  
+Рабочая ветка: `work/bacnet-manager-contracts`; PR #271.  
+Reference: `reference/niagara-materials-archive/niagara/modules/bacnet-rt.jar`, `bacnet-wb.jar`, `bacnet-ux.jar` и связанные Niagara XML/classes.  
+Реализация: Rust owns engineering/runtime/control; C owns BACnet protocol I/O; HTML5 presents the canonical Rust tree. No Java runtime and no Python runtime/test/CI dependencies.
+
+## Verified code inventory at the audit point
+
+| Capability | Source evidence | Current status |
+|---|---|---|
+| BACnet/IP C worker lifecycle, strict IPC, discovery, ReadProperty | `native-workers/bacnet-c-worker/src/main.c` | Implemented code paths; exact-head CI and hardware acceptance must be separately evidenced |
+| Device discovery observations and conflict detection | same `main.c`, `do_discover` | Implemented bounded observation path; Rust manager promotion/tree E2E must be proven |
+| Object_List enumeration and Niagara Learn behavior | same `main.c`, `do_enumerate_point_objects` | Implemented code path; verify all object/property cases against archive |
+| RPM planning and adaptive group fallback | `bacnet_rpm_plan.c`, `main.c`, Rust Host Control | Implemented code path; Host Control now retries the same device-scoped PollList with ReadProperty on Niagara Reject 9; Reject 1 APDU reduction/split retry and persistent per-device capability cache remain open |
+| Selected point property discovery, facets, array elements, priority array check | same `main.c` | Implemented code paths; verify complete Niagara class/property semantics |
+| Typed application values | `value_codec.c` | Scalar/sequence codec exists; complex constructed BACnet values (including schedules) need dedicated codecs |
+| TrendLog ReadRange | same `main.c`; Rust `bacnet_manager_contract.rs` | ReadRange path exists; import, timestamp/status fidelity, paging and Station Historian E2E remain gates |
+| BACnet manager descriptors and Niagara operation/property plans | Rust `bacnet_manager_contract.rs` | Contracts and unit tests exist; not proof of complete executable manager workflows |
+| BACnet Schedule Import/Export | Rust `bacnet_manager_contract.rs` | Property selection, type probes, detail-read plan and export write plan exist; C protocol schedule decode/read and authorized write workflow are not yet integrated |
+| Physical WriteProperty / priority commands | C worker currently returns `WRITE_DISABLED` | Intentionally closed; no physical write until Command Engine, RBAC, LEASE→ARB→VALID, audit, interlocks, timeout ambiguity and physical readback are end-to-end proven |
+| BACnet MS/TP | `native-workers/bacnet-mstp-c-worker/src/mstp_*.c` | Frame/FSM/MAC modules and tests exist; executable `main.c` is explicitly not operational pending license/HAL/serial lease/supervisor/data-plane integration |
+| Rust Station Runtime telemetry | common Worker Data Plane + BACnet telemetry publisher | Publisher exists; exact end-to-end BACnet worker → authenticated ingress → canonical Point Runtime proof is a required gate |
+| HTML5 BACnet managers/tree | Rust manager contracts describe Niagara manager roles | Must prove live manager operations bind to canonical Rust objects; descriptors alone are not a completed UI |
+
+## Completion sequence — do not skip
+
+### A. BACnet/IP device and point manager
+- [ ] Exact Niagara reference members identified for Device Manager, Point Manager, discovery jobs, property metadata and inbox promotion.
+- [ ] Discovery result provenance, duplicate Device Instance conflicts and address changes are retained.
+- [ ] Device candidate preview/accept creates canonical Rust device/network objects with RBAC and audit.
+- [ ] Object_List, object identifiers, object names, required properties, facets, array elements and priority-array inspection are parity-tested.
+- [ ] Point Learn creates canonical Rust points; no parallel driver-local point store.
+- [ ] ReadPropertyMultiple negotiation, segmented/single/grouped request strategy and per-property fallback tested with ACK/Error/Abort/Reject/timeout and malformed/late replies. (Reject 9 immediate ReadProperty retry is implemented in Host Control; persistent per-device disable and Reject 1 adaptive APDU/split remain open.)
+- [ ] Poll scheduler is bounded, fair, cancellable and isolated per device; no full Object_List scan on each poll. (Station Runtime timer → bounded PollList outbox and pollNow/DIBS enqueue exist; the production Host dispatcher still needs to drain the outbox, map canonical ProxyExt bindings, and return correlated results.)
+- [ ] BACnet Status_Flags (in_alarm, fault, overridden, out_of_service) remain separate protocol facts and are mapped by Rust Point Runtime policy; communication failure is not confused with a device status flag.
+
+### B. BACnet history
+- [ ] TrendLog and TrendLogMultiple discovery matches Niagara manager behavior.
+- [ ] ReadRange by sequence/time/position has bounded page sizes, no gaps/duplicates, and deterministic continuation.
+- [ ] LogRecord timestamp, datum, status flags and error markers decode without loss.
+- [ ] Runtime history admission, archive persistence and UI history view are tested end-to-end.
+
+### C. BACnet Schedule Import
+- [ ] Discover Schedule and Calendar candidates; apply Niagara protocol-revision property selection.
+- [ ] Read Schedule_Default (where supported), Weekly_Schedule indices 1..7, Exception_Schedule count index 0 and entries 1..N.
+- [ ] Decode constructed BACnet TimeValue, DailySchedule, SpecialEvent, CalendarEntry and date/date-range/weekday-range forms; reject malformed, unsupported and oversized encodings.
+- [ ] Infer schedule value/reference type using Niagara probe order; retain priority, event period, calendar references, time/value pairs and default value.
+- [ ] Preview imported schedule before promotion; validate timezone, date ranges, duplicate events, out-of-range times and unsupported values.
+- [ ] Promote to canonical Rust Schedule model and Scheduler with provenance and audit; no direct C ownership of schedules.
+
+### D. BACnet Schedule Export and command safety
+- [ ] Export planning matches Niagara property and array ordering.
+- [ ] WriteProperty encoding for supported schedule/calendar structures is golden-vector tested against the reference semantics and independent BACnet simulator.
+- [ ] Write path is implemented only through Rust Command Engine; C worker receives a narrowly scoped, authorized, fenced operation.
+- [ ] BACnet priority array, relinquish default, NULL relinquish, priority 1..16, arbitration, write ACK vs physical readback, uncertain outcome and safe retry policy are tested.
+- [ ] Audit records actor, object/property, requested value, priority, authorization, protocol result and readback.
+- [ ] Until all previous gates pass, physical write remains disabled.
+
+### E. BACnet MS/TP
+- [ ] Resolve approved stack/license profile; no GPL/Apache incompatibility is guessed.
+- [ ] Implement actual RS-485 HAL and exclusive Rust serial port lease.
+- [ ] Connect existing frame parser, MAC and FSM to real RX/TX, token timing, poll-for-master, reply timeout, retry and bus recovery.
+- [ ] Integrate Supervisor lifecycle, generation/epoch fencing and common authenticated Data Plane.
+- [ ] Linux/Windows supported hardware path and physical RS-485 acceptance pass; unsupported host/adapter combinations fail closed.
+
+### F. Whole-driver acceptance
+- [ ] Niagara XML/JAR/classes evidence linked to each behavior row.
+- [ ] Rust/C golden vectors, negative/fuzz tests and simulator E2E pass.
+- [ ] Exact HEAD Linux and Windows format/build/test/lint CI pass.
+- [ ] Runtime restart, stale generation, worker crash, network loss, queue overflow, reconnect and duplicate/out-of-order responses pass.
+- [ ] HTML5 tree shows the same canonical Station objects and manager states as Rust; discovery candidates are not silently auto-accepted.
+- [ ] No Java/Python runtime, fallback, harness, config, CI or release dependency.
+- [ ] Hardware soak/field acceptance recorded separately from simulator results.
+
+## Reporting rule
+
+Do not publish a completion percentage from code presence, manager descriptors or unit tests alone. Report each row as: `implemented`, `unit-tested`, `simulator-tested`, `runtime-integrated`, `hardware-accepted`. Overall BACnet completion is reached only when all required rows have the evidence appropriate to their risk. Read-only BACnet/IP and BACnet MS/TP are separate readiness states; Schedule Export and physical commands must not be described as ready while they remain fail-closed.
+
+### Последний CI-разбор — 2026-12-16
+
+На HEAD `ba77b389695ec1769698457d36e7ad727b62dd7e` Linux/Windows Rust jobs и BACnet/IP integration jobs остановились на ошибке компиляции `E0573` в `transactional_engineering_store.rs:83`: поле `bacnet_proxy: None` ошибочно попало в объявление `PhysicalPointCandidate` как поле-типа. Поле удалено из объявления; реальные `Point` fixtures сохраняют `bacnet_proxy: None`. На том же HEAD нативные BACnet/IP C tests прошли 9/9, BACnet MS/TP foundation прошёл Linux и Windows, Architecture Gate, Rust-only Release Guard, Worker Data Plane SDK и HTML5 Engineering Tree прошли. После исправления требуется новый подтверждённый CI на актуальном HEAD; предыдущие compile failures не считать устранёнными до повторного прогона.
+
+### Обновление 2026-12-18 — Niagara Point Learn и постраничная агрегация
+
+Проверка выполнена по bacnet-rt.jar, bacnet-wb.jar, bacnet-ux.jar из niagara.zip, включая bytecode BBacnetDiscoverJob, BBacnetDiscoverPointsJob, PointLearn.toTypes(), PointLearn.isExisting() и BacnetDiscoveryUtil.
+
+- Rust Learn aggregation строго сравнивает на всех страницах только device capabilities: RPM support, segmentation transmit support, remote/local/negotiated max APDU.
+- rpm_initial_group_size, rpm_plan_mode, object_name_strategy, learn_properties_strategy считаются page-local planning metadata. При различиях aggregate получает mixed; переход обратно к стратегии первой страницы не сбрасывает mixed.
+- Регрессионный тест покрывает последовательность rpm_single_unsegmented → rpm_apdu_groups → rpm_single_unsegmented, изменение initial group size и отказ при изменении negotiated APDU.
+- BACnet simulator E2E применяет то же правило агрегации, а не сравнивает page-local metadata как характеристики устройства. Fixture содержит короткие имена, длинные имена и короткие имена на последующих страницах; длинные Description сохранены для проверки Host response backoff.
+- HTML Point Learn применяет Niagara PropertyInfo.facetControl: no → без point facets, units → только units, остальные допустимые значения → все доступные facets. priPV остаётся отдельной manager-функцией и не смешивается с обычными point facets.
+- Facet-значения теперь видны на строках свойств Learn. Их полное сохранение в canonical Station Point и Niagara-equivalent engineering-unit mapping остаются отдельной задачей; отображение facet-данных не считается завершённой записью facets в Station Model.
+
+Изменения находятся в PR #271. Кодовый снимок реализации — commit 1856391f4448e0bc1d42231cdf6ad2feec35a103; эта запись — последующий docs-only commit. Обязательный CI должен быть подтверждён на новом exact HEAD; не повышать статус BACnet до simulator PASS.

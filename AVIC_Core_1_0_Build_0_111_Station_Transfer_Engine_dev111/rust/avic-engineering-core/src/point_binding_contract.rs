@@ -461,6 +461,7 @@ mod tests {
                         access: PointAccess::ReadOnly,
                         owner: PointOwner::Virtual,
                         quality_semantics: QualitySemantics::NotProvidedBySource,
+                        bacnet_proxy: None,
                     },
                     Point {
                         id: "supply.temp".into(),
@@ -479,8 +480,10 @@ mod tests {
                             port_id: "OUT".into(),
                         },
                         quality_semantics: QualitySemantics::DerivedFromInputs,
+                        bacnet_proxy: None,
                     },
                 ],
+                bacnet_schedules: vec![],
             }],
             discovery_inbox: vec![],
         };

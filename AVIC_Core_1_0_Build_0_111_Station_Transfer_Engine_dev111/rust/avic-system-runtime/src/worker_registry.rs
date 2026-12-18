@@ -134,6 +134,7 @@ impl PreparedWorkerInstance {
                 &["group_address", "dpt", "point_id"]
             } else {
                 &[
+                    "device_instance",
                     "object_type",
                     "object_instance",
                     "property_id",
@@ -183,7 +184,7 @@ impl PreparedWorkerInstance {
                         .and_then(serde_json::Value::as_u64)
                         .filter(|value| *value <= 65535)
                         .ok_or_else(|| invalid("Modbus point binding address is invalid"))?;
-                    (unit_id, function, address, 0)
+                    (unit_id, function, address, 0, 0)
                 } else if is_knx {
                     let group_address = object
                         .get("group_address")
@@ -195,8 +196,15 @@ impl PreparedWorkerInstance {
                         .and_then(serde_json::Value::as_str)
                         .filter(|value| matches!(*value, "1.001" | "5.001" | "9.001" | "14.000"))
                         .ok_or_else(|| invalid("KNX point binding DPT is unsupported"))?;
-                    (group_address, 0, 0, 0)
+                    (group_address, 0, 0, 0, 0)
                 } else {
+                    let device_instance = object
+                        .get("device_instance")
+                        .and_then(serde_json::Value::as_u64)
+                        .filter(|value| *value <= 4_194_302)
+                        .ok_or_else(|| {
+                            invalid("Data Plane point binding device_instance is invalid")
+                        })?;
                     let object_type = object
                         .get("object_type")
                         .and_then(serde_json::Value::as_u64)
@@ -230,7 +238,13 @@ impl PreparedWorkerInstance {
                         })
                         .transpose()?
                         .unwrap_or(u32::MAX as u64);
-                    (object_type, object_instance, property_id, array_index)
+                    (
+                        device_instance,
+                        object_type,
+                        object_instance,
+                        property_id,
+                        array_index,
+                    )
                 };
                 if !tuples.insert(tuple) {
                     return Err(invalid("Data Plane point binding tuples must be unique"));
@@ -1784,13 +1798,75 @@ mod registry_load_tests {
             "point_id": "ahu.supply_temp"
         }]);
         let runtime_allowlist = provisioned
-            .inject_data_plane_provisioning(descriptor_for_manifest, point_manifest.clone())
+            .inject_data_plane_provisioning(descriptor_for_manifest.clone(), point_manifest.clone())
             .unwrap();
         assert_eq!(runtime_allowlist, vec!["ahu.supply_temp"]);
         assert_eq!(
             provisioned.spec.initial_config.as_ref().unwrap()["point_bindings"],
             point_manifest
         );
+
+        // BACnet point identity is scoped by remote Device Instance. The same
+        // object/property tuple may exist on multiple devices on one network.
+        let mut bacnet_prepared = registry.prepare_instance(&descriptor).unwrap();
+        bacnet_prepared.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("bacnet-ip");
+        let bacnet_manifest = serde_json::json!([
+            {
+                "device_instance": 1001,
+                "object_type": 0,
+                "object_instance": 1,
+                "property_id": 85,
+                "point_id": "ahu1.supply_temp"
+            },
+            {
+                "device_instance": 1002,
+                "object_type": 0,
+                "object_instance": 1,
+                "property_id": 85,
+                "point_id": "ahu2.supply_temp"
+            }
+        ]);
+        let bacnet_allowlist = bacnet_prepared
+            .inject_data_plane_provisioning(
+                descriptor_for_manifest.clone(),
+                bacnet_manifest.clone(),
+            )
+            .unwrap();
+        assert_eq!(
+            bacnet_allowlist,
+            vec!["ahu1.supply_temp", "ahu2.supply_temp"]
+        );
+        assert_eq!(
+            bacnet_prepared.spec.initial_config.as_ref().unwrap()["point_bindings"],
+            bacnet_manifest
+        );
+
+        let mut duplicate_bacnet = registry.prepare_instance(&descriptor).unwrap();
+        duplicate_bacnet.spec.initial_config.as_mut().unwrap()["protocol"] =
+            serde_json::json!("bacnet-ip");
+        let duplicate_bacnet_manifest = serde_json::json!([
+            {
+                "device_instance": 1001,
+                "object_type": 0,
+                "object_instance": 1,
+                "property_id": 85,
+                "point_id": "ahu1.supply_temp"
+            },
+            {
+                "device_instance": 1001,
+                "object_type": 0,
+                "object_instance": 1,
+                "property_id": 85,
+                "point_id": "ahu2.supply_temp"
+            }
+        ]);
+        assert!(duplicate_bacnet
+            .inject_data_plane_provisioning(
+                descriptor_for_manifest.clone(),
+                duplicate_bacnet_manifest,
+            )
+            .is_err());
 
         // RTU uses the same Modbus point-address tuple, but its exclusive
         // physical serial endpoint is acquired separately by Supervisor.

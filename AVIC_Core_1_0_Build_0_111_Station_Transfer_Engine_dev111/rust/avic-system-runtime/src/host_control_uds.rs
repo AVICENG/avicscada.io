@@ -5,8 +5,6 @@
 //! It never accesses WorkerSupervisor directly. One request is served per
 //! connection in this first transport increment.
 
-#![cfg(target_os = "linux")]
-
 use crate::host_control::HostControlRequest;
 use crate::host_control_runtime::{
     HostControlClient, HostControlRequestClient, HostControlSubmitError,

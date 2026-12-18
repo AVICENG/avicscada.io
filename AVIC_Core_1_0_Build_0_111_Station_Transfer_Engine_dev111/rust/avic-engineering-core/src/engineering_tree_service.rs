@@ -345,7 +345,9 @@ mod tests {
                     access: PointAccess::ReadOnly,
                     owner: PointOwner::Virtual,
                     quality_semantics: QualitySemantics::NotProvidedBySource,
+                    bacnet_proxy: None,
                 }],
+                bacnet_schedules: vec![],
             }],
             discovery_inbox: vec![],
         }
@@ -521,12 +523,14 @@ mod tests {
                     host: "10.10.10.2".into(),
                     port: 47808,
                 },
+                bacnet_ports: vec![],
                 devices: vec![Device {
                     origin: crate::station_model::DeviceOrigin::Unknown,
                     id: "ahu-1".into(),
                     name: "AHU Controller".into(),
                     revision: 1,
                     protocol_address: "device:1001".into(),
+                    port_id: None,
                     verified_identity: None,
                 }],
             }],
@@ -549,6 +553,7 @@ mod tests {
                 source_binding: "analog-input,1/present-value".into(),
             },
             quality_semantics: QualitySemantics::ReportedBySource,
+            bacnet_proxy: None,
         });
         store
             .create_station_domain(document, "engineer-a", &registry)

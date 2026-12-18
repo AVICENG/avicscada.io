@@ -158,7 +158,7 @@ fn unix_validate_directory_fd(
     // the configured trust root and its descendants must be service-owned.
     if (stat.st_mode & 0o022) != 0
         || (require_service_owner && stat.st_uid != euid)
-        || (!require_service_owner && stat.st_uid != euid && stat.st_uid != 0)
+        || (stat.st_uid != euid && stat.st_uid != 0)
     {
         return Err(ArtifactResolveError::InvalidTrustConfig(
             "trust_directory_owner_invalid",
@@ -2615,7 +2615,7 @@ fn validate_point_id(point_id: &str) -> Result<(), ArtifactResolveError> {
 }
 
 type ModbusBindingKey = (u64, u64, u64);
-type BacnetBindingKey = (u64, u64, u64, u64);
+type BacnetBindingKey = (u64, u64, u64, u64, u64);
 type ParsedBinding<K> = (String, Value, K);
 
 fn parse_signed_serial_config(value: &Value) -> Result<Value, ArtifactResolveError> {
@@ -2714,9 +2714,16 @@ fn parse_bacnet_binding(
 ) -> Result<ParsedBinding<BacnetBindingKey>, ArtifactResolveError> {
     let object = object_with_exact_keys(
         value,
-        &["object_type", "object_instance", "property_id", "point_id"],
+        &[
+            "device_instance",
+            "object_type",
+            "object_instance",
+            "property_id",
+            "point_id",
+        ],
         &["array_index"],
     )?;
+    let device_instance = required_u64(object, "device_instance")?;
     let object_type = required_u64(object, "object_type")?;
     let object_instance = required_u64(object, "object_instance")?;
     let property_id = required_u64(object, "property_id")?;
@@ -2727,9 +2734,10 @@ fn parse_bacnet_binding(
         None => u32::MAX as u64,
     };
     let point_id = required_string(object, "point_id")?;
-    if object_type > u32::MAX as u64
-        || object_instance > u32::MAX as u64
-        || property_id > u32::MAX as u64
+    if device_instance > 4_194_302
+        || object_type >= 64
+        || object_instance > 4_194_302
+        || property_id > 4_194_303
         || array_index > u32::MAX as u64
     {
         return Err(ArtifactResolveError::InvalidPointBindings(
@@ -2741,6 +2749,7 @@ fn parse_bacnet_binding(
     // Preserve the wire shape: an omitted array_index stays omitted. The
     // uniqueness key uses UINT32_MAX, matching the C publisher and Registry.
     let mut normalized = serde_json::Map::new();
+    normalized.insert("device_instance".into(), serde_json::json!(device_instance));
     normalized.insert("object_type".into(), serde_json::json!(object_type));
     normalized.insert("object_instance".into(), serde_json::json!(object_instance));
     normalized.insert("property_id".into(), serde_json::json!(property_id));
@@ -2752,7 +2761,13 @@ fn parse_bacnet_binding(
     Ok((
         point_id.to_owned(),
         Value::Object(normalized),
-        (object_type, object_instance, property_id, array_index),
+        (
+            device_instance,
+            object_type,
+            object_instance,
+            property_id,
+            array_index,
+        ),
     ))
 }
 
@@ -3140,6 +3155,7 @@ mod tests {
         let value = manifest(
             "bacnet-ip",
             json!([{
+                "device_instance": 2001,
                 "object_type": 2,
                 "object_instance": 1001,
                 "property_id": 85,
@@ -3155,6 +3171,39 @@ mod tests {
         .unwrap();
         assert_eq!(parsed.protocol, DriverProtocol::BacnetIp);
         assert!(parsed.point_bindings[0].get("array_index").is_none());
+    }
+
+    #[test]
+    fn manifest_parser_allows_same_object_tuple_on_distinct_bacnet_devices() {
+        let value = manifest(
+            "bacnet-ip",
+            json!([
+                {
+                    "device_instance": 2001,
+                    "object_type": 2,
+                    "object_instance": 1001,
+                    "property_id": 85,
+                    "point_id": "ahu1_supply_temp"
+                },
+                {
+                    "device_instance": 2002,
+                    "object_type": 2,
+                    "object_instance": 1001,
+                    "property_id": 85,
+                    "point_id": "ahu2_supply_temp"
+                }
+            ]),
+        );
+        let parsed = parse_and_validate_station_manifest_v1(
+            value.to_string().as_bytes(),
+            &scope(),
+            "bacnet-profile-v1",
+            12,
+        )
+        .unwrap();
+        assert_eq!(parsed.point_bindings.as_array().unwrap().len(), 2);
+        assert_eq!(parsed.point_bindings[0]["device_instance"], 2001);
+        assert_eq!(parsed.point_bindings[1]["device_instance"], 2002);
     }
 
     #[test]
@@ -3245,8 +3294,8 @@ mod tests {
         let duplicate_bacnet_tuple = manifest(
             "bacnet-ip",
             json!([
-                {"object_type": 2, "object_instance": 1001, "property_id": 85, "point_id": "p1"},
-                {"object_type": 2, "object_instance": 1001, "property_id": 85, "array_index": 4294967295u32, "point_id": "p2"}
+                {"device_instance": 2001, "object_type": 2, "object_instance": 1001, "property_id": 85, "point_id": "p1"},
+                {"device_instance": 2001, "object_type": 2, "object_instance": 1001, "property_id": 85, "array_index": 4294967295u32, "point_id": "p2"}
             ]),
         );
         assert_eq!(

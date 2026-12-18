@@ -8,10 +8,10 @@
 
 #ifdef _WIN32
 #define VALID_CONFIG \
-    "{\"data_plane\":{\"endpoint\":\"\\\\\\\\.\\\\pipe\\\\avic-worker-test\",\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,\"worker_id\":\"12345678-1234-4234-8234-123456789abc\",\"generation\":9,\"runtime_generation\":99,\"epoch\":99,\"session_id\":\"session-99\",\"expected_server_sid\":\"S-1-5-18\"},\"point_bindings\":[{\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"ahu.supply_temp\"}]}"
+    "{\"data_plane\":{\"endpoint\":\"\\\\\\\\.\\\\pipe\\\\avic-worker-test\",\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,\"worker_id\":\"12345678-1234-4234-8234-123456789abc\",\"generation\":9,\"runtime_generation\":99,\"epoch\":99,\"session_id\":\"session-99\",\"expected_server_sid\":\"S-1-5-18\"},\"point_bindings\":[{\"device_instance\":123,\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"ahu.supply_temp\"}]}"
 #else
 #define VALID_CONFIG \
-    "{\"data_plane\":{\"endpoint\":\"/run/avic/station/worker.sock\",\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,\"worker_id\":\"12345678-1234-4234-8234-123456789abc\",\"generation\":9,\"runtime_generation\":99,\"epoch\":99,\"session_id\":\"session-99\",\"expected_server_uid\":0,\"expected_server_gid\":0},\"point_bindings\":[{\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"ahu.supply_temp\"}]}"
+    "{\"data_plane\":{\"endpoint\":\"/run/avic/station/worker.sock\",\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,\"worker_id\":\"12345678-1234-4234-8234-123456789abc\",\"generation\":9,\"runtime_generation\":99,\"epoch\":99,\"session_id\":\"session-99\",\"expected_server_uid\":0,\"expected_server_gid\":0},\"point_bindings\":[{\"device_instance\":123,\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"ahu.supply_temp\"}]}"
 #endif
 
 static void test_configure_and_unmapped_read(void)
@@ -27,7 +27,7 @@ static void test_configure_and_unmapped_read(void)
     assert(typed != NULL);
     /* No exact object/property binding means no publication and no network I/O. */
     assert(avic_bacnet_telemetry_publish_read(
-        publisher, 0, 2, 85, UINT32_MAX, typed, 0) == 0);
+        publisher, 123, 0, 2, 85, UINT32_MAX, typed, 0) == 0);
     json_decref(typed);
     avic_bacnet_telemetry_publisher_destroy(publisher);
 
@@ -78,8 +78,8 @@ static void test_partial_and_duplicate_configuration_fail_closed(void)
         "\"worker_id\":\"12345678-1234-4234-8234-123456789abc\",\"generation\":9,\"runtime_generation\":99,\"epoch\":99,\"session_id\":\"session-99\","
         "\"expected_server_uid\":0,\"expected_server_gid\":0},"
         "\"point_bindings\":["
-        "{\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"p1\"},"
-        "{\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"p2\"}]}";
+        "{\"device_instance\":123,\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"p1\"},"
+        "{\"device_instance\":123,\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"p2\"}]}";
     json_t *duplicate = json_loads(duplicate_json, 0, &error);
     assert(duplicate != NULL);
     assert(avic_bacnet_telemetry_publisher_configure(
@@ -87,6 +87,36 @@ static void test_partial_and_duplicate_configuration_fail_closed(void)
     assert(publisher == NULL);
     json_decref(duplicate);
 #endif
+}
+
+static void test_device_scoped_bindings_allow_same_object_tuple(void)
+{
+    json_error_t error;
+    json_t *config = json_loads(VALID_CONFIG, JSON_REJECT_DUPLICATES, &error);
+    avic_bacnet_telemetry_publisher *publisher = NULL;
+    assert(config != NULL);
+    json_t *bindings = json_array();
+    assert(bindings != NULL);
+    assert(json_array_append_new(bindings, json_pack(
+        "{s:i,s:i,s:i,s:i,s:s}",
+        "device_instance", 1001,
+        "object_type", 0,
+        "object_instance", 1,
+        "property_id", 85,
+        "point_id", "ahu1.supply_temp")) == 0);
+    assert(json_array_append_new(bindings, json_pack(
+        "{s:i,s:i,s:i,s:i,s:s}",
+        "device_instance", 1002,
+        "object_type", 0,
+        "object_instance", 1,
+        "property_id", 85,
+        "point_id", "ahu2.supply_temp")) == 0);
+    assert(json_object_set_new(config, "point_bindings", bindings) == 0);
+    assert(avic_bacnet_telemetry_publisher_configure(
+        &publisher, config, "12345678-1234-4234-8234-123456789abc", 9) == 1);
+    assert(publisher != NULL);
+    avic_bacnet_telemetry_publisher_destroy(publisher);
+    json_decref(config);
 }
 
 static void test_absent_data_plane_is_disabled_not_authority(void)
@@ -101,7 +131,7 @@ static void test_absent_data_plane_is_disabled_not_authority(void)
     json_t *typed = json_pack("{s:s,s:f}", "value_type", "real", "value", 20.0);
     assert(typed != NULL);
     assert(avic_bacnet_telemetry_publish_read(
-        publisher, 0, 1, 85, UINT32_MAX, typed, 0) == 2);
+        publisher, 123, 0, 1, 85, UINT32_MAX, typed, 0) == 2);
     json_decref(typed);
     json_decref(config);
 }
@@ -110,6 +140,7 @@ int main(void)
 {
     test_configure_and_unmapped_read();
     test_partial_and_duplicate_configuration_fail_closed();
+    test_device_scoped_bindings_allow_same_object_tuple();
     test_absent_data_plane_is_disabled_not_authority();
     return 0;
 }

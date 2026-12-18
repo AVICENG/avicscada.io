@@ -30,3 +30,43 @@ body.is-resizing-y{cursor:row-resize!important;user-select:none!important}
 .discovery-action{border:1px solid #cbd0d6;background:#f7f8f9;color:#303740;border-radius:3px;padding:7px 10px;font:inherit;font-size:10px;cursor:pointer;margin:12px 0 4px}.discovery-action:hover:not(:disabled){background:#edf0f2}.discovery-action:disabled{opacity:.55;cursor:wait}.discovery-hint{font-size:10px;color:#707780;line-height:1.5;margin:4px 0 10px}
 
 .device-origin-badge{flex:0 0 auto;margin-left:6px;padding:1px 5px;border:1px solid #cbd6dd;border-radius:4px;background:#f4f7f9;color:#526675;font-size:9px;font-weight:700;letter-spacing:.25px;line-height:16px}.device-origin-badge[data-origin="simulator"]{background:#edf6ff;color:#285d87;border-color:#c5dced}.device-origin-badge[data-origin="real_device"]{background:#edf7ef;color:#376a43;border-color:#c8dfcc}
+
+.history-trend-plot{display:block;width:100%;max-width:760px;height:auto;min-height:120px;margin:8px 0;border:1px solid #e1e4e7;background:#fff}
+
+.manager-selection-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:8px 0}
+.manager-selection-toolbar .notice{margin:0;padding:4px 7px}
+.manager-selection-toolbar button{font:inherit}
+.driver-detail-table select,.driver-detail-table input[type="text"]{box-sizing:border-box;min-width:88px;max-width:180px;padding:4px 5px;border:1px solid #cbd0d6;border-radius:2px;background:#fff;color:#303740;font:inherit;font-size:10px}
+.driver-detail-table input[type="checkbox"]{width:14px;height:14px;accent-color:#5f6872}
+.driver-detail-table .manager-existing-row{background:#f6f7f8;color:#737b85}
+.manager-existing-row td{color:#737b85!important}
+@media(max-width:900px){.driver-detail-table{display:block;overflow-x:auto;white-space:nowrap}}
+
+
+/* Niagara BACnet Learn object → property → ARRAY element hierarchy. */
+.bacnet-learn-object-branch > td {
+  padding: 8px 12px 12px 28px;
+  background: #fafafa;
+}
+.bacnet-learn-branch {
+  min-width: 0;
+  border-left: 2px solid #b9b9b9;
+  padding-left: 12px;
+}
+.bacnet-learn-property-tree,
+.bacnet-learn-array-tree {
+  margin: 4px 0 10px;
+}
+.bacnet-learn-array-tree {
+  width: min(100%, 920px);
+}
+
+
+/* Niagara BACnet Point Manager: compact Workbench grid with optional columns. */
+.bacnet-point-manager-grid{max-width:100%;overflow-x:auto;border:1px solid var(--line,#d8dddf);background:#fff}
+.bacnet-point-manager-grid table{min-width:1500px;width:max-content;border-collapse:collapse}
+.bacnet-point-manager-grid th,.bacnet-point-manager-grid td{white-space:nowrap;padding:5px 7px;border-bottom:1px solid #e6e9e9;font-size:11px}
+.bacnet-point-manager-grid th{position:sticky;top:0;background:#f5f6f5;color:#343a3b;text-align:left;font-weight:600}
+.bacnet-point-manager-grid td[hidden],.bacnet-point-manager-grid th[hidden]{display:none}
+.manager-column-toggle{display:inline-flex;align-items:center;gap:4px;margin-right:8px;font-size:10px;color:#444;white-space:nowrap}
+.manager-column-toggle input{margin:0}
