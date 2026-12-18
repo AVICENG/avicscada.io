@@ -1799,11 +1799,8 @@ async fn learn_bacnet_points(
         return Err(ApiError::Forbidden);
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
-    if request.device_instance > 4_194_303
-        || request.offset > 4096
-        || !(1..=32).contains(&request.limit)
-    {
-        return Err(ApiError::BadRequest("Invalid BACnet Schedule discovery bounds"));
+    if request.device_instance > 4_194_302 {
+        return Err(ApiError::BadRequest("Invalid BACnet Point Learn device instance"));
     }
 
     let key = SupervisorStationKey {
