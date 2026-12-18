@@ -3756,9 +3756,7 @@ pub mod niagara_point_manager_parity {
             FacetControl::All => FacetSelection::AllDiscovered,
             FacetControl::Units => FacetSelection::UnitsOnly,
             FacetControl::None => FacetSelection::KeepPointDefaults,
-            FacetControl::Default if discovered_facets_nonempty => {
-                FacetSelection::AllDiscovered
-            }
+            FacetControl::Default if discovered_facets_nonempty => FacetSelection::AllDiscovered,
             FacetControl::Default => FacetSelection::KeepPointDefaults,
         };
         PointFacetPlan {
@@ -4196,8 +4194,8 @@ pub mod niagara_device_learn_parity {
         pub fn accepts_i_am(&self, device_instance: u32, network_number: u16) -> bool {
             let in_device_range = self.default_device_range
                 || (self.device_low_limit..=self.device_high_limit).contains(&device_instance);
-            let in_network_range = self.all_networks
-                || self.selected_network_numbers.contains(&network_number);
+            let in_network_range =
+                self.all_networks || self.selected_network_numbers.contains(&network_number);
             in_device_range && in_network_range
         }
     }
