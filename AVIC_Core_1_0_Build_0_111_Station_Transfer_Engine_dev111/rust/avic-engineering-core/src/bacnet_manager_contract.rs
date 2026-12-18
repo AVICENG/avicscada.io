@@ -3554,6 +3554,19 @@ pub mod niagara_point_manager_parity {
         pub declared_type: Option<String>,
     }
 
+    /// Niagara HTML5's BacnetPointUxManager adds String Point/Writable
+    /// after the ASN switch even when an ARRAY row has no positive element
+    /// index. Classic Workbench PointLearn returns no candidates for that
+    /// unindexed array row. Keep the two client contracts distinct.
+    pub fn html5_to_types(candidate: &PointLearnCandidate) -> Vec<LearnTargetType> {
+        if candidate.asn_type == -2
+            && !candidate.array_index.is_some_and(|index| index > 0)
+        {
+            return vec![LearnTargetType::StringPoint, LearnTargetType::StringWritable];
+        }
+        to_types(candidate)
+    }
+
     fn append_numeric(out: &mut Vec<LearnTargetType>, writable_first: bool) {
         if writable_first {
             out.extend([
@@ -4227,6 +4240,28 @@ pub mod niagara_point_manager_parity {
                     LearnTargetType::BooleanWritable,
                     LearnTargetType::EnumPoint,
                     LearnTargetType::EnumWritable,
+                    LearnTargetType::StringPoint,
+                    LearnTargetType::StringWritable
+                ]
+            );
+        }
+
+        #[test]
+        fn html5_unindexed_array_rows_keep_the_string_fallback() {
+            let array = candidate(1, -2);
+            assert!(to_types(&array).is_empty());
+            assert_eq!(
+                html5_to_types(&array),
+                vec![
+                    LearnTargetType::StringPoint,
+                    LearnTargetType::StringWritable
+                ]
+            );
+            let mut array_length = array.clone();
+            array_length.array_index = Some(0);
+            assert_eq!(
+                html5_to_types(&array_length),
+                vec![
                     LearnTargetType::StringPoint,
                     LearnTargetType::StringWritable
                 ]
