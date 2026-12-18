@@ -148,6 +148,23 @@ static int expect_weekly_schedule_decode(void)
         fprintf(stderr, "weekly-schedule: unable to encode fixture\\n");
         return 0;
     }
+    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    int consumed = bacapp_decode_application_data(raw, (uint32_t)encoded, &decoded);
+    if (consumed <= 0) {
+        fprintf(stderr, "weekly-schedule: stack decode failed encoded=%d first=%02x\\n",
+            encoded, raw[0]);
+    } else {
+        fprintf(stderr, "weekly-schedule: stack consumed=%d tag=%u context=%d single=%d counts=%u,%u,%u,%u,%u,%u,%u\\n",
+            consumed, (unsigned)decoded.tag, decoded.context_specific,
+            decoded.type.Weekly_Schedule.singleDay,
+            decoded.type.Weekly_Schedule.weeklySchedule[0].TV_Count,
+            decoded.type.Weekly_Schedule.weeklySchedule[1].TV_Count,
+            decoded.type.Weekly_Schedule.weeklySchedule[2].TV_Count,
+            decoded.type.Weekly_Schedule.weeklySchedule[3].TV_Count,
+            decoded.type.Weekly_Schedule.weeklySchedule[4].TV_Count,
+            decoded.type.Weekly_Schedule.weeklySchedule[5].TV_Count,
+            decoded.type.Weekly_Schedule.weeklySchedule[6].TV_Count);
+    }
     json_t *result = avic_bacnet_decode_application_value(raw, (size_t)encoded);
     json_t *type = result ? json_object_get(result, "value_type") : NULL;
     json_t *week = result ? json_object_get(result, "value") : NULL;
