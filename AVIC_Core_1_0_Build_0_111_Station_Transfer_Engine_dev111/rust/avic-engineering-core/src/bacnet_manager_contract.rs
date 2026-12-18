@@ -3223,7 +3223,6 @@ mod niagara_poll_scheduler_contract_tests {
     }
 }
 
-
 /// Verified Niagara 4.7 BACnet Point Manager / PointLearn semantics, expressed
 /// as native Rust contracts. Source: bacnet-wb.jar classes
 /// BBacnetPointManager and PointLearn (niagara.zip). This is metadata and
@@ -3300,30 +3299,51 @@ pub mod niagara_point_manager_parity {
 
     fn append_numeric(out: &mut Vec<LearnTargetType>, writable_first: bool) {
         if writable_first {
-            out.extend([LearnTargetType::NumericWritable, LearnTargetType::NumericPoint]);
+            out.extend([
+                LearnTargetType::NumericWritable,
+                LearnTargetType::NumericPoint,
+            ]);
         } else {
-            out.extend([LearnTargetType::NumericPoint, LearnTargetType::NumericWritable]);
+            out.extend([
+                LearnTargetType::NumericPoint,
+                LearnTargetType::NumericWritable,
+            ]);
         }
     }
 
     fn append_boolean(out: &mut Vec<LearnTargetType>, writable_first: bool) {
         if writable_first {
-            out.extend([LearnTargetType::BooleanWritable, LearnTargetType::BooleanPoint]);
+            out.extend([
+                LearnTargetType::BooleanWritable,
+                LearnTargetType::BooleanPoint,
+            ]);
         } else {
-            out.extend([LearnTargetType::BooleanPoint, LearnTargetType::BooleanWritable]);
+            out.extend([
+                LearnTargetType::BooleanPoint,
+                LearnTargetType::BooleanWritable,
+            ]);
         }
     }
 
     fn append_enum(out: &mut Vec<LearnTargetType>, writable_first: bool) {
         if writable_first {
-            out.extend([LearnTargetType::EnumWritable, LearnTargetType::EnumPoint]);
+            out.extend([
+                LearnTargetType::EnumWritable,
+                LearnTargetType::EnumPoint,
+            ]);
         } else {
-            out.extend([LearnTargetType::EnumPoint, LearnTargetType::EnumWritable]);
+            out.extend([
+                LearnTargetType::EnumPoint,
+                LearnTargetType::EnumWritable,
+            ]);
         }
     }
 
     fn append_string(out: &mut Vec<LearnTargetType>) {
-        out.extend([LearnTargetType::StringPoint, LearnTargetType::StringWritable]);
+        out.extend([
+            LearnTargetType::StringPoint,
+            LearnTargetType::StringWritable,
+        ]);
     }
 
     /// Reproduces Niagara's ordered PointLearn.toTypes() decision tree.
@@ -3448,24 +3468,42 @@ pub mod niagara_point_manager_parity {
         fn point_manager_columns_match_niagara_order_and_count() {
             assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS.len(), 18);
             assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[0], PointManagerColumn::Path);
-            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[4], PointManagerColumn::Enabled);
-            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[9], PointManagerColumn::DataType);
-            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[17], PointManagerColumn::FaultCause);
+            assert_eq!(
+                NIAGARA_POINT_MANAGER_COLUMNS[4],
+                PointManagerColumn::Enabled
+            );
+            assert_eq!(
+                NIAGARA_POINT_MANAGER_COLUMNS[9],
+                PointManagerColumn::DataType
+            );
+            assert_eq!(
+                NIAGARA_POINT_MANAGER_COLUMNS[17],
+                PointManagerColumn::FaultCause
+            );
         }
 
         #[test]
         fn scalar_type_choices_follow_niagara_asn_and_output_preference() {
             assert_eq!(
                 to_types(&candidate(0, 4)),
-                vec![LearnTargetType::NumericPoint, LearnTargetType::NumericWritable]
+                vec![
+                    LearnTargetType::NumericPoint,
+                    LearnTargetType::NumericWritable
+                ]
             );
             assert_eq!(
                 to_types(&candidate(1, 4)),
-                vec![LearnTargetType::NumericWritable, LearnTargetType::NumericPoint]
+                vec![
+                    LearnTargetType::NumericWritable,
+                    LearnTargetType::NumericPoint
+                ]
             );
             assert_eq!(
                 to_types(&candidate(3, 1)),
-                vec![LearnTargetType::BooleanPoint, LearnTargetType::BooleanWritable]
+                vec![
+                    LearnTargetType::BooleanPoint,
+                    LearnTargetType::BooleanWritable
+                ]
             );
             assert_eq!(
                 to_types(&candidate(2, 2)),
