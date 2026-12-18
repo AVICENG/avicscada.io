@@ -3943,10 +3943,10 @@ pub mod niagara_device_learn_parity {
 pub mod niagara_device_config_manager_parity {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum DeviceManagerColumn {
+        Icon,
         Name,
-        Type,
         DeviceExtensions,
-        ObjectId,
+        DeviceId,
         Status,
         NetworkNumber,
         MacAddress,
@@ -3957,18 +3957,18 @@ pub mod niagara_device_config_manager_parity {
         FirmwareRevision,
         ApplicationSoftwareVersion,
         CharacterSet,
-        Health,
         Enabled,
+        Health,
         UseCov,
         MaxCovSubscriptions,
         CovSubscriptions,
     }
 
     pub const NIAGARA_DEVICE_MANAGER_COLUMNS: [DeviceManagerColumn; 19] = [
+        DeviceManagerColumn::Icon,
         DeviceManagerColumn::Name,
-        DeviceManagerColumn::Type,
         DeviceManagerColumn::DeviceExtensions,
-        DeviceManagerColumn::ObjectId,
+        DeviceManagerColumn::DeviceId,
         DeviceManagerColumn::Status,
         DeviceManagerColumn::NetworkNumber,
         DeviceManagerColumn::MacAddress,
@@ -3979,8 +3979,8 @@ pub mod niagara_device_config_manager_parity {
         DeviceManagerColumn::FirmwareRevision,
         DeviceManagerColumn::ApplicationSoftwareVersion,
         DeviceManagerColumn::CharacterSet,
-        DeviceManagerColumn::Health,
         DeviceManagerColumn::Enabled,
+        DeviceManagerColumn::Health,
         DeviceManagerColumn::UseCov,
         DeviceManagerColumn::MaxCovSubscriptions,
         DeviceManagerColumn::CovSubscriptions,
