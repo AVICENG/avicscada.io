@@ -191,7 +191,7 @@ try {
     }
     const page = response.payload;
     const recognizedStrategies = [
-      "rpm_single_unsegmented",
+      "rpm_single_segmented",
       "rpm_apdu_groups",
       "rpm_groups_with_individual_fallback",
       "individual_read_property"
@@ -321,13 +321,13 @@ try {
     throw new Error("Niagara getDiscoveryPropIds mapping did not return the Device Description property");
   }
   const rpmNegotiation = response.payload;
-  if (rpmNegotiation?.object_name_strategy !== "rpm_single_unsegmented"
+  if (rpmNegotiation?.object_name_strategy !== "rpm_single_segmented"
       && rpmNegotiation?.object_name_strategy !== "rpm_apdu_groups"
       && rpmNegotiation?.object_name_strategy !== "rpm_groups_with_individual_fallback"
       && rpmNegotiation?.object_name_strategy !== "individual_read_property") {
     throw new Error("Niagara Object_Name phase did not expose a recognized transport strategy");
   }
-  if (rpmNegotiation?.learn_properties_strategy !== "rpm_single_unsegmented"
+  if (rpmNegotiation?.learn_properties_strategy !== "rpm_single_segmented"
       && rpmNegotiation?.learn_properties_strategy !== "rpm_apdu_groups"
       && rpmNegotiation?.learn_properties_strategy !== "rpm_groups_with_individual_fallback"
       && rpmNegotiation?.learn_properties_strategy !== "individual_read_property") {
@@ -474,7 +474,7 @@ try {
       || rpmNegotiation.local_max_apdu < 50
       || rpmNegotiation?.negotiated_max_apdu !== Math.min(
         rpmNegotiation.local_max_apdu, rpmNegotiation.remote_max_apdu)
-      || rpmNegotiation?.rpm_plan_mode !== "unsegmented_single_then_grouped"
+      || rpmNegotiation?.rpm_plan_mode !== "segmented_response_single_then_grouped"
       || rpmNegotiation?.rpm_initial_group_size !== Math.floor(
         rpmNegotiation.negotiated_max_apdu / 50)) {
     throw new Error("Niagara RPM capability or APDU/segmentation negotiation data is missing");

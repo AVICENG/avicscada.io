@@ -9,7 +9,7 @@
 
 typedef enum {
     AVIC_BACNET_RPM_INDIVIDUAL_READ_PROPERTY = 0,
-    AVIC_BACNET_RPM_UNSEGMENTED_SINGLE_THEN_GROUPED = 1,
+    AVIC_BACNET_RPM_SEGMENTED_RESPONSE_SINGLE_THEN_GROUPED = 1,
     AVIC_BACNET_RPM_GROUPED = 2
 } avic_bacnet_rpm_mode;
 
@@ -19,10 +19,9 @@ typedef struct {
     uint32_t initial_group_size;
 } avic_bacnet_rpm_plan;
 
-/* AVIC currently lacks segmented client transmission. When the peer advertises
- * segmented transmit, attempt one unsegmented RPM as a best-effort first shot,
- * then use APDU-sized groups. This is deliberately not labelled as Niagara's
- * segmented first shot. */
+/* When the peer advertises segmented-transmit capability, AVIC advertises
+ * segmented-response acceptance and attempts one full RPM first, then falls
+ * back to APDU-sized groups if the peer or transport rejects it. */
 bool avic_bacnet_rpm_plan_create(
     bool rpm_supported,
     bool segmented_transmit_supported,

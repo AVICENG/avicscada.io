@@ -33,7 +33,7 @@ bool avic_bacnet_rpm_plan_create(
     }
     plan->initial_group_size = group_size;
     plan->mode = segmented_transmit_supported
-        ? AVIC_BACNET_RPM_UNSEGMENTED_SINGLE_THEN_GROUPED
+        ? AVIC_BACNET_RPM_SEGMENTED_RESPONSE_SINGLE_THEN_GROUPED
         : AVIC_BACNET_RPM_GROUPED;
     return true;
 }

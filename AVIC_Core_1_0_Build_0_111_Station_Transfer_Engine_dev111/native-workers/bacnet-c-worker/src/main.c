@@ -795,10 +795,10 @@ static json_t *read_discovery_property(
         property_id, array_index, timeout_ms);
 }
 
-/* RPM helper from the pinned BACnet Stack emits confirmed unsegmented
- * requests. Niagara first tries one segmented RPM; this worker currently
- * attempts one unsegmented request if it fits, then uses Niagara-sized groups.
- * Outgoing segmented-client transport remains an explicit parity gap. */
+/* The pinned BACnet Stack is patched at its APDU boundary to advertise
+ * segmented-response acceptance and reassemble segmented ComplexACKs. Learn
+ * now follows Niagara's single segmented-response RPM first shot before
+ * adaptive APDU groups and ReadProperty fallback. */
 
 
 /* Exact BBacnetDiscoverJob.getDiscoveryPropIds() mapping from bacnet-wb.jar.
@@ -1205,7 +1205,7 @@ static json_t *read_object_names(
         json_t *single = read_object_name_rpm_group(
             entry, objects, 0u, (unsigned)object_count, timeout_ms);
         if (single) {
-            if (strategy) *strategy = "rpm_single_unsegmented";
+            if (strategy) *strategy = "rpm_single_segmented";
             json_decref(names);
             return single;
         }
@@ -1325,7 +1325,7 @@ static json_t *read_learn_discovery_properties(
         json_t *single = read_object_properties_rpm_group(
             entry, objects, 0u, (unsigned)object_count, timeout_ms);
         if (single) {
-            if (strategy) *strategy = "rpm_single_unsegmented";
+            if (strategy) *strategy = "rpm_single_segmented";
             json_decref(values);
             return single;
         }
@@ -2162,8 +2162,8 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
     const char *rpm_mode =
         rpm_plan.mode == AVIC_BACNET_RPM_INDIVIDUAL_READ_PROPERTY
             ? "individual_read_property"
-            : (rpm_plan.mode == AVIC_BACNET_RPM_UNSEGMENTED_SINGLE_THEN_GROUPED
-                ? "unsegmented_single_then_grouped" : "grouped");
+            : (rpm_plan.mode == AVIC_BACNET_RPM_SEGMENTED_RESPONSE_SINGLE_THEN_GROUPED
+                ? "segmented_response_single_then_grouped" : "grouped");
     const char *object_name_strategy = "unavailable";
     json_t *object_names = read_object_names(entry, objects,
         rpm_supported, segmentation_transmit_supported, MAX_APDU,
