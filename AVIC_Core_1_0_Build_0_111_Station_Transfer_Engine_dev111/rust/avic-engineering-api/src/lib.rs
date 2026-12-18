@@ -2242,7 +2242,11 @@ async fn discover_bacnet_schedules(
                 "Schedule Import is available only for BACnet/IP drivers",
             ));
         }
-        let result = request_supervisor_bacnet_point_command(
+        validate_bacnet_device_instance_on_driver(
+            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+            request.device_instance,
+        )?;
+        let mut result = request_supervisor_bacnet_point_command(
             client,
             installation_id,
             project_id.clone(),
@@ -2257,6 +2261,48 @@ async fn discover_bacnet_schedules(
                 "limit": request.limit
             }),
         )?;
+        let (_, snapshot, _) = store
+            .load_current(&registry)
+            .map_err(|_| ApiError::Unavailable)?
+            .ok_or(ApiError::NotFound)?;
+        let station = snapshot
+            .stations
+            .iter()
+            .find(|document| {
+                document.project_id == project_id && document.application_id == application_id
+            })
+            .and_then(|document| document.stations.iter().find(|station| station.id == station_id))
+            .ok_or(ApiError::NotFound)?;
+        let objects = result
+            .get_mut("result")
+            .and_then(serde_json::Value::as_object_mut)
+            .and_then(|payload| payload.get_mut("objects"))
+            .and_then(serde_json::Value::as_array_mut)
+            .ok_or(ApiError::Unavailable)?;
+        for row in objects {
+            let object_type = row
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or(ApiError::Unavailable)?;
+            let object_instance = row
+                .get("object_instance")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or(ApiError::Unavailable)?;
+            let is_existing = match object_type {
+                17 => station.schedules.iter().any(|schedule| {
+                    schedule.device_instance == request.device_instance
+                        && u64::from(schedule.object_instance) == object_instance
+                }),
+                6 => station.calendars.iter().any(|calendar| {
+                    calendar.device_instance == request.device_instance
+                        && u64::from(calendar.object_instance) == object_instance
+                }),
+                _ => return Err(ApiError::Unavailable),
+            };
+            row.as_object_mut()
+                .ok_or(ApiError::Unavailable)?
+                .insert("is_existing".into(), serde_json::Value::Bool(is_existing));
+        }
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
             "station_id": station_id,
@@ -2334,6 +2380,10 @@ async fn read_bacnet_schedule_details(
                 "Schedule details are available only for BACnet/IP drivers",
             ));
         }
+        validate_bacnet_device_instance_on_driver(
+            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+            request.device_instance,
+        )?;
         let result = request_supervisor_bacnet_point_command(
             client,
             installation_id,
@@ -2428,6 +2478,10 @@ async fn read_bacnet_calendar_details(
                 "Calendar details are available only for BACnet/IP drivers",
             ));
         }
+        validate_bacnet_device_instance_on_driver(
+            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+            request.device_instance,
+        )?;
         let result = request_supervisor_bacnet_point_command(
             client,
             installation_id,
@@ -2459,6 +2513,62 @@ async fn read_bacnet_calendar_details(
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
     }
+}
+
+fn validate_bacnet_device_instance_on_driver(
+    store: &TransactionalEngineeringStore,
+    registry: &BlockTypeRegistry,
+    project_id: &str,
+    application_id: &str,
+    station_id: &str,
+    driver_id: &str,
+    device_instance: u32,
+) -> Result<(), ApiError> {
+    let (_, snapshot, _) = store
+        .load_current(registry)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::NotFound)?;
+    if snapshot.project.id != project_id {
+        return Err(ApiError::Conflict);
+    }
+    let document = snapshot
+        .stations
+        .iter()
+        .find(|document| {
+            document.project_id == project_id && document.application_id == application_id
+        })
+        .ok_or(ApiError::NotFound)?;
+    let station = document
+        .stations
+        .iter()
+        .find(|station| station.id == station_id)
+        .ok_or(ApiError::NotFound)?;
+    let driver = station
+        .networks
+        .iter()
+        .flat_map(|network| network.drivers.iter())
+        .find(|driver| driver.id == driver_id)
+        .ok_or(ApiError::NotFound)?;
+    let suffix = format!("/device-instance/{device_instance}");
+    let matches_device = |address: &str| {
+        address == format!("device:{device_instance}") || address.ends_with(&suffix)
+    };
+    let station_matches: Vec<_> = station
+        .networks
+        .iter()
+        .flat_map(|network| network.drivers.iter())
+        .flat_map(|driver| driver.devices.iter())
+        .filter(|device| matches_device(&device.protocol_address))
+        .collect();
+    if station_matches.len() != 1
+        || !driver
+            .devices
+            .iter()
+            .any(|device| matches_device(&device.protocol_address))
+    {
+        return Err(ApiError::Conflict);
+    }
+    Ok(())
 }
 
 fn bacnet_worker_result_for_session(
@@ -2493,15 +2603,28 @@ fn bacnet_worker_result_for_session(
 
 fn bacnet_worker_character_string(value: &serde_json::Value) -> Option<&str> {
     value.as_str().or_else(|| {
-        (value.get("value_type").and_then(serde_json::Value::as_str) == Some("character_string"))
+        let value_type = value.get("value_type").and_then(serde_json::Value::as_str);
+        (value_type.is_none() || value_type == Some("character_string"))
             .then(|| value.get("value").and_then(serde_json::Value::as_str))
             .flatten()
     })
 }
 
 fn bacnet_schedule_row_name(row: &serde_json::Value) -> Result<String, ApiError> {
-    let raw = row
+    let name_record = row
         .get("name")
+        .or_else(|| row.get("object_name"))
+        .ok_or(ApiError::Unavailable)?;
+    if name_record
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|status| status != "success")
+    {
+        return Err(ApiError::Unavailable);
+    }
+    let raw = name_record
+        .get("typed_value")
+        .unwrap_or(name_record)
         .and_then(bacnet_worker_character_string)
         .filter(|value| !value.trim().is_empty() && value.len() <= 256)
         .ok_or(ApiError::Unavailable)?;
@@ -2822,6 +2945,23 @@ async fn import_bacnet_schedules(
                 return Err(ApiError::Unavailable);
             }
             offset = u32::try_from(next).map_err(|_| ApiError::Unavailable)?;
+        }
+
+        for selection in &request.selections {
+            let already_imported = match selection.object_type {
+                17 => station.schedules.iter().any(|schedule| {
+                    schedule.device_instance == request.device_instance
+                        && schedule.object_instance == selection.object_instance
+                }),
+                6 => station.calendars.iter().any(|calendar| {
+                    calendar.device_instance == request.device_instance
+                        && calendar.object_instance == selection.object_instance
+                }),
+                _ => false,
+            };
+            if already_imported {
+                return Err(ApiError::Conflict);
+            }
         }
 
         let mut schedules = Vec::<BacnetScheduleImportRecord>::new();
