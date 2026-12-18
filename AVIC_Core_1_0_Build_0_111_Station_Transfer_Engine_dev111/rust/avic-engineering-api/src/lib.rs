@@ -2644,8 +2644,8 @@ fn bacnet_schedule_row_name(row: &serde_json::Value) -> Result<String, ApiError>
     }
     let raw = name_record
         .get("typed_value")
-        .unwrap_or(name_record)
         .and_then(bacnet_worker_character_string)
+        .or_else(|| bacnet_worker_character_string(name_record))
         .filter(|value| !value.trim().is_empty() && value.len() <= 256)
         .ok_or(ApiError::Unavailable)?;
     Ok(schedule_import_row_name(
@@ -5138,6 +5138,36 @@ mod tests {
             dimension: UnitDimension::Temperature,
             unit_code: "degC".into(),
         }
+    }
+
+    #[test]
+    fn bacnet_schedule_name_and_description_use_niagara_typed_property_records() {
+        let row = serde_json::json!({
+            "object_instance": 22,
+            "name": {
+                "status": "success",
+                "typed_value": {
+                    "value_type": "character_string",
+                    "value": "Occupied Schedule"
+                }
+            },
+            "properties": [{
+                "property_id": 28,
+                "status": "success",
+                "typed_value": {
+                    "value_type": "character_string",
+                    "value": "Weekly occupancy"
+                }
+            }]
+        });
+        assert_eq!(
+            bacnet_schedule_row_name(&row).unwrap(),
+            "Occupied Schedule"
+        );
+        assert_eq!(
+            bacnet_schedule_row_description(&row).as_deref(),
+            Some("Weekly occupancy")
+        );
     }
 
     #[test]
