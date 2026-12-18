@@ -187,6 +187,16 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       constructed:[],
       list:[],
     },"Workbench must reproduce Niagara PointLearn.toTypes candidate order and early exits");
+    const niagaraPointManagerColumns = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return module.bacnetPointManagerColumnIds();
+    });
+    assert.deepEqual(niagaraPointManagerColumns,[
+      "path","name","type","out","enabled","object_id","property_id","array_index",
+      "tuning_policy","data_type","read_status","write_status","device_facets","facets",
+      "conversion","read_value","write_value","fault_cause"
+    ],"Point Manager must expose all 18 Niagara data columns; row icon is separate");
+
     const niagaraFacetRules = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
       const facets = [
