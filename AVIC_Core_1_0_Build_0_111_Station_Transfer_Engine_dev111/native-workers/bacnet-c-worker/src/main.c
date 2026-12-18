@@ -3370,7 +3370,7 @@ static int process(worker_t *w,json_t *r) {
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
             else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
-                "capabilities",json_pack("[s,s,s,s]","point.read","point.poll_batch","history.read","diagnostics.read"));}
+                "capabilities",json_pack("[s,s,s,s,s]","point.read","point.poll_batch","history.read","schedule.discover","diagnostics.read"));}
         }
     }
     else if(!strcmp(kind,"heartbeat")){
