@@ -2647,7 +2647,9 @@ fn run_bacnet_point_worker_command(
                                 Some("success" | "read_error")
                             )
                             && (row.get("status").and_then(Value::as_str) != Some("success")
-                                || row.get("typed_value").is_some_and(Value::is_object))
+                                || row.get("typed_value").is_some_and(|typed| {
+                                    BacnetCalendarEntry::from_worker_typed_value(typed).is_ok()
+                                }))
                     })
             });
             if payload.get("device_instance").and_then(Value::as_u64) != device_instance
