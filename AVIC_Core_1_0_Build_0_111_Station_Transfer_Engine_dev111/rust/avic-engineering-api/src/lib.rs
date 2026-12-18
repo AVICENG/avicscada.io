@@ -466,7 +466,7 @@ struct BacnetPointImportCommand {
     points: Vec<BacnetPointImportCandidate>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BacnetPointImportCandidate {
     id: String,
