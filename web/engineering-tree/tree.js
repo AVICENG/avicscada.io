@@ -404,6 +404,17 @@ export function bacnetLearnImportableProperties(resultRows) {
   return (Array.isArray(resultRows)?resultRows:[]).filter(row=>
     Number.isInteger(row?.property_id)&&!!row?.property_metadata);
 }
+export function bacnetLearnPropertyFacetRows(propertyMetadata,facetRows) {
+  const control=String(propertyMetadata?.facet_control||"no");
+  if(control==="no") return [];
+  const available=(Array.isArray(facetRows)?facetRows:[])
+    .filter(item=>Number(item?.property_id)!==87);
+  if(control==="units") return available.filter(item=>Number(item?.property_id)===117);
+  // Niagara PointLearn applies all device facets for "all", "enum" and
+  // other non-"no" controls, except priPV which is a manager-only facet.
+  return available;
+}
+
 export function bacnetLearnArrayIndices(elements) {
   return (Array.isArray(elements)?elements:[])
     .filter(item=>Number.isInteger(item?.array_index))
@@ -790,12 +801,14 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       const propertyTable=document.createElement("table");
       propertyTable.className="driver-detail-table bacnet-learn-property-tree";
       const propertyHead=document.createElement("tr");
-      for(const label of ["Property","Niagara Type","Value","Read Status","Children"]) {
+      for(const label of ["Property","Niagara Type","Value","Read Status","Facets","Children"]) {
         const th=document.createElement("th"); th.textContent=label; propertyHead.append(th);
       }
       const propertyThead=document.createElement("thead"); propertyThead.append(propertyHead);
       propertyTable.append(propertyThead);
       const propertyBody=document.createElement("tbody");
+      const facets=state.bacnetPointFacetResults.get(branchKey);
+      const deviceFacets=facets?.result.worker?.result?.facets||[];
       for(const property of resultRows) {
         const metadata=property.property_metadata||{};
         const propertyId=property.property_id;
@@ -806,6 +819,13 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
         for(const value of values) {
           const td=document.createElement("td"); td.textContent=value; propertyRow.append(td);
         }
+        const facetCell=document.createElement("td");
+        const applicableFacets=bacnetLearnPropertyFacetRows(metadata,deviceFacets);
+        facetCell.textContent=applicableFacets.length
+          ?applicableFacets.map(item=>String(item.name||item.property_id)+": "
+            +bacnetResultValue({status:item.status,typed_value:item.typed_value})).join("; ")
+          :"—";
+        propertyRow.append(facetCell);
         const childrenCell=document.createElement("td");
         const arrayKey=bacnetLearnArrayKey(managerNode,object,propertyId);
         const arrayResult=state.bacnetPointArrayElementResults.get(arrayKey);
@@ -814,7 +834,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
           expand.className="secondary-button"; expand.textContent=arrayResult?"Collapse elements":"Expand elements";
           expand.setAttribute("aria-expanded",arrayResult?"true":"false");
           const elementRow=document.createElement("tr"); elementRow.hidden=!arrayResult;
-          const elementCell=document.createElement("td"); elementCell.colSpan=5;
+          const elementCell=document.createElement("td"); elementCell.colSpan=6;
           if(arrayResult) {
             const elementsTable=document.createElement("table");
             elementsTable.className="driver-detail-table bacnet-learn-array-tree";
@@ -856,10 +876,9 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
         propertyRow.append(childrenCell);
       }
       propertyTable.append(propertyBody); branch.append(propertyTable);
-      const facets=state.bacnetPointFacetResults.get(branchKey);
       if(facets) {
         const note=document.createElement("p"); note.className="notice";
-        note.textContent="Facets: "+String(facets.result.worker?.result?.facets?.length||0)+" properties";
+        note.textContent="Niagara Facet Control применён к строкам: no → none, units → units, остальные → все доступные (priPV отдельно).";
         branch.append(note);
       }
       const priority=state.bacnetPriorityArrayResults.get(branchKey);
