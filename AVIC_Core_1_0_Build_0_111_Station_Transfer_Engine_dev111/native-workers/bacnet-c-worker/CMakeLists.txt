@@ -33,6 +33,10 @@ FetchContent_MakeAvailable(bacnet_stack)
 # Patch the pinned stack's client-side segmented ComplexACK receive path.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetSegmentedAckPatch.cmake)
 
+if(BUILD_TESTING AND TARGET bacnet-stack)
+  target_compile_definitions(bacnet-stack PRIVATE AVIC_SEGMENTED_ACK_TESTING=1)
+endif()
+
 # The upstream fixed-size BACNET_CHARACTER_STRING defaults to MAX_APDU - 6
 # (1470 bytes for BACnet/IP). Learn must also decode longer Object_Name and
 # Description values returned by segmented RPM responses. Keep the definition
@@ -137,6 +141,25 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME bacnet-object-type-metadata
     COMMAND avic-bacnet-object-type-metadata-tests)
+
+  add_executable(avic-bacnet-segmented-ack-tests
+    tests/test_bacnet_segmented_ack.c)
+  target_include_directories(avic-bacnet-segmented-ack-tests PRIVATE
+    ${bacnet_stack_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-segmented-ack-tests PRIVATE bacnet-stack)
+  if(MSVC)
+    target_compile_options(avic-bacnet-segmented-ack-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-segmented-ack-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-segmented-ack-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-segmented-ack-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-segmented-ack COMMAND avic-bacnet-segmented-ack-tests)
 
   add_executable(avic-bacnet-rpm-plan-tests
     tests/test_bacnet_rpm_plan.c

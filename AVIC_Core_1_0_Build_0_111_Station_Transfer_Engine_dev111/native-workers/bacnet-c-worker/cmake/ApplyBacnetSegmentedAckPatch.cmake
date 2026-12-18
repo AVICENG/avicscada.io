@@ -179,6 +179,27 @@ static void avic_segmented_ack_clear(void)
 {
     memset(&Avic_Segmented_Ack, 0, sizeof(Avic_Segmented_Ack));
 }
+
+#ifdef AVIC_SEGMENTED_ACK_TESTING
+int avic_bacnet_segmented_ack_append_for_test(
+    BACNET_ADDRESS *source, uint8_t invoke_id, uint8_t sequence,
+    uint8_t proposed_window, uint8_t service_choice,
+    const uint8_t *segment_data, uint16_t segment_length, bool more_follows,
+    uint8_t **complete_data, uint16_t *complete_length,
+    uint8_t *complete_service_choice)
+{
+    return avic_segmented_ack_append(source, invoke_id, sequence,
+        proposed_window, service_choice, segment_data, segment_length,
+        more_follows, complete_data, complete_length,
+        complete_service_choice);
+}
+
+void avic_bacnet_segmented_ack_clear_for_test(void)
+{
+    avic_segmented_ack_clear();
+}
+#endif
+
 ]=])
   if(NOT _avic_h_content MATCHES "static uint8_t Local_Network_Priority")
     message(FATAL_ERROR "AVIC segmented-ACK patch anchor not found in h_apdu.c")
