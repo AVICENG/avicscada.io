@@ -60,7 +60,8 @@ target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
   avic_worker_data_v1
-  avic_worker_retry\n  avic_avaq_v1)
+  avic_worker_retry
+  avic_avaq_v1)
 if(WIN32)
   target_link_libraries(avic-bacnet-c-worker PRIVATE avic_worker_named_pipe_client)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -97,7 +98,21 @@ endif()
 
 
 if(BUILD_TESTING)
-  add_executable(avic-bacnet-avaq-contract-tests\n    tests/test_avaq_contract.c\n    src/avic_bacnet_avaq_contract_v1.c)\n  target_link_libraries(avic-bacnet-avaq-contract-tests PRIVATE ${JANSSON_TARGET})\n  target_include_directories(avic-bacnet-avaq-contract-tests PRIVATE\n    ${CMAKE_CURRENT_SOURCE_DIR}/src)\n  if(MSVC)\n    target_compile_options(avic-bacnet-avaq-contract-tests PRIVATE /W4 /WX)\n    target_compile_definitions(avic-bacnet-avaq-contract-tests PRIVATE _CRT_SECURE_NO_WARNINGS)\n  else()\n    target_compile_options(avic-bacnet-avaq-contract-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)\n  endif()\n  add_test(NAME bacnet-avaq-contract COMMAND avic-bacnet-avaq-contract-tests)\n\n  add_executable(avic-bacnet-value-codec-tests
+  add_executable(avic-bacnet-avaq-contract-tests
+    tests/test_avaq_contract.c
+    src/avic_bacnet_avaq_contract_v1.c)
+  target_link_libraries(avic-bacnet-avaq-contract-tests PRIVATE ${JANSSON_TARGET})
+  target_include_directories(avic-bacnet-avaq-contract-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-avaq-contract-tests PRIVATE /W4 /WX)
+    target_compile_definitions(avic-bacnet-avaq-contract-tests PRIVATE _CRT_SECURE_NO_WARNINGS)
+  else()
+    target_compile_options(avic-bacnet-avaq-contract-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-avaq-contract COMMAND avic-bacnet-avaq-contract-tests)
+
+  add_executable(avic-bacnet-value-codec-tests
     tests/test_value_codec.c
     src/value_codec.c)
   target_link_libraries(avic-bacnet-value-codec-tests PRIVATE
