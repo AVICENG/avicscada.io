@@ -353,10 +353,28 @@ async function learnBacnetPointsFromManager(managerNode) {
   if(state.projectId!==context.projectId) return;
   state.bacnetPointLearnResults.set(managerNode.node_id,{context,result});
   clearBacnetLearnBranches(managerNode);
+  let runtimeAvailable=false;
+  try {
+    const snapshot=await getJson(
+      "/api/v1/projects/"+encodeURIComponent(context.projectId)
+        +"/applications/"+encodeURIComponent(context.appId)
+        +"/stations/"+encodeURIComponent(context.stationId)+"/runtime/points"
+    );
+    if(state.projectId===context.projectId) {
+      state.runtimeByStation.set(context.appId+"::"+context.stationId,snapshot);
+      runtimeAvailable=true;
+    }
+  } catch(error) {
+    /* Learn is an engineering read and must remain usable while Station Runtime
+     * is stopped or its snapshot endpoint is unavailable. The manager table
+     * will show an explicit no-sample state rather than fabricating values. */
+    if(isAbortError(error)) throw error;
+  }
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   const payload=result.worker?.result;
   setStatus("BACnet Point Manager Learn завершён · объектов: "
-    +String(payload?.objects?.length||0),true);
+    +String(payload?.objects?.length||0)
+    +(runtimeAvailable?" · Runtime snapshot обновлён":" · Runtime snapshot недоступен"),true);
 }
 async function importSelectedBacnetPointsFromManager(managerNode,entry,rows,notice,submit) {
   const context=entry.context;
@@ -746,7 +764,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
   const title=document.createElement("h3");title.className="section-title";
   title.textContent="Niagara Point Manager · Station points";host.append(title);
   const note=document.createElement("p");note.className="notice";
-  note.textContent="18 колонок Niagara Point Manager. Поля, которых пока нет в канонической Station-модели, явно отмечены как Not modeled; значения чтения берутся только из Runtime snapshot.";
+  note.textContent="18-полевая проекция Point Manager. Не реализованные в канонической Station-модели поля отмечены как Not modeled; Read Value берётся только из подтверждённого Runtime snapshot, а не из Learn-кэша.";
   host.append(note);
   const visibility=new Map(BACNET_POINT_MANAGER_COLUMNS.map(column=>[column.id,column.visible]));
   const chooser=document.createElement("div");chooser.className="manager-selection-toolbar";
