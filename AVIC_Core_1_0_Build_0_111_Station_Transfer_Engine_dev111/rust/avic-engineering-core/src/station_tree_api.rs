@@ -813,8 +813,9 @@ mod tests {
     use crate::{
         project_model::{ApplicationKind, ExecutionTarget},
         station_model::{
-            Device, DiscoveryObservation, DriverInstance, DriverManifest, IdentityEvidence,
-            Network, NetworkKind, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+            BacnetSchedule, BacnetScheduleValueKind, Device, DiscoveryObservation,
+            DriverInstance, DriverManifest, IdentityEvidence, Network, NetworkKind, Point,
+            PointAccess, PointDirection, PointOwner, PointValueType,
             ProtocolId, QualitySemantics, ScalarType, TransportBinding, TransportKind,
             UnitDimension,
         },
@@ -1009,6 +1010,52 @@ mod tests {
         );
         assert_eq!(manager.display_name, "Device Manager");
         assert!(!manager.capabilities.contains(&TreeCapability::Open));
+    }
+
+    #[test]
+    fn imported_bacnet_schedule_is_visible_under_its_device_schedule_manager() {
+        let project = project_fixture();
+        let mut station = station_fixture();
+        station.stations[0].bacnet_schedules.push(BacnetSchedule {
+            id: "schedule-occupied".into(),
+            name: "Occupied Schedule".into(),
+            revision: 2,
+            driver_id: "driver-a".into(),
+            device_id: "device-a".into(),
+            device_instance: 1001,
+            object_instance: 7,
+            protocol_revision: 4,
+            value_kind: BacnetScheduleValueKind::Boolean,
+            schedule_default: None,
+            weekly_schedule: Some(serde_json::json!({
+                "value_type": "weekly_schedule",
+                "value": []
+            })),
+            exception_count: 0,
+            exception_events: vec![],
+            reference_list: None,
+        });
+        let manager_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a/manager/bacnet-schedule-import";
+        let children = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: manager_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let schedule = children.nodes.iter()
+            .find(|node| node.kind == TreeNodeKind::Schedule)
+            .expect("imported Schedule must appear under its Niagara manager");
+        assert_eq!(schedule.display_name, "Occupied Schedule");
+        assert_eq!(
+            schedule.node_id,
+            "schedule/scada-a/station-a/schedule-occupied"
+        );
+        assert_eq!(schedule.parent_id.as_deref(), Some(manager_id));
+        assert_eq!(schedule.revision, 2);
     }
 
     #[test]
