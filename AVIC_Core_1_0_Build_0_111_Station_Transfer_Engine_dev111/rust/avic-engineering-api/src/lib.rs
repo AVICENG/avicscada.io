@@ -471,6 +471,8 @@ struct BacnetScheduleDiscoverCommand {
 struct BacnetScheduleDetailsCommand {
     device_instance: u32,
     object_instance: u32,
+    exception_offset: u32,
+    exception_limit: u32,
 }
 
 
@@ -2092,7 +2094,9 @@ async fn discover_bacnet_point(
                 "device_instance": request.device_instance,
                 "object_type": request.object_type,
                 "object_instance": request.object_instance,
-                "timeout_ms": 10000
+                "timeout_ms": 10000,
+                "exception_offset": request.exception_offset,
+                "exception_limit": request.exception_limit
             }),
         )?;
         Ok::<_, ApiError>(serde_json::json!({
@@ -2219,8 +2223,12 @@ async fn read_bacnet_schedule_details(
         return Err(ApiError::Forbidden);
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
-    if request.device_instance > 4_194_303 || request.object_instance > 4_194_303 {
-        return Err(ApiError::BadRequest("Invalid BACnet Schedule identity"));
+    if request.device_instance > 4_194_303
+        || request.object_instance > 4_194_303
+        || request.exception_offset > 512
+        || !(1..=16).contains(&request.exception_limit)
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet Schedule detail bounds"));
     }
     let key = SupervisorStationKey {
         project_id: project_id.clone(),
