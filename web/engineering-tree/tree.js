@@ -1315,7 +1315,7 @@ async function importBacnetHistoryFromManager(managerNode,form,notice) {
   const firstSequence=Number(form.querySelector("[name=first_sequence]").value);
   const count=Number(form.querySelector("[name=count]").value);
   if(!Number.isInteger(objectInstance)||objectInstance<0||objectInstance>4194302
-      ||!Number.isInteger(firstSequence)||firstSequence<0||firstSequence>4294967295
+      ||!Number.isInteger(firstSequence)||firstSequence<1||firstSequence>4294967295
       ||!Number.isInteger(count)||count<1||count>512) {
     throw new Error("Проверьте Object Instance, First Sequence и Count (1–512).");
   }
