@@ -475,6 +475,7 @@ struct BacnetPointImportCandidate {
     object_instance: u32,
     property_id: u32,
     array_index: Option<u32>,
+    niagara_type: String,
     scalar: ScalarType,
     dimension: UnitDimension,
     unit_code: String,
@@ -4050,6 +4051,7 @@ mod tests {
             object_instance: 7,
             property_id: 85,
             array_index,
+            niagara_type: "BNumericPoint".into(),
             scalar: ScalarType::F64,
             dimension: UnitDimension::Temperature,
             unit_code: "degC".into(),
@@ -4108,6 +4110,7 @@ mod tests {
         assert!(validate_bacnet_import_property(&candidate, &discovered, None).is_err());
 
         let mut boolean_candidate = candidate;
+        boolean_candidate.niagara_type = "BBooleanPoint".into();
         boolean_candidate.scalar = ScalarType::Bool;
         assert!(validate_bacnet_import_property(&boolean_candidate, &discovered, None).is_ok());
     }
@@ -4128,6 +4131,7 @@ mod tests {
         // Niagara appends StringPoint/StringWritable for every supported
         // scalar ASN family, including families without numeric proposals.
         let mut string_candidate = candidate;
+        string_candidate.niagara_type = "BStringPoint".into();
         string_candidate.scalar = ScalarType::String;
         assert!(validate_bacnet_import_property(&string_candidate, &discovered(10), None).is_ok());
         assert!(validate_bacnet_import_property(&string_candidate, &discovered(7), None).is_ok());
