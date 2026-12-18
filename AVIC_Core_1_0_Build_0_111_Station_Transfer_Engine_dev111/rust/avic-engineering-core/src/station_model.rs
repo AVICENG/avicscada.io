@@ -662,38 +662,35 @@ pub fn validate_station_document(
         // Schedule IDs are scoped to their owning Station and share its
         // entity namespace with points, networks, drivers and devices.
         for schedule in &station.bacnet_schedules {
-            validate_identity(
-                &mut ids,
-                &schedule.id,
-                &schedule.name,
-                schedule.revision,
-            )?;
+            validate_identity(&mut ids, &schedule.id, &schedule.name, schedule.revision)?;
             if schedule.device_instance > 4_194_302
                 || schedule.object_instance > 4_194_302
                 || schedule.exception_count > 512
                 || schedule.exception_events.len() > 512
                 || schedule.exception_events.len() > usize::from(schedule.exception_count)
-                || schedule
-                    .schedule_default
-                    .as_ref()
-                    .is_some_and(|value| serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576))
-                || schedule
-                    .weekly_schedule
-                    .as_ref()
-                    .is_some_and(|value| serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576))
-                || schedule
-                    .reference_list
-                    .as_ref()
-                    .is_some_and(|value| serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576))
-                || schedule.exception_events.iter().any(|value| {
+                || schedule.schedule_default.as_ref().is_some_and(|value| {
                     serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576)
                 })
+                || schedule.weekly_schedule.as_ref().is_some_and(|value| {
+                    serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576)
+                })
+                || schedule.reference_list.as_ref().is_some_and(|value| {
+                    serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576)
+                })
+                || schedule
+                    .exception_events
+                    .iter()
+                    .any(|value| serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576))
             {
-                return Err(StationModelError::InvalidBacnetSchedule(schedule.id.clone()));
+                return Err(StationModelError::InvalidBacnetSchedule(
+                    schedule.id.clone(),
+                ));
             }
             let Some((_, driver, device)) = device_index.get(schedule.device_id.as_str()).copied()
             else {
-                return Err(StationModelError::UnknownPointDevice(schedule.device_id.clone()));
+                return Err(StationModelError::UnknownPointDevice(
+                    schedule.device_id.clone(),
+                ));
             };
             let is_bacnet = manifests
                 .get(&(driver.manifest_id.as_str(), driver.manifest_version))
@@ -706,7 +703,9 @@ pub fn validate_station_document(
                     .and_then(|value| value.parse::<u32>().ok())
                     .is_some_and(|instance| instance != schedule.device_instance)
             {
-                return Err(StationModelError::InvalidBacnetSchedule(schedule.id.clone()));
+                return Err(StationModelError::InvalidBacnetSchedule(
+                    schedule.id.clone(),
+                ));
             }
         }
 
