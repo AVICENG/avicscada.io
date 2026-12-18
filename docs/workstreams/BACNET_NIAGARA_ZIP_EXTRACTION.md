@@ -210,6 +210,8 @@ This is why Learn transport strategy is page/request-local. A change in RPM stra
 
 ## 7. BACnet proxy extension runtime contract
 
+The HTML5 `BacnetProxyExt.js` also overrides `getFacets(slot)`: when mounted beneath a `BacnetDevice`, `objectId` uses that device's `enumerationList.objectTypeFacets`, and `propertyId` uses `enumerationList.propertyIdFacets`. For an unmounted extension, a missing containing device, or any other slot, it delegates to the ordinary Driver `ProxyExt` facet behavior. This is separate from the per-property enum range selection during Learn: non-extensible enum properties use the declared type's range; extensible enum properties use `device.enumerationList.getEnumRange(propertyInfo.getType())`.
+
 `BBacnetProxyExt` in `bacnet-rt.jar` exposes engineering properties:
 
 - `deviceFacets`, `objectId`, `propertyId`, `propertyArrayIndex`, `dataType`;
