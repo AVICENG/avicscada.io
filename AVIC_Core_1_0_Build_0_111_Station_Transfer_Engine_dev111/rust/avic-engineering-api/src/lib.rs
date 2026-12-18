@@ -2243,7 +2243,12 @@ async fn discover_bacnet_schedules(
             ));
         }
         validate_bacnet_device_instance_on_driver(
-            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
             request.device_instance,
         )?;
         let mut result = request_supervisor_bacnet_point_command(
@@ -2271,7 +2276,12 @@ async fn discover_bacnet_schedules(
             .find(|document| {
                 document.project_id == project_id && document.application_id == application_id
             })
-            .and_then(|document| document.stations.iter().find(|station| station.id == station_id))
+            .and_then(|document| {
+                document
+                    .stations
+                    .iter()
+                    .find(|station| station.id == station_id)
+            })
             .ok_or(ApiError::NotFound)?;
         let objects = result
             .get_mut("result")
@@ -2381,7 +2391,12 @@ async fn read_bacnet_schedule_details(
             ));
         }
         validate_bacnet_device_instance_on_driver(
-            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
             request.device_instance,
         )?;
         let result = request_supervisor_bacnet_point_command(
@@ -2479,7 +2494,12 @@ async fn read_bacnet_calendar_details(
             ));
         }
         validate_bacnet_device_instance_on_driver(
-            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
             request.device_instance,
         )?;
         let result = request_supervisor_bacnet_point_command(
