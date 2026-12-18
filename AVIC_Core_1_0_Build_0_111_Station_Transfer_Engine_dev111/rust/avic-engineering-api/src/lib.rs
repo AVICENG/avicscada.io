@@ -4464,7 +4464,7 @@ mod tests {
     }
 
     #[test]
-    fn bacnet_import_requires_a_successfully_read_property() {
+    fn bacnet_import_requires_discovered_property_metadata() {
         let candidate = bacnet_import_candidate(None);
         let discovered = serde_json::json!({
             "object_type": 0,
@@ -4486,7 +4486,10 @@ mod tests {
                 "property_metadata": {"is_array": false, "asn_type": 4}
             }]
         });
-        assert!(validate_bacnet_import_property(&candidate, &unreadable, None).is_err());
+        assert!(
+            validate_bacnet_import_property(&candidate, &unreadable, None).is_ok(),
+            "Niagara Learn uses known PropertyInfo even when the current read fails"
+        );
 
         let missing = serde_json::json!({
             "object_type": 0,
