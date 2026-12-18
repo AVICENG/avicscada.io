@@ -1309,7 +1309,7 @@ function addBacnetManagerDetails(node,host) {
     const learned=state.bacnetPointLearnResults.get(node.node_id);
     if(learned) addBacnetPointLearnTable(node,host,learned);
   } else if(node.node_id.endsWith("/manager/bacnet-schedule-import")) {
-    note.textContent="Niagara Schedule Import: discovery reads Schedule/Calendar objects, revision-specific properties, Weekly_Schedule and Exception_Schedule. Results are typed and reviewed here; Station import/promotion remains a separate operation.";
+    note.textContent="Niagara Schedule Manager: discovery reads Schedule/Calendar objects and revision-specific properties. Open a Schedule to read the complete typed Weekly_Schedule and paged Exception_Schedule, then use Import to commit it into the canonical Station configuration. Import is revision-fenced and will not silently replace an existing object.";
     const button=document.createElement("button");button.type="button";
     button.className="discovery-action";button.textContent="Discover BACnet schedules";
     button.addEventListener("click",async()=>{
