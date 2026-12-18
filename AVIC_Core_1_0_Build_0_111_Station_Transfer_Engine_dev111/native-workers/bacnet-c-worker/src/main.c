@@ -316,6 +316,11 @@ static int valid_bacnet_read_keys(json_t *payload) {
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
+static int valid_schedule_discovery_keys(json_t *payload) {
+    static const char *const allowed[] = { "device_instance", "timeout_ms" };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
 static int valid_point_object_enumeration_keys(json_t *payload) {
     static const char *const allowed[] = {
         "device_instance", "timeout_ms", "offset", "limit"
@@ -1702,6 +1707,216 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
         "response_count", (int)discovery_count,
         "unsupported_source_count", (int)unsupported_source_count,
         "complete", !discovery_overflow, "overflow", discovery_overflow != 0);
+}
+
+
+/* Niagara BacnetDiscoverSchedulesJob: enumerate the Device Object_List,
+ * retain Schedule (17) and Calendar (6), and read the revision-specific
+ * discovery properties. This remains separate from Point Learn. */
+static json_t *read_schedule_discovery_property(
+    const discovery_entry_t *entry, uint32_t object_type,
+    uint32_t object_instance, uint32_t property_id, unsigned timeout_ms)
+{
+    uint8_t raw[MAX_VALUE_BYTES];
+    size_t raw_length = 0u;
+    if (!read_object_property_raw(entry, object_type, object_instance,
+            property_id, BACNET_ARRAY_ALL, timeout_ms,
+            raw, sizeof(raw), &raw_length)) return NULL;
+    if (object_type == OBJECT_SCHEDULE &&
+        property_id == PROP_WEEKLY_SCHEDULE) {
+        return avic_bacnet_decode_weekly_schedule_property(raw, raw_length);
+    }
+    return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
+}
+
+static json_t *do_discover_schedules(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, timeout_value;
+    const discovery_entry_t *entry = NULL;
+    if (!valid_schedule_discovery_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "schedule_discovery_error";
+        return error_payload("INVALID_SCHEDULE_DISCOVERY",
+            "Expected device_instance and configured timeout_ms");
+    }
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "schedule_discovery_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "Schedule discovery requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "schedule_discovery_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Schedule discovery requires a previously discovered, unambiguous BACnet device");
+    }
+
+    json_t *revision_value = read_discovery_property(
+        entry, PROP_PROTOCOL_REVISION, BACNET_ARRAY_ALL, (unsigned)timeout_value);
+    json_t *revision_json = revision_value
+        ? json_object_get(revision_value, "value") : NULL;
+    if (!json_is_integer(revision_json)) {
+        if (revision_value) json_decref(revision_value);
+        *kind = "schedule_discovery_error";
+        return error_payload("PROTOCOL_REVISION_READ_FAILED",
+            "Niagara Schedule discovery requires the Device Protocol_Revision");
+    }
+    json_int_t revision = json_integer_value(revision_json);
+    json_decref(revision_value);
+    if (revision < 0 || revision > 255) {
+        *kind = "schedule_discovery_error";
+        return error_payload("PROTOCOL_REVISION_OUT_OF_RANGE",
+            "Device Protocol_Revision is outside the supported BACnet range");
+    }
+
+    json_t *count_value = read_object_property(entry, OBJECT_DEVICE,
+        entry->device_instance, PROP_OBJECT_LIST, 0u, (unsigned)timeout_value);
+    json_t *count_json = count_value ? json_object_get(count_value, "value") : NULL;
+    if (!json_is_integer(count_json)) {
+        if (count_value) json_decref(count_value);
+        *kind = "schedule_discovery_error";
+        return error_payload("OBJECT_LIST_COUNT_READ_FAILED",
+            "Schedule discovery requires a valid Device Object_List array count");
+    }
+    json_int_t object_count = json_integer_value(count_json);
+    json_decref(count_value);
+    if (object_count < 0 || object_count > 4096) {
+        *kind = "schedule_discovery_error";
+        return error_payload("OBJECT_LIST_COUNT_OUT_OF_RANGE",
+            "Device Object_List count exceeds the bounded 4096-object worker limit");
+    }
+
+    json_t *objects = json_array();
+    if (!objects) {
+        *kind = "schedule_discovery_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule discovery results");
+    }
+    size_t schedules = 0u, calendars = 0u, property_errors = 0u;
+    for (json_int_t index = 1; index <= object_count; ++index) {
+        json_t *object_value = read_object_property(entry, OBJECT_DEVICE,
+            entry->device_instance, PROP_OBJECT_LIST, (BACNET_ARRAY_INDEX)index,
+            (unsigned)timeout_value);
+        json_t *identifier = object_value
+            ? json_object_get(object_value, "value") : NULL;
+        json_t *type_json = identifier ? json_object_get(identifier, "object_type") : NULL;
+        json_t *instance_json = identifier ? json_object_get(identifier, "instance") : NULL;
+        if (!json_is_integer(type_json) || !json_is_integer(instance_json)) {
+            if (object_value) json_decref(object_value);
+            continue;
+        }
+        json_int_t object_type = json_integer_value(type_json);
+        json_int_t object_instance = json_integer_value(instance_json);
+        json_decref(object_value);
+        if (object_type != OBJECT_SCHEDULE && object_type != OBJECT_CALENDAR) continue;
+
+        const uint32_t schedule_ids[] = {
+            PROP_SCHEDULE_DEFAULT, PROP_PRESENT_VALUE,
+            PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES, PROP_DESCRIPTION
+        };
+        const uint32_t legacy_ids[] = {
+            PROP_PRESENT_VALUE, PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
+            PROP_DESCRIPTION
+        };
+        const uint32_t calendar_ids[] = { PROP_DESCRIPTION };
+        const uint32_t *property_ids = calendar_ids;
+        size_t property_count = sizeof(calendar_ids) / sizeof(calendar_ids[0]);
+        if (object_type == OBJECT_SCHEDULE) {
+            if (revision >= 4) {
+                property_ids = schedule_ids;
+                property_count = sizeof(schedule_ids) / sizeof(schedule_ids[0]);
+            } else {
+                property_ids = legacy_ids;
+                property_count = sizeof(legacy_ids) / sizeof(legacy_ids[0]);
+            }
+        }
+
+        json_t *properties = json_array();
+        if (!properties) {
+            json_decref(objects);
+            *kind = "schedule_discovery_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule properties");
+        }
+        for (size_t p = 0; p < property_count; ++p) {
+            uint32_t property_id = property_ids[p];
+            json_t *typed = read_schedule_discovery_property(entry,
+                (uint32_t)object_type, (uint32_t)object_instance,
+                property_id, (unsigned)timeout_value);
+            json_t *record = json_pack("{s:i,s:s}",
+                "property_id", (int)property_id,
+                "status", typed ? "success" : "read_error");
+            if (record && typed &&
+                json_object_set_new(record, "typed_value", typed) != 0) {
+                json_decref(record);
+                record = NULL;
+            } else if (!record && typed) {
+                json_decref(typed);
+            }
+            if (!record || json_array_append_new(properties, record) != 0) {
+                if (record) json_decref(record);
+                json_decref(properties);
+                json_decref(objects);
+                *kind = "schedule_discovery_error";
+                return error_payload("OUT_OF_MEMORY", "Unable to append Schedule property");
+            }
+            if (!json_is_string(json_object_get(record, "status")) ||
+                strcmp(json_string_value(json_object_get(record, "status")), "success") != 0) {
+                property_errors++;
+            }
+        }
+
+        json_t *name = read_object_property(entry, (uint32_t)object_type,
+            (uint32_t)object_instance, PROP_OBJECT_NAME, BACNET_ARRAY_ALL,
+            (unsigned)timeout_value);
+        json_t *item = json_pack("{s:i,s:I,s:o}",
+            "object_type", (int)object_type,
+            "object_instance", (json_int_t)object_instance,
+            "properties", properties);
+        if (!item) {
+            if (name) json_decref(name);
+            json_decref(objects);
+            *kind = "schedule_discovery_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to build Schedule candidate");
+        }
+        if (name) {
+            if (json_object_set_new(item, "name", name) != 0) {
+                json_decref(item); json_decref(objects);
+                *kind = "schedule_discovery_error";
+                return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule name");
+            }
+        }
+        if (json_array_append_new(objects, item) != 0) {
+            json_decref(item); json_decref(objects);
+            *kind = "schedule_discovery_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append Schedule candidate");
+        }
+        if (object_type == OBJECT_SCHEDULE) schedules++; else calendars++;
+    }
+
+    json_t *result = json_pack("{s:i,s:i,s:i,s:I,s:I,s:o}",
+        "device_instance", (int)device_value,
+        "protocol_revision", (int)revision,
+        "object_count", (int)object_count,
+        "schedule_count", (json_int_t)schedules,
+        "calendar_count", (json_int_t)calendars,
+        "objects", objects);
+    if (!result) {
+        json_decref(objects);
+        *kind = "schedule_discovery_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build Schedule discovery response");
+    }
+    json_object_set_new(result, "property_error_count",
+        json_integer((json_int_t)property_errors));
+    *kind = "schedule_discovery_result";
+    return result;
 }
 
 static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
@@ -3209,6 +3424,10 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
+    } else if(!strcmp(kind,"discover_schedules")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_discover_schedules(w,p,&out_kind);
     } else if(!strcmp(kind,"poll_batch")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
