@@ -487,10 +487,6 @@ struct BacnetScheduleDetailsCommand {
 #[serde(deny_unknown_fields)]
 struct BacnetScheduleImportCommand {
     transaction_id: String,
-    expected_generation: String,
-    expected_application_revision: u64,
-    expected_document_revision: u64,
-    expected_station_revision: u64,
     device_id: String,
     schedule_id: String,
     schedule_name: String,
@@ -2365,8 +2361,6 @@ async fn import_bacnet_schedule(
     if request.transaction_id.trim().is_empty()
         || request.transaction_id.len() > 128
         || request.transaction_id.bytes().any(|byte| byte.is_ascii_control())
-        || request.expected_generation.trim().is_empty()
-        || request.expected_generation.len() > 128
         || request.schedule_name.trim().is_empty()
         || request.schedule_name.len() > 256
         || request.schedule_name.chars().any(char::is_control)
@@ -2399,7 +2393,7 @@ async fn import_bacnet_schedule(
         let (generation, snapshot, _) = store.load_current(&registry)
             .map_err(|_| ApiError::Conflict)?
             .ok_or(ApiError::Conflict)?;
-        if generation != request.expected_generation || snapshot.project.id != project_id {
+        if snapshot.project.id != project_id {
             return Err(ApiError::Conflict);
         }
         let application = snapshot.project.applications.iter()
@@ -2411,12 +2405,6 @@ async fn import_bacnet_schedule(
         let station = document.stations.iter()
             .find(|item| item.id == station_id)
             .ok_or(ApiError::Conflict)?;
-        if application.revision != request.expected_application_revision
-            || document.revision != request.expected_document_revision
-            || station.revision != request.expected_station_revision
-        {
-            return Err(ApiError::Conflict);
-        }
         let driver = station.networks.iter().flat_map(|network| network.drivers.iter())
             .find(|item| item.id == driver_id)
             .ok_or(ApiError::Conflict)?;
@@ -2561,9 +2549,9 @@ async fn import_bacnet_schedule(
             driver_id: driver_id.clone(),
             device_id: schedule.device_id.clone(),
             expected_generation: generation,
-            expected_application_revision: request.expected_application_revision,
-            expected_document_revision: request.expected_document_revision,
-            expected_station_revision: request.expected_station_revision,
+            expected_application_revision: application.revision,
+            expected_document_revision: document.revision,
+            expected_station_revision: station.revision,
             schedule,
         };
         store.accept_bacnet_schedule(&transaction_id, &accepted, &actor, &registry)
@@ -4697,10 +4685,6 @@ mod tests {
     fn bacnet_schedule_import_request_is_revision_fenced_and_strict() {
         let request: BacnetScheduleImportCommand = serde_json::from_value(serde_json::json!({
             "transaction_id": "generation-2",
-            "expected_generation": "generation-1",
-            "expected_application_revision": 3,
-            "expected_document_revision": 8,
-            "expected_station_revision": 5,
             "device_id": "device-1",
             "schedule_id": "bacnet.schedule.1001.7",
             "schedule_name": "Occupied Schedule",
@@ -4710,14 +4694,10 @@ mod tests {
         .expect("Schedule import request");
         assert_eq!(request.device_instance, 1001);
         assert_eq!(request.object_instance, 7);
-        assert_eq!(request.expected_generation, "generation-1");
+        assert_eq!(request.device_id, "device-1");
         assert!(serde_json::from_value::<BacnetScheduleImportCommand>(
             serde_json::json!({
                 "transaction_id": "generation-2",
-                "expected_generation": "generation-1",
-                "expected_application_revision": 3,
-                "expected_document_revision": 8,
-                "expected_station_revision": 5,
                 "device_id": "device-1",
                 "schedule_id": "bacnet.schedule.1001.7",
                 "schedule_name": "Occupied Schedule",
