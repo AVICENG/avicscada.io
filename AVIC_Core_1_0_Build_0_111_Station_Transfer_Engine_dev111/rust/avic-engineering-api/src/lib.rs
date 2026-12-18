@@ -1059,7 +1059,8 @@ fn bacnet_scalar_matches_niagara_proposal(
     scalar: ScalarType,
     object_type: u32,
     asn_type: i32,
-    niagara_type: Option<&str>,
+    property_type: Option<&str>,
+    point_type: &str,
     array_index: Option<u32>,
 ) -> bool {
     let numeric = matches!(
@@ -1072,36 +1073,47 @@ fn bacnet_scalar_matches_niagara_proposal(
     let boolean = scalar == ScalarType::Bool;
 
     if asn_type == -2 {
-        // Niagara PointLearn exposes ARRAY length separately and only
-        // proposes element point types for a positive, expanded index.
         if !array_index.is_some_and(|index| index > 0) {
             return false;
         }
-        let object_family_matches = match object_type {
-            1 | 2 => numeric || boolean || integer,
-            4 | 5 => boolean || integer || numeric,
-            14 | 19 => integer || numeric || boolean,
-            _ => numeric || boolean || integer,
+        let allowed = match object_type {
+            1 | 2 => matches!(point_type, "BNumericPoint" | "BBooleanPoint" | "BEnumPoint"),
+            4 | 5 => matches!(point_type, "BBooleanPoint" | "BEnumPoint" | "BNumericPoint"),
+            14 | 19 => matches!(point_type, "BEnumPoint" | "BNumericPoint" | "BBooleanPoint"),
+            _ => matches!(point_type, "BNumericPoint" | "BBooleanPoint" | "BEnumPoint"),
         };
-        return object_family_matches || string;
+        return allowed && match point_type {
+            "BNumericPoint" => numeric,
+            "BBooleanPoint" => boolean,
+            "BEnumPoint" => integer,
+            _ => false,
+        } || (point_type == "BStringPoint" && string);
     }
 
-    // PointLearn returns no type list for NULL, NULL-typed and
-    // unsupported ASN sentinels. For all other supported scalar ASN
-    // families it appends StringPoint/StringWritable after its switch.
     if matches!(asn_type, 0 | -1 | -3) {
         return false;
     }
-    let base_match = match asn_type {
-        1 => boolean,
-        2 | 3 => integer || boolean,
-        4 | 5 => numeric,
-        6 | 7 | 8 => false,
-        9 => integer || (boolean && niagara_type == Some("bacnet:BacnetBinaryPv")),
-        10 | 11 | 12 => string,
+    let type_matches_scalar = match point_type {
+        "BNumericPoint" => numeric,
+        "BBooleanPoint" => boolean,
+        "BEnumPoint" => integer,
+        "BStringPoint" => string,
         _ => false,
     };
-    base_match || string
+    if !type_matches_scalar {
+        return false;
+    }
+    let base_match = match asn_type {
+        1 => point_type == "BBooleanPoint",
+        2 | 3 => matches!(point_type, "BEnumPoint" | "BBooleanPoint"),
+        4 | 5 => point_type == "BNumericPoint",
+        6 | 7 | 8 => false,
+        9 => point_type == "BEnumPoint"
+            || (point_type == "BBooleanPoint" && property_type == Some("bacnet:BacnetBinaryPv")),
+        10 | 11 | 12 => point_type == "BStringPoint",
+        _ => false,
+    };
+    base_match || point_type == "BStringPoint"
 }
 
 fn validate_bacnet_import_property(
@@ -1148,7 +1160,7 @@ fn validate_bacnet_import_property(
         .and_then(serde_json::Value::as_i64)
         .and_then(|value| i32::try_from(value).ok())
         .ok_or(ApiError::Unavailable)?;
-    let niagara_type = property_metadata
+    let property_type = property_metadata
         .get("niagara_type")
         .or_else(|| property_metadata.get("type"))
         .and_then(serde_json::Value::as_str);
@@ -1157,7 +1169,8 @@ fn validate_bacnet_import_property(
             candidate.scalar,
             candidate.object_type,
             asn_type,
-            niagara_type,
+            property_type,
+            &candidate.niagara_type,
             candidate.array_index,
         )
     {
