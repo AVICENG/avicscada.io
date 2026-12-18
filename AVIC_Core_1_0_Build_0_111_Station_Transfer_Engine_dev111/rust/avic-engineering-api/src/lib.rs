@@ -6638,7 +6638,8 @@ mod tests {
         // strategy after the aggregate has already become mixed.
         let mut third_page = page.clone();
         third_page["rpm_initial_group_size"] = serde_json::json!(16);
-        third_page["rpm_plan_mode"] = serde_json::json!("segmented_single_then_grouped");
+        third_page["rpm_plan_mode"] =
+            serde_json::json!("segmented_single_then_grouped");
         third_page["object_name_strategy"] = serde_json::json!("rpm_single_unsegmented");
         third_page["learn_properties_strategy"] =
             serde_json::json!("rpm_groups_with_individual_fallback");
