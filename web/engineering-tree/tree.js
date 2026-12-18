@@ -291,17 +291,6 @@ async function discoverBacnetPointFromManager(managerNode,context,object) {
       setStatus("BACnet Point Discover завершён; Facets не получены: "+error.message);
     }
   }
-  // Niagara checks Priority_Array before offering writable AV/BV/MSV points.
-  // A failed/unsupported read deliberately leaves these candidates read-only.
-  if([2,5,19].includes(Number(object.object_type))) {
-    try {
-      await runBacnetPointManagerAction(managerNode,context,object,"priority");
-    } catch(error) {
-      if(!isAbortError(error)) {
-        setStatus("Priority_Array не подтверждён; BACnet Value points остаются read-only: "+error.message);
-      }
-    }
-  }
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   setStatus("BACnet Point Discover завершён · свойств: "
     +String(result.worker?.result?.properties?.length||0),true);
@@ -516,11 +505,8 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows,branc
         return arrayResult?bacnetLearnArrayIndices(arrayResult.result.worker?.result?.elements||[]):[];})()
       :[null];
     for(const arrayIndex of arrayIndexOptions) {
-      const priorityArraySupported=state.bacnetPriorityArrayResults.get(branchKey)
-        ?.result?.worker?.result?.supported===true;
-      const proposed=bacnetLearnTypeCandidates(
-        detail.object.object_type,metadata,arrayIndex,priorityArraySupported
-      ).filter(item=>item.type.endsWith("Point"));
+      const proposed=bacnetLearnTypeCandidates(detail.object.object_type,metadata,arrayIndex)
+        .filter(item=>item.type.endsWith("Point"));
       if(proposed.length===0) continue;
       const duplicate=bacnetLearnExistingPoint(existingPoints,detail.object,property.property_id,arrayIndex);
       const propertyName=String(metadata.name||property.property_id);
