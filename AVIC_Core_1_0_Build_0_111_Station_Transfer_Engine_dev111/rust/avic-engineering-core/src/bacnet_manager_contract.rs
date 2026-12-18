@@ -2696,9 +2696,23 @@ pub struct NiagaraCovTransition {
     pub retry_after_ms: Option<u64>,
 }
 
-/// Mirrors BBacnetProxyExt.doSubscribeCov(): COV is opt-in; initial polled
-/// points enter pending, active subscriptions enter renewal-pending, and an
-/// already-pending request is not duplicated.
+/// BBacnetProxyExt.readSubscribed() permits COV only when the tuning policy
+/// enables it, the device can add COV subscriptions, the BACnet object type
+/// supports COV on that device, and the point targets Present_Value (85).
+pub fn niagara_cov_is_eligible(
+    use_cov: bool,
+    device_can_add_cov: bool,
+    object_type_supports_cov: bool,
+    property_id: u32,
+) -> bool {
+    use_cov
+        && device_can_add_cov
+        && object_type_supports_cov
+        && property_id == BACNET_PROPERTY_PRESENT_VALUE
+}
+
+/// Mirrors BBacnetProxyExt.doSubscribeCov(): initial states enter pending;
+/// state 3 suppresses duplicate requests; failure and renewal states retry.
 pub fn niagara_cov_request(
     state: NiagaraCovState,
     policy: NiagaraCovPolicy,
@@ -2721,14 +2735,45 @@ pub fn niagara_cov_request(
             action: NiagaraCovAction::QueueRenewal,
             retry_after_ms: None,
         },
-        NiagaraCovState::CovPending
-        | NiagaraCovState::PolledAfterCovFailure
-        | NiagaraCovState::CovRenewalPending => NiagaraCovTransition {
+        NiagaraCovState::CovPending => NiagaraCovTransition {
             state,
             action: NiagaraCovAction::None,
             retry_after_ms: None,
         },
+        NiagaraCovState::PolledAfterCovFailure => NiagaraCovTransition {
+            state,
+            action: NiagaraCovAction::QueueSubscribe,
+            retry_after_ms: None,
+        },
+        NiagaraCovState::CovRenewalPending => NiagaraCovTransition {
+            state,
+            action: NiagaraCovAction::QueueRenewal,
+            retry_after_ms: None,
+        },
     }
+}
+
+/// Apply the readSubscribed() eligibility gate before entering doSubscribeCov().
+pub fn niagara_cov_request_for_point(
+    state: NiagaraCovState,
+    policy: NiagaraCovPolicy,
+    device_can_add_cov: bool,
+    object_type_supports_cov: bool,
+    property_id: u32,
+) -> NiagaraCovTransition {
+    if !niagara_cov_is_eligible(
+        policy.use_cov,
+        device_can_add_cov,
+        object_type_supports_cov,
+        property_id,
+    ) {
+        return NiagaraCovTransition {
+            state: NiagaraCovState::Polled,
+            action: NiagaraCovAction::ContinuePolling,
+            retry_after_ms: None,
+        };
+    }
+    niagara_cov_request(state, policy)
 }
 
 /// Niagara retries a failed subscription after 10 seconds. Successful
@@ -3167,6 +3212,38 @@ mod niagara_poll_scheduler_contract_tests {
         );
         assert_eq!(initial.state, NiagaraCovState::CovPending);
         assert_eq!(initial.action, NiagaraCovAction::QueueSubscribe);
+        let failed_retry = niagara_cov_request(
+            NiagaraCovState::PolledAfterCovFailure,
+            NiagaraCovPolicy {
+                use_cov: true,
+                ..policy
+            },
+        );
+        assert_eq!(failed_retry.state, NiagaraCovState::PolledAfterCovFailure);
+        assert_eq!(failed_retry.action, NiagaraCovAction::QueueSubscribe);
+        let renewal_retry = niagara_cov_request(
+            NiagaraCovState::CovRenewalPending,
+            NiagaraCovPolicy {
+                use_cov: true,
+                ..policy
+            },
+        );
+        assert_eq!(renewal_retry.action, NiagaraCovAction::QueueRenewal);
+        assert!(niagara_cov_is_eligible(true, true, true, BACNET_PROPERTY_PRESENT_VALUE));
+        assert!(!niagara_cov_is_eligible(true, true, true, 77));
+        assert!(!niagara_cov_is_eligible(true, false, true, BACNET_PROPERTY_PRESENT_VALUE));
+        let ineligible = niagara_cov_request_for_point(
+            NiagaraCovState::Polled,
+            NiagaraCovPolicy {
+                use_cov: true,
+                ..policy
+            },
+            true,
+            true,
+            77,
+        );
+        assert_eq!(ineligible.state, NiagaraCovState::Polled);
+        assert_eq!(ineligible.action, NiagaraCovAction::ContinuePolling);
         let active = niagara_cov_request(
             NiagaraCovState::Cov,
             NiagaraCovPolicy {
