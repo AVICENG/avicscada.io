@@ -625,13 +625,13 @@ pub fn infer_bacnet_schedule_value_kind(
         if direct != BacnetScheduleValueKind::Unknown {
             return direct;
         }
-        match value.get("value") {
-            Some(serde_json::Value::Array(items)) => items
+        match value {
+            serde_json::Value::Array(items) => items
                 .iter()
                 .map(kind)
                 .find(|item| *item != BacnetScheduleValueKind::Unknown)
                 .unwrap_or(BacnetScheduleValueKind::Unknown),
-            Some(serde_json::Value::Object(fields)) => fields
+            serde_json::Value::Object(fields) => fields
                 .values()
                 .map(kind)
                 .find(|item| *item != BacnetScheduleValueKind::Unknown)
