@@ -11,6 +11,9 @@
 //! performs synchronous filesystem reads on Tokio's blocking pool.
 
 use avic_engineering_core::{
+    bacnet_manager_contract::niagara_point_manager_parity::{
+        to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
+    },
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{
@@ -1097,82 +1100,47 @@ async fn record_discovery_inbox(
 fn bacnet_scalar_matches_niagara_proposal(
     scalar: ScalarType,
     object_type: u32,
+    property_id: u32,
     asn_type: i32,
     property_type: Option<&str>,
     point_type: &str,
     array_index: Option<u32>,
 ) -> bool {
-    let numeric = matches!(
-        scalar,
-        ScalarType::I32
-            | ScalarType::I64
-            | ScalarType::U32
-            | ScalarType::U64
-            | ScalarType::F32
-            | ScalarType::F64
-    );
-    let integer = matches!(scalar, ScalarType::I32 | ScalarType::U32);
-    let string = scalar == ScalarType::String;
-    let boolean = scalar == ScalarType::Bool;
-
-    if asn_type == -2 {
-        if !array_index.is_some_and(|index| index > 0) {
-            return false;
-        }
-        let allowed = match object_type {
-            1 | 2 => matches!(
-                point_type,
-                "BNumericPoint" | "BBooleanPoint" | "BEnumPoint" | "BStringPoint"
-            ),
-            4 | 5 => matches!(
-                point_type,
-                "BBooleanPoint" | "BEnumPoint" | "BNumericPoint" | "BStringPoint"
-            ),
-            14 | 19 => matches!(
-                point_type,
-                "BEnumPoint" | "BNumericPoint" | "BBooleanPoint" | "BStringPoint"
-            ),
-            _ => matches!(
-                point_type,
-                "BNumericPoint" | "BBooleanPoint" | "BEnumPoint" | "BStringPoint"
-            ),
-        };
-        return allowed
-            && match point_type {
-                "BNumericPoint" => numeric,
-                "BBooleanPoint" => boolean,
-                "BEnumPoint" => integer,
-                "BStringPoint" => string,
-                _ => false,
-            };
-    }
-
-    if matches!(asn_type, 0 | -1 | -3) {
+    let target_type = match point_type {
+        "BNumericPoint" => LearnTargetType::NumericPoint,
+        "BBooleanPoint" => LearnTargetType::BooleanPoint,
+        "BEnumPoint" => LearnTargetType::EnumPoint,
+        "BStringPoint" => LearnTargetType::StringPoint,
+        // Writable Niagara candidates remain distinct engineering types. The
+        // current physical-point import contract is intentionally read-only.
+        _ => return false,
+    };
+    let candidate = PointLearnCandidate {
+        object_type,
+        property_id,
+        array_index,
+        asn_type,
+        declared_type: property_type.map(str::to_owned),
+    };
+    if !niagara_point_learn_types(&candidate).contains(&target_type) {
         return false;
     }
-    let type_matches_scalar = match point_type {
-        "BNumericPoint" => numeric,
-        "BBooleanPoint" => boolean,
-        "BEnumPoint" => integer,
-        "BStringPoint" => string,
+
+    match target_type {
+        LearnTargetType::NumericPoint => matches!(
+            scalar,
+            ScalarType::I32
+                | ScalarType::I64
+                | ScalarType::U32
+                | ScalarType::U64
+                | ScalarType::F32
+                | ScalarType::F64
+        ),
+        LearnTargetType::BooleanPoint => scalar == ScalarType::Bool,
+        LearnTargetType::EnumPoint => matches!(scalar, ScalarType::I32 | ScalarType::U32),
+        LearnTargetType::StringPoint => scalar == ScalarType::String,
         _ => false,
-    };
-    if !type_matches_scalar {
-        return false;
     }
-    let base_match = match asn_type {
-        1 => point_type == "BBooleanPoint",
-        2 | 3 => matches!(point_type, "BEnumPoint" | "BBooleanPoint"),
-        4 | 5 => point_type == "BNumericPoint",
-        6..=8 => false,
-        9 => {
-            point_type == "BEnumPoint"
-                || (point_type == "BBooleanPoint" && property_type == Some("bacnet:BacnetBinaryPv"))
-        }
-        10..=12 => point_type == "BStringPoint",
-        _ => false,
-    };
-    base_match || point_type == "BStringPoint"
 }
 
 fn validate_bacnet_import_property(
@@ -1224,6 +1192,7 @@ fn validate_bacnet_import_property(
         || !bacnet_scalar_matches_niagara_proposal(
             candidate.scalar,
             candidate.object_type,
+            candidate.property_id,
             asn_type,
             property_type,
             &candidate.niagara_type,
@@ -4604,6 +4573,7 @@ mod tests {
         assert!(bacnet_scalar_matches_niagara_proposal(
             ScalarType::String,
             0,
+            85,
             -2,
             None,
             "BStringPoint",
