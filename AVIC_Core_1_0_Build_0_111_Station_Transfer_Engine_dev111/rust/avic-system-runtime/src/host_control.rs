@@ -2593,10 +2593,15 @@ fn run_bacnet_point_worker_command(
                             || detail.get("typed_value").is_some_and(Value::is_object))
                 })
             };
-            let default_valid =
-                property_record_valid("schedule_default", 174, &["success", "read_error", "not_supported"]);
-            let present_valid = property_record_valid("present_value", 85, &["success", "read_error"]);
-            let weekly_valid = property_record_valid("weekly_schedule", 123, &["success", "read_error"]);
+            let default_valid = property_record_valid(
+                "schedule_default",
+                174,
+                &["success", "read_error", "not_supported"],
+            );
+            let present_valid =
+                property_record_valid("present_value", 85, &["success", "read_error"]);
+            let weekly_valid =
+                property_record_valid("weekly_schedule", 123, &["success", "read_error"]);
             let references_valid =
                 property_record_valid("reference_list", 54, &["success", "read_error"]);
             let exception_count = payload.get("exception_count").and_then(Value::as_u64);
