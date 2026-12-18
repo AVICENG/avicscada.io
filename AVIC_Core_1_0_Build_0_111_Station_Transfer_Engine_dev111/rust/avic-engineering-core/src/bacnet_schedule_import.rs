@@ -54,6 +54,7 @@ pub enum CalendarEntryError {
     UnknownChoice,
     InvalidDate,
     InvalidWeekNDay,
+    InvalidScheduleValue,
     TooManyEntries,
     InvalidCalendarIdentity,
     DuplicateCalendarIdentity,
@@ -145,6 +146,220 @@ impl BacnetCalendarEntry {
             }),
         }
     }
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "value_type", content = "value", rename_all = "snake_case")]
+pub enum BacnetSchedulePrimitiveValue {
+    Null,
+    Boolean(bool),
+    Unsigned(u64),
+    Signed(i64),
+    Real(String),
+    Double(String),
+    Enumerated(u32),
+}
+
+impl BacnetSchedulePrimitiveValue {
+    pub fn from_worker_value(value: &Value) -> Result<Self, CalendarEntryError> {
+        let kind = value.get("value_type").and_then(Value::as_str)
+            .ok_or(CalendarEntryError::WrongEnvelope)?;
+        let raw = value.get("value").ok_or(CalendarEntryError::MissingValue)?;
+        match kind {
+            "null" if raw.is_null() => Ok(Self::Null),
+            "boolean" => raw.as_bool().map(Self::Boolean).ok_or(CalendarEntryError::WrongEnvelope),
+            "unsigned" => raw.as_u64().map(Self::Unsigned).ok_or(CalendarEntryError::WrongEnvelope),
+            "signed" => raw.as_i64().map(Self::Signed).ok_or(CalendarEntryError::WrongEnvelope),
+            "real" | "double" => {
+                let number = raw.as_f64().filter(|number| number.is_finite())
+                    .ok_or(CalendarEntryError::WrongEnvelope)?;
+                let text = number.to_string();
+                if kind == "real" { Ok(Self::Real(text)) } else { Ok(Self::Double(text)) }
+            }
+            "enumerated" => raw.as_u64().and_then(|number| u32::try_from(number).ok())
+                .map(Self::Enumerated).ok_or(CalendarEntryError::WrongEnvelope),
+            _ => Err(CalendarEntryError::WrongEnvelope),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Real(value) | Self::Double(value) => value.parse::<f64>()
+                .is_ok_and(f64::is_finite),
+            _ => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetScheduleTime {
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    pub hundredths: u8,
+}
+
+impl BacnetScheduleTime {
+    pub fn is_valid(&self) -> bool {
+        self.hour <= 23 && self.minute <= 59 && self.second <= 59 && self.hundredths <= 99
+    }
+
+    fn key(&self) -> u32 {
+        (((u32::from(self.hour) * 60 + u32::from(self.minute)) * 60
+            + u32::from(self.second)) * 100) + u32::from(self.hundredths)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetScheduleTimeValue {
+    pub time: BacnetScheduleTime,
+    pub value: BacnetSchedulePrimitiveValue,
+}
+
+impl BacnetScheduleTimeValue {
+    fn from_worker_value(value: &Value) -> Result<Self, CalendarEntryError> {
+        let time: BacnetScheduleTime = serde_json::from_value(
+            value.get("time").cloned().ok_or(CalendarEntryError::MissingValue)?
+        ).map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+        let primitive = BacnetSchedulePrimitiveValue::from_worker_value(
+            value.get("value").ok_or(CalendarEntryError::MissingValue)?
+        )?;
+        let parsed = Self { time, value: primitive };
+        if !parsed.is_valid() { return Err(CalendarEntryError::InvalidScheduleValue); }
+        Ok(parsed)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.time.is_valid() && self.value.is_valid()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetWeeklySchedule {
+    /// BACnet Weekly_Schedule order: Monday through Sunday, exactly seven days.
+    pub days: Vec<Vec<BacnetScheduleTimeValue>>,
+}
+
+impl BacnetWeeklySchedule {
+    pub fn from_worker_typed_value(value: &Value) -> Result<Self, CalendarEntryError> {
+        if value.get("value_type").and_then(Value::as_str) != Some("weekly_schedule") {
+            return Err(CalendarEntryError::WrongEnvelope);
+        }
+        let days = value.get("value").and_then(Value::as_array)
+            .ok_or(CalendarEntryError::MissingValue)?;
+        if days.len() != 7 { return Err(CalendarEntryError::InvalidScheduleValue); }
+        let mut parsed_days = Vec::with_capacity(7);
+        for day in days {
+            let values = day.as_array().ok_or(CalendarEntryError::InvalidScheduleValue)?;
+            if values.len() > 64 { return Err(CalendarEntryError::TooManyEntries); }
+            let mut parsed = Vec::with_capacity(values.len());
+            for value in values { parsed.push(BacnetScheduleTimeValue::from_worker_value(value)?); }
+            if parsed.windows(2).any(|pair| pair[0].time.key() >= pair[1].time.key()) {
+                return Err(CalendarEntryError::InvalidScheduleValue);
+            }
+            parsed_days.push(parsed);
+        }
+        Ok(Self { days: parsed_days })
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.days.len() == 7 && self.days.iter().all(|day| {
+            day.len() <= 64
+                && day.iter().all(BacnetScheduleTimeValue::is_valid)
+                && !day.windows(2).any(|pair| pair[0].time.key() >= pair[1].time.key())
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum BacnetExceptionPeriod {
+    CalendarEntry(BacnetCalendarEntry),
+    CalendarReference { object_type: u32, instance: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetSpecialEvent {
+    pub period: BacnetExceptionPeriod,
+    pub time_values: Vec<BacnetScheduleTimeValue>,
+    pub priority: u8,
+}
+
+impl BacnetSpecialEvent {
+    pub fn from_worker_typed_value(value: &Value) -> Result<Self, CalendarEntryError> {
+        if value.get("value_type").and_then(Value::as_str) != Some("special_event") {
+            return Err(CalendarEntryError::WrongEnvelope);
+        }
+        let body = value.get("value").ok_or(CalendarEntryError::MissingValue)?;
+        let period = body.get("period").ok_or(CalendarEntryError::MissingValue)?;
+        let kind = period.get("kind").and_then(Value::as_str)
+            .ok_or(CalendarEntryError::UnknownChoice)?;
+        let period_value = period.get("value").ok_or(CalendarEntryError::MissingValue)?;
+        let period = match kind {
+            "calendar_reference" => {
+                let object_type = period_value.get("object_type").and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok()).ok_or(CalendarEntryError::InvalidScheduleValue)?;
+                let instance = period_value.get("instance").and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok()).ok_or(CalendarEntryError::InvalidScheduleValue)?;
+                if object_type != 6 || instance > 4_194_302 {
+                    return Err(CalendarEntryError::InvalidScheduleValue);
+                }
+                BacnetExceptionPeriod::CalendarReference { object_type, instance }
+            }
+            "date" | "date_range" | "week_n_day" => {
+                let envelope = serde_json::json!({
+                    "value_type": "calendar_entry",
+                    "value": { "kind": kind, "value": period_value }
+                });
+                BacnetExceptionPeriod::CalendarEntry(
+                    BacnetCalendarEntry::from_worker_typed_value(&envelope)?
+                )
+            }
+            _ => return Err(CalendarEntryError::UnknownChoice),
+        };
+        let rows = body.get("time_values").and_then(Value::as_array)
+            .ok_or(CalendarEntryError::MissingValue)?;
+        if rows.len() > 64 { return Err(CalendarEntryError::TooManyEntries); }
+        let mut time_values = Vec::with_capacity(rows.len());
+        for row in rows { time_values.push(BacnetScheduleTimeValue::from_worker_value(row)?); }
+        let priority = body.get("priority").and_then(Value::as_u64)
+            .and_then(|v| u8::try_from(v).ok()).ok_or(CalendarEntryError::InvalidScheduleValue)?;
+        let event = Self { period, time_values, priority };
+        if !event.is_valid() { return Err(CalendarEntryError::InvalidScheduleValue); }
+        Ok(event)
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let period_valid = match &self.period {
+            BacnetExceptionPeriod::CalendarEntry(entry) => entry.is_valid(),
+            BacnetExceptionPeriod::CalendarReference { object_type, instance } => {
+                *object_type == 6 && *instance <= 4_194_302
+            }
+        };
+        period_valid && (1..=16).contains(&self.priority)
+            && self.time_values.len() <= 64
+            && self.time_values.iter().all(BacnetScheduleTimeValue::is_valid)
+            && !self.time_values.windows(2)
+                .any(|pair| pair[0].time.key() >= pair[1].time.key())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetScheduleDetailsAccumulator {
+    binding: BacnetScheduleImportBinding,
+    id: String,
+    component_kind: BacnetScheduleComponentKind,
+    name: String,
+    description: Option<String>,
+    weekly_schedule: Option<BacnetWeeklySchedule>,
+    exception_count: Option<usize>,
+    next_offset: usize,
+    exception_events: Vec<BacnetSpecialEvent>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
