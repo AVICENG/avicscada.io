@@ -2535,10 +2535,18 @@ fn bacnet_schedule_component_kind(
     row: &serde_json::Value,
     requested: Option<BacnetScheduleComponentKind>,
 ) -> Result<BacnetScheduleComponentKind, ApiError> {
-    let inferred = match row
+    let inferred_value_kind = row
         .get("inferred_value_kind")
-        .and_then(serde_json::Value::as_str)
-    {
+        .and_then(serde_json::Value::as_str);
+    if matches!(
+        inferred_value_kind,
+        Some("string" | "date" | "time" | "object_identifier")
+    ) {
+        return Err(ApiError::BadRequest(
+            "BACnet String/Date/Time/ObjectIdentifier Schedule requires an extended C Worker primitive codec",
+        ));
+    }
+    let inferred = match inferred_value_kind {
         Some("boolean") => Some(BacnetScheduleComponentKind::BooleanSchedule),
         Some("numeric") => Some(BacnetScheduleComponentKind::NumericSchedule),
         Some("enumerated") => Some(BacnetScheduleComponentKind::EnumSchedule),
@@ -4973,10 +4981,18 @@ mod tests {
     }
 
     #[test]
-    fn bacnet_string_schedule_is_not_imported_without_worker_character_string_codec() {
-        let row = serde_json::json!({"inferred_value_kind":"string"});
+    fn bacnet_non_numeric_schedule_primitives_fail_closed_without_worker_codec() {
+        for inferred_value_kind in ["string", "date", "time", "object_identifier"] {
+            let row = serde_json::json!({"inferred_value_kind":inferred_value_kind});
+            assert!(bacnet_schedule_component_kind(
+                &row,
+                Some(BacnetScheduleComponentKind::BooleanSchedule)
+            )
+            .is_err());
+        }
+        let string_row = serde_json::json!({"inferred_value_kind":"string"});
         assert!(bacnet_schedule_component_kind(
-            &row,
+            &string_row,
             Some(BacnetScheduleComponentKind::StringSchedule)
         )
         .is_err());
