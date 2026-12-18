@@ -1609,10 +1609,11 @@ where
     let mut preferred_page_size = INITIAL_LEARN_PAGE_SIZE;
 
     loop {
-        let (page, page_size) =
-            request_bacnet_learn_page_with_backoff_from(offset, preferred_page_size, |page_offset, limit| {
-                request_page(page_offset, limit)
-            })?;
+        let (page, page_size) = request_bacnet_learn_page_with_backoff_from(
+            offset,
+            preferred_page_size,
+            |page_offset, limit| request_page(page_offset, limit),
+        )?;
         preferred_page_size = page_size;
         let page_worker_id = page
             .get("worker_id")
@@ -1736,7 +1737,10 @@ fn merge_bacnet_learn_page_metadata(
         "learn_properties_strategy",
     ] {
         if aggregate_object.get(key) != page.get(key) {
-            aggregate_object.insert(key.to_owned(), serde_json::Value::String("mixed".to_owned()));
+            aggregate_object.insert(
+                key.to_owned(),
+                serde_json::Value::String("mixed".to_owned()),
+            );
         }
     }
     Ok(())
@@ -1843,8 +1847,10 @@ async fn learn_bacnet_points(
         let mut all_properties = Vec::new();
 
         loop {
-            let (page, successful_page_size) =
-                request_bacnet_learn_page_with_backoff_from(offset, preferred_page_size, |page_offset, limit| {
+            let (page, successful_page_size) = request_bacnet_learn_page_with_backoff_from(
+                offset,
+                preferred_page_size,
+                |page_offset, limit| {
                     request_supervisor_bacnet_point_command(
                         client.clone(),
                         installation_id.clone(),
@@ -1860,7 +1866,8 @@ async fn learn_bacnet_points(
                             "limit": limit
                         }),
                     )
-                })?;
+                },
+            )?;
             let page_size = successful_page_size;
             preferred_page_size = page_size;
             final_page_size = page_size;
