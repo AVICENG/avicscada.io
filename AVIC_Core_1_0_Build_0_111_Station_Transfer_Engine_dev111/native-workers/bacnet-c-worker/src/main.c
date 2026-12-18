@@ -2113,6 +2113,26 @@ static json_t *do_read_schedule_details(
         return error_payload("OUT_OF_MEMORY", "Unable to attach Weekly_Schedule value");
     }
 
+    json_t *present_value = read_schedule_discovery_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_PRESENT_VALUE, (unsigned)timeout_value);
+    json_t *present_record = json_pack("{s:i,s:s}",
+        "property_id", (int)PROP_PRESENT_VALUE,
+        "status", present_value ? "success" : "read_error");
+    if (!present_record) {
+        if (present_value) json_decref(present_value);
+        json_decref(default_record); json_decref(weekly_record); json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule Present_Value record");
+    }
+    if (present_value &&
+        json_object_set_new(present_record, "typed_value", present_value) != 0) {
+        json_decref(present_record); json_decref(default_record);
+        json_decref(weekly_record); json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule Present_Value");
+    }
+
     json_t *references = read_schedule_discovery_property(
         entry, OBJECT_SCHEDULE, (uint32_t)object_value,
         PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES, (unsigned)timeout_value);
@@ -2121,22 +2141,24 @@ static json_t *do_read_schedule_details(
         "status", references ? "success" : "read_error");
     if (!reference_record) {
         if (references) json_decref(references);
-        json_decref(default_record); json_decref(weekly_record); json_decref(events);
+        json_decref(default_record); json_decref(weekly_record);
+        json_decref(present_record); json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule reference-list record");
     }
     if (references &&
         json_object_set_new(reference_record, "typed_value", references) != 0) {
         json_decref(reference_record); json_decref(default_record);
-        json_decref(weekly_record); json_decref(events);
+        json_decref(weekly_record); json_decref(present_record); json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule reference list");
     }
-    json_t *result = json_pack("{s:i,s:i,s:i,s:o,s:o,s:o,s:i,s:i,s:i,s:b,s:o}",
+    json_t *result = json_pack("{s:i,s:i,s:i,s:o,s:o,s:o,s:o,s:i,s:i,s:i,s:b,s:o}",
         "device_instance", (int)device_value,
         "object_instance", (int)object_value,
         "protocol_revision", (int)protocol_revision,
         "schedule_default", default_record,
+        "present_value", present_record,
         "weekly_schedule", weekly_record,
         "reference_list", reference_record,
         "exception_count", (int)exception_count,
@@ -2146,6 +2168,7 @@ static json_t *do_read_schedule_details(
         "exception_events", events);
     if (!result) {
         json_decref(default_record);
+        json_decref(present_record);
         json_decref(weekly_record);
         json_decref(reference_record);
         json_decref(events);
