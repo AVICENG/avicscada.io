@@ -4012,10 +4012,7 @@ pub mod niagara_point_manager_parity {
             let none = point_facet_plan(FacetControl::None, true, false);
             assert_eq!(none.device_facets, FacetSelection::KeepPointDefaults);
 
-            assert_eq!(
-                enum_range_source(false, true),
-                None
-            );
+            assert_eq!(enum_range_source(false, true), None);
             assert_eq!(
                 enum_range_source(true, false),
                 Some(EnumRangeSource::DeclaredType)
