@@ -813,11 +813,10 @@ mod tests {
     use crate::{
         project_model::{ApplicationKind, ExecutionTarget},
         station_model::{
-            BacnetSchedule, BacnetScheduleValueKind, Device, DiscoveryObservation,
-            DriverInstance, DriverManifest, IdentityEvidence, Network, NetworkKind, Point,
-            PointAccess, PointDirection, PointOwner, PointValueType,
-            ProtocolId, QualitySemantics, ScalarType, TransportBinding, TransportKind,
-            UnitDimension,
+            BacnetSchedule, BacnetScheduleValueKind, Device, DiscoveryObservation, DriverInstance,
+            DriverManifest, IdentityEvidence, Network, NetworkKind, Point, PointAccess,
+            PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
+            TransportBinding, TransportKind, UnitDimension,
         },
         tree_api::{TreeQuery, DEFAULT_PAGE_SIZE},
         FbdGraph,
@@ -1046,7 +1045,9 @@ mod tests {
             },
         )
         .unwrap();
-        let schedule = children.nodes.iter()
+        let schedule = children
+            .nodes
+            .iter()
             .find(|node| node.kind == TreeNodeKind::Schedule)
             .expect("imported Schedule must appear under its Niagara manager");
         assert_eq!(schedule.display_name, "Occupied Schedule");
