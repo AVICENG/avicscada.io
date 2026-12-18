@@ -280,7 +280,7 @@ async function discoverBacnetPointFromManager(managerNode,context,object) {
     }
   );
   if(state.projectId!==context.projectId) return;
-  state.bacnetPointDiscoverResults.set(managerNode.node_id,{context,object,result});
+  state.bacnetPointDiscoverResults.set(bacnetLearnBranchKey(managerNode,object),{context,object,result});
   /* Niagara doDiscover() obtains one BFacets set and attaches it to every
    * BDiscoveryPoint whose PropertyInfo.facetControl is not "no". */
   try {
@@ -308,7 +308,7 @@ async function runBacnetPointManagerAction(managerNode,context,object,action) {
     }
   );
   if(state.projectId!==context.projectId) return;
-  const key=managerNode.node_id;
+  const key=bacnetLearnBranchKey(managerNode,object);
   const record={context,object,result};
   if(action==="facets") state.bacnetPointFacetResults.set(key,record);
   else state.bacnetPriorityArrayResults.set(key,record);
@@ -333,7 +333,7 @@ async function expandBacnetPointArray(managerNode,context,object,propertyId) {
     }
   );
   if(state.projectId!==context.projectId) return;
-  state.bacnetPointArrayElementResults.set(managerNode.node_id,{
+  state.bacnetPointArrayElementResults.set(bacnetLearnArrayKey(managerNode,object,propertyId),{
     context,object,propertyId,result
   });
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
@@ -410,7 +410,13 @@ export function bacnetLearnArrayIndices(elements) {
     .filter(item=>Number.isInteger(item?.array_index))
     .map(item=>item.array_index);
 }
-function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
+function bacnetLearnBranchKey(managerNode,object) {
+  return managerNode.node_id+"::"+String(object.object_type)+":"+String(object.object_instance);
+}
+function bacnetLearnArrayKey(managerNode,object,propertyId) {
+  return bacnetLearnBranchKey(managerNode,object)+"::property:"+String(propertyId);
+}
+function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows,branchKey) {
   const discoverableProperties=bacnetLearnImportableProperties(resultRows);
   if(discoverableProperties.length===0) return;
   const title=document.createElement("h3");
@@ -429,7 +435,6 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
     return wrap;
   };
   const existingPoints=entry.result.worker?.result?.existing_points||[];
-  const arrayResult=state.bacnetPointArrayElementResults.get(managerNode.node_id);
   const learnPayload=entry.result.worker?.result||{};
   const objectNameRow=(learnPayload.object_names||[]).find(item=>
     item.object?.object_type===detail.object.object_type
@@ -442,11 +447,9 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
   for(const property of discoverableProperties) {
     const metadata=property.property_metadata||{};
     const arrayIndexOptions=metadata.is_array===true
-      ?(arrayResult&&arrayResult.object.object_type===detail.object.object_type
-          && arrayResult.object.object_instance===detail.object.object_instance
-          && arrayResult.propertyId===property.property_id
-          ?bacnetLearnArrayIndices(arrayResult.result.worker?.result?.elements||[])
-          :[])
+      ?(()=>{const arrayResult=state.bacnetPointArrayElementResults.get(
+          bacnetLearnArrayKey(managerNode,detail.object,property.property_id));
+        return arrayResult?bacnetLearnArrayIndices(arrayResult.result.worker?.result?.elements||[]):[];})()
       :[null];
     for(const arrayIndex of arrayIndexOptions) {
       const proposed=bacnetLearnTypeCandidates(detail.object.object_type,metadata,arrayIndex)
@@ -669,47 +672,67 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
   const properties=payload?.object_properties||[];
   const existingPoints=payload?.existing_points||[];
   const title=document.createElement("h3"); title.className="section-title";
-  title.textContent="Learned BACnet Objects"; host.append(title);
+  title.textContent="Niagara PointLearn · Device Objects"; host.append(title);
   const table=document.createElement("table"); table.className="driver-detail-table";
-  const thead=document.createElement("thead"), head=document.createElement("tr");
-  for(const label of ["Object Type","Instance","Object Name","Primary Value","Description","Existing Points","Action"]) {
+  const thead=document.createElement("thead"),head=document.createElement("tr");
+  for(const label of ["Object Type","Instance","Object Name","Primary Value","Description","Existing Points","Learn"]) {
     const th=document.createElement("th"); th.textContent=label; head.append(th);
   }
   thead.append(head); table.append(thead);
   const tbody=document.createElement("tbody");
   if(objects.length===0) {
-    const tr=document.createElement("tr");
-    const td=document.createElement("td");
-    td.colSpan=7;
-    td.textContent="Device Object_List пуст — Niagara Learn не обнаружил объектов.";
-    tr.append(td);tbody.append(tr);
+    const tr=document.createElement("tr"),td=document.createElement("td");
+    td.colSpan=7; td.textContent="Device Object_List пуст — Niagara Learn не обнаружил объектов.";
+    tr.append(td); tbody.append(tr);
   }
   for(const object of objects) {
-    const objectType=object.object_type, objectInstance=object.object_instance;
+    const objectType=object.object_type,objectInstance=object.object_instance;
+    const branchKey=bacnetLearnBranchKey(managerNode,object);
     const matches=(rows,propertyId)=>rows.find(item=>
       item.object?.object_type===objectType
       && item.object?.object_instance===objectInstance
       && item.property_id===propertyId);
-    const name=matches(names,77), present=matches(properties,bacnetLearnPrimaryValuePropertyId(objectType)), description=matches(properties,28);
-    const tr=document.createElement("tr");
+    const name=matches(names,77);
+    const present=matches(properties,bacnetLearnPrimaryValuePropertyId(objectType));
+    const description=matches(properties,28);
     const objectExisting=existingPoints.filter(point=>
       Number(point.object_type)===Number(objectType)
       && Number(point.object_instance)===Number(objectInstance));
-    for(const value of [String(objectType),String(objectInstance),
-      bacnetResultValue(name),bacnetResultValue(present),bacnetResultValue(description),
+    const row=document.createElement("tr");
+    for(const value of [String(objectType),String(objectInstance),bacnetResultValue(name),
+      bacnetResultValue(present),bacnetResultValue(description),
       objectExisting.map(point=>String(point.name||point.point_id)).join(", ")||"—"]) {
-      const td=document.createElement("td"); td.textContent=value; tr.append(td);
+      const td=document.createElement("td"); td.textContent=value; row.append(td);
     }
     const action=document.createElement("td");
-    const button=document.createElement("button"); button.type="button";
-    button.className="secondary-button"; button.textContent="Discover";
-    button.addEventListener("click",async()=>{
-      button.disabled=true; button.textContent="Discover…";
-      try { await discoverBacnetPointFromManager(managerNode,entry.context,object); }
-      catch(error) { if(!isAbortError(error)) setStatus("BACnet Point Discover: "+error.message); }
-      finally { button.disabled=false; button.textContent="Discover"; }
+    const toggle=document.createElement("button"); toggle.type="button";
+    toggle.className="secondary-button";
+    const branchRow=document.createElement("tr");
+    branchRow.className="bacnet-learn-object-branch";
+    const branchCell=document.createElement("td"); branchCell.colSpan=7;
+    const branch=document.createElement("div"); branch.className="bacnet-learn-branch";
+    branchCell.append(branch); branchRow.append(branchCell);
+    const detail=state.bacnetPointDiscoverResults.get(branchKey);
+    branchRow.hidden=!detail;
+    toggle.textContent=detail?"Collapse":"Expand properties";
+    toggle.setAttribute("aria-expanded",detail?"true":"false");
+    toggle.addEventListener("click",async()=>{
+      if(!branchRow.hidden) {
+        branchRow.hidden=true; toggle.textContent="Expand properties";
+        toggle.setAttribute("aria-expanded","false"); return;
+      }
+      if(!state.bacnetPointDiscoverResults.has(branchKey)) {
+        toggle.disabled=true; toggle.textContent="Discovering…";
+        try { await discoverBacnetPointFromManager(managerNode,entry.context,object); }
+        catch(error) {
+          if(!isAbortError(error)) setStatus("BACnet Point Discover: "+error.message);
+        } finally { toggle.disabled=false; }
+        return;
+      }
+      branchRow.hidden=false; toggle.textContent="Collapse";
+      toggle.setAttribute("aria-expanded","true");
     });
-    action.append(button);
+    action.append(toggle);
     for(const [label,actionKind] of [["Facets","facets"],["Priority Array","priority"]]) {
       const extra=document.createElement("button"); extra.type="button";
       extra.className="secondary-button"; extra.textContent=label;
@@ -721,124 +744,95 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       });
       action.append(extra);
     }
-    tr.append(action); tbody.append(tr);
+    row.append(action); tbody.append(row,branchRow);
+    if(detail) {
+      const resultRows=detail.result.worker?.result?.properties||[];
+      const propertyTable=document.createElement("table");
+      propertyTable.className="driver-detail-table bacnet-learn-property-tree";
+      const propertyHead=document.createElement("tr");
+      for(const label of ["Property","Niagara Type","Value","Read Status","Children"]) {
+        const th=document.createElement("th"); th.textContent=label; propertyHead.append(th);
+      }
+      const propertyThead=document.createElement("thead"); propertyThead.append(propertyHead);
+      propertyTable.append(propertyThead);
+      const propertyBody=document.createElement("tbody");
+      for(const property of resultRows) {
+        const metadata=property.property_metadata||{};
+        const propertyId=property.property_id;
+        const propertyRow=document.createElement("tr");
+        const values=[String(metadata.name||propertyId),
+          String(metadata.type||("ASN "+String(metadata.asn_type??"—"))),
+          bacnetResultValue(property),String(property.status||"—")];
+        for(const value of values) {
+          const td=document.createElement("td"); td.textContent=value; propertyRow.append(td);
+        }
+        const childrenCell=document.createElement("td");
+        const arrayKey=bacnetLearnArrayKey(managerNode,object,propertyId);
+        const arrayResult=state.bacnetPointArrayElementResults.get(arrayKey);
+        if(metadata.is_array===true) {
+          const expand=document.createElement("button"); expand.type="button";
+          expand.className="secondary-button"; expand.textContent=arrayResult?"Collapse elements":"Expand elements";
+          expand.setAttribute("aria-expanded",arrayResult?"true":"false");
+          const elementRow=document.createElement("tr"); elementRow.hidden=!arrayResult;
+          const elementCell=document.createElement("td"); elementCell.colSpan=5;
+          if(arrayResult) {
+            const elementsTable=document.createElement("table");
+            elementsTable.className="driver-detail-table bacnet-learn-array-tree";
+            const eh=document.createElement("tr");
+            for(const label of ["Array Index","Typed Value","Read Status","Existing"]) {
+              const th=document.createElement("th"); th.textContent=label; eh.append(th);
+            }
+            const eth=document.createElement("thead"); eth.append(eh); elementsTable.append(eth);
+            const eb=document.createElement("tbody");
+            for(const element of arrayResult.result.worker?.result?.elements||[]) {
+              const er=document.createElement("tr");
+              const duplicate=bacnetLearnExistingPoint(existingPoints,object,propertyId,element.array_index);
+              for(const value of [String(element.array_index),bacnetResultValue({
+                status:element.status,typed_value:element.typed_value
+              }),String(element.status||"—"),
+              duplicate?String(duplicate.name||duplicate.point_id):"—"]) {
+                const cell=document.createElement("td"); cell.textContent=value; er.append(cell);
+              }
+              eb.append(er);
+            }
+            elementsTable.append(eb); elementCell.append(elementsTable);
+          }
+          elementRow.append(elementCell);
+          expand.addEventListener("click",async()=>{
+            if(state.bacnetPointArrayElementResults.has(arrayKey)) {
+              state.bacnetPointArrayElementResults.delete(arrayKey);
+              renderNodeDetails(managerNode); return;
+            }
+            expand.disabled=true; expand.textContent="Reading elements…";
+            try { await expandBacnetPointArray(managerNode,detail.context,object,propertyId); }
+            catch(error) { if(!isAbortError(error)) setStatus("BACnet ARRAY: "+error.message); }
+            finally { expand.disabled=false; }
+          });
+          childrenCell.append(expand);
+          propertyBody.append(propertyRow,elementRow);
+        } else {
+          childrenCell.textContent="—"; propertyBody.append(propertyRow);
+        }
+        propertyRow.append(childrenCell);
+      }
+      propertyTable.append(propertyBody); branch.append(propertyTable);
+      const facets=state.bacnetPointFacetResults.get(branchKey);
+      if(facets) {
+        const note=document.createElement("p"); note.className="notice";
+        note.textContent="Facets: "+String(facets.result.worker?.result?.facets?.length||0)+" properties";
+        branch.append(note);
+      }
+      const priority=state.bacnetPriorityArrayResults.get(branchKey);
+      if(priority) {
+        const note=document.createElement("p"); note.className="notice";
+        note.textContent="Priority_Array (87): "+(priority.result.worker?.result?.supported
+          ?"чтение успешно — поддерживается":"чтение не подтверждено");
+        branch.append(note);
+      }
+      addBacnetPointImportForm(managerNode,branch,entry,detail,resultRows,branchKey);
+    }
   }
   table.append(tbody); host.append(table);
-  const detail=state.bacnetPointDiscoverResults.get(managerNode.node_id);
-  if(detail) {
-    const heading=document.createElement("h3"); heading.className="section-title";
-    heading.textContent="Selected Point Properties · "
-      +detail.object.object_type+"/"+detail.object.object_instance;
-    host.append(heading);
-    const resultRows=detail.result.worker?.result?.properties||[];
-    const resultTable=document.createElement("table"); resultTable.className="driver-detail-table";
-    const resultHead=document.createElement("tr");
-    const managerColumns=["Path","Name","Type","Value","Enabled","Object ID","Property",
-      "Index","Tuning","ASN Type","Read Status","Write Status","Device Facets","Facets",
-      "Conversion","Read Value","Write Value","Fault Cause","Existing"];
-    for(const label of managerColumns) {
-      const th=document.createElement("th"); th.textContent=label; resultHead.append(th);
-    }
-    const resultThead=document.createElement("thead"); resultThead.append(resultHead); resultTable.append(resultThead);
-    const resultBody=document.createElement("tbody");
-    for(const row of resultRows) {
-      const metadata=row.property_metadata||{};
-      const facetsForPoint=state.bacnetPointFacetResults.get(managerNode.node_id)
-        ?.result.worker?.result?.facets||[];
-      const facetControl=metadata.facet_control||"no";
-      const facetText=facetControl!=="no"
-        ? facetsForPoint.map(facet=>String(facet.name||"facet")+"="
-            +bacnetResultValue(facet.typed_value||facet)).join("; ")||"—"
-        : "—";
-      const objectId=String(detail.object.object_type)+":"+String(detail.object.object_instance);
-      const rawValue=bacnetResultValue(row);
-      const existingPoint=metadata.is_array===true?null:
-        bacnetLearnExistingPoint(existingPoints,detail.object,row.property_id,null);
-      const values=[
-        "BACnet/"+objectId,
-        String(metadata.name||row.property_id),
-        String(metadata.type||("ASN "+String(metadata.asn_type??"—"))),
-        rawValue,"—",objectId,String(row.property_id),"—","—",
-        String(metadata.asn_type??"—"),String(row.status||"—"),"—","—",facetText,
-        "—",rawValue,"—",String(row.fault_cause||row.error||"—"),
-        existingPoint?String(existingPoint.name||existingPoint.point_id):"—"
-      ];
-      const tr=document.createElement("tr");
-      for(let column=0;column<values.length;column++) {
-        const td=document.createElement("td"); td.textContent=values[column];
-        if(column===7 && metadata.is_array===true) {
-          const arrayButton=document.createElement("button"); arrayButton.type="button";
-          arrayButton.className="secondary-button"; arrayButton.textContent="Expand";
-          arrayButton.addEventListener("click",async()=>{
-            arrayButton.disabled=true; arrayButton.textContent="Reading…";
-            try { await expandBacnetPointArray(managerNode,detail.context,detail.object,row.property_id); }
-            catch(error) { if(!isAbortError(error)) setStatus("BACnet ARRAY: "+error.message); }
-            finally { arrayButton.disabled=false; arrayButton.textContent="Expand"; }
-          });
-          td.textContent=""; td.append(arrayButton);
-        }
-        tr.append(td);
-      }
-      resultBody.append(tr);
-    }
-    resultTable.append(resultBody); host.append(resultTable);
-    addBacnetPointImportForm(managerNode,host,entry,detail,resultRows);
-  }
-  const arrayResult=state.bacnetPointArrayElementResults.get(managerNode.node_id);
-  if(arrayResult) {
-    const heading=document.createElement("h3"); heading.className="section-title";
-    heading.textContent="ARRAY → ELEMENT · property "+arrayResult.propertyId;
-    host.append(heading);
-    const table=document.createElement("table"); table.className="driver-detail-table";
-    const head=document.createElement("tr");
-    for(const label of ["Index","Typed Value","Status","Existing"]) {
-      const th=document.createElement("th"); th.textContent=label; head.append(th);
-    }
-    const thead=document.createElement("thead"); thead.append(head); table.append(thead);
-    const body=document.createElement("tbody");
-    for(const row of arrayResult.result.worker?.result?.elements||[]) {
-      const tr=document.createElement("tr");
-      const existingPoint=bacnetLearnExistingPoint(
-        existingPoints,arrayResult.object,arrayResult.propertyId,row.array_index);
-      for(const value of [String(row.array_index),bacnetResultValue({
-        status:row.status,typed_value:row.typed_value
-      }),String(row.status||"—"),
-      existingPoint?String(existingPoint.name||existingPoint.point_id):"—"]) {
-        const td=document.createElement("td"); td.textContent=value; tr.append(td);
-      }
-      body.append(tr);
-    }
-    table.append(body); host.append(table);
-  }
-  const facets=state.bacnetPointFacetResults.get(managerNode.node_id);
-  if(facets) {
-    const heading=document.createElement("h3"); heading.className="section-title";
-    heading.textContent="Point Facets · "+facets.object.object_type+"/"+facets.object.object_instance;
-    host.append(heading);
-    const table=document.createElement("table"); table.className="driver-detail-table";
-    const head=document.createElement("tr");
-    for(const label of ["Facet","Property ID","Value","Status"]) {
-      const th=document.createElement("th"); th.textContent=label; head.append(th);
-    }
-    const thead=document.createElement("thead"); thead.append(head); table.append(thead);
-    const body=document.createElement("tbody");
-    for(const row of facets.result.worker?.result?.facets||[]) {
-      const tr=document.createElement("tr");
-      for(const value of [String(row.name||"—"),String(row.property_id),bacnetResultValue(row),String(row.status||"—")]) {
-        const td=document.createElement("td"); td.textContent=value; tr.append(td);
-      }
-      body.append(tr);
-    }
-    table.append(body); host.append(table);
-  }
-  const priority=state.bacnetPriorityArrayResults.get(managerNode.node_id);
-  if(priority) {
-    const result=priority.result.worker?.result;
-    const line=document.createElement("p"); line.className="notice";
-    line.textContent="Priority_Array (87): "+(result?.supported ? "чтение успешно — поддерживается" : "чтение не подтверждено")
-      +" · стратегия: ReadProperty probe";
-    host.append(line);
-  }
 }
 async function discoverBacnetSchedulesFromManager(managerNode,notice,offset=0,previousObjects=[],previousErrors=0) {
   const context=await resolveBacnetDeviceContext(managerNode);
