@@ -2658,6 +2658,7 @@ async fn import_bacnet_schedule(
             protocol_revision,
             value_kind,
             schedule_default,
+            present_value,
             weekly_schedule,
             exception_count,
             exception_events,
