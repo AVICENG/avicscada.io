@@ -1040,7 +1040,12 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
       const detail=detailEntry.payload;
       detailCell.textContent="Default: "+JSON.stringify(detail?.schedule_default?.typed_value?.value
           ??detail?.schedule_default?.status??"—")
-        +" | Weekly: "+JSON.stringify(detail?.weekly_schedule?.typed_value?.value??detail?.weekly_schedule?.status??"—")
+        +" | Present: "+JSON.stringify(detail?.present_value?.typed_value?.value
+          ??detail?.present_value?.status??"—")
+        +" | Weekly: "+JSON.stringify(detail?.weekly_schedule?.typed_value?.value
+          ??detail?.weekly_schedule?.status??"—")
+        +" | References: "+JSON.stringify(detail?.reference_list?.typed_value?.value
+          ??detail?.reference_list?.status??"—")
         +" | Exceptions: "+JSON.stringify(detail?.exception_events||[]);
       if(detailEntry.complete && item.object_type===17) {
         const imported=state.bacnetScheduleImportResults.get(detailKey);
