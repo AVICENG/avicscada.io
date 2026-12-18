@@ -549,7 +549,13 @@ pub fn bacnet_schedule_reference_property_asn_types(
 
     match typed_value {
         serde_json::Value::Array(items) => items.iter().map(resolve).collect(),
-        serde_json::Value::Object(_) => vec![resolve(typed_value)],
+        serde_json::Value::Object(_)
+            if typed_value.get("value_type").and_then(serde_json::Value::as_str)
+                == Some("device_object_property_reference") =>
+        {
+            vec![resolve(typed_value)]
+        }
+        serde_json::Value::Object(_) => Vec::new(),
         _ => Vec::new(),
     }
 }
