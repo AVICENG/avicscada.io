@@ -2539,6 +2539,7 @@ fn run_bacnet_point_worker_command(
                     BacnetScheduleTypeEvidence::PresentValue => "present_value",
                     BacnetScheduleTypeEvidence::WeeklySchedule => "weekly_schedule",
                     BacnetScheduleTypeEvidence::ExceptionSchedule => "exception_schedule",
+                    BacnetScheduleTypeEvidence::ReferencedObjectProperty => "referenced_object_property",
                     BacnetScheduleTypeEvidence::ReferenceList => "reference_list",
                     BacnetScheduleTypeEvidence::None => "none",
                 };
