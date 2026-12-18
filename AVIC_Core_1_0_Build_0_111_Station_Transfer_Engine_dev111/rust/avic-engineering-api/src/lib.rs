@@ -4601,6 +4601,14 @@ mod tests {
         });
         assert!(validate_bacnet_import_property(&candidate, &discovered, Some(&readable)).is_ok());
 
+        let mut string_candidate = candidate.clone();
+        string_candidate.niagara_type = "BStringPoint".into();
+        string_candidate.scalar = ScalarType::String;
+        assert!(
+            validate_bacnet_import_property(&string_candidate, &discovered, Some(&readable)).is_ok(),
+            "Niagara PointLearn proposes StringPoint for readable ARRAY elements"
+        );
+
         let unreadable = serde_json::json!({
             "property_id": 85,
             "element_count": 3,
