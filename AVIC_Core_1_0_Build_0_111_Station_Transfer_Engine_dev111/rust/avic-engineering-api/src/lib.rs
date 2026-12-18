@@ -11,18 +11,22 @@
 //! performs synchronous filesystem reads on Tokio's blocking pool.
 
 use avic_engineering_core::{
-    bacnet_manager_contract::niagara_point_manager_parity::{
-        html5_to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
+    bacnet_manager_contract::{
+        infer_bacnet_schedule_value_kind,
+        niagara_point_manager_parity::{
+            html5_to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
+        },
     },
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{
-        BacnetProxyExt, DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point,
-        PointOwner, PointValueType, QualitySemantics, ScalarType, UnitDimension,
+        BacnetProxyExt, BacnetSchedule, BacnetScheduleValueKind, DiscoveryObservation,
+        DriverInstance, DriverManifest, NetworkKind, Point, PointOwner, PointValueType,
+        QualitySemantics, ScalarType, UnitDimension,
     },
     transactional_engineering_store::{
-        DiscoveredDeviceAcceptance, DiscoveryInboxBatch, PhysicalPointAcceptanceBatch,
-        PhysicalPointCandidate, TransactionalEngineeringStore,
+        BacnetScheduleAcceptance, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
+        PhysicalPointAcceptanceBatch, PhysicalPointCandidate, TransactionalEngineeringStore,
     },
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
@@ -480,6 +484,21 @@ struct BacnetScheduleDetailsCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetScheduleImportCommand {
+    transaction_id: String,
+    expected_generation: String,
+    expected_application_revision: u64,
+    expected_document_revision: u64,
+    expected_station_revision: u64,
+    device_id: String,
+    schedule_id: String,
+    schedule_name: String,
+    device_instance: u32,
+    object_instance: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BacnetCalendarDetailsCommand {
     device_instance: u32,
     object_instance: u32,
@@ -910,6 +929,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/details",
                 post(read_bacnet_schedule_details),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/import",
+                post(import_bacnet_schedule),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/calendar-details",
