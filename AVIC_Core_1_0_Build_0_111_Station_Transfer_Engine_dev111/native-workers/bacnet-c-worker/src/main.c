@@ -317,7 +317,9 @@ static int valid_bacnet_read_keys(json_t *payload) {
 }
 
 static int valid_schedule_discovery_keys(json_t *payload) {
-    static const char *const allowed[] = { "device_instance", "timeout_ms" };
+    static const char *const allowed[] = {
+        "device_instance", "timeout_ms", "offset", "limit"
+    };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
@@ -1732,14 +1734,18 @@ static json_t *read_schedule_discovery_property(
 static json_t *do_discover_schedules(
     worker_t *w, json_t *payload, const char **kind)
 {
-    json_int_t device_value, timeout_value;
+    json_int_t device_value, timeout_value, offset_value, limit_value;
     const discovery_entry_t *entry = NULL;
     if (!valid_schedule_discovery_keys(payload) ||
         !intval(payload, "device_instance", &device_value) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         !intval(payload, "timeout_ms", &timeout_value) ||
         timeout_value < 100 || timeout_value > 30000 ||
-        (unsigned)timeout_value != w->timeout_ms) {
+        (unsigned)timeout_value != w->timeout_ms ||
+        !intval(payload, "offset", &offset_value) ||
+        offset_value < 0 || offset_value > 4096 ||
+        !intval(payload, "limit", &limit_value) ||
+        limit_value < 1 || limit_value > 32) {
         *kind = "schedule_discovery_error";
         return error_payload("INVALID_SCHEDULE_DISCOVERY",
             "Expected device_instance and configured timeout_ms");
@@ -1801,7 +1807,15 @@ static json_t *do_discover_schedules(
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule discovery results");
     }
     size_t schedules = 0u, calendars = 0u, property_errors = 0u;
-    for (json_int_t index = 1; index <= object_count; ++index) {
+    if (offset_value > object_count) {
+        json_decref(objects);
+        *kind = "schedule_discovery_error";
+        return error_payload("SCHEDULE_OFFSET_OUT_OF_RANGE",
+            "Schedule discovery offset exceeds Device Object_List count");
+    }
+    json_int_t end_index = offset_value + limit_value;
+    if (end_index > object_count) end_index = object_count;
+    for (json_int_t index = offset_value + 1; index <= end_index; ++index) {
         json_t *object_value = read_object_property(entry, OBJECT_DEVICE,
             entry->device_instance, PROP_OBJECT_LIST, (BACNET_ARRAY_INDEX)index,
             (unsigned)timeout_value);
@@ -1950,12 +1964,17 @@ static json_t *do_discover_schedules(
         if (object_type == OBJECT_SCHEDULE) schedules++; else calendars++;
     }
 
-    json_t *result = json_pack("{s:i,s:i,s:i,s:I,s:I,s:o}",
+    json_t *result = json_pack("{s:i,s:i,s:i,s:I,s:I,s:I,s:I,s:I,s:b,s:o}",
         "device_instance", (int)device_value,
         "protocol_revision", (int)revision,
         "object_count", (int)object_count,
+        "page_offset", (json_int_t)offset_value,
+        "page_limit", (json_int_t)limit_value,
+        "scanned_count", (json_int_t)(end_index - offset_value),
+        "next_offset", (json_int_t)end_index,
         "schedule_count", (json_int_t)schedules,
         "calendar_count", (json_int_t)calendars,
+        "complete", end_index >= object_count,
         "objects", objects);
     if (!result) {
         json_decref(objects);
