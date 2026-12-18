@@ -12,8 +12,9 @@ use crate::point_dependency_index::{
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, BacnetProxyExt,
-    BacnetSchedule, Device, DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner,
-    PointValueType, QualitySemantics, StationDomainDocument, StationWritePrecondition,
+    bacnet_device_instance_from_protocol_address, BacnetSchedule, Device, DiscoveryObservation,
+    Point, PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
+    StationDomainDocument, StationWritePrecondition,
 };
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
@@ -622,10 +623,7 @@ impl TransactionalEngineeringStore {
                     "Schedule source Device does not belong to selected driver".into(),
                 )
             })?;
-        if device
-            .protocol_address
-            .strip_prefix("device:")
-            .and_then(|value| value.parse::<u32>().ok())
+        if bacnet_device_instance_from_protocol_address(&device.protocol_address)
             .is_some_and(|instance| instance != schedule.device_instance)
         {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
