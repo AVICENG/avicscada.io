@@ -2266,7 +2266,9 @@ async fn read_bacnet_schedule_details(
             serde_json::json!({
                 "device_instance": request.device_instance,
                 "object_instance": request.object_instance,
-                "timeout_ms": 10000
+                "timeout_ms": 10000,
+                "exception_offset": request.exception_offset,
+                "exception_limit": request.exception_limit
             }),
         )?;
         Ok::<_, ApiError>(serde_json::json!({
