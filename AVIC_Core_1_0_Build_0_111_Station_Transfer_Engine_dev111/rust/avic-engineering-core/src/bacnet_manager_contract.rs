@@ -3661,21 +3661,27 @@ pub mod niagara_point_manager_parity {
                 to_types(&candidate(0, 4)),
                 vec![
                     LearnTargetType::NumericPoint,
-                    LearnTargetType::NumericWritable
+                    LearnTargetType::NumericWritable,
+                    LearnTargetType::StringPoint,
+                    LearnTargetType::StringWritable
                 ]
             );
             assert_eq!(
                 to_types(&candidate(1, 4)),
                 vec![
                     LearnTargetType::NumericWritable,
-                    LearnTargetType::NumericPoint
+                    LearnTargetType::NumericPoint,
+                    LearnTargetType::StringPoint,
+                    LearnTargetType::StringWritable
                 ]
             );
             assert_eq!(
                 to_types(&candidate(3, 1)),
                 vec![
                     LearnTargetType::BooleanPoint,
-                    LearnTargetType::BooleanWritable
+                    LearnTargetType::BooleanWritable,
+                    LearnTargetType::StringPoint,
+                    LearnTargetType::StringWritable
                 ]
             );
             assert_eq!(
@@ -3684,7 +3690,9 @@ pub mod niagara_point_manager_parity {
                     LearnTargetType::EnumPoint,
                     LearnTargetType::EnumWritable,
                     LearnTargetType::BooleanPoint,
-                    LearnTargetType::BooleanWritable
+                    LearnTargetType::BooleanWritable,
+                    LearnTargetType::StringPoint,
+                    LearnTargetType::StringWritable
                 ]
             );
         }
@@ -3699,7 +3707,9 @@ pub mod niagara_point_manager_parity {
                     LearnTargetType::BooleanPoint,
                     LearnTargetType::BooleanWritable,
                     LearnTargetType::EnumPoint,
-                    LearnTargetType::EnumWritable
+                    LearnTargetType::EnumWritable,
+                    LearnTargetType::StringPoint,
+                    LearnTargetType::StringWritable
                 ]
             );
         }
@@ -3798,14 +3808,14 @@ pub mod niagara_point_manager_parity {
 /// Niagara 4.7 BACnet Device Manager Learn table and identity semantics,
 /// extracted from bacnet-wb.jar: BacnetDeviceLearn.
 pub mod niagara_device_learn_parity {
-    /// Exact Niagara Device Learn column order (14 columns).
+    /// Exact Niagara Device Learn column order (15 columns), including icon.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum DeviceLearnColumn {
+        Icon,
         Name,
         ObjectId,
         Network,
         Address,
-        Duplicate,
         VendorName,
         ModelName,
         MaxApdu,
@@ -3815,6 +3825,7 @@ pub mod niagara_device_learn_parity {
         CharacterSet,
         FirmwareRevision,
         ApplicationSoftwareVersion,
+        Duplicate,
     }
 
     pub const NIAGARA_DEVICE_LEARN_COLUMNS: [DeviceLearnColumn; 15] = [
@@ -3880,7 +3891,7 @@ pub mod niagara_device_learn_parity {
             assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS.len(), 15);
             assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[0], DeviceLearnColumn::Icon);
             assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[1], DeviceLearnColumn::Name);
-            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[2], DeviceLearnColumn::Network);
+            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[3], DeviceLearnColumn::Network);
             assert_eq!(
                 NIAGARA_DEVICE_LEARN_COLUMNS[14],
                 DeviceLearnColumn::Duplicate
