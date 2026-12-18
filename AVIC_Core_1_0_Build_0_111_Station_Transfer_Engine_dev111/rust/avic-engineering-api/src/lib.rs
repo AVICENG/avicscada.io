@@ -6724,6 +6724,7 @@ mod tests {
                                 quality_semantics: QualitySemantics::NotProvidedBySource,
                                 bacnet_proxy: None,
                             }],
+                            bacnet_schedules: vec![],
                         }],
                         discovery_inbox: vec![],
                     }],
