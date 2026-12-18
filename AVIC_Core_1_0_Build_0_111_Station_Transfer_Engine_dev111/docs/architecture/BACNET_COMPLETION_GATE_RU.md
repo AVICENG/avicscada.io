@@ -105,3 +105,17 @@ Do not publish a completion percentage from code presence, manager descriptors o
 - Facet-значения теперь видны на строках свойств Learn. Их полное сохранение в canonical Station Point и Niagara-equivalent engineering-unit mapping остаются отдельной задачей; отображение facet-данных не считается завершённой записью facets в Station Model.
 
 Изменения находятся в PR #271. Кодовый снимок реализации — commit 1856391f4448e0bc1d42231cdf6ad2feec35a103; эта запись — последующий docs-only commit. Обязательный CI должен быть подтверждён на новом exact HEAD; не повышать статус BACnet до simulator PASS.
+
+
+## Обновление 2026-12-18 — Niagara Calendar Date_List import model
+
+Повторно сверены BBacnetCalendarEntry, BBacnetCalendarEntryFE, BBacnetScheduleImportManager$Learn и BACnet Worker codec (value_codec.c, do_read_calendar_details).
+
+- Niagara Calendar Learn использует BACnet Calendar object type 6; Discover читает только Description (28), а содержимое раскрывается отдельно через Date_List (23): сначала array index 0 для количества, затем элементы 1..N.
+- В Niagara BBacnetCalendarEntry ровно три choice: Date (tag 0), DateRange (tag 1), WeekNDay (tag 2). C Worker уже декодирует их в typed envelope calendar_entry с формами date, date_range, week_n_day; Rust теперь валидирует этот реальный codec shape, не принимает неизвестные choice и сохраняет BACnet wildcard/pattern значения.
+- Добавлен BacnetCalendarImportAccumulator: он принимает только последовательные страницы, сверяет device/object identity, entry_count, array index, next offset и completion; любая read_error или пропущенная/неверная запись запрещает завершить импорт. Ограничения совпадают с bounded Worker API: до 512 записей, страницы до 16.
+- Host Control проверяет успешные Date_List записи через нативный BacnetCalendarEntry parser, а не только по признаку JSON object.
+- Сверено SlotPath.escape в baja.jar (EscUtil$SlotEsc): после Niagara замены / на . используется $-hex escaping, а не backslash escaping; helper и регрессия приведены к этому поведению.
+- Добавлены тесты всех трёх choice, wildcard, malformed values, page continuity, partial import refusal, identity matching и SlotPath name escaping.
+
+Граница готовности: Calendar discovery и paged detail transport уже существуют в C Worker/Host Control; этот блок добавляет Rust domain parsing/validation/accumulation. Полное сохранение импортированного Schedule/Calendar в канонический Station документ, транзакционная promotion, UI Learn selection и simulator end-to-end остаются следующей частью Schedule Import и не объявляются завершёнными.
