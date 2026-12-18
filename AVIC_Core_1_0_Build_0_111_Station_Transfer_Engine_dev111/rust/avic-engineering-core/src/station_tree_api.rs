@@ -1026,6 +1026,7 @@ mod tests {
             protocol_revision: 4,
             value_kind: BacnetScheduleValueKind::Boolean,
             schedule_default: None,
+            present_value: None,
             weekly_schedule: Some(serde_json::json!({
                 "value_type": "weekly_schedule",
                 "value": []
