@@ -186,6 +186,7 @@ pub enum BacnetSchedulePrimitiveValue {
     Real(String),
     Double(String),
     Enumerated(u32),
+    CharacterString(String),
 }
 
 impl BacnetSchedulePrimitiveValue {
@@ -225,6 +226,10 @@ impl BacnetSchedulePrimitiveValue {
                 .as_u64()
                 .and_then(|number| u32::try_from(number).ok())
                 .map(Self::Enumerated)
+                .ok_or(CalendarEntryError::WrongEnvelope),
+            "character_string" => raw
+                .as_str()
+                .map(|value| Self::CharacterString(value.to_owned()))
                 .ok_or(CalendarEntryError::WrongEnvelope),
             _ => Err(CalendarEntryError::WrongEnvelope),
         }
@@ -544,6 +549,9 @@ pub fn schedule_value_matches_component(
         | BacnetSchedulePrimitiveValue::Signed(_)
         | BacnetSchedulePrimitiveValue::Enumerated(_) => {
             component_kind == BacnetScheduleComponentKind::EnumSchedule
+        }
+        BacnetSchedulePrimitiveValue::CharacterString(_) => {
+            component_kind == BacnetScheduleComponentKind::StringSchedule
         }
     }
 }
@@ -1247,6 +1255,24 @@ mod tests {
             }],
             discovery_inbox: vec![],
         }
+    }
+
+    #[test]
+    fn decodes_niagara_string_schedule_values() {
+        let typed = serde_json::json!({
+            "value_type": "character_string",
+            "value": "Occupied"
+        });
+        let value = BacnetSchedulePrimitiveValue::from_worker_value(&typed).unwrap();
+        assert_eq!(value, BacnetSchedulePrimitiveValue::CharacterString("Occupied".into()));
+        assert!(schedule_value_matches_component(
+            BacnetScheduleComponentKind::StringSchedule,
+            &value
+        ));
+        assert!(!schedule_value_matches_component(
+            BacnetScheduleComponentKind::BooleanSchedule,
+            &value
+        ));
     }
 
     #[test]
