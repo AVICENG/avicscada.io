@@ -938,6 +938,8 @@ mod tests {
                 revision: 1,
                 networks: vec![],
                 points: vec![],
+                schedules: vec![],
+                calendars: vec![],
             }],
             discovery_inbox: vec![],
         }
