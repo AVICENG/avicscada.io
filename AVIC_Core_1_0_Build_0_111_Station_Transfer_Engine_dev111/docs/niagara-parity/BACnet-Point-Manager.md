@@ -71,6 +71,14 @@ For each pair the order is either:
 
 The candidate list is a set of choices offered to the engineer, not proof that the remote property is writable. Do not equate object-name suffix or ASN scalar type with confirmed device write support.
 
+## 2a. Learn strategy metadata is not one interchangeable field
+
+The C Worker computes `rpm_plan_mode` once from the device's negotiated RPM support, segmentation capability, and local/remote maximum APDU before it starts the paged reads. It describes the device-level execution plan (`grouped`, `segmented_response_single_then_grouped`, or `individual_read_property`), not a page-local choice. It must remain a concrete plan mode and must not be forced to `mixed`.
+
+By contrast, `object_name_strategy` and `learn_properties_strategy` describe the actual read strategy selected by their respective page/batch readers. Those are the fields that can legitimately aggregate to `mixed` when payload sizes cause different page-local choices.
+
+Evidence: `bacnet-c-worker/src/main.c`, `do_enumerate_point_objects()`: `rpm_plan_mode` is set from `avic_bacnet_rpm_plan_create()` before `read_object_names()` and `read_learn_discovery_properties()` return their separate strategy outputs.
+
 ## 3. Proposed point values and priority-array behavior
 
 Evidence: `BacnetPointUxManager.js`, `getProposedValuesFromDiscovery()`, `checkWritablePrioritized()`, `setPointFacetsFromDiscovery()`.
