@@ -4112,13 +4112,14 @@ mod tests {
             }]
         });
 
-        // Niagara offers String points for ASN 10..12, not ASN 7.
+        // Niagara appends StringPoint/StringWritable for every supported
+        // scalar ASN family, including families without numeric proposals.
         let mut string_candidate = candidate;
         string_candidate.scalar = ScalarType::String;
         assert!(validate_bacnet_import_property(&string_candidate, &discovered(10), None).is_ok());
-        assert!(validate_bacnet_import_property(&string_candidate, &discovered(7), None).is_err());
+        assert!(validate_bacnet_import_property(&string_candidate, &discovered(7), None).is_ok());
 
-        // Unsupported ASN proposal families must not be coerced into a point.
+        // ASN 6 has no numeric proposal; only its String proposal is valid.
         assert!(validate_bacnet_import_property(&candidate, &discovered(6), None).is_err());
     }
 
