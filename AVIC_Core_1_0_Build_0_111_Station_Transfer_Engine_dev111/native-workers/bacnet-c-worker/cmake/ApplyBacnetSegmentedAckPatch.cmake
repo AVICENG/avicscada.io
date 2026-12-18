@@ -42,6 +42,12 @@ typedef struct {
     uint8_t data[AVIC_SEGMENTED_ACK_MAX_BYTES];
 } AVIC_SEGMENTED_ACK_STATE;
 static AVIC_SEGMENTED_ACK_STATE Avic_Segmented_Ack;
+static uint32_t Avic_Segmented_Ack_Reassembled_Count;
+
+uint32_t avic_bacnet_segmented_ack_reassembled_count(void)
+{
+    return Avic_Segmented_Ack_Reassembled_Count;
+}
 
 static bool avic_segment_source_equal(
     const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
@@ -163,6 +169,9 @@ static int avic_segmented_ack_append(
     *complete_data = Avic_Segmented_Ack.data;
     *complete_length = (uint16_t)Avic_Segmented_Ack.length;
     *complete_service_choice = Avic_Segmented_Ack.service_choice;
+    if (Avic_Segmented_Ack_Reassembled_Count < UINT32_MAX) {
+        Avic_Segmented_Ack_Reassembled_Count++;
+    }
     return 1;
 }
 
@@ -233,6 +242,11 @@ static void avic_segmented_ack_clear(void)
                 service_ack_data.sequence_number = apdu[3];
                 service_ack_data.proposed_window_number = apdu[4];
                 service_choice = apdu[5];
+                /* Validate the outstanding TSM transaction before allocating
+                 * reassembly state or sending a SegmentACK to this peer. */
+                if (!tsm_invoke_id_source_match(invoke_id, src)) {
+                    break;
+                }
                 segment_status = avic_segmented_ack_append(
                     src, invoke_id, service_ack_data.sequence_number,
                     service_ack_data.proposed_window_number, service_choice,

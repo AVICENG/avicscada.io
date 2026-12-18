@@ -33,7 +33,7 @@ Niagara initial Learn выполняет фазы именно в таком п�
 - Если RPM service не объявлен, сразу используется индивидуальный ReadProperty.
 - Ошибка отдельного свойства остаётся записью с ошибкой; она не превращается в нулевое/пустое успешное значение.
 
-**Текущий AVIC transport gap:** C worker умеет выполнить single unsegmented RPM attempt и затем Niagara-подобное APDU grouping/backoff/individual fallback, но не реализует исходящий segmented-client RPM. Поэтому для устройств, где Niagara single segmented RPM проходит, AVIC может выполнить больше групповых запросов. Это отличие производительности/транспортной стратегии, а не повод объявлять Learn завершённым без проверки на таких устройствах.
+**AVIC transport:** при наличии у устройства `segmentation-transmit` C Worker отправляет один RPM-запрос с флагом `segmented-response-accepted`, принимает сегментированный ComplexACK, подтверждает окна SegmentACK и передаёт декодеру только полностью собранный ответ. Reassembly ограничен 60 000 байтами и 64 заявленными сегментами; при превышении/ошибке Learn переходит к адаптивным RPM-группам и ReadProperty fallback. Сам RPM request остаётся unsegmented, что соответствует обычному Learn: сегментируется ответ сервера. Счётчик фактически собранных ComplexACK добавлен в диагностический результат и E2E-лог.
 
 ### Niagara lazy tree and existing-point identity
 

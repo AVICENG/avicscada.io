@@ -22,6 +22,8 @@
 #include "bacnet/iam.h"
 #include "value_codec.h"
 #include "bacnet_rpm_plan.h"
+
+extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet_object_type_metadata.h"
 #include "telemetry_publisher.h"
 #include "bacnet/rp.h"
@@ -1200,7 +1202,7 @@ static json_t *read_object_names(
     }
 
     /* The Niagara first-shot is segmented. The pinned upstream client helper
-     * only offers unsegmented transmission; attempt one request if it fits. */
+     * advertises segmented-response acceptance and reassembles segmented ComplexACKs before the RPM decoder. */
     if (segmentation_transmit_supported) {
         json_t *single = read_object_name_rpm_group(
             entry, objects, 0u, (unsigned)object_count, timeout_ms);
@@ -2210,6 +2212,8 @@ static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
         json_object_set_new(result, "rpm_initial_group_size",
             json_integer(rpm_plan.initial_group_size)) != 0 ||
         json_object_set_new(result, "rpm_plan_mode", json_string(rpm_mode)) != 0 ||
+         json_object_set_new(result, "segmented_ack_reassembled_count",
+             json_integer(avic_bacnet_segmented_ack_reassembled_count())) != 0 ||
         json_object_set_new(result, "object_name_strategy",
             json_string(object_name_strategy)) != 0 ||
         json_object_set_new(result, "object_names", object_names) != 0 ||

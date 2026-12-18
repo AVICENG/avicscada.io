@@ -176,6 +176,7 @@ try {
   const learnedNames = [];
   const learnedProperties = [];
   let learnMetadata = null;
+  let segmentedAckReassembledCount = 0;
   let learnOffset = 0;
   let learnPages = 0;
   do {
@@ -227,6 +228,12 @@ try {
       throw new Error("Object_List page metadata or index continuity is invalid at offset "
         + learnOffset);
     }
+    if (!Number.isInteger(page?.segmented_ack_reassembled_count)
+        || page.segmented_ack_reassembled_count < 0) {
+      throw new Error("Segmented ComplexACK reassembly diagnostic is missing or invalid");
+    }
+    segmentedAckReassembledCount = Math.max(
+      segmentedAckReassembledCount, page.segmented_ack_reassembled_count);
     if (!learnMetadata) {
       learnMetadata = page;
     } else {
@@ -978,6 +985,7 @@ try {
     + ", remoteMaxAPDU=" + rpmNegotiation.remote_max_apdu
     + ", localMaxAPDU=" + rpmNegotiation.local_max_apdu
     + ", planMode=" + rpmNegotiation.rpm_plan_mode
+    + ", segmentedACKsReassembled=" + String(segmentedAckReassembledCount)
     + ", fallbackGroupSize=" + rpmNegotiation.rpm_initial_group_size + ")");
   console.log("Discovered:", candidate.protocol_address);
 } finally {
