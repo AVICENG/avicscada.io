@@ -2513,10 +2513,11 @@ async fn import_bacnet_schedule(
         let schedule_default = default_record.get("typed_value").cloned();
         let weekly_schedule = weekly_record.get("typed_value").cloned();
         if protocol_revision >= 4
-            && default_record
+            && (default_record
                 .get("status")
                 .and_then(serde_json::Value::as_str)
-                == Some("read_error")
+                != Some("success")
+                || schedule_default.as_ref().is_none_or(serde_json::Value::is_null))
         {
             return Err(ApiError::Unavailable);
         }
@@ -2524,6 +2525,7 @@ async fn import_bacnet_schedule(
             .get("status")
             .and_then(serde_json::Value::as_str)
             != Some("success")
+            || weekly_schedule.as_ref().is_none_or(serde_json::Value::is_null)
         {
             return Err(ApiError::Unavailable);
         }
@@ -2533,6 +2535,13 @@ async fn import_bacnet_schedule(
             .cloned()
             .ok_or(ApiError::Unavailable)?;
         if !valid_bacnet_schedule_exception_page(&exception_events, 0) {
+            return Err(ApiError::Unavailable);
+        }
+        if first
+            .get("exception_offset")
+            .and_then(serde_json::Value::as_u64)
+            != Some(0)
+        {
             return Err(ApiError::Unavailable);
         }
         let mut offset = first
@@ -2566,6 +2575,10 @@ async fn import_bacnet_schedule(
                     .get("protocol_revision")
                     .and_then(serde_json::Value::as_u64)
                     != Some(u64::from(protocol_revision))
+                || page
+                    .get("exception_offset")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(offset)
                 || page
                     .get("exception_count")
                     .and_then(serde_json::Value::as_u64)
