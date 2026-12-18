@@ -384,6 +384,6 @@ mod tests {
             entries: vec![BacnetCalendarEntry::Date(date(126, 12, 25, 5))],
         };
         assert_eq!(candidate.validate(), Ok(()));
-        assert_eq!(schedule_import_row_name(&candidate.object_name, 3), "Holiday/.Calendar");
+        assert_eq!(schedule_import_row_name(&candidate.object_name, 3), "Holiday\\.Calendar");
     }
 }
