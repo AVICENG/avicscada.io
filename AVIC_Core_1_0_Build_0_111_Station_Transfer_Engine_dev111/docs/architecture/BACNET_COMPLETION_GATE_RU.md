@@ -133,3 +133,12 @@ Do not publish a completion percentage from code presence, manager descriptors o
 - Добавлены тесты всех трёх CalendarEntry choice, Weekly_Schedule, SpecialEvent, Schedule paging, неполных/ошибочных страниц, несовместимых value kinds, повторного импорта, stale revision, CalendarReference и атомарного Schedule+Calendar promotion.
 
 Оставшиеся границы: этот блок формирует и валидирует новую каноническую StationDomainDocument, которую затем нужно сохранить через DurableProjectStore::save_station_domain в авторизованной команде. UI Learn selection/preview и вызов promotion через Engineering API ещё не подключены. Worker codec не поддерживает все возможные BACnet Schedule primitive tags (например, CharacterString); такие значения остаются fail-closed, а vendor-specific PropertyInfo не входят в стандартный Niagara objectTypes.xml catalog. Simulator end-to-end Schedule/Calendar import/export ещё не выполнен.
+
+
+Дополнительная интеграция в Engineering Store:
+- TransactionalEngineeringStore получил BacnetScheduleImportPromotionBatch и promote_bacnet_schedule_import. Метод проверяет текущий generation token, Project/Application/Station scope и ожидаемые document/station revisions, строит Schedule+Calendar batch, затем публикует весь EngineeringConfigurationSnapshot одной новой транзакционной generation через существующий manifest CAS.
+- Добавлен интеграционный тест, который создаёт BACnet Device с каноническим адресом вида host:port/device-instance/N, атомарно добавляет Calendar и Schedule с CalendarReference, перечитывает сохранённый snapshot и проверяет отказ на устаревшем generation.
+- Station Model и import resolver распознают оба уже используемых адресных представления BACnet Device: device:N и host:port/device-instance/N. Schedule/Calendar identity проверяется по настроенному BACnet Device, а не по произвольной строке имени.
+- Schedule/Calendar IDs теперь проходят общую проверку уникальности инженерных сущностей; их количество и вложенные Weekly_Schedule/Exception_Schedule/Date_List записи входят в общий лимит Station model.
+
+Граница: метод TransactionalEngineeringStore готов как persistence boundary, но авторизованный HTTP import command, повторная серверная проверка выбранных Learn rows через Supervisor и UI selection/preview ещё не подключены. Нельзя считать весь Schedule Manager завершённым до этого шага и simulator E2E.
