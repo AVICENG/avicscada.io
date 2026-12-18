@@ -148,11 +148,19 @@ The classic Workbench bytecode and HTML5 manager agree on the important ordering
   - Multi-state Output / Multi-state Value: Enum, Numeric, Boolean (Writable before Point).
   - Other objects: Numeric, Boolean, Enum (Point before Writable).
 - String Point and String Writable are appended after the scalar/array type candidates.
-- NULL, constructed, list and choice values do not produce a point candidate. Other unmapped/proprietary values fall back to String Point/Writable.
+- NULL (ASN 0), constructed (ASN -1) and list (ASN -3) values do not produce a point candidate. Choice/Any values (ASN -4/-5), unsupported scalar tags, and unmapped/proprietary values fall through to String Point/Writable.
 
 For scalar values, Niagara prefers Writable first only for Analog Output (object type 1), Binary Output (4) and Multi-state Output (14). Do not apply that scalar preference to all BACnet object types. ARRAY ordering has the additional Value-object cases listed above.
 
 The Learn table is a tree, not a flat list. Root objects expose `hasChildren`; expanding a node calls the discovery job's `discover(discoveryPoint)` action to fetch its children. The UX derives icons from the property ASN type and uses the same vendor-specific-then-generic property metadata lookup.
+
+The raw HTML5 models in `bacnet-ux.jar` confirm three separate result tables:
+
+- `BacnetPointLearnModel.js`: seven columns — Icon, Object Name, Object ID, Property Identifier, Index, Value, Description. The icon is read from the discovery tree node's `$icon`, preserving the ASN-derived icon selected for that property.
+- `BacnetDeviceLearnModel.js`: 15 columns — Icon, Name, Object ID, Network, MAC, Vendor Name, Model Name, Maximum APDU, Segmentation, Vendor ID, Object-list Size, Character Set, Firmware Revision, Application Software Version, Duplicate.
+- `BacnetConfigLearnModel.js`: five columns — Icon, Object Name, Object ID, Value, Description.
+
+These are Learn result models, not the editable Device/Point/Config Manager grids. Keep their column order and purpose separate.
 
 ### Existing-point identity
 
