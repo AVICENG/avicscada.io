@@ -615,12 +615,17 @@ pub fn infer_bacnet_schedule_value_kind(
     fn kind(value: &serde_json::Value) -> BacnetScheduleValueKind {
         let direct = match value.get("value_type").and_then(serde_json::Value::as_str) {
             Some("boolean") => BacnetScheduleValueKind::Boolean,
-            Some("unsigned" | "signed" | "real" | "double") => BacnetScheduleValueKind::Numeric,
-            Some("enumerated") => BacnetScheduleValueKind::Enumerated,
-            Some("character_string" | "string" | "octet_string") => BacnetScheduleValueKind::String,
-            Some("date") => BacnetScheduleValueKind::Date,
-            Some("time") => BacnetScheduleValueKind::Time,
-            Some("object_identifier") => BacnetScheduleValueKind::ObjectIdentifier,
+            Some("unsigned" | "signed" | "enumerated") => BacnetScheduleValueKind::Enumerated,
+            Some("real" | "double") => BacnetScheduleValueKind::Numeric,
+            Some(
+                "character_string"
+                | "string"
+                | "octet_string"
+                | "bit_string"
+                | "date"
+                | "time"
+                | "object_identifier"
+            ) => BacnetScheduleValueKind::String,
             _ => BacnetScheduleValueKind::Unknown,
         };
         if direct != BacnetScheduleValueKind::Unknown {
