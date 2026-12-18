@@ -618,13 +618,8 @@ pub fn infer_bacnet_schedule_value_kind(
             Some("unsigned" | "signed" | "enumerated") => BacnetScheduleValueKind::Enumerated,
             Some("real" | "double") => BacnetScheduleValueKind::Numeric,
             Some(
-                "character_string"
-                | "string"
-                | "octet_string"
-                | "bit_string"
-                | "date"
-                | "time"
-                | "object_identifier"
+                "character_string" | "string" | "octet_string" | "bit_string" | "date" | "time"
+                | "object_identifier",
             ) => BacnetScheduleValueKind::String,
             _ => BacnetScheduleValueKind::Unknown,
         };
@@ -705,7 +700,7 @@ pub fn infer_bacnet_schedule_value_kind_with_references(
     // Exact BBacnetDiscoverSchedulesJob.scheduleTypeFromRef() mapping:
     // ASN 1 -> Boolean; 4/5 -> Numeric; 2/3/9 -> Enum; all other
     // registered PropertyInfo ASN shapes -> String. Missing metadata is skipped.
-    for asn_type in referenced_property_asn_types.iter().flatten() {
+    if let Some(asn_type) = referenced_property_asn_types.iter().flatten().next() {
         let value_kind = match asn_type {
             1 => BacnetScheduleValueKind::Boolean,
             4 | 5 => BacnetScheduleValueKind::Numeric,
@@ -1748,8 +1743,7 @@ mod tests {
         // Real/Double to BNumericSchedule, and all other non-null ASN types
         // to BStringSchedule.
         let unsigned = serde_json::json!({"value_type": "unsigned", "value": 2});
-        let inferred =
-            infer_bacnet_schedule_value_kind(None, Some(&unsigned), None, None, false);
+        let inferred = infer_bacnet_schedule_value_kind(None, Some(&unsigned), None, None, false);
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Enumerated);
 
         let date = serde_json::json!({"value_type": "date", "value": "2026-12-18"});
