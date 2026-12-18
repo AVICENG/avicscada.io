@@ -62,6 +62,8 @@ The exact 19-column order is:
 
 This is not merely a display list. The source assigns per-column types and flags: Name and Device ID/network/MAC are editable; Status and vendor/model/firmware/application version are read-only; APDU/segmentation/character set/Enabled/Health/COV limits and COV subscription count are hidden by default, with Enabled and COV controls still editable. Preserve the visibility and editability metadata rather than flattening every field into an always-visible grid.
 
+Classic Workbench also has 19 columns, but its leading columns are Name, Type, Device Extensions (no HTML5 Icon column), and its final status ordering is Health before Enabled. The Rust contract keeps this separate Workbench ordering rather than pretending both Niagara views are identical.
+
 The custom Device ID column and MAC column are separate model classes. Device ID editing is not just editing the visible label.
 
 ### Device discovery flow
