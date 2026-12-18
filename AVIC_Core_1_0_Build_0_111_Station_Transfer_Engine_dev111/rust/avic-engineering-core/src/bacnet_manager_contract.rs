@@ -570,6 +570,91 @@ pub const fn schedule_detail_read_plan() -> ScheduleDetailReadPlan {
     }
 }
 
+/// Engineering value family inferred by Niagara's Schedule Import probe order.
+/// Unknown is deliberately retained instead of coercing an unsupported BACnet type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetScheduleValueKind {
+    Boolean,
+    Numeric,
+    Enumerated,
+    String,
+    Date,
+    Time,
+    ObjectIdentifier,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetScheduleTypeEvidence {
+    ScheduleDefault,
+    PresentValue,
+    WeeklySchedule,
+    ExceptionSchedule,
+    ReferenceList,
+    None,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BacnetScheduleTypeInference {
+    pub value_kind: BacnetScheduleValueKind,
+    pub evidence: BacnetScheduleTypeEvidence,
+}
+
+/// Reads the worker's typed-value envelope (value_type/value/raw_hex).
+/// Probe order mirrors Niagara: Schedule_Default (when supported), then
+/// Present_Value, then schedule content. A reference list is evidence of
+/// linked properties, not permission to guess their engineering type.
+pub fn infer_bacnet_schedule_value_kind(
+    schedule_default: Option<&serde_json::Value>,
+    present_value: Option<&serde_json::Value>,
+    weekly_schedule: Option<&serde_json::Value>,
+    exception_schedule: Option<&serde_json::Value>,
+    has_object_property_references: bool,
+) -> BacnetScheduleTypeInference {
+    fn kind(value: &serde_json::Value) -> BacnetScheduleValueKind {
+        match value.get("value_type").and_then(serde_json::Value::as_str) {
+            Some("boolean") => BacnetScheduleValueKind::Boolean,
+            Some("unsigned" | "signed" | "real" | "double") => {
+                BacnetScheduleValueKind::Numeric
+            }
+            Some("enumerated") => BacnetScheduleValueKind::Enumerated,
+            Some("character_string" | "string" | "octet_string") => {
+                BacnetScheduleValueKind::String
+            }
+            Some("date") => BacnetScheduleValueKind::Date,
+            Some("time") => BacnetScheduleValueKind::Time,
+            Some("object_identifier") => BacnetScheduleValueKind::ObjectIdentifier,
+            _ => BacnetScheduleValueKind::Unknown,
+        }
+    }
+
+    for (candidate, evidence) in [
+        (schedule_default, BacnetScheduleTypeEvidence::ScheduleDefault),
+        (present_value, BacnetScheduleTypeEvidence::PresentValue),
+        (weekly_schedule, BacnetScheduleTypeEvidence::WeeklySchedule),
+        (exception_schedule, BacnetScheduleTypeEvidence::ExceptionSchedule),
+    ] {
+        if let Some(candidate) = candidate {
+            let inferred = kind(candidate);
+            if inferred != BacnetScheduleValueKind::Unknown {
+                return BacnetScheduleTypeInference {
+                    value_kind: inferred,
+                    evidence,
+                };
+            }
+        }
+    }
+
+    BacnetScheduleTypeInference {
+        value_kind: BacnetScheduleValueKind::Unknown,
+        evidence: if has_object_property_references {
+            BacnetScheduleTypeEvidence::ReferenceList
+        } else {
+            BacnetScheduleTypeEvidence::None
+        },
+    }
+}
+
 /// Ordered WriteProperty targets used by Niagara's Schedule Export manager.
 /// This is a planning contract only: the Supervisor must attach a valid
 /// LEASE/ARB/VALID authority before any C Worker write command is enabled.
@@ -1512,6 +1597,43 @@ mod tests {
     fn schedule_type_probe_order_matches_niagara_import_job() {
         assert_eq!(schedule_type_probe_property_ids(3), &[85, 54]);
         assert_eq!(schedule_type_probe_property_ids(4), &[174, 85, 54]);
+    }
+
+    #[test]
+    fn schedule_value_inference_obeys_niagara_probe_precedence_and_fails_closed() {
+        let default = serde_json::json!({"value_type": "boolean", "value": true});
+        let present = serde_json::json!({"value_type": "real", "value": 21.5});
+        let weekly = serde_json::json!({"value_type": "weekly_schedule", "value": []});
+        let inferred = infer_bacnet_schedule_value_kind(
+            Some(&default),
+            Some(&present),
+            Some(&weekly),
+            None,
+            true,
+        );
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Boolean);
+        assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::ScheduleDefault);
+
+        let inferred = infer_bacnet_schedule_value_kind(
+            None,
+            Some(&present),
+            Some(&weekly),
+            None,
+            true,
+        );
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Numeric);
+        assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::PresentValue);
+
+        let unknown = serde_json::json!({"value_type": "weekly_schedule", "value": []});
+        let inferred = infer_bacnet_schedule_value_kind(
+            None,
+            None,
+            Some(&unknown),
+            None,
+            true,
+        );
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Unknown);
+        assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::ReferenceList);
     }
 
     #[test]
