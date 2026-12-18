@@ -4312,6 +4312,21 @@ pub mod niagara_device_learn_parity {
         }
 
         #[test]
+        fn device_manager_columns_preserve_niagara_paths_and_flags() {
+            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS.len(), 19);
+            assert_eq!(
+                NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[5].property_path,
+                Some("address/networkNumber")
+            );
+            let enabled = NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[14];
+            assert!(enabled.editable && enabled.unseen);
+            let status = NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[4];
+            assert!(status.read_only && !status.editable);
+            let use_cov = NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[16];
+            assert!(use_cov.editable && use_cov.unseen);
+        }
+
+        #[test]
         fn device_manager_html5_and_workbench_columns_keep_distinct_leading_fields() {
             assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS.len(), 19);
             assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[0], DeviceManagerColumn::Icon);
@@ -4422,6 +4437,151 @@ pub mod niagara_device_config_manager_parity {
         DeviceManagerColumn::UseCov,
         DeviceManagerColumn::MaxCovSubscriptions,
         DeviceManagerColumn::CovSubscriptions,
+    ];
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DeviceManagerColumnContract {
+        pub column: DeviceManagerColumn,
+        pub property_path: Option<&'static str>,
+        pub editable: bool,
+        pub read_only: bool,
+        pub unseen: bool,
+    }
+
+    pub const NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS: [DeviceManagerColumnContract; 19] = [
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::Icon,
+            property_path: None,
+            editable: false,
+            read_only: false,
+            unseen: false,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::Name,
+            property_path: None,
+            editable: true,
+            read_only: false,
+            unseen: false,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::DeviceExtensions,
+            property_path: Some("exts"),
+            editable: false,
+            read_only: false,
+            unseen: false,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::DeviceId,
+            property_path: None,
+            editable: true,
+            read_only: false,
+            unseen: false,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::Status,
+            property_path: Some("status"),
+            editable: false,
+            read_only: true,
+            unseen: false,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::NetworkNumber,
+            property_path: Some("address/networkNumber"),
+            editable: true,
+            read_only: false,
+            unseen: false,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::MacAddress,
+            property_path: Some("address/macAddress"),
+            editable: true,
+            read_only: false,
+            unseen: false,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::MaxApdu,
+            property_path: Some("config/deviceObject/maxAPDULengthAccepted"),
+            editable: false,
+            read_only: false,
+            unseen: true,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::Segmentation,
+            property_path: Some("config/deviceObject/segmentationSupported"),
+            editable: false,
+            read_only: false,
+            unseen: true,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::VendorName,
+            property_path: Some("config/deviceObject/vendorName"),
+            editable: false,
+            read_only: true,
+            unseen: false,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::ModelName,
+            property_path: Some("config/deviceObject/modelName"),
+            editable: false,
+            read_only: true,
+            unseen: false,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::FirmwareRevision,
+            property_path: Some("config/deviceObject/firmwareRevision"),
+            editable: false,
+            read_only: true,
+            unseen: false,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::ApplicationSoftwareVersion,
+            property_path: Some("config/deviceObject/applicationSoftwareVersion"),
+            editable: false,
+            read_only: true,
+            unseen: false,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::CharacterSet,
+            property_path: Some("characterSet"),
+            editable: false,
+            read_only: false,
+            unseen: true,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::Enabled,
+            property_path: Some("enabled"),
+            editable: true,
+            read_only: false,
+            unseen: true,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::Health,
+            property_path: Some("health"),
+            editable: false,
+            read_only: false,
+            unseen: true,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::UseCov,
+            property_path: Some("useCov"),
+            editable: true,
+            read_only: false,
+            unseen: true,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::MaxCovSubscriptions,
+            property_path: Some("maxCovSubscriptions"),
+            editable: true,
+            read_only: false,
+            unseen: true,
+        },
+        DeviceManagerColumnContract {
+            column: DeviceManagerColumn::CovSubscriptions,
+            property_path: Some("covSubscriptions"),
+            editable: false,
+            read_only: false,
+            unseen: true,
+        },
     ];
 
     /// Classic Workbench uses Type instead of the HTML5 icon column and
