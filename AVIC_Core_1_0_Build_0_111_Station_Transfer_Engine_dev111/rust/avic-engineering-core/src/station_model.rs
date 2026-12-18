@@ -673,6 +673,16 @@ pub fn validate_station_document(
                 || !schedule.weekly_schedule.is_valid()
                 || schedule.exception_schedule_count as usize != schedule.exception_events.len()
                 || schedule.exception_events.iter().any(|event| !event.is_valid())
+                || schedule.exception_events.iter().any(|event| {
+                    matches!(
+                        event.period,
+                        crate::bacnet_schedule_import::BacnetExceptionPeriod::CalendarReference { instance, .. }
+                            if !station.calendars.iter().any(|calendar| {
+                                calendar.device_instance == schedule.device_instance
+                                    && calendar.object_instance == instance
+                            })
+                    )
+                })
                 || !imported_objects.insert((schedule.device_instance, 17, schedule.object_instance))
                 || !station.networks.iter().flat_map(|network| network.drivers.iter())
                     .filter(|driver| manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
