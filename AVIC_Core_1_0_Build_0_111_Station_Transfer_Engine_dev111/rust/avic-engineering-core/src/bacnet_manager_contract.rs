@@ -4171,6 +4171,46 @@ pub mod niagara_device_learn_parity {
         DeviceLearnColumn::ApplicationSoftwareVersion,
     ];
 
+    /// Niagara BDeviceDiscoveryConfig filter. Its default device range is
+    /// exactly 0..=4_194_302; all-network selection bypasses DNET filtering.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct DeviceDiscoveryFilter {
+        pub device_low_limit: u32,
+        pub device_high_limit: u32,
+        pub default_device_range: bool,
+        pub all_networks: bool,
+        pub selected_network_numbers: Vec<u16>,
+    }
+
+    impl DeviceDiscoveryFilter {
+        pub fn niagara_default() -> Self {
+            Self {
+                device_low_limit: 0,
+                device_high_limit: 4_194_302,
+                default_device_range: true,
+                all_networks: true,
+                selected_network_numbers: Vec::new(),
+            }
+        }
+
+        pub fn accepts_i_am(&self, device_instance: u32, network_number: u16) -> bool {
+            let in_device_range = self.default_device_range
+                || (self.device_low_limit..=self.device_high_limit).contains(&device_instance);
+            let in_network_range = self.all_networks
+                || self.selected_network_numbers.contains(&network_number);
+            in_device_range && in_network_range
+        }
+    }
+
+    /// Niagara first flags repeated I-Am instance numbers, then marks all
+    /// rows sharing an exact Device Object Identifier as duplicates too.
+    /// The instance-number check intentionally ignores DNET and object type.
+    pub fn is_duplicate_i_am_instance(existing_instances: &[u32], candidate_instance: u32) -> bool {
+        existing_instances.contains(&candidate_instance)
+    }
+
+    pub const NIAGARA_DEVICE_DISCOVERY_DEFAULT_WAIT_SECONDS: u16 = 10;
+
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct BacnetDeviceObjectIdentity {
         pub object_type: u32,
@@ -4243,6 +4283,29 @@ pub mod niagara_device_learn_parity {
             assert_eq!(NIAGARA_POINT_LEARN_COLUMNS.len(), 7);
             assert_eq!(NIAGARA_WORKBENCH_POINT_MANAGER_COLUMNS.len(), 18);
             assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS.len(), 19);
+        }
+
+        #[test]
+        fn device_discovery_filters_match_niagara_ranges_and_network_selection() {
+            let default = DeviceDiscoveryFilter::niagara_default();
+            assert!(default.accepts_i_am(0, 0));
+            assert!(default.accepts_i_am(4_194_302, 65_534));
+            assert!(!default.accepts_i_am(4_194_303, 0));
+            assert_eq!(NIAGARA_DEVICE_DISCOVERY_DEFAULT_WAIT_SECONDS, 10);
+
+            let selected = DeviceDiscoveryFilter {
+                device_low_limit: 100,
+                device_high_limit: 200,
+                default_device_range: false,
+                all_networks: false,
+                selected_network_numbers: vec![10, 20],
+            };
+            assert!(selected.accepts_i_am(100, 10));
+            assert!(selected.accepts_i_am(200, 20));
+            assert!(!selected.accepts_i_am(99, 10));
+            assert!(!selected.accepts_i_am(150, 30));
+            assert!(is_duplicate_i_am_instance(&[17, 18], 17));
+            assert!(!is_duplicate_i_am_instance(&[17, 18], 19));
         }
 
         #[test]
