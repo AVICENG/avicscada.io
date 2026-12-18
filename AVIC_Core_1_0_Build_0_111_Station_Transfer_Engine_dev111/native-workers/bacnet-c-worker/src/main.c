@@ -2075,7 +2075,7 @@ static json_t *do_read_schedule_details(
         "exception_events", events);
     if (!result) {
         json_decref(weekly_record);
-        json_decref(exception_record);
+        json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to build Schedule detail response");
     }
