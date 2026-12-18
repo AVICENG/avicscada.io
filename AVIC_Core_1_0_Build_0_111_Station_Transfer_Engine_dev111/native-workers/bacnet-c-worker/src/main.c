@@ -1964,7 +1964,7 @@ static json_t *do_discover_schedules(
         if (object_type == OBJECT_SCHEDULE) schedules++; else calendars++;
     }
 
-    json_t *result = json_pack("{s:i,s:i,s:i,s:I,s:I,s:I,s:I,s:I,s:b,s:o}",
+    json_t *result = json_pack("{s:i,s:i,s:i,s:I,s:I,s:I,s:I,s:I,s:I,s:b,s:o}",
         "device_instance", (int)device_value,
         "protocol_revision", (int)revision,
         "object_count", (int)object_count,
