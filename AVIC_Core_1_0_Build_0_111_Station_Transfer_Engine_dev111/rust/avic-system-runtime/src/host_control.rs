@@ -2405,7 +2405,7 @@ fn run_bacnet_point_worker_command(
                             (Some(6), _) => &[28],
                             _ => return false,
                         };
-                        properties.is_some_and(|items| {
+                        let base_properties_valid = properties.is_some_and(|items| {
                             items.len() == expected.len()
                                 && items.iter().zip(expected).all(|(item, property_id)| {
                                     item.get("property_id").and_then(Value::as_u64)
@@ -2418,7 +2418,35 @@ fn run_bacnet_point_worker_command(
                                             != Some("success")
                                             || item.get("typed_value").is_some_and(Value::is_object))
                                 })
-                        })
+                        });
+                        let schedule_details_valid = if object_type == Some(17) {
+                            row.get("schedule_details").is_some_and(|details| {
+                                ["weekly_schedule", "exception_schedule"].iter().all(|key| {
+                                    details.get(*key).is_some_and(|detail| {
+                                        matches!(
+                                            detail.get("property_id").and_then(Value::as_u64),
+                                            Some(123) if *key == "weekly_schedule"
+                                        ) || matches!(
+                                            detail.get("property_id").and_then(Value::as_u64),
+                                            Some(38) if *key == "exception_schedule"
+                                        )
+                                    }) && matches!(
+                                        details.get(*key).and_then(|detail| {
+                                            detail.get("status").and_then(Value::as_str)
+                                        }),
+                                        Some("success" | "read_error")
+                                    ) && (details.get(*key).and_then(|detail| {
+                                        detail.get("status").and_then(Value::as_str)
+                                    }) != Some("success")
+                                        || details.get(*key).and_then(|detail| {
+                                            detail.get("typed_value")
+                                        }).is_some_and(Value::is_object))
+                                })
+                            })
+                        } else {
+                            row.get("schedule_details").is_none()
+                        };
+                        base_properties_valid && schedule_details_valid
                     })
             });
             if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
