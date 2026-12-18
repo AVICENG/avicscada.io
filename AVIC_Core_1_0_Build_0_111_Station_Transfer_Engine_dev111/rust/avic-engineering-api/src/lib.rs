@@ -12,10 +12,9 @@
 
 use avic_engineering_core::{
     bacnet_schedule_import::{
-        schedule_import_row_name, BacnetCalendarImportAccumulator,
-        BacnetCalendarImportCandidate, BacnetExceptionPeriod, BacnetScheduleComponentKind,
-        BacnetScheduleDetailsAccumulator, BacnetScheduleImportBinding,
-        BacnetScheduleImportRecord,
+        schedule_import_row_name, BacnetCalendarImportAccumulator, BacnetCalendarImportCandidate,
+        BacnetExceptionPeriod, BacnetScheduleComponentKind, BacnetScheduleDetailsAccumulator,
+        BacnetScheduleImportBinding, BacnetScheduleImportRecord,
     },
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
@@ -2497,10 +2496,9 @@ fn bacnet_worker_result_for_session(
 
 fn bacnet_worker_character_string(value: &serde_json::Value) -> Option<&str> {
     value.as_str().or_else(|| {
-        (value.get("value_type").and_then(serde_json::Value::as_str)
-            == Some("character_string"))
-        .then(|| value.get("value").and_then(serde_json::Value::as_str))
-        .flatten()
+        (value.get("value_type").and_then(serde_json::Value::as_str) == Some("character_string"))
+            .then(|| value.get("value").and_then(serde_json::Value::as_str))
+            .flatten()
     })
 }
 
@@ -2524,7 +2522,10 @@ fn bacnet_schedule_row_description(row: &serde_json::Value) -> Option<String> {
         .as_array()?
         .iter()
         .find(|property| {
-            property.get("property_id").and_then(serde_json::Value::as_u64) == Some(28)
+            property
+                .get("property_id")
+                .and_then(serde_json::Value::as_u64)
+                == Some(28)
                 && property.get("status").and_then(serde_json::Value::as_str) == Some("success")
         })
         .and_then(|property| property.get("typed_value"))
@@ -2582,14 +2583,19 @@ async fn import_bacnet_schedules(
     require_project_or_station_access(&principal, &project_id, &station_id)?;
     if request.transaction_id.trim().is_empty()
         || request.transaction_id.len() > 128
-        || request.transaction_id.bytes().any(|byte| byte.is_ascii_control())
+        || request
+            .transaction_id
+            .bytes()
+            .any(|byte| byte.is_ascii_control())
         || request.expected_generation.trim().is_empty()
         || request.expected_generation.len() > 128
         || request.device_instance > 4_194_302
         || request.selections.is_empty()
         || request.selections.len() > 128
     {
-        return Err(ApiError::BadRequest("Invalid BACnet Schedule Import command"));
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet Schedule Import command",
+        ));
     }
     let mut selected_ids = BTreeSet::new();
     for selection in &request.selections {
@@ -2603,7 +2609,9 @@ async fn import_bacnet_schedules(
             || (selection.object_type == 17
                 && selection.component_kind == Some(BacnetScheduleComponentKind::Calendar))
         {
-            return Err(ApiError::BadRequest("Invalid or duplicate Schedule Learn selection"));
+            return Err(ApiError::BadRequest(
+                "Invalid or duplicate Schedule Learn selection",
+            ));
         }
     }
 
@@ -2822,8 +2830,7 @@ async fn import_bacnet_schedules(
                 continue;
             }
 
-            let component_kind =
-                bacnet_schedule_component_kind(row, selection.component_kind)?;
+            let component_kind = bacnet_schedule_component_kind(row, selection.component_kind)?;
             let name = bacnet_schedule_row_name(row)?;
             let description = bacnet_schedule_row_description(row);
             let binding = BacnetScheduleImportBinding {
@@ -2912,9 +2919,8 @@ async fn import_bacnet_schedules(
                 object_type: 6,
                 object_instance,
             };
-            let mut accumulator =
-                BacnetCalendarImportAccumulator::new(binding, name, description)
-                    .map_err(|_| ApiError::Conflict)?;
+            let mut accumulator = BacnetCalendarImportAccumulator::new(binding, name, description)
+                .map_err(|_| ApiError::Conflict)?;
             let mut calendar_offset = 0u32;
             loop {
                 let response = request_supervisor_bacnet_point_command(
@@ -2969,12 +2975,7 @@ async fn import_bacnet_schedules(
         let schedule_count = batch.schedules.len();
         let calendar_count = batch.calendars.len();
         let manifest = store
-            .promote_bacnet_schedule_import(
-                &request.transaction_id,
-                &batch,
-                &actor,
-                &registry,
-            )
+            .promote_bacnet_schedule_import(&request.transaction_id, &batch, &actor, &registry)
             .map_err(|_| ApiError::Conflict)?;
         Ok::<_, ApiError>(serde_json::json!({
             "imported": true,
@@ -4976,24 +4977,22 @@ mod tests {
 
     #[test]
     fn bacnet_schedule_import_selection_is_object_scoped_and_rejects_unknown_fields() {
-        let request: BacnetScheduleImportCommand = serde_json::from_value(
-            serde_json::json!({
-                "transaction_id": "schedule-import-1",
-                "expected_generation": "generation-7",
-                "expected_document_revision": 4,
-                "expected_station_revision": 9,
-                "device_instance": 123,
-                "selections": [
-                    {"object_type": 17, "object_instance": 22, "component_kind": "boolean_schedule"},
-                    {"object_type": 6, "object_instance": 23, "component_kind": "calendar"}
-                ]
-            }),
-        )
+        let request: BacnetScheduleImportCommand = serde_json::from_value(serde_json::json!({
+            "transaction_id": "schedule-import-1",
+            "expected_generation": "generation-7",
+            "expected_document_revision": 4,
+            "expected_station_revision": 9,
+            "device_instance": 123,
+            "selections": [
+                {"object_type": 17, "object_instance": 22, "component_kind": "boolean_schedule"},
+                {"object_type": 6, "object_instance": 23, "component_kind": "calendar"}
+            ]
+        }))
         .expect("Niagara Schedule and Calendar Learn selections");
         assert_eq!(request.device_instance, 123);
         assert_eq!(request.selections.len(), 2);
-        assert!(serde_json::from_value::<BacnetScheduleImportCommand>(
-            serde_json::json!({
+        assert!(
+            serde_json::from_value::<BacnetScheduleImportCommand>(serde_json::json!({
                 "transaction_id": "schedule-import-1",
                 "expected_generation": "generation-7",
                 "expected_document_revision": 4,
@@ -5001,9 +5000,9 @@ mod tests {
                 "device_instance": 123,
                 "selections": [{"object_type": 17, "object_instance": 22}],
                 "object_name": "untrusted browser name"
-            })
-        )
-        .is_err());
+            }))
+            .is_err()
+        );
     }
 
     #[test]
