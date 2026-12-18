@@ -1057,15 +1057,20 @@ async fn record_discovery_inbox(
 /// into a numeric point by changing the submitted scalar type.
 fn bacnet_scalar_matches_asn_type(scalar: ScalarType, asn_type: i32) -> bool {
     match asn_type {
+        // Niagara PointLearn: BOOLEAN -> Boolean points.
         1 => scalar == ScalarType::Bool,
-        2 => matches!(scalar, ScalarType::U32 | ScalarType::U64),
-        3 => matches!(scalar, ScalarType::I32 | ScalarType::I64),
-        4 => matches!(scalar, ScalarType::F32 | ScalarType::F64),
-        5 => scalar == ScalarType::F64,
-        7 => scalar == ScalarType::String,
-        // BACnet enumerations are represented by an integer engineering
-        // scalar; the Niagara enum/facets metadata remains a separate editor.
-        9 => matches!(scalar, ScalarType::I32 | ScalarType::U32),
+        // ENUMERATED / UNSIGNED / SIGNED BACnet ASN values are offered as
+        // Niagara enum point candidates (plus Boolean for 2/3); AVIC stores
+        // their protocol value as an integer scalar.
+        2 | 3 => matches!(scalar, ScalarType::I32 | ScalarType::I64 | ScalarType::U32 | ScalarType::U64),
+        // REAL / DOUBLE -> Niagara numeric point candidates.
+        4 | 5 => matches!(scalar, ScalarType::I32 | ScalarType::I64 | ScalarType::U32 | ScalarType::U64 | ScalarType::F32 | ScalarType::F64),
+        // ASN 6/7/8 have no automatic Niagara PointLearn type proposal.
+        // BIT STRING (9) is enum-like; Niagara additionally offers Boolean
+        // only for PropertyInfo type bacnet:BacnetBinaryPv.
+        9 => matches!(scalar, ScalarType::I32 | ScalarType::U32 | ScalarType::Bool),
+        // OCTET STRING / CHARACTER STRING / constructed string family.
+        10 | 11 | 12 => scalar == ScalarType::String,
         _ => false,
     }
 }
@@ -4054,6 +4059,29 @@ mod tests {
         let mut boolean_candidate = candidate;
         boolean_candidate.scalar = ScalarType::Bool;
         assert!(validate_bacnet_import_property(&boolean_candidate, &discovered, None).is_ok());
+    }
+
+    #[test]
+    fn bacnet_import_uses_niagara_asn_type_proposal_families() {
+        let candidate = bacnet_import_candidate(None);
+        let discovered = |asn_type| serde_json::json!({
+            "object_type": 0,
+            "object_instance": 7,
+            "properties": [{
+                "property_id": 85,
+                "status": "success",
+                "property_metadata": {"is_array": false, "asn_type": asn_type}
+            }]
+        });
+
+        // Niagara offers String points for ASN 10..12, not ASN 7.
+        let mut string_candidate = candidate;
+        string_candidate.scalar = ScalarType::String;
+        assert!(validate_bacnet_import_property(&string_candidate, &discovered(10), None).is_ok());
+        assert!(validate_bacnet_import_property(&string_candidate, &discovered(7), None).is_err());
+
+        // Unsupported ASN proposal families must not be coerced into a point.
+        assert!(validate_bacnet_import_property(&candidate, &discovered(6), None).is_err());
     }
 
     #[test]
