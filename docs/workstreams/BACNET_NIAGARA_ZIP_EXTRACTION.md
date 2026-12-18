@@ -142,7 +142,7 @@ The classic Workbench bytecode and HTML5 manager agree on the important ordering
 - ASN Unsigned or Integer: Enum Point, Enum Writable, then Boolean Point, Boolean Writable.
 - ASN Real or Double: Numeric Point, Numeric Writable.
 - ASN Enumerated: Enum Point/Writable; if declared type is `bacnet:BacnetBinaryPv`, Boolean Point/Writable is inserted first.
-- ASN Array: only a positive element index is learnable. The candidate order depends on the BACnet object type:
+- ASN Array: HTML5 offers Numeric/Boolean/Enum candidates only for a positive element index. For the unindexed array parent (and index zero), HTML5 still appends String Point/Writable as its generic fallback; classic Workbench returns no candidates for an unindexed array. The indexed candidate order depends on the BACnet object type:
   - Analog Output / Analog Value: Numeric, Boolean, Enum (Writable before Point).
   - Binary Output / Binary Value: Boolean, Enum, Numeric (Writable before Point).
   - Multi-state Output / Multi-state Value: Enum, Numeric, Boolean (Writable before Point).
