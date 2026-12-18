@@ -3171,7 +3171,12 @@ mod niagara_schedule_reference_catalog_tests {
         let asn = bacnet_schedule_reference_property_asn_types(&references);
         assert_eq!(asn, vec![Some(4), Some(9)]);
         let inferred = infer_bacnet_schedule_value_kind_with_references(
-            None, None, &asn, None, None, true,
+            None,
+            None,
+            &asn,
+            None,
+            None,
+            true,
         );
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Numeric);
         assert_eq!(
