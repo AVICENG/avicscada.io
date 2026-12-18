@@ -1632,6 +1632,9 @@ mod tests {
         assert_eq!(persisted.stations[0].stations[0].revision, 2);
         assert_eq!(persisted.stations[0].stations[0].calendars.len(), 1);
         assert_eq!(persisted.stations[0].stations[0].schedules.len(), 1);
+        assert_eq!(persisted.bindings[0].revision, 2);
+        assert_eq!(persisted.bindings[0].station_document_revision, 2);
+        assert_eq!(persisted.bindings[0].station_revision, 2);
         assert_eq!(
             store
                 .promote_bacnet_schedule_import(
