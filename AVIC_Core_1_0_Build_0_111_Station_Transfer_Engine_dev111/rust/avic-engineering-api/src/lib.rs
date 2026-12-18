@@ -2460,6 +2460,12 @@ async fn import_bacnet_schedule(
             .and_then(serde_json::Value::as_array)
             .cloned()
             .ok_or(ApiError::Unavailable)?;
+        if exception_events.iter().any(|event| {
+            event.get("status").and_then(serde_json::Value::as_str) != Some("success")
+                || event.get("typed_value").is_none()
+        }) {
+            return Err(ApiError::Unavailable);
+        }
         let mut offset = first.get("exception_next_offset")
             .and_then(serde_json::Value::as_u64)
             .ok_or(ApiError::Unavailable)?;
@@ -2493,7 +2499,10 @@ async fn import_bacnet_schedule(
             let next_complete = page.get("exception_complete")
                 .and_then(serde_json::Value::as_bool)
                 .ok_or(ApiError::Unavailable)?;
-            if page_events.is_empty() || next <= offset
+            if page_events.is_empty() || page_events.iter().any(|event| {
+                event.get("status").and_then(serde_json::Value::as_str) != Some("success")
+                    || event.get("typed_value").is_none()
+            }) || next <= offset
                 || next != offset + page_events.len() as u64
                 || next > u64::from(exception_count)
                 || next_complete != (next >= u64::from(exception_count))
