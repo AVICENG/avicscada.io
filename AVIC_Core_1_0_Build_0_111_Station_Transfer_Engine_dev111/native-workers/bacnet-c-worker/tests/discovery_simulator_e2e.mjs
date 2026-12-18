@@ -410,16 +410,23 @@ try {
   }
   const rpmNegotiation = response.payload;
   // The pinned Niagara Learn fixture uses short/long/short Object_Name
-  // payloads across consecutive pages. Page-local transport choices must be
-  // aggregated as mixed without aborting the complete Learn operation.
+  // payloads across consecutive pages. The two actual per-page negotiation
+  // strategies must aggregate as mixed. rpm_plan_mode is different: it is
+  // calculated once from device RPM/segmentation/APDU capability before the
+  // page reads, so it must remain a concrete plan mode, never "mixed".
   if (process.env.AVIC_BACNET_EXPECT_NO_RPM !== "1"
       && process.env.AVIC_BACNET_EXPECT_RPM_GROUP_FALLBACK !== "1"
       && process.env.AVIC_BACNET_EXPECT_RPM_INDIVIDUAL_FALLBACK !== "1") {
-    for (const strategy of ["object_name_strategy", "learn_properties_strategy", "rpm_plan_mode"]) {
+    for (const strategy of ["object_name_strategy", "learn_properties_strategy"]) {
       if (rpmNegotiation?.[strategy] !== "mixed") {
         throw new Error("Baseline mixed-name Niagara Learn fixture must aggregate page-local "
           + strategy + " as mixed: " + String(rpmNegotiation?.[strategy]));
       }
+    }
+    if (!["grouped", "segmented_response_single_then_grouped",
+      "individual_read_property"].includes(rpmNegotiation?.rpm_plan_mode)) {
+      throw new Error("Niagara Learn must retain its concrete device-level RPM plan mode: "
+        + String(rpmNegotiation?.rpm_plan_mode));
     }
   }
   if (rpmNegotiation?.object_name_strategy !== "mixed"
