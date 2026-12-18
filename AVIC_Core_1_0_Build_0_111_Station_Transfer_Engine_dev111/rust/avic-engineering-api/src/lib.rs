@@ -11,6 +11,12 @@
 //! performs synchronous filesystem reads on Tokio's blocking pool.
 
 use avic_engineering_core::{
+    bacnet_schedule_import::{
+        schedule_import_row_name, BacnetCalendarImportAccumulator,
+        BacnetCalendarImportCandidate, BacnetExceptionPeriod, BacnetScheduleComponentKind,
+        BacnetScheduleDetailsAccumulator, BacnetScheduleImportBinding,
+        BacnetScheduleImportRecord,
+    },
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{
@@ -18,8 +24,8 @@ use avic_engineering_core::{
         PointOwner, PointValueType, QualitySemantics, ScalarType, UnitDimension,
     },
     transactional_engineering_store::{
-        DiscoveredDeviceAcceptance, DiscoveryInboxBatch, PhysicalPointAcceptanceBatch,
-        PhysicalPointCandidate, TransactionalEngineeringStore,
+        BacnetScheduleImportPromotionBatch, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
+        PhysicalPointAcceptanceBatch, PhysicalPointCandidate, TransactionalEngineeringStore,
     },
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
     BlockTypeRegistry,
@@ -486,6 +492,25 @@ struct BacnetCalendarDetailsCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetScheduleImportCommand {
+    transaction_id: String,
+    expected_generation: String,
+    expected_document_revision: u64,
+    expected_station_revision: u64,
+    device_instance: u32,
+    selections: Vec<BacnetScheduleSelection>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetScheduleSelection {
+    object_type: u32,
+    object_instance: u32,
+    component_kind: Option<BacnetScheduleComponentKind>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BacnetPointImportCommand {
     transaction_id: String,
     device_instance: u32,
@@ -911,6 +936,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/calendar-details",
                 post(read_bacnet_calendar_details),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/import",
+                post(import_bacnet_schedules),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/facets",
@@ -2429,6 +2458,535 @@ async fn read_bacnet_calendar_details(
         }))
     });
     match time::timeout(Duration::from_secs(35), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+fn bacnet_worker_result_for_session(
+    response: &serde_json::Value,
+    session: &mut Option<(String, u64)>,
+) -> Result<serde_json::Value, ApiError> {
+    let worker_id = response
+        .get("worker_id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|value| !value.is_empty() && value.len() <= 64)
+        .ok_or(ApiError::Unavailable)?;
+    let generation = response
+        .get("runtime_generation")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|value| *value > 0)
+        .ok_or(ApiError::Unavailable)?;
+    if session
+        .as_ref()
+        .is_some_and(|(expected_worker, expected_generation)| {
+            expected_worker != worker_id || *expected_generation != generation
+        })
+    {
+        return Err(ApiError::Conflict);
+    }
+    session.get_or_insert_with(|| (worker_id.to_owned(), generation));
+    response
+        .get("result")
+        .filter(|value| value.is_object())
+        .cloned()
+        .ok_or(ApiError::Unavailable)
+}
+
+fn bacnet_worker_character_string(value: &serde_json::Value) -> Option<&str> {
+    value.as_str().or_else(|| {
+        (value.get("value_type").and_then(serde_json::Value::as_str)
+            == Some("character_string"))
+        .then(|| value.get("value").and_then(serde_json::Value::as_str))
+        .flatten()
+    })
+}
+
+fn bacnet_schedule_row_name(row: &serde_json::Value) -> Result<String, ApiError> {
+    let raw = row
+        .get("name")
+        .and_then(bacnet_worker_character_string)
+        .filter(|value| !value.trim().is_empty() && value.len() <= 256)
+        .ok_or(ApiError::Unavailable)?;
+    Ok(schedule_import_row_name(
+        raw,
+        row.get("object_instance")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or(ApiError::Unavailable)?,
+    ))
+}
+
+fn bacnet_schedule_row_description(row: &serde_json::Value) -> Option<String> {
+    row.get("properties")?
+        .as_array()?
+        .iter()
+        .find(|property| {
+            property.get("property_id").and_then(serde_json::Value::as_u64) == Some(28)
+                && property.get("status").and_then(serde_json::Value::as_str) == Some("success")
+        })
+        .and_then(|property| property.get("typed_value"))
+        .and_then(bacnet_worker_character_string)
+        .filter(|value| value.len() <= 4096)
+        .map(str::to_owned)
+}
+
+fn bacnet_schedule_component_kind(
+    row: &serde_json::Value,
+    requested: Option<BacnetScheduleComponentKind>,
+) -> Result<BacnetScheduleComponentKind, ApiError> {
+    let inferred = match row
+        .get("inferred_value_kind")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("boolean") => Some(BacnetScheduleComponentKind::BooleanSchedule),
+        Some("numeric") => Some(BacnetScheduleComponentKind::NumericSchedule),
+        Some("enumerated") => Some(BacnetScheduleComponentKind::EnumSchedule),
+        Some("string") => Some(BacnetScheduleComponentKind::StringSchedule),
+        _ => None,
+    };
+    if inferred.is_some() && requested.is_some() && inferred != requested {
+        return Err(ApiError::Conflict);
+    }
+    let kind = requested.or(inferred).ok_or(ApiError::BadRequest(
+        "Select a Niagara Schedule component type for this object",
+    ))?;
+    if kind == BacnetScheduleComponentKind::Calendar {
+        return Err(ApiError::BadRequest(
+            "A BACnet Schedule cannot be imported as a Calendar",
+        ));
+    }
+    Ok(kind)
+}
+
+async fn import_bacnet_schedules(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetScheduleImportCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &driver_id] {
+        validate_id(id)?;
+    }
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.transaction_id.trim().is_empty()
+        || request.transaction_id.len() > 128
+        || request.transaction_id.bytes().any(|byte| byte.is_ascii_control())
+        || request.expected_generation.trim().is_empty()
+        || request.expected_generation.len() > 128
+        || request.device_instance > 4_194_302
+        || request.selections.is_empty()
+        || request.selections.len() > 128
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet Schedule Import command"));
+    }
+    let mut selected_ids = BTreeSet::new();
+    for selection in &request.selections {
+        if !matches!(selection.object_type, 6 | 17)
+            || selection.object_instance > 4_194_302
+            || !selected_ids.insert((selection.object_type, selection.object_instance))
+            || (selection.object_type == 6
+                && selection
+                    .component_kind
+                    .is_some_and(|kind| kind != BacnetScheduleComponentKind::Calendar))
+            || (selection.object_type == 17
+                && selection.component_kind == Some(BacnetScheduleComponentKind::Calendar))
+        {
+            return Err(ApiError::BadRequest("Invalid or duplicate Schedule Learn selection"));
+        }
+    }
+
+    let supervisor_key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&supervisor_key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let actor = principal.subject;
+    let task = task::spawn_blocking(move || {
+        let discovery = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if discovery.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Schedule Import is available only for BACnet/IP drivers",
+            ));
+        }
+
+        let (generation, snapshot, _) = store
+            .load_current(&registry)
+            .map_err(|_| ApiError::Unavailable)?
+            .ok_or(ApiError::NotFound)?;
+        if generation != request.expected_generation || snapshot.project.id != project_id {
+            return Err(ApiError::Conflict);
+        }
+        let application = snapshot
+            .project
+            .applications
+            .iter()
+            .find(|item| item.id == application_id)
+            .ok_or(ApiError::NotFound)?;
+        let document = snapshot
+            .stations
+            .iter()
+            .find(|item| item.project_id == project_id && item.application_id == application_id)
+            .ok_or(ApiError::NotFound)?;
+        if document.application_revision != application.revision
+            || document.revision != request.expected_document_revision
+        {
+            return Err(ApiError::Conflict);
+        }
+        let station = document
+            .stations
+            .iter()
+            .find(|item| item.id == station_id)
+            .ok_or(ApiError::NotFound)?;
+        if station.revision != request.expected_station_revision {
+            return Err(ApiError::Conflict);
+        }
+        let driver = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
+            .find(|driver| driver.id == driver_id)
+            .ok_or(ApiError::NotFound)?;
+        let manifest = document
+            .driver_catalog
+            .iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or(ApiError::Conflict)?;
+        if manifest.protocol.0 != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Schedule Import is available only for BACnet drivers",
+            ));
+        }
+
+        let expected_suffix = format!("/device-instance/{}", request.device_instance);
+        let matches_device = |address: &str| {
+            address == format!("device:{}", request.device_instance)
+                || address.ends_with(&expected_suffix)
+        };
+        let matching_devices: Vec<_> = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
+            .flat_map(|driver| driver.devices.iter())
+            .filter(|device| matches_device(&device.protocol_address))
+            .collect();
+        if matching_devices.len() != 1
+            || !driver
+                .devices
+                .iter()
+                .any(|device| matches_device(&device.protocol_address))
+        {
+            return Err(ApiError::Conflict);
+        }
+
+        // Niagara's manager discovers one device's Schedule and Calendar objects,
+        // then expands only selected rows. Keep the manager list bounded and
+        // bind every subsequent page to one worker/runtime generation.
+        let mut worker_session = None;
+        let mut schedule_rows = BTreeMap::<(u32, u32), serde_json::Value>::new();
+        let mut offset = 0u32;
+        let mut object_count = None;
+        let mut protocol_revision = None;
+        loop {
+            let response = request_supervisor_bacnet_point_command(
+                client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "discover_bacnet_schedules",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "timeout_ms": 10000,
+                    "offset": offset,
+                    "limit": 32
+                }),
+            )?;
+            let page = bacnet_worker_result_for_session(&response, &mut worker_session)?;
+            let total = page
+                .get("object_count")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|value| *value <= 4096)
+                .ok_or(ApiError::Unavailable)?;
+            let revision = page
+                .get("protocol_revision")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|value| *value <= 255)
+                .ok_or(ApiError::Unavailable)?;
+            let page_offset = page
+                .get("page_offset")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or(ApiError::Unavailable)?;
+            let page_limit = page
+                .get("page_limit")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or(ApiError::Unavailable)?;
+            let scanned = page
+                .get("scanned_count")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or(ApiError::Unavailable)?;
+            let next = page
+                .get("next_offset")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or(ApiError::Unavailable)?;
+            let complete = page
+                .get("complete")
+                .and_then(serde_json::Value::as_bool)
+                .ok_or(ApiError::Unavailable)?;
+            let rows = page
+                .get("objects")
+                .and_then(serde_json::Value::as_array)
+                .ok_or(ApiError::Unavailable)?;
+            if page_offset != u64::from(offset)
+                || page_limit != 32
+                || scanned != rows.len() as u64
+                || next != page_offset.saturating_add(scanned)
+                || next > total
+                || complete != (next >= total)
+                || object_count.is_some_and(|known| known != total)
+                || protocol_revision.is_some_and(|known| known != revision)
+            {
+                return Err(ApiError::Unavailable);
+            }
+            object_count = Some(total);
+            protocol_revision = Some(revision);
+            for row in rows {
+                let object_type = row
+                    .get("object_type")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .filter(|value| matches!(value, 6 | 17))
+                    .ok_or(ApiError::Unavailable)?;
+                let object_instance = row
+                    .get("object_instance")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .filter(|value| *value <= 4_194_302)
+                    .ok_or(ApiError::Unavailable)?;
+                if schedule_rows
+                    .insert((object_type, object_instance), row.clone())
+                    .is_some()
+                {
+                    return Err(ApiError::Conflict);
+                }
+            }
+            if complete {
+                break;
+            }
+            if next <= u64::from(offset) {
+                return Err(ApiError::Unavailable);
+            }
+            offset = u32::try_from(next).map_err(|_| ApiError::Unavailable)?;
+        }
+
+        let mut schedules = Vec::<BacnetScheduleImportRecord>::new();
+        let mut calendar_instances = BTreeSet::<u32>::new();
+        for selection in &request.selections {
+            let row = schedule_rows
+                .get(&(selection.object_type, selection.object_instance))
+                .ok_or(ApiError::Conflict)?;
+            if selection.object_type == 6 {
+                calendar_instances.insert(selection.object_instance);
+                continue;
+            }
+
+            let component_kind =
+                bacnet_schedule_component_kind(row, selection.component_kind)?;
+            let name = bacnet_schedule_row_name(row)?;
+            let description = bacnet_schedule_row_description(row);
+            let binding = BacnetScheduleImportBinding {
+                device_instance: request.device_instance,
+                object_type: 17,
+                object_instance: selection.object_instance,
+            };
+            let id = format!(
+                "bacnet-schedule-{}-{}",
+                request.device_instance, selection.object_instance
+            );
+            let mut accumulator = BacnetScheduleDetailsAccumulator::new(
+                binding,
+                id,
+                component_kind,
+                name,
+                description,
+            )
+            .map_err(|_| ApiError::Conflict)?;
+            let mut exception_offset = 0u32;
+            loop {
+                let response = request_supervisor_bacnet_point_command(
+                    client.clone(),
+                    installation_id.clone(),
+                    project_id.clone(),
+                    station_id.clone(),
+                    driver_id.clone(),
+                    next_supervisor_request_id(),
+                    "read_bacnet_schedule_details",
+                    serde_json::json!({
+                        "device_instance": request.device_instance,
+                        "object_instance": selection.object_instance,
+                        "timeout_ms": 10000,
+                        "exception_offset": exception_offset,
+                        "exception_limit": 16
+                    }),
+                )?;
+                let page = bacnet_worker_result_for_session(&response, &mut worker_session)?;
+                let complete = accumulator
+                    .push_worker_page(&page)
+                    .map_err(|_| ApiError::Conflict)?;
+                let next = page
+                    .get("exception_next_offset")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or(ApiError::Unavailable)?;
+                if complete {
+                    break;
+                }
+                if next <= exception_offset {
+                    return Err(ApiError::Unavailable);
+                }
+                exception_offset = next;
+            }
+            let record = accumulator.finish().map_err(|_| ApiError::Conflict)?;
+            for event in &record.exception_events {
+                if let BacnetExceptionPeriod::CalendarReference {
+                    object_type: 6,
+                    instance,
+                } = event.period
+                {
+                    calendar_instances.insert(instance);
+                }
+            }
+            schedules.push(record);
+        }
+
+        let existing_calendars: BTreeSet<u32> = station
+            .calendars
+            .iter()
+            .filter(|calendar| calendar.device_instance == request.device_instance)
+            .map(|calendar| calendar.object_instance)
+            .collect();
+        let mut calendars = Vec::<BacnetCalendarImportCandidate>::new();
+        for object_instance in calendar_instances {
+            if existing_calendars.contains(&object_instance) {
+                continue;
+            }
+            let row = schedule_rows
+                .get(&(6, object_instance))
+                .ok_or(ApiError::Conflict)?;
+            let name = bacnet_schedule_row_name(row)?;
+            let description = bacnet_schedule_row_description(row);
+            let binding = BacnetScheduleImportBinding {
+                device_instance: request.device_instance,
+                object_type: 6,
+                object_instance,
+            };
+            let mut accumulator =
+                BacnetCalendarImportAccumulator::new(binding, name, description)
+                    .map_err(|_| ApiError::Conflict)?;
+            let mut calendar_offset = 0u32;
+            loop {
+                let response = request_supervisor_bacnet_point_command(
+                    client.clone(),
+                    installation_id.clone(),
+                    project_id.clone(),
+                    station_id.clone(),
+                    driver_id.clone(),
+                    next_supervisor_request_id(),
+                    "read_bacnet_calendar_details",
+                    serde_json::json!({
+                        "device_instance": request.device_instance,
+                        "object_instance": object_instance,
+                        "timeout_ms": 10000,
+                        "offset": calendar_offset,
+                        "limit": 16
+                    }),
+                )?;
+                let page = bacnet_worker_result_for_session(&response, &mut worker_session)?;
+                let complete = accumulator
+                    .push_worker_page(&page)
+                    .map_err(|_| ApiError::Conflict)?;
+                let next = page
+                    .get("entry_next_offset")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or(ApiError::Unavailable)?;
+                if complete {
+                    break;
+                }
+                if next <= calendar_offset {
+                    return Err(ApiError::Unavailable);
+                }
+                calendar_offset = next;
+            }
+            calendars.push(accumulator.finish().map_err(|_| ApiError::Conflict)?);
+        }
+
+        if schedules.is_empty() && calendars.is_empty() {
+            return Err(ApiError::Conflict);
+        }
+        let batch = BacnetScheduleImportPromotionBatch {
+            project_id: project_id.clone(),
+            application_id: application_id.clone(),
+            station_id: station_id.clone(),
+            expected_generation: request.expected_generation.clone(),
+            expected_document_revision: request.expected_document_revision,
+            expected_station_revision: request.expected_station_revision,
+            calendars,
+            schedules,
+        };
+        let schedule_count = batch.schedules.len();
+        let calendar_count = batch.calendars.len();
+        let manifest = store
+            .promote_bacnet_schedule_import(
+                &request.transaction_id,
+                &batch,
+                &actor,
+                &registry,
+            )
+            .map_err(|_| ApiError::Conflict)?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "imported": true,
+            "transaction_id": manifest.transaction_id,
+            "schedule_count": schedule_count,
+            "calendar_count": calendar_count,
+            "worker_id": worker_session.as_ref().map(|session| session.0.clone()),
+            "runtime_generation": worker_session.map(|session| session.1)
+        }))
+    });
+
+    match time::timeout(Duration::from_secs(180), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
@@ -4414,6 +4972,38 @@ mod tests {
             dimension: UnitDimension::Temperature,
             unit_code: "degC".into(),
         }
+    }
+
+    #[test]
+    fn bacnet_schedule_import_selection_is_object_scoped_and_rejects_unknown_fields() {
+        let request: BacnetScheduleImportCommand = serde_json::from_value(
+            serde_json::json!({
+                "transaction_id": "schedule-import-1",
+                "expected_generation": "generation-7",
+                "expected_document_revision": 4,
+                "expected_station_revision": 9,
+                "device_instance": 123,
+                "selections": [
+                    {"object_type": 17, "object_instance": 22, "component_kind": "boolean_schedule"},
+                    {"object_type": 6, "object_instance": 23, "component_kind": "calendar"}
+                ]
+            }),
+        )
+        .expect("Niagara Schedule and Calendar Learn selections");
+        assert_eq!(request.device_instance, 123);
+        assert_eq!(request.selections.len(), 2);
+        assert!(serde_json::from_value::<BacnetScheduleImportCommand>(
+            serde_json::json!({
+                "transaction_id": "schedule-import-1",
+                "expected_generation": "generation-7",
+                "expected_document_revision": 4,
+                "expected_station_revision": 9,
+                "device_instance": 123,
+                "selections": [{"object_type": 17, "object_instance": 22}],
+                "object_name": "untrusted browser name"
+            })
+        )
+        .is_err());
     }
 
     #[test]
