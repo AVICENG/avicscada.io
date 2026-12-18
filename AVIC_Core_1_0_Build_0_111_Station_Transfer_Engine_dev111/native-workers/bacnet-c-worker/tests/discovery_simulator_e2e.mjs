@@ -395,14 +395,16 @@ try {
     throw new Error("Niagara getDiscoveryPropIds mapping did not return the Device Description property");
   }
   const rpmNegotiation = response.payload;
-  if (rpmNegotiation?.object_name_strategy !== "rpm_single_segmented"
+  if (rpmNegotiation?.object_name_strategy !== "mixed"
+      && rpmNegotiation?.object_name_strategy !== "rpm_single_segmented"
       && rpmNegotiation?.object_name_strategy !== "rpm_single_unsegmented"
       && rpmNegotiation?.object_name_strategy !== "rpm_apdu_groups"
       && rpmNegotiation?.object_name_strategy !== "rpm_groups_with_individual_fallback"
       && rpmNegotiation?.object_name_strategy !== "individual_read_property") {
     throw new Error("Niagara Object_Name phase did not expose a recognized transport strategy");
   }
-  if (rpmNegotiation?.learn_properties_strategy !== "rpm_single_segmented"
+  if (rpmNegotiation?.learn_properties_strategy !== "mixed"
+      && rpmNegotiation?.learn_properties_strategy !== "rpm_single_segmented"
       && rpmNegotiation?.learn_properties_strategy !== "rpm_single_unsegmented"
       && rpmNegotiation?.learn_properties_strategy !== "rpm_apdu_groups"
       && rpmNegotiation?.learn_properties_strategy !== "rpm_groups_with_individual_fallback"
