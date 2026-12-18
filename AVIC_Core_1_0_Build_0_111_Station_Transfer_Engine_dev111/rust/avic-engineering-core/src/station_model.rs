@@ -1146,6 +1146,66 @@ mod tests {
     }
 
     #[test]
+    fn imported_bacnet_schedules_are_station_owned_bounded_and_device_scoped() {
+        let mut document = fixture();
+        document.stations[0].bacnet_schedules.push(BacnetSchedule {
+            id: "schedule-occupied".into(),
+            name: "Occupied Schedule".into(),
+            revision: 1,
+            driver_id: "driver-a".into(),
+            device_id: "device-a".into(),
+            device_instance: 1001,
+            object_instance: 7,
+            protocol_revision: 4,
+            value_kind: BacnetScheduleValueKind::Boolean,
+            schedule_default: Some(serde_json::json!({
+                "value_type": "boolean",
+                "value": false
+            })),
+            weekly_schedule: Some(serde_json::json!({
+                "value_type": "weekly_schedule",
+                "value": []
+            })),
+            exception_count: 0,
+            exception_events: vec![],
+            reference_list: None,
+        });
+        assert_eq!(validate_station_document(&document), Ok(()));
+
+        document.stations[0].bacnet_schedules[0].device_instance = 1002;
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::InvalidBacnetSchedule(
+                "schedule-occupied".into()
+            ))
+        );
+
+        let mut oversized = fixture();
+        oversized.stations[0].bacnet_schedules.push(BacnetSchedule {
+            id: "schedule-oversized".into(),
+            name: "Oversized Schedule".into(),
+            revision: 1,
+            driver_id: "driver-a".into(),
+            device_id: "device-a".into(),
+            device_instance: 1001,
+            object_instance: 8,
+            protocol_revision: 4,
+            value_kind: BacnetScheduleValueKind::Unknown,
+            schedule_default: None,
+            weekly_schedule: None,
+            exception_count: 513,
+            exception_events: vec![],
+            reference_list: None,
+        });
+        assert_eq!(
+            validate_station_document(&oversized),
+            Err(StationModelError::InvalidBacnetSchedule(
+                "schedule-oversized".into()
+            ))
+        );
+    }
+
+    #[test]
     fn bacnet_proxy_ext_is_typed_bounded_and_only_allowed_on_bacnet_physical_points() {
         let mut document = fixture();
         assert_eq!(validate_station_document(&document), Ok(()));
