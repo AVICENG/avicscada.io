@@ -91,7 +91,7 @@ Do not publish a completion percentage from code presence, manager descriptors o
 - Добавлены Rust regression tests для отсутствующей первой PropertyInfo, последующей разрешённой ссылки, одиночной ссылки и precedence над Weekly_Schedule.
 - Это закрывает lookup стандартного Niagara PropertyInfo в Rust для inference. Полный Schedule Import всё ещё не завершён: Calendar import, преобразование Schedule/Exception/Calendar в canonical Station Schedule model, timezone/date validation, preview/promotion, симуляторный E2E и Schedule Export остаются открытыми.
 
-Изменения находятся в PR #276. Текущий кодовый HEAD `9616d1722f691404882a3fd13ec861411625242d`. На момент записи соответствующие CI jobs были queued; не считать этот срез прошедшим compile/test/lint до результатов на exact HEAD.
+Изменения находятся в PR #276. Кодовый снимок каталога и Host Control — `9616d1722f691404882a3fd13ec861411625242d`; дополнительный тест порядка нескольких разрешённых ссылок добавлен в `84e66d0973744830c4861e629ca60a2bc1ffd814`. На момент записи соответствующие CI jobs были queued; не считать этот срез прошедшим compile/test/lint до результатов на exact HEAD.
 
 ### Обновление 2026-12-18 — Niagara Point Learn и постраничная агрегация
 
