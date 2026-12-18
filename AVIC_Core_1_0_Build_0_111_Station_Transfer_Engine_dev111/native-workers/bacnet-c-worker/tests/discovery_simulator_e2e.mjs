@@ -371,6 +371,20 @@ try {
         && typeof item?.typed_value?.value === "string")) {
     throw new Error("Niagara Object_Name phase did not return the Device object name");
   }
+
+  const objectNameForInstance = (instance) => objectNames.find((item) =>
+    item?.object?.object_type === 0 && item?.object?.object_instance === instance
+  )?.typed_value?.value;
+  const firstShortName = objectNameForInstance(1000);
+  const middleLongName = objectNameForInstance(1040);
+  const finalShortName = objectNameForInstance(1080);
+  if (typeof firstShortName !== "string"
+      || typeof middleLongName !== "string"
+      || typeof finalShortName !== "string"
+      || firstShortName.length >= middleLongName.length
+      || finalShortName.length >= middleLongName.length) {
+    throw new Error("Simulator did not preserve short/long/short Object_Name payloads across Learn pages");
+  }
   const objectProperties = response.payload?.object_properties;
   const propertyObjectPositions = Array.isArray(objectProperties)
     ? objectProperties.map((item) => pointObjects.findIndex((object) =>
