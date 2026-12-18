@@ -4161,6 +4161,18 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_schedule_discovery_request_is_device_scoped_and_rejects_extra_fields() {
+        let request: BacnetScheduleDiscoverCommand =
+            serde_json::from_value(serde_json::json!({"device_instance": 123}))
+                .expect("Schedule Import is device-scoped");
+        assert_eq!(request.device_instance, 123);
+        assert!(serde_json::from_value::<BacnetScheduleDiscoverCommand>(
+            serde_json::json!({"device_instance": 123, "object_type": 17})
+        )
+        .is_err());
+    }
+
+    #[test]
     fn bacnet_import_requires_a_successfully_read_property() {
         let candidate = bacnet_import_candidate(None);
         let discovered = serde_json::json!({
