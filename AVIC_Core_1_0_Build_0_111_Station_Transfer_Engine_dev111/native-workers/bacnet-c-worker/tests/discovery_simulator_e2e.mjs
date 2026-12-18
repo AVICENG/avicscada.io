@@ -428,6 +428,8 @@ try {
   const noRpmScenario = process.env.AVIC_BACNET_EXPECT_NO_RPM === "1";
   const groupFallbackScenario = process.env.AVIC_BACNET_EXPECT_RPM_GROUP_FALLBACK === "1";
   const individualFallbackScenario = process.env.AVIC_BACNET_EXPECT_RPM_INDIVIDUAL_FALLBACK === "1";
+  const matchesPageStrategy = (actual,expected) =>
+    actual === expected || actual === "mixed";
   // Niagara Learn may enumerate non-point BACnet objects whose type-specific
   // discovery properties are unsupported. Candidate point rows require a
   // successful primary value, so assert that for the 120 Analog Input and
@@ -481,8 +483,8 @@ try {
       + pointObjects.length + " objects; Object_Name and required properties via individual ReadProperty)");
   } else if (groupFallbackScenario) {
     if (rpmNegotiation?.read_property_multiple_supported !== true
-        || rpmNegotiation?.object_name_strategy !== "rpm_apdu_groups"
-        || rpmNegotiation?.learn_properties_strategy !== "rpm_apdu_groups"
+        || !matchesPageStrategy(rpmNegotiation?.object_name_strategy,"rpm_apdu_groups")
+        || !matchesPageStrategy(rpmNegotiation?.learn_properties_strategy,"rpm_apdu_groups")
         || objectNames.length !== pointObjects.length
         || objectProperties.length !== pointObjects.length * 2
         || objectNames.some((item) => item?.status !== "success" || !item?.typed_value)
@@ -540,11 +542,11 @@ try {
           missingProperties
         }));
     }
-    console.log("Niagara Learn adaptive RPM fallback: PASS (oversized groups rejected; halved groups completed without individual fallback)");
+    console.log("Niagara Learn adaptive RPM fallback: PASS (oversized groups rejected; halved groups completed; page-local strategies may aggregate as mixed)");
   } else if (individualFallbackScenario) {
     if (rpmNegotiation?.read_property_multiple_supported !== true
-        || rpmNegotiation?.object_name_strategy !== "rpm_groups_with_individual_fallback"
-        || rpmNegotiation?.learn_properties_strategy !== "rpm_groups_with_individual_fallback"
+        || !matchesPageStrategy(rpmNegotiation?.object_name_strategy,"rpm_groups_with_individual_fallback")
+        || !matchesPageStrategy(rpmNegotiation?.learn_properties_strategy,"rpm_groups_with_individual_fallback")
         || objectNames.length !== pointObjects.length
         || objectProperties.length !== pointObjects.length * 2
         || objectNames.some((item) => item?.status !== "success" || !item?.typed_value)
@@ -566,9 +568,10 @@ try {
       || rpmNegotiation.local_max_apdu < 50
       || rpmNegotiation?.negotiated_max_apdu !== Math.min(
         rpmNegotiation.local_max_apdu, rpmNegotiation.remote_max_apdu)
-      || rpmNegotiation?.rpm_plan_mode !== "segmented_response_single_then_grouped"
-      || rpmNegotiation?.rpm_initial_group_size !== Math.floor(
-        rpmNegotiation.negotiated_max_apdu / 50)) {
+      || !matchesPageStrategy(rpmNegotiation?.rpm_plan_mode,"segmented_response_single_then_grouped")
+      || (rpmNegotiation?.rpm_initial_group_size !== "mixed"
+        && rpmNegotiation?.rpm_initial_group_size !== Math.floor(
+          rpmNegotiation.negotiated_max_apdu / 50))) {
     throw new Error("Niagara RPM capability or APDU/segmentation negotiation data is missing");
     }
   }
