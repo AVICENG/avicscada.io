@@ -1069,14 +1069,15 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
       enumerated:"enum_schedule",
       enum:"enum_schedule"
     })[inferred]||"";
-    const isUnsupportedString=item.object_type===17&&inferred==="string";
+    const isUnsupportedPrimitive=item.object_type===17
+      &&["string","character_string","date","time","object_identifier"].includes(inferred);
     const targetTypeCell=document.createElement("td");
     let typeSelect=null;
     if(item.object_type===6) {
       targetTypeCell.textContent="Calendar";
-    } else if(isUnsupportedString) {
-      targetTypeCell.textContent="String — C codec pending";
-      targetTypeCell.title="Niagara supports String Schedule, but the pinned BACnet C Worker cannot yet decode CharacterString in Weekly_Schedule.";
+    } else if(isUnsupportedPrimitive) {
+      targetTypeCell.textContent="String / primitive — C codec pending";
+      targetTypeCell.title="Niagara can map this BACnet primitive to a String Schedule, but the pinned C Worker cannot yet decode this primitive in Weekly_Schedule.";
       checkbox.disabled=true;
     } else if(inferredType) {
       targetTypeCell.textContent=({
