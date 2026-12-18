@@ -3559,10 +3559,11 @@ pub mod niagara_point_manager_parity {
     /// index. Classic Workbench PointLearn returns no candidates for that
     /// unindexed array row. Keep the two client contracts distinct.
     pub fn html5_to_types(candidate: &PointLearnCandidate) -> Vec<LearnTargetType> {
-        if candidate.asn_type == -2
-            && !candidate.array_index.is_some_and(|index| index > 0)
-        {
-            return vec![LearnTargetType::StringPoint, LearnTargetType::StringWritable];
+        if candidate.asn_type == -2 && !candidate.array_index.is_some_and(|index| index > 0) {
+            return vec![
+                LearnTargetType::StringPoint,
+                LearnTargetType::StringWritable,
+            ];
         }
         to_types(candidate)
     }
@@ -3897,10 +3898,7 @@ pub mod niagara_point_manager_parity {
         DeviceEnumerationList,
     }
 
-    pub fn enum_range_source(
-        is_enum_property: bool,
-        extensible: bool,
-    ) -> Option<EnumRangeSource> {
+    pub fn enum_range_source(is_enum_property: bool, extensible: bool) -> Option<EnumRangeSource> {
         if !is_enum_property {
             None
         } else if extensible {
