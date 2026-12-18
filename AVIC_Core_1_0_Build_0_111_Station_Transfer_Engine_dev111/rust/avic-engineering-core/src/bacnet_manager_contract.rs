@@ -3745,3 +3745,271 @@ pub mod niagara_device_learn_parity {
         }
     }
 }
+
+
+/// Niagara 4.7 BACnet Device Manager and Config Manager table contracts.
+pub mod niagara_device_config_manager_parity {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum DeviceManagerColumn {
+        Name,
+        Type,
+        DeviceExtensions,
+        ObjectId,
+        Status,
+        NetworkNumber,
+        MacAddress,
+        MaxApdu,
+        Segmentation,
+        VendorName,
+        ModelName,
+        FirmwareRevision,
+        ApplicationSoftwareVersion,
+        CharacterSet,
+        Health,
+        Enabled,
+        UseCov,
+        MaxCovSubscriptions,
+        CovSubscriptions,
+    }
+
+    pub const NIAGARA_DEVICE_MANAGER_COLUMNS: [DeviceManagerColumn; 19] = [
+        DeviceManagerColumn::Name,
+        DeviceManagerColumn::Type,
+        DeviceManagerColumn::DeviceExtensions,
+        DeviceManagerColumn::ObjectId,
+        DeviceManagerColumn::Status,
+        DeviceManagerColumn::NetworkNumber,
+        DeviceManagerColumn::MacAddress,
+        DeviceManagerColumn::MaxApdu,
+        DeviceManagerColumn::Segmentation,
+        DeviceManagerColumn::VendorName,
+        DeviceManagerColumn::ModelName,
+        DeviceManagerColumn::FirmwareRevision,
+        DeviceManagerColumn::ApplicationSoftwareVersion,
+        DeviceManagerColumn::CharacterSet,
+        DeviceManagerColumn::Health,
+        DeviceManagerColumn::Enabled,
+        DeviceManagerColumn::UseCov,
+        DeviceManagerColumn::MaxCovSubscriptions,
+        DeviceManagerColumn::CovSubscriptions,
+    ];
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum DeviceIdChangeColumn {
+        Name,
+        Type,
+        ObjectId,
+    }
+
+    pub const NIAGARA_DEVICE_ID_CHANGE_COLUMNS: [DeviceIdChangeColumn; 3] = [
+        DeviceIdChangeColumn::Name,
+        DeviceIdChangeColumn::Type,
+        DeviceIdChangeColumn::ObjectId,
+    ];
+
+    pub const DEFAULT_BACNET_DEVICE_TYPE: &str = "bacnet:BacnetDevice";
+
+    /// Niagara asks the registry for concrete children of the Network's
+    /// configured Device Type, then keeps only types legal under that Network.
+    pub fn legal_device_types<T>(
+        concrete_types: impl IntoIterator<Item = (T, bool)>,
+    ) -> Vec<T> {
+        concrete_types
+            .into_iter()
+            .filter_map(|(device_type, parent_legal)| parent_legal.then_some(device_type))
+            .collect()
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ConfigManagerColumn {
+        Path,
+        Name,
+        Type,
+        Value,
+        ObjectId,
+        ObjectName,
+        Description,
+        PollFrequency,
+    }
+
+    pub const NIAGARA_CONFIG_MANAGER_COLUMNS: [ConfigManagerColumn; 8] = [
+        ConfigManagerColumn::Path,
+        ConfigManagerColumn::Name,
+        ConfigManagerColumn::Type,
+        ConfigManagerColumn::Value,
+        ConfigManagerColumn::ObjectId,
+        ConfigManagerColumn::ObjectName,
+        ConfigManagerColumn::Description,
+        ConfigManagerColumn::PollFrequency,
+    ];
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ConfigLearnColumn {
+        Name,
+        ObjectId,
+        Value,
+        Description,
+    }
+
+    pub const NIAGARA_CONFIG_LEARN_COLUMNS: [ConfigLearnColumn; 4] = [
+        ConfigLearnColumn::Name,
+        ConfigLearnColumn::ObjectId,
+        ConfigLearnColumn::Value,
+        ConfigLearnColumn::Description,
+    ];
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct BacnetObjectIdentity {
+        pub object_type: u32,
+        pub object_instance: u32,
+    }
+
+    /// Config Learn only matches an existing BACnetObject with the same
+    /// Object Identifier; the object name is not the identity key.
+    pub fn config_is_existing(
+        existing_is_bacnet_object: bool,
+        candidate: BacnetObjectIdentity,
+        existing: BacnetObjectIdentity,
+    ) -> bool {
+        existing_is_bacnet_object && candidate == existing
+    }
+
+    /// Niagara DiscoveryConfig.typeSpecs is a semicolon-delimited list of
+    /// Baja type specifications. Preserve order while dropping empty entries.
+    pub fn config_type_specs(type_specs: &str) -> Vec<String> {
+        type_specs
+            .split(';')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// SlotPath.escape operates on UTF-16 code units. This mirrors that
+    /// behavior, including supplementary Unicode characters represented by
+    /// two escaped surrogate units.
+    pub fn slot_path_escape(value: &str) -> String {
+        let mut escaped = String::new();
+        for (index, unit) in value.encode_utf16().enumerate() {
+            let letter = (65..=90).contains(&unit) || (97..=122).contains(&unit);
+            let valid = if index == 0 {
+                letter
+            } else {
+                letter || (48..=57).contains(&unit) || unit == 95
+            };
+            if valid {
+                escaped.push(char::from_u32(unit as u32).expect("ASCII code unit"));
+            } else if unit < 16 {
+                escaped.push_str("$0");
+                escaped.push_str(&format!("{unit:x}"));
+            } else if unit < 256 {
+                escaped.push('$');
+                escaped.push_str(&format!("{unit:02x}"));
+            } else if unit < 4096 {
+                escaped.push_str("$u0");
+                escaped.push_str(&format!("{unit:03x}"));
+            } else {
+                escaped.push_str("$u");
+                escaped.push_str(&format!("{unit:04x}"));
+            }
+        }
+        escaped
+    }
+
+    pub fn device_learn_default_name(device_name: &str) -> String {
+        slot_path_escape(device_name)
+    }
+
+    pub fn config_learn_default_name(object_name: &str) -> String {
+        slot_path_escape(object_name)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn device_manager_and_change_id_columns_match_niagara_order() {
+            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS.len(), 19);
+            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[0], DeviceManagerColumn::Name);
+            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[6], DeviceManagerColumn::MacAddress);
+            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[16], DeviceManagerColumn::UseCov);
+            assert_eq!(
+                NIAGARA_DEVICE_MANAGER_COLUMNS[18],
+                DeviceManagerColumn::CovSubscriptions
+            );
+            assert_eq!(
+                NIAGARA_DEVICE_ID_CHANGE_COLUMNS,
+                [
+                    DeviceIdChangeColumn::Name,
+                    DeviceIdChangeColumn::Type,
+                    DeviceIdChangeColumn::ObjectId
+                ]
+            );
+        }
+
+        #[test]
+        fn device_types_are_filtered_by_parent_legality() {
+            let types = legal_device_types([
+                ("bacnet:BacnetDevice", true),
+                ("vendor:SpecialDevice", false),
+                ("vendor:AllowedDevice", true),
+            ]);
+            assert_eq!(types, ["bacnet:BacnetDevice", "vendor:AllowedDevice"]);
+            assert_eq!(DEFAULT_BACNET_DEVICE_TYPE, "bacnet:BacnetDevice");
+        }
+
+        #[test]
+        fn config_manager_and_learn_columns_match_niagara_order() {
+            assert_eq!(NIAGARA_CONFIG_MANAGER_COLUMNS.len(), 8);
+            assert_eq!(NIAGARA_CONFIG_MANAGER_COLUMNS[0], ConfigManagerColumn::Path);
+            assert_eq!(
+                NIAGARA_CONFIG_MANAGER_COLUMNS[7],
+                ConfigManagerColumn::PollFrequency
+            );
+            assert_eq!(
+                NIAGARA_CONFIG_LEARN_COLUMNS,
+                [
+                    ConfigLearnColumn::Name,
+                    ConfigLearnColumn::ObjectId,
+                    ConfigLearnColumn::Value,
+                    ConfigLearnColumn::Description
+                ]
+            );
+        }
+
+        #[test]
+        fn config_learn_matches_object_identifier_not_name() {
+            let candidate = BacnetObjectIdentity {
+                object_type: 17,
+                object_instance: 4,
+            };
+            assert!(config_is_existing(true, candidate, candidate));
+            assert!(!config_is_existing(false, candidate, candidate));
+            assert!(!config_is_existing(
+                true,
+                candidate,
+                BacnetObjectIdentity {
+                    object_instance: 5,
+                    ..candidate
+                }
+            ));
+        }
+
+        #[test]
+        fn config_type_specs_preserve_order_and_drop_empty_entries() {
+            assert_eq!(
+                config_type_specs("bacnet:BacnetSchedule; ;bacnet:BacnetCalendar;"),
+                ["bacnet:BacnetSchedule", "bacnet:BacnetCalendar"]
+            );
+        }
+
+        #[test]
+        fn slot_path_escape_matches_niagara_utf16_rules() {
+            assert_eq!(slot_path_escape("AHU-1/Supply Fan"), "AHU$2d1$2eSupply$20Fan");
+            assert_eq!(slot_path_escape("1st floor"), "$31st$20floor");
+            assert_eq!(slot_path_escape(""), "");
+            assert_eq!(slot_path_escape("Pump_2"), "Pump_2");
+        }
+    }
+}
