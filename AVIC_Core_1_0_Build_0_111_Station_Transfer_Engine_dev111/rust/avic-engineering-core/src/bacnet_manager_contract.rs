@@ -4006,7 +4006,7 @@ pub mod niagara_device_config_manager_parity {
 
         #[test]
         fn slot_path_escape_matches_niagara_utf16_rules() {
-            assert_eq!(slot_path_escape("AHU-1/Supply Fan"), "AHU$2d1$2eSupply$20Fan");
+            assert_eq!(slot_path_escape("AHU-1/Supply Fan"), "AHU$2d1$2fSupply$20Fan");
             assert_eq!(slot_path_escape("1st floor"), "$31st$20floor");
             assert_eq!(slot_path_escape(""), "");
             assert_eq!(slot_path_escape("Pump_2"), "Pump_2");
