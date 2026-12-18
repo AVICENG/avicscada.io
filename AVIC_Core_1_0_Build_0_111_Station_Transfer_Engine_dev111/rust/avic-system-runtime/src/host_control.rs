@@ -3172,8 +3172,12 @@ impl HostControlRequest {
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
-                let number = |key: &str| payload.get(key).and_then(Value::as_u64)
-                    .ok_or(HostControlError::InvalidPayload);
+                let number = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
                 let device_instance = number("device_instance")?;
                 let object_instance = number("object_instance")?;
                 let timeout_ms = number("timeout_ms")?;
@@ -3182,7 +3186,12 @@ impl HostControlRequest {
                 if offset > 512 || !(1..=16).contains(&limit) {
                     return Err(HostControlError::InvalidPayload);
                 }
-                validate_bacnet_point_probe(device_instance, timeout_ms, Some(6), Some(object_instance))?;
+                validate_bacnet_point_probe(
+                    device_instance,
+                    timeout_ms,
+                    Some(6),
+                    Some(object_instance),
+                )?;
                 HostControlOperation::ReadBacnetCalendarDetails {
                     installation_id: identifier("installation_id")?,
                     project_id: identifier("project_id")?,
@@ -4335,9 +4344,7 @@ mod tests {
         let mut invalid_schedule_discovery = schedule_discovery.clone();
         invalid_schedule_discovery["payload"]["unexpected"] = Value::from(true);
         assert_eq!(
-            HostControlRequest::parse(
-                &serde_json::to_vec(&invalid_schedule_discovery).unwrap()
-            ),
+            HostControlRequest::parse(&serde_json::to_vec(&invalid_schedule_discovery).unwrap()),
             Err(HostControlError::InvalidPayload)
         );
         assert!(matches!(
