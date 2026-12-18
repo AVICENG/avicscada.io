@@ -1057,7 +1057,7 @@ mod tests {
             "schedule/scada-a/station-a/schedule-occupied"
         );
         assert_eq!(schedule.parent_id.as_deref(), Some(manager_id));
-        assert_eq!(schedule.revision, 2);
+        assert_eq!(schedule.object_revision, 2);
     }
 
     #[test]
