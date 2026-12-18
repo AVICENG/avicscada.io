@@ -2630,7 +2630,7 @@ async fn import_bacnet_schedule(
                     .get("exception_count")
                     .and_then(serde_json::Value::as_u64)
                     != Some(u64::from(exception_count))
-                || ["schedule_default", "present_value", "weekly_schedule", "reference_list"]
+                || ["schedule_default", "weekly_schedule", "reference_list"]
                     .iter()
                     .any(|field| page.get(*field) != first.get(*field))
             {
