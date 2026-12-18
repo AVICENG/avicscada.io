@@ -74,6 +74,12 @@ pub struct Station {
     /// Points are owned once by the Station. Physical device membership is a
     /// typed reference in PointOwner, not a second embedded copy.
     pub points: Vec<Point>,
+    /// Niagara Schedule Manager components imported into this Station.
+    #[serde(default)]
+    pub schedules: Vec<StationSchedule>,
+    /// Niagara Calendar components imported into this Station.
+    #[serde(default)]
+    pub calendars: Vec<StationCalendar>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +160,40 @@ pub struct Device {
     pub origin: DeviceOrigin,
     /// None means identity is unknown. The core never guesses it.
     pub verified_identity: Option<VerifiedDeviceIdentity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StationScheduleKind {
+    Boolean,
+    Numeric,
+    Enumerated,
+    String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationSchedule {
+    pub id: String,
+    pub name: String,
+    pub revision: u64,
+    pub device_instance: u32,
+    pub object_instance: u32,
+    pub kind: StationScheduleKind,
+    pub data_type: Option<String>,
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationCalendar {
+    pub id: String,
+    pub name: String,
+    pub revision: u64,
+    pub device_instance: u32,
+    pub object_instance: u32,
+    pub description: Option<String>,
+    pub entries: Vec<crate::bacnet_schedule_import::BacnetCalendarEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -404,6 +444,7 @@ pub enum StationModelError {
     InvalidPointAccess(String),
     InvalidPointOwner(String),
     InvalidBacnetProxyExt(String),
+    InvalidBacnetSchedule(String),
     UnknownPointNetwork(String),
     UnknownPointDriver(String),
     UnknownPointDevice(String),
@@ -617,6 +658,43 @@ pub fn validate_station_document(
         // Point IDs are scoped to their owning Station. The canonical
         // reference is (station_id, point_id), so independent Stations may
         // legitimately reuse a local Point ID.
+        let mut schedule_ids = BTreeSet::new();
+        let mut imported_objects = BTreeSet::new();
+        for schedule in &station.schedules {
+            validate_identity(&mut schedule_ids, &schedule.id, &schedule.name, schedule.revision)?;
+            if schedule.device_instance > 4_194_302
+                || schedule.object_instance > 4_194_302
+                || !valid_name(&schedule.name)
+                || schedule.data_type.as_ref().is_some_and(|value| !valid_name(value))
+                || schedule.description.as_ref().is_some_and(|value| value.len() > 4096)
+                || !imported_objects.insert((schedule.device_instance, 17, schedule.object_instance))
+                || !station.networks.iter().flat_map(|network| network.drivers.iter())
+                    .filter(|driver| manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                        .is_some_and(|manifest| manifest.protocol.0 == "bacnet"))
+                    .flat_map(|driver| driver.devices.iter())
+                    .any(|device| device.protocol_address == format!("device:{}", schedule.device_instance))
+            {
+                return Err(StationModelError::InvalidBacnetSchedule(schedule.id.clone()));
+            }
+        }
+        for calendar in &station.calendars {
+            validate_identity(&mut schedule_ids, &calendar.id, &calendar.name, calendar.revision)?;
+            if calendar.device_instance > 4_194_302
+                || calendar.object_instance > 4_194_302
+                || calendar.description.as_ref().is_some_and(|value| value.len() > 4096)
+                || calendar.entries.len() > crate::bacnet_schedule_import::MAX_CALENDAR_ENTRIES
+                || !imported_objects.insert((calendar.device_instance, 6, calendar.object_instance))
+                || !station.networks.iter().flat_map(|network| network.drivers.iter())
+                    .filter(|driver| manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                        .is_some_and(|manifest| manifest.protocol.0 == "bacnet"))
+                    .flat_map(|driver| driver.devices.iter())
+                    .any(|device| device.protocol_address == format!("device:{}", calendar.device_instance))
+                || calendar.entries.iter().any(|entry| !entry.is_valid())
+            {
+                return Err(StationModelError::InvalidBacnetSchedule(calendar.id.clone()));
+            }
+        }
+
         let mut point_ids = BTreeSet::new();
         for point in &station.points {
             validate_identity(&mut point_ids, &point.id, &point.name, point.revision)?;
@@ -980,7 +1058,9 @@ mod tests {
                         }],
                     }],
                 }],
-                points: vec![
+                schedules: vec![],
+            calendars: vec![],
+            points: vec![
                     Point {
                         id: "point-a".into(),
                         name: "Supply Air Temperature".into(),
