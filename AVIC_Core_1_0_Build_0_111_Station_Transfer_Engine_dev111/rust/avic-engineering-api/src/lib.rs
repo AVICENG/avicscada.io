@@ -2408,7 +2408,13 @@ async fn import_bacnet_schedule(
         let driver = station.networks.iter().flat_map(|network| network.drivers.iter())
             .find(|item| item.id == driver_id)
             .ok_or(ApiError::Conflict)?;
-        if !driver.devices.iter().any(|device| device.id == request.device_id) {
+        let device = driver.devices.iter()
+            .find(|device| device.id == request.device_id)
+            .ok_or(ApiError::Conflict)?;
+        let configured_device_instance = device.protocol_address
+            .strip_prefix("device:")
+            .and_then(|value| value.parse::<u32>().ok());
+        if configured_device_instance != Some(request.device_instance) {
             return Err(ApiError::Conflict);
         }
 
@@ -2433,6 +2439,13 @@ async fn import_bacnet_schedule(
         };
 
         let first = read_page(0)?;
+        if first.get("device_instance").and_then(serde_json::Value::as_u64)
+            != Some(u64::from(request.device_instance))
+            || first.get("object_instance").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(request.object_instance))
+        {
+            return Err(ApiError::Conflict);
+        }
         let protocol_revision = first.get("protocol_revision")
             .and_then(serde_json::Value::as_u64)
             .filter(|value| *value <= 255)
@@ -2483,8 +2496,12 @@ async fn import_bacnet_schedule(
                 return Err(ApiError::Unavailable);
             }
             let page = read_page(offset)?;
-            if page.get("protocol_revision").and_then(serde_json::Value::as_u64)
-                != Some(u64::from(protocol_revision))
+            if page.get("device_instance").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(request.device_instance))
+                || page.get("object_instance").and_then(serde_json::Value::as_u64)
+                    != Some(u64::from(request.object_instance))
+                || page.get("protocol_revision").and_then(serde_json::Value::as_u64)
+                    != Some(u64::from(protocol_revision))
                 || page.get("exception_count").and_then(serde_json::Value::as_u64)
                     != Some(u64::from(exception_count))
             {
