@@ -677,10 +677,9 @@ pub fn validate_station_document(
         // Point IDs are scoped to their owning Station. The canonical
         // reference is (station_id, point_id), so independent Stations may
         // legitimately reuse a local Point ID.
-        let mut schedule_ids = BTreeSet::new();
         let mut imported_objects = BTreeSet::new();
         for schedule in &station.schedules {
-            validate_identity(&mut schedule_ids, &schedule.id, &schedule.name, schedule.revision)?;
+            validate_identity(&mut ids, &schedule.id, &schedule.name, schedule.revision)?;
             if schedule.device_instance > 4_194_302
                 || schedule.object_instance > 4_194_302
                 || !valid_name(&schedule.name)
@@ -730,7 +729,7 @@ pub fn validate_station_document(
             }
         }
         for calendar in &station.calendars {
-            validate_identity(&mut schedule_ids, &calendar.id, &calendar.name, calendar.revision)?;
+            validate_identity(&mut ids, &calendar.id, &calendar.name, calendar.revision)?;
             if calendar.device_instance > 4_194_302
                 || calendar.object_instance > 4_194_302
                 || calendar.description.as_ref().is_some_and(|value| value.len() > 4096)
