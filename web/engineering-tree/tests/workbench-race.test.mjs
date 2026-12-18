@@ -162,6 +162,24 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       constructed:[],
       list:[],
     },"Workbench must reproduce Niagara PointLearn.toTypes candidate order and early exits");
+    const importability = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return {
+        properties:module.bacnetLearnImportableProperties([
+          {property_id:85,status:"read_error",property_metadata:{asn_type:4,is_array:false}},
+          {property_id:87,status:"success"},
+          {status:"success",property_metadata:{asn_type:4,is_array:false}},
+        ]).map(row=>row.property_id),
+        arrayIndices:module.bacnetLearnArrayIndices([
+          {array_index:1,status:"success"},
+          {array_index:2,status:"read_error"},
+          {array_index:null,status:"success"},
+        ]),
+      };
+    });
+    assert.deepEqual(importability,{properties:[85],arrayIndices:[1,2]},
+      "Niagara Learn keeps known properties and ARRAY elements importable when current reads fail");
+
     const existingPointMatches = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
       const existing = [
