@@ -551,6 +551,14 @@ mod tests {
     }
 
     #[test]
+    fn slot_path_escape_matches_niagara_for_invalid_leading_and_unicode_characters() {
+        assert_eq!(schedule_import_row_name("2nd/Shift", 0), "$32nd$2eShift");
+        assert_eq!(schedule_import_row_name("Plant Room", 0), "Plant$20Room");
+        assert_eq!(schedule_import_row_name("Котельная", 0), "$u041a$u043e$u0442$u0435$u043b$u044c$u043d$u0430$u044f");
+        assert_eq!(schedule_import_row_name("$literal", 0), "$24literal");
+    }
+
+    #[test]
     fn calendar_candidate_enforces_niagara_calendar_identity_and_entry_bound() {
         let candidate = BacnetCalendarImportCandidate {
             binding: BacnetScheduleImportBinding {
