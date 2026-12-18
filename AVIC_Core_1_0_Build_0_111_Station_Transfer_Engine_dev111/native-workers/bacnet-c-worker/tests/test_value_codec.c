@@ -151,7 +151,12 @@ static int expect_weekly_schedule_decode(void)
         json_integer_value(json_object_get(time, "hour")) == 7 &&
         json_integer_value(json_object_get(time, "minute")) == 30 &&
         json_is_boolean(value) && json_is_true(value);
-    if (!ok) fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch\\n");
+    if (!ok) {
+        char *debug = result ? json_dumps(result, JSON_COMPACT) : NULL;
+        fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch result=%s\\n",
+            debug ? debug : "(null)");
+        free(debug);
+    }
     if (result) json_decref(result);
     return ok;
 }
