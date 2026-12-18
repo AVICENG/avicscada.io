@@ -628,6 +628,7 @@ export function bacnetLearnTypeCandidates(objectType,propertyMetadata,arrayIndex
     } else {
       numeric(false);boolean(false);enumeration(false);
     }
+    pair("string",false);
     return candidates;
   }
   switch(asnType) {
