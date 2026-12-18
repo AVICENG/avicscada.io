@@ -1310,8 +1310,8 @@ mod tests {
     use crate::point_binding_store::FbdPointBinding;
     use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
     use crate::station_model::{
-        Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
-        PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics,
+        BacnetSchedule, BacnetScheduleValueKind, Device, DriverInstance, DriverManifest, Network,
+        NetworkKind, Point, PointAccess, PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics,
         ScalarType as StationScalar, Station, TransportBinding, TransportKind, UnitDimension,
         STATION_MODEL_SCHEMA_VERSION,
     };
@@ -1705,6 +1705,78 @@ mod tests {
             .write_priority = 15;
         assert!(store
             .accept_physical_input_points("generation-3", &duplicate, "engineer", &registry)
+            .is_err());
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-2"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn imports_bacnet_schedule_into_station_with_generation_fencing() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+        let request = BacnetScheduleAcceptance {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "bacnet-driver".into(),
+            device_id: "bacnet-device".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            schedule: BacnetSchedule {
+                id: "bacnet.schedule.7".into(),
+                name: "Occupied Schedule".into(),
+                revision: 1,
+                driver_id: "bacnet-driver".into(),
+                device_id: "bacnet-device".into(),
+                device_instance: 1001,
+                object_instance: 7,
+                protocol_revision: 4,
+                value_kind: BacnetScheduleValueKind::Boolean,
+                schedule_default: Some(serde_json::json!({
+                    "value_type": "boolean",
+                    "value": false
+                })),
+                weekly_schedule: Some(serde_json::json!({
+                    "value_type": "weekly_schedule",
+                    "value": []
+                })),
+                exception_count: 0,
+                exception_events: vec![],
+                reference_list: None,
+            },
+        };
+        let committed = store
+            .accept_bacnet_schedule("generation-2", &request, "engineer", &registry)
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-2");
+        let (generation, loaded, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert_eq!(actor, "engineer");
+        let document = &loaded.stations[0];
+        let station = &document.stations[0];
+        assert_eq!(document.revision, 2);
+        assert_eq!(station.revision, 2);
+        assert_eq!(loaded.bindings[0].revision, 2);
+        assert_eq!(loaded.bindings[0].station_document_revision, 2);
+        assert_eq!(loaded.bindings[0].station_revision, 2);
+        assert_eq!(station.bacnet_schedules, vec![request.schedule.clone()]);
+
+        let mut duplicate = request;
+        duplicate.expected_generation = "generation-2".into();
+        duplicate.expected_document_revision = 2;
+        duplicate.expected_station_revision = 2;
+        assert!(store
+            .accept_bacnet_schedule("generation-3", &duplicate, "engineer", &registry)
             .is_err());
         assert_eq!(
             store.load_current(&registry).unwrap().unwrap().0,
