@@ -833,6 +833,24 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
     for(const column of BACNET_POINT_MANAGER_COLUMNS) {
       const cell=document.createElement("td");cell.dataset.column=column.id;
       cell.textContent=String(cells[column.id]??"—");cell.hidden=!visibility.get(column.id);
+      if(column.id==="name") {
+        const open=document.createElement("button");open.type="button";
+        open.className="secondary-button";open.textContent="Open";open.title="Открыть эту точку в Station Tree";
+        open.addEventListener("click",event=>{
+          event.stopPropagation();
+          const pointNode=Array.from(state.nodes.values()).find(node=>
+            node.kind==="point" && node.node_id.endsWith("/"+point.point_id));
+          const treeRow=pointNode
+            ?Array.from(document.querySelectorAll(".tree-row")).find(item=>item.dataset.nodeId===pointNode.node_id)
+            :null;
+          if(pointNode&&treeRow) selectNode(pointNode,treeRow);
+          else setStatus("Точка сохранена в Station, но её узел сейчас не загружен в дереве. Обновите Station Tree.");
+        });
+        const copy=document.createElement("button");copy.type="button";
+        copy.className="secondary-button";copy.textContent="Copy ID";
+        copy.addEventListener("click",event=>{event.stopPropagation();void copyText(point.point_id);});
+        cell.append(document.createTextNode(" "),open,copy);
+      }
       row.append(cell);
     }
     body.append(row);
