@@ -2795,7 +2795,7 @@ async fn import_bacnet_schedules(
                     .get("object_type")
                     .and_then(serde_json::Value::as_u64)
                     .and_then(|value| u32::try_from(value).ok())
-                    .filter(|value| matches!(value, 6 | 17))
+                    .filter(|value| matches!(*value, 6 | 17))
                     .ok_or(ApiError::Unavailable)?;
                 let object_instance = row
                     .get("object_instance")
