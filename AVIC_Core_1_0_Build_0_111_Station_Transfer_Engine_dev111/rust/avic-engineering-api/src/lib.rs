@@ -475,6 +475,15 @@ struct BacnetScheduleDetailsCommand {
     exception_limit: u32,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetCalendarDetailsCommand {
+    device_instance: u32,
+    object_instance: u32,
+    offset: u32,
+    limit: u32,
+}
+
 
 
 #[derive(Deserialize)]
@@ -900,6 +909,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/details",
                 post(read_bacnet_schedule_details),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/calendar-details",
+                post(read_bacnet_calendar_details),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/facets",
@@ -2278,6 +2291,88 @@ async fn read_bacnet_schedule_details(
             "device_instance": request.device_instance,
             "object_instance": request.object_instance,
             "schedule_details": result
+        }))
+    });
+    match time::timeout(Duration::from_secs(35), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn read_bacnet_calendar_details(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String, String, String, String,
+    )>,
+    Json(request): Json<BacnetCalendarDetailsCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.device_instance > 4_194_303
+        || request.object_instance > 4_194_303
+        || request.offset > 512
+        || !(1..=16).contains(&request.limit)
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet Calendar detail bounds"));
+    }
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state.supervisors.get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Calendar details are available only for BACnet/IP drivers",
+            ));
+        }
+        let result = request_supervisor_bacnet_point_command(
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "read_bacnet_calendar_details",
+            serde_json::json!({
+                "device_instance": request.device_instance,
+                "object_instance": request.object_instance,
+                "timeout_ms": 10000,
+                "offset": request.offset,
+                "limit": request.limit
+            }),
+        )?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "device_instance": request.device_instance,
+            "object_instance": request.object_instance,
+            "calendar_details": result
         }))
     });
     match time::timeout(Duration::from_secs(35), task).await {
