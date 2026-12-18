@@ -3617,6 +3617,32 @@ pub mod niagara_point_manager_parity {
         PointManagerColumn::FaultCause,
     ];
 
+    /// HTML5 BacnetPointUxManager.getProposedValuesFromDiscovery() name
+    /// proposal: raw Object_Name/ObjectId, property suffix except Present_Value,
+    /// array suffix, then slash-to-dot replacement. SlotPath escaping is not
+    /// performed in this HTML5 proposal function.
+    pub fn html5_default_point_name(
+        object_name: Option<&str>,
+        object_id_display: &str,
+        property_id: u32,
+        property_identifier: &str,
+        index: Option<&str>,
+    ) -> String {
+        let mut name = object_name
+            .filter(|value| !value.is_empty())
+            .unwrap_or(object_id_display)
+            .to_owned();
+        if property_id != 85 {
+            name.push('-');
+            name.push_str(property_identifier);
+        }
+        if let Some(index) = index.filter(|value| !value.is_empty()) {
+            name.push('_');
+            name.push_str(index);
+        }
+        name.replace('/', ".")
+    }
+
     /// BACnet identity of a discovered PointLearn row.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct PointLearnIdentity {
@@ -3933,6 +3959,31 @@ pub mod niagara_point_manager_parity {
         }
 
         #[test]
+        fn html5_point_learn_name_matches_ux_proposal_rules() {
+            assert_eq!(
+                html5_default_point_name(
+                    Some("AHU/Supply Fan"),
+                    "analogInput:1",
+                    85,
+                    "presentValue",
+                    None
+                ),
+                "AHU.Supply Fan"
+            );
+            assert_eq!(
+                html5_default_point_name(
+                    None,
+                    "analogInput:1",
+                    87,
+                    "outOfService",
+                    Some("2")
+                ),
+                "analogInput:1-outOfService_2"
+            );
+            assert_eq!(html5_device_learn_default_name("AHU/Device 1"), "AHU/Device 1");
+        }
+
+        #[test]
         fn point_manager_columns_preserve_niagara_property_paths_and_flags() {
             assert_eq!(NIAGARA_POINT_MANAGER_COLUMN_CONTRACTS.len(), 19);
             let enabled = NIAGARA_POINT_MANAGER_COLUMN_CONTRACTS[5];
@@ -4233,6 +4284,12 @@ pub mod niagara_device_learn_parity {
         existing.is_bacnet_device
             && candidate.object_type == existing.object_type
             && candidate.object_instance == existing.object_instance
+    }
+
+    /// HTML5 BacnetDeviceUxManager proposes the discovered deviceName
+    /// verbatim; classic Workbench applies SlotPath.escape instead.
+    pub fn html5_device_learn_default_name(device_name: &str) -> String {
+        device_name.to_owned()
     }
 
     /// Device Learn's additional Use COV cell is derived from the device's
