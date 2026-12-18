@@ -55,11 +55,21 @@ fn catalog() -> &'static BTreeMap<(u32, u32), i32> {
     PROPERTY_ASN.get_or_init(|| {
         let mut entries = BTreeMap::new();
         for object_line in NIAGARA_OBJECT_PROPERTY_ASN.lines() {
-            let Some((object_type, properties)) = object_line.split_once('=') else { continue; };
-            let Ok(object_type) = object_type.parse::<u32>() else { continue; };
+            let Some((object_type, properties)) = object_line.split_once('=') else {
+                continue;
+            };
+            let Ok(object_type) = object_type.parse::<u32>() else {
+                continue;
+            };
             for property in properties.split(',') {
-                let Some((property_id, asn_type)) = property.split_once(':') else { continue; };
-                let (Ok(property_id), Ok(asn_type)) = (property_id.parse::<u32>(), asn_type.parse::<i32>()) else { continue; };
+                let Some((property_id, asn_type)) = property.split_once(':') else {
+                    continue;
+                };
+                let (Ok(property_id), Ok(asn_type)) =
+                    (property_id.parse::<u32>(), asn_type.parse::<i32>())
+                else {
+                    continue;
+                };
                 entries.insert((object_type, property_id), asn_type);
             }
         }
@@ -73,7 +83,9 @@ pub fn niagara_property_asn_type(object_type: u32, property_id: u32) -> Option<i
 }
 
 /// Number of unique standard object/property pairs in the source catalog.
-pub fn niagara_property_catalog_entry_count() -> usize { catalog().len() }
+pub fn niagara_property_catalog_entry_count() -> usize {
+    catalog().len()
+}
 
 /// Number of standard BACnet object types in the source catalog.
 pub const NIAGARA_STANDARD_OBJECT_TYPE_COUNT: usize = 43;
