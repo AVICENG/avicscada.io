@@ -1055,24 +1055,53 @@ async fn record_discovery_inbox(
 /// PropertyInfo ASN declaration. Engineering units/facets remain user-editable,
 /// but the browser cannot turn a Boolean/string/unsupported BACnet property
 /// into a numeric point by changing the submitted scalar type.
-fn bacnet_scalar_matches_asn_type(scalar: ScalarType, asn_type: i32) -> bool {
-    match asn_type {
-        // Niagara PointLearn: BOOLEAN -> Boolean points.
-        1 => scalar == ScalarType::Bool,
-        // ENUMERATED / UNSIGNED / SIGNED BACnet ASN values are offered as
-        // Niagara enum point candidates (plus Boolean for 2/3); AVIC stores
-        // their protocol value as an integer scalar.
-        2 | 3 => matches!(scalar, ScalarType::I32 | ScalarType::I64 | ScalarType::U32 | ScalarType::U64),
-        // REAL / DOUBLE -> Niagara numeric point candidates.
-        4 | 5 => matches!(scalar, ScalarType::I32 | ScalarType::I64 | ScalarType::U32 | ScalarType::U64 | ScalarType::F32 | ScalarType::F64),
-        // ASN 6/7/8 have no automatic Niagara PointLearn type proposal.
-        // BIT STRING (9) is enum-like; Niagara additionally offers Boolean
-        // only for PropertyInfo type bacnet:BacnetBinaryPv.
-        9 => matches!(scalar, ScalarType::I32 | ScalarType::U32 | ScalarType::Bool),
-        // OCTET STRING / CHARACTER STRING / constructed string family.
-        10 | 11 | 12 => scalar == ScalarType::String,
-        _ => false,
+fn bacnet_scalar_matches_niagara_proposal(
+    scalar: ScalarType,
+    object_type: u32,
+    asn_type: i32,
+    niagara_type: Option<&str>,
+    array_index: Option<u32>,
+) -> bool {
+    let numeric = matches!(
+        scalar,
+        ScalarType::I32 | ScalarType::I64 | ScalarType::U32 |
+        ScalarType::U64 | ScalarType::F32 | ScalarType::F64
+    );
+    let integer = matches!(scalar, ScalarType::I32 | ScalarType::U32);
+    let string = scalar == ScalarType::String;
+    let boolean = scalar == ScalarType::Bool;
+
+    if asn_type == -2 {
+        // Niagara PointLearn exposes ARRAY length separately and only
+        // proposes element point types for a positive, expanded index.
+        if !array_index.is_some_and(|index| index > 0) {
+            return false;
+        }
+        let object_family_matches = match object_type {
+            1 | 2 => numeric || boolean || integer,
+            4 | 5 => boolean || integer || numeric,
+            14 | 19 => integer || numeric || boolean,
+            _ => numeric || boolean || integer,
+        };
+        return object_family_matches || string;
     }
+
+    // PointLearn returns no type list for NULL, NULL-typed and
+    // unsupported ASN sentinels. For all other supported scalar ASN
+    // families it appends StringPoint/StringWritable after its switch.
+    if matches!(asn_type, 0 | -1 | -3) {
+        return false;
+    }
+    let base_match = match asn_type {
+        1 => boolean,
+        2 | 3 => integer || boolean,
+        4 | 5 => numeric,
+        6 | 7 | 8 => false,
+        9 => integer || (boolean && niagara_type == Some("bacnet:BacnetBinaryPv")),
+        10 | 11 | 12 => string,
+        _ => false,
+    };
+    base_match || string
 }
 
 fn validate_bacnet_import_property(
@@ -1119,9 +1148,18 @@ fn validate_bacnet_import_property(
         .and_then(serde_json::Value::as_i64)
         .and_then(|value| i32::try_from(value).ok())
         .ok_or(ApiError::Unavailable)?;
+    let niagara_type = property_metadata
+        .get("niagara_type")
+        .or_else(|| property_metadata.get("type"))
+        .and_then(serde_json::Value::as_str);
     if property_is_array != candidate.array_index.is_some()
-        || (property_is_array && asn_type != -2)
-        || (!property_is_array && !bacnet_scalar_matches_asn_type(candidate.scalar, asn_type))
+        || !bacnet_scalar_matches_niagara_proposal(
+            candidate.scalar,
+            candidate.object_type,
+            asn_type,
+            niagara_type,
+            candidate.array_index,
+        )
     {
         return Err(ApiError::Conflict);
     }
