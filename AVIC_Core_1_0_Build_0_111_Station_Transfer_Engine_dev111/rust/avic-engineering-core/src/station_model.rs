@@ -1166,6 +1166,7 @@ mod tests {
                 "value_type": "boolean",
                 "value": false
             })),
+            present_value: None,
             weekly_schedule: Some(serde_json::json!({
                 "value_type": "weekly_schedule",
                 "value": []
@@ -1196,6 +1197,7 @@ mod tests {
             protocol_revision: 4,
             value_kind: BacnetScheduleValueKind::Unknown,
             schedule_default: None,
+            present_value: None,
             weekly_schedule: None,
             exception_count: 513,
             exception_events: vec![],
