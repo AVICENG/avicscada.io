@@ -469,6 +469,80 @@ mod tests {
         assert!(!schedule_import_is_matchable(17, BacnetScheduleComponentKind::Calendar));
     }
 
+
+    #[test]
+    fn calendar_import_accumulates_contiguous_pages_and_refuses_partial_import() {
+        let binding = BacnetScheduleImportBinding {
+            device_instance: 10,
+            object_type: 6,
+            object_instance: 3,
+        };
+        let mut import = BacnetCalendarImportAccumulator::new(
+            binding,
+            "Plant Calendar".into(),
+            Some("Holiday dates".into()),
+        ).unwrap();
+        let first = serde_json::json!({
+            "device_instance": 10, "object_instance": 3,
+            "entry_count": 2, "entry_offset": 0, "entry_next_offset": 1,
+            "entry_complete": false,
+            "entries": [{
+                "array_index": 1, "status": "success",
+                "typed_value": {"value_type":"calendar_entry","value":{
+                    "kind":"date","value":{"year":126,"month":12,"day":25,"weekday":5}
+                }}
+            }]
+        });
+        assert!(!import.push_worker_page(&first).unwrap());
+        assert_eq!(import.clone().finish(), Err(CalendarEntryError::MissingValue));
+        let second = serde_json::json!({
+            "device_instance": 10, "object_instance": 3,
+            "entry_count": 2, "entry_offset": 1, "entry_next_offset": 2,
+            "entry_complete": true,
+            "entries": [{
+                "array_index": 2, "status": "success",
+                "typed_value": {"value_type":"calendar_entry","value":{
+                    "kind":"week_n_day","value":{
+                        "month":255,"week_of_month":6,"day_of_week":1
+                    }
+                }}
+            }]
+        });
+        assert!(import.push_worker_page(&second).unwrap());
+        let candidate = import.finish().unwrap();
+        assert_eq!(candidate.entries.len(), 2);
+        assert_eq!(candidate.object_name, "Plant Calendar");
+    }
+
+    #[test]
+    fn calendar_import_rejects_gaps_and_failed_date_list_entries() {
+        let binding = BacnetScheduleImportBinding {
+            device_instance: 10,
+            object_type: 6,
+            object_instance: 3,
+        };
+        let mut import = BacnetCalendarImportAccumulator::new(
+            binding.clone(), "Calendar".into(), None
+        ).unwrap();
+        let gap = serde_json::json!({
+            "device_instance":10,"object_instance":3,
+            "entry_count":2,"entry_offset":1,"entry_next_offset":2,
+            "entry_complete":true,"entries":[]
+        });
+        assert_eq!(import.push_worker_page(&gap), Err(CalendarEntryError::InvalidCalendarIdentity));
+
+        let mut failed = BacnetCalendarImportAccumulator::new(
+            binding, "Calendar".into(), None
+        ).unwrap();
+        let read_error = serde_json::json!({
+            "device_instance":10,"object_instance":3,
+            "entry_count":1,"entry_offset":0,"entry_next_offset":1,
+            "entry_complete":true,
+            "entries":[{"array_index":1,"status":"read_error"}]
+        });
+        assert_eq!(failed.push_worker_page(&read_error), Err(CalendarEntryError::MissingValue));
+    }
+
     #[test]
     fn calendar_candidate_enforces_niagara_calendar_identity_and_entry_bound() {
         let candidate = BacnetCalendarImportCandidate {
