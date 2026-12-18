@@ -414,10 +414,13 @@ try {
   // aggregated as mixed without aborting the complete Learn operation.
   if (process.env.AVIC_BACNET_EXPECT_NO_RPM !== "1"
       && process.env.AVIC_BACNET_EXPECT_RPM_GROUP_FALLBACK !== "1"
-      && process.env.AVIC_BACNET_EXPECT_RPM_INDIVIDUAL_FALLBACK !== "1"
-      && rpmNegotiation?.object_name_strategy !== "mixed") {
-    throw new Error("Baseline mixed-name Niagara Learn fixture must aggregate Object_Name strategy as mixed: "
-      + String(rpmNegotiation?.object_name_strategy));
+      && process.env.AVIC_BACNET_EXPECT_RPM_INDIVIDUAL_FALLBACK !== "1") {
+    for (const strategy of ["object_name_strategy", "learn_properties_strategy", "rpm_plan_mode"]) {
+      if (rpmNegotiation?.[strategy] !== "mixed") {
+        throw new Error("Baseline mixed-name Niagara Learn fixture must aggregate page-local "
+          + strategy + " as mixed: " + String(rpmNegotiation?.[strategy]));
+      }
+    }
   }
   if (rpmNegotiation?.object_name_strategy !== "mixed"
       && rpmNegotiation?.object_name_strategy !== "rpm_single_segmented"
