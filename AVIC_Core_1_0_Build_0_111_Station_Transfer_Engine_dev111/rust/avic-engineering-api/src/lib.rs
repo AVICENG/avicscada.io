@@ -13,6 +13,7 @@
 use avic_engineering_core::{
     bacnet_manager_contract::{
         infer_bacnet_schedule_value_kind,
+        BacnetScheduleValueKind as InferredBacnetScheduleValueKind,
         niagara_point_manager_parity::{
             html5_to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
         },
@@ -2335,6 +2336,243 @@ async fn read_bacnet_schedule_details(
     });
     match time::timeout(Duration::from_secs(35), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn import_bacnet_schedule(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetScheduleImportCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &driver_id, &request.device_id,
+        &request.schedule_id] {
+        validate_id(id)?;
+    }
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.transaction_id.trim().is_empty()
+        || request.transaction_id.len() > 128
+        || request.transaction_id.bytes().any(|byte| byte.is_ascii_control())
+        || request.expected_generation.trim().is_empty()
+        || request.expected_generation.len() > 128
+        || request.schedule_name.trim().is_empty()
+        || request.schedule_name.len() > 256
+        || request.schedule_name.chars().any(char::is_control)
+        || request.device_instance > 4_194_302
+        || request.object_instance > 4_194_302
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet Schedule import command"));
+    }
+
+    let supervisor_key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state.supervisors.get(&supervisor_key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let actor = principal.subject;
+    let transaction_id = request.transaction_id.clone();
+    let task = task::spawn_blocking(move || {
+        const EXCEPTION_PAGE_SIZE: u64 = 16;
+        let (generation, snapshot, _) = store.load_current(&registry)?
+            .ok_or_else(|| ApiError::Conflict)?;
+        if generation != request.expected_generation || snapshot.project.id != project_id {
+            return Err(ApiError::Conflict);
+        }
+        let application = snapshot.project.applications.iter()
+            .find(|item| item.id == application_id)
+            .ok_or(ApiError::Conflict)?;
+        let document = snapshot.stations.iter()
+            .find(|item| item.application_id == application_id)
+            .ok_or(ApiError::Conflict)?;
+        let station = document.stations.iter()
+            .find(|item| item.id == station_id)
+            .ok_or(ApiError::Conflict)?;
+        if application.revision != request.expected_application_revision
+            || document.revision != request.expected_document_revision
+            || station.revision != request.expected_station_revision
+        {
+            return Err(ApiError::Conflict);
+        }
+        let driver = station.networks.iter().flat_map(|network| network.drivers.iter())
+            .find(|item| item.id == driver_id)
+            .ok_or(ApiError::Conflict)?;
+        if !driver.devices.iter().any(|device| device.id == request.device_id) {
+            return Err(ApiError::Conflict);
+        }
+
+        let read_page = |offset: u64| -> Result<serde_json::Value, ApiError> {
+            let response = request_supervisor_bacnet_point_command(
+                client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "read_bacnet_schedule_details",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "object_instance": request.object_instance,
+                    "timeout_ms": 10000,
+                    "exception_offset": offset,
+                    "exception_limit": EXCEPTION_PAGE_SIZE
+                }),
+            )?;
+            response.get("result").cloned().ok_or(ApiError::Unavailable)
+        };
+
+        let first = read_page(0)?;
+        let protocol_revision = first.get("protocol_revision")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value <= 255)
+            .ok_or(ApiError::Unavailable)? as u8;
+        let exception_count = first.get("exception_count")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| *value <= 512)
+            .ok_or(ApiError::Unavailable)? as u16;
+        let default_record = first.get("schedule_default").ok_or(ApiError::Unavailable)?;
+        let weekly_record = first.get("weekly_schedule").ok_or(ApiError::Unavailable)?;
+        let schedule_default = default_record.get("typed_value").cloned();
+        let weekly_schedule = weekly_record.get("typed_value").cloned();
+        if protocol_revision >= 4
+            && default_record.get("status").and_then(serde_json::Value::as_str)
+                == Some("read_error")
+        {
+            return Err(ApiError::Unavailable);
+        }
+        if weekly_record.get("status").and_then(serde_json::Value::as_str)
+            != Some("success")
+        {
+            return Err(ApiError::Unavailable);
+        }
+        let mut exception_events = first.get("exception_events")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .ok_or(ApiError::Unavailable)?;
+        let mut offset = first.get("exception_next_offset")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or(ApiError::Unavailable)?;
+        let mut complete = first.get("exception_complete")
+            .and_then(serde_json::Value::as_bool)
+            .ok_or(ApiError::Unavailable)?;
+        if exception_events.len() > usize::from(exception_count)
+            || offset != exception_events.len() as u64
+            || complete != (offset >= u64::from(exception_count))
+        {
+            return Err(ApiError::Unavailable);
+        }
+        while !complete {
+            if offset >= u64::from(exception_count) || exception_events.len() >= 512 {
+                return Err(ApiError::Unavailable);
+            }
+            let page = read_page(offset)?;
+            if page.get("protocol_revision").and_then(serde_json::Value::as_u64)
+                != Some(u64::from(protocol_revision))
+                || page.get("exception_count").and_then(serde_json::Value::as_u64)
+                    != Some(u64::from(exception_count))
+            {
+                return Err(ApiError::Conflict);
+            }
+            let page_events = page.get("exception_events")
+                .and_then(serde_json::Value::as_array)
+                .ok_or(ApiError::Unavailable)?;
+            let next = page.get("exception_next_offset")
+                .and_then(serde_json::Value::as_u64)
+                .ok_or(ApiError::Unavailable)?;
+            let next_complete = page.get("exception_complete")
+                .and_then(serde_json::Value::as_bool)
+                .ok_or(ApiError::Unavailable)?;
+            if page_events.is_empty() || next <= offset
+                || next != offset + page_events.len() as u64
+                || next > u64::from(exception_count)
+                || next_complete != (next >= u64::from(exception_count))
+            {
+                return Err(ApiError::Unavailable);
+            }
+            exception_events.extend(page_events.iter().cloned());
+            offset = next;
+            complete = next_complete;
+        }
+        if exception_events.len() != usize::from(exception_count) {
+            return Err(ApiError::Unavailable);
+        }
+        let first_exception_value = exception_events.iter()
+            .find_map(|event| event.get("typed_value"));
+        let inferred = infer_bacnet_schedule_value_kind(
+            schedule_default.as_ref(),
+            None,
+            weekly_schedule.as_ref(),
+            first_exception_value,
+            false,
+        );
+        let value_kind = match inferred.value_kind {
+            InferredBacnetScheduleValueKind::Boolean => BacnetScheduleValueKind::Boolean,
+            InferredBacnetScheduleValueKind::Numeric => BacnetScheduleValueKind::Numeric,
+            InferredBacnetScheduleValueKind::Enumerated => BacnetScheduleValueKind::Enumerated,
+            InferredBacnetScheduleValueKind::String => BacnetScheduleValueKind::String,
+            InferredBacnetScheduleValueKind::Date => BacnetScheduleValueKind::Date,
+            InferredBacnetScheduleValueKind::Time => BacnetScheduleValueKind::Time,
+            InferredBacnetScheduleValueKind::ObjectIdentifier => BacnetScheduleValueKind::ObjectIdentifier,
+            InferredBacnetScheduleValueKind::Unknown => BacnetScheduleValueKind::Unknown,
+        };
+        let schedule = BacnetSchedule {
+            id: request.schedule_id,
+            name: request.schedule_name,
+            revision: 1,
+            driver_id: driver_id.clone(),
+            device_id: request.device_id,
+            device_instance: request.device_instance,
+            object_instance: request.object_instance,
+            protocol_revision,
+            value_kind,
+            schedule_default,
+            weekly_schedule,
+            exception_count,
+            exception_events,
+            reference_list: None,
+        };
+        let accepted = BacnetScheduleAcceptance {
+            project_id: project_id.clone(),
+            application_id: application_id.clone(),
+            station_id: station_id.clone(),
+            driver_id: driver_id.clone(),
+            device_id: schedule.device_id.clone(),
+            expected_generation: generation,
+            expected_application_revision: request.expected_application_revision,
+            expected_document_revision: request.expected_document_revision,
+            expected_station_revision: request.expected_station_revision,
+            schedule,
+        };
+        store.accept_bacnet_schedule(&transaction_id, &accepted, &actor, &registry)
+            .map_err(|_| ApiError::Conflict)
+    });
+    match time::timeout(Duration::from_secs(1800), task).await {
+        Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
+            "accepted": true,
+            "schedule_id": request.schedule_id,
+            "generation": manifest.transaction_id
+        }))),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
