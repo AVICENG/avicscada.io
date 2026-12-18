@@ -380,6 +380,7 @@ async function importSelectedBacnetPointsFromManager(managerNode,entry,rows,noti
       object_instance:row.object.object_instance,
       property_id:row.propertyId,
       array_index:row.arrayIndex,
+      niagara_type:row.typeSelect.value,
       scalar,dimension,unit_code:unitCode
     };
   });
@@ -545,7 +546,7 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
     if(candidate.duplicate) tr.classList.add("manager-existing-row");
     body.append(tr);
     rowControls.push({
-      checkbox,scalarSelect,nameInput,dimensionSelect,unitInput,
+      checkbox,typeSelect,scalarSelect,nameInput,dimensionSelect,unitInput,
       object:detail.object,propertyId:candidate.property.property_id,arrayIndex:candidate.arrayIndex
     });
   }
