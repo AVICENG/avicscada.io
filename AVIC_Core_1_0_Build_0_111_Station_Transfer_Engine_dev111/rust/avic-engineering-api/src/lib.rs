@@ -4692,7 +4692,7 @@ mod tests {
     }
 
     #[test]
-    fn bacnet_schedule_import_request_is_revision_fenced_and_strict() {
+    fn bacnet_schedule_import_request_is_strict_and_bounded() {
         let request: BacnetScheduleImportCommand = serde_json::from_value(serde_json::json!({
             "transaction_id": "generation-2",
             "device_id": "device-1",
