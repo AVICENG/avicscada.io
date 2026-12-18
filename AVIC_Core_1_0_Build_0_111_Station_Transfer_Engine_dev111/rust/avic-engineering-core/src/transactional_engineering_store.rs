@@ -1506,6 +1506,101 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn schedule_import_commits_calendar_and_schedule_as_one_durable_generation() {
+        use crate::bacnet_schedule_import::{
+            BacnetCalendarEntry, BacnetCalendarImportCandidate, BacnetDate,
+            BacnetExceptionPeriod, BacnetScheduleComponentKind, BacnetScheduleImportBinding,
+            BacnetScheduleImportRecord, BacnetSchedulePrimitiveValue, BacnetScheduleTime,
+            BacnetScheduleTimeValue, BacnetSpecialEvent, BacnetWeeklySchedule,
+        };
+
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+
+        let calendar = BacnetCalendarImportCandidate {
+            binding: BacnetScheduleImportBinding {
+                device_instance: 1001, object_type: 6, object_instance: 3,
+            },
+            object_name: "Plant Holidays".into(),
+            description: Some("Annual holidays".into()),
+            entries: vec![BacnetCalendarEntry::Date(BacnetDate {
+                year: 126, month: 12, day: 25, weekday: 5,
+            })],
+        };
+        let schedule = BacnetScheduleImportRecord {
+            id: "learn-schedule-22".into(),
+            binding: BacnetScheduleImportBinding {
+                device_instance: 1001, object_type: 17, object_instance: 22,
+            },
+            component_kind: BacnetScheduleComponentKind::BooleanSchedule,
+            name: "AHU Occupancy".into(),
+            description: None,
+            calendar_entries: vec![],
+            weekly_schedule: Some(BacnetWeeklySchedule {
+                days: vec![vec![BacnetScheduleTimeValue {
+                    time: BacnetScheduleTime {
+                        hour: 8, minute: 0, second: 0, hundredths: 0,
+                    },
+                    value: BacnetSchedulePrimitiveValue::Boolean(true),
+                }]; 7],
+            }),
+            exception_schedule_count: 1,
+            exception_events: vec![BacnetSpecialEvent {
+                period: BacnetExceptionPeriod::CalendarReference {
+                    object_type: 6, instance: 3,
+                },
+                time_values: vec![],
+                priority: 5,
+            }],
+        };
+        let committed = store.promote_bacnet_schedule_import(
+            "generation-2",
+            &BacnetScheduleImportPromotionBatch {
+                project_id: "p".into(),
+                application_id: "a".into(),
+                station_id: "s".into(),
+                expected_generation: "generation-1".into(),
+                expected_document_revision: 1,
+                expected_station_revision: 1,
+                calendars: vec![calendar],
+                schedules: vec![schedule],
+            },
+            "engineer",
+            &registry,
+        ).unwrap();
+        assert_eq!(committed.transaction_id, "generation-2");
+        let (_, persisted, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(persisted.stations[0].stations[0].revision, 2);
+        assert_eq!(persisted.stations[0].stations[0].calendars.len(), 1);
+        assert_eq!(persisted.stations[0].stations[0].schedules.len(), 1);
+        assert_eq!(
+            store.promote_bacnet_schedule_import(
+                "generation-3",
+                &BacnetScheduleImportPromotionBatch {
+                    project_id: "p".into(),
+                    application_id: "a".into(),
+                    station_id: "s".into(),
+                    expected_generation: "generation-1".into(),
+                    expected_document_revision: 1,
+                    expected_station_revision: 1,
+                    calendars: vec![],
+                    schedules: vec![],
+                },
+                "engineer",
+                &registry,
+            ).unwrap_err(),
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule Import generation or Project identity conflict".into()
+            )
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn bacnet_physical_candidate_requires_matching_typed_proxy_binding() {
         let proxy = BacnetProxyExt {
