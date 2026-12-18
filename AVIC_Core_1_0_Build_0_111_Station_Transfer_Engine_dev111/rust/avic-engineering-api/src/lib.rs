@@ -6632,11 +6632,22 @@ mod tests {
 
         // Once a field is mixed, subsequent pages must not restore the
         // first page's value.
-        let mut another_group_size = page.clone();
-        another_group_size["rpm_initial_group_size"] = serde_json::json!(16);
-        merge_bacnet_learn_page_metadata(&mut aggregate, &another_group_size)
-            .expect("further page-local changes must remain accepted");
+        // Reproduce the simulator sequence observed in production:
+        // rpm_single_unsegmented -> rpm_apdu_groups -> rpm_single_unsegmented.
+        // The third page must not reset any aggregate field to page one's
+        // strategy after the aggregate has already become mixed.
+        let mut third_page = page.clone();
+        third_page["rpm_initial_group_size"] = serde_json::json!(16);
+        third_page["rpm_plan_mode"] = serde_json::json!("segmented_single_then_grouped");
+        third_page["object_name_strategy"] = serde_json::json!("rpm_single_unsegmented");
+        third_page["learn_properties_strategy"] =
+            serde_json::json!("rpm_groups_with_individual_fallback");
+        merge_bacnet_learn_page_metadata(&mut aggregate, &third_page)
+            .expect("the short final page may return to the first page's strategy");
         assert_eq!(aggregate["rpm_initial_group_size"], "mixed");
+        assert_eq!(aggregate["rpm_plan_mode"], "mixed");
+        assert_eq!(aggregate["object_name_strategy"], "mixed");
+        assert_eq!(aggregate["learn_properties_strategy"], "mixed");
 
         let mut incompatible = page.clone();
         incompatible["remote_max_apdu"] = serde_json::json!(480);
