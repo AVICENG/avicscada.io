@@ -717,7 +717,7 @@ export function bacnetLearnTypeCandidates(
       break;
     default: break;
   }
-  pair("string",false);
+  pair("string",false,true);
   return candidates;
 }
 export function bacnetLearnExistingPoint(existingPoints,object,propertyId,arrayIndex=null) {
