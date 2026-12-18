@@ -3274,6 +3274,61 @@ pub mod niagara_point_manager_parity {
         PointManagerColumn::FaultCause,
     ];
 
+    /// Niagara Point Manager columns carry independent visibility/editability
+    /// flags. Preserve the unusual EDITABLE|READONLY combinations: the table
+    /// framework uses them for property-backed status/facet cells.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct PointManagerColumnContract {
+        pub column: PointManagerColumn,
+        pub property_path: Option<&'static str>,
+        pub editable: bool,
+        pub read_only: bool,
+        pub unseen: bool,
+    }
+
+    pub const NIAGARA_POINT_MANAGER_COLUMN_CONTRACTS: [PointManagerColumnContract; 19] = [
+        PointManagerColumnContract { column: PointManagerColumn::Icon, property_path: None, editable: false, read_only: false, unseen: false },
+        PointManagerColumnContract { column: PointManagerColumn::Path, property_path: None, editable: false, read_only: true, unseen: true },
+        PointManagerColumnContract { column: PointManagerColumn::Name, property_path: None, editable: true, read_only: false, unseen: false },
+        PointManagerColumnContract { column: PointManagerColumn::Type, property_path: None, editable: true, read_only: false, unseen: true },
+        PointManagerColumnContract { column: PointManagerColumn::Out, property_path: Some("out"), editable: false, read_only: true, unseen: false },
+        PointManagerColumnContract { column: PointManagerColumn::Enabled, property_path: Some("proxyExt/enabled"), editable: true, read_only: false, unseen: true },
+        PointManagerColumnContract { column: PointManagerColumn::ObjectId, property_path: Some("proxyExt/objectId"), editable: true, read_only: false, unseen: false },
+        PointManagerColumnContract { column: PointManagerColumn::Property, property_path: Some("proxyExt/propertyId"), editable: true, read_only: false, unseen: false },
+        PointManagerColumnContract { column: PointManagerColumn::Index, property_path: Some("proxyExt/propertyArrayIndex"), editable: true, read_only: false, unseen: false },
+        PointManagerColumnContract { column: PointManagerColumn::TuningPolicy, property_path: Some("proxyExt/tuningPolicyName"), editable: true, read_only: false, unseen: true },
+        PointManagerColumnContract { column: PointManagerColumn::DataType, property_path: Some("proxyExt/dataType"), editable: true, read_only: true, unseen: true },
+        PointManagerColumnContract { column: PointManagerColumn::ReadStatus, property_path: Some("proxyExt/readStatus"), editable: true, read_only: true, unseen: false },
+        PointManagerColumnContract { column: PointManagerColumn::WriteStatus, property_path: Some("proxyExt/writeStatus"), editable: true, read_only: true, unseen: false },
+        PointManagerColumnContract { column: PointManagerColumn::DeviceFacets, property_path: Some("proxyExt/deviceFacets"), editable: true, read_only: true, unseen: true },
+        PointManagerColumnContract { column: PointManagerColumn::Facets, property_path: Some("facets"), editable: true, read_only: false, unseen: true },
+        PointManagerColumnContract { column: PointManagerColumn::Conversion, property_path: Some("proxyExt/conversion"), editable: true, read_only: false, unseen: true },
+        PointManagerColumnContract { column: PointManagerColumn::ReadValue, property_path: Some("proxyExt/readValue"), editable: false, read_only: false, unseen: true },
+        PointManagerColumnContract { column: PointManagerColumn::WriteValue, property_path: Some("proxyExt/writeValue"), editable: false, read_only: false, unseen: true },
+        PointManagerColumnContract { column: PointManagerColumn::FaultCause, property_path: Some("proxyExt/faultCause"), editable: false, read_only: false, unseen: true },
+    ];
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum PointLearnColumn {
+        Icon,
+        ObjectName,
+        ObjectId,
+        PropertyIdentifier,
+        Index,
+        Value,
+        Description,
+    }
+
+    pub const NIAGARA_POINT_LEARN_COLUMNS: [PointLearnColumn; 7] = [
+        PointLearnColumn::Icon,
+        PointLearnColumn::ObjectName,
+        PointLearnColumn::ObjectId,
+        PointLearnColumn::PropertyIdentifier,
+        PointLearnColumn::Index,
+        PointLearnColumn::Value,
+        PointLearnColumn::Description,
+    ];
+
     /// Niagara component choices returned by PointLearn.toTypes().
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum LearnTargetType {
@@ -3652,6 +3707,29 @@ pub mod niagara_point_manager_parity {
             assert_eq!(
                 NIAGARA_POINT_MANAGER_COLUMNS[18],
                 PointManagerColumn::FaultCause
+            );
+        }
+
+        #[test]
+        fn point_manager_columns_preserve_niagara_property_paths_and_flags() {
+            assert_eq!(NIAGARA_POINT_MANAGER_COLUMN_CONTRACTS.len(), 19);
+            let enabled = NIAGARA_POINT_MANAGER_COLUMN_CONTRACTS[5];
+            assert_eq!(enabled.property_path, Some("proxyExt/enabled"));
+            assert!(enabled.editable && enabled.unseen);
+            let read_status = NIAGARA_POINT_MANAGER_COLUMN_CONTRACTS[11];
+            assert!(read_status.editable && read_status.read_only);
+            assert!(!read_status.unseen);
+            assert_eq!(
+                NIAGARA_POINT_LEARN_COLUMNS,
+                [
+                    PointLearnColumn::Icon,
+                    PointLearnColumn::ObjectName,
+                    PointLearnColumn::ObjectId,
+                    PointLearnColumn::PropertyIdentifier,
+                    PointLearnColumn::Index,
+                    PointLearnColumn::Value,
+                    PointLearnColumn::Description,
+                ]
             );
         }
 
