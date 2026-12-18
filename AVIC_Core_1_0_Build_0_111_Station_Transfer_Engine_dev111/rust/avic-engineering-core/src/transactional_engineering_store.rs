@@ -4,15 +4,15 @@
 //! aggregate is validated before commit and published as one manifest pointer.
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
+use crate::bacnet_schedule_import::{
+    promote_schedule_import_batch, BacnetCalendarImportCandidate, BacnetScheduleImportRecord,
+};
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
     compile_station_application, PointDependencyIndex, PointDependencyIndexError,
     StationFbdCompileError,
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
-use crate::bacnet_schedule_import::{
-    promote_schedule_import_batch, BacnetCalendarImportCandidate, BacnetScheduleImportRecord,
-};
 
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, BacnetProxyExt,
@@ -249,24 +249,29 @@ impl TransactionalEngineeringStore {
         if actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::InvalidActor);
         }
-        let (generation, mut snapshot, _) = self
-            .load_current(registry)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule Import requires a committed Engineering generation".into()
-            ))?;
-        if generation != batch.expected_generation
-            || snapshot.project.id != batch.project_id
-        {
+        let (generation, mut snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule Import requires a committed Engineering generation".into(),
+            )
+        })?;
+        if generation != batch.expected_generation || snapshot.project.id != batch.project_id {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule Import generation or Project identity conflict".into()
+                "Schedule Import generation or Project identity conflict".into(),
             ));
         }
-        let document_index = snapshot.stations.iter().position(|document| {
-            document.project_id == batch.project_id
-                && document.application_id == batch.application_id
-        }).ok_or_else(|| EngineeringSnapshotStoreError::MissingResource(
-            format!("station/{}/{}", batch.project_id, batch.application_id)
-        ))?;
+        let document_index = snapshot
+            .stations
+            .iter()
+            .position(|document| {
+                document.project_id == batch.project_id
+                    && document.application_id == batch.application_id
+            })
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::MissingResource(format!(
+                    "station/{}/{}",
+                    batch.project_id, batch.application_id
+                ))
+            })?;
         let proposed = promote_schedule_import_batch(
             &snapshot.stations[document_index],
             &batch.station_id,
@@ -274,11 +279,20 @@ impl TransactionalEngineeringStore {
             &batch.schedules,
             batch.expected_document_revision,
             batch.expected_station_revision,
-        ).map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(
-            format!("BACnet Schedule Import promotion rejected: {error:?}")
-        ))?;
+        )
+        .map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "BACnet Schedule Import promotion rejected: {error:?}"
+            ))
+        })?;
         snapshot.stations[document_index] = proposed;
-        self.commit(transaction_id, Some(&generation), &snapshot, actor, registry)
+        self.commit(
+            transaction_id,
+            Some(&generation),
+            &snapshot,
+            actor,
+            registry,
+        )
     }
 
     /// One-time import of a caller-supplied, already-consistent legacy snapshot.
@@ -1506,81 +1520,76 @@ mod tests {
         }
     }
 
-
     #[test]
     fn schedule_import_commits_calendar_and_schedule_as_one_durable_generation() {
         use crate::bacnet_schedule_import::{
-            BacnetCalendarEntry, BacnetCalendarImportCandidate, BacnetDate,
-            BacnetExceptionPeriod, BacnetScheduleComponentKind, BacnetScheduleImportBinding,
-            BacnetScheduleImportRecord, BacnetSchedulePrimitiveValue, BacnetScheduleTime,
-            BacnetScheduleTimeValue, BacnetSpecialEvent, BacnetWeeklySchedule,
+            BacnetCalendarEntry, BacnetCalendarImportCandidate, BacnetDate, BacnetExceptionPeriod,
+            BacnetScheduleComponentKind, BacnetScheduleImportBinding, BacnetScheduleImportRecord,
+            BacnetSchedulePrimitiveValue, BacnetScheduleTime, BacnetScheduleTimeValue,
+            BacnetSpecialEvent, BacnetWeeklySchedule,
         };
 
         let root = root();
         let (mut snapshot, registry) = fixture();
         add_bacnet_device(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
 
         let calendar = BacnetCalendarImportCandidate {
             binding: BacnetScheduleImportBinding {
-                device_instance: 1001, object_type: 6, object_instance: 3,
+                device_instance: 1001,
+                object_type: 6,
+                object_instance: 3,
             },
             object_name: "Plant Holidays".into(),
             description: Some("Annual holidays".into()),
             entries: vec![BacnetCalendarEntry::Date(BacnetDate {
-                year: 126, month: 12, day: 25, weekday: 5,
+                year: 126,
+                month: 12,
+                day: 25,
+                weekday: 5,
             })],
         };
         let schedule = BacnetScheduleImportRecord {
             id: "learn-schedule-22".into(),
             binding: BacnetScheduleImportBinding {
-                device_instance: 1001, object_type: 17, object_instance: 22,
+                device_instance: 1001,
+                object_type: 17,
+                object_instance: 22,
             },
             component_kind: BacnetScheduleComponentKind::BooleanSchedule,
             name: "AHU Occupancy".into(),
             description: None,
             calendar_entries: vec![],
             weekly_schedule: Some(BacnetWeeklySchedule {
-                days: vec![vec![BacnetScheduleTimeValue {
-                    time: BacnetScheduleTime {
-                        hour: 8, minute: 0, second: 0, hundredths: 0,
-                    },
-                    value: BacnetSchedulePrimitiveValue::Boolean(true),
-                }]; 7],
+                days: vec![
+                    vec![BacnetScheduleTimeValue {
+                        time: BacnetScheduleTime {
+                            hour: 8,
+                            minute: 0,
+                            second: 0,
+                            hundredths: 0,
+                        },
+                        value: BacnetSchedulePrimitiveValue::Boolean(true),
+                    }];
+                    7
+                ],
             }),
             exception_schedule_count: 1,
             exception_events: vec![BacnetSpecialEvent {
                 period: BacnetExceptionPeriod::CalendarReference {
-                    object_type: 6, instance: 3,
+                    object_type: 6,
+                    instance: 3,
                 },
                 time_values: vec![],
                 priority: 5,
             }],
         };
-        let committed = store.promote_bacnet_schedule_import(
-            "generation-2",
-            &BacnetScheduleImportPromotionBatch {
-                project_id: "p".into(),
-                application_id: "a".into(),
-                station_id: "s".into(),
-                expected_generation: "generation-1".into(),
-                expected_document_revision: 1,
-                expected_station_revision: 1,
-                calendars: vec![calendar],
-                schedules: vec![schedule],
-            },
-            "engineer",
-            &registry,
-        ).unwrap();
-        assert_eq!(committed.transaction_id, "generation-2");
-        let (_, persisted, _) = store.load_current(&registry).unwrap().unwrap();
-        assert_eq!(persisted.stations[0].stations[0].revision, 2);
-        assert_eq!(persisted.stations[0].stations[0].calendars.len(), 1);
-        assert_eq!(persisted.stations[0].stations[0].schedules.len(), 1);
-        assert_eq!(
-            store.promote_bacnet_schedule_import(
-                "generation-3",
+        let committed = store
+            .promote_bacnet_schedule_import(
+                "generation-2",
                 &BacnetScheduleImportPromotionBatch {
                     project_id: "p".into(),
                     application_id: "a".into(),
@@ -1588,12 +1597,36 @@ mod tests {
                     expected_generation: "generation-1".into(),
                     expected_document_revision: 1,
                     expected_station_revision: 1,
-                    calendars: vec![],
-                    schedules: vec![],
+                    calendars: vec![calendar],
+                    schedules: vec![schedule],
                 },
                 "engineer",
                 &registry,
-            ).unwrap_err(),
+            )
+            .unwrap();
+        assert_eq!(committed.transaction_id, "generation-2");
+        let (_, persisted, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(persisted.stations[0].stations[0].revision, 2);
+        assert_eq!(persisted.stations[0].stations[0].calendars.len(), 1);
+        assert_eq!(persisted.stations[0].stations[0].schedules.len(), 1);
+        assert_eq!(
+            store
+                .promote_bacnet_schedule_import(
+                    "generation-3",
+                    &BacnetScheduleImportPromotionBatch {
+                        project_id: "p".into(),
+                        application_id: "a".into(),
+                        station_id: "s".into(),
+                        expected_generation: "generation-1".into(),
+                        expected_document_revision: 1,
+                        expected_station_revision: 1,
+                        calendars: vec![],
+                        schedules: vec![],
+                    },
+                    "engineer",
+                    &registry,
+                )
+                .unwrap_err(),
             EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Schedule Import generation or Project identity conflict".into()
             )
