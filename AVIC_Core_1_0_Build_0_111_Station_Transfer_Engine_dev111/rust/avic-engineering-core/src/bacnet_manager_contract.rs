@@ -3843,6 +3843,38 @@ pub mod niagara_point_manager_parity {
         Default,
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ProxyFacetSlot {
+        ObjectId,
+        PropertyId,
+        Other,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ProxyFacetSource {
+        DeviceObjectTypeFacets,
+        DevicePropertyIdFacets,
+        ProxyExtensionDefault,
+    }
+
+    /// Mirrors HTML5 BacnetProxyExt.getFacets(): mounted BACnet points use
+    /// the nearest device's dynamic enumeration facets for object/property
+    /// identifiers; every other slot/context uses Driver ProxyExt defaults.
+    pub fn proxy_facet_source(
+        slot: ProxyFacetSlot,
+        is_mounted: bool,
+        containing_device_found: bool,
+    ) -> ProxyFacetSource {
+        if !is_mounted || !containing_device_found {
+            return ProxyFacetSource::ProxyExtensionDefault;
+        }
+        match slot {
+            ProxyFacetSlot::ObjectId => ProxyFacetSource::DeviceObjectTypeFacets,
+            ProxyFacetSlot::PropertyId => ProxyFacetSource::DevicePropertyIdFacets,
+            ProxyFacetSlot::Other => ProxyFacetSource::ProxyExtensionDefault,
+        }
+    }
+
     /// Niagara first uses the declared enum type's default range. An
     /// extensible PropertyInfo replaces that range with the connected
     /// BACnet device's enumerationList range for the declared type.
@@ -4020,6 +4052,22 @@ pub mod niagara_point_manager_parity {
             assert_eq!(
                 enum_range_source(true, true),
                 Some(EnumRangeSource::DeviceEnumerationList)
+            );
+            assert_eq!(
+                proxy_facet_source(ProxyFacetSlot::ObjectId, true, true),
+                ProxyFacetSource::DeviceObjectTypeFacets
+            );
+            assert_eq!(
+                proxy_facet_source(ProxyFacetSlot::PropertyId, true, true),
+                ProxyFacetSource::DevicePropertyIdFacets
+            );
+            assert_eq!(
+                proxy_facet_source(ProxyFacetSlot::ObjectId, false, true),
+                ProxyFacetSource::ProxyExtensionDefault
+            );
+            assert_eq!(
+                proxy_facet_source(ProxyFacetSlot::Other, true, true),
+                ProxyFacetSource::ProxyExtensionDefault
             );
 
             let default_with_facets = point_facet_plan(FacetControl::Default, true, false);
