@@ -624,7 +624,7 @@ impl TransactionalEngineeringStore {
                 )
             })?;
         if bacnet_device_instance_from_protocol_address(&device.protocol_address)
-            .is_some_and(|instance| instance != schedule.device_instance)
+            != Some(schedule.device_instance)
         {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Schedule Device Instance does not match configured Device identity".into(),
