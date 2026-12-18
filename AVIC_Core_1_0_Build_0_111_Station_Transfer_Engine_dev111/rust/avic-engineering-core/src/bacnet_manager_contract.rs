@@ -4491,19 +4491,23 @@ pub mod niagara_device_learn_parity {
                 19
             );
             assert_eq!(
-                super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[0],
+                super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS
+                    [0],
                 super::super::niagara_device_config_manager_parity::DeviceManagerColumn::Icon
             );
             assert_eq!(
-                super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[1],
+                super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS
+                    [1],
                 super::super::niagara_device_config_manager_parity::DeviceManagerColumn::Name
             );
             assert_eq!(
-                super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[14],
+                super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS
+                    [14],
                 super::super::niagara_device_config_manager_parity::DeviceManagerColumn::Enabled
             );
             assert_eq!(
-                super::super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS.len(),
+                super::super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS
+                    .len(),
                 19
             );
             assert_eq!(
