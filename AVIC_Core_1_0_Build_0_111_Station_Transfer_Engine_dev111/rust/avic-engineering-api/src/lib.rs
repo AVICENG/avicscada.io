@@ -6521,8 +6521,10 @@ mod tests {
     fn bacnet_learn_page_retries_same_cursor_until_page_fits() {
         let mut requested_cursors = Vec::new();
         let request_offset = 80u64;
-        let (page, successful_limit) =
-            request_bacnet_learn_page_with_backoff_from(request_offset, INITIAL_LEARN_PAGE_SIZE, |offset, limit| {
+        let (page, successful_limit) = request_bacnet_learn_page_with_backoff_from(
+            request_offset,
+            INITIAL_LEARN_PAGE_SIZE,
+            |offset, limit| {
                 requested_cursors.push((offset, limit));
                 if limit > 5 {
                     Err(ApiError::LearnPageTooLarge)
@@ -6533,8 +6535,9 @@ mod tests {
                         "limit": limit
                     }))
                 }
-            })
-            .expect("smaller Learn page should fit");
+            },
+        )
+        .expect("smaller Learn page should fit");
 
         assert_eq!(
             requested_cursors,
@@ -6548,18 +6551,26 @@ mod tests {
     #[test]
     fn bacnet_learn_page_does_not_retry_other_errors_or_after_single_object() {
         let mut attempts = Vec::new();
-        let result = request_bacnet_learn_page_with_backoff_from(0, INITIAL_LEARN_PAGE_SIZE, |_, limit| {
-            attempts.push(limit);
-            Err(ApiError::Unavailable)
-        });
+        let result = request_bacnet_learn_page_with_backoff_from(
+            0,
+            INITIAL_LEARN_PAGE_SIZE,
+            |_, limit| {
+                attempts.push(limit);
+                Err(ApiError::Unavailable)
+            },
+        );
         assert!(matches!(result, Err(ApiError::Unavailable)));
         assert_eq!(attempts, vec![40]);
 
         let mut attempts = Vec::new();
-        let result = request_bacnet_learn_page_with_backoff_from(0, INITIAL_LEARN_PAGE_SIZE, |_, limit| {
-            attempts.push(limit);
-            Err(ApiError::LearnPageTooLarge)
-        });
+        let result = request_bacnet_learn_page_with_backoff_from(
+            0,
+            INITIAL_LEARN_PAGE_SIZE,
+            |_, limit| {
+                attempts.push(limit);
+                Err(ApiError::LearnPageTooLarge)
+            },
+        );
         assert!(matches!(result, Err(ApiError::Unavailable)));
         assert_eq!(attempts, vec![40, 20, 10, 5, 1]);
     }
