@@ -485,7 +485,6 @@ struct BacnetCalendarDetailsCommand {
 }
 
 
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BacnetPointImportCommand {
@@ -2241,14 +2240,18 @@ async fn read_bacnet_schedule_details(
         || request.exception_offset > 512
         || !(1..=16).contains(&request.exception_limit)
     {
-        return Err(ApiError::BadRequest("Invalid BACnet Schedule detail bounds"));
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet Schedule detail bounds",
+        ));
     }
     let key = SupervisorStationKey {
         project_id: project_id.clone(),
         application_id: application_id.clone(),
         station_id: station_id.clone(),
     };
-    let supervisor_entry = state.supervisors.get(&key)
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
     if !principal.can_read_installation(&supervisor_entry.installation_id) {
@@ -2261,7 +2264,12 @@ async fn read_bacnet_schedule_details(
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
         let batch = current_discovery_batch(
-            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
         )?;
         if batch.protocol != "bacnet" {
             return Err(ApiError::BadRequest(
@@ -2306,7 +2314,10 @@ async fn read_bacnet_calendar_details(
     Extension(principal): Extension<EngineeringPrincipal>,
     Extension(command): Extension<Arc<DiscoveryCommandContext>>,
     Path((project_id, application_id, station_id, driver_id)): Path<(
-        String, String, String, String,
+        String,
+        String,
+        String,
+        String,
     )>,
     Json(request): Json<BacnetCalendarDetailsCommand>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -2323,7 +2334,9 @@ async fn read_bacnet_calendar_details(
         || request.offset > 512
         || !(1..=16).contains(&request.limit)
     {
-        return Err(ApiError::BadRequest("Invalid BACnet Calendar detail bounds"));
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet Calendar detail bounds",
+        ));
     }
     let key = SupervisorStationKey {
         project_id: project_id.clone(),
@@ -4365,9 +4378,10 @@ mod tests {
 
     #[test]
     fn bacnet_schedule_discovery_request_is_device_scoped_and_rejects_extra_fields() {
-        let request: BacnetScheduleDiscoverCommand =
-            serde_json::from_value(serde_json::json!({"device_instance": 123, "offset": 0, "limit": 8}))
-                .expect("Schedule Import is device-scoped");
+        let request: BacnetScheduleDiscoverCommand = serde_json::from_value(
+            serde_json::json!({"device_instance": 123, "offset": 0, "limit": 8}),
+        )
+        .expect("Schedule Import is device-scoped");
         assert_eq!(request.device_instance, 123);
         assert!(serde_json::from_value::<BacnetScheduleDiscoverCommand>(
             serde_json::json!({"device_instance": 123, "offset": 0, "limit": 8, "object_type": 17})
@@ -4377,13 +4391,13 @@ mod tests {
 
     #[test]
     fn bacnet_calendar_details_request_is_object_scoped_and_rejects_arbitrary_properties() {
-        let request: BacnetCalendarDetailsCommand =
-            serde_json::from_value(serde_json::json!({
-                "device_instance": 123,
-                "object_instance": 4,
-                "offset": 8,
-                "limit": 8
-            })).expect("Calendar Date_List page request");
+        let request: BacnetCalendarDetailsCommand = serde_json::from_value(serde_json::json!({
+            "device_instance": 123,
+            "object_instance": 4,
+            "offset": 8,
+            "limit": 8
+        }))
+        .expect("Calendar Date_List page request");
         assert_eq!(request.device_instance, 123);
         assert_eq!(request.object_instance, 4);
         assert_eq!(request.offset, 8);
