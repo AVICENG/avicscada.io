@@ -3244,11 +3244,10 @@ impl HostControlRequest {
                 if property_id > 4_194_303 {
                     return Err(HostControlError::InvalidPayload);
                 }
-                HostControlOperation::ReadBacnetScheduleDetails {
-                installation_id, project_id, station_id, driver_instance_id,
-                device_instance, object_instance, timeout_ms,
-                exception_offset, exception_limit,
-            } => {
+                HostControlOperation::ReadBacnetCalendarDetails {
+                    installation_id, project_id, station_id, driver_instance_id,
+                    device_instance, object_instance, timeout_ms, offset, limit,
+                } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else if let Some((table, _)) = instance_state.as_ref() {
