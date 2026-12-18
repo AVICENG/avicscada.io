@@ -12,7 +12,7 @@
 
 use avic_engineering_core::{
     bacnet_manager_contract::niagara_point_manager_parity::{
-        to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
+        html5_to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
     },
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
@@ -1195,7 +1195,7 @@ fn validate_bacnet_import_property(
         } else {
             (false, -6, None)
         };
-    if property_is_array != candidate.array_index.is_some()
+    if (candidate.array_index.is_some() && !property_is_array)
         || !bacnet_scalar_matches_niagara_proposal(
             candidate.scalar,
             candidate.object_type,
@@ -4464,6 +4464,33 @@ mod tests {
             .is_err(),
             "request must not allow arbitrary BACnet property probes"
         );
+    }
+
+    #[test]
+    fn bacnet_html5_import_accepts_string_point_for_unindexed_array_property() {
+        let candidate = bacnet_import_candidate(None);
+        let mut string_candidate = candidate.clone();
+        string_candidate.niagara_type = "BStringPoint".into();
+        string_candidate.scalar = ScalarType::String;
+        let discovered = serde_json::json!({
+            "object_type": 0,
+            "object_instance": 7,
+            "properties": [{
+                "property_id": 87,
+                "status": "success",
+                "property_metadata": {
+                    "is_array": true,
+                    "asn_type": -2,
+                    "niagara_type": "bacnet:BacnetPriorityValue"
+                },
+                "typed_value": [
+                    {"value_type": "unsigned", "value": 8},
+                    {"value_type": "unsigned", "value": 16}
+                ]
+            }]
+        });
+        string_candidate.property_id = 87;
+        assert!(validate_bacnet_import_property(&string_candidate, &discovered, None).is_ok());
     }
 
     #[test]
