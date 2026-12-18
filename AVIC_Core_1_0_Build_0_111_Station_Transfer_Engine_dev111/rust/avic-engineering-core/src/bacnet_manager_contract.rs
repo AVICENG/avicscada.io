@@ -3358,7 +3358,7 @@ pub mod niagara_point_manager_parity {
         let mut out = Vec::new();
 
         match candidate.asn_type {
-            0 | -1 | -3 | -4 | -5 => return out,
+            0 | -1 | -3 => return out,
             -2 => {
                 if !candidate.array_index.is_some_and(|index| index > 0) {
                     return out;
@@ -3419,7 +3419,7 @@ pub mod niagara_point_manager_parity {
     pub struct PointLearnIdentity {
         pub object_type: u32,
         pub object_instance: u32,
-        pub property_identifier: String,
+        pub property_id: u32,
         pub array_index: Option<u32>,
     }
 
@@ -3431,7 +3431,7 @@ pub mod niagara_point_manager_parity {
         pub has_bacnet_proxy_extension: bool,
         pub object_type: u32,
         pub object_instance: u32,
-        pub property_identifier: String,
+        pub property_id: u32,
         pub array_index: Option<u32>,
     }
 
@@ -3445,7 +3445,7 @@ pub mod niagara_point_manager_parity {
             && existing.has_bacnet_proxy_extension
             && candidate.object_type == existing.object_type
             && candidate.object_instance == existing.object_instance
-            && candidate.property_identifier == existing.property_identifier
+            && candidate.property_id == existing.property_id
             && candidate.array_index == existing.array_index
     }
 
@@ -3457,7 +3457,7 @@ pub mod niagara_point_manager_parity {
             PointLearnCandidate {
                 object_type,
                 property_id: 85,
-                property_identifier: "presentValue".into(),
+                property_id: 85,
                 array_index: None,
                 asn_type,
                 declared_type: None,
@@ -3536,6 +3536,14 @@ pub mod niagara_point_manager_parity {
             assert!(to_types(&candidate(0, 0)).is_empty());
             assert!(to_types(&candidate(0, -1)).is_empty());
             assert!(to_types(&candidate(0, -3)).is_empty());
+            assert_eq!(
+                to_types(&candidate(0, -4)),
+                vec![LearnTargetType::StringPoint, LearnTargetType::StringWritable]
+            );
+            assert_eq!(
+                to_types(&candidate(0, -5)),
+                vec![LearnTargetType::StringPoint, LearnTargetType::StringWritable]
+            );
             let mut array = candidate(1, -2);
             assert!(to_types(&array).is_empty());
             array.array_index = Some(0);
@@ -3596,7 +3604,7 @@ pub mod niagara_point_manager_parity {
             other.array_index = Some(1);
             assert!(!is_existing(&candidate, &other));
             other = existing.clone();
-            other.property_identifier = "reliability".into();
+            other.property_id = 103;
             assert!(!is_existing(&candidate, &other));
             other = existing.clone();
             other.object_instance = 18;
