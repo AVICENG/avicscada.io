@@ -1722,6 +1722,8 @@ pub enum HostControlOperation {
         device_instance: u64,
         object_instance: u64,
         timeout_ms: u64,
+        exception_offset: u64,
+        exception_limit: u64,
     },
     ReadBacnetPoint {
         installation_id: String,
@@ -2520,21 +2522,40 @@ fn run_bacnet_point_worker_command(
         "schedule_details_result" => {
             let device_instance = worker_payload.get("device_instance").and_then(Value::as_u64);
             let object_instance = worker_payload.get("object_instance").and_then(Value::as_u64);
-            let valid_detail = |key: &str, property_id: u64| {
-                payload.get(key).is_some_and(|detail| {
-                    detail.get("property_id").and_then(Value::as_u64) == Some(property_id)
-                        && matches!(
-                            detail.get("status").and_then(Value::as_str),
-                            Some("success" | "read_error")
-                        )
-                        && (detail.get("status").and_then(Value::as_str) != Some("success")
-                            || detail.get("typed_value").is_some_and(Value::is_object))
-                })
-            };
+            let weekly_valid = payload.get("weekly_schedule").is_some_and(|detail| {
+                detail.get("property_id").and_then(Value::as_u64) == Some(123)
+                    && matches!(detail.get("status").and_then(Value::as_str), Some("success" | "read_error"))
+                    && (detail.get("status").and_then(Value::as_str) != Some("success")
+                        || detail.get("typed_value").is_some_and(Value::is_object))
+            });
+            let exception_count = payload.get("exception_count").and_then(Value::as_u64);
+            let exception_offset = payload.get("exception_offset").and_then(Value::as_u64);
+            let exception_next = payload.get("exception_next_offset").and_then(Value::as_u64);
+            let exception_complete = payload.get("exception_complete").and_then(Value::as_bool);
+            let events = payload.get("exception_events").and_then(Value::as_array);
+            let requested_offset = worker_payload.get("exception_offset").and_then(Value::as_u64);
+            let requested_limit = worker_payload.get("exception_limit").and_then(Value::as_u64);
+            let events_valid = events.is_some_and(|rows| {
+                rows.len() <= requested_limit.unwrap_or(0) as usize
+                    && rows.iter().enumerate().all(|(index, row)| {
+                        row.get("array_index").and_then(Value::as_u64)
+                            == requested_offset.map(|offset| offset + index as u64 + 1)
+                            && matches!(row.get("status").and_then(Value::as_str), Some("success" | "read_error"))
+                            && (row.get("status").and_then(Value::as_str) != Some("success")
+                                || row.get("typed_value").is_some_and(Value::is_object))
+                    })
+            });
             if payload.get("device_instance").and_then(Value::as_u64) != device_instance
                 || payload.get("object_instance").and_then(Value::as_u64) != object_instance
-                || !valid_detail("weekly_schedule", 123)
-                || !valid_detail("exception_schedule", 38)
+                || !weekly_valid
+                || exception_count.is_none_or(|value| value > 512)
+                || exception_offset != requested_offset
+                || exception_offset.is_none_or(|value| value > exception_count.unwrap_or(0))
+                || exception_next != exception_offset.zip(events.map(|rows| rows.len() as u64))
+                    .map(|(offset, count)| offset + count)
+                || exception_complete != exception_next.zip(exception_count)
+                    .map(|(next, count)| next >= count)
+                || !events_valid
             {
                 return Err("bacnet_schedule_details_result_invalid");
             }
@@ -3038,7 +3059,7 @@ impl HostControlRequest {
             }
             "read_bacnet_schedule_details"
                 if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 7
+                    && payload.len() == 9
                     && [
                         "installation_id",
                         "project_id",
@@ -3047,6 +3068,8 @@ impl HostControlRequest {
                         "device_instance",
                         "object_instance",
                         "timeout_ms",
+                        "exception_offset",
+                        "exception_limit",
                     ]
                     .iter()
                     .all(|key| payload.contains_key(*key)) =>
@@ -3064,6 +3087,12 @@ impl HostControlRequest {
                     .ok_or(HostControlError::InvalidPayload)?;
                 let timeout_ms = payload.get("timeout_ms").and_then(Value::as_u64)
                     .ok_or(HostControlError::InvalidPayload)?;
+                let exception_offset = payload.get("exception_offset").and_then(Value::as_u64)
+                    .filter(|value| *value <= 512)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let exception_limit = payload.get("exception_limit").and_then(Value::as_u64)
+                    .filter(|value| (1..=16).contains(value))
+                    .ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_point_probe(device_instance, timeout_ms, Some(17), Some(object_instance))?;
                 HostControlOperation::ReadBacnetScheduleDetails {
                     installation_id: identifier("installation_id")?,
@@ -3073,6 +3102,8 @@ impl HostControlRequest {
                     device_instance,
                     object_instance,
                     timeout_ms,
+                    exception_offset,
+                    exception_limit,
                 }
             }
             "discover_bacnet_point_array_elements"
@@ -3127,6 +3158,7 @@ impl HostControlRequest {
                 HostControlOperation::ReadBacnetScheduleDetails {
                 installation_id, project_id, station_id, driver_instance_id,
                 device_instance, object_instance, timeout_ms,
+                exception_offset, exception_limit,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
@@ -3138,7 +3170,9 @@ impl HostControlRequest {
                         serde_json::json!({
                             "device_instance": device_instance,
                             "object_instance": object_instance,
-                            "timeout_ms": timeout_ms
+                            "timeout_ms": timeout_ms,
+                            "exception_offset": exception_offset,
+                            "exception_limit": exception_limit
                         }),
                         Some((17, object_instance)),
                     )
