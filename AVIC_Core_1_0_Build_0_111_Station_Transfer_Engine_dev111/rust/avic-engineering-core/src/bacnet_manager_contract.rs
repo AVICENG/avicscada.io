@@ -3222,3 +3222,350 @@ mod niagara_poll_scheduler_contract_tests {
         assert!(niagara_split_failed_poll_list(&batch, 1, 1).is_none());
     }
 }
+
+
+/// Verified Niagara 4.7 BACnet Point Manager / PointLearn semantics, expressed
+/// as native Rust contracts. Source: bacnet-wb.jar classes
+/// BBacnetPointManager and PointLearn (niagara.zip). This is metadata and
+/// engineering policy only; protocol I/O remains in the BACnet C Worker.
+pub mod niagara_point_manager_parity {
+    /// Exact Niagara Point Manager column order (18 columns).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum PointManagerColumn {
+        Path,
+        Name,
+        Type,
+        Value,
+        Enabled,
+        ObjectId,
+        Property,
+        Index,
+        TuningPolicy,
+        DataType,
+        ReadStatus,
+        WriteStatus,
+        DeviceFacets,
+        Facets,
+        Conversion,
+        ReadValue,
+        WriteValue,
+        FaultCause,
+    }
+
+    pub const NIAGARA_POINT_MANAGER_COLUMNS: [PointManagerColumn; 18] = [
+        PointManagerColumn::Path,
+        PointManagerColumn::Name,
+        PointManagerColumn::Type,
+        PointManagerColumn::Value,
+        PointManagerColumn::Enabled,
+        PointManagerColumn::ObjectId,
+        PointManagerColumn::Property,
+        PointManagerColumn::Index,
+        PointManagerColumn::TuningPolicy,
+        PointManagerColumn::DataType,
+        PointManagerColumn::ReadStatus,
+        PointManagerColumn::WriteStatus,
+        PointManagerColumn::DeviceFacets,
+        PointManagerColumn::Facets,
+        PointManagerColumn::Conversion,
+        PointManagerColumn::ReadValue,
+        PointManagerColumn::WriteValue,
+        PointManagerColumn::FaultCause,
+    ];
+
+    /// Niagara component choices returned by PointLearn.toTypes().
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum LearnTargetType {
+        NumericPoint,
+        NumericWritable,
+        BooleanPoint,
+        BooleanWritable,
+        EnumPoint,
+        EnumWritable,
+        StringPoint,
+        StringWritable,
+    }
+
+    /// The discovery facts used by Niagara PointLearn.toTypes().
+    /// ASN values are the PropertyInfo/AsnConst numeric tags from bacnet-rt.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct PointLearnCandidate {
+        pub object_type: u32,
+        pub property_id: u32,
+        pub property_identifier: String,
+        pub array_index: Option<u32>,
+        pub asn_type: i32,
+        pub declared_type: Option<String>,
+    }
+
+    fn append_numeric(out: &mut Vec<LearnTargetType>, writable_first: bool) {
+        if writable_first {
+            out.extend([LearnTargetType::NumericWritable, LearnTargetType::NumericPoint]);
+        } else {
+            out.extend([LearnTargetType::NumericPoint, LearnTargetType::NumericWritable]);
+        }
+    }
+
+    fn append_boolean(out: &mut Vec<LearnTargetType>, writable_first: bool) {
+        if writable_first {
+            out.extend([LearnTargetType::BooleanWritable, LearnTargetType::BooleanPoint]);
+        } else {
+            out.extend([LearnTargetType::BooleanPoint, LearnTargetType::BooleanWritable]);
+        }
+    }
+
+    fn append_enum(out: &mut Vec<LearnTargetType>, writable_first: bool) {
+        if writable_first {
+            out.extend([LearnTargetType::EnumWritable, LearnTargetType::EnumPoint]);
+        } else {
+            out.extend([LearnTargetType::EnumPoint, LearnTargetType::EnumWritable]);
+        }
+    }
+
+    fn append_string(out: &mut Vec<LearnTargetType>) {
+        out.extend([LearnTargetType::StringPoint, LearnTargetType::StringWritable]);
+    }
+
+    /// Reproduces Niagara's ordered PointLearn.toTypes() decision tree.
+    ///
+    /// ASN 0 and constructed/list/choice/ANY values do not produce a target.
+    /// ARRAY values require a positive array index. Scalar values use the
+    /// declared PropertyInfo ASN type; enumerated BacnetBinaryPv is offered as
+    /// Boolean before Enum. The writable-first preference is Niagara's object
+    /// type rule, not evidence that a remote object accepted a write.
+    pub fn to_types(candidate: &PointLearnCandidate) -> Vec<LearnTargetType> {
+        let object_type = candidate.object_type;
+        let mut out = Vec::new();
+
+        match candidate.asn_type {
+            0 | -1 | -3 | -4 | -5 => return out,
+            -2 => {
+                if !candidate.array_index.is_some_and(|index| index > 0) {
+                    return out;
+                }
+                match object_type {
+                    1 | 2 => {
+                        append_numeric(&mut out, true);
+                        append_boolean(&mut out, true);
+                        append_enum(&mut out, true);
+                    }
+                    4 | 5 => {
+                        append_boolean(&mut out, true);
+                        append_enum(&mut out, true);
+                        append_numeric(&mut out, true);
+                    }
+                    14 | 19 => {
+                        append_enum(&mut out, true);
+                        append_numeric(&mut out, true);
+                        append_boolean(&mut out, true);
+                    }
+                    _ => {
+                        append_numeric(&mut out, false);
+                        append_boolean(&mut out, false);
+                        append_enum(&mut out, false);
+                    }
+                }
+                append_string(&mut out);
+                return out;
+            }
+            _ => {}
+        }
+
+        // Niagara prefers Writable first for Analog Output (1), Binary Output
+        // (4), and Multi-state Output (14); all other object types prefer Point.
+        let writable_first = matches!(object_type, 1 | 4 | 14);
+        match candidate.asn_type {
+            1 => append_boolean(&mut out, writable_first),
+            2 | 3 => {
+                append_enum(&mut out, writable_first);
+                append_boolean(&mut out, writable_first);
+            }
+            4 | 5 => append_numeric(&mut out, writable_first),
+            6 | 7 | 8 | 10 | 11 | 12 => append_string(&mut out),
+            9 => {
+                if candidate.declared_type.as_deref() == Some("bacnet:BacnetBinaryPv") {
+                    append_boolean(&mut out, writable_first);
+                }
+                append_enum(&mut out, writable_first);
+            }
+            // Niagara's default branch falls back to String Point/Writable.
+            _ => append_string(&mut out),
+        }
+        out
+    }
+
+    /// BACnet identity of a discovered PointLearn row.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct PointLearnIdentity {
+        pub object_type: u32,
+        pub object_instance: u32,
+        pub property_identifier: String,
+        pub array_index: Option<u32>,
+    }
+
+    /// Existing component identity. Non-BACnet proxy extensions are explicitly
+    /// excluded rather than being cast to a BACnet proxy extension.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct ExistingBacnetPointIdentity {
+        pub is_control_point: bool,
+        pub has_bacnet_proxy_extension: bool,
+        pub object_type: u32,
+        pub object_instance: u32,
+        pub property_identifier: String,
+        pub array_index: Option<u32>,
+    }
+
+    /// Mirrors PointLearn.isExisting(): component must be a ControlPoint with
+    /// BacnetProxyExt and all three remote identity fields must match exactly.
+    pub fn is_existing(
+        candidate: &PointLearnIdentity,
+        existing: &ExistingBacnetPointIdentity,
+    ) -> bool {
+        existing.is_control_point
+            && existing.has_bacnet_proxy_extension
+            && candidate.object_type == existing.object_type
+            && candidate.object_instance == existing.object_instance
+            && candidate.property_identifier == existing.property_identifier
+            && candidate.array_index == existing.array_index
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn candidate(object_type: u32, asn_type: i32) -> PointLearnCandidate {
+            PointLearnCandidate {
+                object_type,
+                property_id: 85,
+                property_identifier: "presentValue".into(),
+                array_index: None,
+                asn_type,
+                declared_type: None,
+            }
+        }
+
+        #[test]
+        fn point_manager_columns_match_niagara_order_and_count() {
+            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS.len(), 18);
+            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[0], PointManagerColumn::Path);
+            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[4], PointManagerColumn::Enabled);
+            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[9], PointManagerColumn::DataType);
+            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[17], PointManagerColumn::FaultCause);
+        }
+
+        #[test]
+        fn scalar_type_choices_follow_niagara_asn_and_output_preference() {
+            assert_eq!(
+                to_types(&candidate(0, 4)),
+                vec![LearnTargetType::NumericPoint, LearnTargetType::NumericWritable]
+            );
+            assert_eq!(
+                to_types(&candidate(1, 4)),
+                vec![LearnTargetType::NumericWritable, LearnTargetType::NumericPoint]
+            );
+            assert_eq!(
+                to_types(&candidate(3, 1)),
+                vec![LearnTargetType::BooleanPoint, LearnTargetType::BooleanWritable]
+            );
+            assert_eq!(
+                to_types(&candidate(2, 2)),
+                vec![
+                    LearnTargetType::EnumPoint,
+                    LearnTargetType::EnumWritable,
+                    LearnTargetType::BooleanPoint,
+                    LearnTargetType::BooleanWritable
+                ]
+            );
+        }
+
+        #[test]
+        fn binary_present_value_enum_offers_boolean_before_enum() {
+            let mut item = candidate(5, 9);
+            item.declared_type = Some("bacnet:BacnetBinaryPv".into());
+            assert_eq!(
+                to_types(&item),
+                vec![
+                    LearnTargetType::BooleanPoint,
+                    LearnTargetType::BooleanWritable,
+                    LearnTargetType::EnumPoint,
+                    LearnTargetType::EnumWritable
+                ]
+            );
+        }
+
+        #[test]
+        fn constructed_and_unindexed_array_properties_are_not_learnable() {
+            assert!(to_types(&candidate(0, 0)).is_empty());
+            assert!(to_types(&candidate(0, -1)).is_empty());
+            assert!(to_types(&candidate(0, -3)).is_empty());
+            let mut array = candidate(1, -2);
+            assert!(to_types(&array).is_empty());
+            array.array_index = Some(0);
+            assert!(to_types(&array).is_empty());
+        }
+
+        #[test]
+        fn indexed_array_type_order_matches_object_class() {
+            let mut array = candidate(1, -2);
+            array.array_index = Some(1);
+            assert_eq!(
+                to_types(&array),
+                vec![
+                    LearnTargetType::NumericWritable,
+                    LearnTargetType::NumericPoint,
+                    LearnTargetType::BooleanWritable,
+                    LearnTargetType::BooleanPoint,
+                    LearnTargetType::EnumWritable,
+                    LearnTargetType::EnumPoint,
+                    LearnTargetType::StringPoint,
+                    LearnTargetType::StringWritable
+                ]
+            );
+            array.object_type = 6;
+            assert_eq!(
+                to_types(&array),
+                vec![
+                    LearnTargetType::NumericPoint,
+                    LearnTargetType::NumericWritable,
+                    LearnTargetType::BooleanPoint,
+                    LearnTargetType::BooleanWritable,
+                    LearnTargetType::EnumPoint,
+                    LearnTargetType::EnumWritable,
+                    LearnTargetType::StringPoint,
+                    LearnTargetType::StringWritable
+                ]
+            );
+        }
+
+        #[test]
+        fn existing_point_requires_exact_object_property_and_array_identity() {
+            let candidate = PointLearnIdentity {
+                object_type: 0,
+                object_instance: 17,
+                property_identifier: "presentValue".into(),
+                array_index: None,
+            };
+            let existing = ExistingBacnetPointIdentity {
+                is_control_point: true,
+                has_bacnet_proxy_extension: true,
+                object_type: 0,
+                object_instance: 17,
+                property_identifier: "presentValue".into(),
+                array_index: None,
+            };
+            assert!(is_existing(&candidate, &existing));
+            let mut other = existing.clone();
+            other.array_index = Some(1);
+            assert!(!is_existing(&candidate, &other));
+            other = existing.clone();
+            other.property_identifier = "reliability".into();
+            assert!(!is_existing(&candidate, &other));
+            other = existing.clone();
+            other.object_instance = 18;
+            assert!(!is_existing(&candidate, &other));
+            other = existing.clone();
+            other.has_bacnet_proxy_extension = false;
+            assert!(!is_existing(&candidate, &other));
+        }
+    }
+}
