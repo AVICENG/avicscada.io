@@ -1744,6 +1744,18 @@ mod tests {
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Numeric);
         assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::PresentValue);
 
+        // Niagara maps BACnet Unsigned/Integer/Enumerated to BEnumSchedule,
+        // Real/Double to BNumericSchedule, and all other non-null ASN types
+        // to BStringSchedule.
+        let unsigned = serde_json::json!({"value_type": "unsigned", "value": 2});
+        let inferred =
+            infer_bacnet_schedule_value_kind(None, Some(&unsigned), None, None, false);
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Enumerated);
+
+        let date = serde_json::json!({"value_type": "date", "value": "2026-12-18"});
+        let inferred = infer_bacnet_schedule_value_kind(None, Some(&date), None, None, false);
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::String);
+
         let unknown = serde_json::json!({"value_type": "weekly_schedule", "value": []});
         let inferred = infer_bacnet_schedule_value_kind(None, None, Some(&unknown), None, true);
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Unknown);
