@@ -4236,10 +4236,18 @@ pub mod niagara_device_learn_parity {
     }
 
     /// Device Learn's additional Use COV cell is derived from the device's
-    /// Services_Supported bit named subscribeCov. It is not inferred from a
-    /// point's COV subscription state.
+    /// Services_Supported subscribeCov bit at Niagara's bit index 5. It is not
+    /// inferred from a point's COV subscription state.
+    pub const NIAGARA_SUBSCRIBE_COV_BIT_INDEX: usize = 5;
+
     pub fn use_cov_from_services_supported(subscribe_cov_supported: bool) -> bool {
         subscribe_cov_supported
+    }
+
+    pub fn use_cov_from_services_supported_bits(bits: &[bool]) -> bool {
+        bits.get(NIAGARA_SUBSCRIBE_COV_BIT_INDEX)
+            .copied()
+            .unwrap_or(false)
     }
 
     #[cfg(test)]
@@ -4336,6 +4344,13 @@ pub mod niagara_device_learn_parity {
         fn use_cov_is_taken_from_services_supported_subscribe_cov_bit() {
             assert!(use_cov_from_services_supported(true));
             assert!(!use_cov_from_services_supported(false));
+            assert_eq!(NIAGARA_SUBSCRIBE_COV_BIT_INDEX, 5);
+            assert!(use_cov_from_services_supported_bits(&[
+                false, false, false, false, false, true
+            ]));
+            assert!(!use_cov_from_services_supported_bits(&[
+                false, false, false, false, false
+            ]));
         }
     }
 }
