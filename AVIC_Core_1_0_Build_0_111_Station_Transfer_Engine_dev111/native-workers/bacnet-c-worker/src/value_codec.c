@@ -76,14 +76,6 @@ static json_t *schedule_primitive_value(const BACNET_PRIMITIVE_DATA_VALUE *value
         case BACNET_APPLICATION_TAG_ENUMERATED:
             type = "enumerated";
             item = json_integer((json_int_t)value->type.Enumerated); break;
-        case BACNET_APPLICATION_TAG_CHARACTER_STRING: {
-            char *utf8 = characterstring_utf8_strdup(&value->type.Character_String);
-            if (!utf8) { json_decref(result); return NULL; }
-            type = "character_string";
-            item = json_string(utf8);
-            free(utf8);
-            break;
-        }
         default:
             json_decref(result); return NULL;
     }
