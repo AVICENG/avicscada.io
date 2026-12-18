@@ -130,6 +130,31 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     });
     assert.deepEqual(primaryValueProperties, [112,36,42,17,92,125,141,141,141,208,85],
       "Workbench Learn table must use Niagara's object-type-specific primary property IDs");
+    const niagaraPointNames = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return {
+        presentValue:module.bacnetLearnDefaultPointName(
+          {object_type:0,object_instance:7},85,"presentValue",null,""
+        ),
+        description:module.bacnetLearnDefaultPointName(
+          {object_type:0,object_instance:7},28,"description",null,""
+        ),
+        arrayElement:module.bacnetLearnDefaultPointName(
+          {object_type:1,object_instance:12},87,"priorityArray",2,""
+        ),
+        namedObject:module.bacnetLearnDefaultPointName(
+          {object_type:0,object_instance:7},85,"presentValue",null,"AHU/Zone 1"
+        ),
+        escapedLeadingDigit:module.bacnetLearnSlotPathEscape("1Pump")
+      };
+    });
+    assert.deepEqual(niagaraPointNames,{
+      presentValue:"analogInput$3a7",
+      description:"analogInput$3a7$2ddescription",
+      arrayElement:"analogOutput$3a12$2dpriorityArray_2",
+      namedObject:"AHU$2eZone$201",
+      escapedLeadingDigit:"$31Pump"
+    },"PointLearn naming must use object identifier tags, property tags and SlotPath.escape");
     const niagaraTypeCandidates = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
       const labels = (objectType,asnType,type="",index=null) =>
