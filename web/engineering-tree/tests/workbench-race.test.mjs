@@ -187,6 +187,24 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       constructed:[],
       list:[],
     },"Workbench must reproduce Niagara PointLearn.toTypes candidate order and early exits");
+    const niagaraFacetRules = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      const facets = [
+        {property_id:106,name:"resolution",status:"success",typed_value:{value:0.1}},
+        {property_id:69,name:"min",status:"success",typed_value:{value:0}},
+        {property_id:65,name:"max",status:"success",typed_value:{value:100}},
+        {property_id:117,name:"units",status:"success",typed_value:{value:62}},
+        {property_id:87,name:"priPV",status:"success",typed_value:{value:true}},
+      ];
+      const ids = control => module.bacnetLearnPropertyFacetRows(
+        {facet_control:control},facets
+      ).map(item=>item.property_id);
+      return {no:ids("no"),units:ids("units"),all:ids("all"),enumeration:ids("enum")};
+    });
+    assert.deepEqual(niagaraFacetRules,{
+      no:[],units:[117],all:[106,69,65,117],enumeration:[106,69,65,117]
+    },"PointLearn must apply Niagara PropertyInfo.facetControl and keep priPV outside point facets");
+
     const importability = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
       return {
