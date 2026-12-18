@@ -2396,6 +2396,13 @@ fn run_bacnet_point_worker_command(
                 .ok_or("bacnet_schedule_device_missing")?;
             let revision = payload.get("protocol_revision").and_then(Value::as_u64);
             let object_count = payload.get("object_count").and_then(Value::as_u64);
+            let page_offset = payload.get("page_offset").and_then(Value::as_u64);
+            let page_limit = payload.get("page_limit").and_then(Value::as_u64);
+            let scanned_count = payload.get("scanned_count").and_then(Value::as_u64);
+            let next_offset = payload.get("next_offset").and_then(Value::as_u64);
+            let complete = payload.get("complete").and_then(Value::as_bool);
+            let requested_offset = worker_payload.get("offset").and_then(Value::as_u64);
+            let requested_limit = worker_payload.get("limit").and_then(Value::as_u64);
             let schedules = payload.get("schedule_count").and_then(Value::as_u64);
             let calendars = payload.get("calendar_count").and_then(Value::as_u64);
             let objects = payload.get("objects").and_then(Value::as_array);
@@ -2457,6 +2464,13 @@ fn run_bacnet_point_worker_command(
             if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
                 || revision.is_none_or(|value| value > 255)
                 || object_count.is_none_or(|value| value > 4096)
+                || page_offset != requested_offset
+                || page_limit != requested_limit
+                || requested_offset.is_none_or(|value| value > object_count.unwrap_or(0))
+                || requested_limit.is_none_or(|value| !(1..=32).contains(&value))
+                || scanned_count.is_none_or(|value| value > requested_limit.unwrap_or(0))
+                || next_offset != requested_offset.zip(scanned_count).map(|(offset, count)| offset + count)
+                || complete != next_offset.zip(object_count).map(|(next, total)| next >= total)
                 || schedules.is_none_or(|value| value > object_count.unwrap_or(0))
                 || calendars.is_none_or(|value| value > object_count.unwrap_or(0))
                 || schedules.unwrap_or(0) + calendars.unwrap_or(0)
