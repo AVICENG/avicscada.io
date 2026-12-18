@@ -10,6 +10,10 @@ use crate::point_dependency_index::{
     StationFbdCompileError,
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
+use crate::bacnet_schedule_import::{
+    promote_schedule_import_batch, BacnetCalendarImportCandidate, BacnetScheduleImportRecord,
+};
+
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, BacnetProxyExt,
     Device, DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
@@ -180,6 +184,18 @@ pub struct DiscoveryInboxBatch {
     pub observations: Vec<DiscoveryObservation>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetScheduleImportPromotionBatch {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub expected_generation: String,
+    pub expected_document_revision: u64,
+    pub expected_station_revision: u64,
+    pub calendars: Vec<BacnetCalendarImportCandidate>,
+    pub schedules: Vec<BacnetScheduleImportRecord>,
+}
+
 #[derive(Clone, Debug)]
 pub struct TransactionalEngineeringStore {
     inner: TransactionManifestStore,
@@ -218,6 +234,51 @@ impl TransactionalEngineeringStore {
         self.inner
             .load_transaction(transaction_id)
             .map_err(EngineeringSnapshotStoreError::Transaction)
+    }
+
+    /// Promote Niagara Learn Schedule/Calendar rows into the canonical Station
+    /// resource and commit the complete Engineering snapshot in one generation.
+    /// This is the persistence boundary used by the authorized API command.
+    pub fn promote_bacnet_schedule_import(
+        &self,
+        transaction_id: &str,
+        batch: &BacnetScheduleImportPromotionBatch,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidActor);
+        }
+        let (generation, mut snapshot, _) = self
+            .load_current(registry)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule Import requires a committed Engineering generation".into()
+            ))?;
+        if generation != batch.expected_generation
+            || snapshot.project.id != batch.project_id
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Schedule Import generation or Project identity conflict".into()
+            ));
+        }
+        let document_index = snapshot.stations.iter().position(|document| {
+            document.project_id == batch.project_id
+                && document.application_id == batch.application_id
+        }).ok_or_else(|| EngineeringSnapshotStoreError::MissingResource(
+            format!("station/{}/{}", batch.project_id, batch.application_id)
+        ))?;
+        let proposed = promote_schedule_import_batch(
+            &snapshot.stations[document_index],
+            &batch.station_id,
+            &batch.calendars,
+            &batch.schedules,
+            batch.expected_document_revision,
+            batch.expected_station_revision,
+        ).map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(
+            format!("BACnet Schedule Import promotion rejected: {error:?}")
+        ))?;
+        snapshot.stations[document_index] = proposed;
+        self.commit(transaction_id, Some(&generation), &snapshot, actor, registry)
     }
 
     /// One-time import of a caller-supplied, already-consistent legacy snapshot.
