@@ -494,6 +494,13 @@ pub fn validate_station_document(
             .map(|s| {
                 s.networks.len()
                     + s.points.len()
+                    + s.schedules.len()
+                    + s.calendars.len()
+                    + s.schedules.iter().map(|schedule| {
+                        schedule.exception_events.len()
+                            + schedule.weekly_schedule.days.iter().map(Vec::len).sum::<usize>()
+                    }).sum::<usize>()
+                    + s.calendars.iter().map(|calendar| calendar.entries.len()).sum::<usize>()
                     + s.networks
                         .iter()
                         .map(|n| {
@@ -702,6 +709,7 @@ pub fn validate_station_document(
                             })
                     )
                 })
+                || station.points.iter().any(|point| point.id == schedule.id)
                 || !imported_objects.insert((schedule.device_instance, 17, schedule.object_instance))
                 || !station.networks.iter().flat_map(|network| network.drivers.iter())
                     .filter(|driver| manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
@@ -718,6 +726,7 @@ pub fn validate_station_document(
                 || calendar.object_instance > 4_194_302
                 || calendar.description.as_ref().is_some_and(|value| value.len() > 4096)
                 || calendar.entries.len() > crate::bacnet_schedule_import::MAX_CALENDAR_ENTRIES
+                || station.points.iter().any(|point| point.id == calendar.id)
                 || !imported_objects.insert((calendar.device_instance, 6, calendar.object_instance))
                 || !station.networks.iter().flat_map(|network| network.drivers.iter())
                     .filter(|driver| manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
