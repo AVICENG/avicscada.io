@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetCalendarDetailResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -257,7 +257,8 @@ async function resolveBacnetDeviceContext(managerNode) {
   }
   return {
     projectId:state.projectId, appId, stationId, networkId, driverId,
-    deviceInstance:Number(deviceMatch[1]), deviceNodeId:deviceNode.node_id
+    deviceInstance:Number(deviceMatch[1]), deviceNodeId:deviceNode.node_id,
+    deviceId:deviceNode.node_id.split("/").pop()
   };
 }
 function bacnetResultValue(record) {
@@ -952,6 +953,33 @@ async function readBacnetScheduleDetailsFromManager(managerNode,context,item,exc
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   setStatus("BACnet Schedule "+String(item.object_instance)+" · exceptions "+String(events.length),true);
 }
+async function importBacnetScheduleFromManager(managerNode,context,item,notice) {
+  if(item.object_type!==17) throw new Error("Import is available only for BACnet Schedule objects.");
+  const transactionId="bacnet-schedule-"+crypto.randomUUID().replaceAll("-","");
+  const scheduleId="bacnet.schedule."+String(context.deviceInstance)+"."+String(item.object_instance);
+  const scheduleName=String(item.name?.value??item.name?.typed_value?.value??("Schedule "+item.object_instance));
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/schedules/import",
+    {
+      transaction_id:transactionId,
+      device_id:context.deviceId,
+      schedule_id:scheduleId,
+      schedule_name:scheduleName,
+      device_instance:context.deviceInstance,
+      object_instance:item.object_instance
+    }
+  );
+  if(state.projectId!==context.projectId) return;
+  state.bacnetScheduleImportResults.set(
+    managerNode.node_id+":"+String(item.object_instance),result
+  );
+  notice.textContent="Schedule "+scheduleName+" imported into canonical Station configuration. Generation: "+String(result.generation);
+  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  setStatus("BACnet Schedule imported into Station · "+String(item.object_instance),true);
+}
 async function readBacnetCalendarDetailsFromManager(managerNode,context,item,offset=0) {
   const result=await postJson(
     "/api/v1/projects/"+encodeURIComponent(context.projectId)
@@ -1014,6 +1042,24 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
           ??detail?.schedule_default?.status??"—")
         +" | Weekly: "+JSON.stringify(detail?.weekly_schedule?.typed_value?.value??detail?.weekly_schedule?.status??"—")
         +" | Exceptions: "+JSON.stringify(detail?.exception_events||[]);
+      if(detailEntry.complete && item.object_type===17) {
+        const imported=state.bacnetScheduleImportResults.get(detailKey);
+        if(imported) {
+          const importedNote=document.createElement("span");
+          importedNote.className="notice";importedNote.textContent="Imported · "+String(imported.generation);
+          detailCell.append(importedNote);
+        } else {
+          const importButton=document.createElement("button");importButton.type="button";
+          importButton.className="discovery-action";importButton.textContent="Import into Station";
+          importButton.addEventListener("click",async()=>{
+            importButton.disabled=true;importButton.textContent="Importing…";
+            try { await importBacnetScheduleFromManager(managerNode,entry.context,item,notice); }
+            catch(error) { if(!isAbortError(error)) {notice.textContent="Schedule import failed: "+error.message;setStatus("BACnet Schedule Import: "+error.message);} }
+            finally {importButton.disabled=false;importButton.textContent="Import into Station";}
+          });
+          detailCell.append(importButton);
+        }
+      }
       if(!detailEntry.complete) {
         const nextException=document.createElement("button");nextException.type="button";
         nextException.className="secondary-button";nextException.textContent="Read next exceptions";
