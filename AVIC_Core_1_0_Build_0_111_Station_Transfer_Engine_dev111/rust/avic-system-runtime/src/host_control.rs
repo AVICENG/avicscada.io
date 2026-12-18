@@ -17,7 +17,9 @@ use avic_engineering_core::bacnet_manager_contract::{
     bacnet_schedule_reference_property_asn_types, infer_bacnet_schedule_value_kind_with_references,
     BacnetScheduleTypeEvidence, BacnetScheduleValueKind, NiagaraPollFrequency, NiagaraPollList,
 };
-use avic_engineering_core::bacnet_schedule_import::BacnetCalendarEntry;
+use avic_engineering_core::bacnet_schedule_import::{
+    BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
+};
 use avic_engineering_core::station_model::DeviceOrigin;
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
@@ -2576,7 +2578,9 @@ fn run_bacnet_point_worker_command(
                         Some("success" | "read_error")
                     )
                     && (detail.get("status").and_then(Value::as_str) != Some("success")
-                        || detail.get("typed_value").is_some_and(Value::is_object))
+                        || detail.get("typed_value").is_some_and(|typed| {
+                            BacnetWeeklySchedule::from_worker_typed_value(typed).is_ok()
+                        }))
             });
             let exception_count = payload.get("exception_count").and_then(Value::as_u64);
             let exception_offset = payload.get("exception_offset").and_then(Value::as_u64);
@@ -2600,7 +2604,7 @@ fn run_bacnet_point_worker_command(
                             )
                             && (row.get("status").and_then(Value::as_str) != Some("success")
                                 || row.get("typed_value").is_some_and(|typed| {
-                                    BacnetCalendarEntry::from_worker_typed_value(typed).is_ok()
+                                    BacnetSpecialEvent::from_worker_typed_value(typed).is_ok()
                                 }))
                     })
             });
