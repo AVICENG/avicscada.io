@@ -2443,6 +2443,16 @@ async fn import_bacnet_schedule(
             .flat_map(|network| network.drivers.iter())
             .find(|item| item.id == driver_id)
             .ok_or(ApiError::Conflict)?;
+        let manifest = document
+            .driver_catalog
+            .iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or(ApiError::Conflict)?;
+        if manifest.protocol.0 != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Schedule import requires a BACnet driver",
+            ));
+        }
         let device = driver
             .devices
             .iter()
