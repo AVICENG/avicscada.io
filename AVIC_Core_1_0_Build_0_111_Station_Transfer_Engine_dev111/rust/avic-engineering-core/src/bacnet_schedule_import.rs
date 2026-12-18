@@ -4,14 +4,13 @@
 //! validates and normalizes that envelope into immutable engineering values;
 //! it performs no protocol I/O and grants no write authority.
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use crate::station_model::{
     bacnet_device_instance_from_address, validate_station_document, validate_station_write,
     StationCalendar, StationDomainDocument, StationSchedule, StationScheduleKind,
     StationWritePrecondition,
 };
-
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub const MAX_CALENDAR_ENTRIES: usize = 512;
 pub const BACNET_WILDCARD: u8 = 255;
@@ -40,7 +39,10 @@ impl BacnetDate {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum BacnetCalendarEntry {
     Date(BacnetDate),
-    DateRange { start: BacnetDate, end: BacnetDate },
+    DateRange {
+        start: BacnetDate,
+        end: BacnetDate,
+    },
     WeekNDay {
         month: u8,
         week_of_month: u8,
@@ -90,24 +92,41 @@ impl BacnetCalendarEntry {
         match kind {
             "date" => Ok(Self::Date(date(payload)?)),
             "date_range" => {
-                let start = date(payload.get("start").ok_or(CalendarEntryError::MissingValue)?)?;
+                let start = date(
+                    payload
+                        .get("start")
+                        .ok_or(CalendarEntryError::MissingValue)?,
+                )?;
                 let end = date(payload.get("end").ok_or(CalendarEntryError::MissingValue)?)?;
                 Ok(Self::DateRange { start, end })
             }
             "week_n_day" => {
-                let month = payload.get("month").and_then(Value::as_u64)
-                    .and_then(|v| u8::try_from(v).ok()).ok_or(CalendarEntryError::InvalidWeekNDay)?;
-                let week_of_month = payload.get("week_of_month").and_then(Value::as_u64)
-                    .and_then(|v| u8::try_from(v).ok()).ok_or(CalendarEntryError::InvalidWeekNDay)?;
-                let day_of_week = payload.get("day_of_week").and_then(Value::as_u64)
-                    .and_then(|v| u8::try_from(v).ok()).ok_or(CalendarEntryError::InvalidWeekNDay)?;
+                let month = payload
+                    .get("month")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u8::try_from(v).ok())
+                    .ok_or(CalendarEntryError::InvalidWeekNDay)?;
+                let week_of_month = payload
+                    .get("week_of_month")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u8::try_from(v).ok())
+                    .ok_or(CalendarEntryError::InvalidWeekNDay)?;
+                let day_of_week = payload
+                    .get("day_of_week")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u8::try_from(v).ok())
+                    .ok_or(CalendarEntryError::InvalidWeekNDay)?;
                 if !(matches!(month, 1..=14) || month == BACNET_WILDCARD)
                     || !(matches!(week_of_month, 1..=6) || week_of_month == BACNET_WILDCARD)
                     || !(matches!(day_of_week, 1..=7) || day_of_week == BACNET_WILDCARD)
                 {
                     return Err(CalendarEntryError::InvalidWeekNDay);
                 }
-                Ok(Self::WeekNDay { month, week_of_month, day_of_week })
+                Ok(Self::WeekNDay {
+                    month,
+                    week_of_month,
+                    day_of_week,
+                })
             }
             _ => Err(CalendarEntryError::UnknownChoice),
         }
@@ -117,7 +136,11 @@ impl BacnetCalendarEntry {
         match self {
             Self::Date(date) => date.is_valid(),
             Self::DateRange { start, end } => start.is_valid() && end.is_valid(),
-            Self::WeekNDay { month, week_of_month, day_of_week } => {
+            Self::WeekNDay {
+                month,
+                week_of_month,
+                day_of_week,
+            } => {
                 (matches!(*month, 1..=14) || *month == BACNET_WILDCARD)
                     && (matches!(*week_of_month, 1..=6) || *week_of_month == BACNET_WILDCARD)
                     && (matches!(*day_of_week, 1..=7) || *day_of_week == BACNET_WILDCARD)
@@ -137,7 +160,11 @@ impl BacnetCalendarEntry {
                 "kind": "date_range",
                 "value": { "start": start, "end": end }
             }),
-            Self::WeekNDay { month, week_of_month, day_of_week } => serde_json::json!({
+            Self::WeekNDay {
+                month,
+                week_of_month,
+                day_of_week,
+            } => serde_json::json!({
                 "kind": "week_n_day",
                 "value": {
                     "month": month,
@@ -148,7 +175,6 @@ impl BacnetCalendarEntry {
         }
     }
 }
-
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "value_type", content = "value", rename_all = "snake_case")]
@@ -164,30 +190,51 @@ pub enum BacnetSchedulePrimitiveValue {
 
 impl BacnetSchedulePrimitiveValue {
     pub fn from_worker_value(value: &Value) -> Result<Self, CalendarEntryError> {
-        let kind = value.get("value_type").and_then(Value::as_str)
+        let kind = value
+            .get("value_type")
+            .and_then(Value::as_str)
             .ok_or(CalendarEntryError::WrongEnvelope)?;
         let raw = value.get("value").ok_or(CalendarEntryError::MissingValue)?;
         match kind {
             "null" if raw.is_null() => Ok(Self::Null),
-            "boolean" => raw.as_bool().map(Self::Boolean).ok_or(CalendarEntryError::WrongEnvelope),
-            "unsigned" => raw.as_u64().map(Self::Unsigned).ok_or(CalendarEntryError::WrongEnvelope),
-            "signed" => raw.as_i64().map(Self::Signed).ok_or(CalendarEntryError::WrongEnvelope),
+            "boolean" => raw
+                .as_bool()
+                .map(Self::Boolean)
+                .ok_or(CalendarEntryError::WrongEnvelope),
+            "unsigned" => raw
+                .as_u64()
+                .map(Self::Unsigned)
+                .ok_or(CalendarEntryError::WrongEnvelope),
+            "signed" => raw
+                .as_i64()
+                .map(Self::Signed)
+                .ok_or(CalendarEntryError::WrongEnvelope),
             "real" | "double" => {
-                let number = raw.as_f64().filter(|number| number.is_finite())
+                let number = raw
+                    .as_f64()
+                    .filter(|number| number.is_finite())
                     .ok_or(CalendarEntryError::WrongEnvelope)?;
                 let text = number.to_string();
-                if kind == "real" { Ok(Self::Real(text)) } else { Ok(Self::Double(text)) }
+                if kind == "real" {
+                    Ok(Self::Real(text))
+                } else {
+                    Ok(Self::Double(text))
+                }
             }
-            "enumerated" => raw.as_u64().and_then(|number| u32::try_from(number).ok())
-                .map(Self::Enumerated).ok_or(CalendarEntryError::WrongEnvelope),
+            "enumerated" => raw
+                .as_u64()
+                .and_then(|number| u32::try_from(number).ok())
+                .map(Self::Enumerated)
+                .ok_or(CalendarEntryError::WrongEnvelope),
             _ => Err(CalendarEntryError::WrongEnvelope),
         }
     }
 
     pub fn is_valid(&self) -> bool {
         match self {
-            Self::Real(value) | Self::Double(value) => value.parse::<f64>()
-                .is_ok_and(f64::is_finite),
+            Self::Real(value) | Self::Double(value) => {
+                value.parse::<f64>().is_ok_and(f64::is_finite)
+            }
             _ => true,
         }
     }
@@ -208,8 +255,8 @@ impl BacnetScheduleTime {
     }
 
     fn key(&self) -> u32 {
-        (((u32::from(self.hour) * 60 + u32::from(self.minute)) * 60
-            + u32::from(self.second)) * 100) + u32::from(self.hundredths)
+        (((u32::from(self.hour) * 60 + u32::from(self.minute)) * 60 + u32::from(self.second)) * 100)
+            + u32::from(self.hundredths)
     }
 }
 
@@ -223,13 +270,22 @@ pub struct BacnetScheduleTimeValue {
 impl BacnetScheduleTimeValue {
     fn from_worker_value(value: &Value) -> Result<Self, CalendarEntryError> {
         let time: BacnetScheduleTime = serde_json::from_value(
-            value.get("time").cloned().ok_or(CalendarEntryError::MissingValue)?
-        ).map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
+            value
+                .get("time")
+                .cloned()
+                .ok_or(CalendarEntryError::MissingValue)?,
+        )
+        .map_err(|_| CalendarEntryError::InvalidScheduleValue)?;
         let primitive = BacnetSchedulePrimitiveValue::from_worker_value(
-            value.get("value").ok_or(CalendarEntryError::MissingValue)?
+            value.get("value").ok_or(CalendarEntryError::MissingValue)?,
         )?;
-        let parsed = Self { time, value: primitive };
-        if !parsed.is_valid() { return Err(CalendarEntryError::InvalidScheduleValue); }
+        let parsed = Self {
+            time,
+            value: primitive,
+        };
+        if !parsed.is_valid() {
+            return Err(CalendarEntryError::InvalidScheduleValue);
+        }
         Ok(parsed)
     }
 
@@ -250,16 +306,29 @@ impl BacnetWeeklySchedule {
         if value.get("value_type").and_then(Value::as_str) != Some("weekly_schedule") {
             return Err(CalendarEntryError::WrongEnvelope);
         }
-        let days = value.get("value").and_then(Value::as_array)
+        let days = value
+            .get("value")
+            .and_then(Value::as_array)
             .ok_or(CalendarEntryError::MissingValue)?;
-        if days.len() != 7 { return Err(CalendarEntryError::InvalidScheduleValue); }
+        if days.len() != 7 {
+            return Err(CalendarEntryError::InvalidScheduleValue);
+        }
         let mut parsed_days = Vec::with_capacity(7);
         for day in days {
-            let values = day.as_array().ok_or(CalendarEntryError::InvalidScheduleValue)?;
-            if values.len() > 64 { return Err(CalendarEntryError::TooManyEntries); }
+            let values = day
+                .as_array()
+                .ok_or(CalendarEntryError::InvalidScheduleValue)?;
+            if values.len() > 64 {
+                return Err(CalendarEntryError::TooManyEntries);
+            }
             let mut parsed = Vec::with_capacity(values.len());
-            for value in values { parsed.push(BacnetScheduleTimeValue::from_worker_value(value)?); }
-            if parsed.windows(2).any(|pair| pair[0].time.key() >= pair[1].time.key()) {
+            for value in values {
+                parsed.push(BacnetScheduleTimeValue::from_worker_value(value)?);
+            }
+            if parsed
+                .windows(2)
+                .any(|pair| pair[0].time.key() >= pair[1].time.key())
+            {
                 return Err(CalendarEntryError::InvalidScheduleValue);
             }
             parsed_days.push(parsed);
@@ -268,11 +337,14 @@ impl BacnetWeeklySchedule {
     }
 
     pub fn is_valid(&self) -> bool {
-        self.days.len() == 7 && self.days.iter().all(|day| {
-            day.len() <= 64
-                && day.iter().all(BacnetScheduleTimeValue::is_valid)
-                && !day.windows(2).any(|pair| pair[0].time.key() >= pair[1].time.key())
-        })
+        self.days.len() == 7
+            && self.days.iter().all(|day| {
+                day.len() <= 64
+                    && day.iter().all(BacnetScheduleTimeValue::is_valid)
+                    && !day
+                        .windows(2)
+                        .any(|pair| pair[0].time.key() >= pair[1].time.key())
+            })
     }
 }
 
@@ -298,54 +370,89 @@ impl BacnetSpecialEvent {
         }
         let body = value.get("value").ok_or(CalendarEntryError::MissingValue)?;
         let period = body.get("period").ok_or(CalendarEntryError::MissingValue)?;
-        let kind = period.get("kind").and_then(Value::as_str)
+        let kind = period
+            .get("kind")
+            .and_then(Value::as_str)
             .ok_or(CalendarEntryError::UnknownChoice)?;
-        let period_value = period.get("value").ok_or(CalendarEntryError::MissingValue)?;
+        let period_value = period
+            .get("value")
+            .ok_or(CalendarEntryError::MissingValue)?;
         let period = match kind {
             "calendar_reference" => {
-                let object_type = period_value.get("object_type").and_then(Value::as_u64)
-                    .and_then(|v| u32::try_from(v).ok()).ok_or(CalendarEntryError::InvalidScheduleValue)?;
-                let instance = period_value.get("instance").and_then(Value::as_u64)
-                    .and_then(|v| u32::try_from(v).ok()).ok_or(CalendarEntryError::InvalidScheduleValue)?;
+                let object_type = period_value
+                    .get("object_type")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or(CalendarEntryError::InvalidScheduleValue)?;
+                let instance = period_value
+                    .get("instance")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok())
+                    .ok_or(CalendarEntryError::InvalidScheduleValue)?;
                 if object_type != 6 || instance > 4_194_302 {
                     return Err(CalendarEntryError::InvalidScheduleValue);
                 }
-                BacnetExceptionPeriod::CalendarReference { object_type, instance }
+                BacnetExceptionPeriod::CalendarReference {
+                    object_type,
+                    instance,
+                }
             }
             "date" | "date_range" | "week_n_day" => {
                 let envelope = serde_json::json!({
                     "value_type": "calendar_entry",
                     "value": { "kind": kind, "value": period_value }
                 });
-                BacnetExceptionPeriod::CalendarEntry(
-                    BacnetCalendarEntry::from_worker_typed_value(&envelope)?
-                )
+                BacnetExceptionPeriod::CalendarEntry(BacnetCalendarEntry::from_worker_typed_value(
+                    &envelope,
+                )?)
             }
             _ => return Err(CalendarEntryError::UnknownChoice),
         };
-        let rows = body.get("time_values").and_then(Value::as_array)
+        let rows = body
+            .get("time_values")
+            .and_then(Value::as_array)
             .ok_or(CalendarEntryError::MissingValue)?;
-        if rows.len() > 64 { return Err(CalendarEntryError::TooManyEntries); }
+        if rows.len() > 64 {
+            return Err(CalendarEntryError::TooManyEntries);
+        }
         let mut time_values = Vec::with_capacity(rows.len());
-        for row in rows { time_values.push(BacnetScheduleTimeValue::from_worker_value(row)?); }
-        let priority = body.get("priority").and_then(Value::as_u64)
-            .and_then(|v| u8::try_from(v).ok()).ok_or(CalendarEntryError::InvalidScheduleValue)?;
-        let event = Self { period, time_values, priority };
-        if !event.is_valid() { return Err(CalendarEntryError::InvalidScheduleValue); }
+        for row in rows {
+            time_values.push(BacnetScheduleTimeValue::from_worker_value(row)?);
+        }
+        let priority = body
+            .get("priority")
+            .and_then(Value::as_u64)
+            .and_then(|v| u8::try_from(v).ok())
+            .ok_or(CalendarEntryError::InvalidScheduleValue)?;
+        let event = Self {
+            period,
+            time_values,
+            priority,
+        };
+        if !event.is_valid() {
+            return Err(CalendarEntryError::InvalidScheduleValue);
+        }
         Ok(event)
     }
 
     pub fn is_valid(&self) -> bool {
         let period_valid = match &self.period {
             BacnetExceptionPeriod::CalendarEntry(entry) => entry.is_valid(),
-            BacnetExceptionPeriod::CalendarReference { object_type, instance } => {
-                *object_type == 6 && *instance <= 4_194_302
-            }
+            BacnetExceptionPeriod::CalendarReference {
+                object_type,
+                instance,
+            } => *object_type == 6 && *instance <= 4_194_302,
         };
-        period_valid && (1..=16).contains(&self.priority)
+        period_valid
+            && (1..=16).contains(&self.priority)
             && self.time_values.len() <= 64
-            && self.time_values.iter().all(BacnetScheduleTimeValue::is_valid)
-            && !self.time_values.windows(2)
+            && self
+                .time_values
+                .iter()
+                .all(BacnetScheduleTimeValue::is_valid)
+            && !self
+                .time_values
+                .windows(2)
                 .any(|pair| pair[0].time.key() >= pair[1].time.key())
     }
 }
@@ -409,7 +516,10 @@ impl BacnetCalendarImportCandidate {
         if self.entries.len() > MAX_CALENDAR_ENTRIES {
             return Err(CalendarEntryError::TooManyEntries);
         }
-        if self.description.as_ref().is_some_and(|value| value.len() > 4096)
+        if self
+            .description
+            .as_ref()
+            .is_some_and(|value| value.len() > 4096)
             || self.entries.iter().any(|entry| !entry.is_valid())
         {
             return Err(CalendarEntryError::InvalidCalendarIdentity);
@@ -424,7 +534,9 @@ pub fn schedule_value_matches_component(
 ) -> bool {
     match value {
         BacnetSchedulePrimitiveValue::Null => true,
-        BacnetSchedulePrimitiveValue::Boolean(_) => component_kind == BacnetScheduleComponentKind::BooleanSchedule,
+        BacnetSchedulePrimitiveValue::Boolean(_) => {
+            component_kind == BacnetScheduleComponentKind::BooleanSchedule
+        }
         BacnetSchedulePrimitiveValue::Real(_) | BacnetSchedulePrimitiveValue::Double(_) => {
             component_kind == BacnetScheduleComponentKind::NumericSchedule
         }
@@ -462,17 +574,26 @@ impl BacnetScheduleDetailsAccumulator {
         name: String,
         description: Option<String>,
     ) -> Result<Self, CalendarEntryError> {
-        if !binding.is_valid() || binding.object_type != 17
-            || id.trim().is_empty() || id.len() > 128
-            || name.trim().is_empty() || name.len() > 256
+        if !binding.is_valid()
+            || binding.object_type != 17
+            || id.trim().is_empty()
+            || id.len() > 128
+            || name.trim().is_empty()
+            || name.len() > 256
             || description.as_ref().is_some_and(|value| value.len() > 4096)
             || component_kind == BacnetScheduleComponentKind::Calendar
         {
             return Err(CalendarEntryError::InvalidCalendarIdentity);
         }
         Ok(Self {
-            binding, id, component_kind, name, description,
-            weekly_schedule: None, exception_count: None, next_offset: 0,
+            binding,
+            id,
+            component_kind,
+            name,
+            description,
+            weekly_schedule: None,
+            exception_count: None,
+            next_offset: 0,
             exception_events: Vec::new(),
         })
     }
@@ -487,32 +608,50 @@ impl BacnetScheduleDetailsAccumulator {
         {
             return Err(CalendarEntryError::InvalidCalendarIdentity);
         }
-        let weekly = payload.get("weekly_schedule").ok_or(CalendarEntryError::MissingValue)?;
+        let weekly = payload
+            .get("weekly_schedule")
+            .ok_or(CalendarEntryError::MissingValue)?;
         if weekly.get("property_id").and_then(Value::as_u64) != Some(123)
             || weekly.get("status").and_then(Value::as_str) != Some("success")
         {
             return Err(CalendarEntryError::MissingValue);
         }
         let parsed_weekly = BacnetWeeklySchedule::from_worker_typed_value(
-            weekly.get("typed_value").ok_or(CalendarEntryError::MissingValue)?
+            weekly
+                .get("typed_value")
+                .ok_or(CalendarEntryError::MissingValue)?,
         )?;
-        if self.weekly_schedule.as_ref().is_some_and(|existing| existing != &parsed_weekly) {
+        if self
+            .weekly_schedule
+            .as_ref()
+            .is_some_and(|existing| existing != &parsed_weekly)
+        {
             return Err(CalendarEntryError::InvalidScheduleValue);
         }
 
-        let count = payload.get("exception_count").and_then(Value::as_u64)
+        let count = payload
+            .get("exception_count")
+            .and_then(Value::as_u64)
             .and_then(|value| usize::try_from(value).ok())
             .filter(|value| *value <= MAX_CALENDAR_ENTRIES)
             .ok_or(CalendarEntryError::TooManyEntries)?;
-        let offset = payload.get("exception_offset").and_then(Value::as_u64)
+        let offset = payload
+            .get("exception_offset")
+            .and_then(Value::as_u64)
             .and_then(|value| usize::try_from(value).ok())
             .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
-        let next = payload.get("exception_next_offset").and_then(Value::as_u64)
+        let next = payload
+            .get("exception_next_offset")
+            .and_then(Value::as_u64)
             .and_then(|value| usize::try_from(value).ok())
             .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
-        let complete = payload.get("exception_complete").and_then(Value::as_bool)
+        let complete = payload
+            .get("exception_complete")
+            .and_then(Value::as_bool)
             .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
-        let rows = payload.get("exception_events").and_then(Value::as_array)
+        let rows = payload
+            .get("exception_events")
+            .and_then(Value::as_array)
             .ok_or(CalendarEntryError::MissingValue)?;
         if self.exception_count.is_some_and(|known| known != count)
             || offset != self.next_offset
@@ -524,16 +663,15 @@ impl BacnetScheduleDetailsAccumulator {
             return Err(CalendarEntryError::InvalidCalendarIdentity);
         }
         for (index, row) in rows.iter().enumerate() {
-            if row.get("array_index").and_then(Value::as_u64)
-                != Some((offset + index + 1) as u64)
-            {
+            if row.get("array_index").and_then(Value::as_u64) != Some((offset + index + 1) as u64) {
                 return Err(CalendarEntryError::InvalidCalendarIdentity);
             }
             if row.get("status").and_then(Value::as_str) != Some("success") {
                 return Err(CalendarEntryError::MissingValue);
             }
             let event = BacnetSpecialEvent::from_worker_typed_value(
-                row.get("typed_value").ok_or(CalendarEntryError::MissingValue)?
+                row.get("typed_value")
+                    .ok_or(CalendarEntryError::MissingValue)?,
             )?;
             self.exception_events.push(event);
         }
@@ -544,7 +682,9 @@ impl BacnetScheduleDetailsAccumulator {
     }
 
     pub fn finish(self) -> Result<BacnetScheduleImportRecord, CalendarEntryError> {
-        let count = self.exception_count.ok_or(CalendarEntryError::MissingValue)?;
+        let count = self
+            .exception_count
+            .ok_or(CalendarEntryError::MissingValue)?;
         if count != self.exception_events.len() || self.next_offset != count {
             return Err(CalendarEntryError::MissingValue);
         }
@@ -584,8 +724,11 @@ impl BacnetScheduleImportRecord {
             | (17, BacnetScheduleComponentKind::NumericSchedule)
             | (17, BacnetScheduleComponentKind::EnumSchedule)
             | (17, BacnetScheduleComponentKind::StringSchedule) => {
-                if self.calendar_entries.len() != 0
-                    || self.weekly_schedule.as_ref().is_none_or(|week| !week.is_valid())
+                if !self.calendar_entries.is_empty()
+                    || self
+                        .weekly_schedule
+                        .as_ref()
+                        .is_none_or(|week| !week.is_valid())
                     || self.exception_schedule_count as usize != self.exception_events.len()
                     || self.exception_events.iter().any(|event| !event.is_valid())
                     || self.weekly_schedule.as_ref().is_some_and(|week| {
@@ -602,7 +745,7 @@ impl BacnetScheduleImportRecord {
                     return Err(CalendarEntryError::InvalidScheduleValue);
                 }
             }
-            (17, BacnetScheduleComponentKind::Calendar) | (6, _) | (17, _) => {
+            (17, BacnetScheduleComponentKind::Calendar) | (6, _) => {
                 return Err(CalendarEntryError::CandidateNotMatchable)
             }
             _ => return Err(CalendarEntryError::CandidateNotMatchable),
@@ -679,8 +822,10 @@ impl BacnetCalendarImportAccumulator {
         object_name: String,
         description: Option<String>,
     ) -> Result<Self, CalendarEntryError> {
-        if !binding.is_valid() || binding.object_type != 6
-            || object_name.trim().is_empty() || object_name.len() > 256
+        if !binding.is_valid()
+            || binding.object_type != 6
+            || object_name.trim().is_empty()
+            || object_name.len() > 256
             || description.as_ref().is_some_and(|value| value.len() > 4096)
         {
             return Err(CalendarEntryError::InvalidCalendarIdentity);
@@ -705,19 +850,29 @@ impl BacnetCalendarImportAccumulator {
         {
             return Err(CalendarEntryError::InvalidCalendarIdentity);
         }
-        let count = payload.get("entry_count").and_then(Value::as_u64)
+        let count = payload
+            .get("entry_count")
+            .and_then(Value::as_u64)
             .and_then(|value| usize::try_from(value).ok())
             .filter(|value| *value <= MAX_CALENDAR_ENTRIES)
             .ok_or(CalendarEntryError::TooManyEntries)?;
-        let offset = payload.get("entry_offset").and_then(Value::as_u64)
+        let offset = payload
+            .get("entry_offset")
+            .and_then(Value::as_u64)
             .and_then(|value| usize::try_from(value).ok())
             .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
-        let next = payload.get("entry_next_offset").and_then(Value::as_u64)
+        let next = payload
+            .get("entry_next_offset")
+            .and_then(Value::as_u64)
             .and_then(|value| usize::try_from(value).ok())
             .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
-        let complete = payload.get("entry_complete").and_then(Value::as_bool)
+        let complete = payload
+            .get("entry_complete")
+            .and_then(Value::as_bool)
             .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
-        let rows = payload.get("entries").and_then(Value::as_array)
+        let rows = payload
+            .get("entries")
+            .and_then(Value::as_array)
             .ok_or(CalendarEntryError::MissingValue)?;
         if self.entry_count.is_some_and(|known| known != count)
             || offset != self.next_offset
@@ -729,16 +884,17 @@ impl BacnetCalendarImportAccumulator {
             return Err(CalendarEntryError::InvalidCalendarIdentity);
         }
         for (index, row) in rows.iter().enumerate() {
-            if row.get("array_index").and_then(Value::as_u64)
-                != Some((offset + index + 1) as u64)
-            {
+            if row.get("array_index").and_then(Value::as_u64) != Some((offset + index + 1) as u64) {
                 return Err(CalendarEntryError::InvalidCalendarIdentity);
             }
             if row.get("status").and_then(Value::as_str) != Some("success") {
                 return Err(CalendarEntryError::MissingValue);
             }
-            let typed_value = row.get("typed_value").ok_or(CalendarEntryError::MissingValue)?;
-            self.entries.push(BacnetCalendarEntry::from_worker_typed_value(typed_value)?);
+            let typed_value = row
+                .get("typed_value")
+                .ok_or(CalendarEntryError::MissingValue)?;
+            self.entries
+                .push(BacnetCalendarEntry::from_worker_typed_value(typed_value)?);
         }
         self.entry_count = Some(count);
         self.next_offset = next;
@@ -759,7 +915,6 @@ impl BacnetCalendarImportAccumulator {
         Ok(candidate)
     }
 }
-
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SchedulePromotionError {
@@ -792,14 +947,19 @@ fn station_has_bacnet_device(
     station_id: &str,
     device_instance: u32,
 ) -> bool {
-    document.stations.iter().filter(|station| station.id == station_id)
+    document
+        .stations
+        .iter()
+        .filter(|station| station.id == station_id)
         .flat_map(|station| station.networks.iter())
         .flat_map(|network| network.drivers.iter())
-        .filter(|driver| document.driver_catalog.iter().any(|manifest| {
-            manifest.id == driver.manifest_id
-                && manifest.version == driver.manifest_version
-                && manifest.protocol.0 == "bacnet"
-        }))
+        .filter(|driver| {
+            document.driver_catalog.iter().any(|manifest| {
+                manifest.id == driver.manifest_id
+                    && manifest.version == driver.manifest_version
+                    && manifest.protocol.0 == "bacnet"
+            })
+        })
         .flat_map(|driver| driver.devices.iter())
         .any(|device| {
             bacnet_device_instance_from_address(&device.protocol_address) == Some(device_instance)
@@ -826,7 +986,10 @@ pub fn promote_schedule_import_batch(
         return Err(SchedulePromotionError::RevisionConflict);
     }
     let mut proposed = current.clone();
-    let station = proposed.stations.iter_mut().find(|item| item.id == station_id)
+    let station = proposed
+        .stations
+        .iter_mut()
+        .find(|item| item.id == station_id)
         .ok_or(SchedulePromotionError::StationNotFound)?;
     if station.revision != expected_station_revision {
         return Err(SchedulePromotionError::RevisionConflict);
@@ -841,7 +1004,9 @@ pub fn promote_schedule_import_batch(
     }
 
     for candidate in calendars {
-        candidate.validate().map_err(SchedulePromotionError::InvalidCandidate)?;
+        candidate
+            .validate()
+            .map_err(SchedulePromotionError::InvalidCandidate)?;
         if !station_has_bacnet_device(current, station_id, candidate.binding.device_instance) {
             return Err(SchedulePromotionError::DeviceNotFound);
         }
@@ -865,7 +1030,10 @@ pub fn promote_schedule_import_batch(
         }
         station.calendars.push(StationCalendar {
             id,
-            name: schedule_import_row_name(&candidate.object_name, candidate.binding.object_instance),
+            name: schedule_import_row_name(
+                &candidate.object_name,
+                candidate.binding.object_instance,
+            ),
             revision: 1,
             device_instance: candidate.binding.device_instance,
             object_instance: candidate.binding.object_instance,
@@ -875,7 +1043,9 @@ pub fn promote_schedule_import_batch(
     }
 
     for candidate in schedules {
-        candidate.validate().map_err(SchedulePromotionError::InvalidCandidate)?;
+        candidate
+            .validate()
+            .map_err(SchedulePromotionError::InvalidCandidate)?;
         if !station_has_bacnet_device(current, station_id, candidate.binding.device_instance) {
             return Err(SchedulePromotionError::DeviceNotFound);
         }
@@ -894,7 +1064,7 @@ pub fn promote_schedule_import_batch(
             BacnetScheduleComponentKind::StringSchedule => StationScheduleKind::String,
             BacnetScheduleComponentKind::Calendar => {
                 return Err(SchedulePromotionError::InvalidCandidate(
-                    CalendarEntryError::CandidateNotMatchable
+                    CalendarEntryError::CandidateNotMatchable,
                 ));
             }
         };
@@ -918,19 +1088,26 @@ pub fn promote_schedule_import_batch(
             data_type: None,
             description: candidate.description.clone(),
             weekly_schedule: candidate.weekly_schedule.clone().ok_or(
-                SchedulePromotionError::InvalidCandidate(CalendarEntryError::MissingValue)
+                SchedulePromotionError::InvalidCandidate(CalendarEntryError::MissingValue),
             )?,
             exception_schedule_count: candidate.exception_schedule_count,
             exception_events: candidate.exception_events.clone(),
         });
     }
 
-    station.revision = station.revision.checked_add(1)
+    station.revision = station
+        .revision
+        .checked_add(1)
         .ok_or(SchedulePromotionError::RevisionConflict)?;
-    proposed.revision = proposed.revision.checked_add(1)
+    proposed.revision = proposed
+        .revision
+        .checked_add(1)
         .ok_or(SchedulePromotionError::RevisionConflict)?;
     let precondition = promotion_precondition(
-        current, station_id, expected_document_revision, expected_station_revision
+        current,
+        station_id,
+        expected_document_revision,
+        expected_station_revision,
     );
     validate_station_write(current, &proposed, station_id, &precondition)
         .map_err(|error| SchedulePromotionError::InvalidStation(format!("{error:?}")))?;
@@ -947,8 +1124,12 @@ pub fn promote_calendar_into_station(
     expected_station_revision: u64,
 ) -> Result<StationDomainDocument, SchedulePromotionError> {
     promote_schedule_import_batch(
-        current, station_id, std::slice::from_ref(candidate), &[],
-        expected_document_revision, expected_station_revision
+        current,
+        station_id,
+        std::slice::from_ref(candidate),
+        &[],
+        expected_document_revision,
+        expected_station_revision,
     )
 }
 
@@ -960,8 +1141,12 @@ pub fn promote_schedule_into_station(
     expected_station_revision: u64,
 ) -> Result<StationDomainDocument, SchedulePromotionError> {
     promote_schedule_import_batch(
-        current, station_id, &[], std::slice::from_ref(candidate),
-        expected_document_revision, expected_station_revision
+        current,
+        station_id,
+        &[],
+        std::slice::from_ref(candidate),
+        expected_document_revision,
+        expected_station_revision,
     )
 }
 
@@ -970,11 +1155,18 @@ mod tests {
     use super::*;
 
     fn date(year: u8, month: u8, day: u8, weekday: u8) -> BacnetDate {
-        BacnetDate { year, month, day, weekday }
+        BacnetDate {
+            year,
+            month,
+            day,
+            weekday,
+        }
     }
 
     fn empty_weekly_schedule() -> BacnetWeeklySchedule {
-        BacnetWeeklySchedule { days: vec![Vec::new(); 7] }
+        BacnetWeeklySchedule {
+            days: vec![Vec::new(); 7],
+        }
     }
 
     fn worker_weekly_schedule() -> Value {
@@ -1057,32 +1249,35 @@ mod tests {
         }
     }
 
-
-
     #[test]
     fn decodes_niagara_weekly_schedule_and_special_event_shapes() {
-        let weekly = BacnetWeeklySchedule::from_worker_typed_value(&worker_weekly_schedule()).unwrap();
+        let weekly =
+            BacnetWeeklySchedule::from_worker_typed_value(&worker_weekly_schedule()).unwrap();
         assert_eq!(weekly.days.len(), 7);
         let event = BacnetSpecialEvent::from_worker_typed_value(&worker_special_event()).unwrap();
         assert_eq!(event.priority, 5);
         assert_eq!(event.time_values.len(), 1);
         assert_eq!(
             event.period,
-            BacnetExceptionPeriod::CalendarEntry(BacnetCalendarEntry::Date(
-                date(126, 12, 25, 5)
-            ))
+            BacnetExceptionPeriod::CalendarEntry(BacnetCalendarEntry::Date(date(126, 12, 25, 5)))
         );
     }
 
     #[test]
     fn schedule_details_accumulator_requires_complete_ordered_exception_pages() {
         let binding = BacnetScheduleImportBinding {
-            device_instance: 10, object_type: 17, object_instance: 22,
+            device_instance: 10,
+            object_type: 17,
+            object_instance: 22,
         };
         let mut accumulator = BacnetScheduleDetailsAccumulator::new(
-            binding, "learn-22".into(), BacnetScheduleComponentKind::BooleanSchedule,
-            "AHU Occupancy".into(), None,
-        ).unwrap();
+            binding,
+            "learn-22".into(),
+            BacnetScheduleComponentKind::BooleanSchedule,
+            "AHU Occupancy".into(),
+            None,
+        )
+        .unwrap();
         let first = serde_json::json!({
             "device_instance":10,"object_instance":22,
             "weekly_schedule":{"property_id":123,"status":"success","typed_value":worker_weekly_schedule()},
@@ -1108,25 +1303,41 @@ mod tests {
     #[test]
     fn schedule_details_accumulator_rejects_bad_special_event_and_partial_pages() {
         let binding = BacnetScheduleImportBinding {
-            device_instance: 10, object_type: 17, object_instance: 22,
+            device_instance: 10,
+            object_type: 17,
+            object_instance: 22,
         };
         let mut accumulator = BacnetScheduleDetailsAccumulator::new(
-            binding, "learn-22".into(), BacnetScheduleComponentKind::BooleanSchedule,
-            "AHU Occupancy".into(), None,
-        ).unwrap();
+            binding,
+            "learn-22".into(),
+            BacnetScheduleComponentKind::BooleanSchedule,
+            "AHU Occupancy".into(),
+            None,
+        )
+        .unwrap();
         let partial = serde_json::json!({
             "device_instance":10,"object_instance":22,
             "weekly_schedule":{"property_id":123,"status":"success","typed_value":worker_weekly_schedule()},
             "exception_count":1,"exception_offset":0,"exception_next_offset":0,
             "exception_complete":false,"exception_events":[]
         });
-        assert_eq!(accumulator.push_worker_page(&partial), Err(CalendarEntryError::InvalidCalendarIdentity));
+        assert_eq!(
+            accumulator.push_worker_page(&partial),
+            Err(CalendarEntryError::InvalidCalendarIdentity)
+        );
 
         let mut invalid = BacnetScheduleDetailsAccumulator::new(
-            BacnetScheduleImportBinding { device_instance:10, object_type:17, object_instance:22 },
-            "learn-22".into(), BacnetScheduleComponentKind::BooleanSchedule,
-            "AHU Occupancy".into(), None,
-        ).unwrap();
+            BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 17,
+                object_instance: 22,
+            },
+            "learn-22".into(),
+            BacnetScheduleComponentKind::BooleanSchedule,
+            "AHU Occupancy".into(),
+            None,
+        )
+        .unwrap();
         let bad = serde_json::json!({
             "device_instance":10,"object_instance":22,
             "weekly_schedule":{"property_id":123,"status":"success","typed_value":worker_weekly_schedule()},
@@ -1139,16 +1350,20 @@ mod tests {
                 }
             }}]
         });
-        assert_eq!(invalid.push_worker_page(&bad), Err(CalendarEntryError::InvalidScheduleValue));
+        assert_eq!(
+            invalid.push_worker_page(&bad),
+            Err(CalendarEntryError::InvalidScheduleValue)
+        );
     }
-
 
     #[test]
     fn promotes_calendar_and_referencing_schedule_as_one_station_revision() {
         let current = station_document();
         let calendar = BacnetCalendarImportCandidate {
             binding: BacnetScheduleImportBinding {
-                device_instance: 10, object_type: 6, object_instance: 3,
+                device_instance: 10,
+                object_type: 6,
+                object_instance: 3,
             },
             object_name: "Plant Holidays".into(),
             description: None,
@@ -1157,7 +1372,9 @@ mod tests {
         let schedule = BacnetScheduleImportRecord {
             id: "learn-schedule-22".into(),
             binding: BacnetScheduleImportBinding {
-                device_instance: 10, object_type: 17, object_instance: 22,
+                device_instance: 10,
+                object_type: 17,
+                object_instance: 22,
             },
             component_kind: BacnetScheduleComponentKind::BooleanSchedule,
             name: "AHU Occupancy".into(),
@@ -1167,22 +1384,26 @@ mod tests {
             exception_schedule_count: 1,
             exception_events: vec![BacnetSpecialEvent {
                 period: BacnetExceptionPeriod::CalendarReference {
-                    object_type: 6, instance: 3,
+                    object_type: 6,
+                    instance: 3,
                 },
                 time_values: vec![],
                 priority: 5,
             }],
         };
-        let proposed = promote_schedule_import_batch(
-            &current, "station-a", &[calendar], &[schedule], 1, 1
-        ).unwrap();
+        let proposed =
+            promote_schedule_import_batch(&current, "station-a", &[calendar], &[schedule], 1, 1)
+                .unwrap();
         assert_eq!(proposed.revision, 2);
         assert_eq!(proposed.stations[0].revision, 2);
         assert_eq!(proposed.stations[0].calendars.len(), 1);
         assert_eq!(proposed.stations[0].schedules.len(), 1);
         assert_eq!(
             proposed.stations[0].schedules[0].exception_events[0].period,
-            BacnetExceptionPeriod::CalendarReference { object_type: 6, instance: 3 }
+            BacnetExceptionPeriod::CalendarReference {
+                object_type: 6,
+                instance: 3
+            }
         );
     }
 
@@ -1192,7 +1413,9 @@ mod tests {
         let schedule = BacnetScheduleImportRecord {
             id: "learn-schedule-22".into(),
             binding: BacnetScheduleImportBinding {
-                device_instance: 10, object_type: 17, object_instance: 22,
+                device_instance: 10,
+                object_type: 17,
+                object_instance: 22,
             },
             component_kind: BacnetScheduleComponentKind::BooleanSchedule,
             name: "AHU Occupancy".into(),
@@ -1202,7 +1425,8 @@ mod tests {
             exception_schedule_count: 1,
             exception_events: vec![BacnetSpecialEvent {
                 period: BacnetExceptionPeriod::CalendarReference {
-                    object_type: 6, instance: 3,
+                    object_type: 6,
+                    instance: 3,
                 },
                 time_values: vec![],
                 priority: 5,
@@ -1227,9 +1451,8 @@ mod tests {
             description: Some("Plant holidays".into()),
             entries: vec![BacnetCalendarEntry::Date(date(126, 12, 25, 5))],
         };
-        let proposed = promote_calendar_into_station(
-            &current, "station-a", &candidate, 1, 1
-        ).unwrap();
+        let proposed =
+            promote_calendar_into_station(&current, "station-a", &candidate, 1, 1).unwrap();
         assert_eq!(proposed.revision, 2);
         let station = &proposed.stations[0];
         assert_eq!(station.revision, 2);
@@ -1265,9 +1488,8 @@ mod tests {
             exception_schedule_count: 0,
             exception_events: vec![],
         };
-        let proposed = promote_schedule_into_station(
-            &current, "station-a", &candidate, 1, 1
-        ).unwrap();
+        let proposed =
+            promote_schedule_into_station(&current, "station-a", &candidate, 1, 1).unwrap();
         assert_eq!(proposed.revision, 2);
         let schedule = &proposed.stations[0].schedules[0];
         assert_eq!(schedule.name, "AHU$20Occupancy");
@@ -1306,7 +1528,9 @@ mod tests {
         candidate.binding.object_type = 6;
         assert_eq!(
             promote_schedule_into_station(&current, "station-a", &candidate, 1, 1),
-            Err(SchedulePromotionError::InvalidCandidate(CalendarEntryError::CandidateNotMatchable))
+            Err(SchedulePromotionError::InvalidCandidate(
+                CalendarEntryError::CandidateNotMatchable
+            ))
         );
     }
 
@@ -1347,7 +1571,9 @@ mod tests {
         assert_eq!(
             BacnetCalendarEntry::from_worker_typed_value(&week),
             Ok(BacnetCalendarEntry::WeekNDay {
-                month: 255, week_of_month: 6, day_of_week: 1
+                month: 255,
+                week_of_month: 6,
+                day_of_week: 1
             })
         );
     }
@@ -1393,7 +1619,10 @@ mod tests {
                 "value_type": "calendar_entry",
                 "value": entry.to_worker_value()
             });
-            assert_eq!(BacnetCalendarEntry::from_worker_typed_value(&envelope), Ok(entry));
+            assert_eq!(
+                BacnetCalendarEntry::from_worker_typed_value(&envelope),
+                Ok(entry)
+            );
         }
     }
 
@@ -1406,12 +1635,23 @@ mod tests {
         };
         let same_identity = binding.clone();
         let other_name_is_irrelevant = vec![same_identity];
-        assert!(schedule_import_is_existing(&binding, &other_name_is_irrelevant));
-        assert!(schedule_import_is_matchable(6, BacnetScheduleComponentKind::Calendar));
-        assert!(!schedule_import_is_matchable(6, BacnetScheduleComponentKind::BooleanSchedule));
-        assert!(!schedule_import_is_matchable(17, BacnetScheduleComponentKind::Calendar));
+        assert!(schedule_import_is_existing(
+            &binding,
+            &other_name_is_irrelevant
+        ));
+        assert!(schedule_import_is_matchable(
+            6,
+            BacnetScheduleComponentKind::Calendar
+        ));
+        assert!(!schedule_import_is_matchable(
+            6,
+            BacnetScheduleComponentKind::BooleanSchedule
+        ));
+        assert!(!schedule_import_is_matchable(
+            17,
+            BacnetScheduleComponentKind::Calendar
+        ));
     }
-
 
     #[test]
     fn calendar_import_accumulates_contiguous_pages_and_refuses_partial_import() {
@@ -1424,7 +1664,8 @@ mod tests {
             binding,
             "Plant Calendar".into(),
             Some("Holiday dates".into()),
-        ).unwrap();
+        )
+        .unwrap();
         let first = serde_json::json!({
             "device_instance": 10, "object_instance": 3,
             "entry_count": 2, "entry_offset": 0, "entry_next_offset": 1,
@@ -1437,7 +1678,10 @@ mod tests {
             }]
         });
         assert!(!import.push_worker_page(&first).unwrap());
-        assert_eq!(import.clone().finish(), Err(CalendarEntryError::MissingValue));
+        assert_eq!(
+            import.clone().finish(),
+            Err(CalendarEntryError::MissingValue)
+        );
         let second = serde_json::json!({
             "device_instance": 10, "object_instance": 3,
             "entry_count": 2, "entry_offset": 1, "entry_next_offset": 2,
@@ -1464,33 +1708,40 @@ mod tests {
             object_type: 6,
             object_instance: 3,
         };
-        let mut import = BacnetCalendarImportAccumulator::new(
-            binding.clone(), "Calendar".into(), None
-        ).unwrap();
+        let mut import =
+            BacnetCalendarImportAccumulator::new(binding.clone(), "Calendar".into(), None).unwrap();
         let gap = serde_json::json!({
             "device_instance":10,"object_instance":3,
             "entry_count":2,"entry_offset":1,"entry_next_offset":2,
             "entry_complete":true,"entries":[]
         });
-        assert_eq!(import.push_worker_page(&gap), Err(CalendarEntryError::InvalidCalendarIdentity));
+        assert_eq!(
+            import.push_worker_page(&gap),
+            Err(CalendarEntryError::InvalidCalendarIdentity)
+        );
 
-        let mut failed = BacnetCalendarImportAccumulator::new(
-            binding, "Calendar".into(), None
-        ).unwrap();
+        let mut failed =
+            BacnetCalendarImportAccumulator::new(binding, "Calendar".into(), None).unwrap();
         let read_error = serde_json::json!({
             "device_instance":10,"object_instance":3,
             "entry_count":1,"entry_offset":0,"entry_next_offset":1,
             "entry_complete":true,
             "entries":[{"array_index":1,"status":"read_error"}]
         });
-        assert_eq!(failed.push_worker_page(&read_error), Err(CalendarEntryError::MissingValue));
+        assert_eq!(
+            failed.push_worker_page(&read_error),
+            Err(CalendarEntryError::MissingValue)
+        );
     }
 
     #[test]
     fn slot_path_escape_matches_niagara_for_invalid_leading_and_unicode_characters() {
         assert_eq!(schedule_import_row_name("2nd/Shift", 0), "$32nd$2eShift");
         assert_eq!(schedule_import_row_name("Plant Room", 0), "Plant$20Room");
-        assert_eq!(schedule_import_row_name("Котельная", 0), "$u041a$u043e$u0442$u0435$u043b$u044c$u043d$u0430$u044f");
+        assert_eq!(
+            schedule_import_row_name("Котельная", 0),
+            "$u041a$u043e$u0442$u0435$u043b$u044c$u043d$u0430$u044f"
+        );
         assert_eq!(schedule_import_row_name("$literal", 0), "$24literal");
     }
 
@@ -1507,6 +1758,9 @@ mod tests {
             entries: vec![BacnetCalendarEntry::Date(date(126, 12, 25, 5))],
         };
         assert_eq!(candidate.validate(), Ok(()));
-        assert_eq!(schedule_import_row_name(&candidate.object_name, 3), "Holiday$2eCalendar");
+        assert_eq!(
+            schedule_import_row_name(&candidate.object_name, 3),
+            "Holiday$2eCalendar"
+        );
     }
 }
