@@ -512,6 +512,8 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
       return "f64";
     };
     scalarSelect.value=typeSelect.selectedOptions[0]?.dataset.scalarHint||scalarForType(typeSelect.value);
+    scalarSelect.disabled=true;
+    scalarSelect.title="Scalar derives from the selected Niagara Point type";
     typeSelect.addEventListener("change",()=>{
       scalarSelect.value=typeSelect.selectedOptions[0]?.dataset.scalarHint||scalarForType(typeSelect.value);
     });
