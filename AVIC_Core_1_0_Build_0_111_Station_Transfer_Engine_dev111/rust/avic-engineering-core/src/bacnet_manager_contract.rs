@@ -3228,13 +3228,14 @@ mod niagara_poll_scheduler_contract_tests {
 /// BBacnetPointManager and PointLearn (niagara.zip). This is metadata and
 /// engineering policy only; protocol I/O remains in the BACnet C Worker.
 pub mod niagara_point_manager_parity {
-    /// Exact Niagara Point Manager column order (18 columns).
+    /// Exact Niagara Point Manager column order (19 columns), including icon.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum PointManagerColumn {
+        Icon,
         Path,
         Name,
         Type,
-        Value,
+        Out,
         Enabled,
         ObjectId,
         Property,
@@ -3251,11 +3252,12 @@ pub mod niagara_point_manager_parity {
         FaultCause,
     }
 
-    pub const NIAGARA_POINT_MANAGER_COLUMNS: [PointManagerColumn; 18] = [
+    pub const NIAGARA_POINT_MANAGER_COLUMNS: [PointManagerColumn; 19] = [
+        PointManagerColumn::Icon,
         PointManagerColumn::Path,
         PointManagerColumn::Name,
         PointManagerColumn::Type,
-        PointManagerColumn::Value,
+        PointManagerColumn::Out,
         PointManagerColumn::Enabled,
         PointManagerColumn::ObjectId,
         PointManagerColumn::Property,
@@ -3395,16 +3397,21 @@ pub mod niagara_point_manager_parity {
                 append_boolean(&mut out, writable_first);
             }
             4 | 5 => append_numeric(&mut out, writable_first),
-            6 | 7 | 8 | 10 | 11 | 12 => append_string(&mut out),
+            // BACnet real, octet, bit-string, date, time and other
+            // non-scalar ASN tags are not mapped to numeric/boolean/enum.
+            // Niagara still appends String Point/Writable after every
+            // non-null scalar branch.
+            6 | 7 | 8 | 10 | 11 | 12 => {}
             9 => {
                 if candidate.declared_type.as_deref() == Some("bacnet:BacnetBinaryPv") {
                     append_boolean(&mut out, writable_first);
                 }
                 append_enum(&mut out, writable_first);
             }
-            // Niagara's default branch falls back to String Point/Writable.
-            _ => append_string(&mut out),
+            // Niagara's default switch branch reaches the common String tail.
+            _ => {}
         }
+        append_string(&mut out);
         out
     }
 
@@ -3631,18 +3638,19 @@ pub mod niagara_point_manager_parity {
 
         #[test]
         fn point_manager_columns_match_niagara_order_and_count() {
-            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS.len(), 18);
-            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[0], PointManagerColumn::Path);
+            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS.len(), 19);
+            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[0], PointManagerColumn::Icon);
+            assert_eq!(NIAGARA_POINT_MANAGER_COLUMNS[1], PointManagerColumn::Path);
             assert_eq!(
-                NIAGARA_POINT_MANAGER_COLUMNS[4],
+                NIAGARA_POINT_MANAGER_COLUMNS[5],
                 PointManagerColumn::Enabled
             );
             assert_eq!(
-                NIAGARA_POINT_MANAGER_COLUMNS[9],
+                NIAGARA_POINT_MANAGER_COLUMNS[10],
                 PointManagerColumn::DataType
             );
             assert_eq!(
-                NIAGARA_POINT_MANAGER_COLUMNS[17],
+                NIAGARA_POINT_MANAGER_COLUMNS[18],
                 PointManagerColumn::FaultCause
             );
         }
@@ -3809,12 +3817,12 @@ pub mod niagara_device_learn_parity {
         ApplicationSoftwareVersion,
     }
 
-    pub const NIAGARA_DEVICE_LEARN_COLUMNS: [DeviceLearnColumn; 14] = [
+    pub const NIAGARA_DEVICE_LEARN_COLUMNS: [DeviceLearnColumn; 15] = [
+        DeviceLearnColumn::Icon,
         DeviceLearnColumn::Name,
         DeviceLearnColumn::ObjectId,
         DeviceLearnColumn::Network,
         DeviceLearnColumn::Address,
-        DeviceLearnColumn::Duplicate,
         DeviceLearnColumn::VendorName,
         DeviceLearnColumn::ModelName,
         DeviceLearnColumn::MaxApdu,
@@ -3824,6 +3832,7 @@ pub mod niagara_device_learn_parity {
         DeviceLearnColumn::CharacterSet,
         DeviceLearnColumn::FirmwareRevision,
         DeviceLearnColumn::ApplicationSoftwareVersion,
+        DeviceLearnColumn::Duplicate,
     ];
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3868,11 +3877,12 @@ pub mod niagara_device_learn_parity {
 
         #[test]
         fn device_learn_columns_match_niagara_order_and_count() {
-            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS.len(), 14);
-            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[0], DeviceLearnColumn::Name);
+            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS.len(), 15);
+            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[0], DeviceLearnColumn::Icon);
+            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[1], DeviceLearnColumn::Name);
             assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[2], DeviceLearnColumn::Network);
             assert_eq!(
-                NIAGARA_DEVICE_LEARN_COLUMNS[4],
+                NIAGARA_DEVICE_LEARN_COLUMNS[14],
                 DeviceLearnColumn::Duplicate
             );
             assert_eq!(
