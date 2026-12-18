@@ -484,7 +484,6 @@ struct BacnetCalendarDetailsCommand {
     limit: u32,
 }
 
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BacnetPointImportCommand {
@@ -2356,7 +2355,9 @@ async fn read_bacnet_calendar_details(
         application_id: application_id.clone(),
         station_id: station_id.clone(),
     };
-    let supervisor_entry = state.supervisors.get(&key)
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
     if !principal.can_read_installation(&supervisor_entry.installation_id) {
@@ -2369,7 +2370,12 @@ async fn read_bacnet_calendar_details(
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
         let batch = current_discovery_batch(
-            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
         )?;
         if batch.protocol != "bacnet" {
             return Err(ApiError::BadRequest(
@@ -4605,7 +4611,8 @@ mod tests {
         string_candidate.niagara_type = "BStringPoint".into();
         string_candidate.scalar = ScalarType::String;
         assert!(
-            validate_bacnet_import_property(&string_candidate, &discovered, Some(&readable)).is_ok(),
+            validate_bacnet_import_property(&string_candidate, &discovered, Some(&readable))
+                .is_ok(),
             "Niagara PointLearn proposes StringPoint for readable ARRAY elements"
         );
 
