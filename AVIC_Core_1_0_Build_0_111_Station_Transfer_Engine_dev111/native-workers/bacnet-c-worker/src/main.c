@@ -1991,6 +1991,29 @@ static json_t *do_read_schedule_details(
             "Schedule detail read requires a previously discovered, unambiguous device");
     }
 
+    /* Niagara reads Schedule_Default on protocol revision 4 and newer.
+     * Keep the legacy boundary explicit: older devices must not be sent an
+     * unsupported property request. */
+    json_t *revision_value = read_discovery_property(
+        entry, PROP_PROTOCOL_REVISION, BACNET_ARRAY_ALL, (unsigned)timeout_value);
+    json_t *revision_json = revision_value
+        ? json_object_get(revision_value, "value") : NULL;
+    if (!json_is_integer(revision_json) ||
+        json_integer_value(revision_json) < 0 ||
+        json_integer_value(revision_json) > 255) {
+        if (revision_value) json_decref(revision_value);
+        *kind = "schedule_details_error";
+        return error_payload("PROTOCOL_REVISION_READ_FAILED",
+            "Schedule detail expansion requires Device Protocol_Revision");
+    }
+    json_int_t protocol_revision = json_integer_value(revision_json);
+    json_decref(revision_value);
+
+    json_t *schedule_default = protocol_revision >= 4
+        ? read_schedule_discovery_property(entry, OBJECT_SCHEDULE,
+            (uint32_t)object_value, PROP_SCHEDULE_DEFAULT,
+            (unsigned)timeout_value)
+        : NULL;
     json_t *weekly = read_schedule_discovery_property(
         entry, OBJECT_SCHEDULE, (uint32_t)object_value,
         PROP_WEEKLY_SCHEDULE, (unsigned)timeout_value);
@@ -2000,6 +2023,7 @@ static json_t *do_read_schedule_details(
     json_t *exception_count_json = exception_count_value
         ? json_object_get(exception_count_value, "value") : NULL;
     if (!json_is_integer(exception_count_json)) {
+        if (schedule_default) json_decref(schedule_default);
         if (weekly) json_decref(weekly);
         if (exception_count_value) json_decref(exception_count_value);
         *kind = "schedule_details_error";
@@ -2010,6 +2034,7 @@ static json_t *do_read_schedule_details(
     json_decref(exception_count_value);
     if (exception_count < 0 || exception_count > 512 ||
         exception_offset > exception_count) {
+        if (schedule_default) json_decref(schedule_default);
         if (weekly) json_decref(weekly);
         *kind = "schedule_details_error";
         return error_payload("EXCEPTION_SCHEDULE_COUNT_OUT_OF_RANGE",
@@ -2017,6 +2042,7 @@ static json_t *do_read_schedule_details(
     }
     json_t *events = json_array();
     if (!events) {
+        if (schedule_default) json_decref(schedule_default);
         if (weekly) json_decref(weekly);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Exception_Schedule page");
@@ -2044,29 +2070,53 @@ static json_t *do_read_schedule_details(
         }
         if (!event || json_array_append_new(events, event) != 0) {
             if (event) json_decref(event);
+            if (schedule_default) json_decref(schedule_default);
             if (weekly) json_decref(weekly);
             json_decref(events);
             *kind = "schedule_details_error";
             return error_payload("OUT_OF_MEMORY", "Unable to append Exception_Schedule event");
         }
     }
+    json_t *default_record = json_pack("{s:i,s:s}",
+        "property_id", (int)PROP_SCHEDULE_DEFAULT,
+        "status", protocol_revision < 4 ? "not_supported"
+            : (schedule_default ? "success" : "read_error"));
+    if (!default_record) {
+        if (schedule_default) json_decref(schedule_default);
+        if (weekly) json_decref(weekly);
+        json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule_Default record");
+    }
+    if (schedule_default &&
+        json_object_set_new(default_record, "typed_value", schedule_default) != 0) {
+        json_decref(default_record);
+        if (weekly) json_decref(weekly);
+        json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule_Default value");
+    }
+
     json_t *weekly_record = json_pack("{s:i,s:s}",
         "property_id", (int)PROP_WEEKLY_SCHEDULE,
         "status", weekly ? "success" : "read_error");
     if (!weekly_record) {
+        json_decref(default_record);
         if (weekly) json_decref(weekly);
         json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Weekly_Schedule record");
     }
     if (weekly && json_object_set_new(weekly_record, "typed_value", weekly) != 0) {
-        json_decref(weekly_record); json_decref(events);
+        json_decref(default_record); json_decref(weekly_record); json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Weekly_Schedule value");
     }
-    json_t *result = json_pack("{s:i,s:i,s:o,s:i,s:i,s:i,s:b,s:o}",
+    json_t *result = json_pack("{s:i,s:i,s:i,s:o,s:o,s:i,s:i,s:i,s:b,s:o}",
         "device_instance", (int)device_value,
         "object_instance", (int)object_value,
+        "protocol_revision", (int)protocol_revision,
+        "schedule_default", default_record,
         "weekly_schedule", weekly_record,
         "exception_count", (int)exception_count,
         "exception_offset", (int)exception_offset,
@@ -2074,6 +2124,7 @@ static json_t *do_read_schedule_details(
         "exception_complete", exception_end >= exception_count,
         "exception_events", events);
     if (!result) {
+        json_decref(default_record);
         json_decref(weekly_record);
         json_decref(events);
         *kind = "schedule_details_error";
