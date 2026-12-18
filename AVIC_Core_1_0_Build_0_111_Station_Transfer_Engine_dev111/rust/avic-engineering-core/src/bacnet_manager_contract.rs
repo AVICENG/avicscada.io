@@ -3788,7 +3788,7 @@ pub mod niagara_point_manager_parity {
             name.push_str(&index.to_string());
         }
         let normalized = name.replace('/', ".");
-        super::niagara_device_config_manager_parity::slot_path_escape(&normalized)
+        super::super::niagara_device_config_manager_parity::slot_path_escape(&normalized)
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4062,7 +4062,7 @@ pub mod niagara_point_manager_parity {
                 "analogInput:1-outOfService_2"
             );
             assert_eq!(
-                super::niagara_device_learn_parity::html5_device_learn_default_name("AHU/Device 1"),
+                super::super::niagara_device_learn_parity::html5_device_learn_default_name("AHU/Device 1"),
                 "AHU/Device 1"
             );
         }
@@ -4424,19 +4424,19 @@ pub mod niagara_device_learn_parity {
                 DeviceLearnColumn::Duplicate
             );
             assert_eq!(
-                super::niagara_point_manager_parity::NIAGARA_WORKBENCH_POINT_LEARN_COLUMNS.len(),
+                super::super::niagara_point_manager_parity::NIAGARA_WORKBENCH_POINT_LEARN_COLUMNS.len(),
                 6
             );
             assert_eq!(
-                super::niagara_point_manager_parity::NIAGARA_POINT_LEARN_COLUMNS.len(),
+                super::super::niagara_point_manager_parity::NIAGARA_POINT_LEARN_COLUMNS.len(),
                 7
             );
             assert_eq!(
-                super::niagara_point_manager_parity::NIAGARA_WORKBENCH_POINT_MANAGER_COLUMNS.len(),
+                super::super::niagara_point_manager_parity::NIAGARA_WORKBENCH_POINT_MANAGER_COLUMNS.len(),
                 18
             );
             assert_eq!(
-                super::niagara_point_manager_parity::NIAGARA_POINT_MANAGER_COLUMNS.len(),
+                super::super::niagara_point_manager_parity::NIAGARA_POINT_MANAGER_COLUMNS.len(),
                 19
             );
         }
@@ -4466,49 +4466,49 @@ pub mod niagara_device_learn_parity {
 
         #[test]
         fn device_manager_columns_preserve_niagara_paths_and_flags() {
-            assert_eq!(super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS.len(), 19);
+            assert_eq!(super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS.len(), 19);
             assert_eq!(
-                super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[5].property_path,
+                super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[5].property_path,
                 Some("address/networkNumber")
             );
-            let enabled = super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[14];
+            let enabled = super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[14];
             assert!(enabled.editable && enabled.unseen);
-            let status = super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[4];
+            let status = super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[4];
             assert!(status.read_only && !status.editable);
-            let use_cov = super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[16];
+            let use_cov = super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMN_CONTRACTS[16];
             assert!(use_cov.editable && use_cov.unseen);
         }
 
         #[test]
         fn device_manager_html5_and_workbench_columns_keep_distinct_leading_fields() {
             assert_eq!(
-                super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS.len(),
+                super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS.len(),
                 19
             );
             assert_eq!(
-                super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[0],
-                super::niagara_device_config_manager_parity::DeviceManagerColumn::Icon
+                super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[0],
+                super::super::niagara_device_config_manager_parity::DeviceManagerColumn::Icon
             );
             assert_eq!(
-                super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[1],
-                super::niagara_device_config_manager_parity::DeviceManagerColumn::Name
+                super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[1],
+                super::super::niagara_device_config_manager_parity::DeviceManagerColumn::Name
             );
             assert_eq!(
-                super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[14],
-                super::niagara_device_config_manager_parity::DeviceManagerColumn::Enabled
+                super::super::niagara_device_config_manager_parity::NIAGARA_DEVICE_MANAGER_COLUMNS[14],
+                super::super::niagara_device_config_manager_parity::DeviceManagerColumn::Enabled
             );
-            assert_eq!(super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS.len(), 19);
+            assert_eq!(super::super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS.len(), 19);
             assert_eq!(
-                super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[0],
-                super::niagara_device_config_manager_parity::DeviceManagerColumn::Name
-            );
-            assert_eq!(
-                super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[1],
-                super::niagara_device_config_manager_parity::DeviceManagerColumn::Type
+                super::super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[0],
+                super::super::niagara_device_config_manager_parity::DeviceManagerColumn::Name
             );
             assert_eq!(
-                super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[14],
-                super::niagara_device_config_manager_parity::DeviceManagerColumn::Health
+                super::super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[1],
+                super::super::niagara_device_config_manager_parity::DeviceManagerColumn::Type
+            );
+            assert_eq!(
+                super::super::niagara_device_config_manager_parity::NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[14],
+                super::super::niagara_device_config_manager_parity::DeviceManagerColumn::Health
             );
         }
 
