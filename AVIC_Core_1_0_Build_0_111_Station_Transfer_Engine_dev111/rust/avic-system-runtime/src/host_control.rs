@@ -1701,6 +1701,14 @@ pub enum HostControlOperation {
         object_instance: u64,
         timeout_ms: u64,
     },
+    DiscoverBacnetSchedules {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        device_instance: u64,
+        timeout_ms: u64,
+    },
     ReadBacnetPoint {
         installation_id: String,
         project_id: String,
@@ -2816,6 +2824,50 @@ impl HostControlRequest {
                     device_instance,
                     object_type,
                     object_instance,
+                    timeout_ms,
+                }
+            }
+            "discover_bacnet_schedules"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 6
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "device_instance",
+                        "timeout_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let device_instance = payload
+                    .get("device_instance")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let timeout_ms = payload
+                    .get("timeout_ms")
+                    .and_then(Value::as_u64)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                validate_bacnet_point_probe(device_instance, timeout_ms, None, None)?;
+                HostControlOperation::DiscoverBacnetSchedules {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    device_instance,
                     timeout_ms,
                 }
             }
@@ -3937,6 +3989,32 @@ mod tests {
                 "timeout_ms": 10000
             }
         });
+        let schedule_discovery = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-schedules-01",
+            "operation": "discover_bacnet_schedules",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main",
+                "device_instance": 123,
+                "timeout_ms": 10000
+            }
+        });
+        let schedule_request =
+            HostControlRequest::parse(&serde_json::to_vec(&schedule_discovery).unwrap())
+                .expect("bounded Niagara Schedule Manager discovery");
+        assert!(matches!(
+            schedule_request.operation,
+            HostControlOperation::DiscoverBacnetSchedules {
+                device_instance: 123,
+                timeout_ms: 10000,
+                ..
+            }
+        ));
+
         let parsed = HostControlRequest::parse(&serde_json::to_vec(&array_elements).unwrap())
             .expect("bounded Niagara ARRAY to ELEMENT expansion");
         assert!(matches!(
@@ -4447,6 +4525,27 @@ impl HostControlRequest {
                             "timeout_ms": timeout_ms
                         }),
                         Some((object_type, object_instance)),
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::DiscoverBacnetSchedules {
+                installation_id, project_id, station_id, driver_instance_id,
+                device_instance, timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "discover_schedules",
+                        "schedule_discovery_result",
+                        serde_json::json!({
+                            "device_instance": device_instance,
+                            "timeout_ms": timeout_ms
+                        }),
+                        None,
                     )
                 } else {
                     Err("durable_instance_state_unavailable")
