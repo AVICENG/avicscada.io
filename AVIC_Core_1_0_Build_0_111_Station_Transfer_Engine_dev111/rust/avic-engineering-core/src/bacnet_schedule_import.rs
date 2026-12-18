@@ -245,22 +245,29 @@ pub fn schedule_import_is_matchable(
 
 /// Niagara Learn row names are SlotPath-escaped after replacing slash with
 /// dot. Keep this deterministic and independent of a UI renderer.
-pub fn schedule_import_row_name(object_name: &str, object_instance: u32) -> String {
-    let source = if object_name.trim().is_empty() {
-        format!("calendar-{object_instance}")
-    } else {
-        object_name.replace('/', ".")
-    };
+pub fn schedule_import_row_name(object_name: &str, _object_instance: u32) -> String {
+    let source = object_name.replace('/', ".");
     let mut escaped = String::with_capacity(source.len());
-    for ch in source.chars() {
-        if matches!(ch, '.' | '[' | ']' | ':' | '\\' | ' ') {
-            escaped.push('\\');
+    for (index, unit) in source.encode_utf16().enumerate() {
+        let is_letter = (b'a' as u16..=b'z' as u16).contains(&unit)
+            || (b'A' as u16..=b'Z' as u16).contains(&unit);
+        let is_digit = (b'0' as u16..=b'9' as u16).contains(&unit);
+        if (index == 0 && is_letter)
+            || (index > 0 && (is_letter || is_digit || unit == b'_' as u16))
+        {
+            escaped.push(char::from_u32(u32::from(unit)).expect("ASCII slot character"));
+        } else if unit < 16 {
+            escaped.push_str(&format!("$0{:x}", unit));
+        } else if unit < 256 {
+            escaped.push_str(&format!("${:02x}", unit));
+        } else if unit < 4096 {
+            escaped.push_str(&format!("$u0{:03x}", unit));
+        } else {
+            escaped.push_str(&format!("$u{:04x}", unit));
         }
-        escaped.push(ch);
     }
     escaped
 }
-
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BacnetCalendarImportAccumulator {
@@ -556,6 +563,6 @@ mod tests {
             entries: vec![BacnetCalendarEntry::Date(date(126, 12, 25, 5))],
         };
         assert_eq!(candidate.validate(), Ok(()));
-        assert_eq!(schedule_import_row_name(&candidate.object_name, 3), "Holiday\\.Calendar");
+        assert_eq!(schedule_import_row_name(&candidate.object_name, 3), "Holiday$2eCalendar");
     }
 }
