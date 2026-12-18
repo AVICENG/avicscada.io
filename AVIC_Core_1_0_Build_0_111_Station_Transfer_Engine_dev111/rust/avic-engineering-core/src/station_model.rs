@@ -28,6 +28,15 @@ fn valid_name(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= MAX_DISPLAY_NAME_BYTES
 }
 
+/// Parse the two canonical BACnet address forms already used by Station
+/// Devices. The device instance is identity, not a host/port suffix guess.
+pub fn bacnet_device_instance_from_address(address: &str) -> Option<u32> {
+    address.strip_prefix("device:")
+        .or_else(|| address.rsplit_once("/device-instance/").map(|(_, value)| value))
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|value| *value <= 4_194_302)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StationDomainDocument {
@@ -715,7 +724,7 @@ pub fn validate_station_document(
                     .filter(|driver| manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
                         .is_some_and(|manifest| manifest.protocol.0 == "bacnet"))
                     .flat_map(|driver| driver.devices.iter())
-                    .any(|device| device.protocol_address == format!("device:{}", schedule.device_instance))
+                    .any(|device| bacnet_device_instance_from_address(&device.protocol_address) == Some(schedule.device_instance))
             {
                 return Err(StationModelError::InvalidBacnetSchedule(schedule.id.clone()));
             }
@@ -732,7 +741,7 @@ pub fn validate_station_document(
                     .filter(|driver| manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
                         .is_some_and(|manifest| manifest.protocol.0 == "bacnet"))
                     .flat_map(|driver| driver.devices.iter())
-                    .any(|device| device.protocol_address == format!("device:{}", calendar.device_instance))
+                    .any(|device| bacnet_device_instance_from_address(&device.protocol_address) == Some(calendar.device_instance))
                 || calendar.entries.iter().any(|entry| !entry.is_valid())
             {
                 return Err(StationModelError::InvalidBacnetSchedule(calendar.id.clone()));
@@ -775,10 +784,7 @@ pub fn validate_station_document(
                     .get(device_id.as_str())
                     .copied()
                     .ok_or_else(|| StationModelError::UnknownPointDevice(device_id.clone()))?;
-                if device
-                    .protocol_address
-                    .strip_prefix("device:")
-                    .and_then(|value| value.parse::<u32>().ok())
+                if bacnet_device_instance_from_address(&device.protocol_address)
                     .is_some_and(|instance| instance != proxy.device_instance)
                 {
                     return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
