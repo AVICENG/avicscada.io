@@ -92,4 +92,4 @@ Do not publish a completion percentage from code presence, manager descriptors o
 - HTML Point Learn применяет Niagara PropertyInfo.facetControl: no → без point facets, units → только units, остальные допустимые значения → все доступные facets. priPV остаётся отдельной manager-функцией и не смешивается с обычными point facets.
 - Facet-значения теперь видны на строках свойств Learn. Их полное сохранение в canonical Station Point и Niagara-equivalent engineering-unit mapping остаются отдельной задачей; отображение facet-данных не считается завершённой записью facets в Station Model.
 
-Изменения находятся в PR #271. Commit 1856391f4448e0bc1d42231cdf6ad2feec35a103 — последний снимок этой записи; обязательный CI на нём ещё выполняется. Не повышать статус BACnet до simulator PASS на exact HEAD.
+Изменения находятся в PR #271. Кодовый снимок реализации — commit 1856391f4448e0bc1d42231cdf6ad2feec35a103; эта запись — последующий docs-only commit. Обязательный CI должен быть подтверждён на новом exact HEAD; не повышать статус BACnet до simulator PASS.
