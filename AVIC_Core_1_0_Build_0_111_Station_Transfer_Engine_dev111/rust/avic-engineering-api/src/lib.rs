@@ -1381,11 +1381,10 @@ async fn import_bacnet_points(
                 "Point Import is available only for BACnet drivers",
             ));
         }
-        let expected_address_suffix = format!("/device-instance/{}", request.device_instance);
-        let mut matching_devices = driver
-            .devices
-            .iter()
-            .filter(|item| item.protocol_address.ends_with(&expected_address_suffix));
+        let mut matching_devices = driver.devices.iter().filter(|item| {
+            bacnet_device_instance_from_protocol_address(&item.protocol_address)
+                == Some(request.device_instance)
+        });
         let device = matching_devices.next().ok_or(ApiError::NotFound)?;
         if matching_devices.next().is_some() {
             return Err(ApiError::Conflict);
