@@ -422,6 +422,122 @@ pub struct BacnetScheduleImportRecord {
     pub description: Option<String>,
     #[serde(default)]
     pub calendar_entries: Vec<BacnetCalendarEntry>,
+    #[serde(default)]
+    pub weekly_schedule: Option<BacnetWeeklySchedule>,
+    #[serde(default)]
+    pub exception_schedule_count: u32,
+    #[serde(default)]
+    pub exception_events: Vec<BacnetSpecialEvent>,
+}
+
+impl BacnetScheduleDetailsAccumulator {
+    pub fn new(
+        binding: BacnetScheduleImportBinding,
+        id: String,
+        component_kind: BacnetScheduleComponentKind,
+        name: String,
+        description: Option<String>,
+    ) -> Result<Self, CalendarEntryError> {
+        if !binding.is_valid() || binding.object_type != 17
+            || id.trim().is_empty() || id.len() > 128
+            || name.trim().is_empty() || name.len() > 256
+            || description.as_ref().is_some_and(|value| value.len() > 4096)
+            || component_kind == BacnetScheduleComponentKind::Calendar
+        {
+            return Err(CalendarEntryError::InvalidCalendarIdentity);
+        }
+        Ok(Self {
+            binding, id, component_kind, name, description,
+            weekly_schedule: None, exception_count: None, next_offset: 0,
+            exception_events: Vec::new(),
+        })
+    }
+
+    /// Consume one exact C Worker read_schedule_details response page.
+    /// Weekly_Schedule is repeated on each page; it must remain identical.
+    pub fn push_worker_page(&mut self, payload: &Value) -> Result<bool, CalendarEntryError> {
+        if payload.get("device_instance").and_then(Value::as_u64)
+            != Some(u64::from(self.binding.device_instance))
+            || payload.get("object_instance").and_then(Value::as_u64)
+                != Some(u64::from(self.binding.object_instance))
+        {
+            return Err(CalendarEntryError::InvalidCalendarIdentity);
+        }
+        let weekly = payload.get("weekly_schedule").ok_or(CalendarEntryError::MissingValue)?;
+        if weekly.get("property_id").and_then(Value::as_u64) != Some(123)
+            || weekly.get("status").and_then(Value::as_str) != Some("success")
+        {
+            return Err(CalendarEntryError::MissingValue);
+        }
+        let parsed_weekly = BacnetWeeklySchedule::from_worker_typed_value(
+            weekly.get("typed_value").ok_or(CalendarEntryError::MissingValue)?
+        )?;
+        if self.weekly_schedule.as_ref().is_some_and(|existing| existing != &parsed_weekly) {
+            return Err(CalendarEntryError::InvalidScheduleValue);
+        }
+
+        let count = payload.get("exception_count").and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|value| *value <= MAX_CALENDAR_ENTRIES)
+            .ok_or(CalendarEntryError::TooManyEntries)?;
+        let offset = payload.get("exception_offset").and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
+        let next = payload.get("exception_next_offset").and_then(Value::as_u64)
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
+        let complete = payload.get("exception_complete").and_then(Value::as_bool)
+            .ok_or(CalendarEntryError::InvalidCalendarIdentity)?;
+        let rows = payload.get("exception_events").and_then(Value::as_array)
+            .ok_or(CalendarEntryError::MissingValue)?;
+        if self.exception_count.is_some_and(|known| known != count)
+            || offset != self.next_offset
+            || rows.len() > 16
+            || next != offset.saturating_add(rows.len())
+            || next > count
+            || complete != (next >= count)
+        {
+            return Err(CalendarEntryError::InvalidCalendarIdentity);
+        }
+        for (index, row) in rows.iter().enumerate() {
+            if row.get("array_index").and_then(Value::as_u64)
+                != Some((offset + index + 1) as u64)
+            {
+                return Err(CalendarEntryError::InvalidCalendarIdentity);
+            }
+            if row.get("status").and_then(Value::as_str) != Some("success") {
+                return Err(CalendarEntryError::MissingValue);
+            }
+            let event = BacnetSpecialEvent::from_worker_typed_value(
+                row.get("typed_value").ok_or(CalendarEntryError::MissingValue)?
+            )?;
+            self.exception_events.push(event);
+        }
+        self.weekly_schedule = Some(parsed_weekly);
+        self.exception_count = Some(count);
+        self.next_offset = next;
+        Ok(complete)
+    }
+
+    pub fn finish(self) -> Result<BacnetScheduleImportRecord, CalendarEntryError> {
+        let count = self.exception_count.ok_or(CalendarEntryError::MissingValue)?;
+        if count != self.exception_events.len() || self.next_offset != count {
+            return Err(CalendarEntryError::MissingValue);
+        }
+        let record = BacnetScheduleImportRecord {
+            id: self.id,
+            binding: self.binding,
+            component_kind: self.component_kind,
+            name: self.name,
+            description: self.description,
+            calendar_entries: Vec::new(),
+            weekly_schedule: self.weekly_schedule,
+            exception_schedule_count: count as u32,
+            exception_events: self.exception_events,
+        };
+        record.validate()?;
+        Ok(record)
+    }
 }
 
 impl BacnetScheduleImportRecord {
@@ -438,6 +554,18 @@ impl BacnetScheduleImportRecord {
             (6, BacnetScheduleComponentKind::Calendar) => {
                 if self.calendar_entries.len() > MAX_CALENDAR_ENTRIES {
                     return Err(CalendarEntryError::TooManyEntries);
+                }
+            }
+            (17, BacnetScheduleComponentKind::BooleanSchedule)
+            | (17, BacnetScheduleComponentKind::NumericSchedule)
+            | (17, BacnetScheduleComponentKind::EnumSchedule)
+            | (17, BacnetScheduleComponentKind::StringSchedule) => {
+                if self.calendar_entries.len() != 0
+                    || self.weekly_schedule.as_ref().is_none_or(|week| !week.is_valid())
+                    || self.exception_schedule_count as usize != self.exception_events.len()
+                    || self.exception_events.iter().any(|event| !event.is_valid())
+                {
+                    return Err(CalendarEntryError::InvalidScheduleValue);
                 }
             }
             (17, BacnetScheduleComponentKind::Calendar) | (6, _) | (17, _) => {
@@ -762,6 +890,11 @@ pub fn promote_schedule_into_station(
         kind,
         data_type: None,
         description: candidate.description.clone(),
+        weekly_schedule: candidate.weekly_schedule.clone().ok_or(
+            SchedulePromotionError::InvalidCandidate(CalendarEntryError::MissingValue)
+        )?,
+        exception_schedule_count: candidate.exception_schedule_count,
+        exception_events: candidate.exception_events.clone(),
     });
     station.revision = station.revision.checked_add(1)
         .ok_or(SchedulePromotionError::RevisionConflict)?;
