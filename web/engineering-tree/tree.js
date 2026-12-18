@@ -831,7 +831,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
     host.append(line);
   }
 }
-async function discoverBacnetSchedulesFromManager(managerNode,notice,offset=0,previousObjects=[]) {
+async function discoverBacnetSchedulesFromManager(managerNode,notice,offset=0,previousObjects=[],previousErrors=0) {
   const context=await resolveBacnetDeviceContext(managerNode);
   const result=await postJson(
     "/api/v1/projects/"+encodeURIComponent(context.projectId)
@@ -848,7 +848,8 @@ async function discoverBacnetSchedulesFromManager(managerNode,notice,offset=0,pr
     ...page,
     objects,
     schedule_count:objects.filter(item=>item.object_type===17).length,
-    calendar_count:objects.filter(item=>item.object_type===6).length
+    calendar_count:objects.filter(item=>item.object_type===6).length,
+    property_error_count:previousErrors+Number(page.property_error_count||0)
   };
   state.bacnetScheduleResults.set(managerNode.node_id,{
     context,result,payload,nextOffset:page.next_offset,complete:page.complete
@@ -952,7 +953,7 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
       });
       detailCell.append(read);
     } else {
-      detailCell.textContent="Calendar date list is read by its dedicated manager operation.";
+      detailCell.textContent="Calendar candidate · date entries have not yet been read.";
     }
     tr.append(detailCell);
     body.append(tr);
@@ -964,7 +965,7 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
     next.addEventListener("click",async()=>{
       next.disabled=true;next.textContent="Reading…";
       try { await discoverBacnetSchedulesFromManager(
-        managerNode,notice,entry.nextOffset,payload.objects||[]
+        managerNode,notice,entry.nextOffset,payload.objects||[],payload.property_error_count||0
       ); }
       catch(error) { if(!isAbortError(error)) notice.textContent="Schedule page failed: "+error.message; }
       finally { next.disabled=false;next.textContent="Read next Schedule page"; }
