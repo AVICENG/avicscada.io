@@ -1051,6 +1051,25 @@ async fn record_discovery_inbox(
     }
 }
 
+/// A selected Niagara PointLearn type must be compatible with the live
+/// PropertyInfo ASN declaration. Engineering units/facets remain user-editable,
+/// but the browser cannot turn a Boolean/string/unsupported BACnet property
+/// into a numeric point by changing the submitted scalar type.
+fn bacnet_scalar_matches_asn_type(scalar: ScalarType, asn_type: i32) -> bool {
+    match asn_type {
+        1 => scalar == ScalarType::Bool,
+        2 => matches!(scalar, ScalarType::U32 | ScalarType::U64),
+        3 => matches!(scalar, ScalarType::I32 | ScalarType::I64),
+        4 => matches!(scalar, ScalarType::F32 | ScalarType::F64),
+        5 => scalar == ScalarType::F64,
+        7 => scalar == ScalarType::String,
+        // BACnet enumerations are represented by an integer engineering
+        // scalar; the Niagara enum/facets metadata remains a separate editor.
+        9 => matches!(scalar, ScalarType::I32 | ScalarType::U32),
+        _ => false,
+    }
+}
+
 fn validate_bacnet_import_property(
     candidate: &BacnetPointImportCandidate,
     discovered_result: &serde_json::Value,
@@ -1083,12 +1102,22 @@ fn validate_bacnet_import_property(
     if property.get("status").and_then(serde_json::Value::as_str) != Some("success") {
         return Err(ApiError::Conflict);
     }
-    let property_is_array = property
+    let property_metadata = property
         .get("property_metadata")
-        .and_then(|metadata| metadata.get("is_array"))
+        .ok_or(ApiError::Unavailable)?;
+    let property_is_array = property_metadata
+        .get("is_array")
         .and_then(serde_json::Value::as_bool)
         .ok_or(ApiError::Unavailable)?;
-    if property_is_array != candidate.array_index.is_some() {
+    let asn_type = property_metadata
+        .get("asn_type")
+        .and_then(serde_json::Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or(ApiError::Unavailable)?;
+    if property_is_array != candidate.array_index.is_some()
+        || (property_is_array && asn_type != -2)
+        || (!property_is_array && !bacnet_scalar_matches_asn_type(candidate.scalar, asn_type))
+    {
         return Err(ApiError::Conflict);
     }
     if let Some(array_index) = candidate.array_index {
@@ -3980,7 +4009,7 @@ mod tests {
             "properties": [{
                 "property_id": 85,
                 "status": "success",
-                "property_metadata": {"is_array": false}
+                "property_metadata": {"is_array": false, "asn_type": 4}
             }]
         });
         assert!(validate_bacnet_import_property(&candidate, &discovered, None).is_ok());
@@ -3991,7 +4020,7 @@ mod tests {
             "properties": [{
                 "property_id": 85,
                 "status": "read_error",
-                "property_metadata": {"is_array": false}
+                "property_metadata": {"is_array": false, "asn_type": 4}
             }]
         });
         assert!(validate_bacnet_import_property(&candidate, &unreadable, None).is_err());
@@ -4002,10 +4031,29 @@ mod tests {
             "properties": [{
                 "property_id": 111,
                 "status": "success",
-                "property_metadata": {"is_array": false}
+                "property_metadata": {"is_array": false, "asn_type": 4}
             }]
         });
         assert!(validate_bacnet_import_property(&candidate, &missing, None).is_err());
+    }
+
+    #[test]
+    fn bacnet_import_rejects_a_scalar_type_that_disagrees_with_niagara_property_info() {
+        let candidate = bacnet_import_candidate(None);
+        let discovered = serde_json::json!({
+            "object_type": 0,
+            "object_instance": 7,
+            "properties": [{
+                "property_id": 85,
+                "status": "success",
+                "property_metadata": {"is_array": false, "asn_type": 1}
+            }]
+        });
+        assert!(validate_bacnet_import_property(&candidate, &discovered, None).is_err());
+
+        let mut boolean_candidate = candidate;
+        boolean_candidate.scalar = ScalarType::Bool;
+        assert!(validate_bacnet_import_property(&boolean_candidate, &discovered, None).is_ok());
     }
 
     #[test]
@@ -4017,7 +4065,7 @@ mod tests {
             "properties": [{
                 "property_id": 85,
                 "status": "success",
-                "property_metadata": {"is_array": false}
+                "property_metadata": {"is_array": false, "asn_type": 4}
             }]
         });
         assert!(validate_bacnet_import_property(&candidate, &discovered, None).is_err());
@@ -4032,7 +4080,7 @@ mod tests {
             "properties": [{
                 "property_id": 85,
                 "status": "success",
-                "property_metadata": {"is_array": true}
+                "property_metadata": {"is_array": true, "asn_type": -2}
             }]
         });
         let readable = serde_json::json!({
@@ -4078,7 +4126,7 @@ mod tests {
             "properties": [{
                 "property_id": 85,
                 "status": "success",
-                "property_metadata": {"is_array": true}
+                "property_metadata": {"is_array": true, "asn_type": -2}
             }]
         });
         let array = serde_json::json!({
