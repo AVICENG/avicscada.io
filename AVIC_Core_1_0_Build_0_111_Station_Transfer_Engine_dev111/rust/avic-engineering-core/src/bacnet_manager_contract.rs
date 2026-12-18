@@ -3163,6 +3163,21 @@ mod niagara_schedule_reference_catalog_tests {
     }
 
     #[test]
+    fn first_resolvable_reference_controls_schedule_kind_in_original_list_order() {
+        let references = json!([
+            {"value_type":"device_object_property_reference","value":{"object_type":0,"property_id":85}},
+            {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
+        ]);
+        let asn = bacnet_schedule_reference_property_asn_types(&references);
+        assert_eq!(asn, vec![Some(4), Some(9)]);
+        let inferred = infer_bacnet_schedule_value_kind_with_references(
+            None, None, &asn, None, None, true,
+        );
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Numeric);
+        assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::ReferencedObjectProperty);
+    }
+
+    #[test]
     fn scalar_reference_envelope_and_unknown_shape_are_handled_without_network_reads() {
         let value = json!({"value_type":"device_object_property_reference","value":{"object_type":0,"property_id":85}});
         assert_eq!(bacnet_schedule_reference_property_asn_types(&value), vec![Some(4)]);
