@@ -82,7 +82,7 @@ pub struct Station {
 
 /// Persisted BACnet Schedule import. Typed protocol envelopes are retained
 /// losslessly so unsupported BACnet value encodings are never coerced.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetSchedule {
     pub id: String,
@@ -661,10 +661,9 @@ pub fn validate_station_document(
 
         // Schedule IDs are scoped to their owning Station and share its
         // entity namespace with points, networks, drivers and devices.
-        let mut schedule_ids = BTreeSet::new();
         for schedule in &station.bacnet_schedules {
             validate_identity(
-                &mut schedule_ids,
+                &mut ids,
                 &schedule.id,
                 &schedule.name,
                 schedule.revision,
