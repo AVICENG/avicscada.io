@@ -35,6 +35,8 @@ pub enum TreeNodeKind {
     DriverInstance,
     Device,
     PointsFolder,
+    SchedulesFolder,
+    Schedule,
     VirtualPointsFolder,
     DerivedPointsFolder,
     Point,
