@@ -738,6 +738,9 @@ const BACNET_POINT_MANAGER_COLUMNS=[
   {id:"write_value",label:"Write Value",visible:false},
   {id:"fault_cause",label:"Fault Cause",visible:false}
 ];
+export function bacnetPointManagerColumnIds() {
+  return BACNET_POINT_MANAGER_COLUMNS.map(column=>column.id);
+}
 function addBacnetExistingPointManagerTable(managerNode,host,entry) {
   const points=entry.result.worker?.result?.existing_points||[];
   const title=document.createElement("h3");title.className="section-title";
