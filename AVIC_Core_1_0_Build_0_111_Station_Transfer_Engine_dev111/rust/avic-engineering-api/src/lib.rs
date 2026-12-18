@@ -494,6 +494,15 @@ struct BacnetScheduleImportCommand {
     object_instance: u32,
 }
 
+fn valid_bacnet_schedule_exception_page(events: &[serde_json::Value], offset: u64) -> bool {
+    events.iter().enumerate().all(|(index, event)| {
+        event.get("status").and_then(serde_json::Value::as_str) == Some("success")
+            && event.get("typed_value").is_some_and(|value| !value.is_null())
+            && event.get("array_index").and_then(serde_json::Value::as_u64)
+                == Some(offset + index as u64 + 1)
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BacnetCalendarDetailsCommand {
@@ -2473,10 +2482,7 @@ async fn import_bacnet_schedule(
             .and_then(serde_json::Value::as_array)
             .cloned()
             .ok_or(ApiError::Unavailable)?;
-        if exception_events.iter().any(|event| {
-            event.get("status").and_then(serde_json::Value::as_str) != Some("success")
-                || event.get("typed_value").is_none()
-        }) {
+        if !valid_bacnet_schedule_exception_page(&exception_events, 0) {
             return Err(ApiError::Unavailable);
         }
         let mut offset = first.get("exception_next_offset")
@@ -2516,10 +2522,9 @@ async fn import_bacnet_schedule(
             let next_complete = page.get("exception_complete")
                 .and_then(serde_json::Value::as_bool)
                 .ok_or(ApiError::Unavailable)?;
-            if page_events.is_empty() || page_events.iter().any(|event| {
-                event.get("status").and_then(serde_json::Value::as_str) != Some("success")
-                    || event.get("typed_value").is_none()
-            }) || next <= offset
+            if page_events.is_empty()
+                || !valid_bacnet_schedule_exception_page(page_events, offset)
+                || next <= offset
                 || next != offset + page_events.len() as u64
                 || next > u64::from(exception_count)
                 || next_complete != (next >= u64::from(exception_count))
@@ -4733,6 +4738,31 @@ mod tests {
                 "force_overwrite": true
             })
         ).is_err());
+    }
+
+    #[test]
+    fn bacnet_schedule_exception_pages_must_be_complete_and_contiguous() {
+        let first_page = vec![
+            serde_json::json!({"array_index": 1, "status": "success", "typed_value": {"value": true}}),
+            serde_json::json!({"array_index": 2, "status": "success", "typed_value": {"value": false}})
+        ];
+        assert!(valid_bacnet_schedule_exception_page(&first_page, 0));
+        assert!(valid_bacnet_schedule_exception_page(
+            &[serde_json::json!({"array_index": 3, "status": "success", "typed_value": {"value": true}})],
+            2
+        ));
+        assert!(!valid_bacnet_schedule_exception_page(
+            &[serde_json::json!({"array_index": 4, "status": "success", "typed_value": {"value": true}})],
+            2
+        ));
+        assert!(!valid_bacnet_schedule_exception_page(
+            &[serde_json::json!({"array_index": 1, "status": "read_error"})],
+            0
+        ));
+        assert!(!valid_bacnet_schedule_exception_page(
+            &[serde_json::json!({"array_index": 1, "status": "success", "typed_value": null})],
+            0
+        ));
     }
 
     #[test]
