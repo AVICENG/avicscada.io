@@ -1,5 +1,8 @@
-#include "value_codec.h"\n\n#include "bacnet/bacapp.h"
+#include "value_codec.h"
 
+#include "bacnet/bacapp.h"
+
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -268,7 +271,8 @@ int main(void)
     failures += !expect_date(date_value, sizeof(date_value));
     failures += !expect_time(time_value, sizeof(time_value));
     failures += !expect_object_id(object_id, sizeof(object_id));
-    failures += !expect_unsigned_sequence();\n    failures += !expect_weekly_schedule_decode();
+    failures += !expect_unsigned_sequence();
+    failures += !expect_weekly_schedule_decode();
     failures += !expect_invalid("array-as-scalar", unsigned_array, sizeof(unsigned_array));
 
     if (failures) {
