@@ -272,8 +272,9 @@ impl TransactionalEngineeringStore {
                     batch.project_id, batch.application_id
                 ))
             })?;
+        let original_document = snapshot.stations[document_index].clone();
         let proposed = promote_schedule_import_batch(
-            &snapshot.stations[document_index],
+            &original_document,
             &batch.station_id,
             &batch.calendars,
             &batch.schedules,
@@ -285,6 +286,28 @@ impl TransactionalEngineeringStore {
                 "BACnet Schedule Import promotion rejected: {error:?}"
             ))
         })?;
+        let station = proposed
+            .stations
+            .iter()
+            .find(|station| station.id == batch.station_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule Import target Station disappeared".into(),
+                )
+            })?;
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == batch.project_id
+                && binding.application_id == batch.application_id
+                && binding.station_id == batch.station_id
+        }) {
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "station binding document revision overflow".into(),
+                )
+            })?;
+            binding.station_document_revision = proposed.revision;
+            binding.station_revision = station.revision;
+        }
         snapshot.stations[document_index] = proposed;
         self.commit(
             transaction_id,
