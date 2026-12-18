@@ -4402,47 +4402,52 @@ mod tests {
         assert_eq!(request.object_instance, 4);
         assert_eq!(request.offset, 8);
         assert_eq!(request.limit, 8);
-        assert!(serde_json::from_value::<BacnetCalendarDetailsCommand>(
-            serde_json::json!({
+        assert!(
+            serde_json::from_value::<BacnetCalendarDetailsCommand>(serde_json::json!({
                 "device_instance": 123,
                 "object_instance": 4,
                 "offset": 0,
                 "limit": 8,
                 "property_id": 23
-            })
-        ).is_err());
+            }))
+            .is_err()
+        );
     }
 
     #[test]
     fn bacnet_schedule_details_request_requires_bounded_exception_page() {
-        let request: BacnetScheduleDetailsCommand =
-            serde_json::from_value(serde_json::json!({
-                "device_instance": 123,
-                "object_instance": 9,
-                "exception_offset": 16,
-                "exception_limit": 8
-            })).expect("Schedule details request");
+        let request: BacnetScheduleDetailsCommand = serde_json::from_value(serde_json::json!({
+            "device_instance": 123,
+            "object_instance": 9,
+            "exception_offset": 16,
+            "exception_limit": 8
+        }))
+        .expect("Schedule details request");
         assert_eq!(request.device_instance, 123);
         assert_eq!(request.object_instance, 9);
         assert_eq!(request.exception_offset, 16);
         assert_eq!(request.exception_limit, 8);
-        assert!(serde_json::from_value::<BacnetScheduleDetailsCommand>(
-            serde_json::json!({
+        assert!(
+            serde_json::from_value::<BacnetScheduleDetailsCommand>(serde_json::json!({
                 "device_instance": 123,
                 "object_instance": 9,
                 "exception_offset": 513,
                 "exception_limit": 8
-            })
-        ).is_ok(), "HTTP bounds are validated by the handler");
-        assert!(serde_json::from_value::<BacnetScheduleDetailsCommand>(
-            serde_json::json!({
+            }))
+            .is_ok(),
+            "HTTP bounds are validated by the handler"
+        );
+        assert!(
+            serde_json::from_value::<BacnetScheduleDetailsCommand>(serde_json::json!({
                 "device_instance": 123,
                 "object_instance": 9,
                 "exception_offset": 0,
                 "exception_limit": 8,
                 "property_id": 123
-            })
-        ).is_err(), "request must not allow arbitrary BACnet property probes");
+            }))
+            .is_err(),
+            "request must not allow arbitrary BACnet property probes"
+        );
     }
 
     #[test]
