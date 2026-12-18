@@ -408,6 +408,11 @@ impl BacnetCalendarImportCandidate {
         if self.entries.len() > MAX_CALENDAR_ENTRIES {
             return Err(CalendarEntryError::TooManyEntries);
         }
+        if self.description.as_ref().is_some_and(|value| value.len() > 4096)
+            || self.entries.iter().any(|entry| !entry.is_valid())
+        {
+            return Err(CalendarEntryError::InvalidCalendarIdentity);
+        }
         Ok(())
     }
 }
@@ -753,8 +758,13 @@ fn promotion_precondition(
     }
 }
 
-fn station_has_bacnet_device(document: &StationDomainDocument, device_instance: u32) -> bool {
-    document.stations.iter().flat_map(|station| station.networks.iter())
+fn station_has_bacnet_device(
+    document: &StationDomainDocument,
+    station_id: &str,
+    device_instance: u32,
+) -> bool {
+    document.stations.iter().filter(|station| station.id == station_id)
+        .flat_map(|station| station.networks.iter())
         .flat_map(|network| network.drivers.iter())
         .filter(|driver| document.driver_catalog.iter().any(|manifest| {
             manifest.id == driver.manifest_id
@@ -781,7 +791,7 @@ pub fn promote_calendar_into_station(
     if current.revision != expected_document_revision {
         return Err(SchedulePromotionError::RevisionConflict);
     }
-    if !station_has_bacnet_device(current, candidate.binding.device_instance) {
+    if !station_has_bacnet_device(current, station_id, candidate.binding.device_instance) {
         return Err(SchedulePromotionError::DeviceNotFound);
     }
     let mut proposed = current.clone();
