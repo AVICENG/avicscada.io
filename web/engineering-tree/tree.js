@@ -409,6 +409,42 @@ export function bacnetLearnArrayIndices(elements) {
     .filter(item=>Number.isInteger(item?.array_index))
     .map(item=>item.array_index);
 }
+const BACNET_OBJECT_TYPE_TAGS=[
+  "analogInput","analogOutput","analogValue","binaryInput","binaryOutput","binaryValue",
+  "calendar","command","device","eventEnrollment","file","group","loop","multiStateInput",
+  "multiStateOutput","notificationClass","program","schedule","averaging","multiStateValue",
+  "trendLog","lifeSafetyPoint","lifeSafetyZone","accumulator","pulseConverter","eventLog",
+  "globalGroup","trendLogMultiple","loadControl","structuredView","accessDoor","unassigned31",
+  "accessCredential","accessPoint","accessRights","accessUser","accessZone","credentialDataInput",
+  "networkSecurity","bitstringValue","characterStringValue","datePatternValue","dateValue",
+  "dateTimePatternValue","dateTimeValue","integerValue","largeAnalogValue","octetStringValue",
+  "positiveIntegerValue","timePatternValue","timeValue","notificationForwarder",
+  "alertEnrollment","channel","lightingOutput"
+];
+export function bacnetLearnSlotPathEscape(value) {
+  const input=String(value??"");
+  let escaped="";
+  for(let index=0;index<input.length;index++) {
+    const code=input.charCodeAt(index);
+    const letter=(code>=65&&code<=90)||(code>=97&&code<=122);
+    const valid=index===0?letter:(letter||(code>=48&&code<=57)||code===95);
+    if(valid) { escaped+=input[index]; continue; }
+    const hex=code.toString(16);
+    if(code<16) escaped+="$0"+hex;
+    else if(code<256) escaped+="$"+hex.padStart(2,"0");
+    else if(code<4096) escaped+="$u0"+hex.padStart(3,"0");
+    else escaped+="$u"+hex.padStart(4,"0");
+  }
+  return escaped;
+}
+export function bacnetLearnDefaultPointName(object,propertyId,propertyName,arrayIndex,objectName="") {
+  const objectType=Number(object?.object_type);
+  const objectTag=BACNET_OBJECT_TYPE_TAGS[objectType]||String(objectType);
+  let name=String(objectName||objectTag+":"+String(object?.object_instance??""));
+  if(Number(propertyId)!==85) name+="-"+String(propertyName||propertyId);
+  if(arrayIndex!==null&&arrayIndex!==undefined) name+="_"+String(arrayIndex);
+  return bacnetLearnSlotPathEscape(name.replaceAll("/","."));
+}
 function bacnetLearnBranchKey(managerNode,object) {
   return managerNode.node_id+"::"+String(object.object_type)+":"+String(object.object_instance);
 }
@@ -463,10 +499,9 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows,branc
       if(proposed.length===0) continue;
       const duplicate=bacnetLearnExistingPoint(existingPoints,detail.object,property.property_id,arrayIndex);
       const propertyName=String(metadata.name||property.property_id);
-      let defaultName=baseObjectName;
-      if(property.property_id!==85) defaultName+="-"+propertyName;
-      if(arrayIndex!==null) defaultName+="_"+String(arrayIndex);
-      defaultName=defaultName.replaceAll("/",".");
+      const defaultName=bacnetLearnDefaultPointName(
+        detail.object,property.property_id,propertyName,arrayIndex,objectName
+      );
       candidates.push({property,arrayIndex,proposed,duplicate,defaultName,metadata});
     }
   }
