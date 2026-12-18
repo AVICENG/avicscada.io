@@ -4326,8 +4326,11 @@ pub mod niagara_device_learn_parity {
         }
 
         pub fn accepts_i_am(&self, device_instance: u32, network_number: u16) -> bool {
-            let in_device_range = self.default_device_range
-                || (self.device_low_limit..=self.device_high_limit).contains(&device_instance);
+            let in_device_range = if self.default_device_range {
+                (0..=4_194_302).contains(&device_instance)
+            } else {
+                (self.device_low_limit..=self.device_high_limit).contains(&device_instance)
+            };
             let in_network_range =
                 self.all_networks || self.selected_network_numbers.contains(&network_number);
             in_device_range && in_network_range
@@ -5081,18 +5084,21 @@ pub mod niagara_device_config_manager_parity {
 
         #[test]
         fn device_manager_and_change_id_columns_match_niagara_order() {
-            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS.len(), 19);
-            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[0], DeviceManagerColumn::Name);
+            assert_eq!(NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS.len(), 19);
             assert_eq!(
-                NIAGARA_DEVICE_MANAGER_COLUMNS[6],
+                NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[0],
+                DeviceManagerColumn::Name
+            );
+            assert_eq!(
+                NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[6],
                 DeviceManagerColumn::MacAddress
             );
             assert_eq!(
-                NIAGARA_DEVICE_MANAGER_COLUMNS[16],
+                NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[16],
                 DeviceManagerColumn::UseCov
             );
             assert_eq!(
-                NIAGARA_DEVICE_MANAGER_COLUMNS[18],
+                NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[18],
                 DeviceManagerColumn::CovSubscriptions
             );
             assert_eq!(
