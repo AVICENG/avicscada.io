@@ -32,6 +32,7 @@ FetchContent_MakeAvailable(bacnet_stack)
 
 # Patch the pinned stack's client-side segmented ComplexACK receive path.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetSegmentedAckPatch.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetScheduleStringValuePatch.cmake)
 
 if(BUILD_TESTING AND TARGET bacnet-stack)
   target_compile_definitions(bacnet-stack PRIVATE AVIC_SEGMENTED_ACK_TESTING=1)
@@ -192,6 +193,24 @@ if(BUILD_TESTING)
       -fsanitize=address,undefined)
   endif()
   add_test(NAME bacnet-schedule-plan COMMAND avic-bacnet-schedule-plan-tests)
+
+  add_executable(avic-bacnet-schedule-string-value-tests
+    tests/test_bacnet_schedule_string_value.c)
+  target_link_libraries(avic-bacnet-schedule-string-value-tests PRIVATE bacnet-stack)
+  if(MSVC)
+    target_compile_options(avic-bacnet-schedule-string-value-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-schedule-string-value-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-schedule-string-value-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-schedule-string-value-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-schedule-string-value
+    COMMAND avic-bacnet-schedule-string-value-tests)
 
   add_executable(avic-bacnet-telemetry-batch-tests
     tests/test_telemetry_batch.c

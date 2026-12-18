@@ -81,6 +81,18 @@ Do not publish a completion percentage from code presence, manager descriptors o
 
 На HEAD `ba77b389695ec1769698457d36e7ad727b62dd7e` Linux/Windows Rust jobs и BACnet/IP integration jobs остановились на ошибке компиляции `E0573` в `transactional_engineering_store.rs:83`: поле `bacnet_proxy: None` ошибочно попало в объявление `PhysicalPointCandidate` как поле-типа. Поле удалено из объявления; реальные `Point` fixtures сохраняют `bacnet_proxy: None`. На том же HEAD нативные BACnet/IP C tests прошли 9/9, BACnet MS/TP foundation прошёл Linux и Windows, Architecture Gate, Rust-only Release Guard, Worker Data Plane SDK и HTML5 Engineering Tree прошли. После исправления требуется новый подтверждённый CI на актуальном HEAD; предыдущие compile failures не считать устранёнными до повторного прогона.
 
+### Обновление 2026-12-18 — Niagara Schedule PropertyInfo lookup
+
+Проверен первоисточник `bacnet-rt.jar → com/tridium/bacnet/objectTypes.xml`: XML header указывает ANSI/ASHRAE 135-2004, Protocol_Version 1, Protocol_Revision 4. В AVIC добавлен статический Rust ASN lookup по 43 стандартным BACnet object types: 1 169 property declarations, 1 168 уникальных пар (object_type, property_id). Источник включает стандартные Niagara свойства; vendor-specific PropertyInfo пока не заявляется.
+
+- `avic-engineering-core/src/bacnet_niagara_property_catalog.rs` содержит таблицу ASN, включая scalar и constructed значения, и тесты полноты количества записей и контрольных значений.
+- `bacnet_schedule_reference_property_asn_types` разбирает фактический C Worker envelope: одиночный `device_object_property_reference` или упорядоченный массив typed values. Для каждой записи берутся `value.object_type` и `value.property_id`; неизвестная пара сохраняется как `None` и пропускается по правилам Niagara.
+- Host Control передаёт полученные ASN в `infer_bacnet_schedule_value_kind_with_references`. Ссылки не вызывают дополнительных сетевых чтений целевых Present_Value. Порядок ссылок сохранён; после них остаются Weekly_Schedule и Exception_Schedule fallback.
+- Добавлены Rust regression tests для отсутствующей первой PropertyInfo, последующей разрешённой ссылки, одиночной ссылки и precedence над Weekly_Schedule.
+- Это закрывает lookup стандартного Niagara PropertyInfo в Rust для inference. Полный Schedule Import всё ещё не завершён: Calendar import, преобразование Schedule/Exception/Calendar в canonical Station Schedule model, timezone/date validation, preview/promotion, симуляторный E2E и Schedule Export остаются открытыми.
+
+Изменения находятся в PR #276. Кодовый снимок каталога и Host Control — `9616d1722f691404882a3fd13ec861411625242d`; дополнительный тест порядка нескольких разрешённых ссылок добавлен в `84e66d0973744830c4861e629ca60a2bc1ffd814`. На момент записи соответствующие CI jobs были queued; не считать этот срез прошедшим compile/test/lint до результатов на exact HEAD.
+
 ### Обновление 2026-12-18 — Niagara Point Learn и постраничная агрегация
 
 Проверка выполнена по bacnet-rt.jar, bacnet-wb.jar, bacnet-ux.jar из niagara.zip, включая bytecode BBacnetDiscoverJob, BBacnetDiscoverPointsJob, PointLearn.toTypes(), PointLearn.isExisting() и BacnetDiscoveryUtil.
@@ -93,3 +105,65 @@ Do not publish a completion percentage from code presence, manager descriptors o
 - Facet-значения теперь видны на строках свойств Learn. Их полное сохранение в canonical Station Point и Niagara-equivalent engineering-unit mapping остаются отдельной задачей; отображение facet-данных не считается завершённой записью facets в Station Model.
 
 Изменения находятся в PR #271. Кодовый снимок реализации — commit 1856391f4448e0bc1d42231cdf6ad2feec35a103; эта запись — последующий docs-only commit. Обязательный CI должен быть подтверждён на новом exact HEAD; не повышать статус BACnet до simulator PASS.
+
+
+## Обновление 2026-12-18 — Niagara Calendar Date_List import model
+
+Повторно сверены BBacnetCalendarEntry, BBacnetCalendarEntryFE, BBacnetScheduleImportManager$Learn и BACnet Worker codec (value_codec.c, do_read_calendar_details).
+
+- Niagara Calendar Learn использует BACnet Calendar object type 6; Discover читает только Description (28), а содержимое раскрывается отдельно через Date_List (23): сначала array index 0 для количества, затем элементы 1..N.
+- В Niagara BBacnetCalendarEntry ровно три choice: Date (tag 0), DateRange (tag 1), WeekNDay (tag 2). C Worker уже декодирует их в typed envelope calendar_entry с формами date, date_range, week_n_day; Rust теперь валидирует этот реальный codec shape, не принимает неизвестные choice и сохраняет BACnet wildcard/pattern значения.
+- Добавлен BacnetCalendarImportAccumulator: он принимает только последовательные страницы, сверяет device/object identity, entry_count, array index, next offset и completion; любая read_error или пропущенная/неверная запись запрещает завершить импорт. Ограничения совпадают с bounded Worker API: до 512 записей, страницы до 16.
+- Host Control проверяет успешные Date_List записи через нативный BacnetCalendarEntry parser, а не только по признаку JSON object.
+- Сверено SlotPath.escape в baja.jar (EscUtil$SlotEsc): после Niagara замены / на . используется $-hex escaping, а не backslash escaping; helper и регрессия приведены к этому поведению.
+- Добавлены тесты всех трёх choice, wildcard, malformed values, page continuity, partial import refusal, identity matching и SlotPath name escaping.
+
+Граница готовности: Calendar discovery и paged detail transport уже существуют в C Worker/Host Control; этот блок добавляет Rust domain parsing/validation/accumulation. Полное сохранение импортированного Schedule/Calendar в канонический Station документ, транзакционная promotion, UI Learn selection и simulator end-to-end остаются следующей частью Schedule Import и не объявляются завершёнными.
+
+
+## Обновление 2026-12-18 — Niagara Schedule/Calendar canonical Station import
+
+Повторно сверены BACnet C Worker codec (value_codec.c), Host Control schedule_details_result / calendar_details_result, Niagara BBacnetCalendarEntry, BBacnetCalendarEntryFE и BBacnetScheduleImportManager$Learn.
+
+- Исправлено различие двух ASN-моделей: Weekly_Schedule — typed value weekly_schedule с семью дневными массивами; Exception_Schedule — постраничный special_event, внутри которого периодом может быть CalendarEntry (Date/DateRange/WeekNDay) либо Calendar object reference. Date_List остаётся отдельным calendar_entry с тремя Niagara choice. Host Control теперь валидирует каждый ответ соответствующим типизированным парсером; SpecialEvent больше не ошибочно передаётся в CalendarEntry parser.
+- Добавлены нативные Rust-модели времени Schedule (hour/minute/second/hundredths), значений (Null/Boolean/Unsigned/Signed/Real/Double/Enumerated), семи дней Weekly_Schedule, SpecialEvent, CalendarEntry и CalendarReference. Проверяются границы времени, порядок значений в течение дня, priority 1..16, тип объекта Calendar reference и совместимость значения с Boolean/Numeric/Enumerated/String Schedule.
+- Добавлен BacnetScheduleDetailsAccumulator: он требует успешный Weekly_Schedule, проверяет повторяемую недельную структуру между страницами, непрерывные Exception_Schedule offsets, count, array indexes и полное чтение всех SpecialEvent. Ошибка чтения или незавершённая страница не может стать импортируемым Schedule.
+- Каноническая Station расширена конфигурационными schedules и calendars (с backward-compatible serde defaults). Сущности включены в проверку ID, ссылок на настроенный BACnet Device, лимит размера модели, ревизии и документный codec. Schedule сохраняет недельный шаблон, исключения и BACnet binding; Calendar — Date_List и BACnet binding.
+- Добавлены promote_schedule_import_batch, promote_schedule_into_station и promote_calendar_into_station. Batch позволяет атомарно добавить Schedule вместе с Calendar, на который ссылается его SpecialEvent, одной новой ревизией Station и документа. Проверяются device scope, object identity, дубликаты, CAS по document/station revision и полная повторная валидация документа перед передачей его в DurableProjectStore.
+- Добавлены тесты всех трёх CalendarEntry choice, Weekly_Schedule, SpecialEvent, Schedule paging, неполных/ошибочных страниц, несовместимых value kinds, повторного импорта, stale revision, CalendarReference и атомарного Schedule+Calendar promotion.
+
+Оставшиеся границы: этот блок формирует и валидирует новую каноническую StationDomainDocument, которую затем нужно сохранить через DurableProjectStore::save_station_domain в авторизованной команде. UI Learn selection/preview и вызов promotion через Engineering API ещё не подключены. Worker codec не поддерживает все возможные BACnet Schedule primitive tags (например, CharacterString); такие значения остаются fail-closed, а vendor-specific PropertyInfo не входят в стандартный Niagara objectTypes.xml catalog. Simulator end-to-end Schedule/Calendar import/export ещё не выполнен.
+
+
+Дополнительная интеграция в Engineering Store:
+- TransactionalEngineeringStore получил BacnetScheduleImportPromotionBatch и promote_bacnet_schedule_import. Метод проверяет текущий generation token, Project/Application/Station scope и ожидаемые document/station revisions, строит Schedule+Calendar batch, затем публикует весь EngineeringConfigurationSnapshot одной новой транзакционной generation через существующий manifest CAS.
+- Добавлен интеграционный тест, который создаёт BACnet Device с каноническим адресом вида host:port/device-instance/N, атомарно добавляет Calendar и Schedule с CalendarReference, перечитывает сохранённый snapshot и проверяет отказ на устаревшем generation.
+- Station Model и import resolver распознают оба уже используемых адресных представления BACnet Device: device:N и host:port/device-instance/N. Schedule/Calendar identity проверяется по настроенному BACnet Device, а не по произвольной строке имени.
+- Schedule/Calendar IDs теперь проходят общую проверку уникальности инженерных сущностей; их количество и вложенные Weekly_Schedule/Exception_Schedule/Date_List записи входят в общий лимит Station model.
+
+Граница: метод TransactionalEngineeringStore готов как persistence boundary, но авторизованный HTTP import command, повторная серверная проверка выбранных Learn rows через Supervisor и UI selection/preview ещё не подключены. Нельзя считать весь Schedule Manager завершённым до этого шага и simulator E2E.
+
+## Niagara ZIP: Schedule / Calendar Learn и Station Import
+
+Источник семантики — классы из `niagara.zip`, а не предположения по BACnet:
+- `com.tridium.bacnet.job.BBacnetDiscoverSchedulesJob`;
+- `com.tridium.bacnet.ui.schedule.BBacnetScheduleImportManager$Learn`;
+- `com.tridium.bacnet.ui.schedule.ScheduleLearn`;
+- `com.tridium.bacnet.schedule.BBacnetCalendarEntry` и `BBacnetCalendarEntryFE`;
+- `com.tridium.bacnet.schedule.BBacnetScheduleImportExt`.
+
+Niagara Learn Table использует колонки Name, ObjectId, ScheduleType, DataType, Description. `isExisting()` сравнивает BACnet Object ID через Schedule Import Extension; `isMatchable()` проверяет тип целевого компонента; `toTypes()` возвращает Calendar для Calendar-объекта, четыре Schedule-типа при пустом DataType и один тип при установленном DataType. Импортированная строка получает Object ID binding. Это поведение AVIC реализует нативными Rust-моделями, без переноса Java-кода.
+
+Discover соответствует типам BACnet Schedule (17) и Calendar (6). Для Calendar читается Description. Для Schedule Niagara читает Schedule_Default (174) при Protocol Revision >= 4, Present_Value (85), List_Of_Object_Property_References (54) и Description (28); для старых ревизий Schedule_Default не запрашивается. Вывод типа следует приоритету Schedule_Default → Present_Value → PropertyInfo по ссылкам → Weekly_Schedule → Exception_Schedule → String fallback. Для ссылок используется первый распознанный PropertyInfo в исходном порядке; целевые Present_Value не читаются для угадывания типа.
+
+Calendar Entry хранит choice Date, DateRange или WeekNDay; Special Event может ссылаться на Calendar Object. При импорте AVIC повторно выполняет Discover через Supervisor, перечитывает все страницы Weekly_Schedule, Exception_Schedule и Date_List, проверяет binding, offsets, завершённость страниц и Calendar Reference, затем сохраняет Schedule и необходимые Calendar одной CAS-транзакцией Engineering Store.
+
+HTTP команда `POST /api/v1/projects/{project}/applications/{application}/stations/{station}/drivers/{driver}/schedules/import` принимает только transaction_id, device_instance и выбранные Object ID/type. Имена, описания и BACnet typed values браузеру не доверяются: они берутся из повторного чтения Worker. Runtime worker_id/generation должны оставаться неизменными на протяжении операции. Revision fences берутся из серверного снимка и повторно проверяются при commit.
+
+Импортированные ресурсы проецируются в Engineering Tree как Station → Schedules → Schedule и Station → Calendars → Calendar. Узлы несут BACnet Device Instance, Object Type/Instance, Schedule Type, Data Type и Description. Learn UI позволяет выбирать строки и тип целевого Schedule; после импорта перечитывает каноническое Station-дерево.
+
+### Ограничение primitive codec
+
+Niagara может предложить String Schedule для строковых и иных неподдерживаемых PropertyInfo ASN-типов. Но закреплённый upstream BACnet Stack `45f9831` в `BACNET_PRIMITIVE_DATA_VALUE` поддерживает только Null, Boolean, Unsigned, Signed, Real, Double и Enumerated; CharacterString, Date, Time и ObjectIdentifier в Schedule TimeValue не представлены. Поэтому AVIC не разрешает импорт этих типов через UI/API до отдельного bounded decoder/encoder extension в C Worker и тестов round-trip/fuzz. Нельзя добавлять несуществующее поле в union или молча подменять тип.
+
+Проверки на текущих ревизиях включают Station Tree Schedule/Calendar projection, атомарное сохранение, API Linux/Windows, HTML syntax/browser regression, BACnet C Worker Linux/Windows и ASan/UBSan fuzz. Статус полного Schedule Manager остаётся открытым до simulator E2E и полного CI на одной точной ревизии.

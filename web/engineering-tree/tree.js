@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetCalendarDetailResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
-const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetScheduleSelections: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",virtual_points_folder:"◉",derived_points_folder:"∑",schedules_folder:"◷",schedule:"◷",calendars_folder:"▦",calendar:"▧",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
   $("status-message").textContent = message;
@@ -975,6 +975,37 @@ async function readBacnetCalendarDetailsFromManager(managerNode,context,item,off
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   setStatus("BACnet Calendar "+String(item.object_instance)+" · dates "+String(entries.length),true);
 }
+async function importBacnetSchedulesFromManager(managerNode,entry,notice) {
+  const context=entry.context;
+  const selected=state.bacnetScheduleSelections.get(managerNode.node_id);
+  const selections=selected ? Array.from(selected.values()) : [];
+  if(!selections.length) throw new Error("Выберите Schedule или Calendar для импорта.");
+  if(selections.some(item=>item.object_type===17 && !item.component_kind)) {
+    throw new Error("Для каждого выбранного Schedule задайте Niagara Schedule Type.");
+  }
+  const transactionId=globalThis.crypto?.randomUUID
+    ?globalThis.crypto.randomUUID()
+    :"schedule-import-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/schedules/import",
+    {
+      transaction_id:transactionId,
+      device_instance:context.deviceInstance,
+      selections
+    }
+  );
+  if(result.imported!==true) throw new Error("Engineering API не подтвердил атомарный Schedule Import.");
+  state.bacnetScheduleSelections.delete(managerNode.node_id);
+  notice.textContent="В Station импортировано: Schedule "+String(result.schedule_count)
+    +", Calendar "+String(result.calendar_count)+". Transaction "+String(result.transaction_id)+".";
+  setStatus("Niagara Schedule Learn Import завершён · Station сохранена одной транзакцией",true);
+  await openProject(context.projectId);
+  await revealDriverDevice(context.projectId,context.appId,context.stationId,context.networkId,context.driverId);
+  await expandTreeNode(context.deviceNodeId);
+}
 function addBacnetScheduleTable(managerNode,host,entry,notice) {
   const payload=entry.payload;
   if(!payload) return;
@@ -986,25 +1017,143 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
     +" · Calendar "+String(payload.calendar_count)
     +" · property read errors "+String(payload.property_error_count||0);
   host.append(summary);
+  const selections=state.bacnetScheduleSelections.get(managerNode.node_id)||new Map();
+  let importButton=null;
+  const updateImportButton=()=>{
+    if(!importButton) return;
+    const chosen=Array.from(selections.values());
+    importButton.disabled=chosen.length===0
+      ||chosen.some(item=>item.object_type===17&&!item.component_kind);
+  };
+  const importButtonElement=document.createElement("button");
+  importButtonElement.type="button";
+  importButtonElement.className="discovery-action";
+  importButtonElement.textContent="Import selected into Station";
+  importButton=importButtonElement;
+  importButton.disabled=true;
+  importButton.addEventListener("click",async()=>{
+    importButton.disabled=true;
+    importButton.textContent="Importing Schedule / Calendar…";
+    try {
+      await importBacnetSchedulesFromManager(managerNode,entry,notice);
+    } catch(error) {
+      if(!isAbortError(error)) {
+        notice.textContent="Schedule Import failed: "+error.message;
+        setStatus("BACnet Schedule Import: "+error.message);
+      }
+    } finally {
+      if(importButton.isConnected) {
+        importButton.textContent="Import selected into Station";
+        updateImportButton();
+      }
+    }
+  });
   const table=document.createElement("table");table.className="data-table";
   const head=document.createElement("thead"),header=document.createElement("tr");
-  for(const label of ["Object","Instance","Name","Inferred value","Evidence","Weekly / Exception"]) {
+  for(const label of ["Learn","Object","Instance","Name","Inferred value","Schedule type","Evidence","Weekly / Exception"]) {
     const th=document.createElement("th");th.textContent=label;header.append(th);
   }
   head.append(header);table.append(head);
   const body=document.createElement("tbody");
   for(const item of payload.objects||[]) {
     const tr=document.createElement("tr");
+    const selectionKey=String(item.object_type)+":"+String(item.object_instance);
+    const selectionCell=document.createElement("td");
+    const checkbox=document.createElement("input");
+    checkbox.type="checkbox";
+    checkbox.setAttribute("aria-label","Select "+String(item.object_type===17?"Schedule":"Calendar")+" "+String(item.object_instance)+" for Learn Import");
+    const inferred=item.inferred_value_kind||"";
+    const inferredType=({
+      boolean:"boolean_schedule",
+      numeric:"numeric_schedule",
+      enumerated:"enum_schedule",
+      enum:"enum_schedule",
+      string:"string_schedule",
+      character_string:"string_schedule"
+    })[inferred]||"";
+    const isUnsupportedPrimitive=item.object_type===17
+      &&["date","time","object_identifier","octet_string","bit_string"].includes(inferred);
+    const targetTypeCell=document.createElement("td");
+    let typeSelect=null;
+    if(item.object_type===6) {
+      targetTypeCell.textContent="Calendar";
+    } else if(isUnsupportedPrimitive) {
+      targetTypeCell.textContent="Unsupported primitive";
+      targetTypeCell.title="The pinned BACnet Worker does not yet expose this primitive as a Schedule value.";
+      checkbox.disabled=true;
+    } else if(inferredType) {
+      targetTypeCell.textContent=({
+        boolean_schedule:"Boolean",
+        numeric_schedule:"Numeric",
+        enum_schedule:"Enumerated",
+        string_schedule:"String"
+      })[inferredType];
+    } else {
+      typeSelect=document.createElement("select");
+      typeSelect.setAttribute("aria-label","Niagara Schedule Type");
+      const placeholder=document.createElement("option");
+      placeholder.value="";placeholder.textContent="Select type…";typeSelect.append(placeholder);
+      for(const [value,label] of [
+        ["boolean_schedule","Boolean"],
+        ["numeric_schedule","Numeric"],
+        ["enum_schedule","Enumerated"],
+        ["string_schedule","String"]
+      ]) {
+        const option=document.createElement("option");option.value=value;option.textContent=label;typeSelect.append(option);
+      }
+      const unsupported=document.createElement("option");
+      unsupported.value="string_schedule";unsupported.textContent="String (codec pending)";unsupported.disabled=true;
+      typeSelect.append(unsupported);
+      targetTypeCell.append(typeSelect);
+    }
+    const isExisting=item.is_existing===true;
+    if(isExisting) {
+      selections.delete(selectionKey);
+      checkbox.disabled=true;
+      checkbox.title="Already imported into this Station";
+      const existingLabel=document.createElement("span");
+      existingLabel.className="muted";
+      existingLabel.textContent="Existing";
+      selectionCell.append(existingLabel);
+    }
+    const saved=selections.get(selectionKey);
+    if(saved&&!isExisting) {
+      checkbox.checked=true;
+      if(typeSelect&&saved.component_kind) typeSelect.value=saved.component_kind;
+    }
+    const updateSelection=()=>{
+      if(checkbox.checked) {
+        selections.set(selectionKey,{
+          object_type:Number(item.object_type),
+          object_instance:Number(item.object_instance),
+          component_kind:item.object_type===6?"calendar":(inferredType||typeSelect?.value||null)
+        });
+        state.bacnetScheduleSelections.set(managerNode.node_id,selections);
+      } else {
+        selections.delete(selectionKey);
+        if(selections.size) state.bacnetScheduleSelections.set(managerNode.node_id,selections);
+        else state.bacnetScheduleSelections.delete(managerNode.node_id);
+      }
+      updateImportButton();
+    };
+    checkbox.addEventListener("change",updateSelection);
+    if(typeSelect) typeSelect.addEventListener("change",()=>{
+      if(checkbox.checked) updateSelection();
+    });
+    selectionCell.append(checkbox);
+    tr.append(selectionCell);
     const values=[
       item.object_type===17?"Schedule":item.object_type===6?"Calendar":String(item.object_type),
       item.object_instance,
       item.name?.value??item.name?.typed_value?.value??"—",
-      item.inferred_value_kind||"—",
-      item.type_evidence||"—"
+      item.inferred_value_kind||"—"
     ];
     for(const value of values) {
       const td=document.createElement("td");td.textContent=String(value??"—");tr.append(td);
     }
+    tr.append(targetTypeCell);
+    const evidenceCell=document.createElement("td");
+    evidenceCell.textContent=String(item.type_evidence||"—");tr.append(evidenceCell);
     const detailCell=document.createElement("td");
     const detailKey=managerNode.node_id+":"+String(item.object_instance);
     const detailEntry=state.bacnetScheduleDetailResults.get(detailKey);
@@ -1074,6 +1223,10 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
     body.append(tr);
   }
   table.append(body);host.append(table);
+  if(selections.size) state.bacnetScheduleSelections.set(managerNode.node_id,selections);
+  else state.bacnetScheduleSelections.delete(managerNode.node_id);
+  host.append(importButtonElement);
+  updateImportButton();
   if(!entry.complete && Number.isInteger(entry.nextOffset)) {
     const next=document.createElement("button");next.type="button";
     next.className="secondary-button";next.textContent="Read next Schedule page";
@@ -1389,7 +1542,16 @@ function renderNodeDetails(node) {
   const icon=document.createElement("span");icon.className="object-icon";icon.textContent=iconFor(node.kind);
   const titles=document.createElement("div");const h=document.createElement("h2");h.textContent=node.display_name;
   const p=document.createElement("p");p.textContent=labelFor(node.kind);titles.append(h,p);heading.append(icon,titles);host.append(heading);
-  addMeta(host,[["Node ID",node.node_id],["Parent ID",node.parent_id],["Kind",node.kind],["Object revision",node.object_revision],["Project revision",node.project_revision],["Configuration",node.config_state],["Device origin",node.device_origin],["Capabilities",(node.capabilities||[]).join(", ")]]);
+  const metadata=[["Node ID",node.node_id],["Parent ID",node.parent_id],["Kind",node.kind],["Object revision",node.object_revision],["Project revision",node.project_revision],["Configuration",node.config_state],["Device origin",node.device_origin],["Capabilities",(node.capabilities||[]).join(", ")]];
+  if(node.kind==="schedule"||node.kind==="calendar") {
+    metadata.push(["BACnet Device Instance",node.bacnet_device_instance]);
+    metadata.push(["BACnet Object Type",node.bacnet_object_type]);
+    metadata.push(["BACnet Object Instance",node.bacnet_object_instance]);
+    if(node.schedule_type) metadata.push(["Schedule Type",node.schedule_type]);
+    if(node.data_type) metadata.push(["Data Type",node.data_type]);
+    if(node.description) metadata.push(["Description",node.description]);
+  }
+  addMeta(host,metadata);
   if(node.kind==="station") {
     const key=stationKey(node.node_id);
     const cached=key?state.runtimeByStation.get(key):null;
@@ -1407,6 +1569,16 @@ function renderNodeDetails(node) {
   }
   if(node.kind==="bacnet_manager") addBacnetManagerDetails(node,host);
   if(node.kind==="discovery_observation") renderDiscoveryObservation(node,host);
+  if(node.kind==="schedule") {
+    const note=document.createElement("p");note.className="notice";
+    note.textContent="Niagara Schedule сохранён в канонической Station-модели. Weekly_Schedule и Exception_Schedule импортированы как типизированные данные. Физический экспорт/запись остаётся отдельной операцией с проверкой Supervisor LEASE/ARB/VALID.";
+    host.append(note);
+  }
+  if(node.kind==="calendar") {
+    const note=document.createElement("p");note.className="notice";
+    note.textContent="Niagara Calendar сохранён в канонической Station-модели. Date_List хранится как Date, DateRange или WeekNDay; ссылки Special Event разрешаются внутри BACnet-устройства.";
+    host.append(note);
+  }
   if(node.kind==="point") {
     const match=node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
     const runtime=match?state.runtimeByStation.get(`${match[1]}::${match[2]}`):null;

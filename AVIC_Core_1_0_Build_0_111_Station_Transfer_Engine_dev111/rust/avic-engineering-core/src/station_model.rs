@@ -28,6 +28,20 @@ fn valid_name(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= MAX_DISPLAY_NAME_BYTES
 }
 
+/// Parse the two canonical BACnet address forms already used by Station
+/// Devices. The device instance is identity, not a host/port suffix guess.
+pub fn bacnet_device_instance_from_address(address: &str) -> Option<u32> {
+    address
+        .strip_prefix("device:")
+        .or_else(|| {
+            address
+                .rsplit_once("/device-instance/")
+                .map(|(_, value)| value)
+        })
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|value| *value <= 4_194_302)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StationDomainDocument {
@@ -74,6 +88,12 @@ pub struct Station {
     /// Points are owned once by the Station. Physical device membership is a
     /// typed reference in PointOwner, not a second embedded copy.
     pub points: Vec<Point>,
+    /// Niagara Schedule Manager components imported into this Station.
+    #[serde(default)]
+    pub schedules: Vec<StationSchedule>,
+    /// Niagara Calendar components imported into this Station.
+    #[serde(default)]
+    pub calendars: Vec<StationCalendar>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,6 +174,43 @@ pub struct Device {
     pub origin: DeviceOrigin,
     /// None means identity is unknown. The core never guesses it.
     pub verified_identity: Option<VerifiedDeviceIdentity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StationScheduleKind {
+    Boolean,
+    Numeric,
+    Enumerated,
+    String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationSchedule {
+    pub id: String,
+    pub name: String,
+    pub revision: u64,
+    pub device_instance: u32,
+    pub object_instance: u32,
+    pub kind: StationScheduleKind,
+    pub data_type: Option<String>,
+    pub description: Option<String>,
+    pub weekly_schedule: crate::bacnet_schedule_import::BacnetWeeklySchedule,
+    pub exception_schedule_count: u32,
+    pub exception_events: Vec<crate::bacnet_schedule_import::BacnetSpecialEvent>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationCalendar {
+    pub id: String,
+    pub name: String,
+    pub revision: u64,
+    pub device_instance: u32,
+    pub object_instance: u32,
+    pub description: Option<String>,
+    pub entries: Vec<crate::bacnet_schedule_import::BacnetCalendarEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -404,6 +461,7 @@ pub enum StationModelError {
     InvalidPointAccess(String),
     InvalidPointOwner(String),
     InvalidBacnetProxyExt(String),
+    InvalidBacnetSchedule(String),
     UnknownPointNetwork(String),
     UnknownPointDriver(String),
     UnknownPointDevice(String),
@@ -450,6 +508,24 @@ pub fn validate_station_document(
             .map(|s| {
                 s.networks.len()
                     + s.points.len()
+                    + s.schedules.len()
+                    + s.calendars.len()
+                    + s.schedules
+                        .iter()
+                        .map(|schedule| {
+                            schedule.exception_events.len()
+                                + schedule
+                                    .weekly_schedule
+                                    .days
+                                    .iter()
+                                    .map(Vec::len)
+                                    .sum::<usize>()
+                        })
+                        .sum::<usize>()
+                    + s.calendars
+                        .iter()
+                        .map(|calendar| calendar.entries.len())
+                        .sum::<usize>()
                     + s.networks
                         .iter()
                         .map(|n| {
@@ -617,6 +693,90 @@ pub fn validate_station_document(
         // Point IDs are scoped to their owning Station. The canonical
         // reference is (station_id, point_id), so independent Stations may
         // legitimately reuse a local Point ID.
+        let mut imported_objects = BTreeSet::new();
+        for schedule in &station.schedules {
+            validate_identity(&mut ids, &schedule.id, &schedule.name, schedule.revision)?;
+            if schedule.device_instance > 4_194_302
+                || schedule.object_instance > 4_194_302
+                || !valid_name(&schedule.name)
+                || schedule.data_type.as_ref().is_some_and(|value| !valid_name(value))
+                || schedule.description.as_ref().is_some_and(|value| value.len() > 4096)
+                || !schedule.weekly_schedule.is_valid()
+                || schedule.exception_schedule_count as usize != schedule.exception_events.len()
+                || schedule.exception_events.iter().any(|event| !event.is_valid())
+                || {
+                    let component_kind = match schedule.kind {
+                        StationScheduleKind::Boolean => crate::bacnet_schedule_import::BacnetScheduleComponentKind::BooleanSchedule,
+                        StationScheduleKind::Numeric => crate::bacnet_schedule_import::BacnetScheduleComponentKind::NumericSchedule,
+                        StationScheduleKind::Enumerated => crate::bacnet_schedule_import::BacnetScheduleComponentKind::EnumSchedule,
+                        StationScheduleKind::String => crate::bacnet_schedule_import::BacnetScheduleComponentKind::StringSchedule,
+                    };
+                    schedule.weekly_schedule.days.iter().flatten().any(|item| {
+                        !crate::bacnet_schedule_import::schedule_value_matches_component(
+                            component_kind, &item.value
+                        )
+                    }) || schedule.exception_events.iter().any(|event| {
+                        event.time_values.iter().any(|item| {
+                            !crate::bacnet_schedule_import::schedule_value_matches_component(
+                                component_kind, &item.value
+                            )
+                        })
+                    })
+                }
+                || schedule.exception_events.iter().any(|event| {
+                    matches!(
+                        &event.period,
+                        crate::bacnet_schedule_import::BacnetExceptionPeriod::CalendarReference { instance, .. }
+                            if !station.calendars.iter().any(|calendar| {
+                                calendar.device_instance == schedule.device_instance
+                                    && calendar.object_instance == *instance
+                            })
+                    )
+                })
+                || station.points.iter().any(|point| point.id == schedule.id)
+                || !imported_objects.insert((schedule.device_instance, 17, schedule.object_instance))
+                || !station.networks.iter().flat_map(|network| network.drivers.iter())
+                    .filter(|driver| manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                        .is_some_and(|manifest| manifest.protocol.0 == "bacnet"))
+                    .flat_map(|driver| driver.devices.iter())
+                    .any(|device| bacnet_device_instance_from_address(&device.protocol_address) == Some(schedule.device_instance))
+            {
+                return Err(StationModelError::InvalidBacnetSchedule(schedule.id.clone()));
+            }
+        }
+        for calendar in &station.calendars {
+            validate_identity(&mut ids, &calendar.id, &calendar.name, calendar.revision)?;
+            if calendar.device_instance > 4_194_302
+                || calendar.object_instance > 4_194_302
+                || calendar
+                    .description
+                    .as_ref()
+                    .is_some_and(|value| value.len() > 4096)
+                || calendar.entries.len() > crate::bacnet_schedule_import::MAX_CALENDAR_ENTRIES
+                || station.points.iter().any(|point| point.id == calendar.id)
+                || !imported_objects.insert((calendar.device_instance, 6, calendar.object_instance))
+                || !station
+                    .networks
+                    .iter()
+                    .flat_map(|network| network.drivers.iter())
+                    .filter(|driver| {
+                        manifests
+                            .get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                            .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
+                    })
+                    .flat_map(|driver| driver.devices.iter())
+                    .any(|device| {
+                        bacnet_device_instance_from_address(&device.protocol_address)
+                            == Some(calendar.device_instance)
+                    })
+                || calendar.entries.iter().any(|entry| !entry.is_valid())
+            {
+                return Err(StationModelError::InvalidBacnetSchedule(
+                    calendar.id.clone(),
+                ));
+            }
+        }
+
         let mut point_ids = BTreeSet::new();
         for point in &station.points {
             validate_identity(&mut point_ids, &point.id, &point.name, point.revision)?;
@@ -653,10 +813,7 @@ pub fn validate_station_document(
                     .get(device_id.as_str())
                     .copied()
                     .ok_or_else(|| StationModelError::UnknownPointDevice(device_id.clone()))?;
-                if device
-                    .protocol_address
-                    .strip_prefix("device:")
-                    .and_then(|value| value.parse::<u32>().ok())
+                if bacnet_device_instance_from_address(&device.protocol_address)
                     .is_some_and(|instance| instance != proxy.device_instance)
                 {
                     return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
@@ -980,6 +1137,8 @@ mod tests {
                         }],
                     }],
                 }],
+                schedules: vec![],
+                calendars: vec![],
                 points: vec![
                     Point {
                         id: "point-a".into(),

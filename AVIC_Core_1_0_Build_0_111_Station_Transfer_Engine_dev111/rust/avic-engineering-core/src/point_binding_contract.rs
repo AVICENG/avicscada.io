@@ -446,6 +446,9 @@ mod tests {
                 id: "station-a".into(),
                 name: "Main Station".into(),
                 revision: 5,
+
+                schedules: vec![],
+                calendars: vec![],
                 networks: vec![],
                 points: vec![
                     Point {

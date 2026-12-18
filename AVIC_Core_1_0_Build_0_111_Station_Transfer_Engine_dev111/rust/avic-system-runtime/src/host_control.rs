@@ -14,8 +14,11 @@ use crate::station_control_service::StationMonotonicClock;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use avic_engineering_core::bacnet_manager_contract::{
-    infer_bacnet_schedule_value_kind, BacnetScheduleTypeEvidence, BacnetScheduleValueKind,
-    NiagaraPollFrequency, NiagaraPollList,
+    bacnet_schedule_reference_property_asn_types, infer_bacnet_schedule_value_kind_with_references,
+    BacnetScheduleTypeEvidence, BacnetScheduleValueKind, NiagaraPollFrequency, NiagaraPollList,
+};
+use avic_engineering_core::bacnet_schedule_import::{
+    BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
 };
 use avic_engineering_core::station_model::DeviceOrigin;
 use serde_json::Value;
@@ -2516,10 +2519,15 @@ fn run_bacnet_point_worker_command(
                     .and_then(|value| value.get("exception_schedule"))
                     .filter(|value| value.get("status").and_then(Value::as_str) == Some("success"))
                     .and_then(|value| value.get("typed_value"));
-                let references_present = property_value(54).is_some();
-                let inferred = infer_bacnet_schedule_value_kind(
+                let reference_value = property_value(54);
+                let reference_asn_types = reference_value
+                    .map(bacnet_schedule_reference_property_asn_types)
+                    .unwrap_or_default();
+                let references_present = reference_value.is_some();
+                let inferred = infer_bacnet_schedule_value_kind_with_references(
                     property_value(174),
                     property_value(85),
+                    &reference_asn_types,
                     weekly,
                     exception,
                     references_present,
@@ -2539,6 +2547,9 @@ fn run_bacnet_point_worker_command(
                     BacnetScheduleTypeEvidence::PresentValue => "present_value",
                     BacnetScheduleTypeEvidence::WeeklySchedule => "weekly_schedule",
                     BacnetScheduleTypeEvidence::ExceptionSchedule => "exception_schedule",
+                    BacnetScheduleTypeEvidence::ReferencedObjectProperty => {
+                        "referenced_object_property"
+                    }
                     BacnetScheduleTypeEvidence::ReferenceList => "reference_list",
                     BacnetScheduleTypeEvidence::None => "none",
                 };
@@ -2567,7 +2578,9 @@ fn run_bacnet_point_worker_command(
                         Some("success" | "read_error")
                     )
                     && (detail.get("status").and_then(Value::as_str) != Some("success")
-                        || detail.get("typed_value").is_some_and(Value::is_object))
+                        || detail.get("typed_value").is_some_and(|typed| {
+                            BacnetWeeklySchedule::from_worker_typed_value(typed).is_ok()
+                        }))
             });
             let exception_count = payload.get("exception_count").and_then(Value::as_u64);
             let exception_offset = payload.get("exception_offset").and_then(Value::as_u64);
@@ -2590,7 +2603,9 @@ fn run_bacnet_point_worker_command(
                                 Some("success" | "read_error")
                             )
                             && (row.get("status").and_then(Value::as_str) != Some("success")
-                                || row.get("typed_value").is_some_and(Value::is_object))
+                                || row.get("typed_value").is_some_and(|typed| {
+                                    BacnetSpecialEvent::from_worker_typed_value(typed).is_ok()
+                                }))
                     })
             });
             if payload.get("device_instance").and_then(Value::as_u64) != device_instance
@@ -2636,7 +2651,9 @@ fn run_bacnet_point_worker_command(
                                 Some("success" | "read_error")
                             )
                             && (row.get("status").and_then(Value::as_str) != Some("success")
-                                || row.get("typed_value").is_some_and(Value::is_object))
+                                || row.get("typed_value").is_some_and(|typed| {
+                                    BacnetCalendarEntry::from_worker_typed_value(typed).is_ok()
+                                }))
                     })
             });
             if payload.get("device_instance").and_then(Value::as_u64) != device_instance

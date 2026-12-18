@@ -37,6 +37,10 @@ pub enum TreeNodeKind {
     PointsFolder,
     VirtualPointsFolder,
     DerivedPointsFolder,
+    SchedulesFolder,
+    Schedule,
+    CalendarsFolder,
+    Calendar,
     Point,
     DiscoveryInboxFolder,
     DiscoveryObservation,
@@ -70,6 +74,19 @@ pub struct TreeNode {
     /// Protocol-native address from the canonical Station Device record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_address: Option<String>,
+    /// BACnet identity carried by imported Schedule and Calendar Station resources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bacnet_device_instance: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bacnet_object_type: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bacnet_object_instance: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub display_name: String,
     pub has_children: bool,
     pub object_revision: u64,
@@ -312,6 +329,12 @@ fn node(
         kind,
         device_origin: None,
         protocol_address: None,
+        bacnet_device_instance: None,
+        bacnet_object_type: None,
+        bacnet_object_instance: None,
+        schedule_type: None,
+        data_type: None,
+        description: None,
         display_name,
         has_children,
         object_revision,

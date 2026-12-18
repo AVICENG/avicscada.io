@@ -331,6 +331,9 @@ mod tests {
                 id: "station-a".into(),
                 name: "Main Station".into(),
                 revision: 1,
+
+                schedules: vec![],
+                calendars: vec![],
                 networks: vec![],
                 points: vec![Point {
                     id: "space.temp".into(),
