@@ -1102,8 +1102,18 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
       typeSelect.append(unsupported);
       targetTypeCell.append(typeSelect);
     }
+    const isExisting=item.is_existing===true;
+    if(isExisting) {
+      selections.delete(selectionKey);
+      checkbox.disabled=true;
+      checkbox.title="Already imported into this Station";
+      const existingLabel=document.createElement("span");
+      existingLabel.className="muted";
+      existingLabel.textContent="Existing";
+      selectionCell.append(existingLabel);
+    }
     const saved=selections.get(selectionKey);
-    if(saved) {
+    if(saved&&!isExisting) {
       checkbox.checked=true;
       if(typeSelect&&saved.component_kind) typeSelect.value=saved.component_kind;
     }
@@ -1209,6 +1219,8 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
     body.append(tr);
   }
   table.append(body);host.append(table);
+  if(selections.size) state.bacnetScheduleSelections.set(managerNode.node_id,selections);
+  else state.bacnetScheduleSelections.delete(managerNode.node_id);
   host.append(importButtonElement);
   updateImportButton();
   if(!entry.complete && Number.isInteger(entry.nextOffset)) {
