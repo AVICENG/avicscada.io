@@ -1724,11 +1724,15 @@ static json_t *read_schedule_discovery_property(
     if (!read_object_property_raw(entry, object_type, object_instance,
             property_id, BACNET_ARRAY_ALL, timeout_ms,
             raw, sizeof(raw), &raw_length)) return NULL;
+    json_t *decoded = NULL;
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_WEEKLY_SCHEDULE) {
-        return avic_bacnet_decode_weekly_schedule_property(raw, raw_length);
+        decoded = avic_bacnet_decode_weekly_schedule_property(raw, raw_length);
+    } else {
+        decoded = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
     }
-    return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
+    if (decoded && json_is_object(decoded)) json_object_del(decoded, "raw_hex");
+    return decoded;
 }
 
 static json_t *do_discover_schedules(
@@ -1942,7 +1946,8 @@ static json_t *do_discover_schedules(
 
 static int valid_schedule_detail_keys(json_t *payload) {
     static const char *const allowed[] = {
-        "device_instance", "object_instance", "timeout_ms"
+        "device_instance", "object_instance", "timeout_ms",
+        "exception_offset", "exception_limit"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -1953,6 +1958,7 @@ static json_t *do_read_schedule_details(
     worker_t *w, json_t *payload, const char **kind)
 {
     json_int_t device_value, object_value, timeout_value;
+    json_int_t exception_offset, exception_limit;
     const discovery_entry_t *entry = NULL;
     if (!valid_schedule_detail_keys(payload) ||
         !intval(payload, "device_instance", &device_value) ||
@@ -1961,7 +1967,11 @@ static json_t *do_read_schedule_details(
         object_value < 0 || object_value > BACNET_MAX_INSTANCE ||
         !intval(payload, "timeout_ms", &timeout_value) ||
         timeout_value < 100 || timeout_value > 30000 ||
-        (unsigned)timeout_value != w->timeout_ms) {
+        (unsigned)timeout_value != w->timeout_ms ||
+        !intval(payload, "exception_offset", &exception_offset) ||
+        exception_offset < 0 || exception_offset > 512 ||
+        !intval(payload, "exception_limit", &exception_limit) ||
+        exception_limit < 1 || exception_limit > 16) {
         *kind = "schedule_details_error";
         return error_payload("INVALID_SCHEDULE_DETAILS",
             "Expected device_instance, Schedule object_instance and configured timeout_ms");
@@ -1985,39 +1995,85 @@ static json_t *do_read_schedule_details(
     json_t *weekly = read_schedule_discovery_property(
         entry, OBJECT_SCHEDULE, (uint32_t)object_value,
         PROP_WEEKLY_SCHEDULE, (unsigned)timeout_value);
-    json_t *exceptions = read_schedule_discovery_property(
-        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
-        PROP_EXCEPTION_SCHEDULE, (unsigned)timeout_value);
+    json_t *exception_count_value = read_object_property(entry,
+        OBJECT_SCHEDULE, (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
+        0u, (unsigned)timeout_value);
+    json_t *exception_count_json = exception_count_value
+        ? json_object_get(exception_count_value, "value") : NULL;
+    if (!json_is_integer(exception_count_json)) {
+        if (weekly) json_decref(weekly);
+        if (exception_count_value) json_decref(exception_count_value);
+        *kind = "schedule_details_error";
+        return error_payload("EXCEPTION_SCHEDULE_COUNT_READ_FAILED",
+            "Niagara Schedule expansion requires Exception_Schedule array index zero");
+    }
+    json_int_t exception_count = json_integer_value(exception_count_json);
+    json_decref(exception_count_value);
+    if (exception_count < 0 || exception_count > 512 ||
+        exception_offset > exception_count) {
+        if (weekly) json_decref(weekly);
+        *kind = "schedule_details_error";
+        return error_payload("EXCEPTION_SCHEDULE_COUNT_OUT_OF_RANGE",
+            "Exception_Schedule count or requested offset exceeds the bounded range");
+    }
+    json_t *events = json_array();
+    if (!events) {
+        if (weekly) json_decref(weekly);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Exception_Schedule page");
+    }
+    json_int_t exception_end = exception_offset + exception_limit;
+    if (exception_end > exception_count) exception_end = exception_count;
+    for (json_int_t index = exception_offset + 1; index <= exception_end; ++index) {
+        uint8_t raw[MAX_VALUE_BYTES];
+        size_t raw_length = 0u;
+        json_t *typed = NULL;
+        if (read_object_property_raw(entry, OBJECT_SCHEDULE,
+                (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
+                (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
+                raw, sizeof(raw), &raw_length)) {
+            typed = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
+            if (typed && json_is_object(typed)) json_object_del(typed, "raw_hex");
+        }
+        json_t *event = json_pack("{s:i,s:s}",
+            "array_index", (int)index,
+            "status", typed ? "success" : "read_error");
+        if (event && typed && json_object_set_new(event, "typed_value", typed) != 0) {
+            json_decref(event); event = NULL;
+        } else if (!event && typed) {
+            json_decref(typed);
+        }
+        if (!event || json_array_append_new(events, event) != 0) {
+            if (event) json_decref(event);
+            if (weekly) json_decref(weekly);
+            json_decref(events);
+            *kind = "schedule_details_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append Exception_Schedule event");
+        }
+    }
     json_t *weekly_record = json_pack("{s:i,s:s}",
         "property_id", (int)PROP_WEEKLY_SCHEDULE,
         "status", weekly ? "success" : "read_error");
-    json_t *exception_record = json_pack("{s:i,s:s}",
-        "property_id", (int)PROP_EXCEPTION_SCHEDULE,
-        "status", exceptions ? "success" : "read_error");
-    if (!weekly_record || !exception_record) {
+    if (!weekly_record) {
         if (weekly) json_decref(weekly);
-        if (exceptions) json_decref(exceptions);
-        if (weekly_record) json_decref(weekly_record);
-        if (exception_record) json_decref(exception_record);
+        json_decref(events);
         *kind = "schedule_details_error";
-        return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule detail response");
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Weekly_Schedule record");
     }
     if (weekly && json_object_set_new(weekly_record, "typed_value", weekly) != 0) {
-        json_decref(weekly_record); json_decref(exception_record);
-        if (exceptions) json_decref(exceptions);
+        json_decref(weekly_record); json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Weekly_Schedule value");
     }
-    if (exceptions && json_object_set_new(exception_record, "typed_value", exceptions) != 0) {
-        json_decref(weekly_record); json_decref(exception_record);
-        *kind = "schedule_details_error";
-        return error_payload("OUT_OF_MEMORY", "Unable to attach Exception_Schedule value");
-    }
-    json_t *result = json_pack("{s:i,s:i,s:o,s:o}",
+    json_t *result = json_pack("{s:i,s:i,s:o,s:i,s:i,s:i,s:b,s:o}",
         "device_instance", (int)device_value,
         "object_instance", (int)object_value,
         "weekly_schedule", weekly_record,
-        "exception_schedule", exception_record);
+        "exception_count", (int)exception_count,
+        "exception_offset", (int)exception_offset,
+        "exception_next_offset", (int)exception_end,
+        "exception_complete", exception_end >= exception_count,
+        "exception_events", events);
     if (!result) {
         json_decref(weekly_record);
         json_decref(exception_record);
