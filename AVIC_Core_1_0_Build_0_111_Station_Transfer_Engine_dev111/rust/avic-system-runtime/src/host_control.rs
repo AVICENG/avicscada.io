@@ -1711,6 +1711,8 @@ pub enum HostControlOperation {
         driver_instance_id: String,
         device_instance: u64,
         timeout_ms: u64,
+        offset: u64,
+        limit: u64,
     },
     ReadBacnetPoint {
         installation_id: String,
@@ -2964,7 +2966,7 @@ impl HostControlRequest {
             }
             "discover_bacnet_schedules"
                 if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 6
+                    && payload.len() == 8
                     && [
                         "installation_id",
                         "project_id",
@@ -2972,6 +2974,8 @@ impl HostControlRequest {
                         "driver_instance_id",
                         "device_instance",
                         "timeout_ms",
+                        "offset",
+                        "limit",
                     ]
                     .iter()
                     .all(|key| payload.contains_key(*key)) =>
@@ -2996,6 +3000,12 @@ impl HostControlRequest {
                     .get("timeout_ms")
                     .and_then(Value::as_u64)
                     .ok_or(HostControlError::InvalidPayload)?;
+                let offset = payload.get("offset").and_then(Value::as_u64)
+                    .filter(|value| *value <= 4096)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let limit = payload.get("limit").and_then(Value::as_u64)
+                    .filter(|value| (1..=32).contains(value))
+                    .ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_point_probe(device_instance, timeout_ms, None, None)?;
                 HostControlOperation::DiscoverBacnetSchedules {
                     installation_id: identifier("installation_id")?,
@@ -3004,6 +3014,8 @@ impl HostControlRequest {
                     driver_instance_id: identifier("driver_instance_id")?,
                     device_instance,
                     timeout_ms,
+                    offset,
+                    limit,
                 }
             }
             "discover_bacnet_point_array_elements"
@@ -4675,7 +4687,7 @@ impl HostControlRequest {
             }
             HostControlOperation::DiscoverBacnetSchedules {
                 installation_id, project_id, station_id, driver_instance_id,
-                device_instance, timeout_ms,
+                device_instance, timeout_ms, offset, limit,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
@@ -4686,7 +4698,9 @@ impl HostControlRequest {
                         "schedule_discovery_result",
                         serde_json::json!({
                             "device_instance": device_instance,
-                            "timeout_ms": timeout_ms
+                            "timeout_ms": timeout_ms,
+                            "offset": offset,
+                            "limit": limit
                         }),
                         None,
                     )
