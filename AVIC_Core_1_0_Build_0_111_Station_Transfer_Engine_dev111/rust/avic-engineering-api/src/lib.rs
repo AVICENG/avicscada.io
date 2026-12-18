@@ -1799,7 +1799,9 @@ async fn learn_bacnet_points(
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
     if request.device_instance > 4_194_302 {
-        return Err(ApiError::BadRequest("Invalid BACnet Point Learn device instance"));
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet Point Learn device instance",
+        ));
     }
 
     let key = SupervisorStationKey {
@@ -2675,7 +2677,6 @@ async fn import_bacnet_schedule(
         if exception_events.len() != usize::from(exception_count) {
             return Err(ApiError::Unavailable);
         }
-        drop(read_page);
         let first_exception_value = exception_events
             .iter()
             .find_map(|event| event.get("typed_value"));
@@ -4408,6 +4409,7 @@ fn request_supervisor_bacnet_point_command(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn request_supervisor_bacnet_point_command_with_timeout(
     client: Arc<dyn HostControlRequestClient>,
     installation_id: String,
