@@ -357,60 +357,48 @@ async function learnBacnetPointsFromManager(managerNode) {
   setStatus("BACnet Point Manager Learn завершён · объектов: "
     +String(payload?.objects?.length||0),true);
 }
-async function importBacnetPointFromManager(managerNode,entry,form,notice) {
+async function importSelectedBacnetPointsFromManager(managerNode,entry,rows,notice,submit) {
   const context=entry.context;
-  const discovered=state.bacnetPointDiscoverResults.get(managerNode.node_id);
-  if(!discovered || discovered.context.deviceInstance!==context.deviceInstance) {
-    throw new Error("Сначала выполните Discover выбранного BACnet Object.");
-  }
-  const propertyId=Number(form.querySelector("[name=property_id]").value);
-  const property=(discovered.result.worker?.result?.properties||[]).find(row=>row.property_id===propertyId);
-  if(!property || property.status!=="success") {
-    throw new Error("Выбранное BACnet Property не подтверждено успешным чтением.");
-  }
-  const scalar=form.querySelector("[name=scalar]").value;
-  const dimension=form.querySelector("[name=dimension]").value;
-  const unitCode=form.querySelector("[name=unit_code]").value.trim();
-  const name=form.querySelector("[name=point_name]").value.trim();
-  const indexText=form.querySelector("[name=array_index]").value.trim();
-  const arrayIndex=indexText===""?null:Number(indexText);
-  if(!scalar || !dimension || !unitCode || !name
-      || (arrayIndex!==null && (!Number.isInteger(arrayIndex)||arrayIndex<1||arrayIndex>4194303))) {
-    throw new Error("Укажите имя, тип, размерность, код единицы; Array Index должен быть пустым или 1–4194303.");
-  }
+  if(!Array.isArray(rows)||rows.length===0) throw new Error("Выберите хотя бы одну точку.");
   const makeId=()=>globalThis.crypto?.randomUUID
     ? "point-"+globalThis.crypto.randomUUID()
     : "point-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
   const transactionId=globalThis.crypto?.randomUUID
     ? globalThis.crypto.randomUUID()
     : "bacnet-import-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
+  const points=rows.map(row=>{
+    const scalar=row.scalarSelect.value;
+    const name=row.nameInput.value.trim();
+    const unitCode=row.unitInput.value.trim();
+    const dimension=row.dimensionSelect.value;
+    if(!scalar||!name||!unitCode||!dimension) {
+      throw new Error("Для каждой выбранной точки задайте имя, Niagara type, размерность и единицу.");
+    }
+    return {
+      id:makeId(),name,
+      object_type:row.object.object_type,
+      object_instance:row.object.object_instance,
+      property_id:row.propertyId,
+      array_index:row.arrayIndex,
+      scalar,dimension,unit_code:unitCode
+    };
+  });
+  submit.disabled=true;
+  notice.textContent="Проверка выбранных свойств и пакетная запись точек в Station…";
   const result=await postJson(
     "/api/v1/projects/"+encodeURIComponent(context.projectId)
       +"/applications/"+encodeURIComponent(context.appId)
       +"/stations/"+encodeURIComponent(context.stationId)
       +"/drivers/"+encodeURIComponent(context.driverId)+"/points/import",
-    {
-      transaction_id:transactionId,
-      device_instance:context.deviceInstance,
-      points:[{
-        id:makeId(),
-        name,
-        object_type:discovered.object.object_type,
-        object_instance:discovered.object.object_instance,
-        property_id:propertyId,
-        array_index:arrayIndex,
-        scalar,
-        dimension,
-        unit_code:unitCode
-      }]
-    }
+    {transaction_id:transactionId,device_instance:context.deviceInstance,points}
   );
-  if(result.accepted!==true) throw new Error("Station Store не подтвердил импорт BACnet Point.");
-  notice.textContent="Точка сохранена в Station. Выполняется обновление дерева…";
+  if(result.accepted!==true) throw new Error("Station Store не подтвердил пакетный импорт BACnet Points.");
+  notice.textContent="В Station сохранено точек: "+String(result.point_ids?.length||points.length)+". Обновляю Station Tree…";
   state.bacnetPointLearnResults.delete(managerNode.node_id);
   state.bacnetPointDiscoverResults.delete(managerNode.node_id);
+  state.bacnetPointArrayElementResults.delete(managerNode.node_id);
   await openProject(context.projectId);
-  setStatus("BACnet Point сохранён в Station · "+String(result.point_ids?.length||1)+" point",true);
+  setStatus("BACnet Point Manager · пакетно добавлено в Station: "+String(result.point_ids?.length||points.length),true);
 }
 function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
   const successful=resultRows.filter(row=>row.status==="success"
@@ -418,91 +406,175 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows) {
   if(successful.length===0) return;
   const title=document.createElement("h3");
   title.className="section-title";
-  title.textContent="Import selected BACnet Property into Station";
+  title.textContent="Point Manager · Add selected points";
   host.append(title);
   const note=document.createElement("p");
   note.className="notice";
-  note.textContent="Тип сигнала и единица измерения задаются явно. Автоматические догадки по BACnet value не используются.";
-  const form=document.createElement("form");
-  form.className="manager-command-form";
-  const field=(name,label,control)=>{
+  note.textContent="Выберите строки и Niagara Point type. Повторно найденные точки отмечаются как Existing и не добавляются второй раз.";
+  host.append(note);
+
+  const makeField=(label,control)=>{
     const wrap=document.createElement("label");
     wrap.textContent=label;
-    control.name=name;
     wrap.append(control);
-    form.append(wrap);
-    return control;
+    return wrap;
   };
-  const propertySelect=document.createElement("select");
-  for(const row of successful) {
-    const option=document.createElement("option");
-    option.value=String(row.property_id);
-    option.textContent=String(row.property_metadata?.name||("Property "+row.property_id))
-      +" ("+row.property_id+")";
-    propertySelect.append(option);
+  const existingPoints=entry.result.worker?.result?.existing_points||[];
+  const arrayResult=state.bacnetPointArrayElementResults.get(managerNode.node_id);
+  const learnPayload=entry.result.worker?.result||{};
+  const objectNameRow=(learnPayload.object_names||[]).find(item=>
+    item.object?.object_type===detail.object.object_type
+    && item.object?.object_instance===detail.object.object_instance
+    && item.property_id===77);
+  const objectName=objectNameRow?.status==="success"
+    ?String(objectNameRow.value??objectNameRow.typed_value?.value??"").trim():"";
+  const baseObjectName=objectName||String(detail.object.object_type)+":"+String(detail.object.object_instance);
+  const candidates=[];
+  for(const property of successful) {
+    const metadata=property.property_metadata||{};
+    const arrayIndexOptions=metadata.is_array===true
+      ?(arrayResult&&arrayResult.object.object_type===detail.object.object_type
+          && arrayResult.object.object_instance===detail.object.object_instance
+          && arrayResult.propertyId===property.property_id
+          ?(arrayResult.result.worker?.result?.elements||[]).filter(item=>item.status==="success").map(item=>item.array_index)
+          :[])
+      :[null];
+    for(const arrayIndex of arrayIndexOptions) {
+      const proposed=bacnetLearnTypeCandidates(detail.object.object_type,metadata,arrayIndex)
+        .filter(item=>item.type.endsWith("Point"));
+      if(proposed.length===0) continue;
+      const duplicate=bacnetLearnExistingPoint(existingPoints,detail.object,property.property_id,arrayIndex);
+      const propertyName=String(metadata.name||property.property_id);
+      let defaultName=baseObjectName;
+      if(property.property_id!==85) defaultName+="-"+propertyName;
+      if(arrayIndex!==null) defaultName+="_"+String(arrayIndex);
+      defaultName=defaultName.replaceAll("/",".");
+      candidates.push({property,arrayIndex,proposed,duplicate,defaultName,metadata});
+    }
   }
-  field("property_id","BACnet Property",propertySelect);
-  const pointName=document.createElement("input");
-  pointName.type="text";
-  pointName.required=true;
-  pointName.maxLength=256;
-  pointName.value=String(successful[0].property_metadata?.name||("BACnet "+successful[0].property_id));
-  field("point_name","Station Point Name",pointName);
-  const arrayIndex=document.createElement("input");
-  arrayIndex.type="number";
-  arrayIndex.min="1";
-  arrayIndex.max="4194303";
-  arrayIndex.placeholder="Empty for scalar property";
-  field("array_index","BACnet Array Index",arrayIndex);
-  const typeCandidates=document.createElement("p");
-  typeCandidates.className="notice";
-  const refreshTypeCandidates=()=>{
-    const row=successful.find(item=>item.property_id===Number(propertySelect.value));
-    const candidates=bacnetLearnTypeCandidates(detail.object.object_type,row?.property_metadata,
-      arrayIndex.value.trim()===""?null:Number(arrayIndex.value));
-    typeCandidates.textContent=candidates.length
-      ? "Niagara PointLearn.toTypes: "+candidates.map(item=>item.label).join(" · ")
-      : "Niagara PointLearn.toTypes: для выбранного ASN/Array Index типовые кандидаты не предлагаются.";
+  if(candidates.length===0) {
+    const empty=document.createElement("p");
+    empty.className="notice";
+    empty.textContent="Нет доступных кандидатов Niagara PointLearn. Для ARRAY сначала выполните Expand и дождитесь чтения элементов.";
+    host.append(empty);
+    return;
+  }
+  const toolbar=document.createElement("div");
+  toolbar.className="manager-selection-toolbar";
+  const selectAll=document.createElement("button");
+  selectAll.type="button";selectAll.className="secondary-button";
+  selectAll.textContent="Select available";
+  const clearAll=document.createElement("button");
+  clearAll.type="button";clearAll.className="secondary-button";
+  clearAll.textContent="Clear selection";
+  const count=document.createElement("span");
+  count.className="notice";
+  const table=document.createElement("table");
+  table.className="driver-detail-table";
+  const thead=document.createElement("thead"),head=document.createElement("tr");
+  for(const label of ["Add","Station Point Name","Property / Index","Niagara Point type","Scalar","Dimension","Unit","Match"]) {
+    const th=document.createElement("th");th.textContent=label;head.append(th);
+  }
+  thead.append(head);table.append(thead);
+  const body=document.createElement("tbody");
+  const rowControls=[];
+  const updateCount=()=>{
+    const selected=rowControls.filter(row=>row.checkbox.checked&&!row.checkbox.disabled).length;
+    count.textContent="Selected: "+String(selected)+" / "+String(rowControls.filter(row=>!row.checkbox.disabled).length);
   };
-  refreshTypeCandidates();
-  field("Niagara PointLearn.toTypes","",typeCandidates);
-  const scalar=document.createElement("select");
-  scalar.required=true;
-  for(const [value,label] of [["","Select scalar type"],["bool","Boolean"],["i32","Int32"],["i64","Int64"],
-    ["u32","UInt32"],["u64","UInt64"],["f32","Float32"],["f64","Float64"],["string","String"]]) {
-    const option=document.createElement("option");option.value=value;option.textContent=label;scalar.append(option);
+  for(const candidate of candidates) {
+    const tr=document.createElement("tr");
+    const checkbox=document.createElement("input");
+    checkbox.type="checkbox";
+    checkbox.disabled=!!candidate.duplicate;
+    checkbox.addEventListener("change",updateCount);
+    const typeSelect=document.createElement("select");
+    for(const proposed of candidate.proposed) {
+      const option=document.createElement("option");
+      option.value=proposed.type;
+      option.textContent=proposed.label;
+      option.dataset.scalarHint=proposed.scalarHint||"";
+      typeSelect.append(option);
+    }
+    const scalarSelect=document.createElement("select");
+    const scalarOptions=[
+      ["bool","Boolean"],["i32","Int32"],["i64","Int64"],["u32","UInt32"],
+      ["u64","UInt64"],["f32","Float32"],["f64","Float64"],["string","String"]
+    ];
+    for(const [value,label] of scalarOptions) {
+      const option=document.createElement("option");option.value=value;option.textContent=label;scalarSelect.append(option);
+    }
+    const scalarForType=type=>{
+      if(type.startsWith("BBoolean")) return "bool";
+      if(type.startsWith("BEnum")) return "i32";
+      if(type.startsWith("BString")) return "string";
+      if(type.startsWith("BNumeric")) return "f64";
+      return "f64";
+    };
+    scalarSelect.value=typeSelect.selectedOptions[0]?.dataset.scalarHint||scalarForType(typeSelect.value);
+    typeSelect.addEventListener("change",()=>{
+      scalarSelect.value=typeSelect.selectedOptions[0]?.dataset.scalarHint||scalarForType(typeSelect.value);
+    });
+    const nameInput=document.createElement("input");
+    nameInput.type="text";nameInput.maxLength=256;nameInput.value=candidate.defaultName;
+    const dimensionSelect=document.createElement("select");
+    for(const [value,label] of [["dimensionless","Dimensionless"],["temperature","Temperature"],
+      ["pressure","Pressure"],["flow","Flow"],["length","Length"],["time","Time"],
+      ["electrical","Electrical"],["energy","Energy"],["humidity","Humidity"],["other","Other"]]) {
+      const option=document.createElement("option");option.value=value;option.textContent=label;dimensionSelect.append(option);
+    }
+    const unitInput=document.createElement("input");
+    unitInput.type="text";unitInput.maxLength=64;unitInput.value="1";
+    const cells=[
+      checkbox,
+      nameInput,
+      document.createTextNode(String(candidate.metadata.name||candidate.property.property_id)
+        +(candidate.arrayIndex===null?"":" ["+String(candidate.arrayIndex)+"]")),
+      typeSelect,scalarSelect,dimensionSelect,unitInput,
+      document.createTextNode(candidate.duplicate
+        ?"Existing: "+String(candidate.duplicate.name||candidate.duplicate.point_id)
+        :"New")
+    ];
+    for(const control of cells) {
+      const td=document.createElement("td");
+      if(control instanceof Node) td.append(control); else td.append(control);
+      tr.append(td);
+    }
+    if(candidate.duplicate) tr.classList.add("manager-existing-row");
+    body.append(tr);
+    rowControls.push({
+      checkbox,scalarSelect,nameInput,dimensionSelect,unitInput,
+      object:detail.object,propertyId:candidate.property.property_id,arrayIndex:candidate.arrayIndex
+    });
   }
-  field("scalar","Signal Type",scalar);
-  const dimension=document.createElement("select");
-  dimension.required=true;
-  for(const [value,label] of [["","Select dimension"],["dimensionless","Dimensionless"],
-    ["temperature","Temperature"],["pressure","Pressure"],["flow","Flow"],["length","Length"],
-    ["time","Time"],["electrical","Electrical"],["energy","Energy"],["humidity","Humidity"],["other","Other"]]) {
-    const option=document.createElement("option");option.value=value;option.textContent=label;dimension.append(option);
-  }
-  field("dimension","Engineering Dimension",dimension);
-  const unit=document.createElement("input");
-  unit.type="text";unit.required=true;unit.maxLength=64;
-  unit.placeholder="Stable code: degC, Pa, m3/h, 1…";
-  field("unit_code","Unit Code",unit);
-  propertySelect.addEventListener("change",()=>{
-    const row=successful.find(item=>item.property_id===Number(propertySelect.value));
-    pointName.value=String(row?.property_metadata?.name||("BACnet "+propertySelect.value));
-    arrayIndex.value="";
-    refreshTypeCandidates();
+  table.append(body);
+  selectAll.addEventListener("click",()=>{
+    for(const row of rowControls) if(!row.checkbox.disabled) row.checkbox.checked=true;
+    updateCount();
   });
-  arrayIndex.addEventListener("input",refreshTypeCandidates);
+  clearAll.addEventListener("click",()=>{
+    for(const row of rowControls) row.checkbox.checked=false;
+    updateCount();
+  });
+  toolbar.append(selectAll,clearAll,count);
+  host.append(toolbar,table);
   const submit=document.createElement("button");
-  submit.type="submit";submit.className="discovery-action";
-  submit.textContent="Import Point into Station";
-  form.append(submit);
-  form.addEventListener("submit",async event=>{
-    event.preventDefault();submit.disabled=true;submit.textContent="Importing…";
-    try { await importBacnetPointFromManager(managerNode,entry,form,note); }
-    catch(error) { if(!isAbortError(error)) {note.textContent="BACnet Point Import failed: "+error.message;setStatus("BACnet Import: "+error.message);} }
-    finally {submit.disabled=false;submit.textContent="Import Point into Station";}
+  submit.type="button";submit.className="discovery-action";
+  submit.textContent="Add selected points to Station";
+  submit.addEventListener("click",async()=>{
+    const selected=rowControls.filter(row=>row.checkbox.checked&&!row.checkbox.disabled);
+    if(selected.length===0) {note.textContent="Нет выбранных точек.";return;}
+    submit.disabled=true;submit.textContent="Adding…";
+    try {await importSelectedBacnetPointsFromManager(managerNode,entry,selected,note,submit);}
+    catch(error) {
+      if(!isAbortError(error)) {
+        note.textContent="BACnet Point Import failed: "+error.message;
+        setStatus("BACnet Import: "+error.message);
+      }
+    } finally {submit.disabled=false;submit.textContent="Add selected points to Station";}
   });
-  host.append(note,form);
+  host.append(submit);
+  updateCount();
 }
 export function bacnetLearnPrimaryValuePropertyId(objectType) {
   switch(Number(objectType)) {
@@ -553,6 +625,7 @@ export function bacnetLearnTypeCandidates(objectType,propertyMetadata,arrayIndex
     } else {
       numeric(false);boolean(false);enumeration(false);
     }
+    pair("string",false);
     return candidates;
   }
   switch(asnType) {
