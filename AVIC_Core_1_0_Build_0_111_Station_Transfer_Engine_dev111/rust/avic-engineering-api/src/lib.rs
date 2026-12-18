@@ -462,6 +462,8 @@ struct BacnetPointDiscoverCommand {
 #[serde(deny_unknown_fields)]
 struct BacnetScheduleDiscoverCommand {
     device_instance: u32,
+    offset: u32,
+    limit: u32,
 }
 
 
@@ -1717,8 +1719,11 @@ async fn learn_bacnet_points(
         return Err(ApiError::Forbidden);
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
-    if request.device_instance > 4_194_303 {
-        return Err(ApiError::BadRequest("Invalid BACnet Device Instance"));
+    if request.device_instance > 4_194_303
+        || request.offset > 4096
+        || !(1..=32).contains(&request.limit)
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet Schedule page bounds"));
     }
 
     let key = SupervisorStationKey {
@@ -2161,7 +2166,9 @@ async fn discover_bacnet_schedules(
             "discover_bacnet_schedules",
             serde_json::json!({
                 "device_instance": request.device_instance,
-                "timeout_ms": 10000
+                "timeout_ms": 10000,
+                "offset": request.offset,
+                "limit": request.limit
             }),
         )?;
         Ok::<_, ApiError>(serde_json::json!({
@@ -4163,11 +4170,11 @@ mod tests {
     #[test]
     fn bacnet_schedule_discovery_request_is_device_scoped_and_rejects_extra_fields() {
         let request: BacnetScheduleDiscoverCommand =
-            serde_json::from_value(serde_json::json!({"device_instance": 123}))
+            serde_json::from_value(serde_json::json!({"device_instance": 123, "offset": 0, "limit": 8}))
                 .expect("Schedule Import is device-scoped");
         assert_eq!(request.device_instance, 123);
         assert!(serde_json::from_value::<BacnetScheduleDiscoverCommand>(
-            serde_json::json!({"device_instance": 123, "object_type": 17})
+            serde_json::json!({"device_instance": 123, "offset": 0, "limit": 8, "object_type": 17})
         )
         .is_err());
     }
