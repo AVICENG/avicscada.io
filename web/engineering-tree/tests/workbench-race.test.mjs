@@ -197,6 +197,22 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       "conversion","read_value","write_value","fault_cause"
     ],"Point Manager must expose all 18 Niagara data columns; row icon is separate");
 
+    const niagaraTrendLogCandidates = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return module.bacnetTrendLogCandidates([
+        {object_type:20,object_instance:7,name:{value:"AHU Supply Air"}},
+        {object_type:27,object_instance:8,name:{value:"Energy Trend Multiple"}},
+        {object_type:17,object_instance:9,name:{value:"Schedule"}},
+        {object_type:20,object_instance:7,name:{value:"Duplicate Trend"}},
+        {object_type:20,object_instance:4194303,name:{value:"Invalid Instance"}},
+        {object_type:20,object_instance:-1,name:{value:"Negative Instance"}}
+      ]);
+    });
+    assert.deepEqual(niagaraTrendLogCandidates,[
+      {object_type:20,object_instance:7,name:"AHU Supply Air"},
+      {object_type:27,object_instance:8,name:"Energy Trend Multiple"}
+    ],"History Manager discovery must list unique, valid TrendLog and TrendLogMultiple objects only");
+
     const niagaraFacetRules = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
       const facets = [
