@@ -213,6 +213,16 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       {object_type:27,object_instance:8,name:"Energy Trend Multiple"}
     ],"History Manager discovery must list unique, valid TrendLog and TrendLogMultiple objects only");
 
+    const niagaraHistoryRecordTypes = await page.evaluate(async () => {
+      const module = await import("/engineering-tree/tree.js");
+      return [0,1,2,3,4,5,6,7,8,9,10].map(tag=>module.bacnetHistoryDatumLabel(tag));
+    });
+    assert.deepEqual(niagaraHistoryRecordTypes,[
+      "Log Status","Boolean Trend Record","Numeric Trend Record","Enum Trend Record",
+      "Unsigned Trend Record","Signed Trend Record","BitString Trend Record","Null Trend Record",
+      "Failure Trend Record","Time Change Record","Any Trend Record"
+    ],"History Manager must preserve the BACnet LogRecord CHOICE type for Niagara typed TrendRecords");
+
     const niagaraFacetRules = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
       const facets = [
