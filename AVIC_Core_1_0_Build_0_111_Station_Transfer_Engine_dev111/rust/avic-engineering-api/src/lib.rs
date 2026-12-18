@@ -21,7 +21,8 @@ use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{
-        BacnetProxyExt, BacnetSchedule, BacnetScheduleValueKind, DiscoveryObservation,
+        bacnet_device_instance_from_protocol_address, BacnetProxyExt, BacnetSchedule,
+        BacnetScheduleValueKind, DiscoveryObservation,
         DriverInstance, DriverManifest, NetworkKind, Point, PointOwner, PointValueType,
         QualitySemantics, ScalarType, UnitDimension,
     },
@@ -2458,10 +2459,8 @@ async fn import_bacnet_schedule(
             .iter()
             .find(|device| device.id == request.device_id)
             .ok_or(ApiError::Conflict)?;
-        let configured_device_instance = device
-            .protocol_address
-            .strip_prefix("device:")
-            .and_then(|value| value.parse::<u32>().ok());
+        let configured_device_instance =
+            bacnet_device_instance_from_protocol_address(&device.protocol_address);
         if configured_device_instance != Some(request.device_instance) {
             return Err(ApiError::Conflict);
         }
