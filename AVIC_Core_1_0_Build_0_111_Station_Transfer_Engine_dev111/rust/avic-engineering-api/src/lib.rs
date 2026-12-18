@@ -2224,7 +2224,7 @@ async fn discover_bacnet_schedules(
                 "Schedule Import is available only for BACnet/IP drivers",
             ));
         }
-        let result = request_supervisor_bacnet_point_command(
+        let result = request_supervisor_bacnet_point_command_with_timeout(
             client,
             installation_id,
             project_id.clone(),
@@ -2238,6 +2238,7 @@ async fn discover_bacnet_schedules(
                 "offset": request.offset,
                 "limit": request.limit
             }),
+            Duration::from_secs(520),
         )?;
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
@@ -2247,7 +2248,7 @@ async fn discover_bacnet_schedules(
             "schedule_discovery": result
         }))
     });
-    match time::timeout(Duration::from_secs(260), task).await {
+    match time::timeout(Duration::from_secs(540), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
@@ -2342,7 +2343,7 @@ async fn read_bacnet_schedule_details(
             "schedule_details": result
         }))
     });
-    match time::timeout(Duration::from_secs(35), task).await {
+    match time::timeout(Duration::from_secs(140), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
@@ -2794,7 +2795,7 @@ async fn read_bacnet_calendar_details(
                 "Calendar details are available only for BACnet/IP drivers",
             ));
         }
-        let result = request_supervisor_bacnet_point_command(
+        let result = request_supervisor_bacnet_point_command_with_timeout(
             client,
             installation_id,
             project_id.clone(),
@@ -2809,6 +2810,7 @@ async fn read_bacnet_calendar_details(
                 "offset": request.offset,
                 "limit": request.limit
             }),
+            Duration::from_secs(120),
         )?;
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
