@@ -143,9 +143,11 @@ pub enum NetworkKind {
 /// forms. Niagara discovery addresses may include the transport address and
 /// end in /device-instance/<id>, while Station fixtures may use device:<id>.
 pub fn bacnet_device_instance_from_protocol_address(address: &str) -> Option<u32> {
-    let instance = address
-        .strip_prefix("device:")
-        .or_else(|| address.rsplit_once("/device-instance/").map(|(_, value)| value))?;
+    let instance = address.strip_prefix("device:").or_else(|| {
+        address
+            .rsplit_once("/device-instance/")
+            .map(|(_, value)| value)
+    })?;
     let parsed = instance.parse::<u32>().ok()?;
     (parsed <= 4_194_302).then_some(parsed)
 }
