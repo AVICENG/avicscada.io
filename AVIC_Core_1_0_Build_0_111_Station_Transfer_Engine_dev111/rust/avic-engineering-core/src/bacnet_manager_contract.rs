@@ -4312,6 +4312,27 @@ pub mod niagara_device_learn_parity {
         }
 
         #[test]
+        fn device_manager_html5_and_workbench_columns_keep_distinct_leading_fields() {
+            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS.len(), 19);
+            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[0], DeviceManagerColumn::Icon);
+            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[1], DeviceManagerColumn::Name);
+            assert_eq!(NIAGARA_DEVICE_MANAGER_COLUMNS[14], DeviceManagerColumn::Enabled);
+            assert_eq!(NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS.len(), 19);
+            assert_eq!(
+                NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[0],
+                DeviceManagerColumn::Name
+            );
+            assert_eq!(
+                NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[1],
+                DeviceManagerColumn::Type
+            );
+            assert_eq!(
+                NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS[14],
+                DeviceManagerColumn::Health
+            );
+        }
+
+        #[test]
         fn device_learn_matchability_and_existing_identity_match_niagara() {
             assert!(is_matchable());
             let candidate = BacnetDeviceObjectIdentity {
@@ -4361,6 +4382,7 @@ pub mod niagara_device_config_manager_parity {
     pub enum DeviceManagerColumn {
         Icon,
         Name,
+        Type,
         DeviceExtensions,
         DeviceId,
         Status,
@@ -4397,6 +4419,30 @@ pub mod niagara_device_config_manager_parity {
         DeviceManagerColumn::CharacterSet,
         DeviceManagerColumn::Enabled,
         DeviceManagerColumn::Health,
+        DeviceManagerColumn::UseCov,
+        DeviceManagerColumn::MaxCovSubscriptions,
+        DeviceManagerColumn::CovSubscriptions,
+    ];
+
+    /// Classic Workbench uses Type instead of the HTML5 icon column and
+    /// orders Health before Enabled.
+    pub const NIAGARA_WORKBENCH_DEVICE_MANAGER_COLUMNS: [DeviceManagerColumn; 19] = [
+        DeviceManagerColumn::Name,
+        DeviceManagerColumn::Type,
+        DeviceManagerColumn::DeviceExtensions,
+        DeviceManagerColumn::DeviceId,
+        DeviceManagerColumn::Status,
+        DeviceManagerColumn::NetworkNumber,
+        DeviceManagerColumn::MacAddress,
+        DeviceManagerColumn::MaxApdu,
+        DeviceManagerColumn::Segmentation,
+        DeviceManagerColumn::VendorName,
+        DeviceManagerColumn::ModelName,
+        DeviceManagerColumn::FirmwareRevision,
+        DeviceManagerColumn::ApplicationSoftwareVersion,
+        DeviceManagerColumn::CharacterSet,
+        DeviceManagerColumn::Health,
+        DeviceManagerColumn::Enabled,
         DeviceManagerColumn::UseCov,
         DeviceManagerColumn::MaxCovSubscriptions,
         DeviceManagerColumn::CovSubscriptions,
