@@ -31,8 +31,13 @@ fn valid_name(value: &str) -> bool {
 /// Parse the two canonical BACnet address forms already used by Station
 /// Devices. The device instance is identity, not a host/port suffix guess.
 pub fn bacnet_device_instance_from_address(address: &str) -> Option<u32> {
-    address.strip_prefix("device:")
-        .or_else(|| address.rsplit_once("/device-instance/").map(|(_, value)| value))
+    address
+        .strip_prefix("device:")
+        .or_else(|| {
+            address
+                .rsplit_once("/device-instance/")
+                .map(|(_, value)| value)
+        })
         .and_then(|value| value.parse::<u32>().ok())
         .filter(|value| *value <= 4_194_302)
 }
@@ -505,11 +510,22 @@ pub fn validate_station_document(
                     + s.points.len()
                     + s.schedules.len()
                     + s.calendars.len()
-                    + s.schedules.iter().map(|schedule| {
-                        schedule.exception_events.len()
-                            + schedule.weekly_schedule.days.iter().map(Vec::len).sum::<usize>()
-                    }).sum::<usize>()
-                    + s.calendars.iter().map(|calendar| calendar.entries.len()).sum::<usize>()
+                    + s.schedules
+                        .iter()
+                        .map(|schedule| {
+                            schedule.exception_events.len()
+                                + schedule
+                                    .weekly_schedule
+                                    .days
+                                    .iter()
+                                    .map(Vec::len)
+                                    .sum::<usize>()
+                        })
+                        .sum::<usize>()
+                    + s.calendars
+                        .iter()
+                        .map(|calendar| calendar.entries.len())
+                        .sum::<usize>()
                     + s.networks
                         .iter()
                         .map(|n| {
@@ -732,18 +748,32 @@ pub fn validate_station_document(
             validate_identity(&mut ids, &calendar.id, &calendar.name, calendar.revision)?;
             if calendar.device_instance > 4_194_302
                 || calendar.object_instance > 4_194_302
-                || calendar.description.as_ref().is_some_and(|value| value.len() > 4096)
+                || calendar
+                    .description
+                    .as_ref()
+                    .is_some_and(|value| value.len() > 4096)
                 || calendar.entries.len() > crate::bacnet_schedule_import::MAX_CALENDAR_ENTRIES
                 || station.points.iter().any(|point| point.id == calendar.id)
                 || !imported_objects.insert((calendar.device_instance, 6, calendar.object_instance))
-                || !station.networks.iter().flat_map(|network| network.drivers.iter())
-                    .filter(|driver| manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
-                        .is_some_and(|manifest| manifest.protocol.0 == "bacnet"))
+                || !station
+                    .networks
+                    .iter()
+                    .flat_map(|network| network.drivers.iter())
+                    .filter(|driver| {
+                        manifests
+                            .get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                            .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
+                    })
                     .flat_map(|driver| driver.devices.iter())
-                    .any(|device| bacnet_device_instance_from_address(&device.protocol_address) == Some(calendar.device_instance))
+                    .any(|device| {
+                        bacnet_device_instance_from_address(&device.protocol_address)
+                            == Some(calendar.device_instance)
+                    })
                 || calendar.entries.iter().any(|entry| !entry.is_valid())
             {
-                return Err(StationModelError::InvalidBacnetSchedule(calendar.id.clone()));
+                return Err(StationModelError::InvalidBacnetSchedule(
+                    calendar.id.clone(),
+                ));
             }
         }
 
@@ -1108,8 +1138,8 @@ mod tests {
                     }],
                 }],
                 schedules: vec![],
-            calendars: vec![],
-            points: vec![
+                calendars: vec![],
+                points: vec![
                     Point {
                         id: "point-a".into(),
                         name: "Supply Air Temperature".into(),
