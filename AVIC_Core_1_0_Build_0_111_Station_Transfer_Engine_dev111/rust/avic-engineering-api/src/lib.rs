@@ -2516,6 +2516,7 @@ async fn import_bacnet_schedule(
         if exception_events.len() != usize::from(exception_count) {
             return Err(ApiError::Unavailable);
         }
+        drop(read_page);
         let first_exception_value = exception_events.iter()
             .find_map(|event| event.get("typed_value"));
         let inferred = infer_bacnet_schedule_value_kind(
