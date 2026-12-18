@@ -520,7 +520,7 @@ export function bacnetLearnPrimaryValuePropertyId(objectType) {
 export function bacnetLearnTypeCandidates(objectType,propertyMetadata,arrayIndex=null) {
   const objectTypeId=Number(objectType);
   const asnType=Number(propertyMetadata?.asn_type);
-  const propertyType=String(propertyMetadata?.type||"");
+  const propertyType=String(propertyMetadata?.niagara_type||propertyMetadata?.type||"");
   const writableFirst=[1,4,14].includes(objectTypeId);
   const candidates=[];
   const add=(kind,writable)=>{

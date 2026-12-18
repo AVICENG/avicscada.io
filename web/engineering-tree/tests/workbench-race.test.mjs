@@ -133,7 +133,7 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
     const niagaraTypeCandidates = await page.evaluate(async () => {
       const module = await import("/engineering-tree/tree.js");
       const labels = (objectType,asnType,type="",index=null) =>
-        module.bacnetLearnTypeCandidates(objectType,{asn_type:asnType,type},index)
+        module.bacnetLearnTypeCandidates(objectType,{asn_type:asnType,niagara_type:type},index)
           .map(item=>item.type);
       return {
         boolean:labels(0,1),
