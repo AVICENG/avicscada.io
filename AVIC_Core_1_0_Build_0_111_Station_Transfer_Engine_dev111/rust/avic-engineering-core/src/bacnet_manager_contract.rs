@@ -612,7 +612,7 @@ pub fn infer_bacnet_schedule_value_kind(
     has_object_property_references: bool,
 ) -> BacnetScheduleTypeInference {
     fn kind(value: &serde_json::Value) -> BacnetScheduleValueKind {
-        match value.get("value_type").and_then(serde_json::Value::as_str) {
+        let direct = match value.get("value_type").and_then(serde_json::Value::as_str) {
             Some("boolean") => BacnetScheduleValueKind::Boolean,
             Some("unsigned" | "signed" | "real" | "double") => {
                 BacnetScheduleValueKind::Numeric
@@ -624,6 +624,22 @@ pub fn infer_bacnet_schedule_value_kind(
             Some("date") => BacnetScheduleValueKind::Date,
             Some("time") => BacnetScheduleValueKind::Time,
             Some("object_identifier") => BacnetScheduleValueKind::ObjectIdentifier,
+            _ => BacnetScheduleValueKind::Unknown,
+        };
+        if direct != BacnetScheduleValueKind::Unknown {
+            return direct;
+        }
+        match value.get("value") {
+            Some(serde_json::Value::Array(items)) => items
+                .iter()
+                .map(kind)
+                .find(|item| *item != BacnetScheduleValueKind::Unknown)
+                .unwrap_or(BacnetScheduleValueKind::Unknown),
+            Some(serde_json::Value::Object(fields)) => fields
+                .values()
+                .map(kind)
+                .find(|item| *item != BacnetScheduleValueKind::Unknown)
+                .unwrap_or(BacnetScheduleValueKind::Unknown),
             _ => BacnetScheduleValueKind::Unknown,
         }
     }
