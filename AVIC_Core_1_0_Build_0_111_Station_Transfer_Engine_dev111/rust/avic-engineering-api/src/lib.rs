@@ -4529,6 +4529,24 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_import_uses_property_info_when_present_value_read_fails() {
+        let candidate = bacnet_import_candidate(None);
+        let discovered = serde_json::json!({
+            "object_type": 0,
+            "object_instance": 7,
+            "properties": [{
+                "property_id": 85,
+                "status": "read_error",
+                "property_metadata": {"is_array": false, "asn_type": 4}
+            }]
+        });
+        assert!(
+            validate_bacnet_import_property(&candidate, &discovered, None).is_ok(),
+            "Niagara PointLearn derives candidate types from PropertyInfo, not the live read value"
+        );
+    }
+
+    #[test]
     fn bacnet_import_uses_niagara_asn_type_proposal_families() {
         let candidate = bacnet_import_candidate(None);
         let discovered = |asn_type| {
