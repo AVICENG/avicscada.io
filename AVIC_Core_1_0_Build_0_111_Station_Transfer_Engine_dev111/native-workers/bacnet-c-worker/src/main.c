@@ -2084,6 +2084,116 @@ static json_t *do_read_schedule_details(
     return result;
 }
 
+
+static int valid_calendar_detail_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "object_instance", "timeout_ms", "offset", "limit"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static json_t *do_read_calendar_details(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, object_value, timeout_value, offset_value, limit_value;
+    const discovery_entry_t *entry = NULL;
+    if (!valid_calendar_detail_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_instance", &object_value) ||
+        object_value < 0 || object_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms ||
+        !intval(payload, "offset", &offset_value) ||
+        offset_value < 0 || offset_value > 512 ||
+        !intval(payload, "limit", &limit_value) ||
+        limit_value < 1 || limit_value > 16) {
+        *kind = "calendar_details_error";
+        return error_payload("INVALID_CALENDAR_DETAILS",
+            "Expected bounded Calendar Date_List page request");
+    }
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "calendar_details_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "Calendar detail read requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "calendar_details_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Calendar detail read requires a previously discovered, unambiguous device");
+    }
+    json_t *count_value = read_object_property(entry, OBJECT_CALENDAR,
+        (uint32_t)object_value, PROP_DATE_LIST, 0u, (unsigned)timeout_value);
+    json_t *count_json = count_value ? json_object_get(count_value, "value") : NULL;
+    if (!json_is_integer(count_json)) {
+        if (count_value) json_decref(count_value);
+        *kind = "calendar_details_error";
+        return error_payload("DATE_LIST_COUNT_READ_FAILED",
+            "Calendar expansion requires Date_List array index zero");
+    }
+    json_int_t entry_count = json_integer_value(count_json);
+    json_decref(count_value);
+    if (entry_count < 0 || entry_count > 512 || offset_value > entry_count) {
+        *kind = "calendar_details_error";
+        return error_payload("DATE_LIST_COUNT_OUT_OF_RANGE",
+            "Calendar Date_List count or requested offset exceeds the bounded range");
+    }
+    json_t *entries = json_array();
+    if (!entries) {
+        *kind = "calendar_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Calendar Date_List page");
+    }
+    json_int_t end_index = offset_value + limit_value;
+    if (end_index > entry_count) end_index = entry_count;
+    for (json_int_t index = offset_value + 1; index <= end_index; ++index) {
+        uint8_t raw[MAX_VALUE_BYTES];
+        size_t raw_length = 0u;
+        json_t *typed = NULL;
+        if (read_object_property_raw(entry, OBJECT_CALENDAR,
+                (uint32_t)object_value, PROP_DATE_LIST,
+                (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
+                raw, sizeof(raw), &raw_length)) {
+            typed = avic_bacnet_decode_application_value(raw, raw_length);
+            if (typed && json_is_object(typed)) json_object_del(typed, "raw_hex");
+        }
+        json_t *record = json_pack("{s:i,s:s}",
+            "array_index", (int)index,
+            "status", typed ? "success" : "read_error");
+        if (record && typed && json_object_set_new(record, "typed_value", typed) != 0) {
+            json_decref(record); record = NULL;
+        } else if (!record && typed) {
+            json_decref(typed);
+        }
+        if (!record || json_array_append_new(entries, record) != 0) {
+            if (record) json_decref(record);
+            json_decref(entries);
+            *kind = "calendar_details_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append Calendar Date_List entry");
+        }
+    }
+    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:i,s:b,s:o}",
+        "device_instance", (int)device_value,
+        "object_instance", (int)object_value,
+        "entry_count", (int)entry_count,
+        "entry_offset", (int)offset_value,
+        "entry_next_offset", (int)end_index,
+        "entry_complete", end_index >= entry_count,
+        "entries", entries);
+    if (!result) {
+        json_decref(entries);
+        *kind = "calendar_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build Calendar Date_List response");
+    }
+    *kind = "calendar_details_result";
+    return result;
+}
+
 static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
 {
     json_int_t device_value, type_value, instance_value, property_value, timeout_value;
@@ -3535,7 +3645,7 @@ static int process(worker_t *w,json_t *r) {
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
             else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
-                "capabilities",json_pack("[s,s,s,s,s]","point.read","point.poll_batch","history.read","schedule.discover","diagnostics.read"));}
+                "capabilities",json_pack("[s,s,s,s,s,s,s]","point.read","point.poll_batch","history.read","schedule.discover","schedule.details.read","schedule.calendar.read","diagnostics.read"));}
         }
     }
     else if(!strcmp(kind,"heartbeat")){
@@ -3597,6 +3707,10 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read_schedule_details(w,p,&out_kind);
+    } else if(!strcmp(kind,"read_calendar_details")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_read_calendar_details(w,p,&out_kind);
     } else if(!strcmp(kind,"poll_batch")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
