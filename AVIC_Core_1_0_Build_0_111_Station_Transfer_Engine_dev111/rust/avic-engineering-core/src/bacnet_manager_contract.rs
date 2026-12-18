@@ -3608,7 +3608,6 @@ pub mod niagara_point_manager_parity {
     }
 }
 
-
 /// Niagara 4.7 BACnet Device Manager Learn table and identity semantics,
 /// extracted from bacnet-wb.jar: BacnetDeviceLearn.
 pub mod niagara_device_learn_parity {
