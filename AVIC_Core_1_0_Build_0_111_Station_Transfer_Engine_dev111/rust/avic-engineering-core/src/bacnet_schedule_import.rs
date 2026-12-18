@@ -7,8 +7,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use crate::station_model::{
-    validate_station_document, validate_station_write, StationCalendar, StationDomainDocument,
-    StationSchedule, StationScheduleKind, StationWritePrecondition,
+    bacnet_device_instance_from_address, validate_station_document, validate_station_write,
+    StationCalendar, StationDomainDocument, StationSchedule, StationScheduleKind,
+    StationWritePrecondition,
 };
 
 
@@ -800,7 +801,9 @@ fn station_has_bacnet_device(
                 && manifest.protocol.0 == "bacnet"
         }))
         .flat_map(|driver| driver.devices.iter())
-        .any(|device| device.protocol_address == format!("device:{device_instance}"))
+        .any(|device| {
+            bacnet_device_instance_from_address(&device.protocol_address) == Some(device_instance)
+        })
 }
 
 /// Build a revision-fenced canonical Station mutation. The caller commits the
