@@ -2012,21 +2012,34 @@ where
 
 // Keep the full scoped IPC contract explicit at this trust boundary: each
 // identifier and expected response kind is independently validated below.
-fn bacnet_worker_command_timeout(worker_payload: &Value) -> Duration {
+fn bacnet_worker_command_timeout(command_kind: &str, worker_payload: &Value) -> Duration {
     const MINIMUM_COMMAND_TIMEOUT_MS: u64 = 17_000;
     const WORKER_TIMEOUT_GRACE_MS: u64 = 5_000;
     let worker_timeout_ms = worker_payload
         .get("timeout_ms")
         .and_then(Value::as_u64)
         .unwrap_or(MINIMUM_COMMAND_TIMEOUT_MS.saturating_sub(WORKER_TIMEOUT_GRACE_MS));
-    // Schedule detail pages perform one read per property plus one read for
-    // each Exception_Schedule entry. The page bound is 16; allow the full
-    // sequence to complete rather than timing out after a single property.
-    let read_count = worker_payload
-        .get("exception_limit")
-        .and_then(Value::as_u64)
-        .map(|limit| limit.saturating_add(6))
-        .unwrap_or(1);
+    // Schedule discovery reads Object_List entries plus up to four properties
+    // and Object_Name per Schedule. Detail pages read fixed properties plus
+    // each Exception_Schedule element. Calendar pages read bounded array items.
+    let read_count = match command_kind {
+        "discover_schedules" => worker_payload
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|limit| limit.saturating_mul(6).saturating_add(2))
+            .unwrap_or(1),
+        "read_schedule_details" => worker_payload
+            .get("exception_limit")
+            .and_then(Value::as_u64)
+            .map(|limit| limit.saturating_add(6))
+            .unwrap_or(1),
+        "read_calendar_details" => worker_payload
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|limit| limit.saturating_add(2))
+            .unwrap_or(1),
+        _ => 1,
+    };
     Duration::from_millis(
         worker_timeout_ms
             .saturating_mul(read_count)
@@ -2149,7 +2162,7 @@ fn run_bacnet_point_worker_command(
     // The IPC deadline must outlive the C Worker's configured BACnet
     // transaction deadline. History ReadRange permits up to 30 seconds;
     // a fixed 17-second Host timeout would cancel valid slow responses.
-    let command_timeout = bacnet_worker_command_timeout(&worker_payload);
+    let command_timeout = bacnet_worker_command_timeout(command_kind, &worker_payload);
     let frame = supervisor
         .request_worker_command(
             &worker_id,
@@ -5553,22 +5566,39 @@ mod bacnet_worker_timeout_tests {
     #[test]
     fn worker_command_deadline_exceeds_configured_bacnet_transaction_timeout() {
         assert_eq!(
-            bacnet_worker_command_timeout(&serde_json::json!({"timeout_ms": 10_000})),
+            bacnet_worker_command_timeout("read", &serde_json::json!({"timeout_ms": 10_000})),
             Duration::from_secs(17)
         );
         assert_eq!(
-            bacnet_worker_command_timeout(&serde_json::json!({"timeout_ms": 30_000})),
+            bacnet_worker_command_timeout("read", &serde_json::json!({"timeout_ms": 30_000})),
             Duration::from_secs(35)
         );
         assert_eq!(
-            bacnet_worker_command_timeout(&serde_json::json!({
-                "timeout_ms": 10_000,
-                "exception_limit": 16
-            })),
+            bacnet_worker_command_timeout(
+                "read_schedule_details",
+                &serde_json::json!({
+                    "timeout_ms": 10_000,
+                    "exception_limit": 16
+                })
+            ),
             Duration::from_secs(225)
         );
         assert_eq!(
-            bacnet_worker_command_timeout(&serde_json::json!({})),
+            bacnet_worker_command_timeout(
+                "discover_schedules",
+                &serde_json::json!({"timeout_ms": 10_000, "limit": 8})
+            ),
+            Duration::from_secs(505)
+        );
+        assert_eq!(
+            bacnet_worker_command_timeout(
+                "read_calendar_details",
+                &serde_json::json!({"timeout_ms": 10_000, "limit": 8})
+            ),
+            Duration::from_secs(105)
+        );
+        assert_eq!(
+            bacnet_worker_command_timeout("read", &serde_json::json!({})),
             Duration::from_secs(17)
         );
     }
