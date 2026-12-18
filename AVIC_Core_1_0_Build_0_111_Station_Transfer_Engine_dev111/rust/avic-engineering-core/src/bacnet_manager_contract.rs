@@ -3443,6 +3443,127 @@ pub mod niagara_point_manager_parity {
             && candidate.array_index == existing.array_index
     }
 
+
+    /// Niagara PointLearn.toRow default slot name: use Object_Name when
+    /// present, otherwise the Object Identifier string; append non-Present_Value
+    /// property and array index, replace '/' with '.', then SlotPath.escape.
+    pub fn default_point_name(
+        object_name: Option<&str>,
+        object_id_text: &str,
+        property_id: u32,
+        property_identifier: &str,
+        array_index: Option<u32>,
+    ) -> String {
+        let mut name = object_name
+            .filter(|value| !value.is_empty())
+            .unwrap_or(object_id_text)
+            .to_owned();
+        if property_id != 85 {
+            name.push('-');
+            name.push_str(property_identifier);
+        }
+        if let Some(index) = array_index {
+            name.push('_');
+            name.push_str(&index.to_string());
+        }
+        let normalized = name.replace('/', ".");
+        super::niagara_device_config_manager_parity::slot_path_escape(&normalized)
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum PointReadStatus {
+        Unsubscribed,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum PointWriteStatus {
+        ReadOnly,
+        Writable,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct PointLearnRowDefaults {
+        pub read_status: PointReadStatus,
+        pub write_status: PointWriteStatus,
+        /// Niagara only writes Enabled=false for a writable point on a
+        /// commandable BACnet object (or a value object with Priority_Array).
+        /// None means leave the component's default Enabled value unchanged.
+        pub enabled_override: Option<bool>,
+    }
+
+    pub fn learn_row_defaults(
+        writable_point: bool,
+        object_type: u32,
+        has_priority_array: bool,
+    ) -> PointLearnRowDefaults {
+        let commandable_object = matches!(object_type, 1 | 4 | 14)
+            || (matches!(object_type, 2 | 5 | 19) && has_priority_array);
+        PointLearnRowDefaults {
+            read_status: PointReadStatus::Unsubscribed,
+            write_status: if writable_point {
+                PointWriteStatus::Writable
+            } else {
+                PointWriteStatus::ReadOnly
+            },
+            enabled_override: (writable_point && commandable_object).then_some(false),
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ControlPointKind {
+        Boolean,
+        Numeric,
+        Enum,
+        String,
+        Other,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum BacnetProxyExtensionKind {
+        Boolean,
+        Numeric,
+        Enum,
+        String,
+        Null,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum DefaultFacetProfile {
+        BooleanTrueFalse,
+        NumericNullUnitsPrecisionOneUnbounded,
+        EnumDefaultRange,
+        GenericDefault,
+    }
+
+    pub fn proxy_extension_for(point_kind: ControlPointKind) -> BacnetProxyExtensionKind {
+        match point_kind {
+            ControlPointKind::Boolean => BacnetProxyExtensionKind::Boolean,
+            ControlPointKind::Numeric => BacnetProxyExtensionKind::Numeric,
+            ControlPointKind::Enum => BacnetProxyExtensionKind::Enum,
+            ControlPointKind::String => BacnetProxyExtensionKind::String,
+            ControlPointKind::Other => BacnetProxyExtensionKind::Null,
+        }
+    }
+
+    pub fn default_facet_profile(point_kind: ControlPointKind) -> DefaultFacetProfile {
+        match point_kind {
+            ControlPointKind::Boolean => DefaultFacetProfile::BooleanTrueFalse,
+            ControlPointKind::Numeric => {
+                DefaultFacetProfile::NumericNullUnitsPrecisionOneUnbounded
+            }
+            ControlPointKind::Enum => DefaultFacetProfile::EnumDefaultRange,
+            ControlPointKind::String | ControlPointKind::Other => {
+                DefaultFacetProfile::GenericDefault
+            }
+        }
+    }
+
+    pub fn proxy_extension_copies_facets_to_device_facets(
+        proxy_extension: BacnetProxyExtensionKind,
+    ) -> bool {
+        proxy_extension != BacnetProxyExtensionKind::Null
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -3455,6 +3576,57 @@ pub mod niagara_point_manager_parity {
                 asn_type,
                 declared_type: None,
             }
+        }
+
+
+        #[test]
+        fn default_names_and_row_defaults_match_niagara_point_learn() {
+            assert_eq!(
+                default_point_name(Some("AHU/Supply Fan"), "analogInput:1", 85, "presentValue", None),
+                "AHU$2eSupply$20Fan"
+            );
+            assert_eq!(
+                default_point_name(None, "analogInput:1", 87, "priorityArray", Some(2)),
+                "analogInput$3a1$2dpriorityArray_2"
+            );
+            let writable_output = learn_row_defaults(true, 1, false);
+            assert_eq!(writable_output.write_status, PointWriteStatus::Writable);
+            assert_eq!(writable_output.enabled_override, Some(false));
+            assert_eq!(writable_output.read_status, PointReadStatus::Unsubscribed);
+            assert_eq!(
+                learn_row_defaults(true, 2, false).enabled_override,
+                None
+            );
+            assert_eq!(
+                learn_row_defaults(true, 2, true).enabled_override,
+                Some(false)
+            );
+        }
+
+        #[test]
+        fn point_manager_selects_typed_proxy_extensions_and_default_facets() {
+            assert_eq!(
+                proxy_extension_for(ControlPointKind::Boolean),
+                BacnetProxyExtensionKind::Boolean
+            );
+            assert_eq!(
+                proxy_extension_for(ControlPointKind::Numeric),
+                BacnetProxyExtensionKind::Numeric
+            );
+            assert_eq!(
+                default_facet_profile(ControlPointKind::Numeric),
+                DefaultFacetProfile::NumericNullUnitsPrecisionOneUnbounded
+            );
+            assert_eq!(
+                default_facet_profile(ControlPointKind::Enum),
+                DefaultFacetProfile::EnumDefaultRange
+            );
+            assert!(proxy_extension_copies_facets_to_device_facets(
+                BacnetProxyExtensionKind::Boolean
+            ));
+            assert!(!proxy_extension_copies_facets_to_device_facets(
+                BacnetProxyExtensionKind::Null
+            ));
         }
 
         #[test]
@@ -3877,7 +4049,7 @@ pub mod niagara_device_config_manager_parity {
         type_specs
             .split(';')
             .map(str::trim)
-            .filter(|item| !item.is_empty())
+            .filter(|item| !item.is_empty() && *item != "bacnet:BacnetDeviceObject")
             .map(str::to_owned)
             .collect()
     }
@@ -3921,9 +4093,167 @@ pub mod niagara_device_config_manager_parity {
         slot_path_escape(object_name)
     }
 
+
+    /// Exact HTML5 Workbench column order. These include the icon column;
+    /// the older Java Workbench arrays above describe data columns separately.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum HtmlManagerColumn {
+        Icon,
+        Path,
+        Name,
+        Type,
+        Out,
+        Enabled,
+        ObjectId,
+        Property,
+        Index,
+        TuningPolicy,
+        DataType,
+        ReadStatus,
+        WriteStatus,
+        DeviceFacets,
+        Facets,
+        Conversion,
+        ReadValue,
+        WriteValue,
+        FaultCause,
+        DeviceExtensions,
+        DeviceId,
+        Status,
+        NetworkNumber,
+        MacAddress,
+        MaxApdu,
+        Segmentation,
+        VendorName,
+        ModelName,
+        FirmwareRevision,
+        ApplicationSoftwareVersion,
+        CharacterSet,
+        Health,
+        UseCov,
+        MaxCovSubscriptions,
+        CovSubscriptions,
+        Value,
+        ObjectName,
+        Description,
+        PollFrequency,
+        DeviceName,
+        Address,
+        VendorId,
+        ListSize,
+        Encoding,
+        Duplicate,
+        PropertyIdentifier,
+    }
+
+    pub const NIAGARA_POINT_MANAGER_HTML_COLUMNS: [HtmlManagerColumn; 19] = [
+        HtmlManagerColumn::Icon,
+        HtmlManagerColumn::Path,
+        HtmlManagerColumn::Name,
+        HtmlManagerColumn::Type,
+        HtmlManagerColumn::Out,
+        HtmlManagerColumn::Enabled,
+        HtmlManagerColumn::ObjectId,
+        HtmlManagerColumn::Property,
+        HtmlManagerColumn::Index,
+        HtmlManagerColumn::TuningPolicy,
+        HtmlManagerColumn::DataType,
+        HtmlManagerColumn::ReadStatus,
+        HtmlManagerColumn::WriteStatus,
+        HtmlManagerColumn::DeviceFacets,
+        HtmlManagerColumn::Facets,
+        HtmlManagerColumn::Conversion,
+        HtmlManagerColumn::ReadValue,
+        HtmlManagerColumn::WriteValue,
+        HtmlManagerColumn::FaultCause,
+    ];
+
+    pub const NIAGARA_DEVICE_MANAGER_HTML_COLUMNS: [HtmlManagerColumn; 19] = [
+        HtmlManagerColumn::Icon,
+        HtmlManagerColumn::Name,
+        HtmlManagerColumn::DeviceExtensions,
+        HtmlManagerColumn::DeviceId,
+        HtmlManagerColumn::Status,
+        HtmlManagerColumn::NetworkNumber,
+        HtmlManagerColumn::MacAddress,
+        HtmlManagerColumn::MaxApdu,
+        HtmlManagerColumn::Segmentation,
+        HtmlManagerColumn::VendorName,
+        HtmlManagerColumn::ModelName,
+        HtmlManagerColumn::FirmwareRevision,
+        HtmlManagerColumn::ApplicationSoftwareVersion,
+        HtmlManagerColumn::CharacterSet,
+        HtmlManagerColumn::Enabled,
+        HtmlManagerColumn::Health,
+        HtmlManagerColumn::UseCov,
+        HtmlManagerColumn::MaxCovSubscriptions,
+        HtmlManagerColumn::CovSubscriptions,
+    ];
+
+    pub const NIAGARA_CONFIG_MANAGER_HTML_COLUMNS: [HtmlManagerColumn; 9] = [
+        HtmlManagerColumn::Icon,
+        HtmlManagerColumn::Path,
+        HtmlManagerColumn::Name,
+        HtmlManagerColumn::Type,
+        HtmlManagerColumn::Value,
+        HtmlManagerColumn::ObjectId,
+        HtmlManagerColumn::ObjectName,
+        HtmlManagerColumn::Description,
+        HtmlManagerColumn::PollFrequency,
+    ];
+
+    pub const NIAGARA_POINT_LEARN_HTML_COLUMNS: [HtmlManagerColumn; 7] = [
+        HtmlManagerColumn::Icon,
+        HtmlManagerColumn::ObjectName,
+        HtmlManagerColumn::ObjectId,
+        HtmlManagerColumn::PropertyIdentifier,
+        HtmlManagerColumn::Index,
+        HtmlManagerColumn::Value,
+        HtmlManagerColumn::Description,
+    ];
+
+    pub const NIAGARA_DEVICE_LEARN_HTML_COLUMNS: [HtmlManagerColumn; 15] = [
+        HtmlManagerColumn::Icon,
+        HtmlManagerColumn::DeviceName,
+        HtmlManagerColumn::ObjectId,
+        HtmlManagerColumn::NetworkNumber,
+        HtmlManagerColumn::Address,
+        HtmlManagerColumn::VendorName,
+        HtmlManagerColumn::ModelName,
+        HtmlManagerColumn::MaxApdu,
+        HtmlManagerColumn::Segmentation,
+        HtmlManagerColumn::VendorId,
+        HtmlManagerColumn::ListSize,
+        HtmlManagerColumn::Encoding,
+        HtmlManagerColumn::FirmwareRevision,
+        HtmlManagerColumn::ApplicationSoftwareVersion,
+        HtmlManagerColumn::Duplicate,
+    ];
+
+    pub const NIAGARA_CONFIG_LEARN_HTML_COLUMNS: [HtmlManagerColumn; 5] = [
+        HtmlManagerColumn::Icon,
+        HtmlManagerColumn::ObjectName,
+        HtmlManagerColumn::ObjectId,
+        HtmlManagerColumn::Value,
+        HtmlManagerColumn::Description,
+    ];
+
     #[cfg(test)]
     mod tests {
         use super::*;
+
+
+        #[test]
+        fn html5_manager_and_learn_columns_include_niagara_icon_columns() {
+            assert_eq!(NIAGARA_POINT_MANAGER_HTML_COLUMNS.len(), 19);
+            assert_eq!(NIAGARA_DEVICE_MANAGER_HTML_COLUMNS.len(), 19);
+            assert_eq!(NIAGARA_CONFIG_MANAGER_HTML_COLUMNS.len(), 9);
+            assert_eq!(NIAGARA_POINT_LEARN_HTML_COLUMNS.len(), 7);
+            assert_eq!(NIAGARA_DEVICE_LEARN_HTML_COLUMNS.len(), 15);
+            assert_eq!(NIAGARA_CONFIG_LEARN_HTML_COLUMNS.len(), 5);
+            assert_eq!(NIAGARA_POINT_MANAGER_HTML_COLUMNS[0], HtmlManagerColumn::Icon);
+            assert_eq!(NIAGARA_DEVICE_LEARN_HTML_COLUMNS[14], HtmlManagerColumn::Duplicate);
+        }
 
         #[test]
         fn device_manager_and_change_id_columns_match_niagara_order() {
