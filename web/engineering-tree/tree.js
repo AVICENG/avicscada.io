@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -1263,6 +1263,51 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
     host.append(next);
   }
 }
+export function bacnetTrendLogCandidates(objects) {
+  const seen=new Set();
+  return (Array.isArray(objects)?objects:[]).filter(item=>{
+    const type=Number(item?.object_type),instance=Number(item?.object_instance);
+    if((type!==20&&type!==27)||!Number.isInteger(instance)||instance<0||instance>4194302) return false;
+    const key=type+":"+instance;
+    if(seen.has(key)) return false;
+    seen.add(key);return true;
+  }).map(item=>({
+    object_type:Number(item.object_type),
+    object_instance:Number(item.object_instance),
+    name:String(item.name?.value??item.object_name?.value??item.name??("Trend Log "+item.object_instance))
+  }));
+}
+async function discoverBacnetTrendLogsFromManager(managerNode,form,notice,select) {
+  const context=await resolveBacnetDeviceContext(managerNode);
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(context.projectId)
+      +"/applications/"+encodeURIComponent(context.appId)
+      +"/stations/"+encodeURIComponent(context.stationId)
+      +"/drivers/"+encodeURIComponent(context.driverId)+"/points/learn",
+    {device_instance:context.deviceInstance}
+  );
+  if(state.projectId!==context.projectId) return;
+  const objects=result.worker?.result?.objects;
+  if(!Array.isArray(objects)) throw new Error("BACnet Learn не вернул Object_List для TrendLog discovery.");
+  const candidates=bacnetTrendLogCandidates(objects);
+  state.bacnetHistoryDiscoverResults.set(managerNode.node_id,{context,candidates,result});
+  select.replaceChildren();
+  const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Select discovered TrendLog…";select.append(placeholder);
+  for(const item of candidates) {
+    const option=document.createElement("option");
+    option.value=item.object_type+":"+item.object_instance;
+    option.textContent=item.name+" · "+(item.object_type===20?"TrendLog":"TrendLogMultiple")+" · "+item.object_instance;
+    select.append(option);
+  }
+  if(candidates.length===1) {
+    select.value=candidates[0].object_type+":"+candidates[0].object_instance;
+    form.querySelector("[name=object_type]").value=String(candidates[0].object_type);
+    form.querySelector("[name=object_instance]").value=String(candidates[0].object_instance);
+  }
+  notice.textContent="Niagara Discover TrendLogs: найдено "+candidates.length
+    +" объектов (TrendLog 20 / TrendLogMultiple 27) из "+objects.length+" BACnet объектов.";
+  setStatus("BACnet History Manager · TrendLogs: "+candidates.length,true);
+}
 async function importBacnetHistoryFromManager(managerNode,form,notice) {
   const context=await resolveBacnetDeviceContext(managerNode);
   const objectType=Number(form.querySelector("[name=object_type]").value);
@@ -1471,8 +1516,27 @@ function addBacnetManagerDetails(node,host) {
       }
       wrap.append(control);form.append(wrap);
     }
+    const discoveryRow=document.createElement("div");discoveryRow.className="manager-selection-toolbar";
+    const discovered=document.createElement("select");discovered.setAttribute("aria-label","Discovered BACnet TrendLogs");
+    const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Discover TrendLogs to select…";discovered.append(placeholder);
+    discovered.addEventListener("change",()=>{
+      const [type,instance]=discovered.value.split(":").map(Number);
+      if(Number.isInteger(type)&&Number.isInteger(instance)) {
+        form.querySelector("[name=object_type]").value=String(type);
+        form.querySelector("[name=object_instance]").value=String(instance);
+      }
+    });
+    const discoverButton=document.createElement("button");discoverButton.type="button";
+    discoverButton.className="secondary-button";discoverButton.textContent="Discover TrendLogs";
+    discoverButton.addEventListener("click",async()=>{
+      discoverButton.disabled=true;discoverButton.textContent="Discovering…";
+      try { await discoverBacnetTrendLogsFromManager(node,form,note,discovered); }
+      catch(error) { if(!isAbortError(error)) {note.textContent="TrendLog discovery failed: "+error.message;setStatus("BACnet TrendLog Discovery: "+error.message);} }
+      finally {discoverButton.disabled=false;discoverButton.textContent="Discover TrendLogs";}
+    });
+    discoveryRow.append(discoverButton,discovered);
     const button=document.createElement("button");button.type="submit";button.className="discovery-action";button.textContent="Read Trend Log page";
-    form.append(button);host.append(note,form);
+    form.append(button);host.append(note,discoveryRow,form);
     form.addEventListener("submit",async event=>{
       event.preventDefault();button.disabled=true;button.textContent="ReadRange…";
       try { await importBacnetHistoryFromManager(node,form,note); }
