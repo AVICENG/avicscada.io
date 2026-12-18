@@ -3717,6 +3717,58 @@ pub mod niagara_point_manager_parity {
         }
     }
 
+    /// Niagara PropertyInfo facet-control policy used when constructing a
+    /// newly learned point. "enum" follows the default non-empty-facets path
+    /// after the enum range has been attached.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum FacetControl {
+        All,
+        Units,
+        None,
+        Default,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum FacetSelection {
+        KeepPointDefaults,
+        AllDiscovered,
+        UnitsOnly,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct PointFacetPlan {
+        /// Selection copied to proxyExt/deviceFacets.
+        pub device_facets: FacetSelection,
+        /// Same selected facets, but with priPV removed before assigning to
+        /// ControlPoint.facets.
+        pub point_facets: FacetSelection,
+        /// Attach the property's declared enum range before facet selection.
+        pub attach_enum_range: bool,
+        pub remove_pri_pv_from_point_facets: bool,
+    }
+
+    pub fn point_facet_plan(
+        control: FacetControl,
+        discovered_facets_nonempty: bool,
+        is_enum_property: bool,
+    ) -> PointFacetPlan {
+        let selection = match control {
+            FacetControl::All => FacetSelection::AllDiscovered,
+            FacetControl::Units => FacetSelection::UnitsOnly,
+            FacetControl::None => FacetSelection::KeepPointDefaults,
+            FacetControl::Default if discovered_facets_nonempty => {
+                FacetSelection::AllDiscovered
+            }
+            FacetControl::Default => FacetSelection::KeepPointDefaults,
+        };
+        PointFacetPlan {
+            device_facets: selection,
+            point_facets: selection,
+            attach_enum_range: is_enum_property,
+            remove_pri_pv_from_point_facets: true,
+        }
+    }
+
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum ControlPointKind {
         Boolean,
@@ -3811,6 +3863,32 @@ pub mod niagara_point_manager_parity {
             assert_eq!(
                 learn_row_defaults(true, 2, true).enabled_override,
                 Some(false)
+            );
+        }
+
+        #[test]
+        fn point_facets_follow_niagara_property_info_policy() {
+            let all = point_facet_plan(FacetControl::All, false, true);
+            assert_eq!(all.device_facets, FacetSelection::AllDiscovered);
+            assert!(all.attach_enum_range);
+            assert!(all.remove_pri_pv_from_point_facets);
+
+            let units = point_facet_plan(FacetControl::Units, true, false);
+            assert_eq!(units.device_facets, FacetSelection::UnitsOnly);
+            assert_eq!(units.point_facets, FacetSelection::UnitsOnly);
+
+            let none = point_facet_plan(FacetControl::None, true, false);
+            assert_eq!(none.device_facets, FacetSelection::KeepPointDefaults);
+
+            let default_with_facets = point_facet_plan(FacetControl::Default, true, false);
+            assert_eq!(
+                default_with_facets.device_facets,
+                FacetSelection::AllDiscovered
+            );
+            let default_without_facets = point_facet_plan(FacetControl::Default, false, false);
+            assert_eq!(
+                default_without_facets.device_facets,
+                FacetSelection::KeepPointDefaults
             );
         }
 
