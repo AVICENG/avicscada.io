@@ -2577,6 +2577,40 @@ fn run_bacnet_point_worker_command(
                 return Err("bacnet_schedule_details_result_invalid");
             }
         }
+        "calendar_details_result" => {
+            let device_instance = worker_payload.get("device_instance").and_then(Value::as_u64);
+            let object_instance = worker_payload.get("object_instance").and_then(Value::as_u64);
+            let requested_offset = worker_payload.get("offset").and_then(Value::as_u64);
+            let requested_limit = worker_payload.get("limit").and_then(Value::as_u64);
+            let entry_count = payload.get("entry_count").and_then(Value::as_u64);
+            let entry_offset = payload.get("entry_offset").and_then(Value::as_u64);
+            let next_offset = payload.get("entry_next_offset").and_then(Value::as_u64);
+            let complete = payload.get("entry_complete").and_then(Value::as_bool);
+            let entries = payload.get("entries").and_then(Value::as_array);
+            let entries_valid = entries.is_some_and(|rows| {
+                rows.len() <= requested_limit.unwrap_or(0) as usize
+                    && rows.iter().enumerate().all(|(index, row)| {
+                        row.get("array_index").and_then(Value::as_u64)
+                            == requested_offset.map(|offset| offset + index as u64 + 1)
+                            && matches!(row.get("status").and_then(Value::as_str), Some("success" | "read_error"))
+                            && (row.get("status").and_then(Value::as_str) != Some("success")
+                                || row.get("typed_value").is_some_and(Value::is_object))
+                    })
+            });
+            if payload.get("device_instance").and_then(Value::as_u64) != device_instance
+                || payload.get("object_instance").and_then(Value::as_u64) != object_instance
+                || entry_count.is_none_or(|value| value > 512)
+                || entry_offset != requested_offset
+                || requested_limit.is_none_or(|value| !(1..=16).contains(&value))
+                || entry_offset.is_none_or(|value| value > entry_count.unwrap_or(0))
+                || next_offset != entry_offset.zip(entries.map(|rows| rows.len() as u64))
+                    .map(|(offset, count)| offset + count)
+                || complete != next_offset.zip(entry_count).map(|(next, count)| next >= count)
+                || !entries_valid
+            {
+                return Err("bacnet_calendar_details_result_invalid");
+            }
+        }
         "point_array_elements_result" => {
             let (object_type, object_instance) =
                 expected_object.ok_or("bacnet_array_target_missing")?;
