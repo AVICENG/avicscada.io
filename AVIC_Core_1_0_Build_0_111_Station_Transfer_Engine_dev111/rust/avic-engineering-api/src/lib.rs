@@ -6557,26 +6557,20 @@ mod tests {
     #[test]
     fn bacnet_learn_page_does_not_retry_other_errors_or_after_single_object() {
         let mut attempts = Vec::new();
-        let result = request_bacnet_learn_page_with_backoff_from(
-            0,
-            INITIAL_LEARN_PAGE_SIZE,
-            |_, limit| {
+        let result =
+            request_bacnet_learn_page_with_backoff_from(0, INITIAL_LEARN_PAGE_SIZE, |_, limit| {
                 attempts.push(limit);
                 Err(ApiError::Unavailable)
-            },
-        );
+            });
         assert!(matches!(result, Err(ApiError::Unavailable)));
         assert_eq!(attempts, vec![40]);
 
         let mut attempts = Vec::new();
-        let result = request_bacnet_learn_page_with_backoff_from(
-            0,
-            INITIAL_LEARN_PAGE_SIZE,
-            |_, limit| {
+        let result =
+            request_bacnet_learn_page_with_backoff_from(0, INITIAL_LEARN_PAGE_SIZE, |_, limit| {
                 attempts.push(limit);
                 Err(ApiError::LearnPageTooLarge)
-            },
-        );
+            });
         assert!(matches!(result, Err(ApiError::Unavailable)));
         assert_eq!(attempts, vec![40, 20, 10, 5, 1]);
     }
