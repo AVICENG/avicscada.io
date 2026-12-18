@@ -1034,6 +1034,24 @@ mod tests {
         );
         assert_eq!(schedule.parent_id.as_deref(), Some(manager_id));
         assert_eq!(schedule.object_revision, 2);
+
+        let station_children = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: "application/scada-a/station/station-a".into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        assert!(
+            !station_children
+                .nodes
+                .iter()
+                .any(|node| node.kind == TreeNodeKind::SchedulesFolder),
+            "Niagara schedules belong to the BACnet device Schedule Manager, not a duplicate Station folder"
+        );
     }
 
     #[test]
