@@ -2556,6 +2556,11 @@ fn bacnet_schedule_component_kind(
             "A BACnet Schedule cannot be imported as a Calendar",
         ));
     }
+    if kind == BacnetScheduleComponentKind::StringSchedule {
+        return Err(ApiError::BadRequest(
+            "Niagara String Schedule import requires CharacterString support in the BACnet C Worker",
+        ));
+    }
     Ok(kind)
 }
 
@@ -4965,6 +4970,16 @@ mod tests {
             dimension: UnitDimension::Temperature,
             unit_code: "degC".into(),
         }
+    }
+
+    #[test]
+    fn bacnet_string_schedule_is_not_imported_without_worker_character_string_codec() {
+        let row = serde_json::json!({"inferred_value_kind":"string"});
+        assert!(bacnet_schedule_component_kind(
+            &row,
+            Some(BacnetScheduleComponentKind::StringSchedule)
+        )
+        .is_err());
     }
 
     #[test]
