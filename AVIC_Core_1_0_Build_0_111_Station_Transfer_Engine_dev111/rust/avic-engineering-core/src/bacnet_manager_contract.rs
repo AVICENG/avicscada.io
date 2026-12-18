@@ -614,13 +614,9 @@ pub fn infer_bacnet_schedule_value_kind(
     fn kind(value: &serde_json::Value) -> BacnetScheduleValueKind {
         let direct = match value.get("value_type").and_then(serde_json::Value::as_str) {
             Some("boolean") => BacnetScheduleValueKind::Boolean,
-            Some("unsigned" | "signed" | "real" | "double") => {
-                BacnetScheduleValueKind::Numeric
-            }
+            Some("unsigned" | "signed" | "real" | "double") => BacnetScheduleValueKind::Numeric,
             Some("enumerated") => BacnetScheduleValueKind::Enumerated,
-            Some("character_string" | "string" | "octet_string") => {
-                BacnetScheduleValueKind::String
-            }
+            Some("character_string" | "string" | "octet_string") => BacnetScheduleValueKind::String,
             Some("date") => BacnetScheduleValueKind::Date,
             Some("time") => BacnetScheduleValueKind::Time,
             Some("object_identifier") => BacnetScheduleValueKind::ObjectIdentifier,
@@ -645,10 +641,16 @@ pub fn infer_bacnet_schedule_value_kind(
     }
 
     for (candidate, evidence) in [
-        (schedule_default, BacnetScheduleTypeEvidence::ScheduleDefault),
+        (
+            schedule_default,
+            BacnetScheduleTypeEvidence::ScheduleDefault,
+        ),
         (present_value, BacnetScheduleTypeEvidence::PresentValue),
         (weekly_schedule, BacnetScheduleTypeEvidence::WeeklySchedule),
-        (exception_schedule, BacnetScheduleTypeEvidence::ExceptionSchedule),
+        (
+            exception_schedule,
+            BacnetScheduleTypeEvidence::ExceptionSchedule,
+        ),
     ] {
         if let Some(candidate) = candidate {
             let inferred = kind(candidate);
@@ -1628,26 +1630,18 @@ mod tests {
             true,
         );
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Boolean);
-        assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::ScheduleDefault);
-
-        let inferred = infer_bacnet_schedule_value_kind(
-            None,
-            Some(&present),
-            Some(&weekly),
-            None,
-            true,
+        assert_eq!(
+            inferred.evidence,
+            BacnetScheduleTypeEvidence::ScheduleDefault
         );
+
+        let inferred =
+            infer_bacnet_schedule_value_kind(None, Some(&present), Some(&weekly), None, true);
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Numeric);
         assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::PresentValue);
 
         let unknown = serde_json::json!({"value_type": "weekly_schedule", "value": []});
-        let inferred = infer_bacnet_schedule_value_kind(
-            None,
-            None,
-            Some(&unknown),
-            None,
-            true,
-        );
+        let inferred = infer_bacnet_schedule_value_kind(None, None, Some(&unknown), None, true);
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Unknown);
         assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::ReferenceList);
 
@@ -1658,15 +1652,13 @@ mod tests {
                 "value": {"value_type": "boolean", "value": true}
             }]]
         });
-        let inferred = infer_bacnet_schedule_value_kind(
-            None,
-            None,
-            Some(&weekly_boolean),
-            None,
-            false,
-        );
+        let inferred =
+            infer_bacnet_schedule_value_kind(None, None, Some(&weekly_boolean), None, false);
         assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Boolean);
-        assert_eq!(inferred.evidence, BacnetScheduleTypeEvidence::WeeklySchedule);
+        assert_eq!(
+            inferred.evidence,
+            BacnetScheduleTypeEvidence::WeeklySchedule
+        );
     }
 
     #[test]
