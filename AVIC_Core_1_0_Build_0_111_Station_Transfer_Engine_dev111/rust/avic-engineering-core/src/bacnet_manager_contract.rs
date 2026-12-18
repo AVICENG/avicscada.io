@@ -1230,19 +1230,15 @@ pub fn niagara_history_import_plan(
     })
 }
 
-/// Niagara switches a rejected sequence-mode request to reference-time mode
-/// only for RejectException reason 6 (unrecognized service).
+/// Niagara switches any rejected ReadRange mode to reference-time mode
+/// when RejectException reason 6 is returned. The bytecode does not restrict
+/// this fallback to sequence mode.
 pub fn niagara_history_range_reject_fallback(
-    current_range_type: u8,
+    _current_range_type: u8,
     reject_reason: u8,
 ) -> Option<u8> {
-    if current_range_type == NIAGARA_READ_RANGE_BY_SEQUENCE
-        && reject_reason == NIAGARA_REJECT_REASON_UNRECOGNIZED_SERVICE
-    {
-        Some(NIAGARA_READ_RANGE_BY_REFERENCE_TIME)
-    } else {
-        None
-    }
+    (reject_reason == NIAGARA_REJECT_REASON_UNRECOGNIZED_SERVICE)
+        .then_some(NIAGARA_READ_RANGE_BY_REFERENCE_TIME)
 }
 
 /// Niagara's TrendLog discovery record category. This mirrors
@@ -2063,12 +2059,16 @@ mod tests {
             Some(NIAGARA_READ_RANGE_BY_REFERENCE_TIME)
         );
         assert_eq!(
-            niagara_history_range_reject_fallback(NIAGARA_READ_RANGE_BY_SEQUENCE, 5),
+            niagara_history_range_reject_fallback(NIAGARA_READ_RANGE_LEGACY_MODE, 5),
             None
         );
         assert_eq!(
+            niagara_history_range_reject_fallback(NIAGARA_READ_RANGE_LEGACY_MODE, 6),
+            Some(NIAGARA_READ_RANGE_BY_REFERENCE_TIME)
+        );
+        assert_eq!(
             niagara_history_range_reject_fallback(NIAGARA_READ_RANGE_BY_REFERENCE_TIME, 6),
-            None
+            Some(NIAGARA_READ_RANGE_BY_REFERENCE_TIME)
         );
     }
 
