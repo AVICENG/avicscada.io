@@ -97,6 +97,8 @@ pub struct BacnetSchedule {
     #[serde(default)]
     pub schedule_default: Option<serde_json::Value>,
     #[serde(default)]
+    pub present_value: Option<serde_json::Value>,
+    #[serde(default)]
     pub weekly_schedule: Option<serde_json::Value>,
     #[serde(default)]
     pub exception_count: u16,
@@ -669,6 +671,9 @@ pub fn validate_station_document(
                 || schedule.exception_events.len() > 512
                 || schedule.exception_events.len() > usize::from(schedule.exception_count)
                 || schedule.schedule_default.as_ref().is_some_and(|value| {
+                    serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576)
+                })
+                || schedule.present_value.as_ref().is_some_and(|value| {
                     serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576)
                 })
                 || schedule.weekly_schedule.as_ref().is_some_and(|value| {
