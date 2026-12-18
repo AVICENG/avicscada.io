@@ -2883,9 +2883,9 @@ async fn import_bacnet_schedules(
                 if let BacnetExceptionPeriod::CalendarReference {
                     object_type: 6,
                     instance,
-                } = event.period
+                } = &event.period
                 {
-                    calendar_instances.insert(instance);
+                    calendar_instances.insert(*instance);
                 }
             }
             schedules.push(record);
