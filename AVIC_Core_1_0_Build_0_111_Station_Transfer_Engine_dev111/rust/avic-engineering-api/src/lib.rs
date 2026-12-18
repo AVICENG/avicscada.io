@@ -493,9 +493,6 @@ struct BacnetCalendarDetailsCommand {
 #[serde(deny_unknown_fields)]
 struct BacnetScheduleImportCommand {
     transaction_id: String,
-    expected_generation: String,
-    expected_document_revision: u64,
-    expected_station_revision: u64,
     device_instance: u32,
     selections: Vec<BacnetScheduleSelection>,
 }
@@ -2587,8 +2584,6 @@ async fn import_bacnet_schedules(
             .transaction_id
             .bytes()
             .any(|byte| byte.is_ascii_control())
-        || request.expected_generation.trim().is_empty()
-        || request.expected_generation.len() > 128
         || request.device_instance > 4_194_302
         || request.selections.is_empty()
         || request.selections.len() > 128
@@ -2653,7 +2648,7 @@ async fn import_bacnet_schedules(
             .load_current(&registry)
             .map_err(|_| ApiError::Unavailable)?
             .ok_or(ApiError::NotFound)?;
-        if generation != request.expected_generation || snapshot.project.id != project_id {
+        if snapshot.project.id != project_id {
             return Err(ApiError::Conflict);
         }
         let application = snapshot
@@ -2667,19 +2662,16 @@ async fn import_bacnet_schedules(
             .iter()
             .find(|item| item.project_id == project_id && item.application_id == application_id)
             .ok_or(ApiError::NotFound)?;
-        if document.application_revision != application.revision
-            || document.revision != request.expected_document_revision
-        {
+        if document.application_revision != application.revision {
             return Err(ApiError::Conflict);
         }
+        let expected_document_revision = document.revision;
         let station = document
             .stations
             .iter()
             .find(|item| item.id == station_id)
             .ok_or(ApiError::NotFound)?;
-        if station.revision != request.expected_station_revision {
-            return Err(ApiError::Conflict);
-        }
+        let expected_station_revision = station.revision;
         let driver = station
             .networks
             .iter()
@@ -2966,9 +2958,9 @@ async fn import_bacnet_schedules(
             project_id: project_id.clone(),
             application_id: application_id.clone(),
             station_id: station_id.clone(),
-            expected_generation: request.expected_generation.clone(),
-            expected_document_revision: request.expected_document_revision,
-            expected_station_revision: request.expected_station_revision,
+            expected_generation: generation.clone(),
+            expected_document_revision,
+            expected_station_revision,
             calendars,
             schedules,
         };
@@ -4979,9 +4971,6 @@ mod tests {
     fn bacnet_schedule_import_selection_is_object_scoped_and_rejects_unknown_fields() {
         let request: BacnetScheduleImportCommand = serde_json::from_value(serde_json::json!({
             "transaction_id": "schedule-import-1",
-            "expected_generation": "generation-7",
-            "expected_document_revision": 4,
-            "expected_station_revision": 9,
             "device_instance": 123,
             "selections": [
                 {"object_type": 17, "object_instance": 22, "component_kind": "boolean_schedule"},
@@ -4994,9 +4983,6 @@ mod tests {
         assert!(
             serde_json::from_value::<BacnetScheduleImportCommand>(serde_json::json!({
                 "transaction_id": "schedule-import-1",
-                "expected_generation": "generation-7",
-                "expected_document_revision": 4,
-                "expected_station_revision": 9,
                 "device_instance": 123,
                 "selections": [{"object_type": 17, "object_instance": 22}],
                 "object_name": "untrusted browser name"
