@@ -550,6 +550,23 @@ impl TreeIndex {
                 ));
             }
         }
+        if is_bacnet_driver {
+            let schedule_manager_id = format!("{device_id}/manager/bacnet-schedule-import");
+            for schedule in station.bacnet_schedules.iter().filter(|schedule| {
+                schedule.driver_id == driver.id && schedule.device_id == device.id
+            }) {
+                self.add(make_node(
+                    format!("schedule/{}/{}/{}", app.id, station.id, schedule.id),
+                    Some(schedule_manager_id.clone()),
+                    TreeNodeKind::Schedule,
+                    schedule.name.clone(),
+                    false,
+                    schedule.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
+        }
         for point in points {
             self.add_point(project, app, station, point, &device_id);
         }
