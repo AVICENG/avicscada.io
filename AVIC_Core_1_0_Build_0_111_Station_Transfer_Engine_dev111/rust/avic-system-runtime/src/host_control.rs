@@ -2470,8 +2470,14 @@ fn run_bacnet_point_worker_command(
                 || requested_offset.is_none_or(|value| value > object_count.unwrap_or(0))
                 || requested_limit.is_none_or(|value| !(1..=32).contains(&value))
                 || scanned_count.is_none_or(|value| value > requested_limit.unwrap_or(0))
-                || next_offset != requested_offset.zip(scanned_count).map(|(offset, count)| offset + count)
-                || complete != next_offset.zip(object_count).map(|(next, total)| next >= total)
+                || next_offset
+                    != requested_offset
+                        .zip(scanned_count)
+                        .map(|(offset, count)| offset + count)
+                || complete
+                    != next_offset
+                        .zip(object_count)
+                        .map(|(next, total)| next >= total)
                 || schedules.is_none_or(|value| value > object_count.unwrap_or(0))
                 || calendars.is_none_or(|value| value > object_count.unwrap_or(0))
                 || schedules.unwrap_or(0) + calendars.unwrap_or(0)
@@ -2484,24 +2490,30 @@ fn run_bacnet_point_worker_command(
                 .get_mut("objects")
                 .and_then(Value::as_array_mut)
                 .ok_or("bacnet_schedule_discovery_objects_missing")?;
-            for row in rows.iter_mut().filter(|row| {
-                row.get("object_type").and_then(Value::as_u64) == Some(17)
-            }) {
+            for row in rows
+                .iter_mut()
+                .filter(|row| row.get("object_type").and_then(Value::as_u64) == Some(17))
+            {
                 let properties = row
                     .get("properties")
                     .and_then(Value::as_array)
                     .ok_or("bacnet_schedule_properties_missing")?;
                 let property_value = |property_id: u64| {
-                    properties.iter().find(|item| {
-                        item.get("property_id").and_then(Value::as_u64) == Some(property_id)
-                            && item.get("status").and_then(Value::as_str) == Some("success")
-                    }).and_then(|item| item.get("typed_value"))
+                    properties
+                        .iter()
+                        .find(|item| {
+                            item.get("property_id").and_then(Value::as_u64) == Some(property_id)
+                                && item.get("status").and_then(Value::as_str) == Some("success")
+                        })
+                        .and_then(|item| item.get("typed_value"))
                 };
                 let details = row.get("schedule_details");
-                let weekly = details.and_then(|value| value.get("weekly_schedule"))
+                let weekly = details
+                    .and_then(|value| value.get("weekly_schedule"))
                     .filter(|value| value.get("status").and_then(Value::as_str) == Some("success"))
                     .and_then(|value| value.get("typed_value"));
-                let exception = details.and_then(|value| value.get("exception_schedule"))
+                let exception = details
+                    .and_then(|value| value.get("exception_schedule"))
                     .filter(|value| value.get("status").and_then(Value::as_str) == Some("success"))
                     .and_then(|value| value.get("typed_value"));
                 let references_present = property_value(54).is_some();
@@ -2530,18 +2542,30 @@ fn run_bacnet_point_worker_command(
                     BacnetScheduleTypeEvidence::ReferenceList => "reference_list",
                     BacnetScheduleTypeEvidence::None => "none",
                 };
-                row.as_object_mut().ok_or("bacnet_schedule_candidate_invalid")?
-                    .insert("inferred_value_kind".into(), Value::String(value_kind.into()));
-                row.as_object_mut().ok_or("bacnet_schedule_candidate_invalid")?
+                row.as_object_mut()
+                    .ok_or("bacnet_schedule_candidate_invalid")?
+                    .insert(
+                        "inferred_value_kind".into(),
+                        Value::String(value_kind.into()),
+                    );
+                row.as_object_mut()
+                    .ok_or("bacnet_schedule_candidate_invalid")?
                     .insert("type_evidence".into(), Value::String(evidence.into()));
             }
         }
         "schedule_details_result" => {
-            let device_instance = worker_payload.get("device_instance").and_then(Value::as_u64);
-            let object_instance = worker_payload.get("object_instance").and_then(Value::as_u64);
+            let device_instance = worker_payload
+                .get("device_instance")
+                .and_then(Value::as_u64);
+            let object_instance = worker_payload
+                .get("object_instance")
+                .and_then(Value::as_u64);
             let weekly_valid = payload.get("weekly_schedule").is_some_and(|detail| {
                 detail.get("property_id").and_then(Value::as_u64) == Some(123)
-                    && matches!(detail.get("status").and_then(Value::as_str), Some("success" | "read_error"))
+                    && matches!(
+                        detail.get("status").and_then(Value::as_str),
+                        Some("success" | "read_error")
+                    )
                     && (detail.get("status").and_then(Value::as_str) != Some("success")
                         || detail.get("typed_value").is_some_and(Value::is_object))
             });
@@ -2550,14 +2574,21 @@ fn run_bacnet_point_worker_command(
             let exception_next = payload.get("exception_next_offset").and_then(Value::as_u64);
             let exception_complete = payload.get("exception_complete").and_then(Value::as_bool);
             let events = payload.get("exception_events").and_then(Value::as_array);
-            let requested_offset = worker_payload.get("exception_offset").and_then(Value::as_u64);
-            let requested_limit = worker_payload.get("exception_limit").and_then(Value::as_u64);
+            let requested_offset = worker_payload
+                .get("exception_offset")
+                .and_then(Value::as_u64);
+            let requested_limit = worker_payload
+                .get("exception_limit")
+                .and_then(Value::as_u64);
             let events_valid = events.is_some_and(|rows| {
                 rows.len() <= requested_limit.unwrap_or(0) as usize
                     && rows.iter().enumerate().all(|(index, row)| {
                         row.get("array_index").and_then(Value::as_u64)
                             == requested_offset.map(|offset| offset + index as u64 + 1)
-                            && matches!(row.get("status").and_then(Value::as_str), Some("success" | "read_error"))
+                            && matches!(
+                                row.get("status").and_then(Value::as_str),
+                                Some("success" | "read_error")
+                            )
                             && (row.get("status").and_then(Value::as_str) != Some("success")
                                 || row.get("typed_value").is_some_and(Value::is_object))
                     })
@@ -2568,10 +2599,14 @@ fn run_bacnet_point_worker_command(
                 || exception_count.is_none_or(|value| value > 512)
                 || exception_offset != requested_offset
                 || exception_offset.is_none_or(|value| value > exception_count.unwrap_or(0))
-                || exception_next != exception_offset.zip(events.map(|rows| rows.len() as u64))
-                    .map(|(offset, count)| offset + count)
-                || exception_complete != exception_next.zip(exception_count)
-                    .map(|(next, count)| next >= count)
+                || exception_next
+                    != exception_offset
+                        .zip(events.map(|rows| rows.len() as u64))
+                        .map(|(offset, count)| offset + count)
+                || exception_complete
+                    != exception_next
+                        .zip(exception_count)
+                        .map(|(next, count)| next >= count)
                 || !events_valid
             {
                 return Err("bacnet_schedule_details_result_invalid");
@@ -2603,9 +2638,14 @@ fn run_bacnet_point_worker_command(
                 || entry_offset != requested_offset
                 || requested_limit.is_none_or(|value| !(1..=16).contains(&value))
                 || entry_offset.is_none_or(|value| value > entry_count.unwrap_or(0))
-                || next_offset != entry_offset.zip(entries.map(|rows| rows.len() as u64))
-                    .map(|(offset, count)| offset + count)
-                || complete != next_offset.zip(entry_count).map(|(next, count)| next >= count)
+                || next_offset
+                    != entry_offset
+                        .zip(entries.map(|rows| rows.len() as u64))
+                        .map(|(offset, count)| offset + count)
+                || complete
+                    != next_offset
+                        .zip(entry_count)
+                        .map(|(next, count)| next >= count)
                 || !entries_valid
             {
                 return Err("bacnet_calendar_details_result_invalid");
@@ -3090,10 +3130,14 @@ impl HostControlRequest {
                     .get("timeout_ms")
                     .and_then(Value::as_u64)
                     .ok_or(HostControlError::InvalidPayload)?;
-                let offset = payload.get("offset").and_then(Value::as_u64)
+                let offset = payload
+                    .get("offset")
+                    .and_then(Value::as_u64)
                     .filter(|value| *value <= 4096)
                     .ok_or(HostControlError::InvalidPayload)?;
-                let limit = payload.get("limit").and_then(Value::as_u64)
+                let limit = payload
+                    .get("limit")
+                    .and_then(Value::as_u64)
                     .filter(|value| (1..=32).contains(value))
                     .ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_point_probe(device_instance, timeout_ms, None, None)?;
@@ -3126,25 +3170,45 @@ impl HostControlRequest {
                     .all(|key| payload.contains_key(*key)) =>
             {
                 let identifier = |key: &str| {
-                    payload.get(key).and_then(Value::as_str)
-                        .filter(|value| !value.trim().is_empty() && value.len() <= 128
-                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
-                let device_instance = payload.get("device_instance").and_then(Value::as_u64)
+                let device_instance = payload
+                    .get("device_instance")
+                    .and_then(Value::as_u64)
                     .ok_or(HostControlError::InvalidPayload)?;
-                let object_instance = payload.get("object_instance").and_then(Value::as_u64)
+                let object_instance = payload
+                    .get("object_instance")
+                    .and_then(Value::as_u64)
                     .ok_or(HostControlError::InvalidPayload)?;
-                let timeout_ms = payload.get("timeout_ms").and_then(Value::as_u64)
+                let timeout_ms = payload
+                    .get("timeout_ms")
+                    .and_then(Value::as_u64)
                     .ok_or(HostControlError::InvalidPayload)?;
-                let exception_offset = payload.get("exception_offset").and_then(Value::as_u64)
+                let exception_offset = payload
+                    .get("exception_offset")
+                    .and_then(Value::as_u64)
                     .filter(|value| *value <= 512)
                     .ok_or(HostControlError::InvalidPayload)?;
-                let exception_limit = payload.get("exception_limit").and_then(Value::as_u64)
+                let exception_limit = payload
+                    .get("exception_limit")
+                    .and_then(Value::as_u64)
                     .filter(|value| (1..=16).contains(value))
                     .ok_or(HostControlError::InvalidPayload)?;
-                validate_bacnet_point_probe(device_instance, timeout_ms, Some(17), Some(object_instance))?;
+                validate_bacnet_point_probe(
+                    device_instance,
+                    timeout_ms,
+                    Some(17),
+                    Some(object_instance),
+                )?;
                 HostControlOperation::ReadBacnetScheduleDetails {
                     installation_id: identifier("installation_id")?,
                     project_id: identifier("project_id")?,
@@ -3161,9 +3225,18 @@ impl HostControlRequest {
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 9
                     && [
-                        "installation_id", "project_id", "station_id", "driver_instance_id",
-                        "device_instance", "object_instance", "timeout_ms", "offset", "limit",
-                    ].iter().all(|key| payload.contains_key(*key)) =>
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "device_instance",
+                        "object_instance",
+                        "timeout_ms",
+                        "offset",
+                        "limit",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
             {
                 let identifier = |key: &str| {
                     payload.get(key).and_then(Value::as_str)
