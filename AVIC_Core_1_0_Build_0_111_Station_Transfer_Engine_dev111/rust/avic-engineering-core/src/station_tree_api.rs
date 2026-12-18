@@ -10,7 +10,8 @@ use crate::bacnet_manager_contract::{
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
-    PointOwner, Station, StationDomainDocument, StationModelError,
+    PointOwner, Station, StationCalendar, StationDomainDocument, StationModelError,
+    StationSchedule, StationScheduleKind,
 };
 use crate::tree_api::{
     ConfigState, TreeCapability, TreeError, TreeNode, TreeNodeKind, TreePage, TreeQuery,
@@ -340,6 +341,58 @@ impl TreeIndex {
         ));
         for point in derived_points {
             self.add_point(project, app, station, point, &derived_id);
+        }
+
+        if !station.schedules.is_empty() {
+            let schedules_id = format!("{station_id}/schedules");
+            self.add(make_node(
+                schedules_id.clone(),
+                Some(station_id.clone()),
+                TreeNodeKind::SchedulesFolder,
+                "Schedules".into(),
+                true,
+                station.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+            for schedule in &station.schedules {
+                self.add(make_node(
+                    format!("{schedules_id}/schedule/{}", schedule.id),
+                    Some(schedules_id.clone()),
+                    TreeNodeKind::Schedule,
+                    schedule.name.clone(),
+                    false,
+                    schedule.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
+        }
+
+        if !station.calendars.is_empty() {
+            let calendars_id = format!("{station_id}/calendars");
+            self.add(make_node(
+                calendars_id.clone(),
+                Some(station_id.clone()),
+                TreeNodeKind::CalendarsFolder,
+                "Calendars".into(),
+                true,
+                station.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+            for calendar in &station.calendars {
+                self.add(make_node(
+                    format!("{calendars_id}/calendar/{}", calendar.id),
+                    Some(calendars_id.clone()),
+                    TreeNodeKind::Calendar,
+                    calendar.name.clone(),
+                    false,
+                    calendar.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
         }
 
         if !document.discovery_inbox.is_empty() {
@@ -920,6 +973,113 @@ mod tests {
                 }],
             }],
         }
+    }
+
+    #[test]
+    fn station_tree_projects_imported_bacnet_schedules_and_calendars() {
+        let project = project_fixture();
+        let mut station = station_fixture();
+        let station_record = &mut station.stations[0];
+        station_record.schedules.push(StationSchedule {
+            id: "schedule-occupied".into(),
+            name: "Occupied Schedule".into(),
+            revision: 2,
+            device_instance: 1001,
+            object_instance: 22,
+            kind: StationScheduleKind::Boolean,
+            data_type: Some("boolean".into()),
+            description: Some("Weekly occupancy".into()),
+            weekly_schedule: crate::bacnet_schedule_import::BacnetWeeklySchedule {
+                days: vec![Vec::new(); 7],
+            },
+            exception_schedule_count: 0,
+            exception_events: vec![],
+        });
+        station_record.calendars.push(StationCalendar {
+            id: "calendar-holidays".into(),
+            name: "Holiday Calendar".into(),
+            revision: 3,
+            device_instance: 1001,
+            object_instance: 23,
+            description: Some("Building holidays".into()),
+            entries: vec![],
+        });
+
+        let station_id = "application/scada-a/station/station-a";
+        let station_children = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: station_id.into(),
+                offset: 0,
+                limit: 32,
+            },
+        )
+        .unwrap();
+        let schedules_folder = station_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::SchedulesFolder)
+            .expect("imported Station Schedules folder");
+        let calendars_folder = station_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::CalendarsFolder)
+            .expect("imported Station Calendars folder");
+        assert!(schedules_folder.has_children);
+        assert!(calendars_folder.has_children);
+
+        let schedules = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: schedules_folder.node_id.clone(),
+                offset: 0,
+                limit: 16,
+            },
+        )
+        .unwrap();
+        let schedule = schedules
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::Schedule)
+            .expect("imported BACnet Schedule node");
+        assert_eq!(schedule.display_name, "Occupied Schedule");
+        assert_eq!(schedule.object_revision, 2);
+
+        let calendars = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: calendars_folder.node_id.clone(),
+                offset: 0,
+                limit: 16,
+            },
+        )
+        .unwrap();
+        let calendar = calendars
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::Calendar)
+            .expect("imported BACnet Calendar node");
+        assert_eq!(calendar.display_name, "Holiday Calendar");
+        assert_eq!(calendar.object_revision, 3);
+
+        let search = search_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            "Occupied Schedule",
+            20,
+        )
+        .unwrap();
+        assert!(search.iter().any(|node| node.node_id == schedule.node_id));
+        let breadcrumbs = breadcrumbs_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &schedule.node_id,
+        )
+        .unwrap();
+        assert_eq!(breadcrumbs.last().unwrap().node_id, schedule.node_id);
     }
 
     #[test]
