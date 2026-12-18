@@ -12,8 +12,8 @@ use crate::point_dependency_index::{
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
     decode_station_document, encode_station_document, validate_station_write, BacnetProxyExt,
-    BacnetSchedule, Device, DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
-    QualitySemantics, StationDomainDocument, StationWritePrecondition,
+    BacnetSchedule, Device, DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner,
+    PointValueType, QualitySemantics, StationDomainDocument, StationWritePrecondition,
 };
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
@@ -536,21 +536,30 @@ impl TransactionalEngineeringStore {
                 "Schedule import generation or project scope conflict".into(),
             ));
         }
-        let application = snapshot.project.applications.iter()
+        let application = snapshot
+            .project
+            .applications
+            .iter()
             .find(|item| item.id == request.application_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule import application not found".into()
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule import application not found".into(),
+                )
+            })?;
         if application.revision != request.expected_application_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Schedule import application revision conflict".into(),
             ));
         }
-        let document = snapshot.stations.iter_mut()
+        let document = snapshot
+            .stations
+            .iter_mut()
             .find(|item| item.application_id == request.application_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule import Station document not found".into()
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule import Station document not found".into(),
+                )
+            })?;
         if document.project_id != request.project_id
             || document.revision != request.expected_document_revision
             || document.application_revision != request.expected_application_revision
@@ -560,49 +569,67 @@ impl TransactionalEngineeringStore {
             ));
         }
         let original_document = document.clone();
-        let station = document.stations.iter_mut()
+        let station = document
+            .stations
+            .iter_mut()
             .find(|item| item.id == request.station_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule import Station not found".into()
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule import Station not found".into(),
+                )
+            })?;
         if station.revision != request.expected_station_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Schedule import Station revision conflict".into(),
             ));
         }
-        let driver = station.networks.iter()
+        let driver = station
+            .networks
+            .iter()
             .flat_map(|network| network.drivers.iter())
             .find(|driver| driver.id == request.driver_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule import driver does not belong to Station".into()
-            ))?;
-        let manifest = document.driver_catalog.iter()
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule import driver does not belong to Station".into(),
+                )
+            })?;
+        let manifest = document
+            .driver_catalog
+            .iter()
             .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule import driver manifest not found".into()
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule import driver manifest not found".into(),
+                )
+            })?;
         if manifest.protocol.0 != "bacnet" {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule import requires a BACnet driver".into()
+                "Schedule import requires a BACnet driver".into(),
             ));
         }
         let schedule = &request.schedule;
         if schedule.driver_id != request.driver_id || schedule.device_id != request.device_id {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule source driver/device does not match import target".into()
+                "Schedule source driver/device does not match import target".into(),
             ));
         }
-        let device = driver.devices.iter()
+        let device = driver
+            .devices
+            .iter()
             .find(|device| device.id == request.device_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule source Device does not belong to selected driver".into()
-            ))?;
-        if device.protocol_address.strip_prefix("device:")
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule source Device does not belong to selected driver".into(),
+                )
+            })?;
+        if device
+            .protocol_address
+            .strip_prefix("device:")
             .and_then(|value| value.parse::<u32>().ok())
             .is_some_and(|instance| instance != schedule.device_instance)
         {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule Device Instance does not match configured Device identity".into()
+                "Schedule Device Instance does not match configured Device identity".into(),
             ));
         }
         if station.bacnet_schedules.iter().any(|existing| {
@@ -611,7 +638,7 @@ impl TransactionalEngineeringStore {
                     && existing.object_instance == schedule.object_instance)
         }) {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule already exists in Station; explicit replace is not supported".into()
+                "Schedule already exists in Station; explicit replace is not supported".into(),
             ));
         }
         station.bacnet_schedules.push(schedule.clone());
@@ -621,7 +648,9 @@ impl TransactionalEngineeringStore {
         })?;
         let expected_document_revision = document.revision;
         document.revision = document.revision.checked_add(1).ok_or_else(|| {
-            EngineeringSnapshotStoreError::InvalidSnapshot("Station document revision overflow".into())
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station document revision overflow".into(),
+            )
         })?;
         let committed_station_revision = station.revision;
         let committed_document_revision = document.revision;
@@ -632,7 +661,7 @@ impl TransactionalEngineeringStore {
         }) {
             binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
                 EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "Station binding document revision overflow".into()
+                    "Station binding document revision overflow".into(),
                 )
             })?;
             binding.station_document_revision = committed_document_revision;
@@ -650,7 +679,8 @@ impl TransactionalEngineeringStore {
                 expected_document_revision,
                 expected_station_revision,
             },
-        ).map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        )
+        .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
         self.commit(
             transaction_id,
             Some(&generation),
@@ -1311,9 +1341,9 @@ mod tests {
     use crate::project_model::{Application, ApplicationKind, ExecutionTarget};
     use crate::station_model::{
         BacnetSchedule, BacnetScheduleValueKind, Device, DriverInstance, DriverManifest, Network,
-        NetworkKind, Point, PointAccess, PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics,
-        ScalarType as StationScalar, Station, TransportBinding, TransportKind, UnitDimension,
-        STATION_MODEL_SCHEMA_VERSION,
+        NetworkKind, Point, PointAccess, PointDirection, PointOwner, PointValueType, ProtocolId,
+        QualitySemantics, ScalarType as StationScalar, Station, TransportBinding, TransportKind,
+        UnitDimension, STATION_MODEL_SCHEMA_VERSION,
     };
     use crate::{
         standard_logic_block_registry, BlockTypeDescriptor, FbdGraph, GraphBlock, InputCardinality,
