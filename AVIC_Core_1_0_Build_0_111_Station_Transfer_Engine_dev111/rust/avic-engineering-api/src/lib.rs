@@ -1606,12 +1606,14 @@ where
     let mut total_count = None;
     let mut worker_id: Option<String> = None;
     let mut runtime_generation = None;
+    let mut preferred_page_size = INITIAL_LEARN_PAGE_SIZE;
 
     loop {
         let (page, page_size) =
-            request_bacnet_learn_page_with_backoff(offset, |page_offset, limit| {
+            request_bacnet_learn_page_with_backoff_from(offset, preferred_page_size, |page_offset, limit| {
                 request_page(page_offset, limit)
             })?;
+        preferred_page_size = page_size;
         let page_worker_id = page
             .get("worker_id")
             .and_then(serde_json::Value::as_str)
@@ -1713,12 +1715,23 @@ const INITIAL_LEARN_PAGE_SIZE: u64 = 40;
 
 fn request_bacnet_learn_page_with_backoff<F>(
     offset: u64,
+    request_page: F,
+) -> Result<(serde_json::Value, u64), ApiError>
+where
+    F: FnMut(u64, u64) -> Result<serde_json::Value, ApiError>,
+{
+    request_bacnet_learn_page_with_backoff_from(offset, INITIAL_LEARN_PAGE_SIZE, request_page)
+}
+
+fn request_bacnet_learn_page_with_backoff_from<F>(
+    offset: u64,
+    preferred_page_size: u64,
     mut request_page: F,
 ) -> Result<(serde_json::Value, u64), ApiError>
 where
     F: FnMut(u64, u64) -> Result<serde_json::Value, ApiError>,
 {
-    let mut page_size = INITIAL_LEARN_PAGE_SIZE;
+    let mut page_size = preferred_page_size;
     loop {
         match request_page(offset, page_size) {
             Ok(page) => return Ok((page, page_size)),
@@ -1794,6 +1807,7 @@ async fn learn_bacnet_points(
         let mut total_count = None;
         let mut worker_id: Option<String> = None;
         let mut runtime_generation = None;
+        let mut preferred_page_size = INITIAL_LEARN_PAGE_SIZE;
         let mut aggregate: Option<serde_json::Value> = None;
         let mut all_objects = Vec::new();
         let mut all_names = Vec::new();
@@ -1801,7 +1815,7 @@ async fn learn_bacnet_points(
 
         loop {
             let (page, successful_page_size) =
-                request_bacnet_learn_page_with_backoff(offset, |page_offset, limit| {
+                request_bacnet_learn_page_with_backoff_from(offset, preferred_page_size, |page_offset, limit| {
                     request_supervisor_bacnet_point_command(
                         client.clone(),
                         installation_id.clone(),
@@ -1819,6 +1833,7 @@ async fn learn_bacnet_points(
                     )
                 })?;
             let page_size = successful_page_size;
+            preferred_page_size = page_size;
             final_page_size = page_size;
             let page_worker_id = page
                 .get("worker_id")
@@ -1907,12 +1922,21 @@ async fn learn_bacnet_points(
                     "local_max_apdu",
                     "negotiated_max_apdu",
                     "rpm_initial_group_size",
+                ] {
+                    if first.get(key) != page_result.get(key) {
+                        return Err(ApiError::Unavailable);
+                    }
+                }
+                for key in [
                     "rpm_plan_mode",
                     "object_name_strategy",
                     "learn_properties_strategy",
                 ] {
                     if first.get(key) != page_result.get(key) {
-                        return Err(ApiError::Unavailable);
+                        first
+                            .as_object_mut()
+                            .ok_or(ApiError::Unavailable)?
+                            .insert(key.to_owned(), serde_json::Value::String("mixed".to_owned()));
                     }
                 }
             } else {
