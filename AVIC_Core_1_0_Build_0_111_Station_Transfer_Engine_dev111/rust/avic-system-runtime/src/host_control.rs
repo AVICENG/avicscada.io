@@ -17,6 +17,7 @@ use avic_engineering_core::bacnet_manager_contract::{
     bacnet_schedule_reference_property_asn_types, infer_bacnet_schedule_value_kind_with_references,
     BacnetScheduleTypeEvidence, BacnetScheduleValueKind, NiagaraPollFrequency, NiagaraPollList,
 };
+use avic_engineering_core::bacnet_schedule_import::BacnetCalendarEntry;
 use avic_engineering_core::station_model::DeviceOrigin;
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
@@ -2598,7 +2599,9 @@ fn run_bacnet_point_worker_command(
                                 Some("success" | "read_error")
                             )
                             && (row.get("status").and_then(Value::as_str) != Some("success")
-                                || row.get("typed_value").is_some_and(Value::is_object))
+                                || row.get("typed_value").is_some_and(|typed| {
+                                    BacnetCalendarEntry::from_worker_typed_value(typed).is_ok()
+                                }))
                     })
             });
             if payload.get("device_instance").and_then(Value::as_u64) != device_instance
