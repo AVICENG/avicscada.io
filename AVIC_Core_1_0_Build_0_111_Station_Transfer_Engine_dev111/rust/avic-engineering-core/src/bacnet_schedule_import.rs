@@ -1321,9 +1321,10 @@ mod tests {
             "exception_count":1,"exception_offset":0,"exception_next_offset":0,
             "exception_complete":false,"exception_events":[]
         });
+        assert_eq!(accumulator.push_worker_page(&partial), Ok(false));
         assert_eq!(
-            accumulator.push_worker_page(&partial),
-            Err(CalendarEntryError::InvalidCalendarIdentity)
+            accumulator.finish(),
+            Err(CalendarEntryError::MissingValue)
         );
 
         let mut invalid = BacnetScheduleDetailsAccumulator::new(
