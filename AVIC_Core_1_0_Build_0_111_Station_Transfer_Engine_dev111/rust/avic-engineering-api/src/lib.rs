@@ -4566,6 +4566,28 @@ mod tests {
         });
         assert!(validate_bacnet_import_property(&candidate, &unknown_numeric, None).is_ok());
 
+        assert_eq!(
+            bacnet_asn_type_from_discovered_value(&serde_json::json!({
+                "typed_value": {"value_type": "boolean", "value": true}
+            })),
+            Ok((false, 1))
+        );
+        assert_eq!(
+            bacnet_asn_type_from_discovered_value(&serde_json::json!({
+                "typed_value": {"value_type": "enumerated", "value": 2}
+            })),
+            Ok((false, 9))
+        );
+        assert_eq!(
+            bacnet_asn_type_from_discovered_value(&serde_json::json!({
+                "typed_value": [
+                    {"value_type": "real", "value": 1.0},
+                    {"value_type": "real", "value": 2.0}
+                ]
+            })),
+            Ok((true, -2))
+        );
+
         let no_value_type = serde_json::json!({
             "object_type": 0,
             "object_instance": 7,
