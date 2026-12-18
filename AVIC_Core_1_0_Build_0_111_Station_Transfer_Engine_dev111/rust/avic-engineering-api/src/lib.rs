@@ -1121,16 +1121,17 @@ fn bacnet_scalar_matches_niagara_proposal(
             return false;
         }
         let allowed = match object_type {
-            1 | 2 => matches!(point_type, "BNumericPoint" | "BBooleanPoint" | "BEnumPoint"),
-            4 | 5 => matches!(point_type, "BBooleanPoint" | "BEnumPoint" | "BNumericPoint"),
-            14 | 19 => matches!(point_type, "BEnumPoint" | "BNumericPoint" | "BBooleanPoint"),
-            _ => matches!(point_type, "BNumericPoint" | "BBooleanPoint" | "BEnumPoint"),
+            1 | 2 => matches!(point_type, "BNumericPoint" | "BBooleanPoint" | "BEnumPoint" | "BStringPoint"),
+            4 | 5 => matches!(point_type, "BBooleanPoint" | "BEnumPoint" | "BNumericPoint" | "BStringPoint"),
+            14 | 19 => matches!(point_type, "BEnumPoint" | "BNumericPoint" | "BBooleanPoint" | "BStringPoint"),
+            _ => matches!(point_type, "BNumericPoint" | "BBooleanPoint" | "BEnumPoint" | "BStringPoint"),
         };
         return allowed
             && match point_type {
                 "BNumericPoint" => numeric,
                 "BBooleanPoint" => boolean,
                 "BEnumPoint" => integer,
+                "BStringPoint" => string,
                 _ => false,
             };
     }
@@ -4540,7 +4541,7 @@ mod tests {
 
         // ASN 6 has no numeric proposal; only its String proposal is valid.
         assert!(validate_bacnet_import_property(&candidate, &discovered(6), None).is_err());
-        assert!(!bacnet_scalar_matches_niagara_proposal(
+        assert!(bacnet_scalar_matches_niagara_proposal(
             ScalarType::String,
             0,
             -2,
