@@ -196,7 +196,7 @@ static int expect_weekly_schedule_character_string_decode(void)
     int encoded = bacapp_encode_known_property(
         raw, &source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
     if (encoded <= 0) {
-        fprintf(stderr, "weekly-schedule-string: unable to encode property fixture\\n");
+        fprintf(stderr, "weekly-schedule-string: unable to encode property fixture\n");
         return 0;
     }
     json_t *result = avic_bacnet_decode_weekly_schedule_property(
@@ -213,7 +213,7 @@ static int expect_weekly_schedule_character_string_decode(void)
         json_is_string(value) &&
         strcmp(json_string_value(value), "occupied") == 0;
     if (!ok) {
-        fprintf(stderr, "weekly-schedule-string: decoded CharacterString mismatch\\n");
+        fprintf(stderr, "weekly-schedule-string: decoded CharacterString mismatch\n");
     }
     if (result) json_decref(result);
     return ok;
