@@ -2560,15 +2560,23 @@ fn run_bacnet_point_worker_command(
             let object_instance = worker_payload
                 .get("object_instance")
                 .and_then(Value::as_u64);
-            let weekly_valid = payload.get("weekly_schedule").is_some_and(|detail| {
-                detail.get("property_id").and_then(Value::as_u64) == Some(123)
-                    && matches!(
-                        detail.get("status").and_then(Value::as_str),
-                        Some("success" | "read_error")
-                    )
-                    && (detail.get("status").and_then(Value::as_str) != Some("success")
-                        || detail.get("typed_value").is_some_and(Value::is_object))
-            });
+            let property_record_valid = |name: &str, property_id: u64, statuses: &[&str]| {
+                payload.get(name).is_some_and(|detail| {
+                    detail.get("property_id").and_then(Value::as_u64) == Some(property_id)
+                        && detail
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .is_some_and(|status| statuses.contains(&status))
+                        && (detail.get("status").and_then(Value::as_str) != Some("success")
+                            || detail.get("typed_value").is_some_and(Value::is_object))
+                })
+            };
+            let default_valid =
+                property_record_valid("schedule_default", 174, &["success", "read_error", "not_supported"]);
+            let present_valid = property_record_valid("present_value", 85, &["success", "read_error"]);
+            let weekly_valid = property_record_valid("weekly_schedule", 123, &["success", "read_error"]);
+            let references_valid =
+                property_record_valid("reference_list", 54, &["success", "read_error"]);
             let exception_count = payload.get("exception_count").and_then(Value::as_u64);
             let exception_offset = payload.get("exception_offset").and_then(Value::as_u64);
             let exception_next = payload.get("exception_next_offset").and_then(Value::as_u64);
@@ -2595,7 +2603,10 @@ fn run_bacnet_point_worker_command(
             });
             if payload.get("device_instance").and_then(Value::as_u64) != device_instance
                 || payload.get("object_instance").and_then(Value::as_u64) != object_instance
+                || !default_valid
+                || !present_valid
                 || !weekly_valid
+                || !references_valid
                 || exception_count.is_none_or(|value| value > 512)
                 || exception_offset != requested_offset
                 || exception_offset.is_none_or(|value| value > exception_count.unwrap_or(0))
