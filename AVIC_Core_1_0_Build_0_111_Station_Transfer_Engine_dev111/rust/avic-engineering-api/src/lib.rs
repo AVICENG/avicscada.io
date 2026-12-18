@@ -1143,6 +1143,41 @@ fn bacnet_scalar_matches_niagara_proposal(
     }
 }
 
+/// Mirrors Niagara PointLearn's no-PropertyInfo branch: infer the ASN
+/// tag from the actual decoded BACnet value, not from an unconditional
+/// UNKNOWN_PROPRIETARY fallback.
+fn bacnet_asn_type_from_discovered_value(
+    property: &serde_json::Value,
+) -> Result<(bool, i32), ApiError> {
+    let value = property
+        .get("typed_value")
+        .ok_or(ApiError::Unavailable)?;
+    if value.is_array() {
+        return Ok((true, -2));
+    }
+    let value_type = value
+        .get("value_type")
+        .and_then(serde_json::Value::as_str)
+        .ok_or(ApiError::Unavailable)?;
+    let asn_type = match value_type {
+        "null" => 0,
+        "boolean" => 1,
+        "unsigned" => 2,
+        "signed" => 3,
+        "real" => 4,
+        "double" => 5,
+        "octet_string" => 6,
+        "character_string" => 7,
+        "bit_string" => 8,
+        "enumerated" => 9,
+        "date" => 10,
+        "time" => 11,
+        "object_identifier" => 12,
+        _ => -6,
+    };
+    Ok((false, asn_type))
+}
+
 fn validate_bacnet_import_property(
     candidate: &BacnetPointImportCandidate,
     discovered_result: &serde_json::Value,
@@ -1172,10 +1207,9 @@ fn validate_bacnet_import_property(
                 == Some(candidate.property_id as u64)
         })
         .ok_or(ApiError::Conflict)?;
-    // Niagara creates an Unknown Proprietary PropertyInfo when neither the
-    // device vendor catalogue nor the generic objectTypes catalogue has an
-    // entry. Its ASN type is UNKNOWN_PROPRIETARY (-6), which deliberately
-    // offers String Point/Writable instead of aborting the entire Learn.
+    // With PropertyInfo, Niagara uses the vendor/generic catalogue ASN
+    // metadata. Without it, PointLearn derives the ASN tag from the actual
+    // discovered BValue type; it does not blindly force every value to -6.
     let (property_is_array, asn_type, property_type) =
         if let Some(property_metadata) = property.get("property_metadata") {
             let property_is_array = property_metadata
@@ -1193,7 +1227,9 @@ fn validate_bacnet_import_property(
                 .and_then(serde_json::Value::as_str);
             (property_is_array, asn_type, property_type)
         } else {
-            (false, -6, None)
+            let (property_is_array, asn_type) =
+                bacnet_asn_type_from_discovered_value(property)?;
+            (property_is_array, asn_type, None)
         };
     if property_is_array != candidate.array_index.is_some()
         || !bacnet_scalar_matches_niagara_proposal(
@@ -4494,7 +4530,43 @@ mod tests {
             "Niagara Learn uses known PropertyInfo even when the current read fails"
         );
 
-        let unknown = serde_json::json!({
+        let unknown_string = serde_json::json!({
+            "object_type": 0,
+            "object_instance": 7,
+            "properties": [{
+                "property_id": 85,
+                "status": "success",
+                "typed_value": {
+                    "value_type": "character_string",
+                    "value": "AHU Supply"
+                }
+            }]
+        });
+        let mut string_candidate = candidate.clone();
+        string_candidate.niagara_type = "BStringPoint".into();
+        string_candidate.scalar = ScalarType::String;
+        assert!(validate_bacnet_import_property(
+            &string_candidate,
+            &unknown_string,
+            None
+        ).is_ok());
+        assert!(validate_bacnet_import_property(&candidate, &unknown_string, None).is_err());
+
+        let unknown_numeric = serde_json::json!({
+            "object_type": 0,
+            "object_instance": 7,
+            "properties": [{
+                "property_id": 85,
+                "status": "success",
+                "typed_value": {
+                    "value_type": "real",
+                    "value": 21.5
+                }
+            }]
+        });
+        assert!(validate_bacnet_import_property(&candidate, &unknown_numeric, None).is_ok());
+
+        let no_value_type = serde_json::json!({
             "object_type": 0,
             "object_instance": 7,
             "properties": [{
@@ -4502,13 +4574,9 @@ mod tests {
                 "status": "success"
             }]
         });
-        let mut string_candidate = candidate.clone();
-        string_candidate.niagara_type = "BStringPoint".into();
-        string_candidate.scalar = ScalarType::String;
-        assert!(validate_bacnet_import_property(&string_candidate, &unknown, None).is_ok());
-        assert!(
-            validate_bacnet_import_property(&candidate, &unknown, None).is_err(),
-            "Unknown Proprietary properties use Niagara's String fallback"
+        assert_eq!(
+            validate_bacnet_import_property(&candidate, &no_value_type, None),
+            Err(ApiError::Unavailable)
         );
 
         let missing_property = serde_json::json!({
