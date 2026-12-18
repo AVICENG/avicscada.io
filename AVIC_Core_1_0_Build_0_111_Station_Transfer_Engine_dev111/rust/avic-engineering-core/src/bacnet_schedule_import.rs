@@ -918,6 +918,34 @@ mod tests {
         BacnetDate { year, month, day, weekday }
     }
 
+    fn empty_weekly_schedule() -> BacnetWeeklySchedule {
+        BacnetWeeklySchedule { days: vec![Vec::new(); 7] }
+    }
+
+    fn worker_weekly_schedule() -> Value {
+        serde_json::json!({
+            "value_type": "weekly_schedule",
+            "value": [[], [], [], [], [], [], []]
+        })
+    }
+
+    fn worker_special_event() -> Value {
+        serde_json::json!({
+            "value_type": "special_event",
+            "value": {
+                "period": {
+                    "kind": "date",
+                    "value": {"year":126,"month":12,"day":25,"weekday":5}
+                },
+                "time_values": [{
+                    "time":{"hour":8,"minute":0,"second":0,"hundredths":0},
+                    "value":{"value_type":"boolean","value":true}
+                }],
+                "priority": 5
+            }
+        })
+    }
+
     fn station_document() -> StationDomainDocument {
         use crate::station_model::{
             Device, DriverInstance, DriverManifest, Network, NetworkKind, ProtocolId, Station,
@@ -975,6 +1003,90 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn decodes_niagara_weekly_schedule_and_special_event_shapes() {
+        let weekly = BacnetWeeklySchedule::from_worker_typed_value(&worker_weekly_schedule()).unwrap();
+        assert_eq!(weekly.days.len(), 7);
+        let event = BacnetSpecialEvent::from_worker_typed_value(&worker_special_event()).unwrap();
+        assert_eq!(event.priority, 5);
+        assert_eq!(event.time_values.len(), 1);
+        assert_eq!(
+            event.period,
+            BacnetExceptionPeriod::CalendarEntry(BacnetCalendarEntry::Date(
+                date(126, 12, 25, 5)
+            ))
+        );
+    }
+
+    #[test]
+    fn schedule_details_accumulator_requires_complete_ordered_exception_pages() {
+        let binding = BacnetScheduleImportBinding {
+            device_instance: 10, object_type: 17, object_instance: 22,
+        };
+        let mut accumulator = BacnetScheduleDetailsAccumulator::new(
+            binding, "learn-22".into(), BacnetScheduleComponentKind::BooleanSchedule,
+            "AHU Occupancy".into(), None,
+        ).unwrap();
+        let first = serde_json::json!({
+            "device_instance":10,"object_instance":22,
+            "weekly_schedule":{"property_id":123,"status":"success","typed_value":worker_weekly_schedule()},
+            "exception_count":2,"exception_offset":0,"exception_next_offset":1,
+            "exception_complete":false,
+            "exception_events":[{"array_index":1,"status":"success","typed_value":worker_special_event()}]
+        });
+        assert!(!accumulator.push_worker_page(&first).unwrap());
+        let second = serde_json::json!({
+            "device_instance":10,"object_instance":22,
+            "weekly_schedule":{"property_id":123,"status":"success","typed_value":worker_weekly_schedule()},
+            "exception_count":2,"exception_offset":1,"exception_next_offset":2,
+            "exception_complete":true,
+            "exception_events":[{"array_index":2,"status":"success","typed_value":worker_special_event()}]
+        });
+        assert!(accumulator.push_worker_page(&second).unwrap());
+        let record = accumulator.finish().unwrap();
+        assert_eq!(record.exception_schedule_count, 2);
+        assert_eq!(record.exception_events.len(), 2);
+        assert!(record.weekly_schedule.unwrap().is_valid());
+    }
+
+    #[test]
+    fn schedule_details_accumulator_rejects_bad_special_event_and_partial_pages() {
+        let binding = BacnetScheduleImportBinding {
+            device_instance: 10, object_type: 17, object_instance: 22,
+        };
+        let mut accumulator = BacnetScheduleDetailsAccumulator::new(
+            binding, "learn-22".into(), BacnetScheduleComponentKind::BooleanSchedule,
+            "AHU Occupancy".into(), None,
+        ).unwrap();
+        let partial = serde_json::json!({
+            "device_instance":10,"object_instance":22,
+            "weekly_schedule":{"property_id":123,"status":"success","typed_value":worker_weekly_schedule()},
+            "exception_count":1,"exception_offset":0,"exception_next_offset":0,
+            "exception_complete":false,"exception_events":[]
+        });
+        assert_eq!(accumulator.push_worker_page(&partial), Err(CalendarEntryError::InvalidCalendarIdentity));
+
+        let mut invalid = BacnetScheduleDetailsAccumulator::new(
+            BacnetScheduleImportBinding { device_instance:10, object_type:17, object_instance:22 },
+            "learn-22".into(), BacnetScheduleComponentKind::BooleanSchedule,
+            "AHU Occupancy".into(), None,
+        ).unwrap();
+        let bad = serde_json::json!({
+            "device_instance":10,"object_instance":22,
+            "weekly_schedule":{"property_id":123,"status":"success","typed_value":worker_weekly_schedule()},
+            "exception_count":1,"exception_offset":0,"exception_next_offset":1,
+            "exception_complete":true,
+            "exception_events":[{"array_index":1,"status":"success","typed_value":{
+                "value_type":"special_event","value":{
+                    "period":{"kind":"calendar_reference","value":{"object_type":8,"instance":4}},
+                    "time_values":[],"priority":5
+                }
+            }}]
+        });
+        assert_eq!(invalid.push_worker_page(&bad), Err(CalendarEntryError::InvalidScheduleValue));
+    }
+
     #[test]
     fn promotes_calendar_into_station_with_revision_fencing_and_duplicate_protection() {
         let current = station_document();
@@ -1022,6 +1134,9 @@ mod tests {
             name: "AHU Occupancy".into(),
             description: Some("Weekly occupancy".into()),
             calendar_entries: vec![],
+            weekly_schedule: Some(empty_weekly_schedule()),
+            exception_schedule_count: 0,
+            exception_events: vec![],
         };
         let proposed = promote_schedule_into_station(
             &current, "station-a", &candidate, 1, 1
@@ -1052,6 +1167,9 @@ mod tests {
             name: "Cooling Setpoint".into(),
             description: None,
             calendar_entries: vec![],
+            weekly_schedule: Some(empty_weekly_schedule()),
+            exception_schedule_count: 0,
+            exception_events: vec![],
         };
         assert_eq!(
             promote_schedule_into_station(&current, "station-a", &candidate, 1, 1),
