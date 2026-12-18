@@ -225,3 +225,85 @@ The archive is a behavioral/type/manager specification. Do not port Niagara Java
 - HTML5: contextual managers, tree Learn table, columns, dialogs, commands and row editors bound to Rust APIs.
 
 The current Rust parity module is the first implementation slice. The next code slices are: full object/property metadata ingestion (including vendor XML), device discovery configuration and row proposals, lazy point-tree expansion/facets, proxy runtime status/write semantics, then schedule/history managers and the separate AWS/OWS branches.
+
+
+## 10. Config Manager — discovered BACnet objects
+
+Sources: `BacnetConfigUxManager.js`, `BacnetConfigLearnModel.js`, `BacnetConfigMgrModel.js`, and `BBacnetConfigManager$Learn` bytecode.
+
+- Config Manager is attached to `BacnetConfigDeviceExt` and `BacnetConfigFolder`; it is not a global page.
+- The HTML5 manager has 9 columns including Icon; classic Workbench has 8 data columns. Config Learn has 5 HTML5 columns including Icon and 4 Workbench columns: Name, Object ID, Value, Description.
+- The manager's main table creates concrete BACnet object types from the device extension's semicolon-delimited `configTypes`, preserving order but excluding `bacnet:BacnetDeviceObject`. New instances are BACnetObject components.
+- Config discovery runs `BacnetDiscoverConfigJob`; the result is a flat list of `DiscoveryConfig` rows (no child expansion).
+- Each `DiscoveryConfig.typeSpecs` is a semicolon-delimited list of candidate Baja types. Learn parses the list and presents those exact type choices in order.
+- Existing-object matching requires a BACnetObject (or subtype) and exact BACnet Object Identifier equality. Object name is not an identity key.
+- The proposed station name is Object_Name escaped as a Niagara SlotPath; Object ID is copied to the manager row.
+
+## 11. Schedule Import / Export
+
+Sources: `BBacnetDiscoverSchedulesJob`, `BBacnetScheduleDeviceExt`, `BBacnetScheduleImportExt`, `BBacnetScheduleExport`, and the Workbench manager/Learn classes.
+
+### Schedule discovery and Learn
+
+- Schedule discovery includes only BACnet Schedule (object type 17) and Calendar (object type 6). Calendar discovery reads Description only.
+- Schedule discovery for protocol revision below 4 reads Present_Value (85), List_of_Object_Property_References (54), and Description (28). Revision 4+ prepends Schedule_Default (174).
+- Type inference probes Schedule_Default first when supported, then Present_Value, then schedule content. The schedule content probe reads Weekly_Schedule indices 1–7 and Exception_Schedule index 0 for count followed by indices 1..N.
+- Learn rows contain Name, Object ID, Schedule Type, Data Type and Description. Calendar objects get a calendar icon; Schedule objects get a schedule icon.
+- Import Learn matches an existing schedule only when its BACnet schedule import extension has the same Object Identifier. Candidate schedule types must be legal subtypes of the discovered schedule type.
+- A Calendar discovery row proposes the exact CalendarSchedule type. If the schedule Data Type is unknown/empty, Niagara offers Boolean, Numeric, Enum and String schedule types; otherwise it offers the discovered schedule type.
+- Export Learn matches by Object Identifier. With no existing Supervisor ID it is matchable; otherwise a CalendarSchedule only matches BACnet Calendar (type 6), and other exportable schedules only match BACnet Schedule (type 17).
+- Export Learn creates a BACnet Schedule Export component and fills Object ID and Data Type. The export manager adds **Use Device Schedule**, **Use Niagara Schedule**, and **Change Type** controls.
+
+### Schedule component behavior
+
+- Schedule Device Extension: `submitScheduleDiscoveryJob`, `skipWriteOnError`, schedule support version, remote read/write, Calendar references, and import/export creation.
+- Schedule Import Extension: `supervisorId`, `objectId`, `priorityForWriting`.
+- Schedule Export: `supervisorOrd`, `objectId`, `dataType`, `priorityForWriting`, `skipWrites`, `writeEnumAs`, `outOfService`; actions `readFromDevice`, `readChangeTypeParams`, `changeType`.
+- Niagara writes Schedule_Default only when supported (protocol revision 4+) and configured; Weekly_Schedule can be written as one array or indices 1–7; Exception_Schedule can be written as one array or index 0 followed by indices 1..N. Calendar writes Date_List.
+- Effective_Period and Priority_For_Writing are separate optional writes. Skip-write profiles are data-type-specific; they must not be collapsed into one generic skip flag.
+- Composite schedule calendar references are resolved/imported. Special events are sorted by priority and priorities are assigned by order before write. Preserve the device-side skip-write-on-error behavior.
+
+## 12. Trend Log / History Import
+
+Sources: `BBacnetDiscoverTrendLogsJob`, `BBacnetHistoryDeviceExt`, `BBacnetHistoryImportManager`, `BBacnetHistoryImport`, and `BAbstractBacnetHistory`.
+
+### Trend Log discovery
+
+- Discovery includes TrendLog (object type 20) and TrendLogMultiple (object type 27) only.
+- It reads Log_DeviceObject_Property (132) and Description (28).
+- Direct type inference uses the referenced object/property when the reference is concrete and points at Present_Value (85):
+  - Analog Input/Output/Value (object types 0–2) → Numeric.
+  - Binary Input/Output/Value (3–5) → Boolean.
+  - Multi-state Input/Output/Value (13, 14, 19) → Enum.
+- A wildcard referenced object instance (4,194,303) is not a concrete target. If direct inference fails, Niagara inspects actual log-record value types; if that does not resolve, it uses referenced PropertyInfo ASN metadata. Unknown referenced properties fall back to String; a row without usable evidence remains Unknown.
+- TrendLog Learn columns are Name, Object ID, Type and Description. Every discovered row is matchable; existing matching uses exact BACnet Object Identifier.
+- Object type 27 creates TrendLogMultiple import; other discovered logs create standard BACnet History Import. The default type is standard History Import, while the device extension can expose a dynamic semicolon-delimited list of import types.
+
+### History import configuration and ReadRange
+
+The History Import model extends the standard import columns with Object ID, Time Zone, Local History Name Format, Local History Name, discovered history type and Always By Time. Time Zone defaults to Niagara's default zone; the history device extension resolves the device timezone.
+
+Import requires an operational device and ReadRange service support. Unsupported ReadRange is an import error; this path does not silently replace ReadRange with polling.
+
+- BACnet property: Log_Buffer (131).
+- Initial page size: 10 records when no explicit value is configured.
+- Protocol revision below 3 starts with Niagara's legacy range selector value 4.
+- Revision 3+ starts by sequence number (selector value 6), after reading Total_Record_Count (145) and Record_Count (141) to find the oldest retained sequence and skip overwritten ring-buffer records.
+- Always By Time uses selector value 7.
+- RejectException reason 6 switches any current range mode to selector value 7. The source bytecode does not restrict this fallback to sequence mode.
+- Pages advance from the first sequence number; a missing first sequence is derived from the last processed sequence. Sequence numbers wrap at the BACnet trend-log maximum.
+- Niagara detects repeated identical ReadRange responses to prevent an infinite loop. Empty/no-item responses terminate the page loop.
+- Each BACnet log record is converted to a Niagara history record and appended to the local history database. A malformed individual record is logged and skipped without discarding valid siblings.
+- Record timestamps are corrected from the timestamp's timezone offset to the device timezone offset before append.
+
+## 13. Other BACnet Workbench managers
+
+The archive also contains managers beyond Device, Point, Config, Schedule and History:
+
+- `BBacnetExportManager`: BACnet server-side export table for local station objects, with target name, object name/type, instance number, target output, export ORD, export status, fault cause, description and writable-slot metadata.
+- `BBacnetFileExportManager`: file export view over the same export framework.
+- `BBacnetNiagaraLogExportManager`: Niagara history/log export view, including history identity and log type.
+- `BBdtManager` and `BFdtManager`: BACnet/IP Broadcast Distribution Table and Foreign Device Table management, with New/Edit/Delete operations.
+- AWS and OWS have separate manager/type families and migration code. They should remain separate AVIC capability modules, not be folded into BACnet/IP device Learn.
+
+These are extracted manager families, not a claim that all their AVIC implementations are complete. Each needs its own behavior contract and evidence-backed readiness row.
