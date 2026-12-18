@@ -3788,7 +3788,9 @@ pub mod niagara_point_manager_parity {
             name.push_str(&index.to_string());
         }
         let normalized = name.replace('/', ".");
-        crate::bacnet_manager_contract::niagara_device_config_manager_parity::slot_path_escape(&normalized)
+        crate::bacnet_manager_contract::niagara_device_config_manager_parity::slot_path_escape(
+            &normalized,
+        )
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
