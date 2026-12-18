@@ -1067,23 +1067,26 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
       boolean:"boolean_schedule",
       numeric:"numeric_schedule",
       enumerated:"enum_schedule",
-      enum:"enum_schedule"
+      enum:"enum_schedule",
+      string:"string_schedule",
+      character_string:"string_schedule"
     })[inferred]||"";
     const isUnsupportedPrimitive=item.object_type===17
-      &&["string","character_string","date","time","object_identifier"].includes(inferred);
+      &&["date","time","object_identifier","octet_string","bit_string"].includes(inferred);
     const targetTypeCell=document.createElement("td");
     let typeSelect=null;
     if(item.object_type===6) {
       targetTypeCell.textContent="Calendar";
     } else if(isUnsupportedPrimitive) {
-      targetTypeCell.textContent="String / primitive — C codec pending";
-      targetTypeCell.title="Niagara can map this BACnet primitive to a String Schedule, but the pinned C Worker cannot yet decode this primitive in Weekly_Schedule.";
+      targetTypeCell.textContent="Unsupported primitive";
+      targetTypeCell.title="The pinned BACnet Worker does not yet expose this primitive as a Schedule value.";
       checkbox.disabled=true;
     } else if(inferredType) {
       targetTypeCell.textContent=({
         boolean_schedule:"Boolean",
         numeric_schedule:"Numeric",
-        enum_schedule:"Enumerated"
+        enum_schedule:"Enumerated",
+        string_schedule:"String"
       })[inferredType];
     } else {
       typeSelect=document.createElement("select");
@@ -1093,7 +1096,8 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
       for(const [value,label] of [
         ["boolean_schedule","Boolean"],
         ["numeric_schedule","Numeric"],
-        ["enum_schedule","Enumerated"]
+        ["enum_schedule","Enumerated"],
+        ["string_schedule","String"]
       ]) {
         const option=document.createElement("option");option.value=value;option.textContent=label;typeSelect.append(option);
       }
