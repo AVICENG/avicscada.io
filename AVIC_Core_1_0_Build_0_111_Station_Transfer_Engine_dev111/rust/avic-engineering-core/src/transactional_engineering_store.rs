@@ -1776,6 +1776,7 @@ mod tests {
                     "value_type": "boolean",
                     "value": false
                 })),
+                present_value: None,
                 weekly_schedule: Some(serde_json::json!({
                     "value_type": "weekly_schedule",
                     "value": []
