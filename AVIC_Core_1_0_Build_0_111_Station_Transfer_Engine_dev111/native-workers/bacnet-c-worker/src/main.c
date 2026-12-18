@@ -1906,7 +1906,6 @@ static json_t *do_discover_schedules(
         }
         if (name) {
             if (json_object_set_new(item, "name", name) != 0) {
-                if (schedule_details) json_decref(schedule_details);
                 json_decref(item); json_decref(objects);
                 *kind = "schedule_discovery_error";
                 return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule name");
