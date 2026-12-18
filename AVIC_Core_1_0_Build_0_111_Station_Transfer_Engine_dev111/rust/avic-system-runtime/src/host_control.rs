@@ -2439,7 +2439,13 @@ fn run_bacnet_point_worker_command(
                                         )
                                         && (item.get("status").and_then(Value::as_str)
                                             != Some("success")
-                                            || item.get("typed_value").is_some_and(Value::is_object))
+                                            || item.get("typed_value").is_some_and(|value| {
+                                                if *property_id == 54 {
+                                                    value.is_array() || value.is_object()
+                                                } else {
+                                                    value.is_object()
+                                                }
+                                            }))
                                 })
                         });
                         base_properties_valid && row.get("schedule_details").is_none()
