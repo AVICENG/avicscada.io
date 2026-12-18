@@ -497,7 +497,7 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows,branc
   host.append(title);
   const note=document.createElement("p");
   note.className="notice";
-  note.textContent="Выберите строки и Niagara Point type. Повторно найденные точки отмечаются как Existing и не добавляются второй раз.";
+  note.textContent="Выберите строки и Niagara Point type. Сейчас Station Import создаёт только read-only points: BACnet WriteProperty остаётся закрыт до полного Command Engine пути Authority/Lease/Priority/Fencing/Audit/Readback. Повторно найденные точки отмечаются как Existing и не добавляются второй раз.";
   host.append(note);
 
   const makeField=(label,control)=>{
