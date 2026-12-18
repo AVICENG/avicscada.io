@@ -3326,15 +3326,9 @@ pub mod niagara_point_manager_parity {
 
     fn append_enum(out: &mut Vec<LearnTargetType>, writable_first: bool) {
         if writable_first {
-            out.extend([
-                LearnTargetType::EnumWritable,
-                LearnTargetType::EnumPoint,
-            ]);
+            out.extend([LearnTargetType::EnumWritable, LearnTargetType::EnumPoint]);
         } else {
-            out.extend([
-                LearnTargetType::EnumPoint,
-                LearnTargetType::EnumWritable,
-            ]);
+            out.extend([LearnTargetType::EnumPoint, LearnTargetType::EnumWritable]);
         }
     }
 
@@ -3537,11 +3531,17 @@ pub mod niagara_point_manager_parity {
             assert!(to_types(&candidate(0, -3)).is_empty());
             assert_eq!(
                 to_types(&candidate(0, -4)),
-                vec![LearnTargetType::StringPoint, LearnTargetType::StringWritable]
+                vec![
+                    LearnTargetType::StringPoint,
+                    LearnTargetType::StringWritable
+                ]
             );
             assert_eq!(
                 to_types(&candidate(0, -5)),
-                vec![LearnTargetType::StringPoint, LearnTargetType::StringWritable]
+                vec![
+                    LearnTargetType::StringPoint,
+                    LearnTargetType::StringWritable
+                ]
             );
             let mut array = candidate(1, -2);
             assert!(to_types(&array).is_empty());
@@ -3699,7 +3699,10 @@ pub mod niagara_device_learn_parity {
             assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS.len(), 14);
             assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[0], DeviceLearnColumn::Name);
             assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[2], DeviceLearnColumn::Network);
-            assert_eq!(NIAGARA_DEVICE_LEARN_COLUMNS[4], DeviceLearnColumn::Duplicate);
+            assert_eq!(
+                NIAGARA_DEVICE_LEARN_COLUMNS[4],
+                DeviceLearnColumn::Duplicate
+            );
             assert_eq!(
                 NIAGARA_DEVICE_LEARN_COLUMNS[13],
                 DeviceLearnColumn::ApplicationSoftwareVersion
