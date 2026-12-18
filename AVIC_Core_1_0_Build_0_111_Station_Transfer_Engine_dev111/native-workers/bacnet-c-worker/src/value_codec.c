@@ -43,6 +43,153 @@ static json_t *typed_value(const char *type, json_t *value,
     return result;
 }
 
+static json_t *schedule_primitive_value(const BACNET_PRIMITIVE_DATA_VALUE *value)
+{
+    if (!value) return NULL;
+    json_t *result = json_object();
+    if (!result) return NULL;
+    const char *type = NULL;
+    json_t *item = NULL;
+    switch (value->tag) {
+        case BACNET_APPLICATION_TAG_NULL:
+            type = "null"; item = json_null(); break;
+        case BACNET_APPLICATION_TAG_BOOLEAN:
+            type = "boolean"; item = json_boolean(value->type.Boolean); break;
+        case BACNET_APPLICATION_TAG_UNSIGNED_INT:
+            type = "unsigned";
+            if (value->type.Unsigned_Int > (BACNET_UNSIGNED_INTEGER)INT64_MAX) {
+                json_decref(result); return NULL;
+            }
+            item = json_integer((json_int_t)value->type.Unsigned_Int); break;
+#if BACNET_USE_SIGNED
+        case BACNET_APPLICATION_TAG_SIGNED_INT:
+            type = "signed"; item = json_integer(value->type.Signed_Int); break;
+#endif
+        case BACNET_APPLICATION_TAG_REAL:
+            if (!isfinite(value->type.Real)) { json_decref(result); return NULL; }
+            type = "real"; item = json_real((double)value->type.Real); break;
+#if BACNET_USE_DOUBLE
+        case BACNET_APPLICATION_TAG_DOUBLE:
+            if (!isfinite(value->type.Double)) { json_decref(result); return NULL; }
+            type = "double"; item = json_real(value->type.Double); break;
+#endif
+        case BACNET_APPLICATION_TAG_ENUMERATED:
+            type = "enumerated";
+            item = json_integer((json_int_t)value->type.Enumerated); break;
+        default:
+            json_decref(result); return NULL;
+    }
+    if (!item || json_object_set_new(result, "value_type", json_string(type)) != 0 ||
+        json_object_set_new(result, "value", item) != 0) {
+        if (item) json_decref(item);
+        json_decref(result);
+        return NULL;
+    }
+    return result;
+}
+
+static json_t *schedule_time_values(const BACNET_DAILY_SCHEDULE *day)
+{
+    if (!day || day->TV_Count > BACNET_DAILY_SCHEDULE_TIME_VALUES_SIZE) return NULL;
+    json_t *values = json_array();
+    if (!values) return NULL;
+    for (uint16_t i = 0; i < day->TV_Count; ++i) {
+        const BACNET_TIME_VALUE *entry = &day->Time_Values[i];
+        if (entry->Time.hour > 23u || entry->Time.min > 59u ||
+            entry->Time.sec > 59u || entry->Time.hundredths > 99u) {
+            json_decref(values); return NULL;
+        }
+        json_t *value = schedule_primitive_value(&entry->Value);
+        json_t *row = json_pack("{s:{s:i,s:i,s:i,s:i},s:o}",
+            "time", "hour", (int)entry->Time.hour,
+            "minute", (int)entry->Time.min, "second", (int)entry->Time.sec,
+            "hundredths", (int)entry->Time.hundredths, "value", value);
+        if (!row || json_array_append_new(values, row) != 0) {
+            if (row) json_decref(row);
+            json_decref(values); return NULL;
+        }
+    }
+    return values;
+}
+
+static json_t *schedule_calendar_entry(const BACNET_CALENDAR_ENTRY *entry)
+{
+    if (!entry) return NULL;
+    switch (entry->tag) {
+        case BACNET_CALENDAR_DATE:
+            return json_pack("{s:s,s:{s:i,s:i,s:i,s:i}}",
+                "kind", "date", "value",
+                "year", (int)entry->type.Date.year,
+                "month", (int)entry->type.Date.month,
+                "day", (int)entry->type.Date.day,
+                "weekday", (int)entry->type.Date.wday);
+        case BACNET_CALENDAR_DATE_RANGE:
+            return json_pack("{s:s,s:{s:{s:i,s:i,s:i,s:i},s:{s:i,s:i,s:i,s:i}}}",
+                "kind", "date_range", "value",
+                "start", "year", (int)entry->type.DateRange.startdate.year,
+                "month", (int)entry->type.DateRange.startdate.month,
+                "day", (int)entry->type.DateRange.startdate.day,
+                "weekday", (int)entry->type.DateRange.startdate.wday,
+                "end", "year", (int)entry->type.DateRange.enddate.year,
+                "month", (int)entry->type.DateRange.enddate.month,
+                "day", (int)entry->type.DateRange.enddate.day,
+                "weekday", (int)entry->type.DateRange.enddate.wday);
+        case BACNET_CALENDAR_WEEK_N_DAY:
+            return json_pack("{s:s,s:{s:i,s:i,s:i}}",
+                "kind", "week_n_day", "value",
+                "month", (int)entry->type.WeekNDay.month,
+                "week_of_month", (int)entry->type.WeekNDay.weekofmonth,
+                "day_of_week", (int)entry->type.WeekNDay.dayofweek);
+        default:
+            return NULL;
+    }
+}
+
+/* Convert the pinned BACnet Stack's typed schedule structures to stable JSON.
+ * Unsupported primitive values fail closed; raw bytes remain available to the
+ * caller for diagnostics, but are never guessed into engineering values. */
+static json_t *schedule_application_value(const BACNET_APPLICATION_DATA_VALUE *decoded)
+{
+    if (!decoded || decoded->context_specific) return NULL;
+    if (decoded->tag == BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE) {
+        json_t *week = json_array();
+        if (!week) return NULL;
+        for (size_t day = 0; day < BACNET_WEEKLY_SCHEDULE_SIZE; ++day) {
+            json_t *values = schedule_time_values(
+                &decoded->type.Weekly_Schedule.weeklySchedule[day]);
+            if (!values || json_array_append_new(week, values) != 0) {
+                if (values) json_decref(values);
+                json_decref(week); return NULL;
+            }
+        }
+        return week;
+    }
+    if (decoded->tag == BACNET_APPLICATION_TAG_SPECIAL_EVENT) {
+        const BACNET_SPECIAL_EVENT *event = &decoded->type.Special_Event;
+        json_t *period = NULL;
+        if (event->periodTag == BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY) {
+            period = schedule_calendar_entry(&event->period.calendarEntry);
+        } else if (event->periodTag == BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE) {
+            period = json_pack("{s:s,s:{s:i,s:i}}",
+                "kind", "calendar_reference", "value",
+                "object_type", (int)event->period.calendarReference.type,
+                "instance", (int)event->period.calendarReference.instance);
+        }
+        json_t *values = schedule_time_values(&event->timeValues);
+        if (!period || !values) {
+            if (period) json_decref(period);
+            if (values) json_decref(values);
+            return NULL;
+        }
+        return json_pack("{s:o,s:o,s:i}", "period", period,
+            "time_values", values, "priority", (int)event->priority);
+    }
+    if (decoded->tag == BACNET_APPLICATION_TAG_CALENDAR_ENTRY) {
+        return schedule_calendar_entry(&decoded->type.Calendar_Entry);
+    }
+    return NULL;
+}
+
 /* Decode exactly one BACnet application value; never infer a type from bytes. */
 json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_length)
 {
@@ -151,6 +298,17 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
                 "object_type", (int)object->type,
                 "instance", (int)object->instance);
             return typed_value("object_identifier", value, raw, raw_length);
+        }
+        case BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE:
+        case BACNET_APPLICATION_TAG_SPECIAL_EVENT:
+        case BACNET_APPLICATION_TAG_CALENDAR_ENTRY: {
+            json_t *value = schedule_application_value(&decoded);
+            if (!value) return NULL;
+            const char *type = decoded.tag == BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE
+                ? "weekly_schedule" :
+                (decoded.tag == BACNET_APPLICATION_TAG_SPECIAL_EVENT
+                    ? "special_event" : "calendar_entry");
+            return typed_value(type, value, raw, raw_length);
         }
         default:
             return NULL;
