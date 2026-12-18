@@ -139,6 +139,17 @@ pub enum NetworkKind {
     Virtual,
 }
 
+/// Parse the canonical BACnet Device Instance from AVIC protocol-address
+/// forms. Niagara discovery addresses may include the transport address and
+/// end in /device-instance/<id>, while Station fixtures may use device:<id>.
+pub fn bacnet_device_instance_from_protocol_address(address: &str) -> Option<u32> {
+    let instance = address
+        .strip_prefix("device:")
+        .or_else(|| address.rsplit_once("/device-instance/").map(|(_, value)| value))?;
+    let parsed = instance.parse::<u32>().ok()?;
+    (parsed <= 4_194_302).then_some(parsed)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DriverInstance {
@@ -702,10 +713,7 @@ pub fn validate_station_document(
                 .is_some_and(|manifest| manifest.protocol.0 == "bacnet");
             if !is_bacnet
                 || driver.id != schedule.driver_id
-                || device
-                    .protocol_address
-                    .strip_prefix("device:")
-                    .and_then(|value| value.parse::<u32>().ok())
+                || bacnet_device_instance_from_protocol_address(&device.protocol_address)
                     .is_some_and(|instance| instance != schedule.device_instance)
             {
                 return Err(StationModelError::InvalidBacnetSchedule(
