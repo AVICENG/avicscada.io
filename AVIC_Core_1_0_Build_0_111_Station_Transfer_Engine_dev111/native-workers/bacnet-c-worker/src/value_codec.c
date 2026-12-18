@@ -316,6 +316,29 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
 }
 
 
+/* Weekly_Schedule is a constructed BACnet property value. It is not
+ * an application-tagged scalar, so decode it with the object/property-aware
+ * stack path rather than bacapp_decode_application_data(). */
+json_t *avic_bacnet_decode_weekly_schedule_property(
+    const uint8_t *raw, size_t raw_length)
+{
+    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    if (!raw || raw_length == 0u || raw_length > MAX_VALUE_BYTES ||
+        raw_length > INT_MAX) {
+        return NULL;
+    }
+    int consumed = bacapp_decode_known_property(
+        raw, (int)raw_length, &decoded, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
+    if (consumed <= 0 || (size_t)consumed != raw_length ||
+        decoded.context_specific ||
+        decoded.tag != BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE) {
+        return NULL;
+    }
+    json_t *value = schedule_application_value(&decoded);
+    if (!value) return NULL;
+    return typed_value("weekly_schedule", value, raw, raw_length);
+}
+
 /* Decode a BACnet property value that may contain one scalar application
  * value or a sequence of application values (for BACnet array properties). */
 json_t *avic_bacnet_decode_application_value_or_sequence(
