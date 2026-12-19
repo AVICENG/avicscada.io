@@ -7,6 +7,7 @@
 //! resulting ACK/Error only after Rust has authorized and committed them.
 
 use crate::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
+use serde::{Deserialize, Serialize};
 use crate::bacnet_server_contract::{
     BacnetObjectId, BacnetPriority, BacnetServerDevice, BacnetServerError, BacnetServerValue,
     BacnetWriteOutcome,
