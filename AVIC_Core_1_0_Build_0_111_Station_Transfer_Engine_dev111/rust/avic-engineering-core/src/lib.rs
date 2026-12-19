@@ -13,6 +13,8 @@ pub mod bacnet_manager_contract;
 pub mod bacnet_port_contract;
 /// Niagara-derived BACnet Server object export and writable-slot arbitration.
 pub mod bacnet_server_contract;
+/// Niagara-derived BACnet Notification Class and Event Enrollment resources.
+pub mod bacnet_server_events;
 /// Rust-owned BACnet COV subscription lifecycle and generation fencing.
 pub mod bacnet_server_cov;
 /// Rust-owned BACnet COV change evaluation and delivery acknowledgement.

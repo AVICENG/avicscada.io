@@ -229,3 +229,17 @@ AVIC now has `rust/avic-engineering-core/src/bacnet_server_cov.rs`:
 The export object's `value_revision` is the source-side change token. AVIC now has `rust/avic-engineering-core/src/bacnet_server_cov_publish.rs` to evaluate committed source snapshots against active subscriptions and create delivery candidates. It matches object/property and Station generation, suppresses stale source revisions and duplicates, applies numeric COV Increment against the last successfully delivered value, and preserves confirmed/unconfirmed preference. Candidate creation is pure and does not advance delivery state. Rust advances the per-subscription delivered revision/value baseline only after the transport reports success; for confirmed notifications this means after the matching BACnet acknowledgement. A renewal changes the subscription revision and fences any previously created candidate.
 
 Not implemented by this transfer: SubscribeCOV/SubscribeCOVProperty APDU handlers, COV notification APDUs, confirmed-notification retry/ack state, segmentation, delivery queue persistence, or live-device interoperability. No network write or notification path is enabled by merely creating a subscription record.
+
+
+## Notification Class and Event Enrollment — Niagara descriptor transfer
+
+The Niagara archive inventory contains separate `BBacnetNotificationClassDescriptor` and `BBacnetEventEnrollmentDescriptor` families, with independent `BNotificationClassCreator/Deletor` and `BEventEnrollmentCreator/Deletor` lifecycle components. AVIC transfers these as distinct Rust engineering resources in `bacnet_server_events.rs`; they are not generic point descriptors and are not collapsed into COV subscriptions.
+
+- Notification Class retains the three transition priorities, acknowledgement-required transition mask, recipient Device/process identities, valid-day mask, daily time window, transition filter and confirmed-notification preference.
+- Event Enrollment retains monitored object/property reference, event type, typed event parameters, Notification Class reference, notify type and event-enable mask.
+- Typed validation rejects invalid object-type IDs, malformed transition masks, duplicate recipients, invalid time windows, mismatched event-parameter variants and missing Notification Class references.
+- Notification Class deletion is guarded while Event Enrollment descriptors still refer to it.
+- Both tables are versioned, independently serializable and have stable Niagara-style descriptor slot names.
+- These are engineering descriptor/lifecycle contracts only. Event state evaluation, EventNotification APDUs, acknowledgement processing, recipient scheduling and actual network delivery remain unimplemented.
+
+The ZIP extraction inventory establishes the class families and creator/deletor split; where the archive inventory does not expose a concrete algorithm, AVIC does not claim exact Niagara implementation equivalence.
