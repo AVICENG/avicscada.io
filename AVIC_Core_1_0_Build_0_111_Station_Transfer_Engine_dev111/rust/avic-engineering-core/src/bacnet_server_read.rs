@@ -1145,10 +1145,7 @@ mod tests {
             read(PROP_FILE_SIZE),
             BacnetReadPropertyValue::Unsigned(4096)
         );
-        assert_eq!(
-            read(PROP_READ_ONLY),
-            BacnetReadPropertyValue::Boolean(true)
-        );
+        assert_eq!(read(PROP_READ_ONLY), BacnetReadPropertyValue::Boolean(true));
         assert_eq!(
             read(PROP_OBJECT_NAME),
             BacnetReadPropertyValue::CharacterString("StationBackup".into())
