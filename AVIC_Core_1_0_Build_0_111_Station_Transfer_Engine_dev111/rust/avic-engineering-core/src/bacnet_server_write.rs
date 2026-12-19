@@ -836,7 +836,8 @@ mod tests {
         );
         assert!(matches!(
             result,
-            Err(BacnetServerWriteError::AuthorizationDenied(_))
+            Err(BacnetServerWriteError::WriteMultipleItemFailed { error, .. })
+                if matches!(*error, BacnetServerWriteError::AuthorizationDenied(_))
         ));
         assert_eq!(authorization_calls, 2);
         assert!(!audit_called);
