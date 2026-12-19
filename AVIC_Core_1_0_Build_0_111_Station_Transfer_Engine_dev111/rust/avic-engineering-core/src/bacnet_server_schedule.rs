@@ -7,13 +7,12 @@
 //! contract; it does not claim Niagara bytecode equivalence.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use crate::bacnet_server_calendar::{BacnetCalendarDate, BacnetCalendarTable, BACNET_CALENDAR_WILDCARD};
+use crate::bacnet_server_calendar::{BacnetCalendarDate, BacnetCalendarEntry, BacnetCalendarTable};
 
 pub const BACNET_SCHEDULE_OBJECT_TYPE: u16 = 17;
 pub const BACNET_SCHEDULE_MAX_INSTANCE: u32 = 4_194_302;
 pub const BACNET_SCHEDULE_MAX_DAILY_ENTRIES: usize = 48;
 pub const BACNET_SCHEDULE_MAX_EXCEPTION_ENTRIES: usize = 256;
-pub const BACNET_SCHEDULE_WILDCARD: u8 = 255;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -110,26 +109,17 @@ impl ScheduleDateRange {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ScheduleExceptionDate {
-    Date { date: ScheduleDate },
-    DateRange { range: ScheduleDateRange },
-    WeekNDay { month: u8, week_of_month: u8, day_of_week: u8 },
+    CalendarEntry { entry: BacnetCalendarEntry },
     CalendarReference { instance: u32 },
 }
 
 impl ScheduleExceptionDate {
     fn validate(&self) -> Result<(), ScheduleError> {
         match self {
-            Self::Date { date } => date.validate(),
-            Self::DateRange { range } => range.validate(),
+            Self::CalendarEntry { entry } => entry.validate().map_err(|_| ScheduleError::InvalidCalendarEntry),
             Self::CalendarReference { instance } => {
-                if *instance > BACNET_SCHEDULE_MAX_INSTANCE { return Err(ScheduleError::ObjectInstanceOutOfRange); }
-                Ok(())
-            }
-            Self::WeekNDay { month, week_of_month, day_of_week } => {
-                if (*month != BACNET_SCHEDULE_WILDCARD && !(1..=12).contains(month))
-                    || (*week_of_month != BACNET_SCHEDULE_WILDCARD && !(1..=6).contains(week_of_month))
-                    || (*day_of_week != BACNET_SCHEDULE_WILDCARD && !(1..=7).contains(day_of_week)) {
-                    return Err(ScheduleError::InvalidWeekNDay);
+                if *instance > BACNET_SCHEDULE_MAX_INSTANCE {
+                    return Err(ScheduleError::ObjectInstanceOutOfRange);
                 }
                 Ok(())
             }
@@ -233,22 +223,15 @@ impl BacnetScheduleProgram {
             let mut matches = false;
             for period in &exception.dates {
                 match period {
+                    ScheduleExceptionDate::CalendarEntry { entry } => {
+                        matches |= entry.matches(calendar_date);
+                    }
                     ScheduleExceptionDate::CalendarReference { instance } => {
                         let key = format!("6:{instance}");
                         let calendar = calendars.descriptors.get(&key)
                             .ok_or(ScheduleError::UnknownCalendarReference)?;
-                        if calendar.includes(calendar_date).map_err(|_| ScheduleError::InvalidEvaluationTime)? {
-                            matches = true;
-                        }
-                    }
-                    ScheduleExceptionDate::Date { date: special } => matches |= *special == date,
-                    ScheduleExceptionDate::DateRange { range } => matches |= range.start <= date && date <= range.end,
-                    ScheduleExceptionDate::WeekNDay { month, week_of_month, day_of_week } => {
-                        matches |= (*month == BACNET_SCHEDULE_WILDCARD || *month == date.month)
-                            && (*day_of_week == BACNET_SCHEDULE_WILDCARD || *day_of_week == weekday)
-                            && (*week_of_month == BACNET_SCHEDULE_WILDCARD
-                                || (*week_of_month == 6 && date.day + 7 > days_in_month(date.year, date.month))
-                                || ((date.day - 1) / 7 + 1) == *week_of_month);
+                        matches |= calendar.includes(calendar_date)
+                            .map_err(|_| ScheduleError::InvalidEvaluationTime)?;
                     }
                 }
             }
@@ -280,7 +263,7 @@ pub enum ScheduleError {
     InvalidDate, InvalidDateRange, InvalidWeekNDay, InvalidTime, ValueTypeMismatch, NonFiniteReal,
     TooManyDailyEntries, TimesNotStrictlyIncreasing, InvalidExceptionDates,
     TooManyExceptions, InvalidPriority, InvalidTargetReferences, DuplicateTargetReference,
-    ObjectInstanceOutOfRange, SelfReference, InvalidEvaluationTime, UnknownCalendarReference,
+    ObjectInstanceOutOfRange, SelfReference, InvalidEvaluationTime, UnknownCalendarReference, InvalidCalendarEntry,
 }
 
 #[cfg(test)]
@@ -311,7 +294,7 @@ mod tests {
     #[test] fn exceptions_validate_calendar_dates_and_priority() {
         let mut p = program();
         p.exception_schedule.push(ScheduleException {
-            dates: vec![ScheduleExceptionDate::Date { date: ScheduleDate { year: 2028, month: 2, day: 29 } }],
+            dates: vec![ScheduleExceptionDate::CalendarEntry { entry: BacnetCalendarEntry::Date { date: BacnetCalendarDate { year: 128, month: 2, day: 29, weekday: 255 } } }],
             daily_program: empty_day(), event_priority: 2 });
         assert_eq!(p.validate(), Ok(()));
         p.exception_schedule[0].event_priority = 0;
@@ -365,7 +348,7 @@ mod tests {
         let date = ScheduleDate { year: 2026, month: 1, day: 5 };
         for (priority, value) in [(8, false), (2, true)] {
             p.exception_schedule.push(ScheduleException {
-                dates: vec![ScheduleExceptionDate::Date { date }],
+                dates: vec![ScheduleExceptionDate::CalendarEntry { entry: BacnetCalendarEntry::Date { date: BacnetCalendarDate { year: 126, month: 1, day: 5, weekday: 1 } } }],
                 daily_program: ScheduleDailyProgram { entries: vec![
                     ScheduleTimeValue { minute_of_day: 0, value: ScheduleValue::Boolean(value) },
                 ]},
