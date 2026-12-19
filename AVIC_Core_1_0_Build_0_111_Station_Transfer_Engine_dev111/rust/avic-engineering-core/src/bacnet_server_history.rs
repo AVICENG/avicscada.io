@@ -597,6 +597,11 @@ mod tests {
     fn export_table_materialization_is_atomic_and_removable_by_object_family() {
         let mut exports = crate::bacnet_server_resources::BacnetHistoryExportTable::default();
         exports.insert(descriptor(false, 2)).unwrap();
+        let mut fresh_runtime = BacnetHistoryRuntimeTable::default();
+        fresh_runtime.insert_export_table(&exports).unwrap();
+        assert_eq!(fresh_runtime.buffers.len(), 1);
+        assert!(fresh_runtime.get(BacnetTrendLogKind::TrendLog, 9).is_some());
+
         let mut existing_runtime_descriptor = descriptor(false, 2);
         existing_runtime_descriptor.object_instance = 10;
         existing_runtime_descriptor.object_name = "existing-runtime".into();
