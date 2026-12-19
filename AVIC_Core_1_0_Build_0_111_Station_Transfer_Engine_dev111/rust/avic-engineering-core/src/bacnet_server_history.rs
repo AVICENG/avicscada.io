@@ -397,15 +397,9 @@ impl BacnetHistoryBuffer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BacnetHistoryRangeReference {
-    ByPosition {
-        reference_index: u32,
-    },
-    BySequence {
-        reference_sequence_number: u32,
-    },
-    ByTime {
-        reference_time: BacnetLogTimestamp,
-    },
+    ByPosition { reference_index: u32 },
+    BySequence { reference_sequence_number: u32 },
+    ByTime { reference_time: BacnetLogTimestamp },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -694,21 +688,33 @@ mod tests {
             b.append(item).unwrap();
         }
         assert_eq!(
-            b.read_range_by_position(1, 2).unwrap().iter()
-                .map(|r| r.sequence_number).collect::<Vec<_>>(),
+            b.read_range_by_position(1, 2)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
             vec![1, 2]
         );
         assert_eq!(
-            b.read_range_by_position(3, -2).unwrap().iter()
-                .map(|r| r.sequence_number).collect::<Vec<_>>(),
+            b.read_range_by_position(3, -2)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
             vec![2, 3]
         );
         assert!(b.read_range_by_position(0, 2).unwrap().is_empty());
         assert!(b.read_range_by_position(99, 2).unwrap().is_empty());
-        assert_eq!(b.read_range_by_sequence(2, 1).unwrap()[0].sequence_number, 2);
         assert_eq!(
-            b.read_range_by_sequence(2, -2).unwrap().iter()
-                .map(|r| r.sequence_number).collect::<Vec<_>>(),
+            b.read_range_by_sequence(2, 1).unwrap()[0].sequence_number,
+            2
+        );
+        assert_eq!(
+            b.read_range_by_sequence(2, -2)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
             vec![1, 2]
         );
     }
@@ -724,13 +730,19 @@ mod tests {
         let mut reference = record(2, 0.0).timestamp;
         reference.minute = 32;
         assert_eq!(
-            b.read_range_by_time(reference, 1).unwrap().iter()
-                .map(|r| r.sequence_number).collect::<Vec<_>>(),
+            b.read_range_by_time(reference, 1)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
             vec![3]
         );
         assert_eq!(
-            b.read_range_by_time(reference, -1).unwrap().iter()
-                .map(|r| r.sequence_number).collect::<Vec<_>>(),
+            b.read_range_by_time(reference, -1)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
             vec![1]
         );
     }
