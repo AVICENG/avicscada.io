@@ -616,3 +616,9 @@ as one durable unit.
 - Re-inspected the actual Niagara 4.7 `BBacnetLogRecord.writeAsn/writeLogDatum` bytecode in `bacnet-rt.jar`. A LogRecord always writes DateTime [0], LogDatum [1], and StatusFlags [2], including a zero-valued StatusFlags bit string.
 - Corrected the C bridge to consume Rust's actual internally tagged `BacnetLogValue` JSON shape (`kind` + `value`), not an invented externally tagged shape.
 - Text values now use Niagara's LogDatum ANY [10] choice containing an application CharacterString. Null, Boolean, Real, Enumerated, Unsigned and Signed use their corresponding context choices. The C fixture now uses the exact Rust serde representation and exercises Text + nonzero StatusFlags.
+
+## Niagara sequence counter wrap
+
+- The extracted Niagara `BacnetTrendLogUtil.incrementSequenceNumber` increments the sequence counter and wraps values above `0xFFFFFFFF` back to 1.
+- Rust history now validates BACnet's nonzero unsigned 32-bit sequence range, stores `Total_Record_Count` as the current sequence counter, and compares sequence references with wrap-aware serial arithmetic.
+- Regression coverage includes a buffer spanning `0xFFFFFFFE, 0xFFFFFFFF, 1, 2`, forward/backward BySequence reads, and ByPosition across the wrap.

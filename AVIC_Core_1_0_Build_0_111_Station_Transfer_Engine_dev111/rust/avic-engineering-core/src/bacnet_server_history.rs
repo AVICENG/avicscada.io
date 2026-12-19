@@ -20,6 +20,33 @@ pub const BACNET_LOG_STATUS_OVERRIDDEN: u8 = 0x04;
 pub const BACNET_LOG_STATUS_OUT_OF_SERVICE: u8 = 0x08;
 const BACNET_LOG_STATUS_MASK: u8 = 0x0f;
 
+pub const BACNET_MAX_SEQUENCE_NUMBER: u64 = u32::MAX as u64;
+
+fn bacnet_sequence_after(candidate: u64, reference: u64) -> bool {
+    if candidate == 0
+        || candidate > BACNET_MAX_SEQUENCE_NUMBER
+        || reference == 0
+        || reference > BACNET_MAX_SEQUENCE_NUMBER
+        || candidate == reference
+    {
+        return false;
+    }
+    let distance = if candidate > reference {
+        candidate - reference
+    } else {
+        candidate + BACNET_MAX_SEQUENCE_NUMBER - reference
+    };
+    distance <= BACNET_MAX_SEQUENCE_NUMBER / 2
+}
+
+fn bacnet_sequence_at_or_after(candidate: u64, reference: u64) -> bool {
+    candidate == reference || bacnet_sequence_after(candidate, reference)
+}
+
+fn bacnet_sequence_at_or_before(candidate: u64, reference: u64) -> bool {
+    candidate == reference || bacnet_sequence_after(reference, candidate)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetLogTimestamp {
@@ -109,6 +136,9 @@ pub struct BacnetLogRecord {
 impl BacnetLogRecord {
     fn validate(&self, expected_values: usize) -> Result<(), BacnetHistoryError> {
         self.timestamp.validate()?;
+        if self.sequence_number == 0 || self.sequence_number > BACNET_MAX_SEQUENCE_NUMBER {
+            return Err(BacnetHistoryError::InvalidSequenceNumber);
+        }
         if self.values.len() != expected_values || self.values.is_empty() {
             return Err(BacnetHistoryError::RecordShapeMismatch);
         }
@@ -182,14 +212,13 @@ impl BacnetHistoryBuffer {
         if self
             .records
             .back()
-            .is_some_and(|last| record.sequence_number <= last.sequence_number)
+            .is_some_and(|last| !bacnet_sequence_after(record.sequence_number, last.sequence_number))
         {
             return Err(BacnetHistoryError::SequenceNotIncreasing);
         }
-        let next_total = self
-            .total_record_count
-            .checked_add(1)
-            .ok_or(BacnetHistoryError::CounterOverflow)?;
+        /* Niagara Total_Record_Count is the 32-bit sequence counter; it wraps
+         * from 0xFFFFFFFF to 1 rather than growing as an unbounded record count. */
+        let next_total = record.sequence_number;
         let next_revision = self
             .revision
             .checked_add(1)
@@ -371,25 +400,43 @@ impl BacnetHistoryBuffer {
         if count == 0 {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
+        if reference == 0 {
+            return Ok(Vec::new());
+        }
+        let reference = u64::from(reference);
         if count > 0 {
+            let Some(start) = self
+                .records
+                .iter()
+                .position(|record| bacnet_sequence_at_or_after(record.sequence_number, reference))
+            else {
+                return Ok(Vec::new());
+            };
             Ok(self
                 .records
                 .iter()
-                .filter(|record| record.sequence_number >= u64::from(reference))
+                .skip(start)
                 .take(count as usize)
                 .cloned()
                 .collect())
         } else {
-            let mut matching = self
+            let Some(end) = self
                 .records
                 .iter()
-                .filter(|record| record.sequence_number <= u64::from(reference))
-                .rev()
-                .take(count.unsigned_abs() as usize)
+                .rposition(|record| bacnet_sequence_at_or_before(record.sequence_number, reference))
+            else {
+                return Ok(Vec::new());
+            };
+            let begin = end
+                .saturating_add(1)
+                .saturating_sub(count.unsigned_abs() as usize);
+            Ok(self
+                .records
+                .iter()
+                .skip(begin)
+                .take(end - begin + 1)
                 .cloned()
-                .collect::<Vec<_>>();
-            matching.reverse();
-            Ok(matching)
+                .collect())
         }
     }
 }
@@ -561,6 +608,7 @@ pub enum BacnetHistoryError {
     BufferFull,
     CounterOverflow,
     SequenceNotIncreasing,
+    InvalidSequenceNumber,
     InvalidReadRange,
     DuplicateBuffer,
     UnknownBuffer,
@@ -761,6 +809,39 @@ mod tests {
             Err(BacnetHistoryError::InvalidReadRange)
         );
         assert_eq!(b.status().total_record_count, 1);
+    }
+
+    #[test]
+    fn sequence_numbers_wrap_at_bacnet_u32_max_like_niagara() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 8)).unwrap();
+        for sequence in [u32::MAX as u64 - 1, u32::MAX as u64, 1, 2] {
+            b.append(record(sequence, sequence as f64)).unwrap();
+        }
+        assert_eq!(b.status().total_record_count, 2);
+        assert_eq!(
+            b.read_range_by_sequence(u32::MAX, 3)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
+            vec![u32::MAX as u64, 1, 2]
+        );
+        assert_eq!(
+            b.read_range_by_sequence(1, -2)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
+            vec![u32::MAX as u64, 1]
+        );
+        assert_eq!(
+            b.read_range_by_position(2, 2)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
+            vec![u32::MAX as u64, 1]
+        );
     }
 
     #[test]
