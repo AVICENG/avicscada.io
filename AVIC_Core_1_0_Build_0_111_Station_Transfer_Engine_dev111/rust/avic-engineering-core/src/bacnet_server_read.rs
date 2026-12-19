@@ -727,9 +727,7 @@ pub fn read_property_multiple(
             let expanded;
             let selected: Vec<BacnetPropertyReference> = if matches!(
                 property.property_id, PROP_ALL | PROP_REQUIRED | PROP_OPTIONAL
-            ) && ((specification.object.object_type == 8
-                && specification.object.instance == device.device_instance)
-                || device.export_table.get(specification.object).is_ok()) {
+            ) {
                 let property_list = read_property_validated(
                     device,
                     BacnetReadPropertyRequest {
@@ -748,21 +746,33 @@ pub fn read_property_multiple(
                                 Some(id)
                             } else { None }
                         }).collect();
-                        // Required properties for AVIC's commandable/non-commandable
-                        // analog and binary export objects. OPTIONAL is the remainder.
-                        let required: &[u32] = if specification.object.object_type == 8 {
-                            &[
+                        let required: &[u32] = match specification.object.object_type {
+                            8 => &[
                                 PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
                                 PROP_OBJECT_LIST, PROP_VENDOR_IDENTIFIER, PROP_VENDOR_NAME,
                                 PROP_MODEL_NAME, PROP_FIRMWARE_REVISION,
                                 PROP_APPLICATION_SOFTWARE_VERSION, PROP_PROTOCOL_REVISION,
                                 PROP_MAX_APDU_LENGTH_ACCEPTED, PROP_SEGMENTATION_SUPPORTED,
-                            ]
-                        } else {
-                            &[
+                            ],
+                            10 => &[
+                                PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
+                                PROP_FILE_TYPE, PROP_FILE_SIZE, PROP_MODIFICATION_DATE,
+                                PROP_FILE_ACCESS_METHOD,
+                            ],
+                            17 => &[
+                                PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
+                                PROP_EFFECTIVE_PERIOD, PROP_WEEKLY_SCHEDULE,
+                                PROP_EXCEPTION_SCHEDULE, PROP_SCHEDULE_DEFAULT,
+                                PROP_PRIORITY_FOR_WRITING,
+                            ],
+                            6 => &[
+                                PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
+                                PROP_DATE_LIST,
+                            ],
+                            _ => &[
                                 PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
                                 PROP_PRESENT_VALUE, PROP_OUT_OF_SERVICE, PROP_STATUS_FLAGS,
-                            ]
+                            ],
                         };
                         supported.into_iter().filter(|id| match property.property_id {
                             PROP_ALL => true,
@@ -774,7 +784,7 @@ pub fn read_property_multiple(
                             array_index: None,
                         }).collect()
                     }
-                    Err(_) => Vec::new(),
+                    Err(_) => vec![*property],
                 }
             } else {
                 vec![*property]
