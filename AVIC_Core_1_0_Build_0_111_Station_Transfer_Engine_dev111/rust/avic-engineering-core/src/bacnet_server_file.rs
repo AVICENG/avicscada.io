@@ -352,6 +352,10 @@ pub fn prepare_write_file(
             if file_data.len() > BACNET_FILE_MAX_TRANSFER_OCTETS {
                 return Err(BacnetFileTransferError::TransferTooLarge);
             }
+            // The Niagara network FileHandler rejects every negative
+            // AtomicWriteFile start position before calling the descriptor.
+            // BBacnetFileDescriptor.writeFile has an internal -1 append case,
+            // but that sentinel is not accepted on the server APDU path.
             if start_position < 0 {
                 return Err(BacnetFileTransferError::NegativeOffsetUnsupported);
             }
@@ -740,6 +744,25 @@ mod tests {
                 }
             ),
             Err(BacnetFileTransferError::StaleContentRevision)
+        );
+    }
+
+    #[test]
+    fn atomic_write_rejects_minus_one_append_sentinel_on_niagara_server_path() {
+        let (device, snapshot, object) =
+            fixture(BacnetServerFileAccessMethod::Stream, false);
+        assert_eq!(
+            prepare_write_file(
+                &device,
+                &snapshot,
+                BacnetFileWriteRequest::Stream {
+                    object,
+                    start_position: -1,
+                    file_data: b"append".to_vec(),
+                    expected_content_revision: 3,
+                }
+            ),
+            Err(BacnetFileTransferError::NegativeOffsetUnsupported)
         );
     }
 

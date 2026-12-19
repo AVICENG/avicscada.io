@@ -1,0 +1,66 @@
+# Niagara BACnet Atomic File server behavior
+
+Source inspected: `bacnet-rt.jar` from the supplied `niagara.zip`, using
+`javap -p -c` on the actual class files. This is a behavioral extraction,
+not a Java source copy.
+
+## Server dispatch: `com.tridium.bacnet.stack.server.FileHandler`
+
+The two server entry points are `processAtomicReadFileRequest` and
+`processAtomicWriteFileRequest`.
+
+- Both resolve the requested Object Identifier through the local BACnet
+  device and require the result to be a `BBacnetFileDescriptor`.
+- Both accept Stream Access only. Record Access returns an Access Method
+  error before invoking the descriptor's read/write method.
+- Both reject a negative start position and a position greater than the
+  current file size. Position equal to file size is accepted.
+- Atomic ReadFile rejects requested octet counts above Java's signed
+  `Integer.MAX_VALUE` with a BACnet Reject.
+- The server synchronizes on the file descriptor while performing the
+  descriptor read or write, so operations against one descriptor are
+  serialized.
+- Atomic WriteFile sends a successful ACK when the descriptor write returns
+  a negative result; non-negative results are returned as BACnet errors.
+- Missing file objects produce an Unknown Object error.
+
+## Descriptor behavior: `BBacnetFileDescriptor`
+
+- `readFile(start,count)` opens the file input stream, skips to the requested
+  position, checks remaining available bytes, returns at most the requested
+  count, and sets EOF when the remaining byte count is less than or equal to
+  the requested count (or the read reaches EOF).
+- `writeFile(start,data)` rejects a missing or read-only file. It uses a
+  random-access file and writes at the selected offset.
+- The descriptor helper itself has an internal `start == -1` append case.
+  However, the network `FileHandler` rejects all negative positions before
+  it calls this helper. Therefore AtomicWriteFile over the Niagara server
+  path must reject `-1`; append is represented by a non-negative position
+  equal to the current file size.
+- The helper can zero-fill a gap when called directly with a position beyond
+  EOF, but the network FileHandler rejects such a position first. AVIC's
+  server contract must therefore reject start positions greater than the
+  current file size rather than exposing the helper's lower-level behavior.
+
+## AVIC implementation mapping
+
+- Rust owns file identity, binding generation, content revision, access
+  checks, and the next descriptor/content snapshot.
+- Rust's server contract accepts Stream Access only, rejects negative
+  positions (including `-1`), rejects positions past EOF, and allows a
+  write at EOF.
+- C is limited to bounded APDU decode/encode and transport. It must not open
+  local files or own durable file state.
+- A WriteFile ACK is permitted only after Rust's Station persistence layer
+  has durably committed file bytes and descriptor metadata together.
+- Per-file serialization in AVIC must be provided by the Station transaction
+  boundary (or an equivalent per-binding lock) while retaining revision and
+  generation fencing.
+
+## Deliberate non-claims
+
+This extraction does not establish Record Access support in Niagara's server
+handler, nor does it establish any persistence guarantee beyond the bytecode
+behavior shown above. The descriptor implementation accesses a local file
+store; AVIC must preserve its own Rust-owned storage and authorization
+architecture rather than copying that implementation.
