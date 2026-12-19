@@ -6,7 +6,10 @@
 //! durable transaction callback. The live model is swapped only after that
 //! callback confirms the combined model + audit commit.
 
-use avic_engineering_core::bacnet_server_contract::BacnetServerDevice;
+use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
+use avic_engineering_core::bacnet_server_file::{
+    read_file, BacnetFileContentSnapshot, BacnetFileReadRequest, BacnetFileTransferError,
+};
 use avic_engineering_core::bacnet_server_service::{
     dispatch_server_service, BacnetServerServiceError, BacnetServerServiceRequest,
 };
@@ -36,6 +39,8 @@ type WriteAuthorizer =
     Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>;
 type DurableModelAuditCommit =
     Box<dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send>;
+type FileSnapshotResolver =
+    Box<dyn FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String> + Send>;
 
 /// Server-side callbacks. Implementations must consult the live security
 /// authority and durable Station store; none of these callbacks are fed by
@@ -46,6 +51,7 @@ pub struct BacnetServerRuntimeDispatcher {
     authorize_peer: PeerAuthorizer,
     authorize_write: WriteAuthorizer,
     durable_commit: DurableModelAuditCommit,
+    file_snapshot: Option<FileSnapshotResolver>,
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -80,11 +86,25 @@ impl BacnetServerRuntimeDispatcher {
             authorize_peer: Box::new(authorize_peer),
             authorize_write: Box::new(authorize_write),
             durable_commit: Box::new(durable_commit),
+            file_snapshot: None,
         }
     }
 
     pub fn device(&self) -> &BacnetServerDevice {
         &self.device
+    }
+
+    /// Attach the Station-owned FileStore snapshot resolver. The callback must
+    /// resolve the canonical file Ord and return a revision-fenced immutable
+    /// snapshot; it must not accept a Worker-supplied path.
+    pub fn with_file_snapshot_resolver<Resolve>(mut self, resolve: Resolve) -> Self
+    where
+        Resolve: FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String>
+            + Send
+            + 'static,
+    {
+        self.file_snapshot = Some(Box::new(resolve));
+        self
     }
 }
 
@@ -138,7 +158,35 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             BacnetServerRpcService::ReadPropertyMultiple => "read_property_multiple",
             BacnetServerRpcService::WriteProperty => "write_property",
             BacnetServerRpcService::WritePropertyMultiple => "write_property_multiple",
-            BacnetServerRpcService::AtomicReadFile | BacnetServerRpcService::AtomicWriteFile => {
+            BacnetServerRpcService::AtomicReadFile => {
+                let file_request = match serde_json::from_value::<BacnetFileReadRequest>(
+                    request.decoded_request.clone(),
+                ) {
+                    Ok(value) => value,
+                    Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+                };
+                let object = match file_request {
+                    BacnetFileReadRequest::Stream { object, .. }
+                    | BacnetFileReadRequest::Record { object, .. } => object,
+                };
+                let Some(resolve_snapshot) = self.file_snapshot.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let snapshot = match resolve_snapshot(object) {
+                    Ok(snapshot) => snapshot,
+                    Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+                return match read_file(&self.device, &snapshot, file_request) {
+                    Ok(ack) => match serde_json::to_value(ack) {
+                        Ok(value) => response(BacnetServerRpcOutcome::Ack {
+                            encoded_value: value,
+                        }),
+                        Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                    },
+                    Err(error) => response(map_file_read_error(error)),
+                };
+            }
+            BacnetServerRpcService::AtomicWriteFile => {
                 return response(BacnetServerRpcOutcome::Abort { reason: 0 });
             }
         };
@@ -186,6 +234,33 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 encoded_value: value,
             }),
             Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+        }
+    }
+}
+
+fn map_file_read_error(error: BacnetFileTransferError) -> BacnetServerRpcOutcome {
+    match error {
+        BacnetFileTransferError::UnknownFile => BacnetServerRpcOutcome::Error {
+            error_class: 1,
+            error_code: 31,
+        },
+        BacnetFileTransferError::AccessMethodMismatch => BacnetServerRpcOutcome::Error {
+            error_class: 5,
+            error_code: 10,
+        },
+        BacnetFileTransferError::NegativeOffsetUnsupported
+        | BacnetFileTransferError::InvalidRange => BacnetServerRpcOutcome::Error {
+            error_class: 5,
+            error_code: 11,
+        },
+        BacnetFileTransferError::TransferTooLarge => BacnetServerRpcOutcome::Reject { reason: 6 },
+        BacnetFileTransferError::InvalidDescriptor
+        | BacnetFileTransferError::StaleBinding
+        | BacnetFileTransferError::StaleContentRevision
+        | BacnetFileTransferError::ReadOnly
+        | BacnetFileTransferError::InvalidSnapshot
+        | BacnetFileTransferError::RevisionExhausted => {
+            BacnetServerRpcOutcome::Abort { reason: 0 }
         }
     }
 }
