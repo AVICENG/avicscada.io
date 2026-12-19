@@ -372,3 +372,8 @@ The pinned upstream BACnet stack exposes server handlers, but its stock ReadProp
 The shared Worker Data Plane v1 currently defines HELLO, READY, TELEMETRY_BATCH, ACK and NACK frame kinds; its Rust ingress hub is a bounded telemetry admission path, not a general request/response command RPC. The new service router is therefore a Rust service boundary, not a claim that the existing telemetry transport already carries BACnet server requests. A separate, explicitly versioned BACnet server IPC contract and authenticated request/response transport are still required before enabling APDU handlers.
 
 **Current status:** Rust service dispatch boundary implemented; C inbound APDU registration and authenticated C↔Rust service IPC not implemented. BACnet server is not yet complete or interoperable. No other protocol implementation is changed by this slice.
+
+
+### Calendar Date_List ReadProperty projection
+
+The Niagara ZIP inventory contains the dedicated Calendar descriptor and Calendar creator/deletor family. The Rust ReadProperty projection now resolves Calendar object identity plus the typed Date_List property (BACnet property 23). Each list element preserves the BACnet CalendarEntry CHOICE—date, dateRange or weekNDay—instead of flattening the choice into an ambiguous string. Whole-array, index-zero length and one-based element reads follow the same array semantics as Device.Object_List. Non-array properties reject an array index. This remains a typed Rust response projection; the C APDU value codec and inbound server callback are still not wired.

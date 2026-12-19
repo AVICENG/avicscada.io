@@ -6,12 +6,14 @@
 //! This module intentionally exposes only properties backed by the current
 //! Station model. It never fabricates values for unsupported properties.
 
+use crate::bacnet_server_calendar::BacnetCalendarEntry;
 use crate::bacnet_server_contract::{
     BacnetExportObject, BacnetObjectId, BacnetServerDevice, BacnetServerValue,
 };
 use serde::{Deserialize, Serialize};
 
 pub const PROP_DESCRIPTION: u32 = 28;
+pub const PROP_DATE_LIST: u32 = 23;
 pub const PROP_FIRMWARE_REVISION: u32 = 44;
 pub const PROP_MAX_APDU_LENGTH_ACCEPTED: u32 = 62;
 pub const PROP_MODEL_NAME: u32 = 70;
@@ -53,6 +55,8 @@ pub enum BacnetReadPropertyValue {
     ObjectIdentifier(BacnetObjectId),
     BitString([bool; 4]),
     Array(Vec<BacnetReadPropertyValue>),
+    /// Typed BACnet CalendarEntry CHOICE for the APDU value codec.
+    CalendarEntry(BacnetCalendarEntry),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -286,6 +290,31 @@ fn read_export_property(
     }
 }
 
+fn read_calendar_property(
+    device: &BacnetServerDevice,
+    request: BacnetReadPropertyRequest,
+) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
+    let calendar = device
+        .calendars
+        .descriptors
+        .values()
+        .find(|calendar| calendar.id == request.object)
+        .ok_or(BacnetReadPropertyError::UnknownObject)?;
+    match request.property_id {
+        PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(calendar.id)),
+        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(calendar.object_name.clone())),
+        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(u32::from(calendar.id.object_type))),
+        PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(calendar.description.clone())),
+        PROP_DATE_LIST => array_element(
+            calendar.date_list.iter().copied()
+                .map(BacnetReadPropertyValue::CalendarEntry)
+                .collect(),
+            request.array_index,
+        ),
+        _ => Err(BacnetReadPropertyError::UnknownProperty),
+    }
+}
+
 /// Resolve a confirmed ReadProperty request against the immutable Device
 /// configuration snapshot. The APDU layer must map errors to BACnet Error
 /// class/code and encode the returned value; it must not read Station state.
@@ -299,6 +328,11 @@ fn read_property_validated(
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
             }
             read_device_property(device, request)?
+        } else if request.object.object_type == crate::bacnet_server_calendar::BACNET_CALENDAR_OBJECT_TYPE {
+            if request.array_index.is_some() && request.property_id != PROP_DATE_LIST {
+                return Err(BacnetReadPropertyError::InvalidArrayIndex);
+            }
+            read_calendar_property(device, request)?
         } else if let Ok(object) = device.export_table.get(request.object) {
             if request.array_index.is_some() && request.property_id != PROP_PRIORITY_ARRAY {
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
@@ -896,4 +930,71 @@ mod tests {
             Err(BacnetReadPropertyError::InvalidArrayIndex)
         );
     }
+    #[test]
+    fn reads_calendar_date_list_with_bacnet_array_semantics_and_choice_types() {
+        let mut device = device();
+        let date = crate::bacnet_server_calendar::BacnetCalendarEntry::Date {
+            date: crate::bacnet_server_calendar::BacnetCalendarDate {
+                year: 126, month: 12, day: 25,
+                weekday: crate::bacnet_server_calendar::BACNET_CALENDAR_WILDCARD,
+            },
+        };
+        let range = crate::bacnet_server_calendar::BacnetCalendarEntry::DateRange {
+            start: crate::bacnet_server_calendar::BacnetCalendarDate {
+                year: 126, month: 12, day: 24,
+                weekday: crate::bacnet_server_calendar::BACNET_CALENDAR_WILDCARD,
+            },
+            end: crate::bacnet_server_calendar::BacnetCalendarDate {
+                year: 126, month: 12, day: 26,
+                weekday: crate::bacnet_server_calendar::BACNET_CALENDAR_WILDCARD,
+            },
+        };
+        device.calendars.insert(
+            crate::bacnet_server_calendar::BacnetCalendarDescriptor {
+                id: BacnetObjectId { object_type: 6, instance: 9 },
+                object_name: "PublicHolidays".into(),
+                description: "Public holiday dates".into(),
+                component: crate::bacnet_server_contract::BacnetServerComponentBinding {
+                    station_id: "station-1".into(),
+                    component_id: "calendar.public".into(),
+                    generation: 1,
+                },
+                date_list: vec![date, range],
+                folder_id: None,
+                revision: 1,
+            },
+        ).unwrap();
+
+        let read = |array_index| read_property(
+            &device,
+            BacnetReadPropertyRequest {
+                object: BacnetObjectId { object_type: 6, instance: 9 },
+                property_id: PROP_DATE_LIST,
+                array_index,
+            },
+        ).unwrap().value;
+
+        assert_eq!(read(Some(0)), BacnetReadPropertyValue::Unsigned(2));
+        assert_eq!(read(Some(1)), BacnetReadPropertyValue::CalendarEntry(date));
+        assert_eq!(read(Some(2)), BacnetReadPropertyValue::CalendarEntry(range));
+        assert_eq!(
+            read(None),
+            BacnetReadPropertyValue::Array(vec![
+                BacnetReadPropertyValue::CalendarEntry(date),
+                BacnetReadPropertyValue::CalendarEntry(range),
+            ])
+        );
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: BacnetObjectId { object_type: 6, instance: 9 },
+                    property_id: PROP_OBJECT_NAME,
+                    array_index: Some(1),
+                },
+            ),
+            Err(BacnetReadPropertyError::InvalidArrayIndex)
+        );
+    }
+
 }
