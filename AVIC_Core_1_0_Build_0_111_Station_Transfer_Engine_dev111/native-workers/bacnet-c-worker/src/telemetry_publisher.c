@@ -390,7 +390,7 @@ static int valid_rpc_service(const char *service)
     static const char *const services[] = {
         "read_property", "read_property_multiple",
         "write_property", "write_property_multiple",
-        "atomic_read_file", "atomic_write_file"
+        "read_range", "atomic_read_file", "atomic_write_file"
     };
     if (!service) return 0;
     for (size_t i = 0; i < sizeof(services) / sizeof(services[0]); ++i) {

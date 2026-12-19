@@ -424,6 +424,10 @@ pub struct BacnetHistoryReadRangeAck {
     pub object_type: u16,
     pub object_instance: u32,
     pub first_sequence_number: Option<u64>,
+    /// True when the first returned record is the oldest record in this buffer.
+    pub first_item: bool,
+    /// True when the last returned record is the newest record in this buffer.
+    pub last_item: bool,
     pub item_count: u32,
     pub buffer_revision: u64,
     pub records: Vec<BacnetLogRecord>,
@@ -516,10 +520,20 @@ impl BacnetHistoryRuntimeTable {
                 buffer.read_range_by_time(reference_time, request.count)?
             }
         };
+        let first_item = records
+            .first()
+            .zip(buffer.records.front())
+            .is_some_and(|(selected, oldest)| selected == oldest);
+        let last_item = records
+            .last()
+            .zip(buffer.records.back())
+            .is_some_and(|(selected, newest)| selected == newest);
         Ok(BacnetHistoryReadRangeAck {
             object_type: request.object_type,
             object_instance: request.object_instance,
             first_sequence_number: records.first().map(|record| record.sequence_number),
+            first_item,
+            last_item,
             item_count: records.len() as u32,
             buffer_revision: buffer.revision,
             records,

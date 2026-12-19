@@ -595,3 +595,11 @@ as one durable unit.
 - ByTime now carries one reference DateTime plus signed count, not a start/end interval. Positive count returns records strictly later than the reference; negative count returns records strictly earlier than it, in chronological order. Equal timestamps are excluded, matching the pinned TrendLog implementation.
 - DateTime ordering compares calendar/time fields and does not sort by weekday. BACnet wildcard weekday is accepted for the request reference.
 - Regression tests now cover one-based position, backward position, out-of-range empty results, strict ByTime comparison and zero-count rejection.
+
+## ReadRange APDU/RPC bridge
+
+- The BACnet C Worker now registers a confirmed ReadRange handler alongside AtomicReadFile and AtomicWriteFile. It decodes the request with the pinned BACnet Stack codec and sends a typed `read_range` RPC to the Rust Station dispatcher.
+- Rust ReadRange ACK metadata now carries `first_item` and `last_item` derived by comparing the selected records with the actual Station buffer boundaries. C sets BACnet ResultFlags from that Station metadata and sets MORE_ITEMS if the bounded APDU payload cannot carry every returned record.
+- C encodes TrendLog (object type 20) LogRecord values using the BACnet LogRecord wire structure: context DateTime [0], LogDatum [1], optional StatusFlags [2]. The supported primitive Datum variants are Null, Boolean, Real, Enumerated, Unsigned and Signed.
+- This bridge deliberately fails closed for TrendLogMultiple (27) and unsupported/text Datum values: their distinct BACnet LogMultipleRecord/reference structure is not approximated by a TrendLog LogRecord. Their complete Niagara-compatible wire mapping remains open.
+- ReadRange by-sequence 32-bit wrap-around parity, production Station history ingestion, and an independent BACnet/IP client round trip remain to be verified.

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "bacnet_server_file_rpc.h"
+#include "bacnet_server_read_range.h"
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/abort.h"
 #include "bacnet/bacerror.h"
@@ -153,10 +154,89 @@ static void handler_atomic_write_file_rust(
         AVIC_BACNET_FILE_WRITE, SERVICE_CONFIRMED_ATOMIC_WRITE_FILE);
 }
 
+static void handler_read_range_rust(
+    uint8_t *service_request,
+    uint16_t service_length,
+    BACNET_ADDRESS *source,
+    BACNET_CONFIRMED_SERVICE_DATA *service_data)
+{
+    char source_ip[16];
+    uint16_t source_port = 0;
+    uint8_t response_apdu[MAX_NPDU];
+    size_t response_length = 0;
+    json_t *rpc_response = NULL;
+    json_t *outcome;
+    int dispatch_status;
+    int encoded_length;
+
+    if (!service_data || !source_endpoint(source, source_ip, &source_port)) return;
+    if (!active_publisher || !service_request || service_length == 0 ||
+        service_data->segmented_message) {
+        encoded_length = abort_encode_apdu(
+            response_apdu, service_data->invoke_id,
+            ABORT_REASON_SEGMENTATION_NOT_SUPPORTED, true);
+        if (encoded_length > 0) {
+            (void)send_response(source, service_data, SERVICE_CONFIRMED_READ_RANGE,
+                response_apdu, (size_t)encoded_length);
+        }
+        return;
+    }
+    dispatch_status = avic_bacnet_server_read_range_dispatch(
+        active_publisher, service_data->invoke_id, source_ip, source_port,
+        service_request, service_length, response_apdu, sizeof(response_apdu),
+        &response_length, &rpc_response);
+    if (dispatch_status == 2) {
+        (void)send_response(source, service_data, SERVICE_CONFIRMED_READ_RANGE,
+            response_apdu, response_length);
+        json_decref(rpc_response);
+        return;
+    }
+    if (dispatch_status == 0 || !json_is_object(rpc_response)) {
+        encoded_length = abort_encode_apdu(
+            response_apdu, service_data->invoke_id, ABORT_REASON_OTHER, true);
+    } else {
+        outcome = json_object_get(rpc_response, "outcome");
+        if (json_is_string(outcome) &&
+            strcmp(json_string_value(outcome), "error") == 0) {
+            json_t *class_value = json_object_get(rpc_response, "error_class");
+            json_t *code_value = json_object_get(rpc_response, "error_code");
+            if (json_is_integer(class_value) && json_is_integer(code_value)) {
+                encoded_length = bacerror_encode_apdu(
+                    response_apdu, service_data->invoke_id, SERVICE_CONFIRMED_READ_RANGE,
+                    (BACNET_ERROR_CLASS)json_integer_value(class_value),
+                    (BACNET_ERROR_CODE)json_integer_value(code_value));
+            } else {
+                encoded_length = abort_encode_apdu(
+                    response_apdu, service_data->invoke_id, ABORT_REASON_OTHER, true);
+            }
+        } else if (json_is_string(outcome) &&
+            strcmp(json_string_value(outcome), "reject") == 0) {
+            json_t *reason = json_object_get(rpc_response, "reason");
+            encoded_length = reject_encode_apdu(
+                response_apdu, service_data->invoke_id,
+                json_is_integer(reason) ? (uint8_t)json_integer_value(reason)
+                                        : REJECT_REASON_OTHER);
+        } else {
+            json_t *reason = json_object_get(rpc_response, "reason");
+            encoded_length = abort_encode_apdu(
+                response_apdu, service_data->invoke_id,
+                json_is_integer(reason) ? (uint8_t)json_integer_value(reason)
+                                        : ABORT_REASON_OTHER, true);
+        }
+    }
+    if (encoded_length > 0) {
+        (void)send_response(source, service_data, SERVICE_CONFIRMED_READ_RANGE,
+            response_apdu, (size_t)encoded_length);
+    }
+    json_decref(rpc_response);
+}
+
 void avic_bacnet_server_file_service_register(void)
 {
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_ATOMIC_READ_FILE, handler_atomic_read_file_rust);
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_ATOMIC_WRITE_FILE, handler_atomic_write_file_rust);
+    apdu_set_confirmed_handler(
+        SERVICE_CONFIRMED_READ_RANGE, handler_read_range_rust);
 }
