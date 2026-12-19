@@ -244,19 +244,30 @@ impl BacnetExportObject {
 
         let slot = usize::from(priority.0 - 1);
         let previous = self.present_value.clone();
-        self.priority_array[slot] = value;
-        let resolved = self
-            .priority_array
+        let mut next_priority_array = self.priority_array.clone();
+        next_priority_array[slot] = value;
+        let resolved = next_priority_array
             .iter()
             .find(|candidate| !matches!(candidate, BacnetServerValue::Null))
             .cloned()
             .unwrap_or_else(|| self.relinquish_default.clone());
         let changed = resolved != previous;
-        if changed {
-            self.value_revision = self.value_revision
-                .checked_add(1)
-                .ok_or(BacnetServerError::RevisionExhausted)?;
+        let next_revision = if changed {
+            Some(
+                self.value_revision
+                    .checked_add(1)
+                    .ok_or(BacnetServerError::RevisionExhausted)?,
+            )
+        } else {
+            None
+        };
+
+        // Commit the priority slot and effective value atomically after every
+        // validation (including revision overflow) has succeeded.
+        self.priority_array = next_priority_array;
+        if let Some(revision) = next_revision {
             self.present_value = resolved;
+            self.value_revision = revision;
         }
         Ok(BacnetWriteOutcome {
             changed,
