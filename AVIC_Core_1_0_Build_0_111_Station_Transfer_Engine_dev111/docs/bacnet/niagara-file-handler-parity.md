@@ -42,6 +42,23 @@ The two server entry points are `processAtomicReadFileRequest` and
   server contract must therefore reject start positions greater than the
   current file size rather than exposing the helper's lower-level behavior.
 
+## File descriptor ReadProperty contract extracted from Niagara
+
+The `BBacnetFileDescriptor` bytecode declares the following required
+properties in its Property_List: Object_Identifier (75), Object_Name (77),
+Object_Type (79), File_Type (43), File_Size (42), Modification_Date (71),
+Archive (13), Read_Only (99), and Description (41). File_Access_Method (28)
+is the single optional property. The Niagara helper concatenates required
+then optional properties for Property_List; it does not advertise a separate
+Modification_Time (72) property. Modification_Date (71) is encoded as the
+BACnet DateTime value, carrying both date and time.
+
+AVIC therefore maps File_Access_Method to property 28 and Description to 41,
+returns the paired date/time as one DateTime value for property 71, and exposes
+the seven non-identity properties in Property_List array order. This corrects
+the earlier provisional property-number mapping; it is based on the actual
+class switch and static REQUIRED_PROPS/OPTIONAL_PROPS arrays.
+
 ## AVIC implementation mapping
 
 - Rust owns file identity, binding generation, content revision, access
