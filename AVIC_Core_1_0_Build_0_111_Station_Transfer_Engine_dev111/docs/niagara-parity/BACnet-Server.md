@@ -81,14 +81,14 @@ The bacnet-rt type inventory additionally names the server-side object family:
 
 | Niagara surface | AVIC owner | Port status |
 |---|---|---|
-| Server Layer / BACnet network | Rust lifecycle and C protocol worker | Contract work started; protocol listener not yet wired |
+| Server Layer / BACnet network | Rust lifecycle and C protocol worker | C BACnet/IP listener and Who-Is/I-Am handlers are wired; Worker startup is verified under Rust Supervisor on Linux and Windows |
 | Export Folder / Export Table | Rust Station engineering model | Versioned object registries and validated folder hierarchy implemented in `bacnet_server_contract.rs` |
-| Object Handler | C APDU decode + Rust property/command authority | Not yet wired |
+| Object Handler | C APDU decode + Rust property/command authority | ReadProperty, ReadPropertyMultiple, WriteProperty and WritePropertyMultiple handlers are connected to the Rust server RPC path; typed value codecs and APDU error responses are implemented; independent client acceptance remains pending |
 | Object Creator / Deletor | Rust engineering commands and durable Station transaction | Point-object registry and auxiliary-object registry contracts implemented; commands not wired |
 | Writable Slots Editor | Rust export-object configuration and manager UI | Priority arbitration core implemented; UI not wired |
 | COV Worker | C transport delivery, Rust value revision/subscription authority | Revision token present; subscriptions/delivery not wired |
 | Notification Class / Event Enrollment | Rust alarm/event model; C BACnet encoding | Stable component-bound registry contracts implemented; property services and lifecycle commands not wired |
-| Trend Log Creator / Deletor | Rust history model; C protocol encoding | Trend Log / Trend Log Multiple registry contracts implemented; history property encoding not wired |
+| Trend Log Creator / Deletor | Rust history model; C protocol encoding | Trend Log / Trend Log Multiple registry contracts and ReadRange service path are present; complete record/property interoperability remains pending |
 
 ## AVIC Rust model now present
 
@@ -142,6 +142,27 @@ Niagara's tree descriptor slot name is generated separately using the
 independent property and must not be derived by overwriting the descriptor
 slot name.
 
+
+
+## Server-side wire value codec — current transfer
+
+The server APDU value codec is isolated in
+`native-workers/bacnet-c-worker/src/bacnet_server_value_codec.c`. It consumes
+the Rust `BacnetReadPropertyValue` tagged representation and encodes the
+BACnet application or constructed value form required by each type:
+
+- Scalar Null, Boolean, Unsigned, Signed, Real, CharacterString, Enumerated,
+  BitString and ObjectIdentifier values, plus nested arrays.
+- DateTime as BACnet Date + Time, and CalendarEntry's Date, DateRange and
+  WeekNDay choices.
+- Schedule Date Range, Schedule Value and Schedule Time Value.
+- Weekly Schedule as seven daily schedules, including empty days.
+- Schedule Exception as one or more BACnet Special Event records, and local
+  Device Object Property References for scheduled targets.
+
+The dedicated C test target round-trips constructed values through the pinned
+BACnet Stack decoders. This is codec evidence; it does not replace the live
+ReadProperty/RPM client interoperability test above.
 
 ## Required protocol implementation sequence
 
@@ -205,11 +226,28 @@ slot name.
 
 ## Current status
 
-The Rust engineering/export model is the first implementation slice only.
-The BACnet C Worker still does not expose a complete BACnet Server APDU service
-surface. Full BACnet Server readiness must remain below complete until the
-protocol services, Rust authorization bridge, COV, object lifecycle and
-simulator interoperability acceptance above are implemented and verified.
+The BACnet Server is now beyond the initial model-only slice. The C Worker
+registers server-side Who-Is/I-Am, ReadProperty, ReadPropertyMultiple,
+WriteProperty, WritePropertyMultiple, ReadRange and File service handlers.
+Confirmed property/write requests cross the C-to-Rust RPC boundary; Rust owns
+the object model, property validation, priority arbitration and write outcome.
+The C server value codec covers scalar values, arrays, DateTime, CalendarEntry,
+Schedule Date Range, Schedule Value, Schedule Time Value, seven-day Weekly
+Schedule, Schedule Exception and Schedule Object Property Reference values.
+
+Verified in the current BACnet CI run: Linux and Windows C Worker builds,
+C codec tests, Rust Supervisor startup tests, Linux BACnet simulator discovery
+and TrendLog ReadRange tests, and BACnet value/RPM fuzz targets. This verifies
+the worker, codec and existing discovery/history paths; it is not yet proof
+that an independent BACnet client can read and write AVIC-exported server
+objects end to end.
+
+Full BACnet Server readiness must remain below complete until an independent
+BACnet client test exercises Device Object/Object_List, ReadProperty,
+ReadPropertyMultiple, WriteProperty, WritePropertyMultiple, priority
+relinquish, structured Schedule/Calendar values and error responses through
+the live Rust Supervisor + C Worker path. COV notifications, dynamic object
+lifecycle and the remaining Niagara server services also remain outstanding.
 
 
 ## COV subscription lifecycle — Niagara-derived AVIC transfer
