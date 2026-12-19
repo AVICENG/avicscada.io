@@ -410,6 +410,19 @@ mod tests {
     }
 
     #[test]
+    fn export_table_round_trips_through_station_json_storage() {
+        let mut table = BacnetExportTable::default();
+        table.insert(analog_output(7)).unwrap();
+        let encoded = serde_json::to_string(&table).unwrap();
+        let decoded: BacnetExportTable = serde_json::from_str(&encoded).unwrap();
+        decoded.validate().unwrap();
+        assert_eq!(
+            decoded.get(BacnetObjectId { object_type: 1, instance: 7 }).unwrap().object_name,
+            "SupplyTemp7"
+        );
+    }
+
+    #[test]
     fn priority_array_uses_lowest_number_and_null_relinquishes() {
         let mut object = analog_output(1);
         let p16 = object.write_present_value(
