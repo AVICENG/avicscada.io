@@ -292,9 +292,16 @@ fn read_descriptor_identity(
             identity.1.to_owned(),
         )),
         PROP_PROPERTY_LIST => array_element(
-            [PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
-             PROP_DESCRIPTION, PROP_PROPERTY_LIST]
-                .into_iter().map(BacnetReadPropertyValue::Unsigned).collect(),
+            [
+                PROP_OBJECT_IDENTIFIER,
+                PROP_OBJECT_NAME,
+                PROP_OBJECT_TYPE,
+                PROP_DESCRIPTION,
+                PROP_PROPERTY_LIST,
+            ]
+            .into_iter()
+            .map(BacnetReadPropertyValue::Unsigned)
+            .collect(),
             request.array_index,
         ),
         _ => Err(BacnetReadPropertyError::UnknownProperty),
@@ -358,7 +365,10 @@ fn read_export_property(
             }
             properties.push(PROP_PROPERTY_LIST);
             array_element(
-                properties.into_iter().map(BacnetReadPropertyValue::Unsigned).collect(),
+                properties
+                    .into_iter()
+                    .map(BacnetReadPropertyValue::Unsigned)
+                    .collect(),
                 request.array_index,
             )
         }
@@ -461,17 +471,30 @@ fn read_schedule_property(
             ));
         }
         PROP_PROPERTY_LIST => {
-            let mut properties = vec![PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME,
-                PROP_OBJECT_TYPE, PROP_DESCRIPTION, PROP_PROPERTY_LIST];
+            let mut properties = vec![
+                PROP_OBJECT_IDENTIFIER,
+                PROP_OBJECT_NAME,
+                PROP_OBJECT_TYPE,
+                PROP_DESCRIPTION,
+                PROP_PROPERTY_LIST,
+            ];
             if descriptor.program.is_some() {
                 properties.extend_from_slice(&[
-                    PROP_EFFECTIVE_PERIOD, PROP_WEEKLY_SCHEDULE, PROP_EXCEPTION_SCHEDULE,
-                    PROP_SCHEDULE_DEFAULT, PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
+                    PROP_EFFECTIVE_PERIOD,
+                    PROP_WEEKLY_SCHEDULE,
+                    PROP_EXCEPTION_SCHEDULE,
+                    PROP_SCHEDULE_DEFAULT,
+                    PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
                     PROP_PRIORITY_FOR_WRITING,
                 ]);
             }
-            return array_element(properties.into_iter()
-                .map(BacnetReadPropertyValue::Unsigned).collect(), request.array_index);
+            return array_element(
+                properties
+                    .into_iter()
+                    .map(BacnetReadPropertyValue::Unsigned)
+                    .collect(),
+                request.array_index,
+            );
         }
         _ => {}
     }
@@ -549,9 +572,17 @@ fn read_calendar_property(
             calendar.description.clone(),
         )),
         PROP_PROPERTY_LIST => array_element(
-            [PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
-             PROP_DESCRIPTION, PROP_DATE_LIST, PROP_PROPERTY_LIST]
-                .into_iter().map(BacnetReadPropertyValue::Unsigned).collect(),
+            [
+                PROP_OBJECT_IDENTIFIER,
+                PROP_OBJECT_NAME,
+                PROP_OBJECT_TYPE,
+                PROP_DESCRIPTION,
+                PROP_DATE_LIST,
+                PROP_PROPERTY_LIST,
+            ]
+            .into_iter()
+            .map(BacnetReadPropertyValue::Unsigned)
+            .collect(),
             request.array_index,
         ),
         PROP_DATE_LIST => array_element(
@@ -613,7 +644,10 @@ fn read_property_validated(
             read_schedule_property(device, request)?
         } else if let Ok(object) = device.export_table.get(request.object) {
             if request.array_index.is_some()
-                && !matches!(request.property_id, PROP_PRIORITY_ARRAY | PROP_PROPERTY_LIST)
+                && !matches!(
+                    request.property_id,
+                    PROP_PRIORITY_ARRAY | PROP_PROPERTY_LIST
+                )
             {
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
             }
@@ -729,7 +763,8 @@ pub fn read_property_multiple(
             // advertised Property_List and keep normal per-property errors.
             let expanded;
             let selected: Vec<BacnetPropertyReference> = if matches!(
-                property.property_id, PROP_ALL | PROP_REQUIRED | PROP_OPTIONAL
+                property.property_id,
+                PROP_ALL | PROP_REQUIRED | PROP_OPTIONAL
             ) {
                 let property_list = read_property_validated(
                     device,
@@ -744,48 +779,78 @@ pub fn read_property_multiple(
                         let BacnetReadPropertyValue::Array(values) = ack.value else {
                             return Err(BacnetReadPropertyMultipleError::InvalidDeviceObject);
                         };
-                        let supported: Vec<u32> = values.into_iter().filter_map(|value| {
-                            if let BacnetReadPropertyValue::Unsigned(id) = value {
-                                Some(id)
-                            } else { None }
-                        }).collect();
+                        let supported: Vec<u32> = values
+                            .into_iter()
+                            .filter_map(|value| {
+                                if let BacnetReadPropertyValue::Unsigned(id) = value {
+                                    Some(id)
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
                         let required: &[u32] = match specification.object.object_type {
                             8 => &[
-                                PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
-                                PROP_OBJECT_LIST, PROP_VENDOR_IDENTIFIER, PROP_VENDOR_NAME,
-                                PROP_MODEL_NAME, PROP_FIRMWARE_REVISION,
-                                PROP_APPLICATION_SOFTWARE_VERSION, PROP_PROTOCOL_REVISION,
-                                PROP_MAX_APDU_LENGTH_ACCEPTED, PROP_SEGMENTATION_SUPPORTED,
+                                PROP_OBJECT_IDENTIFIER,
+                                PROP_OBJECT_NAME,
+                                PROP_OBJECT_TYPE,
+                                PROP_OBJECT_LIST,
+                                PROP_VENDOR_IDENTIFIER,
+                                PROP_VENDOR_NAME,
+                                PROP_MODEL_NAME,
+                                PROP_FIRMWARE_REVISION,
+                                PROP_APPLICATION_SOFTWARE_VERSION,
+                                PROP_PROTOCOL_REVISION,
+                                PROP_MAX_APDU_LENGTH_ACCEPTED,
+                                PROP_SEGMENTATION_SUPPORTED,
                             ],
                             10 => &[
-                                PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
-                                PROP_FILE_TYPE, PROP_FILE_SIZE, PROP_MODIFICATION_DATE,
+                                PROP_OBJECT_IDENTIFIER,
+                                PROP_OBJECT_NAME,
+                                PROP_OBJECT_TYPE,
+                                PROP_FILE_TYPE,
+                                PROP_FILE_SIZE,
+                                PROP_MODIFICATION_DATE,
                                 PROP_FILE_ACCESS_METHOD,
                             ],
                             17 => &[
-                                PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
-                                PROP_EFFECTIVE_PERIOD, PROP_WEEKLY_SCHEDULE,
-                                PROP_EXCEPTION_SCHEDULE, PROP_SCHEDULE_DEFAULT,
+                                PROP_OBJECT_IDENTIFIER,
+                                PROP_OBJECT_NAME,
+                                PROP_OBJECT_TYPE,
+                                PROP_EFFECTIVE_PERIOD,
+                                PROP_WEEKLY_SCHEDULE,
+                                PROP_EXCEPTION_SCHEDULE,
+                                PROP_SCHEDULE_DEFAULT,
                                 PROP_PRIORITY_FOR_WRITING,
                             ],
                             6 => &[
-                                PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
+                                PROP_OBJECT_IDENTIFIER,
+                                PROP_OBJECT_NAME,
+                                PROP_OBJECT_TYPE,
                                 PROP_DATE_LIST,
                             ],
                             _ => &[
-                                PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
-                                PROP_PRESENT_VALUE, PROP_OUT_OF_SERVICE, PROP_STATUS_FLAGS,
+                                PROP_OBJECT_IDENTIFIER,
+                                PROP_OBJECT_NAME,
+                                PROP_OBJECT_TYPE,
+                                PROP_PRESENT_VALUE,
+                                PROP_OUT_OF_SERVICE,
+                                PROP_STATUS_FLAGS,
                             ],
                         };
-                        supported.into_iter().filter(|id| match property.property_id {
-                            PROP_ALL => true,
-                            PROP_REQUIRED => required.contains(id),
-                            PROP_OPTIONAL => !required.contains(id),
-                            _ => false,
-                        }).map(|property_id| BacnetPropertyReference {
-                            property_id,
-                            array_index: None,
-                        }).collect()
+                        supported
+                            .into_iter()
+                            .filter(|id| match property.property_id {
+                                PROP_ALL => true,
+                                PROP_REQUIRED => required.contains(id),
+                                PROP_OPTIONAL => !required.contains(id),
+                                _ => false,
+                            })
+                            .map(|property_id| BacnetPropertyReference {
+                                property_id,
+                                array_index: None,
+                            })
+                            .collect()
                     }
                     Err(_) => vec![*property],
                 }
@@ -1605,10 +1670,10 @@ mod tests {
             )
             .unwrap();
             assert!(!ack.results.is_empty());
-            assert!(ack.results.iter().all(|result| matches!(
-                result,
-                BacnetReadPropertyResult::Value { .. }
-            )));
+            assert!(ack
+                .results
+                .iter()
+                .all(|result| matches!(result, BacnetReadPropertyResult::Value { .. })));
         }
     }
 
@@ -1697,7 +1762,10 @@ mod tests {
             ),
             Err(BacnetReadPropertyError::InvalidArrayIndex)
         );
-        let calendar = BacnetObjectId { object_type: 6, instance: 9 };
+        let calendar = BacnetObjectId {
+            object_type: 6,
+            instance: 9,
+        };
         let property_list = read_property(
             &device,
             BacnetReadPropertyRequest {
@@ -1737,10 +1805,10 @@ mod tests {
             )
             .unwrap();
             assert!(!ack.results.is_empty());
-            assert!(ack.results.iter().all(|result| matches!(
-                result,
-                BacnetReadPropertyResult::Value { .. }
-            )));
+            assert!(ack
+                .results
+                .iter()
+                .all(|result| matches!(result, BacnetReadPropertyResult::Value { .. })));
         }
     }
     #[test]
@@ -1761,10 +1829,13 @@ mod tests {
         let required = read_property_multiple(&device, &[request(PROP_REQUIRED)]).unwrap();
         let optional = read_property_multiple(&device, &[request(PROP_OPTIONAL)]).unwrap();
         let ids = |ack: &BacnetReadPropertyMultipleAck| {
-            ack.results.iter().map(|result| match result {
-                BacnetReadPropertyResult::Value { ack } => ack.property_id,
-                BacnetReadPropertyResult::Error { property_id, .. } => *property_id,
-            }).collect::<Vec<_>>()
+            ack.results
+                .iter()
+                .map(|result| match result {
+                    BacnetReadPropertyResult::Value { ack } => ack.property_id,
+                    BacnetReadPropertyResult::Error { property_id, .. } => *property_id,
+                })
+                .collect::<Vec<_>>()
         };
         let all_ids = ids(&all);
         let required_ids = ids(&required);
@@ -1778,5 +1849,4 @@ mod tests {
         assert!(required_ids.iter().all(|id| !optional_ids.contains(id)));
         assert_eq!(all.property_result_count as usize, all_ids.len());
     }
-
 }
