@@ -894,6 +894,100 @@ mod tests {
     }
 
     #[test]
+    fn descriptor_metadata_write_is_atomic_and_advances_store_revision() {
+        let (descriptor, snapshot, object, root) = fixture();
+        let store = StationBacnetFileStore::open(&root).unwrap();
+        store.create(descriptor.clone(), snapshot.clone()).unwrap();
+        let principal = BacnetWritePrincipal {
+            principal_id: "engineer-1".into(),
+            station_id: "station-atomic".into(),
+            expected_station_generation: 9,
+            lease_epoch: 17,
+        };
+        let mut candidate_descriptor = descriptor.clone();
+        candidate_descriptor.archive = true;
+        let event = BacnetFileWriteAuditEvent {
+            principal_id: principal.principal_id.clone(),
+            station_id: principal.station_id.clone(),
+            station_generation: principal.expected_station_generation,
+            lease_epoch: principal.lease_epoch,
+            object,
+            file_id: snapshot.binding.file_id.clone(),
+            property_id: 13,
+            previous_value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Boolean(false),
+            requested_value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Boolean(true),
+            resulting_content_revision: 1,
+        };
+        let committed = store.commit_descriptor_write(
+            &principal,
+            object,
+            1,
+            BacnetFileDescriptorWriteCommit {
+                descriptor: candidate_descriptor,
+                snapshot: snapshot.clone(),
+            },
+            event,
+        ).unwrap();
+        assert!(committed.descriptor.archive);
+        assert_eq!(committed.descriptor.content_revision, 2);
+        assert_eq!(committed.snapshot.content_revision, 2);
+        assert_eq!(committed.snapshot.stream_data, snapshot.stream_data);
+        let audit = store.audit_history(&snapshot.binding).unwrap();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0].previous_content_revision, 1);
+        assert_eq!(audit[0].resulting_content_revision, 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn file_size_zero_descriptor_write_truncates_bytes_in_same_transaction() {
+        let (descriptor, snapshot, object, root) = fixture();
+        let store = StationBacnetFileStore::open(&root).unwrap();
+        store.create(descriptor.clone(), snapshot.clone()).unwrap();
+        let principal = BacnetWritePrincipal {
+            principal_id: "engineer-1".into(),
+            station_id: "station-atomic".into(),
+            expected_station_generation: 9,
+            lease_epoch: 17,
+        };
+        let mut candidate_descriptor = descriptor;
+        candidate_descriptor.file_size = 0;
+        candidate_descriptor.content_revision = 2;
+        let event = BacnetFileWriteAuditEvent {
+            principal_id: principal.principal_id.clone(),
+            station_id: principal.station_id.clone(),
+            station_generation: principal.expected_station_generation,
+            lease_epoch: principal.lease_epoch,
+            object,
+            file_id: snapshot.binding.file_id.clone(),
+            property_id: 42,
+            previous_value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Unsigned(6),
+            requested_value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Unsigned(0),
+            resulting_content_revision: 2,
+        };
+        let committed = store.commit_descriptor_write(
+            &principal,
+            object,
+            1,
+            BacnetFileDescriptorWriteCommit {
+                descriptor: candidate_descriptor,
+                snapshot: BacnetFileContentSnapshot {
+                    binding: snapshot.binding.clone(),
+                    content_revision: 2,
+                    stream_data: Some(Vec::new()),
+                    records: None,
+                },
+            },
+            event,
+        ).unwrap();
+        assert_eq!(committed.descriptor.file_size, 0);
+        assert_eq!(committed.snapshot.stream_data.as_deref(), Some(&[][..]));
+        assert_eq!(committed.descriptor.content_revision, 2);
+        assert_eq!(store.audit_history(&snapshot.binding).unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn atomic_write_rejects_stale_revision_without_changing_file_or_audit() {
         let (descriptor, snapshot, object, root) = fixture();
         let store = StationBacnetFileStore::open(&root).unwrap();
