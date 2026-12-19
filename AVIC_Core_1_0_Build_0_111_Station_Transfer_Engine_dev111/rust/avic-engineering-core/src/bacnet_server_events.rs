@@ -58,7 +58,6 @@ pub struct BacnetNotificationRecipient {
 impl BacnetNotificationRecipient {
     fn validate(&self) -> Result<(), BacnetEventError> {
         if self.device_instance > BACNET_MAX_OBJECT_INSTANCE
-            || self.process_identifier > u32::MAX
             || self.valid_days_mask == 0
             || self.valid_days_mask & !0x7f != 0
             || self.from_minutes > 1_439
@@ -270,8 +269,8 @@ impl BacnetEventEnrollmentDescriptor {
 }
 
 fn validate_component(binding: &BacnetServerComponentBinding) -> Result<(), BacnetEventError> {
-    if binding.station_id.trim().is_empty()
-        || binding.component_id.trim().is_empty()
+    if !valid_name(&binding.station_id)
+        || !valid_name(&binding.component_id)
         || binding.generation == 0
     {
         return Err(BacnetEventError::InvalidComponentBinding);
