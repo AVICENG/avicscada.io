@@ -467,6 +467,7 @@ pub enum BacnetServerError {
     UnknownObject,
     ObjectKeyMismatch,
     UnsupportedSchemaVersion,
+    InvalidDeviceObject,
 }
 
 fn object_key(id: BacnetObjectId) -> String {
