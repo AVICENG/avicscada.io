@@ -1,10 +1,11 @@
 //! Niagara BACnet File Export Manager projection.
 //!
-//! The Niagara 4.7 bacnet-wb inventory identifies BBacnetFileExportManager
-//! and its FileExportOrd, FileName, FileType, FileSize and LastModified
-//! columns. This module projects those columns from the Rust File descriptor
-//! plus trusted Station file metadata. It does not infer unavailable metadata
-//! and does not claim to reproduce the unextracted Java manager controller.
+//! The Niagara 4.7 bacnet-wb implementation exposes FileName, FileType,
+//! FileSize and LastModified as Learn columns. FileExportOrd is a row binding,
+//! not a displayed column; Object_Name is initialized from the allocated
+//! Object Identifier and then associated with the selected file name. This
+//! module projects the Learn row from a Rust File descriptor plus trusted
+//! Station metadata.
 
 use crate::bacnet_server_contract::{
     BacnetObjectId, BacnetServerDevice, BacnetServerFileBinding, BACNET_MAX_OBJECT_INSTANCE,
@@ -47,7 +48,8 @@ impl BacnetFileExportMetadata {
 pub struct BacnetFileExportRow {
     /// BACnet File Object identity; distinct from Station file identity.
     pub object: BacnetObjectId,
-    /// Niagara FileExportOrd column: the Station file Ord bound to this descriptor.
+    /// Niagara FileExportOrd row binding: the Station file Ord bound to this descriptor.
+    /// It is not one of the four custom Learn display columns.
     pub file_export_ord: String,
     pub object_name: String,
     pub file_name: String,
@@ -228,7 +230,7 @@ mod tests {
     }
 
     #[test]
-    fn projects_all_niagara_inventory_columns_without_conflating_names() {
+    fn projects_niagara_learn_columns_and_keeps_station_file_identity_separate() {
         let rows = file_export_rows(
             &device(),
             &[

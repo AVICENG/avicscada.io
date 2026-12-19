@@ -64,3 +64,32 @@ handler, nor does it establish any persistence guarantee beyond the bytecode
 behavior shown above. The descriptor implementation accesses a local file
 store; AVIC must preserve its own Rust-owned storage and authorization
 architecture rather than copying that implementation.
+
+## Workbench File Export Manager: Learn behavior
+
+The inspected `bacnet-wb.jar` class
+`BBacnetFileExportManager$Controller.doDiscover` resolves the Station
+`file:` space, creates/resolves its root directory, lists the root files,
+and passes those roots to the manager Learn model. The Learn model:
+
+- treats `BIDirectory` nodes as groups and recursively expandable folders;
+- obtains children by calling `BIDirectory.listFiles()`;
+- creates `BBacnetFileDescriptor` rows for discovered files;
+- exposes four custom columns: `FileName` from `BIFile.getFileName()`,
+  `FileType` from `BIFile.getMimeType()`, `FileSize` from
+  `BIFile.getSize()`, and `LastModified` from
+  `BIFile.getLastModified()`;
+- allocates the next Object Identifier instance through the BACnet export
+  table for the discovered object's type;
+- sets the row's FileExportOrd from the file path and initializes the
+  default Object_Name from the allocated Object Identifier string; the
+  selected file name is also placed into the Object_Name edit cell;
+- identifies an existing export by comparing the file Ord and descriptor
+  Object Ord after both are relativized to the current session.
+
+Thus FileExportOrd is a row binding used to reconnect the descriptor to the
+Station file, not one of the four custom display columns. AVIC keeps this
+identity as a trusted Station binding with a generation fence. The
+FileName/FileType/FileSize/LastModified values must come from the Station file
+service (MIME type, actual byte length, and modification time), not from
+BACnet Object_Name or a guessed filename extension.
