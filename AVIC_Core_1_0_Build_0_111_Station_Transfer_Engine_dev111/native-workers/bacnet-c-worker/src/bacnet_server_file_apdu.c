@@ -41,7 +41,8 @@ avic_bacnet_file_decode_status_t avic_bacnet_decode_atomic_read_file(
 
     requested_octets =
         (uint64_t)decoded_storage->type.stream.requestedOctetCount;
-    if (requested_octets > (uint64_t)INT32_MAX) {
+    if (requested_octets > (uint64_t)INT32_MAX ||
+        requested_octets > (uint64_t)octetstring_capacity(&decoded_storage->fileData[0])) {
         return AVIC_BACNET_FILE_DECODE_TRANSFER_TOO_LARGE;
     }
 

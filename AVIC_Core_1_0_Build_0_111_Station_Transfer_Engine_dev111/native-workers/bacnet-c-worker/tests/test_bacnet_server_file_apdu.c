@@ -92,7 +92,8 @@ static void test_read_rejects_negative_position_and_large_count(void)
         AVIC_BACNET_FILE_DECODE_INVALID_START_POSITION);
 
     source.type.stream.fileStartPosition = 0;
-    source.type.stream.requestedOctetCount = (BACNET_UNSIGNED_INTEGER)INT32_MAX + 1u;
+    source.type.stream.requestedOctetCount =
+        (BACNET_UNSIGNED_INTEGER)octetstring_capacity(&storage.fileData[0]) + 1u;
     length = encode_read(&source, encoded, sizeof(encoded));
     assert(length > 0);
     assert(avic_bacnet_decode_atomic_read_file(
