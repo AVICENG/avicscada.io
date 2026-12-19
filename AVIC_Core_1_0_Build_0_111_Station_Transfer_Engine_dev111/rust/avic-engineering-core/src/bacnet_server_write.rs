@@ -520,6 +520,93 @@ mod tests {
         }
     }
 
+    fn file_fixture(
+        read_only: bool,
+    ) -> (
+        BacnetServerDevice,
+        BacnetFileContentSnapshot,
+        BacnetObjectId,
+    ) {
+        let mut device = device();
+        let id = BacnetObjectId {
+            object_type: 10,
+            instance: 12,
+        };
+        let binding = crate::bacnet_server_contract::BacnetServerFileBinding {
+            station_id: "station-a".into(),
+            file_id: "backup.station".into(),
+            generation: 4,
+        };
+        device
+            .file_descriptors
+            .insert(crate::bacnet_server_contract::BacnetServerFileDescriptor {
+                id,
+                object_name: "StationBackup".into(),
+                description: "Station backup".into(),
+                file_type: "application/octet-stream".into(),
+                archive: false,
+                modification_date: BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 19,
+                    weekday: 6,
+                },
+                modification_time: BacnetTime {
+                    hour: 12,
+                    minute: 0,
+                    second: 0,
+                    hundredths: 0,
+                },
+                file: binding.clone(),
+                access_method: crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream,
+                read_only,
+                file_size: 3,
+                content_revision: 3,
+                folder_id: None,
+            })
+            .unwrap();
+        (
+            device,
+            BacnetFileContentSnapshot {
+                binding,
+                content_revision: 3,
+                stream_data: Some(vec![1, 2, 3]),
+                records: None,
+            },
+            id,
+        )
+    }
+
+    fn file_write_request(
+        object: BacnetObjectId,
+        property_id: u32,
+        value: BacnetServerValue,
+    ) -> BacnetFileDescriptorWriteRequest {
+        BacnetFileDescriptorWriteRequest {
+            object,
+            property_id,
+            array_index: None,
+            value,
+        }
+    }
+
+    fn file_write_time() -> (BacnetCalendarDate, BacnetTime) {
+        (
+            BacnetCalendarDate {
+                year: 126,
+                month: 12,
+                day: 19,
+                weekday: 6,
+            },
+            BacnetTime {
+                hour: 14,
+                minute: 30,
+                second: 0,
+                hundredths: 0,
+            },
+        )
+    }
+
     #[test]
     fn write_property_defaults_to_priority_sixteen_and_audits_before_commit() {
         let mut device = device();
@@ -752,6 +839,158 @@ mod tests {
             Err(BacnetServerWriteError::AuditUnavailable(_))
         ));
         assert_eq!(device.export_table, before);
+    }
+
+
+    #[test]
+    fn niagara_file_size_zero_truncates_file_after_authorization_and_audit() {
+        let (device, snapshot, id) = file_fixture(false);
+        let (date, time) = file_write_time();
+        let mut authorized = false;
+        let mut audited = false;
+        let commit = write_file_descriptor_property(
+            &device,
+            &snapshot,
+            &principal(),
+            file_write_request(id, 42, BacnetServerValue::Unsigned(0)),
+            date,
+            time,
+            |request| {
+                authorized = true;
+                assert_eq!(request.file_id, "backup.station");
+                assert_eq!(request.property_id, 42);
+                assert_eq!(request.lease_epoch, 12);
+                Ok(())
+            },
+            |event| {
+                audited = true;
+                assert_eq!(event.previous_value, BacnetServerValue::Unsigned(3));
+                assert_eq!(event.requested_value, BacnetServerValue::Unsigned(0));
+                assert_eq!(event.resulting_content_revision, 4);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(authorized && audited);
+        assert_eq!(commit.descriptor.file_size, 0);
+        assert_eq!(commit.descriptor.content_revision, 4);
+        assert_eq!(commit.snapshot.stream_data, Some(Vec::new()));
+        assert_eq!(commit.snapshot.content_revision, 4);
+        assert_eq!(commit.descriptor.modification_time, time);
+    }
+
+    #[test]
+    fn niagara_file_description_archive_and_object_name_are_writable_properties() {
+        let (device, snapshot, id) = file_fixture(false);
+        let (date, time) = file_write_time();
+        let description = write_file_descriptor_property(
+            &device,
+            &snapshot,
+            &principal(),
+            file_write_request(id, 28, BacnetServerValue::Text("Nightly export".into())),
+            date,
+            time,
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(description.descriptor.description, "Nightly export");
+        assert_eq!(description.descriptor.content_revision, 3);
+
+        let archive = write_file_descriptor_property(
+            &device,
+            &snapshot,
+            &principal(),
+            file_write_request(id, 13, BacnetServerValue::Boolean(true)),
+            date,
+            time,
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(archive.descriptor.archive);
+        assert_eq!(archive.descriptor.content_revision, 3);
+
+        let renamed = write_file_descriptor_property(
+            &device,
+            &snapshot,
+            &principal(),
+            file_write_request(id, 77, BacnetServerValue::Text("BackupCurrent".into())),
+            date,
+            time,
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(renamed.descriptor.object_name, "BackupCurrent");
+    }
+
+    #[test]
+    fn niagara_file_size_write_rejects_nonzero_and_read_only_files() {
+        let (device, snapshot, id) = file_fixture(false);
+        let (date, time) = file_write_time();
+        assert_eq!(
+            write_file_descriptor_property(
+                &device,
+                &snapshot,
+                &principal(),
+                file_write_request(id, 42, BacnetServerValue::Unsigned(1)),
+                date,
+                time,
+                |_| Ok(()),
+                |_| Ok(()),
+            ),
+            Err(BacnetServerWriteError::InvalidFileValue)
+        );
+
+        let (read_only_device, read_only_snapshot, read_only_id) = file_fixture(true);
+        assert_eq!(
+            write_file_descriptor_property(
+                &read_only_device,
+                &read_only_snapshot,
+                &principal(),
+                file_write_request(read_only_id, 42, BacnetServerValue::Unsigned(0)),
+                date,
+                time,
+                |_| Ok(()),
+                |_| Ok(()),
+            ),
+            Err(BacnetServerWriteError::FileReadOnly)
+        );
+    }
+
+    #[test]
+    fn file_descriptor_write_fails_closed_when_authorization_or_audit_fails() {
+        let (device, snapshot, id) = file_fixture(false);
+        let (date, time) = file_write_time();
+        assert!(matches!(
+            write_file_descriptor_property(
+                &device,
+                &snapshot,
+                &principal(),
+                file_write_request(id, 13, BacnetServerValue::Boolean(true)),
+                date,
+                time,
+                |_| Err("denied".into()),
+                |_| Ok(()),
+            ),
+            Err(BacnetServerWriteError::AuthorizationDenied(_))
+        ));
+        assert!(matches!(
+            write_file_descriptor_property(
+                &device,
+                &snapshot,
+                &principal(),
+                file_write_request(id, 13, BacnetServerValue::Boolean(true)),
+                date,
+                time,
+                |_| Ok(()),
+                |_| Err("audit unavailable".into()),
+            ),
+            Err(BacnetServerWriteError::AuditUnavailable(_))
+        ));
+        assert!(!device.file_descriptors.get(id).unwrap().archive);
+        assert_eq!(snapshot.stream_data, Some(vec![1, 2, 3]));
     }
 
     #[test]
