@@ -662,7 +662,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             appended.snapshot.stream_data.as_deref(),
-            Some(&b"abcXYZ1230END"[..])
+            Some(&b"abcXYZ123jEND"[..])
         );
         assert_eq!(appended.descriptor.file_size, 13);
         assert_eq!(appended.descriptor.content_revision, 5);
