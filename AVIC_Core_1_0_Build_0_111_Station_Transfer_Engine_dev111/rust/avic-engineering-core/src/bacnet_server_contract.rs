@@ -872,6 +872,12 @@ pub struct BacnetServerDevice {
     /// Separate from component/history descriptors, matching Niagara File Export Manager.
     #[serde(default)]
     pub file_descriptors: BacnetServerFileDescriptorTable,
+    /// Typed Notification Class descriptors, separate from auxiliary object stubs.
+    #[serde(default)]
+    pub notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable,
+    /// Typed Event Enrollment descriptors with Notification Class references.
+    #[serde(default)]
+    pub event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable,
 }
 
 impl BacnetServerDevice {
@@ -892,6 +898,16 @@ impl BacnetServerDevice {
             || self
                 .file_descriptors
                 .objects
+                .values()
+                .any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
+            || self
+                .notification_classes
+                .descriptors
+                .values()
+                .any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
+            || self
+                .event_enrollments
+                .descriptors
                 .values()
                 .any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
         {
@@ -916,6 +932,12 @@ impl BacnetServerDevice {
         self.auxiliary_objects.validate()?;
         self.export_folders.validate()?;
         self.file_descriptors.validate()?;
+        self.notification_classes
+            .validate()
+            .map_err(|_| BacnetServerError::InvalidNotificationClass)?;
+        self.event_enrollments
+            .validate(&self.notification_classes)
+            .map_err(|_| BacnetServerError::InvalidEventEnrollment)?;
         let mut names = BTreeSet::new();
         names.insert(self.object_name.as_str());
         for object in self.export_table.objects.values() {
@@ -970,6 +992,28 @@ impl BacnetServerDevice {
                 return Err(BacnetServerError::DuplicateObjectId);
             }
         }
+        for descriptor in self.notification_classes.descriptors.values() {
+            if descriptor.folder_id.as_ref().is_some_and(|id| !self.export_folders.folders.contains_key(id)) {
+                return Err(BacnetServerError::UnknownFolder);
+            }
+            if !names.insert(descriptor.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+            if !ids.insert(descriptor.id) {
+                return Err(BacnetServerError::DuplicateObjectId);
+            }
+        }
+        for descriptor in self.event_enrollments.descriptors.values() {
+            if descriptor.folder_id.as_ref().is_some_and(|id| !self.export_folders.folders.contains_key(id)) {
+                return Err(BacnetServerError::UnknownFolder);
+            }
+            if !names.insert(descriptor.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+            if !ids.insert(descriptor.id) {
+                return Err(BacnetServerError::DuplicateObjectId);
+            }
+        }
         Ok(())
     }
 
@@ -993,6 +1037,8 @@ impl BacnetServerDevice {
                     .values()
                     .map(|descriptor| descriptor.id),
             )
+            .chain(self.notification_classes.descriptors.values().map(|descriptor| descriptor.id))
+            .chain(self.event_enrollments.descriptors.values().map(|descriptor| descriptor.id))
             .collect::<Vec<_>>();
         objects.sort_unstable();
         let mut result = Vec::with_capacity(objects.len() + 1);
@@ -1033,6 +1079,8 @@ pub enum BacnetServerError {
     UnknownParentFolder,
     FolderCycle,
     FolderNotEmpty,
+    InvalidNotificationClass,
+    InvalidEventEnrollment,
 }
 
 fn object_key(id: BacnetObjectId) -> String {
@@ -1126,6 +1174,8 @@ mod tests {
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
             file_descriptors: BacnetServerFileDescriptorTable::default(),
+            notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device.export_table.insert(analog_output(2)).unwrap();
