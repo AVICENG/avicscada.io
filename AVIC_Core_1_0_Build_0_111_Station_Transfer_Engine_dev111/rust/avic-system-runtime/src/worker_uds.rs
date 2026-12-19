@@ -996,6 +996,22 @@ impl WorkerUdsDataPlaneEndpointAdapter {
     }
 }
 
+impl Drop for WorkerUdsDataPlaneEndpointAdapter {
+    fn drop(&mut self) {
+        let pumps = self
+            .pumps
+            .lock()
+            .map(|mut pumps| std::mem::take(&mut *pumps))
+            .unwrap_or_default();
+        for (stop, _) in pumps.values() {
+            stop.store(true, Ordering::Release);
+        }
+        for (_, thread) in pumps.into_values() {
+            let _ = thread.join();
+        }
+    }
+}
+
 impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
     fn prepare_endpoint_config(
         &self,
@@ -1119,10 +1135,21 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
                     return Err("uds_receive_pump_start_failed");
                 }
             };
-            self.pumps
+            let mut pumps = self
+                .pumps
                 .lock()
-                .map_err(|_| "uds_receive_pump_registry_poisoned")?
-                .insert(prepared.spec.id.clone(), (stop, thread));
+                .map_err(|_| "uds_receive_pump_registry_poisoned")?;
+            if pumps.contains_key(&prepared.spec.id) {
+                stop.store(true, Ordering::Release);
+                let _ = thread.join();
+                let _ = self
+                    .manager
+                    .lock()
+                    .map_err(|_| "uds_endpoint_manager_poisoned")?
+                    .revoke(&prepared.spec.id, &identity);
+                return Err("uds_receive_pump_already_registered");
+            }
+            pumps.insert(prepared.spec.id.clone(), (stop, thread));
         }
         Ok(Box::new(WorkerUdsDataPlaneEndpointLease {
             manager: self.manager.clone(),
