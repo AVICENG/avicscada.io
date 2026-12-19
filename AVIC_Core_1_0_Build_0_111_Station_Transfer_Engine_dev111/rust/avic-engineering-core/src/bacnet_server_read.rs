@@ -202,6 +202,7 @@ fn read_device_property(
                 PROP_PROTOCOL_REVISION,
                 PROP_MAX_APDU_LENGTH_ACCEPTED,
                 PROP_SEGMENTATION_SUPPORTED,
+                PROP_PROPERTY_LIST,
             ]
             .into_iter()
             .map(BacnetReadPropertyValue::Unsigned)
@@ -290,6 +291,12 @@ fn read_descriptor_identity(
         PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
             identity.1.to_owned(),
         )),
+        PROP_PROPERTY_LIST => array_element(
+            [PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
+             PROP_DESCRIPTION, PROP_PROPERTY_LIST]
+                .into_iter().map(BacnetReadPropertyValue::Unsigned).collect(),
+            request.array_index,
+        ),
         _ => Err(BacnetReadPropertyError::UnknownProperty),
     }
 }
@@ -349,6 +356,7 @@ fn read_export_property(
                 properties.push(PROP_PRIORITY_ARRAY);
                 properties.push(PROP_RELINQUISH_DEFAULT);
             }
+            properties.push(PROP_PROPERTY_LIST);
             array_element(
                 properties.into_iter().map(BacnetReadPropertyValue::Unsigned).collect(),
                 request.array_index,
@@ -409,6 +417,7 @@ fn read_file_property(
                 PROP_READ_ONLY,
                 PROP_FILE_ACCESS_METHOD,
                 PROP_DESCRIPTION,
+                PROP_PROPERTY_LIST,
             ]
             .into_iter()
             .map(BacnetReadPropertyValue::Unsigned)
@@ -450,6 +459,19 @@ fn read_schedule_property(
             return Ok(BacnetReadPropertyValue::CharacterString(
                 descriptor.description.clone(),
             ));
+        }
+        PROP_PROPERTY_LIST => {
+            let mut properties = vec![PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME,
+                PROP_OBJECT_TYPE, PROP_DESCRIPTION, PROP_PROPERTY_LIST];
+            if descriptor.program.is_some() {
+                properties.extend_from_slice(&[
+                    PROP_EFFECTIVE_PERIOD, PROP_WEEKLY_SCHEDULE, PROP_EXCEPTION_SCHEDULE,
+                    PROP_SCHEDULE_DEFAULT, PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
+                    PROP_PRIORITY_FOR_WRITING,
+                ]);
+            }
+            return array_element(properties.into_iter()
+                .map(BacnetReadPropertyValue::Unsigned).collect(), request.array_index);
         }
         _ => {}
     }
@@ -526,7 +548,12 @@ fn read_calendar_property(
         PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
             calendar.description.clone(),
         )),
-
+        PROP_PROPERTY_LIST => array_element(
+            [PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
+             PROP_DESCRIPTION, PROP_DATE_LIST, PROP_PROPERTY_LIST]
+                .into_iter().map(BacnetReadPropertyValue::Unsigned).collect(),
+            request.array_index,
+        ),
         PROP_DATE_LIST => array_element(
             calendar
                 .date_list
