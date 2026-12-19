@@ -28,6 +28,8 @@ pub mod bacnet_server_read;
 pub mod bacnet_server_resources;
 /// Typed BACnet Schedule weekly/exception programs and target bindings.
 pub mod bacnet_server_schedule;
+/// Rust-owned BACnet WriteProperty and WritePropertyMultiple authorization gate.
+pub mod bacnet_server_write;
 pub mod durable_project_store;
 pub mod engineering_tree_service;
 pub mod interface_contracts;

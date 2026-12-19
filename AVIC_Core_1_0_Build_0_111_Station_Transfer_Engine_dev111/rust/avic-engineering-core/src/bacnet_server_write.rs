@@ -1,0 +1,404 @@
+//! Rust-owned BACnet WriteProperty / WritePropertyMultiple transaction gate.
+//!
+//! Niagara ZIP inventory includes confirmed WriteProperty and
+//! WritePropertyMultiple request/ACK families. This module implements their
+//! engineering-side transaction semantics for exported commandable points.
+//! The C Worker is not an authority: it may decode requests and encode the
+//! resulting ACK/Error only after Rust has authorized and committed them.
+
+use crate::bacnet_server_contract::{
+    BacnetObjectId, BacnetPriority, BacnetServerDevice, BacnetServerError,
+    BacnetServerValue, BacnetWriteOutcome,
+};
+
+pub const BACNET_PROPERTY_PRESENT_VALUE: u32 = 85;
+pub const BACNET_DEFAULT_WRITE_PRIORITY: u8 = 16;
+pub const BACNET_MAX_WRITE_PROPERTY_MULTIPLE_ITEMS: usize = 1024;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BacnetWritePropertyRequest {
+    pub object: BacnetObjectId,
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub value: BacnetServerValue,
+    /// BACnet omitted priority means priority 16 for commandable objects.
+    pub priority: Option<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetWritePrincipal {
+    pub principal_id: String,
+    pub station_id: String,
+    pub expected_station_generation: u64,
+    /// Current Rust Supervisor lease epoch; the authority callback must
+    /// compare this against the live lease, not trust the caller's value.
+    pub lease_epoch: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetWriteAuthorizationRequest {
+    pub principal_id: String,
+    pub station_id: String,
+    pub station_generation: u64,
+    pub lease_epoch: u64,
+    pub object: BacnetObjectId,
+    pub point_id: String,
+    pub priority: BacnetPriority,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BacnetWriteAuditEvent {
+    pub principal_id: String,
+    pub station_id: String,
+    pub station_generation: u64,
+    pub lease_epoch: u64,
+    pub object: BacnetObjectId,
+    pub point_id: String,
+    pub property_id: u32,
+    pub priority: BacnetPriority,
+    pub requested_value: BacnetServerValue,
+    pub previous_value: BacnetServerValue,
+    pub resulting_value: BacnetServerValue,
+    pub resulting_revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BacnetWritePropertyAck {
+    pub object: BacnetObjectId,
+    pub property_id: u32,
+    pub outcome: BacnetWriteOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BacnetWritePropertyMultipleAck {
+    pub results: Vec<BacnetWritePropertyAck>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BacnetServerWriteError {
+    InvalidPrincipal,
+    InvalidStationFence,
+    TooManyProperties,
+    UnsupportedProperty,
+    ArrayIndexNotSupported,
+    AuthorizationDenied(String),
+    AuditUnavailable(String),
+    Server(BacnetServerError),
+}
+
+impl From<BacnetServerError> for BacnetServerWriteError {
+    fn from(value: BacnetServerError) -> Self {
+        Self::Server(value)
+    }
+}
+
+/// Single WriteProperty, committed only after the Rust authority and audit
+/// services accept the operation. The closures are server-side services:
+/// callers cannot replace authorization with a request-supplied boolean.
+pub fn write_property<Authorize, Audit>(
+    device: &mut BacnetServerDevice,
+    principal: &BacnetWritePrincipal,
+    request: BacnetWritePropertyRequest,
+    mut authorize: Authorize,
+    mut audit: Audit,
+) -> Result<BacnetWritePropertyAck, BacnetServerWriteError>
+where
+    Authorize: FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String>,
+    Audit: FnMut(&BacnetWriteAuditEvent) -> Result<(), String>,
+{
+    let ack = write_property_multiple(
+        device,
+        principal,
+        std::slice::from_ref(&request),
+        &mut authorize,
+        &mut audit,
+    )?;
+    ack.results.into_iter().next().ok_or(BacnetServerWriteError::TooManyProperties)
+}
+
+/// WritePropertyMultiple is applied as one AVIC command transaction: all
+/// entries are validated and authorized against a cloned export table, all
+/// audit records are accepted, and only then is the table swapped in.
+/// This prevents a failed item from leaving a partially changed priority
+/// array. Input order is preserved, including repeated writes to one slot.
+pub fn write_property_multiple<Authorize, Audit>(
+    device: &mut BacnetServerDevice,
+    principal: &BacnetWritePrincipal,
+    requests: &[BacnetWritePropertyRequest],
+    mut authorize: Authorize,
+    mut audit: Audit,
+) -> Result<BacnetWritePropertyMultipleAck, BacnetServerWriteError>
+where
+    Authorize: FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String>,
+    Audit: FnMut(&BacnetWriteAuditEvent) -> Result<(), String>,
+{
+    if principal.principal_id.trim().is_empty()
+        || principal.station_id.trim().is_empty()
+    {
+        return Err(BacnetServerWriteError::InvalidPrincipal);
+    }
+    if principal.expected_station_generation == 0 || principal.lease_epoch == 0 {
+        return Err(BacnetServerWriteError::InvalidStationFence);
+    }
+    if requests.is_empty() || requests.len() > BACNET_MAX_WRITE_PROPERTY_MULTIPLE_ITEMS {
+        return Err(BacnetServerWriteError::TooManyProperties);
+    }
+
+    let mut next_table = device.export_table.clone();
+    let mut acks = Vec::with_capacity(requests.len());
+    let mut audit_events = Vec::with_capacity(requests.len());
+
+    for request in requests {
+        if request.property_id != BACNET_PROPERTY_PRESENT_VALUE {
+            return Err(BacnetServerWriteError::UnsupportedProperty);
+        }
+        if request.array_index.is_some() {
+            return Err(BacnetServerWriteError::ArrayIndexNotSupported);
+        }
+
+        let priority = BacnetPriority(request.priority.unwrap_or(BACNET_DEFAULT_WRITE_PRIORITY));
+        let current = next_table.get(request.object)?;
+        if current.point.station_id != principal.station_id
+            || current.point.generation != principal.expected_station_generation
+        {
+            return Err(BacnetServerWriteError::InvalidStationFence);
+        }
+
+        let auth_request = BacnetWriteAuthorizationRequest {
+            principal_id: principal.principal_id.clone(),
+            station_id: principal.station_id.clone(),
+            station_generation: current.point.generation,
+            lease_epoch: principal.lease_epoch,
+            object: request.object,
+            point_id: current.point.point_id.clone(),
+            priority,
+        };
+        authorize(&auth_request)
+            .map_err(BacnetServerWriteError::AuthorizationDenied)?;
+
+        let previous_value = current.present_value.clone();
+        let outcome = next_table
+            .get_mut(request.object)?
+            .write_present_value(request.value.clone(), priority)?;
+        audit_events.push(BacnetWriteAuditEvent {
+            principal_id: principal.principal_id.clone(),
+            station_id: principal.station_id.clone(),
+            station_generation: principal.expected_station_generation,
+            lease_epoch: principal.lease_epoch,
+            object: request.object,
+            point_id: current.point.point_id.clone(),
+            property_id: request.property_id,
+            priority,
+            requested_value: request.value.clone(),
+            previous_value,
+            resulting_value: outcome.present_value.clone(),
+            resulting_revision: outcome.value_revision,
+        });
+        acks.push(BacnetWritePropertyAck {
+            object: request.object,
+            property_id: request.property_id,
+            outcome,
+        });
+    }
+
+    // Audit is durable/authoritative in the host service. Do not mutate the
+    // export model if any audit append fails.
+    for event in &audit_events {
+        audit(event).map_err(BacnetServerWriteError::AuditUnavailable)?;
+    }
+
+    next_table.validate()?;
+    device.export_table = next_table;
+    Ok(BacnetWritePropertyMultipleAck { results: acks })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bacnet_server_contract::{
+        BacnetExportObject, BacnetExportObjectType, BacnetPointBinding,
+    };
+
+    fn device() -> BacnetServerDevice {
+        let mut device = BacnetServerDevice {
+            device_instance: 1,
+            object_name: "AVIC".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "Station".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: crate::bacnet_server_contract::BacnetSegmentationSupport::NoSegmentation,
+            export_table: Default::default(),
+            auxiliary_objects: Default::default(),
+            export_folders: Default::default(),
+            file_descriptors: Default::default(),
+            notification_classes: Default::default(),
+            event_enrollments: Default::default(),
+            calendars: Default::default(),
+            schedule_exports: Default::default(),
+            history_exports: Default::default(),
+        };
+        let object = BacnetExportObject::new(
+            BacnetObjectId { object_type: 2, instance: 7 },
+            BacnetExportObjectType::AnalogValue,
+            "zone-temp".into(),
+            BacnetPointBinding {
+                station_id: "station-a".into(),
+                point_id: "zone.temp".into(),
+                generation: 4,
+            },
+            BacnetServerValue::Real(18.0),
+        ).unwrap();
+        device.export_table.insert(object).unwrap();
+        device
+    }
+
+    fn principal() -> BacnetWritePrincipal {
+        BacnetWritePrincipal {
+            principal_id: "operator-1".into(),
+            station_id: "station-a".into(),
+            expected_station_generation: 4,
+            lease_epoch: 12,
+        }
+    }
+
+    fn request(value: BacnetServerValue, priority: Option<u8>) -> BacnetWritePropertyRequest {
+        BacnetWritePropertyRequest {
+            object: BacnetObjectId { object_type: 2, instance: 7 },
+            property_id: BACNET_PROPERTY_PRESENT_VALUE,
+            array_index: None,
+            value,
+            priority,
+        }
+    }
+
+    #[test]
+    fn write_property_defaults_to_priority_sixteen_and_audits_before_commit() {
+        let mut device = device();
+        let mut audit_count = 0;
+        let ack = write_property(
+            &mut device,
+            &principal(),
+            request(BacnetServerValue::Real(22.0), None),
+            |auth| {
+                assert_eq!(auth.principal_id, "operator-1");
+                assert_eq!(auth.lease_epoch, 12);
+                Ok(())
+            },
+            |event| {
+                assert_eq!(device.export_table.get(event.object).unwrap().present_value, BacnetServerValue::Real(18.0));
+                assert_eq!(event.priority, BacnetPriority(16));
+                audit_count += 1;
+                Ok(())
+            },
+        ).unwrap();
+        assert_eq!(ack.outcome.present_value, BacnetServerValue::Real(22.0));
+        assert_eq!(ack.outcome.active_priority, Some(BacnetPriority(16)));
+        assert_eq!(audit_count, 1);
+    }
+
+    #[test]
+    fn null_relinquishes_priority_and_reveals_next_command() {
+        let mut device = device();
+        write_property(&mut device, &principal(), request(BacnetServerValue::Real(22.0), Some(8)), |_| Ok(()), |_| Ok(())).unwrap();
+        let ack = write_property(&mut device, &principal(), request(BacnetServerValue::Null, Some(8)), |_| Ok(()), |_| Ok(())).unwrap();
+        assert_eq!(ack.outcome.present_value, BacnetServerValue::Real(18.0));
+        assert_eq!(ack.outcome.active_priority, None);
+    }
+
+    #[test]
+    fn input_objects_and_wrong_values_are_rejected_without_mutation() {
+        let mut device = device();
+        let id = BacnetObjectId { object_type: 0, instance: 8 };
+        device.export_table.insert(BacnetExportObject::new(
+            id, BacnetExportObjectType::AnalogInput, "outside-temp".into(),
+            BacnetPointBinding { station_id: "station-a".into(), point_id: "outside.temp".into(), generation: 4 },
+            BacnetServerValue::Real(10.0),
+        ).unwrap()).unwrap();
+        let before = device.export_table.clone();
+        assert!(matches!(
+            write_property(&mut device, &principal(), BacnetWritePropertyRequest { object: id, ..request(BacnetServerValue::Real(11.0), None) }, |_| Ok(()), |_| Ok(())),
+            Err(BacnetServerWriteError::Server(BacnetServerError::PropertyNotWritable))
+        ));
+        assert_eq!(device.export_table, before);
+    }
+
+    #[test]
+    fn authorization_denial_and_stale_generation_fail_closed() {
+        let mut device = device();
+        let before = device.export_table.clone();
+        assert!(matches!(
+            write_property(&mut device, &principal(), request(BacnetServerValue::Real(23.0), None), |_| Err("denied".into()), |_| Ok(())),
+            Err(BacnetServerWriteError::AuthorizationDenied(_))
+        ));
+        let mut stale = principal();
+        stale.expected_station_generation = 3;
+        assert_eq!(
+            write_property(&mut device, &stale, request(BacnetServerValue::Real(23.0), None), |_| Ok(()), |_| Ok(())),
+            Err(BacnetServerWriteError::InvalidStationFence)
+        );
+        assert_eq!(device.export_table, before);
+    }
+
+    #[test]
+    fn audit_failure_leaves_export_table_unchanged() {
+        let mut device = device();
+        let before = device.export_table.clone();
+        assert!(matches!(
+            write_property(&mut device, &principal(), request(BacnetServerValue::Real(23.0), None), |_| Ok(()), |_| Err("disk unavailable".into())),
+            Err(BacnetServerWriteError::AuditUnavailable(_))
+        ));
+        assert_eq!(device.export_table, before);
+    }
+
+    #[test]
+    fn write_property_multiple_is_atomic_and_preserves_input_order() {
+        let mut device = device();
+        let before = device.export_table.clone();
+        let requests = [
+            request(BacnetServerValue::Real(21.0), Some(8)),
+            request(BacnetServerValue::Real(24.0), Some(4)),
+        ];
+        let ack = write_property_multiple(&mut device, &principal(), &requests, |_| Ok(()), |_| Ok(())).unwrap();
+        assert_eq!(ack.results.len(), 2);
+        assert_eq!(ack.results[0].outcome.present_value, BacnetServerValue::Real(21.0));
+        assert_eq!(ack.results[1].outcome.present_value, BacnetServerValue::Real(24.0));
+        assert_eq!(device.export_table.get(requests[0].object).unwrap().present_value, BacnetServerValue::Real(24.0));
+        assert_ne!(device.export_table, before);
+    }
+
+    #[test]
+    fn write_property_multiple_rolls_back_when_any_audit_append_fails() {
+        let mut device = device();
+        let before = device.export_table.clone();
+        let mut calls = 0;
+        let result = write_property_multiple(
+            &mut device, &principal(),
+            &[request(BacnetServerValue::Real(21.0), Some(8)), request(BacnetServerValue::Real(24.0), Some(4))],
+            |_| Ok(()),
+            |_| { calls += 1; if calls == 2 { Err("audit unavailable".into()) } else { Ok(()) } },
+        );
+        assert!(matches!(result, Err(BacnetServerWriteError::AuditUnavailable(_))));
+        assert_eq!(device.export_table, before);
+    }
+
+    #[test]
+    fn invalid_property_and_array_index_are_rejected() {
+        let mut device = device();
+        let mut unsupported = request(BacnetServerValue::Real(20.0), None);
+        unsupported.property_id = 77;
+        assert_eq!(
+            write_property(&mut device, &principal(), unsupported, |_| Ok(()), |_| Ok(())),
+            Err(BacnetServerWriteError::UnsupportedProperty)
+        );
+        let mut indexed = request(BacnetServerValue::Real(20.0), None);
+        indexed.array_index = Some(1);
+        assert_eq!(
+            write_property(&mut device, &principal(), indexed, |_| Ok(()), |_| Ok(())),
+            Err(BacnetServerWriteError::ArrayIndexNotSupported)
+        );
+    }
+}
