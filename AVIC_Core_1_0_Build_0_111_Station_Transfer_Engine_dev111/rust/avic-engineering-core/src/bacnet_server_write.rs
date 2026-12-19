@@ -96,6 +96,13 @@ pub enum BacnetServerWriteError {
     FileStoreIo,
     FileTransfer(BacnetFileTransferError),
     Server(BacnetServerError),
+    WriteMultipleItemFailed {
+        index: usize,
+        object: BacnetObjectId,
+        property_id: u32,
+        array_index: Option<u32>,
+        error: Box<BacnetServerWriteError>,
+    },
 }
 
 impl From<BacnetServerError> for BacnetServerWriteError {
@@ -161,20 +168,27 @@ where
     let mut acks = Vec::with_capacity(requests.len());
     let mut audit_events = Vec::with_capacity(requests.len());
 
-    for request in requests {
+    for (index, request) in requests.iter().enumerate() {
+        let item_error = |error| BacnetServerWriteError::WriteMultipleItemFailed {
+            index,
+            object: request.object,
+            property_id: request.property_id,
+            array_index: request.array_index,
+            error: Box::new(error),
+        };
         if request.property_id != BACNET_PROPERTY_PRESENT_VALUE {
-            return Err(BacnetServerWriteError::UnsupportedProperty);
+            return Err(item_error(BacnetServerWriteError::UnsupportedProperty));
         }
         if request.array_index.is_some() {
-            return Err(BacnetServerWriteError::ArrayIndexNotSupported);
+            return Err(item_error(BacnetServerWriteError::ArrayIndexNotSupported));
         }
 
         let priority = BacnetPriority(request.priority.unwrap_or(BACNET_DEFAULT_WRITE_PRIORITY));
-        let current = next_table.get(request.object)?;
+        let current = next_table.get(request.object).map_err(item_error)?;
         if current.point.station_id != principal.station_id
             || current.point.generation != principal.expected_station_generation
         {
-            return Err(BacnetServerWriteError::InvalidStationFence);
+            return Err(item_error(BacnetServerWriteError::InvalidStationFence));
         }
 
         let point_id = current.point.point_id.clone();
@@ -187,12 +201,17 @@ where
             point_id: current.point.point_id.clone(),
             priority,
         };
-        authorize(&auth_request).map_err(BacnetServerWriteError::AuthorizationDenied)?;
+        authorize(&auth_request)
+            .map_err(BacnetServerWriteError::AuthorizationDenied)
+            .map_err(item_error)?;
 
         let previous_value = current.present_value.clone();
         let outcome = next_table
-            .get_mut(request.object)?
-            .write_present_value(request.value.clone(), priority)?;
+            .get_mut(request.object)
+            .map_err(item_error)?
+            .write_present_value(request.value.clone(), priority)
+            .map_err(BacnetServerWriteError::from)
+            .map_err(item_error)?;
         audit_events.push(BacnetWriteAuditEvent {
             principal_id: principal.principal_id.clone(),
             station_id: principal.station_id.clone(),
