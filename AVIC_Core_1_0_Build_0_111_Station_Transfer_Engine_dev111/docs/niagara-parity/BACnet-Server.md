@@ -73,7 +73,7 @@ The bacnet-rt type inventory additionally names the server-side object family:
 | Niagara surface | AVIC owner | Port status |
 |---|---|---|
 | Server Layer / BACnet network | Rust lifecycle and C protocol worker | Contract work started; protocol listener not yet wired |
-| Export Folder / Export Table | Rust Station engineering model | Initial model implemented in `bacnet_server_contract.rs` |
+| Export Folder / Export Table | Rust Station engineering model | Versioned object registries and validated folder hierarchy implemented in `bacnet_server_contract.rs` |
 | Object Handler | C APDU decode + Rust property/command authority | Not yet wired |
 | Object Creator / Deletor | Rust engineering commands and durable Station transaction | Point-object registry and auxiliary-object registry contracts implemented; commands not wired |
 | Writable Slots Editor | Rust export-object configuration and manager UI | Priority arbitration core implemented; UI not wired |
@@ -90,10 +90,14 @@ provides:
 - Analog, Binary and Multi-state Input/Output/Value object families.
 - Stable Station point binding (Station ID, point ID and generation).
 - Export table uniqueness for Object Identifier and Object Name.
-- BACnet Device Object metadata and deterministic Object_List generation (Device Object first, exported objects in numeric type/instance order).
+- BACnet Device Object metadata and deterministic Object_List generation (Device Object first, exported objects in numeric type/instance order).\n- Niagara Export Folder hierarchy and folder references for both point and auxiliary descriptors, including atomic folder creation and safe deletion rules.\n- File object identity (BACnet object type 10) in the auxiliary registry; file content transfer and file services are not implemented.
 - A separate auxiliary-object registry for Calendar, Schedule, Trend Log, Trend Log Multiple, Notification Class and Event Enrollment, each with a stable Station component binding and generation.
 - Auxiliary-object create, lookup, mutable lookup and delete operations keyed by numeric BACnet Object Identifier.
 - A separately versioned auxiliary registry schema; unknown versions fail validation instead of being silently accepted.
+- Niagara Export Folder hierarchy with stable folder IDs, parent-child validation, duplicate sibling-name rejection, cycle detection and safe deletion.
+- Point and auxiliary export descriptors can reference folders; a folder cannot be removed while it contains descriptors or child folders.
+- BACnet File object (type 10) is represented in the auxiliary export-object family; file payload transport remains unimplemented.
+- Folder insertion is atomic: a missing parent or invalid hierarchy does not leave a partially inserted folder.
 - Cross-table Object Identifier and Object Name uniqueness, including collision checks against the Device Object.
 - Backward-compatible deserialization of earlier Device Object records without the auxiliary-object table.
 - Datatype validation for Real, Boolean and Unsigned present values.
@@ -147,7 +151,7 @@ evidence of BACnet wire interoperability.
      EventNotification state transitions and alarm correlation.
    - Trend Log / Trend Log Multiple data-source mapping and record semantics.
 7. **Workbench/HTML managers**
-   - BACnet Export Manager attached at the Niagara-equivalent Export Folder.
+   - BACnet Export Manager, BACnet File Export Manager and BACnet Niagara Log Export Manager attached at the Niagara-equivalent Export Table/Export Folder.\n   - Keep component export descriptors, file descriptors and history/log descriptors as distinct categories; do not collapse them into one generic point type.
    - Export table rows, Writable Slots editor, object lifecycle actions,
      validation errors, permissions and audit history.
    - No UI action is enabled until its Rust command and C protocol path exist.
