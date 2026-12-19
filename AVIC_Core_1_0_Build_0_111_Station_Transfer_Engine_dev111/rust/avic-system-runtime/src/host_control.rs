@@ -417,6 +417,21 @@ impl HostPlatformEndpointAdapter {
         )
     }
 
+    #[cfg(windows)]
+    pub fn windows_named_pipe_with_runtime_client(
+        manager: Arc<std::sync::Mutex<crate::worker_named_pipe::WorkerNamedPipeEndpointManager>>,
+        runtime_client: &crate::station_control_service::HostStationRuntimeControlAdapter,
+    ) -> Self {
+        Self::with_runtime_client(
+            Box::new(
+                crate::worker_named_pipe::WorkerNamedPipeDataPlaneEndpointAdapter::new_with_station_client(
+                    manager, runtime_client.station_control_client(),
+                ),
+            ),
+            runtime_client,
+        )
+    }
+
     pub fn now_monotonic_ms(&self) -> u64 {
         self.clock.now_ms()
     }

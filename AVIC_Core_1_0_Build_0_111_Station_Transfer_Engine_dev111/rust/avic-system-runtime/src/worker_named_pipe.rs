@@ -29,7 +29,9 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
@@ -687,7 +689,7 @@ pub struct WorkerNamedPipeEndpointManager {
 /// The registry must be pre-registered by the Station Runtime owner.
 pub struct WorkerNamedPipeDataPlaneEndpointAdapter {
     manager: Arc<Mutex<WorkerNamedPipeEndpointManager>>,
-    station_client: StationRuntimeControlClient,
+    station_client: Option<StationRuntimeControlClient>,
     committed: Mutex<BTreeMap<String, Box<dyn DataPlaneEndpointLease>>>,
 }
 
@@ -725,13 +727,21 @@ impl DataPlaneEndpointLease for WorkerNamedPipeDataPlaneEndpointLease {
 }
 
 impl WorkerNamedPipeDataPlaneEndpointAdapter {
-    pub fn new(
+    pub fn new(manager: Arc<Mutex<WorkerNamedPipeEndpointManager>>) -> Self {
+        Self {
+            manager,
+            station_client: None,
+            committed: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    pub fn new_with_station_client(
         manager: Arc<Mutex<WorkerNamedPipeEndpointManager>>,
         station_client: StationRuntimeControlClient,
     ) -> Self {
         Self {
             manager,
-            station_client,
+            station_client: Some(station_client),
             committed: Mutex::new(BTreeMap::new()),
         }
     }
@@ -812,11 +822,55 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
                 return Err("named_pipe_endpoint_descriptor_unavailable");
             }
         };
+        let endpoint = manager.endpoints.get(&prepared.spec.id)
+            .map(|active| active.endpoint.clone())
+            .ok_or("named_pipe_listener_unavailable")?;
+        drop(manager);
+
+        let identity = binding.endpoint_identity();
+        let mut pump_stop = None;
+        let mut pump_thread = None;
+        if let Some(client) = self.station_client.clone() {
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread_stop = stop.clone();
+            let pump_identity = identity.clone();
+            let worker_id = prepared.spec.id.clone();
+            let thread = match std::thread::Builder::new()
+                .name(format!("avic-bacnet-pipe-{worker_id}"))
+                .spawn(move || {
+                    while !thread_stop.load(Ordering::Acquire) {
+                        let now_ns = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos().min(u64::MAX as u128) as u64;
+                        match endpoint.receive_and_dispatch(
+                            &client, &pump_identity, now_ns, now_ns, Duration::from_secs(5),
+                        ) {
+                            Ok(_) => {}
+                            Err(error) if error.kind() == io::ErrorKind::TimedOut
+                                || error.kind() == io::ErrorKind::WouldBlock => {}
+                            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                        }
+                    }
+                }) {
+                Ok(thread) => thread,
+                Err(_) => {
+                    let _ = self.manager.lock()
+                        .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
+                        .revoke(&prepared.spec.id, &identity);
+                    return Err("named_pipe_receive_pump_start_failed");
+                }
+            };
+            pump_stop = Some(stop);
+            pump_thread = Some(thread);
+        }
         Ok(Box::new(WorkerNamedPipeDataPlaneEndpointLease {
             manager: self.manager.clone(),
             worker_id: prepared.spec.id.clone(),
-            identity: binding.endpoint_identity(),
+            identity,
             descriptor,
+            pump_stop,
+            pump_thread,
         }))
     }
 
