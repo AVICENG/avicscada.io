@@ -147,15 +147,20 @@ static int json_calendar_entry(
 static int json_schedule_exception_encode(
     const json_t *value, uint8_t *buffer, size_t capacity)
 {
-    json_t *dates = json_object_get((json_t *)value, "dates");
-    json_t *daily = json_object_get((json_t *)value, "daily_program");
-    json_t *entries = json_is_object(daily)
-        ? json_object_get(daily, "entries") : NULL;
-    json_t *priority_value = json_object_get((json_t *)value, "event_priority");
+    json_t *dates;
+    json_t *daily;
+    json_t *entries;
+    json_t *priority_value;
     json_int_t priority;
     size_t date_index, used = 0;
-    if (!json_is_object(value) || !json_is_array(dates) ||
-        json_array_size(dates) == 0 || !json_is_array(entries) ||
+    if (!json_is_object(value)) return -1;
+    dates = json_object_get((json_t *)value, "dates");
+    daily = json_object_get((json_t *)value, "daily_program");
+    entries = json_is_object(daily)
+        ? json_object_get(daily, "entries") : NULL;
+    priority_value = json_object_get((json_t *)value, "event_priority");
+    if (!json_is_array(dates) || json_array_size(dates) == 0 ||
+        !json_is_array(entries) ||
         json_array_size(entries) > BACNET_DAILY_SCHEDULE_TIME_VALUES_SIZE ||
         !json_is_integer(priority_value)) return -1;
     priority = json_integer_value(priority_value);
