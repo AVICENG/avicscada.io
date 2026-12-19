@@ -34,6 +34,40 @@ must be confirmed from the archived class metadata/bytecode and Niagara
 runtime observations before claiming parity. AVIC implements native contracts,
 not copied Java.
 
+## Workbench manager attachment extracted from bacnet-wb.xml
+
+The Niagara 4.7.110.26 Workbench descriptor records these manager attachment
+points and requires Write permission for each manager action:
+
+| Workbench manager | Niagara attachment point |
+|---|---|
+| `BBacnetDeviceManager` | `BacnetNetwork`, `BacnetDeviceFolder` |
+| `BBacnetPointManager` | `BacnetPointDeviceExt`, `BacnetPointFolder` |
+| `BBacnetConfigManager` | `BacnetConfigDeviceExt`, `BacnetConfigFolder` |
+| `BBacnetScheduleImportManager` | `BacnetScheduleDeviceExt` |
+| `BBacnetScheduleExportManager` | `BacnetScheduleDeviceExt` |
+| `BBacnetHistoryImportManager` | `BacnetHistoryDeviceExt` |
+| `BBdtManager` | `BroadcastDistributionTable` |
+| `BFdtManager` | `ForeignDeviceTable` |
+| `BBacnetNiagaraLogExportManager` | `BacnetExportTable`, `BacnetExportFolder` |
+| `BBacnetFileExportManager` | `BacnetExportTable`, `BacnetExportFolder` |
+| `BBacnetExportManager` | `BacnetExportTable`, `BacnetExportFolder` |
+
+This separates Workbench manager placement from runtime server objects. The
+server's `BBacnetServerLayer` is a runtime network/protocol layer, not a
+Workbench manager entry in the bacnet-wb descriptor.
+
+The bacnet-rt type inventory additionally names the server-side object family:
+`BacnetDeviceObject`, `BacnetSchedule`, `BacnetTrendLog`,
+`BacnetTrendLogMultiple`, `BacnetNotificationClass`,
+`BacnetEventEnrollment`, `BacnetPointDescriptor`,
+`BacnetAnalogPointDescriptor`, `BacnetAnalogWritableDescriptor`,
+`BacnetBinaryPointDescriptor`, `BacnetBinaryWritableDescriptor`,
+`BacnetMultiStatePointDescriptor`, `BacnetMultiStateWritableDescriptor`,
+`BacnetScheduleDescriptor`, `BacnetEventEnrollmentDescriptor`,
+`BacnetCovWorker`, `BacnetVirtualObject` and
+`LocalBacnetVirtualObject`.
+
 ## Niagara-to-AVIC responsibility map
 
 | Niagara surface | AVIC owner | Port status |
