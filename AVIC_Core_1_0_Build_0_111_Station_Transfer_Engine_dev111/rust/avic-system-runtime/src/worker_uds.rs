@@ -956,7 +956,7 @@ impl DataPlaneEndpointLease for WorkerUdsDataPlaneEndpointLease {
         self.descriptor.clone()
     }
 
-    fn cleanup(mut self: Box<Self>) -> Result<(), &'static str> {
+    fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
         let mut manager = self
             .manager
             .lock()
