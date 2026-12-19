@@ -34,7 +34,6 @@ fn bacnet_manager_tree_identity(id: BacnetManagerId) -> (&'static str, &'static 
         BacnetManagerId::FileExport => ("file-export-manager", "File Export Manager"),
         BacnetManagerId::Export => ("export-manager", "Export Manager"),
         BacnetManagerId::ForeignDevice => ("foreign-device-manager", "Foreign Device Manager"),
-        BacnetManagerId::Server => ("server-layer", "BACnet Server"),
     }
 }
 
