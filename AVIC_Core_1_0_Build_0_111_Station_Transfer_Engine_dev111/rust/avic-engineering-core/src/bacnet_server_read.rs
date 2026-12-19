@@ -1374,5 +1374,4 @@ mod tests {
             Err(BacnetReadPropertyError::InvalidArrayIndex)
         );
     }
-
 }

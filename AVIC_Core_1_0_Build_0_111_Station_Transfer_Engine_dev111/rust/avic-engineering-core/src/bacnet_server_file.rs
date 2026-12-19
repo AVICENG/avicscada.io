@@ -431,8 +431,7 @@ mod tests {
 
     #[test]
     fn reads_stream_window_and_reports_eof() {
-        let (device, snapshot, object) =
-            fixture(BacnetServerFileAccessMethod::Stream, true);
+        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, true);
         let ack = read_file(
             &device,
             &snapshot,
@@ -470,8 +469,7 @@ mod tests {
 
     #[test]
     fn reads_records_without_flattening_record_boundaries() {
-        let (device, snapshot, object) =
-            fixture(BacnetServerFileAccessMethod::Record, true);
+        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Record, true);
         let ack = read_file(
             &device,
             &snapshot,
@@ -496,8 +494,7 @@ mod tests {
 
     #[test]
     fn rejects_stale_binding_wrong_access_and_invalid_windows() {
-        let (device, mut snapshot, object) =
-            fixture(BacnetServerFileAccessMethod::Stream, true);
+        let (device, mut snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, true);
         snapshot.binding.generation = 6;
         assert_eq!(
             read_file(
@@ -511,8 +508,7 @@ mod tests {
             ),
             Err(BacnetFileTransferError::StaleBinding)
         );
-        let (device, snapshot, object) =
-            fixture(BacnetServerFileAccessMethod::Stream, true);
+        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, true);
         assert_eq!(
             read_file(
                 &device,
@@ -553,8 +549,7 @@ mod tests {
 
     #[test]
     fn write_file_returns_revision_fenced_station_plan() {
-        let (device, snapshot, object) =
-            fixture(BacnetServerFileAccessMethod::Stream, false);
+        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, false);
         assert_eq!(
             prepare_write_file(
                 &device,
@@ -590,8 +585,7 @@ mod tests {
 
     #[test]
     fn read_only_export_never_produces_write_plan() {
-        let (device, snapshot, object) =
-            fixture(BacnetServerFileAccessMethod::Stream, true);
+        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, true);
         assert_eq!(
             prepare_write_file(
                 &device,
