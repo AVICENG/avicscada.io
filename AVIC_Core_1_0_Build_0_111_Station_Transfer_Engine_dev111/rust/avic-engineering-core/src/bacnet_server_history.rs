@@ -537,17 +537,24 @@ mod tests {
     fn export_table_materialization_is_atomic_and_removable_by_object_family() {
         let mut exports = crate::bacnet_server_resources::BacnetHistoryExportTable::default();
         exports.insert(descriptor(false, 2)).unwrap();
+        let mut existing_runtime_descriptor = descriptor(false, 2);
+        existing_runtime_descriptor.object_instance = 10;
+        existing_runtime_descriptor.object_name = "existing-runtime".into();
         let mut runtime = BacnetHistoryRuntimeTable::default();
-        runtime.insert_export_table(&exports).unwrap();
-        assert!(runtime.get(BacnetTrendLogKind::TrendLog, 9).is_some());
+        runtime.insert_descriptor(&existing_runtime_descriptor).unwrap();
 
-        let mut duplicate = descriptor(false, 2);
-        duplicate.object_name = "duplicate-runtime".into();
-        exports.insert(duplicate).unwrap();
+        let mut second_export = descriptor(false, 2);
+        second_export.object_instance = 10;
+        second_export.object_name = "second-export".into();
+        exports.insert(second_export).unwrap();
+
+        // Instance 9 would be inserted into the temporary copy before 10
+        // collides. The original runtime table must remain unchanged.
         assert_eq!(runtime.insert_export_table(&exports), Err(BacnetHistoryError::DuplicateBuffer));
         assert_eq!(runtime.buffers.len(), 1);
-        assert!(runtime.remove(BacnetTrendLogKind::TrendLog, 9).is_ok());
-        assert_eq!(runtime.remove(BacnetTrendLogKind::TrendLog, 9), Err(BacnetHistoryError::UnknownBuffer));
+        assert!(runtime.get(BacnetTrendLogKind::TrendLog, 9).is_none());
+        assert!(runtime.remove(BacnetTrendLogKind::TrendLog, 10).is_ok());
+        assert_eq!(runtime.remove(BacnetTrendLogKind::TrendLog, 10), Err(BacnetHistoryError::UnknownBuffer));
     }
 
     #[test]
