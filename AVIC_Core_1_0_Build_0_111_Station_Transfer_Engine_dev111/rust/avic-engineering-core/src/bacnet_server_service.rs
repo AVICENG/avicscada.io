@@ -15,12 +15,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice, BacnetServerValue};
 use crate::bacnet_server_read::{
-    read_property, read_property_multiple, BacnetReadAccessSpecification,
-    BacnetReadPropertyAck, BacnetReadPropertyError, BacnetReadPropertyMultipleAck,
-    BacnetReadPropertyMultipleError, BacnetReadPropertyRequest,
+    read_property, read_property_multiple, BacnetReadAccessSpecification, BacnetReadPropertyAck,
+    BacnetReadPropertyError, BacnetReadPropertyMultipleAck, BacnetReadPropertyMultipleError,
+    BacnetReadPropertyRequest,
 };
 use crate::bacnet_server_write::{
-    write_property, write_property_multiple, BacnetWriteAuditEvent,
+    write_property, write_property_multiple, BacnetServerWriteError, BacnetWriteAuditEvent,
     BacnetWriteAuthorizationRequest, BacnetWritePrincipal, BacnetWritePropertyAck,
     BacnetWritePropertyMultipleAck, BacnetWritePropertyRequest, BacnetServerWriteError,
     BACNET_MAX_WRITE_PROPERTY_MULTIPLE_ITEMS,
@@ -203,14 +203,8 @@ where
                 })
                 .collect::<Vec<_>>();
             Ok(BacnetServerServiceAck::WritePropertyMultiple(
-                write_property_multiple(
-                    device,
-                    principal,
-                    &writes,
-                    &mut authorize,
-                    &mut audit,
-                )
-                .map_err(BacnetServerServiceError::WriteProperty)?,
+                write_property_multiple(device, principal, &writes, &mut authorize, &mut audit)
+                    .map_err(BacnetServerServiceError::WriteProperty)?,
             ))
         }
     }
@@ -287,9 +281,7 @@ mod tests {
 
     #[test]
     fn wpm_bounds_reject_empty_and_excessive_requests() {
-        let empty = BacnetServerServiceRequest::WritePropertyMultiple {
-            writes: Vec::new(),
-        };
+        let empty = BacnetServerServiceRequest::WritePropertyMultiple { writes: Vec::new() };
         assert_eq!(
             empty.validate_bounds(),
             Err(BacnetServerServiceError::EmptyRequest)
