@@ -252,3 +252,8 @@ The typed Notification Class and Event Enrollment tables are now owned by `Bacne
 The manager catalog now exposes distinct create and delete operations for Calendar, Notification Class, Event Enrollment and Trend Log resources, matching the ZIP's separate creator/deletor component inventory. These remain Rust engineering operations; none is mapped to a direct C Worker command. Notification Class deletion is guarded while Event Enrollment descriptors still reference it.
 
 Current boundary: the descriptors and lifecycle contracts do not yet implement BACnet CreateObject/DeleteObject APDUs, EventNotification services, event-state algorithms, acknowledgement tracking, recipient time-window dispatch or a manager UI.
+
+
+## Calendar descriptor transfer (Niagara 4.7)
+
+The Niagara BACnet ZIP inventory identifies a dedicated `BacnetCalendarDescriptor`, `CalendarCreator`, and `CalendarDeletor`; Calendar is modeled as its own BACnet object family (object type 6), not as a generic Schedule or auxiliary-object row. AVIC adds `bacnet_server_calendar.rs` with typed BACnet `CalendarEntry` choices (`date`, `dateRange`, `weekNDay`), wildcard date octets, leap-year/date validation, duplicate-entry checks, inclusive date-range matching, and calendar membership evaluation. The versioned Calendar table is owned by `BacnetServerDevice`, validates folder membership and cross-family Object_Name/Object_Identifier uniqueness, and contributes Calendar object IDs to Device `Object_List`. Calendar removal is a distinct Rust lifecycle operation. This is the AVIC-native descriptor and date-list contract; BACnet ReadProperty/APDU dispatch, calendar service encoding and independent-client interoperability are not implemented by this change.

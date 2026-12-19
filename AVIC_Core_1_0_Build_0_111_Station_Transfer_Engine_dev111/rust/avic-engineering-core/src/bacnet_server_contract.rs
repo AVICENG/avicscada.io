@@ -878,9 +878,18 @@ pub struct BacnetServerDevice {
     /// Typed Event Enrollment descriptors with Notification Class references.
     #[serde(default)]
     pub event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable,
+    /// Typed Calendar object descriptors and BACnet CalendarEntry date lists.
+    #[serde(default)]
+    pub calendars: crate::bacnet_server_calendar::BacnetCalendarTable,
 }
 
 impl BacnetServerDevice {
+    pub fn remove_calendar(
+        &mut self, instance: u32,
+    ) -> Result<crate::bacnet_server_calendar::BacnetCalendarDescriptor, BacnetServerError> {
+        self.calendars.remove(instance).map_err(|_| BacnetServerError::UnknownCalendar)
+    }
+
     pub fn remove_event_enrollment(
         &mut self,
         instance: u32,
@@ -933,6 +942,7 @@ impl BacnetServerDevice {
                 .descriptors
                 .values()
                 .any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
+            || self.calendars.descriptors.values().any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
         {
             return Err(BacnetServerError::FolderNotEmpty);
         }
@@ -961,6 +971,7 @@ impl BacnetServerDevice {
         self.event_enrollments
             .validate(&self.notification_classes)
             .map_err(|_| BacnetServerError::InvalidEventEnrollment)?;
+        self.calendars.validate().map_err(|_| BacnetServerError::InvalidCalendar)?;
         let mut names = BTreeSet::new();
         names.insert(self.object_name.as_str());
         for object in self.export_table.objects.values() {
@@ -1045,6 +1056,11 @@ impl BacnetServerDevice {
                 return Err(BacnetServerError::DuplicateObjectId);
             }
         }
+        for descriptor in self.calendars.descriptors.values() {
+            if descriptor.folder_id.as_ref().is_some_and(|id| !self.export_folders.folders.contains_key(id)) { return Err(BacnetServerError::UnknownFolder); }
+            if !names.insert(descriptor.object_name.as_str()) { return Err(BacnetServerError::DuplicateObjectName); }
+            if !ids.insert(descriptor.id) { return Err(BacnetServerError::DuplicateObjectId); }
+        }
         Ok(())
     }
 
@@ -1080,6 +1096,7 @@ impl BacnetServerDevice {
                     .values()
                     .map(|descriptor| descriptor.id),
             )
+            .chain(self.calendars.descriptors.values().map(|descriptor| descriptor.id))
             .collect::<Vec<_>>();
         objects.sort_unstable();
         let mut result = Vec::with_capacity(objects.len() + 1);
@@ -1125,6 +1142,8 @@ pub enum BacnetServerError {
     NotificationClassInUse,
     UnknownNotificationClass,
     UnknownEventEnrollment,
+    InvalidCalendar,
+    UnknownCalendar,
 }
 
 fn object_key(id: BacnetObjectId) -> String {
@@ -1163,6 +1182,31 @@ mod tests {
             BacnetServerValue::Real(18.0),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn calendar_is_a_distinct_device_object_list_member_and_deletes_by_instance() {
+        let mut device = BacnetServerDevice {
+            device_instance: 1234, object_name: "AVIC-Station".into(), vendor_identifier: 999,
+            vendor_name: "AVIC".into(), model_name: "AVIC Core".into(), firmware_revision: "1".into(),
+            application_software_version: "1".into(), protocol_revision: 24, max_apdu_length_accepted: 1476,
+            segmentation_supported: BacnetSegmentationSupport::Both, export_table: BacnetExportTable::default(),
+            auxiliary_objects: BacnetServerAuxObjectTable::default(), export_folders: BacnetServerExportFolderTable::default(),
+            file_descriptors: BacnetServerFileDescriptorTable::default(),
+            notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
+            calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
+        };
+        device.calendars.insert(crate::bacnet_server_calendar::BacnetCalendarDescriptor {
+            id: BacnetObjectId { object_type: 6, instance: 9 }, object_name: "PublicHolidays".into(), description: String::new(),
+            component: BacnetServerComponentBinding { station_id: "station-1".into(), component_id: "calendar.public".into(), generation: 1 },
+            date_list: vec![crate::bacnet_server_calendar::BacnetCalendarEntry::Date { date: crate::bacnet_server_calendar::BacnetCalendarDate { year: 255, month: 12, day: 25, weekday: 255 } }],
+            folder_id: None, revision: 1,
+        }).unwrap();
+        device.validate().unwrap();
+        assert!(device.object_list().contains(&BacnetObjectId { object_type: 6, instance: 9 }));
+        assert_eq!(device.remove_calendar(9).unwrap().object_name, "PublicHolidays");
+        assert!(!device.object_list().contains(&BacnetObjectId { object_type: 6, instance: 9 }));
     }
 
     #[test]
@@ -1221,6 +1265,7 @@ mod tests {
             notification_classes:
                 crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
+            calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device.export_table.insert(analog_output(2)).unwrap();
