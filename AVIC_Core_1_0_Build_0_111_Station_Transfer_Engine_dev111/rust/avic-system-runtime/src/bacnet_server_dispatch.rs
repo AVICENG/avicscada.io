@@ -99,9 +99,8 @@ impl BacnetServerRuntimeDispatcher {
     /// snapshot; it must not accept a Worker-supplied path.
     pub fn with_file_snapshot_resolver<Resolve>(mut self, resolve: Resolve) -> Self
     where
-        Resolve: FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String>
-            + Send
-            + 'static,
+        Resolve:
+            FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String> + Send + 'static,
     {
         self.file_snapshot = Some(Box::new(resolve));
         self
@@ -259,9 +258,7 @@ fn map_file_read_error(error: BacnetFileTransferError) -> BacnetServerRpcOutcome
         | BacnetFileTransferError::StaleContentRevision
         | BacnetFileTransferError::ReadOnly
         | BacnetFileTransferError::InvalidSnapshot
-        | BacnetFileTransferError::RevisionExhausted => {
-            BacnetServerRpcOutcome::Abort { reason: 0 }
-        }
+        | BacnetFileTransferError::RevisionExhausted => BacnetServerRpcOutcome::Abort { reason: 0 },
     }
 }
 
