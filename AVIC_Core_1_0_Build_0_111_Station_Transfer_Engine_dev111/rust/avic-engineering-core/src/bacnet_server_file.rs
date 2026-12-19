@@ -82,8 +82,6 @@ pub enum BacnetFileWritePlan {
         start_position: u32,
         file_data: Vec<u8>,
         expected_content_revision: u64,
-        /// Number of zero octets Niagara writes before file_data when offset is past EOF.
-        zero_fill_octets: u32,
     },
     Record {
         binding: BacnetServerFileBinding,
@@ -258,6 +256,9 @@ pub fn prepare_write_file(
                 .stream_data
                 .as_ref()
                 .ok_or(BacnetFileTransferError::InvalidSnapshot)?;
+            if start > current.len() {
+                return Err(BacnetFileTransferError::InvalidRange);
+            }
             if file.read_only {
                 return Err(BacnetFileTransferError::ReadOnly);
             }
@@ -269,8 +270,6 @@ pub fn prepare_write_file(
                 start_position: start as u32,
                 file_data,
                 expected_content_revision,
-                zero_fill_octets: u32::try_from(start.saturating_sub(current.len()))
-                    .map_err(|_| BacnetFileTransferError::TransferTooLarge)?,
             })
         }
         BacnetFileWriteRequest::Record { .. } => Err(BacnetFileTransferError::AccessMethodMismatch),
@@ -513,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn write_past_eof_carries_niagara_zero_fill_requirement() {
+    fn rejects_write_start_past_eof_as_niagara_server_does() {
         let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, false);
         assert_eq!(
             prepare_write_file(
@@ -526,12 +525,29 @@ mod tests {
                     expected_content_revision: 3,
                 }
             ),
+            Err(BacnetFileTransferError::InvalidRange)
+        );
+    }
+
+    #[test]
+    fn writing_at_eof_is_append_and_is_accepted() {
+        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, false);
+        assert_eq!(
+            prepare_write_file(
+                &device,
+                &snapshot,
+                BacnetFileWriteRequest::Stream {
+                    object,
+                    start_position: 10,
+                    file_data: b"Z".to_vec(),
+                    expected_content_revision: 3,
+                }
+            ),
             Ok(BacnetFileWritePlan::Stream {
                 binding: snapshot.binding.clone(),
-                start_position: 14,
+                start_position: 10,
                 file_data: b"Z".to_vec(),
                 expected_content_revision: 3,
-                zero_fill_octets: 4,
             })
         );
     }

@@ -403,16 +403,85 @@ The Niagara ZIP inventory contains the dedicated Calendar descriptor and Calenda
 
 ## File ReadFile / WriteFile transfer contract
 
-Niagara's BACnet runtime inventory includes the dedicated ReadFileConfig and WriteFileConfig datatypes, while each exported BACnet File descriptor binds a Station file and declares Stream or Record access. AVIC now has a Rust transfer contract for both modes:
+The supplied Niagara 4.7 `bacnet-rt.jar` was extracted and the bytecode of
+`com.tridium.bacnet.stack.server.FileHandler`,
+`javax.baja.bacnet.export.BBacnetFileDescriptor`,
+`AtomicReadFileRequest` and `AtomicWriteFileRequest` was inspected.
 
-- Stream ReadFile preserves byte offsets, bounded octet windows, EOF indication and content revision.
-- Record ReadFile preserves record boundaries and bounded record windows; it does not flatten records into a byte stream.
-- Every transfer resolves the File Object Identifier and checks the exact Station/file binding, generation and content revision in the immutable Station snapshot. Access-method mismatches, negative offsets (not yet implemented), zero-length windows, oversized windows and out-of-range starts fail closed.
-- WriteFile validates the descriptor's read-only policy and expected content revision, then produces a typed Station-store commit plan. The caller must authorize the principal and atomically apply the plan while rechecking binding generation and content revision. C Worker cannot write a local file or bypass the Station file service.
+The actual server `FileHandler` accepts **Stream Access only** for both
+AtomicReadFile and AtomicWriteFile. Record Access requests are rejected with
+BACnet Error class 5 / code 10 before the descriptor's file method is called.
+The Rust server transfer contract therefore rejects Record requests; Record
+support in a BACnet File descriptor is not evidence that this server handler
+implements Record transfer.
 
-This is the Rust transfer/authority boundary, not the complete network service: BACnet ReadFile/WriteFile APDU decode/encode, transfer segmentation, authenticated IPC, Station file-store adapter, audit integration and live BACnet-client interoperability remain outstanding. Negative offsets are explicitly rejected rather than assigned undocumented semantics.
+For Stream Access, the server:
+- Looks up the BACnet File Object Identifier and returns an object error when
+  the descriptor does not exist.
+- Requires a non-negative start position no greater than the current file size.
+  A position beyond EOF and any negative position are rejected as invalid file
+  start position (Error class 5 / code 11).
+- For ReadFile, rejects requested octet counts above the signed 32-bit range
+  with BACnet Reject. A zero-octet request is not explicitly rejected.
+- For WriteFile, a zero-length octet payload is not explicitly rejected.
+  A read-only underlying file returns write-access-denied (Error class 5 /
+  code 5).
+- Synchronizes on the File Descriptor while performing each read or write.
+- For ReadFile, marks EOF when the remaining available bytes are less than or
+  equal to the requested octet count, and returns the original start position
+  with the data.
 
-## BACnet File Export Manager projection
+Important bytecode distinction: `BBacnetFileDescriptor.writeFile` itself has
+an internal `start == -1` append branch and a zero-fill branch for offsets
+past EOF. However, the network `FileHandler` rejects all negative positions
+and every position greater than the descriptor's current size before invoking
+that method. Those internal branches are therefore not reachable through the
+AtomicWriteFile APDU path. Through the server APDU, writing at exactly EOF is
+the supported append case. AVIC models the reachable network behavior, not
+unreachable helper branches.
+
+AVIC's Rust code remains a validated transfer/authority contract and plan;
+it does not yet commit bytes to the Station File Store. APDU decode/ACK/Error
+encoding, authenticated BACnet-only IPC, atomic Station-store commit with
+generation/revision revalidation, audit integration and live client
+interoperability remain outstanding.
+
+## BACnet File Export Manager — extracted Workbench behavior
+
+The Workbench bytecode for `BBacnetFileExportManager` and its nested
+`Controller`, `Model`, `Learn`, `FileName`, `FileType`, `FileSize`
+and `LastModified` classes is now inspected, not inferred from class names.
+
+- The manager is attached to `BacnetExportTable` and `BacnetExportFolder`.
+  Its Model includes `BBacnetFileDescriptor` and
+  `BIBacnetExportFolder`; the only new learned type is
+  `BBacnetFileDescriptor`.
+- `doDiscover` resolves the Station `file:` space, opens the root path
+  `^`, lists its files and seeds the Learn tree. Directories are expandable
+  and their children are obtained by recursively calling `listFiles()`.
+- The Learn table has four file columns: FileName uses
+  `BIFile.getFileName()`; FileType uses `BIFile.getMimeType()`; FileSize
+  uses `BIFile.getSize()`; LastModified uses
+  `BIFile.getLastModified()`.
+- When a file is learned, `toRow` takes the target export object's object
+  type, asks `BBacnetExportTable.getNextInstance(type)` for the first free
+  instance, sets the default component name from that Object Identifier,
+  stores the file path as `FileExportOrd`, and sets BACnet Object_Name to
+  the file basename.
+- `getNextInstance` scans exported objects of the same object type, sorts
+  their instance numbers and returns the first unoccupied non-negative
+  instance starting at zero; it is not simply max(instance)+1.
+- `isExisting` compares the learned file path Ord with the existing
+  descriptor's object Ord after session-relative normalization.
+- The manager's Controller extends Niagara's FolderController; Discover
+  populates the Learn tree rather than opening a separate page.
+
+AVIC has the descriptor registry and a preliminary metadata row projection,
+but does not yet implement this Station file-space discovery tree, the
+first-free instance allocator, file-Ord identity matching, or the complete
+Workbench manager lifecycle. The manager UI and Station File Store adapter
+remain outstanding.
+
 
 - Niagara 4.7 `bacnet-wb` inventory confirms a dedicated `BBacnetFileExportManager` with `FileExportOrd`, `FileName`, `FileType`, `FileSize` and `LastModified` column classes. The module XML registers this manager against `BacnetExportTable` and `BacnetExportFolder`, with write permission. This is separate from the runtime `BBacnetFileDescriptor` and `ReadFileConfig`/`WriteFileConfig` types.
 - AVIC adds a Rust read-model projection for those five columns. It joins File Object descriptors to Station file metadata by stable station/file/generation binding; BACnet Object_Name remains distinct from the Station FileName. FileType and LastModified are supplied by the Station file service, not guessed from extensions or local clocks. Missing, duplicate or stale metadata fails closed.
