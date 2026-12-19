@@ -7,7 +7,7 @@
 
 use avic_engineering_core::bacnet_server_contract::{
     BacnetObjectId, BacnetServerFileAccessMethod, BacnetServerFileBinding,
-    BacnetServerFileDescriptor,
+    BacnetServerFileDescriptor, BacnetServerValue,
 };
 use avic_engineering_core::bacnet_server_file::{
     BacnetFileContentSnapshot, BacnetFileWriteCommit, BacnetFileWritePlan,
@@ -458,6 +458,30 @@ impl StationBacnetFileStore {
             _ => false,
         };
         if !metadata_change_valid {
+            return Err(StationBacnetFileStoreError::InvalidCommit);
+        }
+        let expected_audit_revision = if truncates {
+            next_revision
+        } else {
+            expected_content_revision
+        };
+        let audit_values_match = match event.property_id {
+            13 => event.previous_value == BacnetServerValue::Boolean(current.descriptor.archive)
+                && event.requested_value == BacnetServerValue::Boolean(candidate.descriptor.archive),
+            28 => event.previous_value == BacnetServerValue::Text(current.descriptor.description.clone())
+                && event.requested_value == BacnetServerValue::Text(candidate.descriptor.description.clone()),
+            77 => event.previous_value == BacnetServerValue::Text(current.descriptor.object_name.clone())
+                && event.requested_value == BacnetServerValue::Text(candidate.descriptor.object_name.clone()),
+            42 => u32::try_from(current.descriptor.file_size)
+                .ok()
+                .is_some_and(|size| event.previous_value == BacnetServerValue::Unsigned(size))
+                && event.requested_value == BacnetServerValue::Unsigned(0),
+            _ => false,
+        };
+        if event.file_id != binding.file_id
+            || event.resulting_content_revision != expected_audit_revision
+            || !audit_values_match
+        {
             return Err(StationBacnetFileStoreError::InvalidCommit);
         }
 
