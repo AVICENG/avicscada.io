@@ -101,8 +101,13 @@ impl BacnetServerRpcRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BacnetServerRpcOutcome {
-    Ack { encoded_value: Value },
-    Error { error_class: u8, error_code: u16 },
+    Ack {
+        encoded_value: Value,
+    },
+    Error {
+        error_class: u8,
+        error_code: u16,
+    },
     WritePropertyMultipleError {
         error_class: u8,
         error_code: u16,
@@ -111,8 +116,12 @@ pub enum BacnetServerRpcOutcome {
         property_id: u32,
         array_index: Option<u32>,
     },
-    Reject { reason: u8 },
-    Abort { reason: u8 },
+    Reject {
+        reason: u8,
+    },
+    Abort {
+        reason: u8,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
