@@ -87,7 +87,9 @@ impl BacnetExportObjectType {
         match self {
             Self::AnalogInput | Self::AnalogOutput | Self::AnalogValue => BacnetValueKind::Real,
             Self::BinaryInput | Self::BinaryOutput | Self::BinaryValue => BacnetValueKind::Boolean,
-            Self::MultiStateInput | Self::MultiStateOutput | Self::MultiStateValue
+            Self::MultiStateInput
+            | Self::MultiStateOutput
+            | Self::MultiStateValue
             | Self::PositiveIntegerValue => BacnetValueKind::Unsigned,
             Self::CharacterStringValue => BacnetValueKind::Text,
             Self::IntegerValue => BacnetValueKind::Signed,
@@ -461,10 +463,7 @@ pub struct BacnetServerComponentBinding {
 
 impl BacnetServerComponentBinding {
     fn validate(&self) -> Result<(), BacnetServerError> {
-        if !valid_id(&self.station_id)
-            || !valid_id(&self.component_id)
-            || self.generation == 0
-        {
+        if !valid_id(&self.station_id) || !valid_id(&self.component_id) || self.generation == 0 {
             return Err(BacnetServerError::InvalidComponentBinding);
         }
         Ok(())
@@ -636,10 +635,7 @@ impl Default for BacnetServerAuxObjectTable {
 }
 
 impl BacnetServerAuxObjectTable {
-    pub fn insert(
-        &mut self,
-        object: BacnetServerAuxObject,
-    ) -> Result<(), BacnetServerError> {
+    pub fn insert(&mut self, object: BacnetServerAuxObject) -> Result<(), BacnetServerError> {
         object.validate()?;
         let key = object_key(object.id);
         if self.objects.contains_key(&key) {
@@ -665,10 +661,7 @@ impl BacnetServerAuxObjectTable {
             .ok_or(BacnetServerError::UnknownObject)
     }
 
-    pub fn get(
-        &self,
-        id: BacnetObjectId,
-    ) -> Result<&BacnetServerAuxObject, BacnetServerError> {
+    pub fn get(&self, id: BacnetObjectId) -> Result<&BacnetServerAuxObject, BacnetServerError> {
         self.objects
             .get(&object_key(id))
             .ok_or(BacnetServerError::UnknownObject)
@@ -743,11 +736,17 @@ impl BacnetServerDevice {
         &mut self,
         folder_id: &str,
     ) -> Result<BacnetServerExportFolder, BacnetServerError> {
-        if self.export_table.objects.values().any(|object| {
-            object.folder_id.as_deref() == Some(folder_id)
-        }) || self.auxiliary_objects.objects.values().any(|object| {
-            object.folder_id.as_deref() == Some(folder_id)
-        }) {
+        if self
+            .export_table
+            .objects
+            .values()
+            .any(|object| object.folder_id.as_deref() == Some(folder_id))
+            || self
+                .auxiliary_objects
+                .objects
+                .values()
+                .any(|object| object.folder_id.as_deref() == Some(folder_id))
+        {
             return Err(BacnetServerError::FolderNotEmpty);
         }
         self.export_folders.remove(folder_id)
@@ -1015,33 +1014,51 @@ mod tests {
             generation: 1,
         };
         let mut text_object = BacnetExportObject::new(
-            BacnetObjectId { object_type: 40, instance: 1 },
+            BacnetObjectId {
+                object_type: 40,
+                instance: 1,
+            },
             BacnetExportObjectType::CharacterStringValue,
             "Mode-Text".into(),
             binding.clone(),
             BacnetServerValue::Text("Occupied".into()),
-        ).unwrap();
-        let outcome = text_object.write_present_value(
-            BacnetServerValue::Text("Unoccupied".into()),
-            BacnetPriority(8),
-        ).unwrap();
+        )
+        .unwrap();
+        let outcome = text_object
+            .write_present_value(
+                BacnetServerValue::Text("Unoccupied".into()),
+                BacnetPriority(8),
+            )
+            .unwrap();
         assert!(outcome.changed);
-        assert_eq!(outcome.present_value, BacnetServerValue::Text("Unoccupied".into()));
+        assert_eq!(
+            outcome.present_value,
+            BacnetServerValue::Text("Unoccupied".into())
+        );
 
         let mut integer_object = BacnetExportObject::new(
-            BacnetObjectId { object_type: 45, instance: 2 },
+            BacnetObjectId {
+                object_type: 45,
+                instance: 2,
+            },
             BacnetExportObjectType::IntegerValue,
             "Mode-Code".into(),
             binding,
             BacnetServerValue::Signed(-12),
-        ).unwrap();
-        assert!(integer_object.write_present_value(
-            BacnetServerValue::Signed(7),
-            BacnetPriority(4),
-        ).unwrap().changed);
+        )
+        .unwrap();
+        assert!(
+            integer_object
+                .write_present_value(BacnetServerValue::Signed(7), BacnetPriority(4),)
+                .unwrap()
+                .changed
+        );
 
         let positive = BacnetExportObject::new(
-            BacnetObjectId { object_type: 48, instance: 3 },
+            BacnetObjectId {
+                object_type: 48,
+                instance: 3,
+            },
             BacnetExportObjectType::PositiveIntegerValue,
             "Counter".into(),
             BacnetPointBinding {
@@ -1050,7 +1067,8 @@ mod tests {
                 generation: 1,
             },
             BacnetServerValue::Unsigned(0),
-        ).unwrap();
+        )
+        .unwrap();
         assert!(positive.object_type.is_commandable());
     }
 
@@ -1058,10 +1076,16 @@ mod tests {
     fn auxiliary_niagara_object_types_match_bacnet_protocol_identifiers() {
         assert_eq!(BacnetServerAuxObjectType::Calendar.protocol_id(), 6);
         assert_eq!(BacnetServerAuxObjectType::EventEnrollment.protocol_id(), 9);
-        assert_eq!(BacnetServerAuxObjectType::NotificationClass.protocol_id(), 15);
+        assert_eq!(
+            BacnetServerAuxObjectType::NotificationClass.protocol_id(),
+            15
+        );
         assert_eq!(BacnetServerAuxObjectType::Schedule.protocol_id(), 17);
         assert_eq!(BacnetServerAuxObjectType::TrendLog.protocol_id(), 20);
-        assert_eq!(BacnetServerAuxObjectType::TrendLogMultiple.protocol_id(), 27);
+        assert_eq!(
+            BacnetServerAuxObjectType::TrendLogMultiple.protocol_id(),
+            27
+        );
     }
 
     #[test]
@@ -1187,16 +1211,20 @@ mod tests {
     #[test]
     fn export_folders_preserve_hierarchy_and_reject_cycles() {
         let mut folders = BacnetServerExportFolderTable::default();
-        folders.insert(BacnetServerExportFolder {
-            folder_id: "plant".into(),
-            display_name: "Plant".into(),
-            parent_folder_id: None,
-        }).unwrap();
-        folders.insert(BacnetServerExportFolder {
-            folder_id: "ahu".into(),
-            display_name: "AHU".into(),
-            parent_folder_id: Some("plant".into()),
-        }).unwrap();
+        folders
+            .insert(BacnetServerExportFolder {
+                folder_id: "plant".into(),
+                display_name: "Plant".into(),
+                parent_folder_id: None,
+            })
+            .unwrap();
+        folders
+            .insert(BacnetServerExportFolder {
+                folder_id: "ahu".into(),
+                display_name: "AHU".into(),
+                parent_folder_id: Some("plant".into()),
+            })
+            .unwrap();
         assert_eq!(
             folders.remove("plant"),
             Err(BacnetServerError::FolderNotEmpty)
@@ -1217,11 +1245,13 @@ mod tests {
             Err(BacnetServerError::UnknownParentFolder)
         );
         assert!(folders.folders.is_empty(), "failed insert must be atomic");
-        folders.insert(BacnetServerExportFolder {
-            folder_id: "one".into(),
-            display_name: "Plant".into(),
-            parent_folder_id: None,
-        }).unwrap();
+        folders
+            .insert(BacnetServerExportFolder {
+                folder_id: "one".into(),
+                display_name: "Plant".into(),
+                parent_folder_id: None,
+            })
+            .unwrap();
         assert_eq!(
             folders.insert(BacnetServerExportFolder {
                 folder_id: "two".into(),
@@ -1259,11 +1289,14 @@ mod tests {
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
         };
-        device.export_folders.insert(BacnetServerExportFolder {
-            folder_id: "ahu".into(),
-            display_name: "AHU".into(),
-            parent_folder_id: None,
-        }).unwrap();
+        device
+            .export_folders
+            .insert(BacnetServerExportFolder {
+                folder_id: "ahu".into(),
+                display_name: "AHU".into(),
+                parent_folder_id: None,
+            })
+            .unwrap();
         let mut point = analog_output(3);
         point.folder_id = Some("ahu".into());
         device.export_table.insert(point).unwrap();
