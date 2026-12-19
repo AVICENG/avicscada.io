@@ -32,7 +32,7 @@ static const char *rpc_text_fixture =
     "\"hour\":13,\"minute\":0,\"second\":0,\"hundredth\":0},"
     "\"status_flags\":5,\"values\":[{\"kind\":\"text\",\"value\":\"AHU-1\"}]"
     "}]}}";
-static const char *rpc_fixture = rpc_fixture_default;
+static const char *rpc_fixture;
 
 int avic_bacnet_server_rpc_call(
     avic_bacnet_telemetry_publisher *publisher,
@@ -176,6 +176,7 @@ static void test_invalid_object_is_protocol_error_without_rpc(void)
 
 int main(void)
 {
+    rpc_fixture = rpc_fixture_default;
     test_by_position_rpc_and_ack_round_trip();
     test_text_log_datum_and_status_flags_are_encoded();
     test_invalid_object_is_protocol_error_without_rpc();
