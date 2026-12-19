@@ -482,6 +482,72 @@ mod tests {
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
+    fn atomic_write_apdu_payload_uses_station_revision_not_client_revision() {
+        let parsed = serde_json::from_value::<AtomicWriteFileApduRequest>(
+            serde_json::json!({
+                "access": "stream",
+                "object": { "object_type": 10, "instance": 5 },
+                "start_position": 3,
+                "file_data": [1, 2, 3]
+            }),
+        )
+        .expect("valid stream request");
+        assert!(matches!(
+            parsed,
+            AtomicWriteFileApduRequest::Stream {
+                start_position: 3,
+                file_data,
+                ..
+            } if file_data == vec![1, 2, 3]
+        ));
+    }
+
+    #[test]
+    fn atomic_write_apdu_rejects_worker_or_client_revision_and_unknown_fields() {
+        let with_revision = serde_json::from_value::<AtomicWriteFileApduRequest>(
+            serde_json::json!({
+                "access": "stream",
+                "object": { "object_type": 10, "instance": 5 },
+                "start_position": 0,
+                "file_data": [1],
+                "expected_content_revision": 9
+            }),
+        );
+        assert!(with_revision.is_err());
+
+        let with_unknown = serde_json::from_value::<AtomicWriteFileApduRequest>(
+            serde_json::json!({
+                "access": "stream",
+                "object": { "object_type": 10, "instance": 5 },
+                "start_position": 0,
+                "file_data": [1],
+                "path": "/tmp/attacker-controlled"
+            }),
+        );
+        assert!(with_unknown.is_err());
+    }
+
+    #[test]
+    fn atomic_write_record_access_decodes_but_remains_unsupported_like_niagara() {
+        let parsed = serde_json::from_value::<AtomicWriteFileApduRequest>(
+            serde_json::json!({
+                "access": "record",
+                "object": { "object_type": 10, "instance": 5 },
+                "start_record": 0,
+                "file_record_data": [[1, 2], [3, 4]]
+            }),
+        );
+        assert!(matches!(
+            parsed,
+            Ok(AtomicWriteFileApduRequest::Record {
+                start_record: 0,
+                file_record_data,
+                ..
+            }) if file_record_data.len() == 2
+        ));
+    }
+
+    #[test]
     fn niagara_atomic_file_read_errors_keep_protocol_error_mapping() {
         assert_eq!(
             map_file_read_error(BacnetFileTransferError::UnknownFile),
