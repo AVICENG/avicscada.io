@@ -104,7 +104,7 @@ pub fn write_property<Authorize, Audit>(
 ) -> Result<BacnetWritePropertyAck, BacnetServerWriteError>
 where
     Authorize: FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String>,
-    Audit: FnMut(&BacnetWriteAuditEvent) -> Result<(), String>,
+    Audit: FnMut(&[BacnetWriteAuditEvent]) -> Result<(), String>,
 {
     let ack = write_property_multiple(
         device,
@@ -164,6 +164,7 @@ where
             return Err(BacnetServerWriteError::InvalidStationFence);
         }
 
+        let point_id = current.point.point_id.clone();
         let auth_request = BacnetWriteAuthorizationRequest {
             principal_id: principal.principal_id.clone(),
             station_id: principal.station_id.clone(),
@@ -186,7 +187,7 @@ where
             station_generation: principal.expected_station_generation,
             lease_epoch: principal.lease_epoch,
             object: request.object,
-            point_id: current.point.point_id.clone(),
+            point_id,
             property_id: request.property_id,
             priority,
             requested_value: request.value.clone(),
@@ -203,9 +204,7 @@ where
 
     // Audit is durable/authoritative in the host service. Do not mutate the
     // export model if any audit append fails.
-    for event in &audit_events {
-        audit(event).map_err(BacnetServerWriteError::AuditUnavailable)?;
-    }
+    audit(&audit_events).map_err(BacnetServerWriteError::AuditUnavailable)?;
 
     next_table.validate()?;
     device.export_table = next_table;
@@ -230,7 +229,7 @@ mod tests {
             application_software_version: "1".into(),
             protocol_revision: 24,
             max_apdu_length_accepted: 1476,
-            segmentation_supported: crate::bacnet_server_contract::BacnetSegmentationSupport::NoSegmentation,
+            segmentation_supported: crate::bacnet_server_contract::BacnetSegmentationSupport::None,
             export_table: Default::default(),
             auxiliary_objects: Default::default(),
             export_folders: Default::default(),
@@ -288,10 +287,11 @@ mod tests {
                 assert_eq!(auth.lease_epoch, 12);
                 Ok(())
             },
-            |event| {
-                assert_eq!(device.export_table.get(event.object).unwrap().present_value, BacnetServerValue::Real(18.0));
-                assert_eq!(event.priority, BacnetPriority(16));
-                audit_count += 1;
+            |events| {
+                assert_eq!(events.len(), 1);
+                assert_eq!(events[0].previous_value, BacnetServerValue::Real(18.0));
+                assert_eq!(events[0].priority, BacnetPriority(16));
+                audit_count += events.len();
                 Ok(())
             },
         ).unwrap();
@@ -379,7 +379,7 @@ mod tests {
             &mut device, &principal(),
             &[request(BacnetServerValue::Real(21.0), Some(8)), request(BacnetServerValue::Real(24.0), Some(4))],
             |_| Ok(()),
-            |_| { calls += 1; if calls == 2 { Err("audit unavailable".into()) } else { Ok(()) } },
+            |events| { calls += events.len(); if calls > 0 { Err("audit unavailable".into()) } else { Ok(()) } },
         );
         assert!(matches!(result, Err(BacnetServerWriteError::AuditUnavailable(_))));
         assert_eq!(device.export_table, before);
