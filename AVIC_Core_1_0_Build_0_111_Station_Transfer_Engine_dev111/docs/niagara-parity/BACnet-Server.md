@@ -27,6 +27,15 @@ Related BACnet configuration object types in the same archive include
 Analog/Binary/Multi-state Input, Output and Value, Device, Calendar,
 Notification Class, Event Enrollment, Schedule, Trend Log and Trend Log Multiple.
 
+The same archive inventory also exposes the export descriptor family:
+`BIBacnetExportObject`, `BIBacnetCovSource`, Analog/Binary/Multi-state
+read-only and writable point descriptors, `BacnetScheduleDescriptor`,
+Integer/Positive Integer/Character String value descriptors, and the
+server-side creator/deletor classes for Calendar, Schedule, Trend Log,
+Notification Class and Event Enrollment. Workbench has three separate export
+manager surfaces: `BBacnetExportManager`, `BBacnetFileExportManager` and
+`BBacnetNiagaraLogExportManager`, plus `BWritableSlotsEditor`.
+
 **Evidence qualification:** the supplied archive inventory establishes the
 module/type/class names and package boundaries. A class name alone does not
 prove the full bytecode algorithm or every property default. Exact behavior
@@ -87,10 +96,10 @@ The initial transfer in `rust/avic-engineering-core/src/bacnet_server_contract.r
 provides:
 
 - BACnet object identity with object-instance range validation.
-- Analog, Binary and Multi-state Input/Output/Value object families.
+- Analog, Binary and Multi-state Input/Output/Value object families, plus Character String Value (40), Integer Value (45) and Positive Integer Value (48) descriptors extracted from the Niagara export type inventory.\n- Typed `Text`, `Signed` and `Unsigned` value support for those added descriptor families; their write operations use the same Rust-owned priority arbitration.
 - Stable Station point binding (Station ID, point ID and generation).
 - Export table uniqueness for Object Identifier and Object Name.
-- BACnet Device Object metadata and deterministic Object_List generation (Device Object first, exported objects in numeric type/instance order).\n- Niagara Export Folder hierarchy and folder references for both point and auxiliary descriptors, including atomic folder creation and safe deletion rules.\n- File object identity (BACnet object type 10) in the auxiliary registry; file content transfer and file services are not implemented.
+- BACnet Device Object metadata and deterministic Object_List generation (Device Object first, exported objects in numeric type/instance order).\n- Niagara Export Folder hierarchy and folder references for both point and auxiliary descriptors, including atomic folder creation and safe deletion rules.\n- File object identity (BACnet object type 10) in the auxiliary registry; file content transfer and file services are not implemented.\n- Distinct Niagara export manager surfaces are documented; manager UI and their file/history transport handlers remain unimplemented.
 - A separate auxiliary-object registry for Calendar, Schedule, Trend Log, Trend Log Multiple, Notification Class and Event Enrollment, each with a stable Station component binding and generation.
 - Auxiliary-object create, lookup, mutable lookup and delete operations keyed by numeric BACnet Object Identifier.
 - A separately versioned auxiliary registry schema; unknown versions fail validation instead of being silently accepted.
