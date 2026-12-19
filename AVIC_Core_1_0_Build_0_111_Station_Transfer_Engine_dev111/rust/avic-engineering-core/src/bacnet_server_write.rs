@@ -453,6 +453,41 @@ mod tests {
     }
 
     #[test]
+    fn write_property_multiple_rolls_back_when_later_authorization_is_denied() {
+        let mut device = device();
+        let before = device.export_table.clone();
+        let mut authorization_calls = 0;
+        let mut audit_called = false;
+        let result = write_property_multiple(
+            &mut device,
+            &principal(),
+            &[
+                request(BacnetServerValue::Real(21.0), Some(8)),
+                request(BacnetServerValue::Real(24.0), Some(4)),
+            ],
+            |_| {
+                authorization_calls += 1;
+                if authorization_calls == 2 {
+                    Err("second point denied".into())
+                } else {
+                    Ok(())
+                }
+            },
+            |_| {
+                audit_called = true;
+                Ok(())
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(BacnetServerWriteError::AuthorizationDenied(_))
+        ));
+        assert_eq!(authorization_calls, 2);
+        assert!(!audit_called);
+        assert_eq!(device.export_table, before);
+    }
+
+    #[test]
     fn write_property_multiple_rolls_back_when_any_audit_append_fails() {
         let mut device = device();
         let before = device.export_table.clone();
