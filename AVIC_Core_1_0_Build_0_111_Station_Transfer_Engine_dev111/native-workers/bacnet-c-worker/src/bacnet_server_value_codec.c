@@ -43,6 +43,57 @@ static int json_time(const json_t *value, BACNET_TIME *time)
         json_octet(value, "hundredths", &time->hundredths);
 }
 
+static int json_schedule_date(const json_t *value, BACNET_DATE *date)
+{
+    json_t *year = json_object_get((json_t *)value, "year");
+    if (!json_is_object(value) || !json_is_integer(year) ||
+        json_integer_value(year) < 1900 || json_integer_value(year) > 2154 ||
+        !json_octet(value, "month", &date->month) ||
+        !json_octet(value, "day", &date->day)) return 0;
+    date->year = (uint16_t)json_integer_value(year);
+    date->wday = 255u;
+    return 1;
+}
+
+static int json_schedule_primitive(
+    const json_t *value, BACNET_PRIMITIVE_DATA_VALUE *primitive)
+{
+    const char *kind;
+    json_t *payload;
+    json_int_t integer;
+    if (!json_is_object(value)) return 0;
+    kind = json_string_value(json_object_get((json_t *)value, "kind"));
+    payload = json_object_get((json_t *)value, "value");
+    if (!kind) return 0;
+    if (strcmp(kind, "boolean") == 0 && json_is_boolean(payload)) {
+        primitive->tag = BACNET_APPLICATION_TAG_BOOLEAN;
+        primitive->type.Boolean = json_is_true(payload);
+    } else if (strcmp(kind, "unsigned") == 0 && json_is_integer(payload)) {
+        integer = json_integer_value(payload);
+        if (integer < 0 || (uint64_t)integer > UINT32_MAX) return 0;
+        primitive->tag = BACNET_APPLICATION_TAG_UNSIGNED_INT;
+        primitive->type.Unsigned_Int = (BACNET_UNSIGNED_INTEGER)integer;
+    } else if (strcmp(kind, "signed") == 0 && json_is_integer(payload)) {
+        integer = json_integer_value(payload);
+        if (integer < INT32_MIN || integer > INT32_MAX) return 0;
+        primitive->tag = BACNET_APPLICATION_TAG_SIGNED_INT;
+        primitive->type.Signed_Int = (int32_t)integer;
+    } else if (strcmp(kind, "real") == 0 && json_is_number(payload)) {
+        double number = json_number_value(payload);
+        if (!isfinite(number) || number > FLT_MAX || number < -FLT_MAX) return 0;
+        primitive->tag = BACNET_APPLICATION_TAG_REAL;
+        primitive->type.Real = (float)number;
+    } else if (strcmp(kind, "enumerated") == 0 && json_is_integer(payload)) {
+        integer = json_integer_value(payload);
+        if (integer < 0 || (uint64_t)integer > UINT32_MAX) return 0;
+        primitive->tag = BACNET_APPLICATION_TAG_ENUMERATED;
+        primitive->type.Enumerated = (uint32_t)integer;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
 static int json_calendar_entry(
     const json_t *value, BACNET_CALENDAR_ENTRY *entry)
 {
@@ -170,6 +221,31 @@ int avic_bacnet_server_encode_read_value(
     } else if (strcmp(kind, "calendar_entry") == 0) {
         if (!json_calendar_entry(payload, &app.type.Calendar_Entry)) return -1;
         app.tag = BACNET_APPLICATION_TAG_CALENDAR_ENTRY;
+    } else if (strcmp(kind, "schedule_date_range") == 0 && json_is_object(payload)) {
+        json_t *start = json_object_get(payload, "start");
+        json_t *end = json_object_get(payload, "end");
+        if (!json_schedule_date(start, &app.type.Date_Range.startdate) ||
+            !json_schedule_date(end, &app.type.Date_Range.enddate)) return -1;
+        app.tag = BACNET_APPLICATION_TAG_DATERANGE;
+    } else if (strcmp(kind, "schedule_time_value") == 0 && json_is_object(payload)) {
+        BACNET_TIME_VALUE time_value = { 0 };
+        json_t *minute = json_object_get(payload, "minute_of_day");
+        json_t *schedule_value = json_object_get(payload, "value");
+        int encoded_length;
+        if (!json_is_integer(minute) || json_integer_value(minute) < 0 ||
+            json_integer_value(minute) > 1439 ||
+            !json_schedule_primitive(schedule_value, &time_value.Value)) return -1;
+        time_value.Time.hour = (uint8_t)(json_integer_value(minute) / 60);
+        time_value.Time.min = (uint8_t)(json_integer_value(minute) % 60);
+        time_value.Time.sec = 0;
+        time_value.Time.hundredths = 0;
+        encoded_length = bacnet_time_value_encode(buffer, &time_value);
+        return encoded_length > 0 && (size_t)encoded_length <= capacity
+            ? encoded_length : -1;
+    } else if (strcmp(kind, "schedule_value") == 0) {
+        if (!json_schedule_primitive(value, (BACNET_PRIMITIVE_DATA_VALUE *)&app.type)) return -1;
+        app.tag = app.type.Enumerated; /* replaced below by the primitive tag */
+        return -1;
     } else {
         return -1;
     }
