@@ -1620,6 +1620,14 @@ mod tests {
             read(PROP_EFFECTIVE_PERIOD, None),
             BacnetReadPropertyValue::ScheduleDateRange(program.effective_period.clone())
         );
+        assert!(matches!(
+            read(PROP_WEEKLY_SCHEDULE, None),
+            BacnetReadPropertyValue::WeeklySchedule(days)
+                if days.len() == 7
+                    && days[0] == vec![BacnetReadPropertyValue::ScheduleTimeValue(
+                        program.weekly_schedule[0].entries[0].clone()
+                    )]
+        ));
         assert_eq!(
             read(PROP_WEEKLY_SCHEDULE, Some(0)),
             BacnetReadPropertyValue::Unsigned(7)
