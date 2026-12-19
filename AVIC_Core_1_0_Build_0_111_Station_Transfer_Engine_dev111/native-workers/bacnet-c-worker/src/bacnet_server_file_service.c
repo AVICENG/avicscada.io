@@ -436,8 +436,9 @@ static void handler_read_property_rust(
                 if (value_length > 0) {
                     int end_length = rp_ack_encode_apdu_object_property_end(
                         request.application_data + value_length);
-                    if (end_length > 0 && (size_t)apdu_length +
-                        (size_t)value_length + (size_t)end_length <= service_data->max_resp) {
+                    if (end_length > 0 && service_data->max_resp > 0 &&
+                        (size_t)apdu_length + (size_t)value_length +
+                        (size_t)end_length <= (size_t)service_data->max_resp) {
                         apdu_length += value_length + end_length;
                     } else {
                         apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
