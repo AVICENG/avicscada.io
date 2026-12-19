@@ -1326,7 +1326,7 @@ impl WorkerNamedPipeEndpointManager {
         self.endpoints.insert(
             binding.worker_id.clone(),
             ActiveWorkerNamedPipeEndpoint {
-                endpoint,
+                endpoint: Arc::new(endpoint),
                 pid,
                 generation: binding.generation,
                 binding_identity: None,

@@ -1623,7 +1623,7 @@ mod tests {
             value: BacnetLogValue::Real(21.5),
         };
         station
-            .append_bacnet_history_record(20, 9, timestamp, &[sample.clone()], 0, 1)
+            .append_bacnet_history_record(20, 9, timestamp, std::slice::from_ref(&sample), 0, 1)
             .unwrap();
 
         let request = BacnetHistoryReadRangeRequest {
