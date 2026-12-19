@@ -44,7 +44,7 @@ pub enum BacnetManagerOwner {
     BacnetFdtFolder,
     BacnetForeignDeviceFolder,
     BacnetLogFolder,
-    BacnetFileFolder,
+    BacnetExportTable,
     BacnetExportFolder,
 }
 
@@ -155,7 +155,10 @@ const BDT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetBdtFolder];
 const FDT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetFdtFolder];
 const FOREIGN_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetForeignDeviceFolder];
 const LOG_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetLogFolder];
-const FILE_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetFileFolder];
+const FILE_OWNERS: &[BacnetManagerOwner] = &[
+    BacnetManagerOwner::BacnetExportTable,
+    BacnetManagerOwner::BacnetExportFolder,
+];
 const EXPORT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetExportFolder];
 
 const DEVICE_OPS: &[BacnetManagerOperation] = &[
@@ -296,7 +299,7 @@ pub const BACNET_MANAGER_CATALOG: &[BacnetManagerDescriptor] = &[
     BacnetManagerDescriptor {
         id: BacnetManagerId::FileExport,
         niagara_reference_class: "BacnetFileExportManager",
-        owners: FILE_OWNER,
+        owners: FILE_OWNERS,
         operations: FILE_OPS,
     },
     BacnetManagerDescriptor {
