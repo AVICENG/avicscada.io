@@ -75,6 +75,8 @@ pub mod supervisor_session_credentials_linux;
 pub mod supervisor_station_transport_linux;
 #[cfg(windows)]
 pub mod supervisor_station_transport_windows;
+/// Typed BACnet server APDU request/response RPC envelope and fencing.
+pub mod bacnet_server_rpc;
 pub mod worker_contract;
 pub mod worker_ingress;
 #[cfg(windows)]
