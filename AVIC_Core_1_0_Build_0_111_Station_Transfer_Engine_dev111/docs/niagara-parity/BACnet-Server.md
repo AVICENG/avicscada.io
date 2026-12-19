@@ -327,3 +327,14 @@ The same Rust resolver now accepts BACnet ReadAccessSpecifications containing on
 
 
 The common identity projection is also available for the other object families included in Device Object.Object_List: Calendar, Schedule, TrendLog, TrendLogMultiple, File, Notification Class, Event Enrollment and the auxiliary descriptor family. For these objects the resolver currently supports Object_Identifier, Object_Name, Object_Type and Description. Resource-specific properties such as Calendar Date_List, Schedule program properties, TrendLog Log_Buffer, File services and event properties remain unsupported until their typed wire-value codecs and service handlers are added; they are not returned as placeholder values.
+
+
+## ReadRange — signed range selection
+
+The Niagara archive separates BACnet runtime history/trend-log classes from Workbench Log Export manager classes. AVIC keeps the Station history store authoritative and materializes bounded TrendLog/TrendLogMultiple runtime buffers from validated Station history bindings; the BACnet-facing buffer is not an independent history source.
+
+The Rust ReadRange projection accepts the three BACnet reference forms used by the implementation: position, sequence number, and timestamp interval. A signed count is preserved: positive counts select forward from the reference, negative counts select backward; returned records remain in chronological order. Position references are resolved against the current retained buffer window, sequence references use actual stored sequence numbers, and time selection is inclusive at both interval boundaries. The ACK reports the first actual returned sequence number, item count, and buffer revision; an empty result has no fabricated cursor.
+
+The buffer rejects zero counts, invalid timestamps/ranges, stale Station binding generations, non-increasing sequence numbers, invalid record shape/status flags, and non-finite numeric values. Rolling buffers evict oldest records only when configured not to stop when full; stop-when-full preserves existing records and stops logging.
+
+**Boundary:** this is the Rust ReadRange selection/ACK data contract only. The confirmed-service APDU decoder/dispatcher, BACnet ReadRange ACK wire encoder, segmentation, and C Worker transport callback are still outstanding. C must receive only the Rust-resolved record batch and encode/send it; it does not own history, sequence allocation, or retention policy.
