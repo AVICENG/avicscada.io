@@ -978,6 +978,31 @@ static void handler_write_property_multiple_rust(
         response_apdu[1] = service_data->invoke_id;
         response_apdu[2] = SERVICE_CONFIRMED_WRITE_PROP_MULTIPLE;
         response_length = 3;
+    } else if (json_is_string(outcome) &&
+        strcmp(json_string_value(outcome), "write_property_multiple_error") == 0) {
+        BACNET_WRITE_PROPERTY_DATA failed = { 0 };
+        json_t *object_type = json_object_get(response, "object_type");
+        json_t *object_instance = json_object_get(response, "object_instance");
+        json_t *property_id = json_object_get(response, "property_id");
+        json_t *array_index = json_object_get(response, "array_index");
+        error_class = json_object_get(response, "error_class");
+        error_code = json_object_get(response, "error_code");
+        if (json_is_integer(object_type) && json_is_integer(object_instance) &&
+            json_is_integer(property_id) && json_is_integer(error_class) &&
+            json_is_integer(error_code)) {
+            failed.object_type = (BACNET_OBJECT_TYPE)json_integer_value(object_type);
+            failed.object_instance = (uint32_t)json_integer_value(object_instance);
+            failed.object_property = (uint32_t)json_integer_value(property_id);
+            failed.array_index = json_is_integer(array_index)
+                ? (uint32_t)json_integer_value(array_index) : BACNET_ARRAY_ALL;
+            failed.error_class = (BACNET_ERROR_CLASS)json_integer_value(error_class);
+            failed.error_code = (BACNET_ERROR_CODE)json_integer_value(error_code);
+            response_length = wpm_error_ack_encode_apdu(
+                response_apdu, service_data->invoke_id, &failed);
+        } else {
+            response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+                ABORT_REASON_OTHER, true);
+        }
     } else if (json_is_string(outcome) && strcmp(json_string_value(outcome), "error") == 0) {
         error_class = json_object_get(response, "error_class");
         error_code = json_object_get(response, "error_code");
