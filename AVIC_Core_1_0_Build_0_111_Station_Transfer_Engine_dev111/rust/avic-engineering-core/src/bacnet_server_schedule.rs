@@ -7,6 +7,7 @@
 //! contract; it does not claim Niagara bytecode equivalence.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use crate::bacnet_server_calendar::{BacnetCalendarDate, BacnetCalendarTable, BACNET_CALENDAR_WILDCARD};
 
 pub const BACNET_SCHEDULE_OBJECT_TYPE: u16 = 17;
 pub const BACNET_SCHEDULE_MAX_INSTANCE: u32 = 4_194_302;
@@ -105,12 +106,13 @@ impl ScheduleDateRange {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ScheduleExceptionDate {
     Date { date: ScheduleDate },
     DateRange { range: ScheduleDateRange },
     WeekNDay { month: u8, week_of_month: u8, day_of_week: u8 },
+    CalendarReference { instance: u32 },
 }
 
 impl ScheduleExceptionDate {
@@ -118,6 +120,10 @@ impl ScheduleExceptionDate {
         match self {
             Self::Date { date } => date.validate(),
             Self::DateRange { range } => range.validate(),
+            Self::CalendarReference { instance } => {
+                if *instance > BACNET_SCHEDULE_MAX_INSTANCE { return Err(ScheduleError::ObjectInstanceOutOfRange); }
+                Ok(())
+            }
             Self::WeekNDay { month, week_of_month, day_of_week } => {
                 if !(1..=12).contains(month) || *week_of_month > 5 || !(1..=7).contains(day_of_week) {
                     return Err(ScheduleError::InvalidWeekNDay);
@@ -195,6 +201,74 @@ impl BacnetScheduleProgram {
         }
         Ok(())
     }
+
+    /// Evaluate using a caller-resolved local Station date/time. Timezone and
+    /// DST conversion are deliberately performed by the Station clock service.
+    pub fn evaluate_at(
+        &self,
+        date: ScheduleDate,
+        weekday: u8,
+        minute_of_day: u16,
+        calendars: &BacnetCalendarTable,
+    ) -> Result<ScheduleValue, ScheduleError> {
+        self.validate()?;
+        date.validate()?;
+        if !(1..=7).contains(&weekday) || minute_of_day > 1439 {
+            return Err(ScheduleError::InvalidEvaluationTime);
+        }
+        if date < self.effective_period.start || date > self.effective_period.end {
+            return Ok(self.schedule_default.clone());
+        }
+        let calendar_date = BacnetCalendarDate {
+            year: u8::try_from(date.year - 1900).map_err(|_| ScheduleError::InvalidEvaluationTime)?,
+            month: date.month,
+            day: date.day,
+            weekday,
+        };
+        let mut selected: Option<(u8, &ScheduleDailyProgram)> = None;
+        for exception in &self.exception_schedule {
+            let mut matches = false;
+            for period in &exception.dates {
+                match period {
+                    ScheduleExceptionDate::CalendarReference { instance } => {
+                        let key = format!("6:{instance}");
+                        let calendar = calendars.descriptors.get(&key)
+                            .ok_or(ScheduleError::UnknownCalendarReference)?;
+                        if calendar.includes(calendar_date).map_err(|_| ScheduleError::InvalidEvaluationTime)? {
+                            matches = true;
+                        }
+                    }
+                    ScheduleExceptionDate::Date { date: special } => matches |= *special == date,
+                    ScheduleExceptionDate::DateRange { range } => matches |= range.start <= date && date <= range.end,
+                    ScheduleExceptionDate::WeekNDay { month, week_of_month, day_of_week } => {
+                        matches |= *month == date.month && *day_of_week == weekday
+                            && (*week_of_month == 0
+                                || (*week_of_month == 5 && date.day + 7 > days_in_month(date.year, date.month))
+                                || ((date.day - 1) / 7 + 1) == *week_of_month);
+                    }
+                }
+            }
+            if matches && selected.as_ref().map_or(true, |(priority, _)| exception.event_priority < *priority) {
+                selected = Some((exception.event_priority, &exception.daily_program));
+            }
+        }
+        let daily = selected.map(|(_, program)| program)
+            .unwrap_or(&self.weekly_schedule[usize::from(weekday - 1)]);
+        Ok(daily.entries.iter().rev()
+            .find(|entry| entry.minute_of_day <= minute_of_day)
+            .map(|entry| entry.value.clone())
+            .unwrap_or_else(|| self.schedule_default.clone()))
+    }
+}
+
+fn days_in_month(year: u16, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if year % 400 == 0 || (year % 4 == 0 && year % 100 != 0) => 29,
+        2 => 28,
+        _ => 0,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,7 +276,7 @@ pub enum ScheduleError {
     InvalidDate, InvalidDateRange, InvalidWeekNDay, InvalidTime, ValueTypeMismatch, NonFiniteReal,
     TooManyDailyEntries, TimesNotStrictlyIncreasing, InvalidExceptionDates,
     TooManyExceptions, InvalidPriority, InvalidTargetReferences, DuplicateTargetReference,
-    ObjectInstanceOutOfRange, SelfReference,
+    ObjectInstanceOutOfRange, SelfReference, InvalidEvaluationTime, UnknownCalendarReference,
 }
 
 #[cfg(test)]
