@@ -1421,9 +1421,11 @@ impl StationRuntime {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
         exports.validate().map_err(StationHistoryError::Resource)?;
-        if exports.descriptors.values().any(|descriptor| {
-            descriptor.log_kind == BacnetTrendLogKind::TrendLogMultiple
-        }) {
+        if exports
+            .descriptors
+            .values()
+            .any(|descriptor| descriptor.log_kind == BacnetTrendLogKind::TrendLogMultiple)
+        {
             return Err(StationHistoryError::UnsupportedLogKind);
         }
         if exports.descriptors.values().any(|descriptor| {
