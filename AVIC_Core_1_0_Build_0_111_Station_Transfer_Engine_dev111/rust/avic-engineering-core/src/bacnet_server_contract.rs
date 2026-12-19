@@ -377,6 +377,78 @@ impl BacnetExportTable {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetSegmentationSupport {
+    None,
+    Transmit,
+    Receive,
+    Both,
+}
+
+/// BACnet Device Object identity and the exported Station object database.
+/// Device Object itself is synthesized and is not duplicated in the export table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetServerDevice {
+    pub device_instance: u32,
+    pub object_name: String,
+    pub vendor_identifier: u16,
+    pub vendor_name: String,
+    pub model_name: String,
+    pub firmware_revision: String,
+    pub application_software_version: String,
+    pub protocol_revision: u8,
+    pub max_apdu_length_accepted: u16,
+    pub segmentation_supported: BacnetSegmentationSupport,
+    pub export_table: BacnetExportTable,
+}
+
+impl BacnetServerDevice {
+    pub fn validate(&self) -> Result<(), BacnetServerError> {
+        if self.device_instance > BACNET_MAX_OBJECT_INSTANCE {
+            return Err(BacnetServerError::ObjectInstanceOutOfRange);
+        }
+        if self.object_name.trim().is_empty()
+            || self.object_name.len() > 255
+            || self.vendor_name.trim().is_empty()
+            || self.model_name.trim().is_empty()
+            || self.max_apdu_length_accepted < 50
+        {
+            return Err(BacnetServerError::InvalidDeviceObject);
+        }
+        self.export_table.validate()?;
+        if self
+            .export_table
+            .objects
+            .values()
+            .any(|object| object.object_name == self.object_name)
+        {
+            return Err(BacnetServerError::DuplicateObjectName);
+        }
+        Ok(())
+    }
+
+    /// Device Object is always first; the remaining Object_List entries are
+    /// emitted in numeric (object type, instance) order, not string-key order.
+    pub fn object_list(&self) -> Vec<BacnetObjectId> {
+        let mut objects = self
+            .export_table
+            .objects
+            .values()
+            .map(|object| object.id)
+            .collect::<Vec<_>>();
+        objects.sort_unstable();
+        let mut result = Vec::with_capacity(objects.len() + 1);
+        result.push(BacnetObjectId {
+            object_type: 8,
+            instance: self.device_instance,
+        });
+        result.extend(objects);
+        result
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetServerError {
     ObjectInstanceOutOfRange,
@@ -468,6 +540,34 @@ mod tests {
                 .unwrap()
                 .object_name,
             "SupplyTemp7"
+        );
+    }
+
+    #[test]
+    fn device_object_list_contains_device_and_numeric_sorted_exports() {
+        let mut device = BacnetServerDevice {
+            device_instance: 1234,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: BacnetSegmentationSupport::Both,
+            export_table: BacnetExportTable::default(),
+        };
+        device.export_table.insert(analog_output(10)).unwrap();
+        device.export_table.insert(analog_output(2)).unwrap();
+        device.validate().unwrap();
+        assert_eq!(
+            device.object_list(),
+            vec![
+                BacnetObjectId { object_type: 8, instance: 1234 },
+                BacnetObjectId { object_type: 1, instance: 2 },
+                BacnetObjectId { object_type: 1, instance: 10 },
+            ]
         );
     }
 
