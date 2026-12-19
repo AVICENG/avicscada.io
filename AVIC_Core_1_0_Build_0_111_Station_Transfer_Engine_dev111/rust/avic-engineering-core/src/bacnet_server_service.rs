@@ -22,7 +22,7 @@ use crate::bacnet_server_read::{
 use crate::bacnet_server_write::{
     write_property, write_property_multiple, BacnetServerWriteError, BacnetWriteAuditEvent,
     BacnetWriteAuthorizationRequest, BacnetWritePrincipal, BacnetWritePropertyAck,
-    BacnetWritePropertyMultipleAck, BacnetWritePropertyRequest, BacnetServerWriteError,
+    BacnetWritePropertyMultipleAck, BacnetWritePropertyRequest,
     BACNET_MAX_WRITE_PROPERTY_MULTIPLE_ITEMS,
 };
 
