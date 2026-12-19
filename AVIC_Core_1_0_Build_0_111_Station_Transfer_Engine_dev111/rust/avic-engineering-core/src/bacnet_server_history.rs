@@ -283,7 +283,7 @@ impl BacnetHistoryBuffer {
         start: i32,
         count: u32,
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
-        if count == 0 || count > self.buffer_size {
+        if count == 0 {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
         let len = self.records.len() as i64;
@@ -313,7 +313,7 @@ impl BacnetHistoryBuffer {
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
         start.validate()?;
         end.validate()?;
-        if start > end || count == 0 || count > self.buffer_size {
+        if start > end || count == 0 {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
         Ok(self
@@ -330,7 +330,7 @@ impl BacnetHistoryBuffer {
         reference: u64,
         count: u32,
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
-        if count == 0 || count > self.buffer_size {
+        if count == 0 {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
         let matching = self
