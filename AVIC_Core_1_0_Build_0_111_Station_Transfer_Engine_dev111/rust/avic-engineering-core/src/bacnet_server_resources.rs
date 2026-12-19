@@ -272,7 +272,7 @@ impl BacnetScheduleExportTable {
 #[serde(deny_unknown_fields)]
 pub struct BacnetHistoryExportTable {
     pub schema_version: u16,
-    pub descriptors: BTreeMap<(u16, u32), BacnetHistoryExportDescriptor>,
+    pub descriptors: BTreeMap<String, BacnetHistoryExportDescriptor>,
 }
 
 impl Default for BacnetHistoryExportTable {
@@ -284,7 +284,7 @@ impl Default for BacnetHistoryExportTable {
 impl BacnetHistoryExportTable {
     pub fn insert(&mut self, descriptor: BacnetHistoryExportDescriptor) -> Result<(), BacnetResourceError> {
         descriptor.validate()?;
-        let key = (descriptor.log_kind.object_type_id(), descriptor.object_instance);
+        let key = format!("{}:{}", descriptor.log_kind.object_type_id(), descriptor.object_instance);
         if self.descriptors.contains_key(&key) {
             return Err(BacnetResourceError::DuplicateObjectInstance);
         }
@@ -296,7 +296,7 @@ impl BacnetHistoryExportTable {
     }
 
     pub fn remove(&mut self, kind: BacnetTrendLogKind, instance: u32) -> Result<BacnetHistoryExportDescriptor, BacnetResourceError> {
-        self.descriptors.remove(&(kind.object_type_id(), instance)).ok_or(BacnetResourceError::UnknownObject)
+        self.descriptors.remove(&format!("{}:{}", kind.object_type_id(), instance)).ok_or(BacnetResourceError::UnknownObject)
     }
 
     pub fn validate(&self) -> Result<(), BacnetResourceError> {
@@ -306,7 +306,7 @@ impl BacnetHistoryExportTable {
         let mut names = std::collections::BTreeSet::new();
         for (key, descriptor) in &self.descriptors {
             descriptor.validate()?;
-            if *key != (descriptor.log_kind.object_type_id(), descriptor.object_instance) {
+            if key != &format!("{}:{}", descriptor.log_kind.object_type_id(), descriptor.object_instance) {
                 return Err(BacnetResourceError::ObjectKeyMismatch);
             }
             if !names.insert(descriptor.object_name.as_str()) {
