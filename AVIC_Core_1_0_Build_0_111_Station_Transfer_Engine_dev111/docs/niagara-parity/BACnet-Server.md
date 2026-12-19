@@ -610,3 +610,9 @@ as one durable unit.
 - Station accepts the validated Niagara Log Export table only while Prepared and rejects any history binding whose Station ID or Generation differs from the active deployment.
 - The Station history sampler appends records through `append_bacnet_history_record`; each sample is checked against the exact configured history identity and Generation before the buffer changes.
 - A Generation transition discards the old in-memory TrendLog buffers. This is deliberately separate from the durable History Archive: persistent archive recovery/retention and production sampler scheduling still need integration.
+
+## Niagara LogRecord wire-shape verification
+
+- Re-inspected the actual Niagara 4.7 `BBacnetLogRecord.writeAsn/writeLogDatum` bytecode in `bacnet-rt.jar`. A LogRecord always writes DateTime [0], LogDatum [1], and StatusFlags [2], including a zero-valued StatusFlags bit string.
+- Corrected the C bridge to consume Rust's actual internally tagged `BacnetLogValue` JSON shape (`kind` + `value`), not an invented externally tagged shape.
+- Text values now use Niagara's LogDatum ANY [10] choice containing an application CharacterString. Null, Boolean, Real, Enumerated, Unsigned and Signed use their corresponding context choices. The C fixture now uses the exact Rust serde representation and exercises Text + nonzero StatusFlags.

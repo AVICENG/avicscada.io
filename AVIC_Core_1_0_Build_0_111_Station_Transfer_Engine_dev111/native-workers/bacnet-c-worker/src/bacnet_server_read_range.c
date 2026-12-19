@@ -8,6 +8,7 @@
 #include "bacnet/bacapp.h"
 #include "bacnet/bacdcode.h"
 #include "bacnet/bacdef.h"
+#include "bacnet/bacenum.h"
 #include "bacnet/bacstr.h"
 #include "bacnet/datetime.h"
 #include "bacnet/readrange.h"
@@ -87,8 +88,10 @@ static int encode_log_record(
     BACNET_DATE_TIME date_time = { 0 };
     BACNET_BIT_STRING status_bits;
     json_t *datum;
+    json_t *datum_kind;
     const char *datum_type;
     json_t *datum_value;
+    BACNET_CHARACTER_STRING text_value;
     int length = 0;
     json_int_t status_value;
 
@@ -124,12 +127,11 @@ static int encode_log_record(
     date_time.time.hundredths = (uint8_t)json_integer_value(hundredth);
 
     datum = json_array_get(values, 0);
-    if (!json_is_object(datum) || json_object_size(datum) != 1u) return 0;
-    void *iterator = json_object_iter(datum);
-    if (!iterator) return 0;
-    datum_type = json_object_iter_key(iterator);
-    datum_value = json_object_iter_value(iterator);
-    if (!datum_type || !datum_value) return 0;
+    if (!json_is_object(datum) || json_object_size(datum) != 2u) return 0;
+    datum_kind = json_object_get(datum, "kind");
+    datum_value = json_object_get(datum, "value");
+    if (!json_is_string(datum_kind) || !datum_value) return 0;
+    datum_type = json_string_value(datum_kind);
 
     length += bacapp_encode_context_datetime(apdu + length, 0, &date_time);
     length += encode_opening_tag(apdu + length, 1);
@@ -159,18 +161,24 @@ static int encode_log_record(
         json_int_t value = json_integer_value(datum_value);
         if (value < INT32_MIN || value > INT32_MAX) return 0;
         length += encode_context_signed(apdu + length, 5, (int32_t)value);
+    } else if (strcmp(datum_type, "text") == 0 && json_is_string(datum_value)) {
+        size_t text_length = json_string_length(datum_value);
+        const char *text = json_string_value(datum_value);
+        if (text_length > 1024u || memchr(text, '\\0', text_length) != NULL ||
+            !characterstring_init(&text_value, CHARACTER_UTF8, text, text_length)) {
+            return 0;
+        }
+        length += encode_opening_tag(apdu + length, 10);
+        length += encode_application_character_string(apdu + length, &text_value);
+        length += encode_closing_tag(apdu + length, 10);
     } else {
-        /* TrendLog's LogDatum CHOICE has no generic text member. Do not
-         * silently invent a wire encoding for a Station value. */
         return 0;
     }
     length += encode_closing_tag(apdu + length, 1);
-    if (status_value != 0) {
-        bitstring_init(&status_bits);
-        bitstring_set_bits_used(&status_bits, 1, 4);
-        bitstring_set_octet(&status_bits, 0, (uint8_t)status_value);
-        length += encode_context_bitstring(apdu + length, 2, &status_bits);
-    }
+    bitstring_init(&status_bits);
+    bitstring_set_bits_used(&status_bits, 1, 4);
+    bitstring_set_octet(&status_bits, 0, (uint8_t)status_value);
+    length += encode_context_bitstring(apdu + length, 2, &status_bits);
     if (length <= 0 || (size_t)length > capacity) return 0;
     *encoded_length = (size_t)length;
     return 1;
