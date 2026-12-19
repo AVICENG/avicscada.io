@@ -811,7 +811,10 @@ impl BacnetServerFileDescriptorTable {
             .ok_or(BacnetServerError::UnknownObject)
     }
 
-    pub fn get(&self, id: BacnetObjectId) -> Result<&BacnetServerFileDescriptor, BacnetServerError> {
+    pub fn get(
+        &self,
+        id: BacnetObjectId,
+    ) -> Result<&BacnetServerFileDescriptor, BacnetServerError> {
         self.objects
             .get(&object_key(id))
             .ok_or(BacnetServerError::UnknownObject)
@@ -1280,10 +1283,7 @@ mod tests {
             export_folders: BacnetServerExportFolderTable::default(),
             file_descriptors: BacnetServerFileDescriptorTable::default(),
         };
-        device
-            .file_descriptors
-            .insert(file_descriptor(5))
-            .unwrap();
+        device.file_descriptors.insert(file_descriptor(5)).unwrap();
         device.validate().unwrap();
         assert_eq!(
             device.object_list(),
