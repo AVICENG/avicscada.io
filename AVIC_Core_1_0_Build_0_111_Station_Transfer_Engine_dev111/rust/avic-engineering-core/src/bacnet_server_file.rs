@@ -766,8 +766,7 @@ mod tests {
 
     #[test]
     fn atomic_write_rejects_minus_one_append_sentinel_on_niagara_server_path() {
-        let (device, snapshot, object) =
-            fixture(BacnetServerFileAccessMethod::Stream, false);
+        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, false);
         assert_eq!(
             prepare_write_file(
                 &device,
