@@ -297,8 +297,8 @@ pub fn commit_write_file(
                 .checked_add(1)
                 .ok_or(BacnetFileTransferError::RevisionExhausted)?;
             let mut next_descriptor = descriptor.clone();
-            next_descriptor.file_size = u64::try_from(next_len)
-                .map_err(|_| BacnetFileTransferError::TransferTooLarge)?;
+            next_descriptor.file_size =
+                u64::try_from(next_len).map_err(|_| BacnetFileTransferError::TransferTooLarge)?;
             next_descriptor.content_revision = next_revision;
             next_descriptor.modification_date = modification_date;
             next_descriptor.modification_time = modification_time;
@@ -316,9 +316,7 @@ pub fn commit_write_file(
                 snapshot: next_snapshot,
             })
         }
-        BacnetFileWritePlan::Record { .. } => {
-            Err(BacnetFileTransferError::AccessMethodMismatch)
-        }
+        BacnetFileWritePlan::Record { .. } => Err(BacnetFileTransferError::AccessMethodMismatch),
     }
 }
 
@@ -615,8 +613,18 @@ mod tests {
             &descriptor,
             &snapshot,
             plan,
-            BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
-            BacnetTime { hour: 14, minute: 30, second: 0, hundredths: 0 },
+            BacnetCalendarDate {
+                year: 126,
+                month: 12,
+                day: 19,
+                weekday: 6,
+            },
+            BacnetTime {
+                hour: 14,
+                minute: 30,
+                second: 0,
+                hundredths: 0,
+            },
         )
         .unwrap();
         assert_eq!(
@@ -662,8 +670,7 @@ mod tests {
 
     #[test]
     fn commit_write_rejects_stale_revision_and_binding_without_mutation() {
-        let (device, snapshot, object) =
-            fixture(BacnetServerFileAccessMethod::Stream, false);
+        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, false);
         let descriptor = file_descriptor(&device, object).unwrap().clone();
         let plan = BacnetFileWritePlan::Stream {
             binding: snapshot.binding.clone(),
@@ -704,8 +711,18 @@ mod tests {
                 &descriptor,
                 &stale,
                 plan,
-                BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
-                BacnetTime { hour: 14, minute: 30, second: 0, hundredths: 0 },
+                BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 19,
+                    weekday: 6,
+                },
+                BacnetTime {
+                    hour: 14,
+                    minute: 30,
+                    second: 0,
+                    hundredths: 0,
+                },
             ),
             Err(BacnetFileTransferError::StaleBinding)
         );
