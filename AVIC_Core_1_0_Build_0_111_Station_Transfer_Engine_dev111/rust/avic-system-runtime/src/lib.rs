@@ -13,6 +13,8 @@ pub mod command_ledger;
 // public Command Gateway yet. Keep its implementation compiled and tested without
 // treating this incomplete integration seam as a production dispatch API.
 pub mod bacnet_server_dispatch;
+/// Typed BACnet server APDU request/response RPC envelope and fencing.
+pub mod bacnet_server_rpc;
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
 pub mod command_uds;
@@ -76,8 +78,6 @@ pub mod supervisor_session_credentials_linux;
 pub mod supervisor_station_transport_linux;
 #[cfg(windows)]
 pub mod supervisor_station_transport_windows;
-/// Typed BACnet server APDU request/response RPC envelope and fencing.
-pub mod bacnet_server_rpc;
 pub mod worker_contract;
 pub mod worker_ingress;
 #[cfg(windows)]

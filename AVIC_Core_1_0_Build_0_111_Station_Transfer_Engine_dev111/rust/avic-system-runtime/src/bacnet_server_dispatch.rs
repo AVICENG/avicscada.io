@@ -37,8 +37,7 @@ pub struct BacnetServerRuntimeDispatcher {
     >,
     authorize_peer:
         Box<dyn FnMut(&BacnetWritePrincipal, &BacnetServerRpcRequest) -> Result<(), String> + Send>,
-    authorize_write:
-        Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>,
+    authorize_write: Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>,
     durable_commit:
         Box<dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send>,
 }
@@ -170,7 +169,8 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         };
 
         if is_write {
-            if audit_events.is_empty() || (self.durable_commit)(&candidate, &audit_events).is_err() {
+            if audit_events.is_empty() || (self.durable_commit)(&candidate, &audit_events).is_err()
+            {
                 return response(BacnetServerRpcOutcome::Abort { reason: 0 });
             }
             self.device = candidate;

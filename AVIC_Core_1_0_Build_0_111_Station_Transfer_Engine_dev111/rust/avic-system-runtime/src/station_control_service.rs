@@ -1412,10 +1412,8 @@ fn run_owner(
                 binding,
                 response,
             } => {
-                let active = runtime.active_worker_ingress_binding(
-                    binding.worker_id(),
-                    clock.now_ms(),
-                );
+                let active =
+                    runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
                 let binding_is_current = active.as_ref().is_some_and(|current| {
                     current.worker_id() == binding.worker_id()
                         && current.generation() == binding.generation()

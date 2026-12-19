@@ -76,12 +76,21 @@ impl BacnetServerRpcRequest {
             .decoded_request
             .as_object()
             .ok_or(BacnetServerRpcError::InvalidDecodedRequest)?;
-        if object.keys().any(|key| matches!(
-            key.as_str(),
-            "principal" | "principal_id" | "role" | "permissions" |
-            "lease" | "lease_id" | "authority" | "authority_token" |
-            "generation" | "worker_epoch"
-        )) {
+        if object.keys().any(|key| {
+            matches!(
+                key.as_str(),
+                "principal"
+                    | "principal_id"
+                    | "role"
+                    | "permissions"
+                    | "lease"
+                    | "lease_id"
+                    | "authority"
+                    | "authority_token"
+                    | "generation"
+                    | "worker_epoch"
+            )
+        }) {
             return Err(BacnetServerRpcError::UntrustedAuthorityField);
         }
         Ok(())
@@ -239,9 +248,15 @@ mod tests {
             Err(BacnetServerRpcError::InvalidDeadline)
         );
         request.deadline_budget_ms = BACNET_SERVER_RPC_MAX_DEADLINE_MS + 1;
-        assert_eq!(request.validate(), Err(BacnetServerRpcError::InvalidDeadline));
+        assert_eq!(
+            request.validate(),
+            Err(BacnetServerRpcError::InvalidDeadline)
+        );
         request.deadline_budget_ms = 100;
         request.source_port = 0;
-        assert_eq!(request.validate(), Err(BacnetServerRpcError::InvalidTransportSource));
+        assert_eq!(
+            request.validate(),
+            Err(BacnetServerRpcError::InvalidTransportSource)
+        );
     }
 }
