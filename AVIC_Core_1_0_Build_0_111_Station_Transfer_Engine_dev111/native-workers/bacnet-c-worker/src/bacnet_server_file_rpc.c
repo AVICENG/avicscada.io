@@ -118,6 +118,34 @@ static int encode_rust_ack(
     }
 }
 
+/* Keep malformed/unsupported Atomic File APDUs aligned with Niagara
+ * FileHandler protocol errors instead of collapsing every decode failure
+ * into REJECT-MISSING-REQUIRED-PARAMETER. */
+static json_t *decode_error_response(avic_bacnet_file_decode_status_t status)
+{
+    switch (status) {
+    case AVIC_BACNET_FILE_DECODE_INCONSISTENT_OBJECT_TYPE:
+        return json_pack("{s:s,s:i,s:i}",
+            "outcome", "error", "error_class", 1, "error_code", 31);
+    case AVIC_BACNET_FILE_DECODE_ACCESS_METHOD_MISMATCH:
+        return json_pack("{s:s,s:i,s:i}",
+            "outcome", "error", "error_class", 5, "error_code", 10);
+    case AVIC_BACNET_FILE_DECODE_INVALID_START_POSITION:
+        return json_pack("{s:s,s:i,s:i}",
+            "outcome", "error", "error_class", 5, "error_code", 11);
+    case AVIC_BACNET_FILE_DECODE_TRANSFER_TOO_LARGE:
+        return json_pack("{s:s,s:i}",
+            "outcome", "reject", "reason", 6);
+    case AVIC_BACNET_FILE_DECODE_INVALID_ENCODING:
+        return json_pack("{s:s,s:i}",
+            "outcome", "reject", "reason", 4);
+    case AVIC_BACNET_FILE_DECODE_INVALID_ARGUMENT:
+    case AVIC_BACNET_FILE_DECODE_OK:
+    default:
+        return json_pack("{s:s,s:i}", "outcome", "abort", "reason", 0);
+    }
+}
+
 int avic_bacnet_server_file_rpc_dispatch(
     avic_bacnet_telemetry_publisher *publisher,
     uint8_t invoke_id,
@@ -159,7 +187,11 @@ int avic_bacnet_server_file_rpc_dispatch(
     } else {
         return 0;
     }
-    if (decode_status != AVIC_BACNET_FILE_DECODE_OK || !payload)
+    if (decode_status != AVIC_BACNET_FILE_DECODE_OK) {
+        *rpc_response = decode_error_response(decode_status);
+        return *rpc_response ? 1 : 0;
+    }
+    if (!payload)
         return 0;
     status = avic_bacnet_server_rpc_call(
         publisher, invoke_id, source, source_port, service, payload, rpc_response);
