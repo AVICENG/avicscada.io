@@ -64,7 +64,8 @@ pub struct BacnetReadPropertyAck {
     pub value: BacnetReadPropertyValue,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BacnetReadPropertyError {
     InvalidDeviceObject,
     UnknownObject,
@@ -197,6 +198,98 @@ pub fn read_property(
     })
 }
 
+/// BACnet ReadAccessSpecification: one object and its requested properties.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetReadAccessSpecification {
+    pub object: BacnetObjectId,
+    pub properties: Vec<BacnetPropertyReference>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetPropertyReference {
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum BacnetReadPropertyResult {
+    Value { ack: BacnetReadPropertyAck },
+    Error {
+        object: BacnetObjectId,
+        property_id: u32,
+        array_index: Option<u32>,
+        error: BacnetReadPropertyError,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetReadPropertyMultipleAck {
+    pub results: Vec<BacnetReadPropertyResult>,
+    pub property_result_count: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetReadPropertyMultipleError {
+    EmptySpecification,
+    EmptyPropertyList,
+    TooManyObjects,
+    TooManyProperties,
+}
+
+pub const BACNET_RPM_MAX_OBJECTS: usize = 256;
+pub const BACNET_RPM_MAX_PROPERTY_RESULTS: usize = 4096;
+
+/// Resolve ReadPropertyMultiple without losing per-property BACnet errors.
+/// A failed property does not discard successful siblings in the same ACK.
+pub fn read_property_multiple(
+    device: &BacnetServerDevice,
+    specifications: &[BacnetReadAccessSpecification],
+) -> Result<BacnetReadPropertyMultipleAck, BacnetReadPropertyMultipleError> {
+    if specifications.is_empty() {
+        return Err(BacnetReadPropertyMultipleError::EmptySpecification);
+    }
+    if specifications.len() > BACNET_RPM_MAX_OBJECTS {
+        return Err(BacnetReadPropertyMultipleError::TooManyObjects);
+    }
+    if specifications.iter().any(|specification| specification.properties.is_empty()) {
+        return Err(BacnetReadPropertyMultipleError::EmptyPropertyList);
+    }
+    let count = specifications.iter().try_fold(0usize, |total, specification| {
+        total.checked_add(specification.properties.len())
+    }).ok_or(BacnetReadPropertyMultipleError::TooManyProperties)?;
+    if count > BACNET_RPM_MAX_PROPERTY_RESULTS {
+        return Err(BacnetReadPropertyMultipleError::TooManyProperties);
+    }
+
+    let mut results = Vec::with_capacity(count);
+    for specification in specifications {
+        for property in &specification.properties {
+            let request = BacnetReadPropertyRequest {
+                object: specification.object,
+                property_id: property.property_id,
+                array_index: property.array_index,
+            };
+            results.push(match read_property(device, request) {
+                Ok(ack) => BacnetReadPropertyResult::Value { ack },
+                Err(error) => BacnetReadPropertyResult::Error {
+                    object: specification.object,
+                    property_id: property.property_id,
+                    array_index: property.array_index,
+                    error,
+                },
+            });
+        }
+    }
+    Ok(BacnetReadPropertyMultipleAck {
+        property_result_count: results.len() as u32,
+        results,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,6 +382,60 @@ mod tests {
         assert_eq!(read_property(&device, BacnetReadPropertyRequest {
             object: id, property_id: PROP_STATUS_FLAGS, array_index: None,
         }).unwrap().value, BacnetReadPropertyValue::BitString([false, false, false, false]));
+    }
+
+    #[test]
+    fn read_property_multiple_preserves_successes_and_per_property_errors() {
+        let device = device();
+        let point = BacnetObjectId { object_type: 1, instance: 7 };
+        let response = read_property_multiple(&device, &[
+            BacnetReadAccessSpecification {
+                object: point,
+                properties: vec![
+                    BacnetPropertyReference { property_id: PROP_PRESENT_VALUE, array_index: None },
+                    BacnetPropertyReference { property_id: 9999, array_index: None },
+                    BacnetPropertyReference { property_id: PROP_PRIORITY_ARRAY, array_index: Some(0) },
+                ],
+            },
+            BacnetReadAccessSpecification {
+                object: BacnetObjectId { object_type: 8, instance: 1234 },
+                properties: vec![
+                    BacnetPropertyReference { property_id: PROP_OBJECT_NAME, array_index: None },
+                ],
+            },
+        ]).unwrap();
+        assert_eq!(response.property_result_count, 4);
+        assert!(matches!(response.results[0],
+            BacnetReadPropertyResult::Value { .. }));
+        assert_eq!(response.results[1], BacnetReadPropertyResult::Error {
+            object: point, property_id: 9999, array_index: None,
+            error: BacnetReadPropertyError::UnknownProperty,
+        });
+        assert!(matches!(response.results[2],
+            BacnetReadPropertyResult::Value { .. }));
+        assert!(matches!(response.results[3],
+            BacnetReadPropertyResult::Value { .. }));
+    }
+
+    #[test]
+    fn read_property_multiple_rejects_empty_and_unbounded_requests() {
+        let device = device();
+        assert_eq!(read_property_multiple(&device, &[]),
+            Err(BacnetReadPropertyMultipleError::EmptySpecification));
+        assert_eq!(read_property_multiple(&device, &[
+            BacnetReadAccessSpecification {
+                object: BacnetObjectId { object_type: 1, instance: 7 },
+                properties: vec![],
+            },
+        ]), Err(BacnetReadPropertyMultipleError::EmptyPropertyList));
+        let oversized = BacnetReadAccessSpecification {
+            object: BacnetObjectId { object_type: 1, instance: 7 },
+            properties: vec![BacnetPropertyReference {
+                property_id: PROP_PRESENT_VALUE, array_index: None,
+            }; BACNET_RPM_MAX_PROPERTY_RESULTS + 1],
+        };
+        assert_eq!(read_property_multiple(&device, &[oversized]),
+            Err(BacnetReadPropertyMultipleError::TooManyProperties));
     }
 
     #[test]
