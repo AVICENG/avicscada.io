@@ -73,11 +73,7 @@ pub fn file_export_rows(
     let mut by_binding = std::collections::BTreeMap::new();
     for item in metadata {
         item.validate()?;
-        let key = (
-            item.binding.station_id.as_str(),
-            item.binding.file_id.as_str(),
-            item.binding.generation,
-        );
+        let key = (item.binding.station_id.as_str(), item.binding.file_id.as_str());
         if by_binding.insert(key, item).is_some() {
             return Err(BacnetFileManagerError::DuplicateMetadata);
         }
@@ -89,13 +85,9 @@ pub fn file_export_rows(
     let mut rows = Vec::with_capacity(descriptors.len());
     for (index, file) in descriptors.into_iter().enumerate() {
         file.validate().map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
-        let key = (
-            file.file.station_id.as_str(),
-            file.file.file_id.as_str(),
-            file.file.generation,
-        );
+        let key = (file.file.station_id.as_str(), file.file.file_id.as_str());
         let item = by_binding.get(&key).ok_or(BacnetFileManagerError::MissingMetadata)?;
-        if item.binding != file.file {
+        if item.binding.generation != file.file.generation {
             return Err(BacnetFileManagerError::StaleMetadata);
         }
         rows.push(BacnetFileExportRow {
@@ -118,7 +110,7 @@ mod tests {
     use super::*;
     use crate::bacnet_server_contract::{
         BacnetServerDevice, BacnetServerFileAccessMethod, BacnetServerFileDescriptor,
-        BacnetServerFileDescriptorTable, BacnetServerFileBinding,
+        BacnetServerFileBinding,
     };
 
     fn device() -> BacnetServerDevice {
@@ -205,7 +197,7 @@ mod tests {
         stale.binding.generation = 6;
         assert_eq!(
             file_export_rows(&device, &[stale, metadata("backup-b", "backup-2026.bin")]),
-            Err(BacnetFileManagerError::MissingMetadata)
+            Err(BacnetFileManagerError::StaleMetadata)
         );
     }
 
