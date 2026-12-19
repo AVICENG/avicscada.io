@@ -658,7 +658,7 @@ static int start_stack(worker_t *w) {
     if (setenv("BACNET_IP_PORT", local_port, 1) != 0 ||
         setenv("BACNET_IP_BROADCAST_PORT", broadcast_port, 1) != 0) return 0;
 #endif
-    Device_Set_Object_Instance_Number(BACNET_MAX_INSTANCE); Device_Init(NULL); address_init();
+    Device_Set_Object_Instance_Number(w->device_instance); Device_Init(NULL); address_init();
     avic_bacnet_server_file_service_set_publisher(w->telemetry);
     avic_bacnet_server_file_service_register();
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,discovery_i_am_handler);
