@@ -164,7 +164,7 @@ static int encode_log_record(
     } else if (strcmp(datum_type, "text") == 0 && json_is_string(datum_value)) {
         size_t text_length = json_string_length(datum_value);
         const char *text = json_string_value(datum_value);
-        if (text_length > 1024u || memchr(text, '\\0', text_length) != NULL ||
+        if (text_length > 1024u || memchr(text, '\0', text_length) != NULL ||
             !characterstring_init(&text_value, CHARACTER_UTF8, text, text_length)) {
             return 0;
         }

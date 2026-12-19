@@ -12,16 +12,27 @@
 #include "bacnet/readrange.h"
 
 static json_t *captured_request;
-static const char *rpc_fixture =
-    "{\\"outcome\\":\\"ack\\",\\"encoded_value\\":{"
-    "\\"object_type\\":20,\\"object_instance\\":7,"
-    "\\"first_sequence_number\\":11,\\"first_item\\":true,\\"last_item\\":true,"
-    "\\"item_count\\":1,\\"records\\":[{"
-    "\\"sequence_number\\":11,"
-    "\\"timestamp\\":{\\"year\\":2026,\\"month\\":12,\\"day\\":19,\\"weekday\\":6,"
-    "\\"hour\\":13,\\"minute\\":0,\\"second\\":0,\\"hundredth\\":0},"
-    "\\"status_flags\\":5,\\"values\\":[{\\"kind\\":\\"text\\",\\"value\\":\\"AHU-1\\"}]"
+static const char *rpc_fixture_default =
+    "{\"outcome\":\"ack\",\"encoded_value\":{"
+    "\"object_type\":20,\"object_instance\":7,"
+    "\"first_sequence_number\":11,\"first_item\":true,\"last_item\":true,"
+    "\"item_count\":1,\"records\":[{"
+    "\"sequence_number\":11,"
+    "\"timestamp\":{\"year\":2026,\"month\":12,\"day\":19,\"weekday\":6,"
+    "\"hour\":13,\"minute\":0,\"second\":0,\"hundredth\":0},"
+    "\"status_flags\":0,\"values\":[{\"kind\":\"real\",\"value\":21.5}]"
     "}]}}";
+static const char *rpc_text_fixture =
+    "{\"outcome\":\"ack\",\"encoded_value\":{"
+    "\"object_type\":20,\"object_instance\":7,"
+    "\"first_sequence_number\":11,\"first_item\":true,\"last_item\":true,"
+    "\"item_count\":1,\"records\":[{"
+    "\"sequence_number\":11,"
+    "\"timestamp\":{\"year\":2026,\"month\":12,\"day\":19,\"weekday\":6,"
+    "\"hour\":13,\"minute\":0,\"second\":0,\"hundredth\":0},"
+    "\"status_flags\":5,\"values\":[{\"kind\":\"text\",\"value\":\"AHU-1\"}]"
+    "}]}}";
+static const char *rpc_fixture = rpc_fixture_default;
 
 int avic_bacnet_server_rpc_call(
     avic_bacnet_telemetry_publisher *publisher,
@@ -106,6 +117,7 @@ static void test_text_log_datum_and_status_flags_are_encoded(void)
     size_t ack_length = 0;
     json_t *response = NULL;
 
+    rpc_fixture = rpc_text_fixture;
     request.object_type = (BACNET_OBJECT_TYPE)20;
     request.object_instance = 7;
     request.object_property = (BACNET_PROPERTY_ID)131;
@@ -123,11 +135,12 @@ static void test_text_log_datum_and_status_flags_are_encoded(void)
         &decoded_ack) > 0);
     assert(decoded_ack.ItemCount == 1);
     /* Text is the Niagara LogDatum ANY [10] choice. StatusFlags [2] is
-     * present even when its four status bits are all zero. */
+     * present with all four bits, including the nonzero fixture flags. */
     assert(decoded_ack.application_data_len > 20);
     json_decref(response);
     json_decref(captured_request);
     captured_request = NULL;
+    rpc_fixture = rpc_fixture_default;
 }
 
 static void test_invalid_object_is_protocol_error_without_rpc(void)
