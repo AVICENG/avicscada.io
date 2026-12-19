@@ -188,6 +188,26 @@ fn read_device_property(
             };
             Ok(BacnetReadPropertyValue::Enumerated(value))
         }
+        PROP_PROPERTY_LIST => array_element(
+            [
+                PROP_OBJECT_IDENTIFIER,
+                PROP_OBJECT_NAME,
+                PROP_OBJECT_TYPE,
+                PROP_OBJECT_LIST,
+                PROP_VENDOR_IDENTIFIER,
+                PROP_VENDOR_NAME,
+                PROP_MODEL_NAME,
+                PROP_FIRMWARE_REVISION,
+                PROP_APPLICATION_SOFTWARE_VERSION,
+                PROP_PROTOCOL_REVISION,
+                PROP_MAX_APDU_LENGTH_ACCEPTED,
+                PROP_SEGMENTATION_SUPPORTED,
+            ]
+            .into_iter()
+            .map(BacnetReadPropertyValue::Unsigned)
+            .collect(),
+            request.array_index,
+        ),
         _ => Err(BacnetReadPropertyError::UnknownProperty),
     }
 }
@@ -676,7 +696,9 @@ pub fn read_property_multiple(
             let expanded;
             let selected: Vec<BacnetPropertyReference> = if matches!(
                 property.property_id, PROP_ALL | PROP_REQUIRED | PROP_OPTIONAL
-            ) && device.export_table.get(specification.object).is_ok() {
+            ) && ((specification.object.object_type == 8
+                && specification.object.instance == device.device_instance)
+                || device.export_table.get(specification.object).is_ok()) {
                 let property_list = read_property_validated(
                     device,
                     BacnetReadPropertyRequest {
@@ -697,10 +719,20 @@ pub fn read_property_multiple(
                         }).collect();
                         // Required properties for AVIC's commandable/non-commandable
                         // analog and binary export objects. OPTIONAL is the remainder.
-                        let required = [
-                            PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
-                            PROP_PRESENT_VALUE, PROP_OUT_OF_SERVICE, PROP_STATUS_FLAGS,
-                        ];
+                        let required: &[u32] = if specification.object.object_type == 8 {
+                            &[
+                                PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
+                                PROP_OBJECT_LIST, PROP_VENDOR_IDENTIFIER, PROP_VENDOR_NAME,
+                                PROP_MODEL_NAME, PROP_FIRMWARE_REVISION,
+                                PROP_APPLICATION_SOFTWARE_VERSION, PROP_PROTOCOL_REVISION,
+                                PROP_MAX_APDU_LENGTH_ACCEPTED, PROP_SEGMENTATION_SUPPORTED,
+                            ]
+                        } else {
+                            &[
+                                PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
+                                PROP_PRESENT_VALUE, PROP_OUT_OF_SERVICE, PROP_STATUS_FLAGS,
+                            ]
+                        };
                         supported.into_iter().filter(|id| match property.property_id {
                             PROP_ALL => true,
                             PROP_REQUIRED => required.contains(id),
@@ -717,6 +749,11 @@ pub fn read_property_multiple(
                 vec![*property]
             };
             expanded = selected;
+            if results.len().saturating_add(expanded.len())
+                > BACNET_RPM_MAX_PROPERTY_RESULTS
+            {
+                return Err(BacnetReadPropertyMultipleError::TooManyProperties);
+            }
             for selected_property in &expanded {
                 let request = BacnetReadPropertyRequest {
                     object: specification.object,
