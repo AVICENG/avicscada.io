@@ -511,8 +511,11 @@ impl BacnetServerExportFolderTable {
         }) {
             return Err(BacnetServerError::DuplicateFolderName);
         }
-        self.folders.insert(folder.folder_id.clone(), folder);
-        self.validate()
+        let mut candidate = self.clone();
+        candidate.folders.insert(folder.folder_id.clone(), folder);
+        candidate.validate()?;
+        *self = candidate;
+        Ok(())
     }
 
     pub fn validate(&self) -> Result<(), BacnetServerError> {
@@ -938,6 +941,7 @@ mod tests {
             segmentation_supported: BacnetSegmentationSupport::Both,
             export_table: BacnetExportTable::default(),
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
+            export_folders: BacnetServerExportFolderTable::default(),
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device
@@ -1005,6 +1009,7 @@ mod tests {
             segmentation_supported: BacnetSegmentationSupport::Both,
             export_table: BacnetExportTable::default(),
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
+            export_folders: BacnetServerExportFolderTable::default(),
         };
         device.export_table.insert(analog_output(7)).unwrap();
         let mut legacy = serde_json::to_value(device).unwrap();
@@ -1029,6 +1034,7 @@ mod tests {
             segmentation_supported: BacnetSegmentationSupport::Both,
             export_table: BacnetExportTable::default(),
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
+            export_folders: BacnetServerExportFolderTable::default(),
         };
         device.export_table.insert(analog_output(7)).unwrap();
         let mut schedule = schedule_aux_object(1);
@@ -1072,6 +1078,7 @@ mod tests {
             }),
             Err(BacnetServerError::UnknownParentFolder)
         );
+        assert!(folders.folders.is_empty(), "failed insert must be atomic");
         folders.insert(BacnetServerExportFolder {
             folder_id: "one".into(),
             display_name: "Plant".into(),
