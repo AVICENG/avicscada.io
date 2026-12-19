@@ -12,7 +12,7 @@ use avic_engineering_core::bacnet_server_contract::{
 use avic_engineering_core::bacnet_server_file::{
     BacnetFileContentSnapshot, BacnetFileWriteCommit, BacnetFileWritePlan,
 };
-use avic_engineering_core::bacnet_server_write::BacnetWritePrincipal;
+use avic_engineering_core::bacnet_server_write::{BacnetFileDescriptorWriteCommit, BacnetFileWriteAuditEvent, BacnetWritePrincipal};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -351,6 +351,156 @@ impl StationBacnetFileStore {
         // One envelope is the transaction boundary: no separate content,
         // descriptor or audit file can become visible independently.
         self.write_envelope(&self.path(binding), &current)?;
+        Ok(candidate)
+    }
+
+    /// Commit a Niagara File descriptor WriteProperty together with its
+    /// Station content snapshot and audit event. Descriptor-only writes also
+    /// advance the envelope revision, so every persisted mutation participates
+    /// in the same monotonic CAS/audit chain as AtomicWriteFile.
+    pub fn commit_descriptor_write(
+        &self,
+        principal: &BacnetWritePrincipal,
+        object: BacnetObjectId,
+        expected_content_revision: u64,
+        mut candidate: BacnetFileDescriptorWriteCommit,
+        mut event: BacnetFileWriteAuditEvent,
+    ) -> Result<BacnetFileDescriptorWriteCommit, StationBacnetFileStoreError> {
+        if principal.principal_id.trim().is_empty()
+            || principal.station_id.trim().is_empty()
+            || principal.lease_epoch == 0
+            || principal.expected_station_generation == 0
+            || event.principal_id != principal.principal_id
+            || event.station_id != principal.station_id
+            || event.station_generation != principal.expected_station_generation
+            || event.lease_epoch != principal.lease_epoch
+            || event.object != object
+        {
+            return Err(StationBacnetFileStoreError::InvalidIdentity);
+        }
+        let binding = candidate.snapshot.binding.clone();
+        if binding.station_id != principal.station_id {
+            return Err(StationBacnetFileStoreError::StaleBinding);
+        }
+        if binding.generation != principal.expected_station_generation {
+            return Err(StationBacnetFileStoreError::StaleGeneration);
+        }
+
+        let _lock = StoreLock::acquire(&self.root)?;
+        let mut current = self.read_envelope(&binding)?;
+        if current.descriptor.id != object
+            || current.descriptor.file != binding
+            || candidate.descriptor.id != object
+            || candidate.descriptor.file != binding
+            || candidate.snapshot.binding != binding
+        {
+            return Err(StationBacnetFileStoreError::StaleBinding);
+        }
+        if current.snapshot.content_revision != expected_content_revision {
+            return Err(StationBacnetFileStoreError::StaleContentRevision {
+                expected: expected_content_revision,
+                actual: current.snapshot.content_revision,
+            });
+        }
+        if candidate.snapshot.content_revision != expected_content_revision
+            || candidate.descriptor.content_revision != expected_content_revision
+            || candidate.descriptor.access_method != current.descriptor.access_method
+            || candidate.descriptor.read_only != current.descriptor.read_only
+            || candidate.descriptor.file_type != current.descriptor.file_type
+            || candidate.descriptor.folder_id != current.descriptor.folder_id
+        {
+            return Err(StationBacnetFileStoreError::InvalidCommit);
+        }
+
+        let truncates = event.property_id == 42;
+        let content_unchanged = candidate.snapshot.stream_data == current.snapshot.stream_data
+            && candidate.snapshot.records == current.snapshot.records;
+        let content_truncated = match current.descriptor.access_method {
+            BacnetServerFileAccessMethod::Stream => {
+                candidate.snapshot.stream_data.as_ref().is_some_and(Vec::is_empty)
+                    && candidate.snapshot.records.is_none()
+            }
+            BacnetServerFileAccessMethod::Record => {
+                candidate.snapshot.records.as_ref().is_some_and(Vec::is_empty)
+                    && candidate.snapshot.stream_data.is_none()
+            }
+        };
+        let metadata_change_valid = match event.property_id {
+            13 => candidate.descriptor.archive != current.descriptor.archive
+                && candidate.descriptor.description == current.descriptor.description
+                && candidate.descriptor.object_name == current.descriptor.object_name
+                && candidate.descriptor.file_size == current.descriptor.file_size
+                && content_unchanged,
+            28 => candidate.descriptor.description != current.descriptor.description
+                && candidate.descriptor.archive == current.descriptor.archive
+                && candidate.descriptor.object_name == current.descriptor.object_name
+                && candidate.descriptor.file_size == current.descriptor.file_size
+                && content_unchanged,
+            77 => candidate.descriptor.object_name != current.descriptor.object_name
+                && candidate.descriptor.archive == current.descriptor.archive
+                && candidate.descriptor.description == current.descriptor.description
+                && candidate.descriptor.file_size == current.descriptor.file_size
+                && content_unchanged,
+            42 => !current.descriptor.read_only
+                && candidate.descriptor.file_size == 0
+                && content_truncated
+                && candidate.descriptor.archive == current.descriptor.archive
+                && candidate.descriptor.description == current.descriptor.description
+                && candidate.descriptor.object_name == current.descriptor.object_name,
+            _ => false,
+        };
+        if !metadata_change_valid {
+            return Err(StationBacnetFileStoreError::InvalidCommit);
+        }
+
+        let next_revision = expected_content_revision
+            .checked_add(1)
+            .ok_or(StationBacnetFileStoreError::RevisionExhausted)?;
+        candidate.descriptor.content_revision = next_revision;
+        candidate.snapshot.content_revision = next_revision;
+        event.resulting_content_revision = next_revision;
+        candidate.descriptor.validate().map_err(|_| StationBacnetFileStoreError::InvalidCommit)?;
+        let size_matches = match candidate.descriptor.access_method {
+            BacnetServerFileAccessMethod::Stream => candidate.snapshot.stream_data.as_ref()
+                .and_then(|bytes| u64::try_from(bytes.len()).ok()) == Some(candidate.descriptor.file_size)
+                && candidate.snapshot.records.is_none(),
+            BacnetServerFileAccessMethod::Record => candidate.snapshot.records.as_ref()
+                .and_then(|rows| rows.iter().try_fold(0u64, |sum, row| sum.checked_add(row.len() as u64)))
+                == Some(candidate.descriptor.file_size)
+                && candidate.snapshot.stream_data.is_none(),
+        };
+        if !size_matches {
+            return Err(StationBacnetFileStoreError::InvalidCommit);
+        }
+
+        let payload = serde_json::to_vec(&event)
+            .map_err(|error| StationBacnetFileStoreError::CorruptStore(error.to_string()))?;
+        let previous_hash = current.audit.last()
+            .map(|entry| entry.entry_sha256.clone())
+            .unwrap_or_else(|| "0".repeat(64));
+        let sequence = current.audit.last().map_or(Ok(1), |entry| {
+            entry.sequence.checked_add(1).ok_or(StationBacnetFileStoreError::RevisionExhausted)
+        })?;
+        let mut audit = StationBacnetFileAuditEntry {
+            sequence,
+            principal_id: principal.principal_id.clone(),
+            station_id: principal.station_id.clone(),
+            station_generation: principal.expected_station_generation,
+            lease_epoch: principal.lease_epoch,
+            object,
+            previous_content_revision: expected_content_revision,
+            resulting_content_revision: next_revision,
+            start_position: 0,
+            payload_length: payload.len(),
+            payload_sha256: hex_digest(&payload),
+            previous_entry_sha256: previous_hash,
+            entry_sha256: String::new(),
+        };
+        audit.entry_sha256 = audit_digest(&audit)?;
+        current.descriptor = candidate.descriptor.clone();
+        current.snapshot = candidate.snapshot.clone();
+        current.audit.push(audit);
+        self.write_envelope(&self.path(&binding), &current)?;
         Ok(candidate)
     }
 
