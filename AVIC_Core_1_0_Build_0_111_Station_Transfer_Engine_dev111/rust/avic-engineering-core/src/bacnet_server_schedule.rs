@@ -331,7 +331,7 @@ mod tests {
             minute_of_day: 360, value: ScheduleValue::Boolean(true),
         });
         let date = ScheduleDate { year: 2026, month: 1, day: 5 };
-        let calendars = BacnetCalendarTable::default();
+        let mut calendars = BacnetCalendarTable::default();
         assert_eq!(p.evaluate_at(date, 1, 400, &calendars), Ok(ScheduleValue::Boolean(true)));
         assert_eq!(p.evaluate_at(date, 1, 300, &calendars), Ok(ScheduleValue::Boolean(false)));
 
@@ -344,6 +344,20 @@ mod tests {
             event_priority: 1,
         });
         assert_eq!(p.evaluate_at(date, 1, 400, &calendars), Err(ScheduleError::UnknownCalendarReference));
+        calendars.insert(crate::bacnet_server_calendar::BacnetCalendarDescriptor {
+            id: crate::bacnet_server_contract::BacnetObjectId { object_type: 6, instance: 12 },
+            object_name: "MondayHoliday".into(),
+            description: String::new(),
+            component: crate::bacnet_server_contract::BacnetServerComponentBinding {
+                station_id: "station".into(), component_id: "calendar.holiday".into(), generation: 1,
+            },
+            date_list: vec![crate::bacnet_server_calendar::BacnetCalendarEntry::Date {
+                date: BacnetCalendarDate { year: 126, month: 1, day: 5, weekday: 1 },
+            }],
+            folder_id: None,
+            revision: 1,
+        }).unwrap();
+        assert_eq!(p.evaluate_at(date, 1, 400, &calendars), Ok(ScheduleValue::Boolean(true)));
     }
 
     #[test] fn exception_priority_selects_lowest_numeric_priority() {
