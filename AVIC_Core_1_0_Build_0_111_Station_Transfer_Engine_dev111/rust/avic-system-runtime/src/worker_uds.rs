@@ -1534,6 +1534,44 @@ impl WorkerUdsEndpointManager {
         })
     }
 
+    /// Route one confirmed BACnet server RPC through the active endpoint.
+    /// The callback is the Station-owner adapter; this manager never treats a
+    /// Worker-supplied identity or payload as authority.
+    pub fn receive_bacnet_server_rpc_and_respond<F>(
+        &mut self,
+        worker_id: &str,
+        client: &StationRuntimeControlClient,
+        owner_timeout: Duration,
+        dispatch: F,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader), WorkerUdsError>
+    where
+        F: FnOnce(
+            &crate::bacnet_server_rpc::BacnetServerRpcRequest,
+            &TrustedWorkerIngressBinding,
+        ) -> Result<crate::bacnet_server_rpc::BacnetServerRpcResponse, WorkerUdsError>,
+    {
+        let binding = match client.active_ingress_binding(worker_id, owner_timeout) {
+            Ok(Some(binding)) => binding,
+            Ok(None) => {
+                self.deactivate(worker_id);
+                return Err(WorkerUdsError::BindingNotAdmitted);
+            }
+            Err(_) => return Err(WorkerUdsError::RuntimeOwnerRejected),
+        };
+        let identity = binding.endpoint_identity();
+        if self.active_endpoint_identity(worker_id) != Some(&identity) {
+            self.deactivate(worker_id);
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        let active = self.endpoints.get(worker_id).ok_or(WorkerUdsError::WorkerNotReady)?;
+        active.endpoint.receive_bacnet_server_rpc_and_respond(
+            client,
+            &identity,
+            owner_timeout,
+            dispatch,
+        )
+    }
+
     /// Receive one authenticated batch without borrowing StationRuntime or
     /// WorkerIngressHub. The owner client performs the final lease and identity
     /// revalidation before this endpoint sends ACK.
