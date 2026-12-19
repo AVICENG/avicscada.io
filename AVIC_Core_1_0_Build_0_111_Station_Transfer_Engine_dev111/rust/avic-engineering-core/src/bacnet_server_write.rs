@@ -173,13 +173,14 @@ where
     let mut audit_events = Vec::with_capacity(requests.len());
 
     for (index, request) in requests.iter().enumerate() {
-        let item_error = |error: BacnetServerWriteError| BacnetServerWriteError::WriteMultipleItemFailed {
-            index,
-            object: request.object,
-            property_id: request.property_id,
-            array_index: request.array_index,
-            error: Box::new(error),
-        };
+        let item_error =
+            |error: BacnetServerWriteError| BacnetServerWriteError::WriteMultipleItemFailed {
+                index,
+                object: request.object,
+                property_id: request.property_id,
+                array_index: request.array_index,
+                error: Box::new(error),
+            };
         if request.property_id != BACNET_PROPERTY_PRESENT_VALUE {
             return Err(item_error(BacnetServerWriteError::UnsupportedProperty));
         }
@@ -188,7 +189,8 @@ where
         }
 
         let priority = BacnetPriority(request.priority.unwrap_or(BACNET_DEFAULT_WRITE_PRIORITY));
-        let current = next_table.get(request.object)
+        let current = next_table
+            .get(request.object)
             .map_err(BacnetServerWriteError::from)
             .map_err(item_error)?;
         if current.point.station_id != principal.station_id
@@ -1048,7 +1050,8 @@ mod tests {
             &[request(BacnetServerValue::Real(20.0), None), bad],
             |_| Ok(()),
             |_| Ok(()),
-        ).unwrap_err();
+        )
+        .unwrap_err();
         assert!(matches!(
             error,
             BacnetServerWriteError::WriteMultipleItemFailed {
@@ -1060,10 +1063,15 @@ mod tests {
             } if matches!(*error, BacnetServerWriteError::UnsupportedProperty)
         ));
         assert_eq!(
-            device.export_table.get(BacnetObjectId { object_type: 2, instance: 7 })
-                .unwrap().present_value,
+            device
+                .export_table
+                .get(BacnetObjectId {
+                    object_type: 2,
+                    instance: 7,
+                })
+                .unwrap()
+                .present_value,
             BacnetServerValue::Real(18.0)
         );
     }
-
 }
