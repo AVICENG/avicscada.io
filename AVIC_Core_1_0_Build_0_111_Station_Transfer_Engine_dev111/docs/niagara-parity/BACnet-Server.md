@@ -286,3 +286,8 @@ A new Rust-owned runtime buffer now stores timestamped records with sequence num
 The Station ingest entry point accepts ordered samples only when station ID, history ID and generation exactly match the descriptor captured at buffer creation. A stale generation or swapped source identity is rejected before append. Authorization and source retrieval remain the responsibility of the Rust Station history service; the BACnet buffer is not an alternate history authority.
 
 Boundary: this is runtime storage and local ReadRange selection logic, not the BACnet ReadRange APDU service. ReadRange-by-time, wire encoding/decoding, APDU segmentation, network responses, restart durability/WAL integration, and a production Station-history subscription/adapter remain outstanding. C Worker is only to encode/transport Rust-authorized responses.
+
+
+### TrendLog buffer correctness refinements
+
+The buffer rejects non-increasing sequence numbers and validates inclusive time windows for local ReadRange selection. A stop-when-full transition advances the buffer revision even though the rejected sample is not counted or stored. Re-enabling a stopped/full buffer does not silently clear the stopped state; an explicit clear is required before recording can resume. This prevents a write to Enable from bypassing the configured stop-when-full policy.
