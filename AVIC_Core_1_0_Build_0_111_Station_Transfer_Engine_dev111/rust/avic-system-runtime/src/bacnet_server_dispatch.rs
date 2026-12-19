@@ -254,7 +254,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             Ok(principal)
                 if principal.station_id == runtime.station_id()
                     && principal.expected_station_generation == runtime.generation()
-                    && principal.lease_epoch != 0 =>
+                    && principal.lease_epoch == binding.epoch() =>
             {
                 principal
             }
