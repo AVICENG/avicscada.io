@@ -90,6 +90,9 @@ pub enum BacnetServerWriteError {
     UnknownFileObject,
     InvalidFileValue,
     FileReadOnly,
+    FilePropertyNotWritable,
+    UnknownFileProperty,
+    FileStoreIo,
     FileTransfer(BacnetFileTransferError),
     Server(BacnetServerError),
 }
@@ -284,15 +287,15 @@ where
     if principal.expected_station_generation == 0 || principal.lease_epoch == 0 {
         return Err(BacnetServerWriteError::InvalidStationFence);
     }
-    if request.array_index.is_some() {
-        return Err(BacnetServerWriteError::ArrayIndexNotSupported);
-    }
     let current = device
         .file_descriptors
         .objects
         .values()
         .find(|file| file.id == request.object)
         .ok_or(BacnetServerWriteError::UnknownFileObject)?;
+    if request.array_index.is_some() && request.property_id != 371 {
+        return Err(BacnetServerWriteError::ArrayIndexNotSupported);
+    }
     current.validate().map_err(BacnetServerWriteError::Server)?;
     if current.file.station_id != principal.station_id
         || current.file.generation != principal.expected_station_generation
@@ -394,7 +397,10 @@ where
                 next,
             )
         }
-        _ => return Err(BacnetServerWriteError::UnsupportedProperty),
+        41 | 43 | 71 | 75 | 79 | 99 | 371 => {
+            return Err(BacnetServerWriteError::FilePropertyNotWritable);
+        }
+        _ => return Err(BacnetServerWriteError::UnknownFileProperty),
     };
 
     match request.property_id {

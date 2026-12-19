@@ -489,3 +489,26 @@ remain outstanding.
 - AtomicReadFile requested octet count above signed 32-bit range maps to Reject reason 6, not a SimpleError. This distinction is covered by tests.
 - Stale Station binding/content revision, invalid persisted snapshot and revision exhaustion remain internal Station commit failures. They are deliberately not mislabeled as remote BACnet File errors and must never produce a success ACK.
 - This is the Rust error translation boundary only. The C Worker still needs to encode these Error/Reject APDUs and receive the Rust result over the authenticated server RPC path.
+
+
+## Niagara File descriptor WriteProperty error semantics
+
+The extracted `BBacnetFileDescriptor.writeProperty(int,int,byte[],int)` bytecode distinguishes a missing exported file, invalid array access, read-only properties, invalid values and unknown property identifiers. The Rust File WriteProperty gate now preserves these protocol distinctions instead of collapsing every unsupported property into one internal error:
+
+| Niagara condition | BACnet Error class / code |
+|---|---:|
+| Exported File object has no backing file | OBJECT / 1000 |
+| Array index used on a property other than Property_List (371) | PROPERTY / 50 |
+| File_Access_Method, File_Type, Modification_Date, Object_Identifier, Object_Type, Read_Only or Property_List write | PROPERTY / 40 |
+| File_Size write on a read-only file | PROPERTY / 40 |
+| Non-zero File_Size or invalid accepted value | PROPERTY / 37 |
+| Unknown property identifier | PROPERTY / 32 |
+| Underlying file I/O failure | DEVICE / 25 |
+
+The writable property set remains exactly Archive (13), Description (28), Object_Name (77), and File_Size (42) with value zero only. The File_Size=0 path produces a new empty content snapshot and increments the content revision; it is a Station transaction proposal, not a disk write. The Station Store must durably commit descriptor and content together before C sends SimpleACK.
+
+The property-index check follows Niagara's exception for Property_List (371): an index on any other property is rejected as PROPERTY / 50; Property_List itself remains non-writable and returns PROPERTY / 40. A missing File object is resolved before this array-index check.
+
+The mapping is implemented in `bacnet_server_file_error.rs` and exercised by exact class/code regression tests. Authorization denial, audit failure, stale generation/lease, and Station persistence failures are not converted into BACnet File errors and cannot produce a success response.
+
+**Evidence boundary:** these codes are from the extracted Niagara 4.7 BACnet runtime bytecode. The C Worker still does not dispatch inbound WriteProperty APDUs to this Rust gate; C↔Rust authenticated request/response transport and Station Store durability are still outstanding.
