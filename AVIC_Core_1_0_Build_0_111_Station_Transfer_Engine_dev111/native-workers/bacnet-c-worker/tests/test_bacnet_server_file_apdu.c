@@ -159,6 +159,92 @@ static void test_write_rejects_record_and_negative_append_sentinel(void)
         AVIC_BACNET_FILE_DECODE_INVALID_START_POSITION);
 }
 
+
+static void test_read_ack_encoding_round_trips_rust_response(void)
+{
+    static const uint8_t payload[] = { 0xA1, 0xB2, 0xC3 };
+    avic_bacnet_file_read_ack_t ack = {
+        .object_type = OBJECT_FILE,
+        .object_instance = 44,
+        .start_position = 9,
+        .file_data = payload,
+        .file_data_length = sizeof(payload),
+        .end_of_file = 1
+    };
+    BACNET_ATOMIC_READ_FILE_DATA decoded = { 0 };
+    uint8_t apdu[MAX_MPDU] = { 0 };
+    uint8_t invoke_id = 0;
+    size_t encoded_length = 0;
+
+    assert(avic_bacnet_encode_atomic_read_file_ack(
+               apdu, sizeof(apdu), 71, &ack, &encoded_length) ==
+        AVIC_BACNET_FILE_ENCODE_OK);
+    assert(encoded_length > 0 && encoded_length <= sizeof(apdu));
+    assert(arf_ack_decode_apdu(
+               apdu, (unsigned)encoded_length, &invoke_id, &decoded) > 0);
+    assert(invoke_id == 71);
+    assert(decoded.object_type == OBJECT_FILE);
+    assert(decoded.object_instance == 44);
+    assert(decoded.type.stream.fileStartPosition == 9);
+    assert(decoded.endOfFile);
+    assert(octetstring_length(&decoded.fileData[0]) == sizeof(payload));
+    assert(memcmp(
+               octetstring_value_const(&decoded.fileData[0]),
+               payload,
+               sizeof(payload)) == 0);
+}
+
+static void test_write_ack_encoding_round_trips_rust_response(void)
+{
+    avic_bacnet_file_write_ack_t ack = {
+        .object_type = OBJECT_FILE,
+        .object_instance = 45,
+        .start_position = 17
+    };
+    BACNET_ATOMIC_WRITE_FILE_DATA decoded = { 0 };
+    uint8_t apdu[MAX_MPDU] = { 0 };
+    uint8_t invoke_id = 0;
+    size_t encoded_length = 0;
+
+    assert(avic_bacnet_encode_atomic_write_file_ack(
+               apdu, sizeof(apdu), 72, &ack, &encoded_length) ==
+        AVIC_BACNET_FILE_ENCODE_OK);
+    assert(encoded_length > 0 && encoded_length <= sizeof(apdu));
+    assert(awf_ack_decode_apdu(
+               apdu, (unsigned)encoded_length, &invoke_id, &decoded) > 0);
+    assert(invoke_id == 72);
+    assert(decoded.object_type == OBJECT_FILE);
+    assert(decoded.object_instance == 45);
+    assert(decoded.type.stream.fileStartPosition == 17);
+}
+
+static void test_ack_encoders_reject_invalid_bounds(void)
+{
+    avic_bacnet_file_read_ack_t read_ack = {
+        .object_type = OBJECT_FILE,
+        .object_instance = 1,
+        .start_position = 0,
+        .file_data = NULL,
+        .file_data_length = 0,
+        .end_of_file = 1
+    };
+    avic_bacnet_file_write_ack_t write_ack = {
+        .object_type = OBJECT_FILE,
+        .object_instance = 1,
+        .start_position = (uint32_t)INT32_MAX + 1u
+    };
+    uint8_t apdu[8] = { 0 };
+    size_t encoded_length = 99u;
+
+    assert(avic_bacnet_encode_atomic_read_file_ack(
+               apdu, sizeof(apdu), 1, &read_ack, &encoded_length) ==
+        AVIC_BACNET_FILE_ENCODE_BUFFER_TOO_SMALL);
+    assert(encoded_length == 0u);
+    assert(avic_bacnet_encode_atomic_write_file_ack(
+               apdu, sizeof(apdu), 1, &write_ack, &encoded_length) ==
+        AVIC_BACNET_FILE_ENCODE_INVALID_POSITION);
+}
+
 int main(void)
 {
     test_read_stream_request();
@@ -166,6 +252,9 @@ int main(void)
     test_read_rejects_negative_position_and_large_count();
     test_write_stream_request_preserves_payload();
     test_write_rejects_record_and_negative_append_sentinel();
-    puts("BACnet server Atomic File APDU decoder tests passed");
+    test_read_ack_encoding_round_trips_rust_response();
+    test_write_ack_encoding_round_trips_rust_response();
+    test_ack_encoders_reject_invalid_bounds();
+    puts("BACnet server Atomic File APDU codec tests passed");
     return 0;
 }

@@ -39,6 +39,44 @@ typedef struct {
     size_t file_data_length;
 } avic_bacnet_file_request_t;
 
+typedef enum {
+    AVIC_BACNET_FILE_ENCODE_OK = 0,
+    AVIC_BACNET_FILE_ENCODE_INVALID_ARGUMENT,
+    AVIC_BACNET_FILE_ENCODE_INVALID_POSITION,
+    AVIC_BACNET_FILE_ENCODE_TRANSFER_TOO_LARGE,
+    AVIC_BACNET_FILE_ENCODE_BUFFER_TOO_SMALL,
+    AVIC_BACNET_FILE_ENCODE_FAILED
+} avic_bacnet_file_encode_status_t;
+
+typedef struct {
+    uint16_t object_type;
+    uint32_t object_instance;
+    uint32_t start_position;
+    const uint8_t *file_data;
+    size_t file_data_length;
+    int end_of_file;
+} avic_bacnet_file_read_ack_t;
+
+typedef struct {
+    uint16_t object_type;
+    uint32_t object_instance;
+    uint32_t start_position;
+} avic_bacnet_file_write_ack_t;
+
+avic_bacnet_file_encode_status_t avic_bacnet_encode_atomic_read_file_ack(
+    uint8_t *apdu,
+    size_t apdu_capacity,
+    uint8_t invoke_id,
+    const avic_bacnet_file_read_ack_t *ack,
+    size_t *encoded_length);
+
+avic_bacnet_file_encode_status_t avic_bacnet_encode_atomic_write_file_ack(
+    uint8_t *apdu,
+    size_t apdu_capacity,
+    uint8_t invoke_id,
+    const avic_bacnet_file_write_ack_t *ack,
+    size_t *encoded_length);
+
 avic_bacnet_file_decode_status_t avic_bacnet_decode_atomic_read_file(
     const uint8_t *service_request,
     uint16_t service_len,

@@ -95,3 +95,94 @@ avic_bacnet_file_decode_status_t avic_bacnet_decode_atomic_write_file(
     request->requested_octet_count = (uint32_t)request->file_data_length;
     return AVIC_BACNET_FILE_DECODE_OK;
 }
+
+/*
+ * Encode server ACKs only from Rust-approved response values. The local
+ * scratch APDU bounds the upstream BACnet Stack codec, which has no capacity
+ * parameter. Reserve conservative protocol overhead before accepting payload.
+ */
+avic_bacnet_file_encode_status_t avic_bacnet_encode_atomic_read_file_ack(
+    uint8_t *apdu,
+    size_t apdu_capacity,
+    uint8_t invoke_id,
+    const avic_bacnet_file_read_ack_t *ack,
+    size_t *encoded_length)
+{
+    BACNET_ATOMIC_READ_FILE_DATA data;
+    uint8_t encoded[MAX_MPDU];
+    int length;
+
+    if (!apdu || !ack || !encoded_length ||
+        (ack->file_data_length > 0u && !ack->file_data)) {
+        return AVIC_BACNET_FILE_ENCODE_INVALID_ARGUMENT;
+    }
+    *encoded_length = 0u;
+    if (ack->start_position > (uint32_t)INT32_MAX) {
+        return AVIC_BACNET_FILE_ENCODE_INVALID_POSITION;
+    }
+    if (ack->file_data_length > (size_t)octetstring_capacity(&data.fileData[0]) ||
+        ack->file_data_length > (size_t)MAX_MPDU - 32u) {
+        return AVIC_BACNET_FILE_ENCODE_TRANSFER_TOO_LARGE;
+    }
+
+    memset(&data, 0, sizeof(data));
+    data.object_type = (BACNET_OBJECT_TYPE)ack->object_type;
+    data.object_instance = ack->object_instance;
+    data.access = FILE_STREAM_ACCESS;
+    data.type.stream.fileStartPosition = (int32_t)ack->start_position;
+    data.type.stream.requestedOctetCount =
+        (BACNET_UNSIGNED_INTEGER)ack->file_data_length;
+    data.endOfFile = ack->end_of_file != 0;
+    if (!octetstring_init(
+            &data.fileData[0], ack->file_data, ack->file_data_length)) {
+        return AVIC_BACNET_FILE_ENCODE_TRANSFER_TOO_LARGE;
+    }
+
+    length = arf_ack_encode_apdu(encoded, invoke_id, &data);
+    if (length <= 0 || (size_t)length > sizeof(encoded)) {
+        return AVIC_BACNET_FILE_ENCODE_FAILED;
+    }
+    if ((size_t)length > apdu_capacity) {
+        return AVIC_BACNET_FILE_ENCODE_BUFFER_TOO_SMALL;
+    }
+    memcpy(apdu, encoded, (size_t)length);
+    *encoded_length = (size_t)length;
+    return AVIC_BACNET_FILE_ENCODE_OK;
+}
+
+avic_bacnet_file_encode_status_t avic_bacnet_encode_atomic_write_file_ack(
+    uint8_t *apdu,
+    size_t apdu_capacity,
+    uint8_t invoke_id,
+    const avic_bacnet_file_write_ack_t *ack,
+    size_t *encoded_length)
+{
+    BACNET_ATOMIC_WRITE_FILE_DATA data;
+    uint8_t encoded[MAX_MPDU];
+    int length;
+
+    if (!apdu || !ack || !encoded_length) {
+        return AVIC_BACNET_FILE_ENCODE_INVALID_ARGUMENT;
+    }
+    *encoded_length = 0u;
+    if (ack->start_position > (uint32_t)INT32_MAX) {
+        return AVIC_BACNET_FILE_ENCODE_INVALID_POSITION;
+    }
+
+    memset(&data, 0, sizeof(data));
+    data.object_type = (BACNET_OBJECT_TYPE)ack->object_type;
+    data.object_instance = ack->object_instance;
+    data.access = FILE_STREAM_ACCESS;
+    data.type.stream.fileStartPosition = (int32_t)ack->start_position;
+
+    length = awf_ack_encode_apdu(encoded, invoke_id, &data);
+    if (length <= 0 || (size_t)length > sizeof(encoded)) {
+        return AVIC_BACNET_FILE_ENCODE_FAILED;
+    }
+    if ((size_t)length > apdu_capacity) {
+        return AVIC_BACNET_FILE_ENCODE_BUFFER_TOO_SMALL;
+    }
+    memcpy(apdu, encoded, (size_t)length);
+    *encoded_length = (size_t)length;
+    return AVIC_BACNET_FILE_ENCODE_OK;
+}
