@@ -881,6 +881,12 @@ pub struct BacnetServerDevice {
     /// Typed Calendar object descriptors and BACnet CalendarEntry date lists.
     #[serde(default)]
     pub calendars: crate::bacnet_server_calendar::BacnetCalendarTable,
+    /// Typed Niagara BACnet Schedule export descriptors and programs.
+    #[serde(default)]
+    pub schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable,
+    /// Niagara Log Export descriptors for TrendLog and TrendLogMultiple objects.
+    #[serde(default)]
+    pub history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable,
 }
 
 impl BacnetServerDevice {
@@ -888,6 +894,18 @@ impl BacnetServerDevice {
         &mut self, instance: u32,
     ) -> Result<crate::bacnet_server_calendar::BacnetCalendarDescriptor, BacnetServerError> {
         self.calendars.remove(instance).map_err(|_| BacnetServerError::UnknownCalendar)
+    }
+
+    pub fn remove_schedule_export(
+        &mut self, instance: u32,
+    ) -> Result<crate::bacnet_server_resources::BacnetScheduleExportDescriptor, BacnetServerError> {
+        self.schedule_exports.remove(instance).map_err(|_| BacnetServerError::UnknownScheduleExport)
+    }
+
+    pub fn remove_history_export(
+        &mut self, kind: crate::bacnet_server_resources::BacnetTrendLogKind, instance: u32,
+    ) -> Result<crate::bacnet_server_resources::BacnetHistoryExportDescriptor, BacnetServerError> {
+        self.history_exports.remove(kind, instance).map_err(|_| BacnetServerError::UnknownHistoryExport)
     }
 
     pub fn remove_event_enrollment(
@@ -943,6 +961,8 @@ impl BacnetServerDevice {
                 .values()
                 .any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
             || self.calendars.descriptors.values().any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
+            || self.schedule_exports.descriptors.values().any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
+            || self.history_exports.descriptors.values().any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
         {
             return Err(BacnetServerError::FolderNotEmpty);
         }
@@ -972,6 +992,8 @@ impl BacnetServerDevice {
             .validate(&self.notification_classes)
             .map_err(|_| BacnetServerError::InvalidEventEnrollment)?;
         self.calendars.validate().map_err(|_| BacnetServerError::InvalidCalendar)?;
+        self.schedule_exports.validate().map_err(|_| BacnetServerError::InvalidScheduleExports)?;
+        self.history_exports.validate().map_err(|_| BacnetServerError::InvalidHistoryExports)?;
         let mut names = BTreeSet::new();
         names.insert(self.object_name.as_str());
         for object in self.export_table.objects.values() {
@@ -1061,6 +1083,16 @@ impl BacnetServerDevice {
             if !names.insert(descriptor.object_name.as_str()) { return Err(BacnetServerError::DuplicateObjectName); }
             if !ids.insert(descriptor.id) { return Err(BacnetServerError::DuplicateObjectId); }
         }
+        for descriptor in self.schedule_exports.descriptors.values() {
+            if descriptor.folder_id.as_ref().is_some_and(|id| !self.export_folders.folders.contains_key(id)) { return Err(BacnetServerError::UnknownFolder); }
+            if !names.insert(descriptor.object_name.as_str()) { return Err(BacnetServerError::DuplicateObjectName); }
+            if !ids.insert(BacnetObjectId { object_type: 17, instance: descriptor.object_instance }) { return Err(BacnetServerError::DuplicateObjectId); }
+        }
+        for descriptor in self.history_exports.descriptors.values() {
+            if descriptor.folder_id.as_ref().is_some_and(|id| !self.export_folders.folders.contains_key(id)) { return Err(BacnetServerError::UnknownFolder); }
+            if !names.insert(descriptor.object_name.as_str()) { return Err(BacnetServerError::DuplicateObjectName); }
+            if !ids.insert(BacnetObjectId { object_type: descriptor.log_kind.object_type_id(), instance: descriptor.object_instance }) { return Err(BacnetServerError::DuplicateObjectId); }
+        }
         Ok(())
     }
 
@@ -1097,6 +1129,8 @@ impl BacnetServerDevice {
                     .map(|descriptor| descriptor.id),
             )
             .chain(self.calendars.descriptors.values().map(|descriptor| descriptor.id))
+            .chain(self.schedule_exports.descriptors.values().map(|descriptor| BacnetObjectId { object_type: 17, instance: descriptor.object_instance }))
+            .chain(self.history_exports.descriptors.values().map(|descriptor| BacnetObjectId { object_type: descriptor.log_kind.object_type_id(), instance: descriptor.object_instance }))
             .collect::<Vec<_>>();
         objects.sort_unstable();
         let mut result = Vec::with_capacity(objects.len() + 1);
@@ -1144,6 +1178,10 @@ pub enum BacnetServerError {
     UnknownEventEnrollment,
     InvalidCalendar,
     UnknownCalendar,
+    InvalidScheduleExports,
+    InvalidHistoryExports,
+    UnknownScheduleExport,
+    UnknownHistoryExport,
 }
 
 fn object_key(id: BacnetObjectId) -> String {
@@ -1196,6 +1234,8 @@ mod tests {
             notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
             calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
+            schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
+            history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
         };
         device.calendars.insert(crate::bacnet_server_calendar::BacnetCalendarDescriptor {
             id: BacnetObjectId { object_type: 6, instance: 9 }, object_name: "PublicHolidays".into(), description: String::new(),
