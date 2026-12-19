@@ -17,9 +17,23 @@ pub const BACNET_SCHEDULE_MAX_EXCEPTION_ENTRIES: usize = 256;
 #[serde(rename_all = "snake_case")]
 pub enum ScheduleValueType { Boolean, Unsigned, Signed, Real, Enumerated }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum ScheduleValue { Boolean(bool), Unsigned(u32), Signed(i32), Real(f64), Enumerated(u32) }
+
+impl PartialEq for ScheduleValue {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Boolean(a), Self::Boolean(b)) => a == b,
+            (Self::Unsigned(a), Self::Unsigned(b)) => a == b,
+            (Self::Signed(a), Self::Signed(b)) => a == b,
+            (Self::Real(a), Self::Real(b)) => a.to_bits() == b.to_bits(),
+            (Self::Enumerated(a), Self::Enumerated(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+impl Eq for ScheduleValue {}
 
 impl ScheduleValue {
     pub fn matches(&self, expected: ScheduleValueType) -> bool {
@@ -49,13 +63,14 @@ impl ScheduleDate {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleTimeValue { pub minute_of_day: u16, pub value: ScheduleValue }
 
 impl ScheduleTimeValue {
     fn validate(&self, expected: ScheduleValueType) -> Result<(), ScheduleError> {
         if self.minute_of_day > 1439 { return Err(ScheduleError::InvalidTime); }
+        if !self.value.valid() { return Err(ScheduleError::NonFiniteReal); }
         if !self.value.matches(expected) { return Err(ScheduleError::ValueTypeMismatch); }
         Ok(())
     }
@@ -159,6 +174,7 @@ pub struct BacnetScheduleProgram {
 impl BacnetScheduleProgram {
     pub fn validate(&self) -> Result<(), ScheduleError> {
         self.effective_period.validate()?;
+        if !self.schedule_default.valid() { return Err(ScheduleError::NonFiniteReal); }
         if !self.schedule_default.matches(self.value_type) { return Err(ScheduleError::ValueTypeMismatch); }
         for day in &self.weekly_schedule { day.validate(self.value_type)?; }
         if self.exception_schedule.len() > BACNET_SCHEDULE_MAX_EXCEPTION_ENTRIES { return Err(ScheduleError::TooManyExceptions); }
@@ -183,7 +199,7 @@ impl BacnetScheduleProgram {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScheduleError {
-    InvalidDate, InvalidDateRange, InvalidWeekNDay, InvalidTime, ValueTypeMismatch,
+    InvalidDate, InvalidDateRange, InvalidWeekNDay, InvalidTime, ValueTypeMismatch, NonFiniteReal,
     TooManyDailyEntries, TimesNotStrictlyIncreasing, InvalidExceptionDates,
     TooManyExceptions, InvalidPriority, InvalidTargetReferences, DuplicateTargetReference,
     ObjectInstanceOutOfRange, SelfReference,
@@ -229,7 +245,7 @@ mod tests {
         assert_eq!(p.validate(), Err(ScheduleError::ValueTypeMismatch));
         p.value_type = ScheduleValueType::Real;
         p.schedule_default = ScheduleValue::Real(f64::NAN);
-        assert_eq!(p.validate(), Err(ScheduleError::ValueTypeMismatch));
+        assert_eq!(p.validate(), Err(ScheduleError::NonFiniteReal));
     }
     #[test] fn rejects_bad_targets_and_round_trips_json() {
         let mut p = program();

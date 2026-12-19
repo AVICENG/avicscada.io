@@ -102,6 +102,17 @@ impl BacnetScheduleExportDescriptor {
         self.binding.validate()?;
         if let Some(program) = &self.program {
             program.validate().map_err(|_| BacnetResourceError::InvalidScheduleProgram)?;
+            let expected = match self.data_type {
+                BacnetScheduleDataType::Boolean => crate::bacnet_server_schedule::ScheduleValueType::Boolean,
+                BacnetScheduleDataType::Unsigned => crate::bacnet_server_schedule::ScheduleValueType::Unsigned,
+                BacnetScheduleDataType::Signed => crate::bacnet_server_schedule::ScheduleValueType::Signed,
+                BacnetScheduleDataType::Real => crate::bacnet_server_schedule::ScheduleValueType::Real,
+                BacnetScheduleDataType::Enumerated => crate::bacnet_server_schedule::ScheduleValueType::Enumerated,
+                BacnetScheduleDataType::Null => return Err(BacnetResourceError::InvalidScheduleDataType),
+            };
+            if program.value_type != expected {
+                return Err(BacnetResourceError::InvalidScheduleDataType);
+            }
         }
         if self.source_mode == BacnetScheduleSourceMode::StationSchedule
             && self.data_type == BacnetScheduleDataType::Null
