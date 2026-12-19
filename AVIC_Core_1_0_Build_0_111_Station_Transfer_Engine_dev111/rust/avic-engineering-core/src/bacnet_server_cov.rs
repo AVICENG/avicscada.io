@@ -68,6 +68,18 @@ impl BacnetCovPropertyReference {
     };
 }
 
+/// Validated input fields for a new SubscribeCOV/SubscribeCOVProperty record.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCovSubscribeRequest {
+    pub subscriber: BacnetCovSubscriber,
+    pub monitored_object: BacnetObjectId,
+    pub monitored_property: BacnetCovPropertyReference,
+    pub confirmed_notifications: bool,
+    pub lifetime_seconds: u32,
+    pub cov_increment: Option<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetCovSubscription {
@@ -92,15 +104,18 @@ pub struct BacnetCovSubscription {
 
 impl BacnetCovSubscription {
     pub fn new(
-        subscriber: BacnetCovSubscriber,
-        monitored_object: BacnetObjectId,
-        monitored_property: BacnetCovPropertyReference,
-        confirmed_notifications: bool,
-        lifetime_seconds: u32,
+        request: BacnetCovSubscribeRequest,
         now_monotonic_ms: u64,
         station_generation: u64,
-        cov_increment: Option<f64>,
     ) -> Result<Self, BacnetCovError> {
+        let BacnetCovSubscribeRequest {
+            subscriber,
+            monitored_object,
+            monitored_property,
+            confirmed_notifications,
+            lifetime_seconds,
+            cov_increment,
+        } = request;
         subscriber.validate()?;
         monitored_object
             .validate()
@@ -323,20 +338,22 @@ mod tests {
 
     fn subscription(lifetime: u32) -> BacnetCovSubscription {
         BacnetCovSubscription::new(
-            BacnetCovSubscriber {
-                device_instance: 42,
-                process_id: 7,
+            BacnetCovSubscribeRequest {
+                subscriber: BacnetCovSubscriber {
+                    device_instance: 42,
+                    process_id: 7,
+                },
+                monitored_object: BacnetObjectId {
+                    object_type: 2,
+                    instance: 9,
+                },
+                monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
+                confirmed_notifications: true,
+                lifetime_seconds: lifetime,
+                cov_increment: Some(0.25),
             },
-            BacnetObjectId {
-                object_type: 2,
-                instance: 9,
-            },
-            BacnetCovPropertyReference::PRESENT_VALUE,
-            true,
-            lifetime,
             10_000,
             3,
-            Some(0.25),
         )
         .unwrap()
     }
@@ -424,20 +441,22 @@ mod tests {
     fn invalid_increment_and_expiry_overflow_are_rejected() {
         assert_eq!(
             BacnetCovSubscription::new(
-                BacnetCovSubscriber {
-                    device_instance: 1,
-                    process_id: 1,
+                BacnetCovSubscribeRequest {
+                    subscriber: BacnetCovSubscriber {
+                        device_instance: 1,
+                        process_id: 1,
+                    },
+                    monitored_object: BacnetObjectId {
+                        object_type: 2,
+                        instance: 1,
+                    },
+                    monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
+                    confirmed_notifications: false,
+                    lifetime_seconds: 1,
+                    cov_increment: Some(f64::NAN),
                 },
-                BacnetObjectId {
-                    object_type: 2,
-                    instance: 1,
-                },
-                BacnetCovPropertyReference::PRESENT_VALUE,
-                false,
-                1,
                 0,
                 1,
-                Some(f64::NAN),
             ),
             Err(BacnetCovError::InvalidCovIncrement)
         );
