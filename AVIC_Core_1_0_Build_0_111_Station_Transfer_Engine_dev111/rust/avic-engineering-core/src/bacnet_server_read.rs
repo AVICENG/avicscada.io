@@ -1670,6 +1670,51 @@ mod tests {
             ),
             Err(BacnetReadPropertyError::InvalidArrayIndex)
         );
+        let calendar = BacnetObjectId { object_type: 6, instance: 9 };
+        let property_list = read_property(
+            &device,
+            BacnetReadPropertyRequest {
+                object: calendar,
+                property_id: PROP_PROPERTY_LIST,
+                array_index: None,
+            },
+        )
+        .unwrap();
+        let BacnetReadPropertyValue::Array(property_ids) = property_list.value else {
+            panic!("Calendar Property_List must be an array");
+        };
+        assert!(property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_DATE_LIST)));
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: calendar,
+                    property_id: PROP_PROPERTY_LIST,
+                    array_index: Some(0),
+                },
+            )
+            .unwrap()
+            .value,
+            BacnetReadPropertyValue::Unsigned(property_ids.len() as u32)
+        );
+        for selector in [PROP_ALL, PROP_REQUIRED, PROP_OPTIONAL] {
+            let ack = read_property_multiple(
+                &device,
+                &[BacnetReadAccessSpecification {
+                    object: calendar,
+                    properties: vec![BacnetPropertyReference {
+                        property_id: selector,
+                        array_index: None,
+                    }],
+                }],
+            )
+            .unwrap();
+            assert!(!ack.results.is_empty());
+            assert!(ack.results.iter().all(|result| matches!(
+                result,
+                BacnetReadPropertyResult::Value { .. }
+            )));
+        }
     }
     #[test]
     fn rpm_all_required_optional_expand_from_export_property_list() {
