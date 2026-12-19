@@ -759,10 +759,10 @@ impl BacnetServerFileDescriptor {
             return Err(BacnetServerError::InvalidObjectName);
         }
         if self.file_type.trim().is_empty() || self.file_type.len() > 255 {
-            return Err(BacnetServerError::InvalidFileBinding);
+            return Err(BacnetServerError::InvalidFileDescriptor);
         }
-        self.modification_date.validate().map_err(|_| BacnetServerError::InvalidFileBinding)?;
-        self.modification_time.validate().map_err(|_| BacnetServerError::InvalidFileBinding)?;
+        self.modification_date.validate().map_err(|_| BacnetServerError::InvalidFileDescriptor)?;
+        self.modification_time.validate().map_err(|_| BacnetServerError::InvalidFileDescriptor)?;
         if self.content_revision == 0 {
             return Err(BacnetServerError::InvalidRevision);
         }
@@ -1264,6 +1264,7 @@ pub enum BacnetServerError {
     InvalidDeviceObject,
     InvalidComponentBinding,
     InvalidFileBinding,
+    InvalidFileDescriptor,
     InvalidFolderId,
     DuplicateFolderId,
     DuplicateFolderName,

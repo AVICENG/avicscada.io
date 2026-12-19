@@ -32,14 +32,22 @@ pub struct BacnetCalendarDate {
 /// BACnet Time value; 255 represents an unspecified octet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BacnetTime { pub hour: u8, pub minute: u8, pub second: u8, pub hundredths: u8 }
+pub struct BacnetTime {
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    pub hundredths: u8,
+}
+
 impl BacnetTime {
     pub fn validate(self) -> Result<(), BacnetCalendarError> {
         if (self.hour != BACNET_CALENDAR_WILDCARD && self.hour > 23)
             || (self.minute != BACNET_CALENDAR_WILDCARD && self.minute > 59)
             || (self.second != BACNET_CALENDAR_WILDCARD && self.second > 59)
             || (self.hundredths != BACNET_CALENDAR_WILDCARD && self.hundredths > 99)
-        { return Err(BacnetCalendarError::InvalidTime); }
+        {
+            return Err(BacnetCalendarError::InvalidTime);
+        }
         Ok(())
     }
 }

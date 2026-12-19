@@ -333,7 +333,9 @@ fn read_file_property(
             file.description.clone(),
         )),
         PROP_ARCHIVE => Ok(BacnetReadPropertyValue::Boolean(file.archive)),
-        PROP_FILE_TYPE => Ok(BacnetReadPropertyValue::CharacterString(file.file_type.clone())),
+        PROP_FILE_TYPE => Ok(BacnetReadPropertyValue::CharacterString(
+            file.file_type.clone(),
+        )),
         PROP_MODIFICATION_DATE => Ok(BacnetReadPropertyValue::Date(file.modification_date)),
         PROP_MODIFICATION_TIME => Ok(BacnetReadPropertyValue::Time(file.modification_time)),
         PROP_FILE_ACCESS_METHOD => Ok(BacnetReadPropertyValue::Enumerated(
@@ -1121,8 +1123,18 @@ mod tests {
                 description: "Station backup archive".into(),
                 file_type: "application/octet-stream".into(),
                 archive: false,
-                modification_date: crate::bacnet_server_calendar::BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
-                modification_time: crate::bacnet_server_calendar::BacnetTime { hour: 12, minute: 0, second: 0, hundredths: 0 },
+                modification_date: crate::bacnet_server_calendar::BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 19,
+                    weekday: 6,
+                },
+                modification_time: crate::bacnet_server_calendar::BacnetTime {
+                    hour: 12,
+                    minute: 0,
+                    second: 0,
+                    hundredths: 0,
+                },
                 file: crate::bacnet_server_contract::BacnetServerFileBinding {
                     station_id: "station-1".into(),
                     file_id: "backup.station".into(),
@@ -1141,12 +1153,51 @@ mod tests {
         };
         for (property_id, expected) in [
             (PROP_ARCHIVE, BacnetReadPropertyValue::Boolean(false)),
-            (PROP_FILE_TYPE, BacnetReadPropertyValue::CharacterString("application/octet-stream".into())),
+            (
+                PROP_FILE_TYPE,
+                BacnetReadPropertyValue::CharacterString("application/octet-stream".into()),
+            ),
         ] {
-            assert_eq!(read_property(&device, BacnetReadPropertyRequest { object: id, property_id, array_index: None }).unwrap().value, expected);
+            assert_eq!(
+                read_property(
+                    &device,
+                    BacnetReadPropertyRequest {
+                        object: id,
+                        property_id,
+                        array_index: None,
+                    }
+                )
+                .unwrap()
+                .value,
+                expected
+            );
         }
-        assert!(matches!(read_property(&device, BacnetReadPropertyRequest { object: id, property_id: PROP_MODIFICATION_DATE, array_index: None }).unwrap().value, BacnetReadPropertyValue::Date(_)));
-        assert!(matches!(read_property(&device, BacnetReadPropertyRequest { object: id, property_id: PROP_MODIFICATION_TIME, array_index: None }).unwrap().value, BacnetReadPropertyValue::Time(_)));
+        assert!(matches!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id: PROP_MODIFICATION_DATE,
+                    array_index: None,
+                }
+            )
+            .unwrap()
+            .value,
+            BacnetReadPropertyValue::Date(_)
+        ));
+        assert!(matches!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id: PROP_MODIFICATION_TIME,
+                    array_index: None,
+                }
+            )
+            .unwrap()
+            .value,
+            BacnetReadPropertyValue::Time(_)
+        ));
         let read = |property_id| {
             read_property(
                 &device,
