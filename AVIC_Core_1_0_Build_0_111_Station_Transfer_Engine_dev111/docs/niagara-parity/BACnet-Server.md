@@ -374,7 +374,14 @@ The shared Worker Data Plane v1 currently defines HELLO, READY, TELEMETRY_BATCH,
 **Current status:** Rust service dispatch boundary implemented; C inbound APDU registration and authenticated C↔Rust service IPC not implemented. BACnet server is not yet complete or interoperable. No other protocol implementation is changed by this slice.
 
 
-### Calendar Date_List ReadProperty projection
+### BACnet File ReadProperty — read-only policy projection
+
+- Rechecked the Niagara 4.7 archive inventory: the runtime module declares BacnetFileDescriptor, ReadFileConfig and WriteFileConfig; the Workbench module declares a separate BacnetFileExportManager, with File Export ordering/name/type/size/last-modified column classes. The archive inventory establishes these distinct runtime and manager surfaces; it does not expose every slot implementation in the report.
+- AVIC File Object ReadProperty now resolves the BACnet Read_Only property (99) directly from the validated Rust File descriptor, alongside File_Access_Method (41) and File_Size (42). It returns a BACnet Boolean and never infers writability from a file name or access mode.
+- Regression coverage verifies a read-only exported file returns true. File descriptor validation and File transfer preparation already reject writes for read-only descriptors.
+- Evidence boundary: this is descriptor-backed property projection only. The Niagara File Export Manager's exact row ordering, file type and last-modified calculations still require extraction of the corresponding Workbench class behavior. ReadFile/WriteFile APDU decode/ACK encoding, authenticated Rust IPC, Station Store commit and live BACnet interoperability remain outstanding.
+
+## Calendar Date_List ReadProperty projection
 
 The Niagara ZIP inventory contains the dedicated Calendar descriptor and Calendar creator/deletor family. The Rust ReadProperty projection now resolves Calendar object identity plus the typed Date_List property (BACnet property 23). Each list element preserves the BACnet CalendarEntry CHOICE—date, dateRange or weekNDay—instead of flattening the choice into an ambiguous string. Whole-array, index-zero length and one-based element reads follow the same array semantics as Device.Object_List. Non-array properties reject an array index. This remains a typed Rust response projection; the C APDU value codec and inbound server callback are still not wired.
 

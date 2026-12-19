@@ -16,6 +16,7 @@ pub const PROP_DESCRIPTION: u32 = 28;
 pub const PROP_DATE_LIST: u32 = 23;
 pub const PROP_FILE_ACCESS_METHOD: u32 = 41;
 pub const PROP_FILE_SIZE: u32 = 42;
+pub const PROP_READ_ONLY: u32 = 99;
 pub const PROP_EFFECTIVE_PERIOD: u32 = 32;
 pub const PROP_EXCEPTION_SCHEDULE: u32 = 38;
 pub const PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES: u32 = 54;
@@ -334,6 +335,7 @@ fn read_file_property(
         PROP_FILE_SIZE => Ok(BacnetReadPropertyValue::Unsigned(
             u32::try_from(file.file_size).map_err(|_| BacnetReadPropertyError::ValueOutOfRange)?,
         )),
+        PROP_READ_ONLY => Ok(BacnetReadPropertyValue::Boolean(file.read_only)),
         _ => Err(BacnetReadPropertyError::UnknownProperty),
     }
 }
@@ -1142,6 +1144,10 @@ mod tests {
         assert_eq!(
             read(PROP_FILE_SIZE),
             BacnetReadPropertyValue::Unsigned(4096)
+        );
+        assert_eq!(
+            read(PROP_READ_ONLY),
+            BacnetReadPropertyValue::Boolean(true)
         );
         assert_eq!(
             read(PROP_OBJECT_NAME),
