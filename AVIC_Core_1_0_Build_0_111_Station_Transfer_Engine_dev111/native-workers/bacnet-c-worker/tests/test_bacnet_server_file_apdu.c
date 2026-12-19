@@ -131,6 +131,30 @@ static void test_write_stream_request_preserves_payload(void)
     assert(memcmp(request.file_data, payload, sizeof(payload)) == 0);
 }
 
+static void test_write_accepts_empty_stream_payload_without_null_dereference(void)
+{
+    BACNET_ATOMIC_WRITE_FILE_DATA source = { 0 };
+    BACNET_ATOMIC_WRITE_FILE_DATA storage = { 0 };
+    avic_bacnet_file_request_t request = { 0 };
+    uint8_t encoded[512] = { 0 };
+    int length;
+
+    source.object_type = OBJECT_FILE;
+    source.object_instance = 23;
+    source.access = FILE_STREAM_ACCESS;
+    source.type.stream.fileStartPosition = 0;
+    assert(octetstring_init(&source.fileData[0], NULL, 0));
+    length = encode_write(&source, encoded, sizeof(encoded));
+    assert(length > 0);
+    assert(avic_bacnet_decode_atomic_write_file(
+               encoded, (uint16_t)length, &storage, &request) ==
+        AVIC_BACNET_FILE_DECODE_OK);
+    assert(request.operation == AVIC_BACNET_FILE_WRITE);
+    assert(request.start_position == 0);
+    assert(request.file_data_length == 0u);
+    assert(request.requested_octet_count == 0u);
+}
+
 static void test_write_rejects_record_and_negative_append_sentinel(void)
 {
     BACNET_ATOMIC_WRITE_FILE_DATA source = { 0 };
@@ -240,6 +264,7 @@ int main(void)
     test_read_rejects_negative_position_and_large_count();
     test_write_stream_request_preserves_payload();
     test_write_rejects_record_and_negative_append_sentinel();
+    test_write_accepts_empty_stream_payload_without_null_dereference();
     test_read_ack_encoding_round_trips_rust_response();
     test_write_ack_encoding_round_trips_rust_response();
     test_ack_encoders_reject_invalid_bounds();

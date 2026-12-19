@@ -86,12 +86,18 @@ avic_bacnet_file_decode_status_t avic_bacnet_decode_atomic_write_file(
     }
 
     file_data = &decoded_storage->fileData[0];
+    request->file_data_length = octetstring_length(file_data);
+    request->file_data = octetstring_value_const(file_data);
+    if (request->file_data_length > (size_t)INT32_MAX ||
+        (request->file_data_length > 0u && !request->file_data)) {
+        clear_request(request);
+        return AVIC_BACNET_FILE_DECODE_TRANSFER_TOO_LARGE;
+    }
+
     request->operation = AVIC_BACNET_FILE_WRITE;
     request->object_type = (uint16_t)decoded_storage->object_type;
     request->object_instance = decoded_storage->object_instance;
     request->start_position = decoded_storage->type.stream.fileStartPosition;
-    request->file_data = octetstring_value_const(file_data);
-    request->file_data_length = octetstring_length(file_data);
     request->requested_octet_count = (uint32_t)request->file_data_length;
     return AVIC_BACNET_FILE_DECODE_OK;
 }
