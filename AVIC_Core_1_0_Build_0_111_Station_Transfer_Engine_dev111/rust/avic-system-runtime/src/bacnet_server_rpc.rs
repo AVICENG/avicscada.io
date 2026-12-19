@@ -25,6 +25,7 @@ pub enum BacnetServerRpcService {
     WriteProperty,
     ReadPropertyMultiple,
     WritePropertyMultiple,
+    ReadRange,
     AtomicReadFile,
     AtomicWriteFile,
 }

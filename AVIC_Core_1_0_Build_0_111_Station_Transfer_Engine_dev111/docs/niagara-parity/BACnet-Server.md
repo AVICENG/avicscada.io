@@ -578,3 +578,11 @@ return a success ACK while leaving file descriptors or content unchanged.
 Full Niagara-compatible File WPM support remains open until a Station-level
 multi-file transaction can commit every descriptor/content/audit envelope
 as one durable unit.
+
+## Rust Station ReadRange dispatch boundary
+
+- Added the ReadRange BACnet Server RPC service to the Rust Station dispatcher.
+- The dispatcher accepts the typed Niagara Log Export request shape (TrendLog 20 / TrendLogMultiple 27; by position, sequence or time), resolves only against an explicitly attached Station-owned history runtime table, and returns the typed bounded ACK record set.
+- Unknown log objects map to BACnet OBJECT/31. Invalid request encoding is rejected; unavailable history runtime and internal buffer failures fail closed.
+- The builder contract explicitly requires the caller to materialize buffers from the validated Log Export table and feed them from generation-checked Station history commits. This commit does not invent a history source or claim that this bridge is already wired at production startup.
+- C Worker ReadRange APDU decode/encode, real Station history ingestion, and independent-client interoperability remain outstanding.

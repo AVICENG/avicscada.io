@@ -13,6 +13,9 @@ use avic_engineering_core::bacnet_server_file::{
     BacnetFileReadRequest, BacnetFileTransferError, BacnetFileWriteCommit, BacnetFileWritePlan,
     BacnetFileWriteRequest,
 };
+use avic_engineering_core::bacnet_server_history::{
+    BacnetHistoryError, BacnetHistoryReadRangeRequest, BacnetHistoryRuntimeTable,
+};
 use avic_engineering_core::bacnet_server_service::{
     dispatch_server_service, BacnetServerServiceError, BacnetServerServiceRequest,
 };
@@ -105,6 +108,7 @@ pub struct BacnetServerRuntimeDispatcher {
     file_write_commit: Option<AtomicFileWriteCommitter>,
     file_descriptor_write_commit: Option<FileDescriptorWriteCommitter>,
     file_modification_clock: Option<FileModificationClock>,
+    history_runtime: Option<BacnetHistoryRuntimeTable>,
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -144,6 +148,7 @@ impl BacnetServerRuntimeDispatcher {
             file_write_commit: None,
             file_descriptor_write_commit: None,
             file_modification_clock: None,
+            history_runtime: None,
         }
     }
 
@@ -253,6 +258,14 @@ impl BacnetServerRuntimeDispatcher {
         }));
         self
     }
+    /// Attach the Station-owned TrendLog runtime buffers used by ReadRange.
+    /// The caller must materialize them from the validated Niagara Log Export
+    /// table and feed them only from generation-checked Station history commits.
+    pub fn with_history_runtime(mut self, history: BacnetHistoryRuntimeTable) -> Self {
+        self.history_runtime = Some(history);
+        self
+    }
+
     pub fn with_atomic_file_write_committer<Commit>(mut self, commit: Commit) -> Self
     where
         Commit: FnMut(
@@ -312,6 +325,32 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 error_class: 2,
                 error_code: 40,
             });
+        }
+
+        if request.service == BacnetServerRpcService::ReadRange {
+            let read_request = match serde_json::from_value::<BacnetHistoryReadRangeRequest>(
+                request.decoded_request.clone(),
+            ) {
+                Ok(value) => value,
+                Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+            };
+            let Some(history) = self.history_runtime.as_ref() else {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            };
+            return match history.read_range(read_request) {
+                Ok(ack) => match serde_json::to_value(ack) {
+                    Ok(value) => response(BacnetServerRpcOutcome::Ack { encoded_value: value }),
+                    Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                },
+                Err(BacnetHistoryError::UnknownBuffer) => response(BacnetServerRpcOutcome::Error {
+                    error_class: 1,
+                    error_code: 31,
+                }),
+                Err(BacnetHistoryError::InvalidReadRange | BacnetHistoryError::InvalidTimestamp) => {
+                    response(BacnetServerRpcOutcome::Reject { reason: 4 })
+                }
+                Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+            };
         }
 
         let service_name = match request.service {
