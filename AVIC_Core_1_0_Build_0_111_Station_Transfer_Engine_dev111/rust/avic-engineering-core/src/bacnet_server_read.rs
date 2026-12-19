@@ -820,6 +820,7 @@ pub fn read_property_multiple(
                                 PROP_WEEKLY_SCHEDULE,
                                 PROP_EXCEPTION_SCHEDULE,
                                 PROP_SCHEDULE_DEFAULT,
+                                PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
                                 PROP_PRIORITY_FOR_WRITING,
                             ],
                             6 => &[
