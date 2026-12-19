@@ -21,6 +21,9 @@ pub const PROP_FILE_TYPE: u32 = 43;
 pub const PROP_MODIFICATION_DATE: u32 = 71;
 pub const PROP_READ_ONLY: u32 = 99;
 pub const PROP_PROPERTY_LIST: u32 = 371;
+pub const PROP_ALL: u32 = 8;
+pub const PROP_OPTIONAL: u32 = 80;
+pub const PROP_REQUIRED: u32 = 105;
 pub const PROP_EFFECTIVE_PERIOD: u32 = 32;
 pub const PROP_EXCEPTION_SCHEDULE: u32 = 38;
 pub const PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES: u32 = 54;
@@ -308,6 +311,28 @@ fn read_export_property(
         ),
         PROP_RELINQUISH_DEFAULT if object.object_type.is_commandable() => {
             server_value(&object.relinquish_default)
+        }
+        PROP_PROPERTY_LIST => {
+            let mut properties = vec![
+                PROP_OBJECT_IDENTIFIER,
+                PROP_OBJECT_NAME,
+                PROP_OBJECT_TYPE,
+                PROP_DESCRIPTION,
+                PROP_PRESENT_VALUE,
+                PROP_OUT_OF_SERVICE,
+                PROP_STATUS_FLAGS,
+            ];
+            if object.units.is_some() {
+                properties.push(PROP_UNITS);
+            }
+            if object.object_type.is_commandable() {
+                properties.push(PROP_PRIORITY_ARRAY);
+                properties.push(PROP_RELINQUISH_DEFAULT);
+            }
+            array_element(
+                properties.into_iter().map(BacnetReadPropertyValue::Unsigned).collect(),
+                request.array_index,
+            )
         }
         _ => Err(BacnetReadPropertyError::UnknownProperty),
     }
@@ -645,20 +670,69 @@ pub fn read_property_multiple(
     let mut results = Vec::with_capacity(count);
     for specification in specifications {
         for property in &specification.properties {
-            let request = BacnetReadPropertyRequest {
-                object: specification.object,
-                property_id: property.property_id,
-                array_index: property.array_index,
+            // BACnet's ALL/REQUIRED/OPTIONAL identifiers are RPM selectors,
+            // not ordinary object properties. Resolve them from the object's
+            // advertised Property_List and keep normal per-property errors.
+            let expanded;
+            let selected: Vec<BacnetPropertyReference> = if matches!(
+                property.property_id, PROP_ALL | PROP_REQUIRED | PROP_OPTIONAL
+            ) && device.export_table.get(specification.object).is_ok() {
+                let property_list = read_property_validated(
+                    device,
+                    BacnetReadPropertyRequest {
+                        object: specification.object,
+                        property_id: PROP_PROPERTY_LIST,
+                        array_index: None,
+                    },
+                );
+                match property_list {
+                    Ok(ack) => {
+                        let BacnetReadPropertyValue::Array(values) = ack.value else {
+                            return Err(BacnetReadPropertyMultipleError::InvalidDeviceObject);
+                        };
+                        let supported: Vec<u32> = values.into_iter().filter_map(|value| {
+                            if let BacnetReadPropertyValue::Unsigned(id) = value {
+                                Some(id)
+                            } else { None }
+                        }).collect();
+                        // Required properties for AVIC's commandable/non-commandable
+                        // analog and binary export objects. OPTIONAL is the remainder.
+                        let required = [
+                            PROP_OBJECT_IDENTIFIER, PROP_OBJECT_NAME, PROP_OBJECT_TYPE,
+                            PROP_PRESENT_VALUE, PROP_OUT_OF_SERVICE, PROP_STATUS_FLAGS,
+                        ];
+                        supported.into_iter().filter(|id| match property.property_id {
+                            PROP_ALL => true,
+                            PROP_REQUIRED => required.contains(id),
+                            PROP_OPTIONAL => !required.contains(id),
+                            _ => false,
+                        }).map(|property_id| BacnetPropertyReference {
+                            property_id,
+                            array_index: None,
+                        }).collect()
+                    }
+                    Err(_) => Vec::new(),
+                }
+            } else {
+                vec![*property]
             };
-            results.push(match read_property_validated(device, request) {
-                Ok(ack) => BacnetReadPropertyResult::Value { ack },
-                Err(error) => BacnetReadPropertyResult::Error {
+            expanded = selected;
+            for selected_property in &expanded {
+                let request = BacnetReadPropertyRequest {
                     object: specification.object,
-                    property_id: property.property_id,
-                    array_index: property.array_index,
-                    error,
-                },
-            });
+                    property_id: selected_property.property_id,
+                    array_index: selected_property.array_index,
+                };
+                results.push(match read_property_validated(device, request) {
+                    Ok(ack) => BacnetReadPropertyResult::Value { ack },
+                    Err(error) => BacnetReadPropertyResult::Error {
+                        object: specification.object,
+                        property_id: selected_property.property_id,
+                        array_index: selected_property.array_index,
+                        error,
+                    },
+                });
+            }
         }
     }
     Ok(BacnetReadPropertyMultipleAck {
