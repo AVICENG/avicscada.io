@@ -490,7 +490,9 @@ fn sync_directory(_path: &Path) -> Result<(), StationBacnetFileStoreError> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn sync_directory(_path: &Path) -> Result<(), StationBacnetFileStoreError> { Ok(()) }
+fn sync_directory(_path: &Path) -> Result<(), StationBacnetFileStoreError> {
+    Ok(())
+}
 
 
 #[cfg(test)]

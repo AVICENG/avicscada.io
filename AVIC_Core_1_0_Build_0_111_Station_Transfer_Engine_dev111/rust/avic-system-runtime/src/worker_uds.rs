@@ -29,8 +29,8 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -533,7 +533,6 @@ impl WorkerUdsEndpoint {
         Ok((peer, header))
     }
 
-
     /// Single receive pump for the shared Worker channel. It multiplexes
     /// telemetry batches and BACnet server RPC on the same authenticated
     /// connection so neither message class can steal the other's frames.
@@ -545,7 +544,9 @@ impl WorkerUdsEndpoint {
         server_timestamp_ns: u64,
         owner_timeout: Duration,
     ) -> Result<(PeerIdentity, WorkerFrameHeader, usize), WorkerUdsError> {
-        let _serial = self.receive_lock.lock()
+        let _serial = self
+            .receive_lock
+            .lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
         let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
         let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
@@ -559,7 +560,8 @@ impl WorkerUdsEndpoint {
             || binding.worker_id() != self.worker_id
             || binding.generation() != header.station_generation
             || binding.process_identity().pid != peer.pid
-            || !crate::process_host::verify_process_start_token(binding.process_identity()).unwrap_or(false)
+            || !crate::process_host::verify_process_start_token(binding.process_identity())
+                .unwrap_or(false)
         {
             self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
             return Err(WorkerUdsError::BindingNotAdmitted);
@@ -584,12 +586,19 @@ impl WorkerUdsEndpoint {
                     }
                 };
                 let count = decoded.len();
-                let items = decoded.into_iter()
+                let items = decoded
+                    .into_iter()
                     .map(|(point_id, point)| WorkerPoint { point_id, point })
                     .collect();
-                if client.enqueue_authenticated_batch(
-                    &self.worker_id, binding.clone(), items, owner_timeout
-                ).is_err() {
+                if client
+                    .enqueue_authenticated_batch(
+                        &self.worker_id,
+                        binding.clone(),
+                        items,
+                        owner_timeout,
+                    )
+                    .is_err()
+                {
                     self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
                     return Err(WorkerUdsError::RuntimeOwnerRejected);
                 }
@@ -609,7 +618,12 @@ impl WorkerUdsEndpoint {
                     match serde_json::from_slice(&frame[WORKER_HEADER_SIZE..]) {
                         Ok(value) => value,
                         Err(error) => {
-                            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                            self.write_delivery_reply(
+                                &mut stream,
+                                &header,
+                                WorkerFrameKind::Nack,
+                                2,
+                            )?;
                             return Err(WorkerUdsError::BacnetServerRpc(error.to_string()));
                         }
                     };
@@ -621,7 +635,9 @@ impl WorkerUdsEndpoint {
                     return Err(WorkerUdsError::BindingNotAdmitted);
                 }
                 let response = match client.dispatch_bacnet_server_rpc(
-                    request.clone(), binding, owner_timeout
+                    request.clone(),
+                    binding,
+                    owner_timeout,
                 ) {
                     Ok(value) => value,
                     Err(_) => {
@@ -638,15 +654,19 @@ impl WorkerUdsEndpoint {
                 if payload.len() > WORKER_MAX_PAYLOAD_BYTES {
                     self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
                     return Err(WorkerUdsError::BacnetServerRpc(
-                        "response payload exceeds Worker frame limit".into()
+                        "response payload exceeds Worker frame limit".into(),
                     ));
                 }
                 let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
-                reply[0..4].copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
-                reply[4..6].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
-                reply[6..8].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+                reply[0..4]
+                    .copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+                reply[4..6]
+                    .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+                reply[6..8]
+                    .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
                 reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-                reply[10..12].copy_from_slice(&(WorkerFrameKind::BacnetServerResponse as u16).to_be_bytes());
+                reply[10..12]
+                    .copy_from_slice(&(WorkerFrameKind::BacnetServerResponse as u16).to_be_bytes());
                 reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
                 reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
                 reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
@@ -1075,7 +1095,9 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
                 }) {
                 Ok(thread) => thread,
                 Err(_) => {
-                    let _ = self.manager.lock()
+                    let _ = self
+                        .manager
+                        .lock()
                         .map_err(|_| "uds_endpoint_manager_poisoned")?
                         .revoke(&prepared.spec.id, &identity);
                     return Err("uds_receive_pump_start_failed");
