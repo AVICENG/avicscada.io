@@ -153,6 +153,59 @@ static int test_weekly_schedule_encoding(void)
     return 1;
 }
 
+static int test_schedule_exception_and_target_reference(void)
+{
+    uint8_t buffer[MAX_APDU];
+    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    const char *exception =
+        "{\\"kind\\":\\"schedule_exception\\",\\"value\\":{"
+        "\\"dates\\":["
+        "{\\"kind\\":\\"calendar_entry\\",\\"entry\\":{\\"kind\\":\\"date\\","
+        "\\"date\\":{\\"year\\":126,\\"month\\":12,\\"day\\":24,\\"weekday\\":4}}},"
+        "{\\"kind\\":\\"calendar_reference\\",\\"instance\\":4}],"
+        "\\"daily_program\\":{\\"entries\\":[{\\"minute_of_day\\":450,"
+        "\\"value\\":{\\"kind\\":\\"real\\",\\"value\\":19.0}}]},"
+        "\\"event_priority\\":2}}";
+    int length = encode_json(exception, buffer, sizeof(buffer));
+    int first_length;
+    CHECK(length > 0);
+    first_length = bacapp_decode_application_data(buffer, (uint32_t)length, &decoded);
+    CHECK(first_length > 0);
+    CHECK(decoded.tag == BACNET_APPLICATION_TAG_SPECIAL_EVENT);
+    CHECK(decoded.type.Special_Event.periodTag ==
+        BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY);
+    CHECK(decoded.type.Special_Event.priority == 2);
+    CHECK(decoded.type.Special_Event.timeValues.TV_Count == 1);
+    CHECK(decoded.type.Special_Event.timeValues.Time_Values[0].Time.hour == 7);
+    CHECK(decoded.type.Special_Event.timeValues.Time_Values[0].Time.min == 30);
+
+    memset(&decoded, 0, sizeof(decoded));
+    CHECK(bacapp_decode_application_data(
+        buffer + first_length, (uint32_t)(length - first_length), &decoded) ==
+        length - first_length);
+    CHECK(decoded.tag == BACNET_APPLICATION_TAG_SPECIAL_EVENT);
+    CHECK(decoded.type.Special_Event.periodTag ==
+        BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE);
+    CHECK(decoded.type.Special_Event.period.calendarReference.type == OBJECT_CALENDAR);
+    CHECK(decoded.type.Special_Event.period.calendarReference.instance == 4);
+
+    length = encode_json(
+        "{\\"kind\\":\\"schedule_object_property_reference\\",\\"value\\":{"
+        "\\"object_type\\":0,\\"object_instance\\":3,\\"property_id\\":85,"
+        "\\"array_index\\":null}}",
+        buffer, sizeof(buffer));
+    CHECK(length > 0);
+    memset(&decoded, 0, sizeof(decoded));
+    CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
+    CHECK(decoded.tag == BACNET_APPLICATION_TAG_DEVICE_OBJECT_PROPERTY_REFERENCE);
+    CHECK(decoded.type.Device_Object_Property_Reference.objectIdentifier.type ==
+        OBJECT_ANALOG_INPUT);
+    CHECK(decoded.type.Device_Object_Property_Reference.objectIdentifier.instance == 3);
+    CHECK(decoded.type.Device_Object_Property_Reference.propertyIdentifier == 85);
+    CHECK(decoded.type.Device_Object_Property_Reference.arrayIndex == BACNET_ARRAY_ALL);
+    return 1;
+}
+
 static int test_reject_invalid_typed_values(void)
 {
     uint8_t buffer[MAX_APDU];
@@ -174,6 +227,7 @@ int main(void)
     failures += !test_calendar_entry_choices();
     failures += !test_schedule_date_range_and_time_value();
     failures += !test_weekly_schedule_encoding();
+    failures += !test_schedule_exception_and_target_reference();
     failures += !test_reject_invalid_typed_values();
     if (failures) {
         fprintf(stderr, "bacnet_server_value_codec_failures=%d\\n", failures);
