@@ -478,8 +478,19 @@ impl StationBacnetFileStore {
             return Err(StationBacnetFileStoreError::InvalidCommit);
         }
 
-        let payload = serde_json::to_vec(&event)
-            .map_err(|error| StationBacnetFileStoreError::CorruptStore(error.to_string()))?;
+        let payload = serde_json::to_vec(&serde_json::json!({
+            "principal_id": event.principal_id,
+            "station_id": event.station_id,
+            "station_generation": event.station_generation,
+            "lease_epoch": event.lease_epoch,
+            "object": event.object,
+            "file_id": event.file_id,
+            "property_id": event.property_id,
+            "previous_value": event.previous_value,
+            "requested_value": event.requested_value,
+            "resulting_content_revision": event.resulting_content_revision,
+        }))
+        .map_err(|error| StationBacnetFileStoreError::CorruptStore(error.to_string()))?;
         let previous_hash = current.audit.last()
             .map(|entry| entry.entry_sha256.clone())
             .unwrap_or_else(|| "0".repeat(64));
