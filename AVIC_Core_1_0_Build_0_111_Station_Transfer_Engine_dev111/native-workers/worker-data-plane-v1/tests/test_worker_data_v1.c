@@ -181,6 +181,29 @@ static void test_decode_rejects_malformed_frames(void) {
           == AVIC_WORKER_FRAME_UNKNOWN_KIND);
 }
 
+static void test_bacnet_server_rpc_frame_kinds(void) {
+    const uint8_t payload[] = { '{', '}' };
+    uint8_t frame[AVIC_WORKER_HEADER_SIZE + sizeof(payload)];
+    size_t written = 0;
+    avic_worker_frame_view view;
+    avic_worker_frame_fields fields = {
+        AVIC_WORKER_BACNET_SERVER_REQUEST, 0, "bacnet01", 7, 1, 901
+    };
+    CHECK(avic_worker_frame_encode(frame, sizeof(frame), &fields,
+                                   payload, sizeof(payload), &written)
+          == AVIC_WORKER_FRAME_OK);
+    CHECK(avic_worker_frame_decode(frame, written, &view) == AVIC_WORKER_FRAME_OK);
+    CHECK(view.message_kind == AVIC_WORKER_BACNET_SERVER_REQUEST);
+    CHECK(view.correlation_id == 901);
+
+    fields.message_kind = AVIC_WORKER_BACNET_SERVER_RESPONSE;
+    CHECK(avic_worker_frame_encode(frame, sizeof(frame), &fields,
+                                   payload, sizeof(payload), &written)
+          == AVIC_WORKER_FRAME_OK);
+    CHECK(avic_worker_frame_decode(frame, written, &view) == AVIC_WORKER_FRAME_OK);
+    CHECK(view.message_kind == AVIC_WORKER_BACNET_SERVER_RESPONSE);
+}
+ 
 static void test_maximum_payload_and_empty_control_frame(void) {
     uint8_t *payload = (uint8_t *)calloc(AVIC_WORKER_MAX_PAYLOAD_BYTES, 1);
     uint8_t *frame = (uint8_t *)malloc(AVIC_WORKER_MAX_FRAME_BYTES);
@@ -214,6 +237,7 @@ int main(void) {
     test_encode_rejects_invalid_inputs();
     test_decode_rejects_malformed_frames();
     test_maximum_payload_and_empty_control_frame();
+    test_bacnet_server_rpc_frame_kinds();
     if (failures) {
         fprintf(stderr, "Worker Data Plane v1 tests failed: %d\n", failures);
         return 1;
