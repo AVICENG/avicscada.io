@@ -1673,6 +1673,22 @@ mod tests {
                 .iter()
                 .all(|result| matches!(result, BacnetReadPropertyResult::Value { .. })));
         }
+        let required = read_property_multiple(
+            &device,
+            &[BacnetReadAccessSpecification {
+                object: id,
+                properties: vec![BacnetPropertyReference {
+                    property_id: PROP_REQUIRED,
+                    array_index: None,
+                }],
+            }],
+        )
+        .unwrap();
+        assert!(required.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack }
+                if ack.property_id == PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES
+        )));
     }
 
     #[test]
