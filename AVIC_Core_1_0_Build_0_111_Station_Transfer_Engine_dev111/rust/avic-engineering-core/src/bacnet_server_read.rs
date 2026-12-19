@@ -330,7 +330,7 @@ fn read_file_property(
                 crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream => 0,
                 crate::bacnet_server_contract::BacnetServerFileAccessMethod::Record => 1,
             },
-        )), 
+        )),
         PROP_FILE_SIZE => Ok(BacnetReadPropertyValue::Unsigned(
             u32::try_from(file.file_size).map_err(|_| BacnetReadPropertyError::ValueOutOfRange)?,
         )),
@@ -1206,20 +1206,20 @@ mod tests {
                 value: crate::bacnet_server_schedule::ScheduleValue::Boolean(true),
             });
         let descriptor = crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
-                object_instance: 11,
-                object_name: "AHU-Weekly".into(),
-                description: "AHU weekly schedule".into(),
-                source_mode: crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
-                data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
-                binding: crate::bacnet_server_resources::BacnetScheduleBinding {
-                    station_id: "station-1".into(),
-                    schedule_id: "ahu.weekly".into(),
-                    generation: 1,
-                },
-                folder_id: None,
-                property_revision: 1,
-                program: Some(program.clone()),
-            };
+            object_instance: 11,
+            object_name: "AHU-Weekly".into(),
+            description: "AHU weekly schedule".into(),
+            source_mode: crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
+            data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
+            binding: crate::bacnet_server_resources::BacnetScheduleBinding {
+                station_id: "station-1".into(),
+                schedule_id: "ahu.weekly".into(),
+                generation: 1,
+            },
+            folder_id: None,
+            property_revision: 1,
+            program: Some(program.clone()),
+        };
         device.schedule_exports.insert(descriptor).unwrap();
         let id = BacnetObjectId {
             object_type: 17,
