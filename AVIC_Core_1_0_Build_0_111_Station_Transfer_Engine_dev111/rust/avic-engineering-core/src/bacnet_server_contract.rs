@@ -1303,6 +1303,13 @@ mod tests {
                 },
             ]
         );
+        assert_eq!(
+            device.remove_notification_class(1),
+            Err(BacnetServerError::NotificationClassInUse)
+        );
+        device.remove_event_enrollment(1).unwrap();
+        device.remove_notification_class(1).unwrap();
+        device.validate().unwrap();
     }
 
     fn schedule_aux_object(instance: u32) -> BacnetServerAuxObject {
