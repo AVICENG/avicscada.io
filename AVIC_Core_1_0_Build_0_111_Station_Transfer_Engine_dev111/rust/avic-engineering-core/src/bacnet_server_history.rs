@@ -41,7 +41,7 @@ impl BacnetLogTimestamp {
             || !(1..=12).contains(&self.month)
             || self.day == 0
             || self.day > days_in_month(self.year, self.month)
-            || !(1..=7).contains(&self.weekday)
+            || (self.weekday != 255 && !(1..=7).contains(&self.weekday))
             || self.hour > 23
             || self.minute > 59
             || self.second > 59
@@ -280,60 +280,77 @@ impl BacnetHistoryBuffer {
         &self.records
     }
 
+    /// BACnet ReadRange ByPosition uses one-based list positions. A positive
+    /// count starts at reference_index; a negative count ends there. Positions
+    /// outside the current list produce an empty ACK, matching the stack handler.
     pub fn read_range_by_position(
         &self,
-        start: i32,
+        reference_index: u32,
         count: i32,
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
         if count == 0 {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
-        let len = self.records.len() as i64;
-        let reference_index = if start < 0 {
-            len + i64::from(start)
+        let len = self.records.len() as u64;
+        let reference = u64::from(reference_index);
+        if reference == 0 || reference > len {
+            return Ok(Vec::new());
+        }
+        let (first, last) = if count > 0 {
+            (
+                reference,
+                reference
+                    .saturating_add(i64::from(count) as u64 - 1)
+                    .min(len),
+            )
         } else {
-            i64::from(start)
+            let requested = u64::from(count.unsigned_abs());
+            (reference.saturating_sub(requested - 1).max(1), reference)
         };
-        if reference_index < 0 || reference_index > len {
-            return Err(BacnetHistoryError::InvalidReadRange);
-        }
-        if count > 0 {
-            let end = (reference_index + i64::from(count)).min(len);
-            Ok(self
-                .records
-                .iter()
-                .skip(reference_index as usize)
-                .take((end - reference_index) as usize)
-                .cloned()
-                .collect())
-        } else {
-            let end = (reference_index + 1).min(len);
-            let begin = (end - i64::from(count.unsigned_abs())).max(0);
-            Ok(self
-                .records
-                .iter()
-                .skip(begin as usize)
-                .take((end - begin) as usize)
-                .cloned()
-                .collect())
-        }
+        Ok(self
+            .records
+            .iter()
+            .skip((first - 1) as usize)
+            .take((last - first + 1) as usize)
+            .cloned()
+            .collect())
     }
 
+    /// BACnet ReadRange ByTime is relative to one reference DateTime, not a
+    /// closed start/end interval. Positive count selects records strictly
+    /// after the reference; negative count selects records strictly before it.
     pub fn read_range_by_time(
         &self,
-        start: BacnetLogTimestamp,
-        end: BacnetLogTimestamp,
+        reference_time: BacnetLogTimestamp,
         count: i32,
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
-        start.validate()?;
-        end.validate()?;
-        if start > end || count == 0 {
+        reference_time.validate()?;
+        if count == 0 {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
+        let key = |timestamp: BacnetLogTimestamp| {
+            (
+                timestamp.year,
+                timestamp.month,
+                timestamp.day,
+                timestamp.hour,
+                timestamp.minute,
+                timestamp.second,
+                timestamp.hundredth,
+            )
+        };
+        let reference = key(reference_time);
         let mut matching = self
             .records
             .iter()
-            .filter(|record| record.timestamp >= start && record.timestamp <= end)
+            .filter(|record| {
+                let timestamp = key(record.timestamp);
+                if count > 0 {
+                    timestamp > reference
+                } else {
+                    timestamp < reference
+                }
+            })
             .cloned()
             .collect::<Vec<_>>();
         if count < 0 {
@@ -348,7 +365,7 @@ impl BacnetHistoryBuffer {
 
     pub fn read_range_by_sequence(
         &self,
-        reference: u64,
+        reference: u32,
         count: i32,
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
         if count == 0 {
@@ -381,14 +398,13 @@ impl BacnetHistoryBuffer {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BacnetHistoryRangeReference {
     ByPosition {
-        reference_index: i32,
+        reference_index: u32,
     },
     BySequence {
-        reference_sequence_number: u64,
+        reference_sequence_number: u32,
     },
     ByTime {
-        start: BacnetLogTimestamp,
-        end: BacnetLogTimestamp,
+        reference_time: BacnetLogTimestamp,
     },
 }
 
@@ -496,8 +512,8 @@ impl BacnetHistoryRuntimeTable {
             BacnetHistoryRangeReference::BySequence {
                 reference_sequence_number,
             } => buffer.read_range_by_sequence(reference_sequence_number, request.count)?,
-            BacnetHistoryRangeReference::ByTime { start, end } => {
-                buffer.read_range_by_time(start, end, request.count)?
+            BacnetHistoryRangeReference::ByTime { reference_time } => {
+                buffer.read_range_by_time(reference_time, request.count)?
             }
         };
         Ok(BacnetHistoryReadRangeAck {
@@ -656,62 +672,66 @@ mod tests {
     }
 
     #[test]
-    fn read_range_supports_forward_and_backward_position_and_sequence_windows() {
+    fn read_range_uses_one_based_position_and_signed_backward_windows() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
         for n in 1..=3 {
-            b.append(record(n, n as f64)).unwrap();
+            let mut item = record(n, n as f64);
+            item.timestamp.minute = 30 + n as u8;
+            b.append(item).unwrap();
         }
         assert_eq!(
-            b.read_range_by_position(1, 2)
-                .unwrap()
-                .iter()
-                .map(|r| r.sequence_number)
-                .collect::<Vec<_>>(),
-            vec![2, 3]
-        );
-        assert_eq!(
-            b.read_range_by_position(-2, 2)
-                .unwrap()
-                .iter()
-                .map(|r| r.sequence_number)
-                .collect::<Vec<_>>(),
-            vec![2, 3]
-        );
-        assert_eq!(
-            b.read_range_by_sequence(2, 1).unwrap()[0].sequence_number,
-            2
-        );
-        assert_eq!(
-            b.read_range_by_position(1, -2)
-                .unwrap()
-                .iter()
-                .map(|r| r.sequence_number)
-                .collect::<Vec<_>>(),
+            b.read_range_by_position(1, 2).unwrap().iter()
+                .map(|r| r.sequence_number).collect::<Vec<_>>(),
             vec![1, 2]
         );
         assert_eq!(
-            b.read_range_by_sequence(2, -2)
-                .unwrap()
-                .iter()
-                .map(|r| r.sequence_number)
-                .collect::<Vec<_>>(),
+            b.read_range_by_position(3, -2).unwrap().iter()
+                .map(|r| r.sequence_number).collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert!(b.read_range_by_position(0, 2).unwrap().is_empty());
+        assert!(b.read_range_by_position(99, 2).unwrap().is_empty());
+        assert_eq!(b.read_range_by_sequence(2, 1).unwrap()[0].sequence_number, 2);
+        assert_eq!(
+            b.read_range_by_sequence(2, -2).unwrap().iter()
+                .map(|r| r.sequence_number).collect::<Vec<_>>(),
             vec![1, 2]
         );
     }
 
     #[test]
-    fn sequence_numbers_must_increase_and_time_range_is_inclusive() {
+    fn read_range_by_time_is_relative_to_reference_and_excludes_equal_timestamp() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
+        for n in 1..=3 {
+            let mut item = record(n, n as f64);
+            item.timestamp.minute = 30 + n as u8;
+            b.append(item).unwrap();
+        }
+        let reference = record(2, 0.0).timestamp;
+        assert_eq!(
+            b.read_range_by_time(reference, 1).unwrap().iter()
+                .map(|r| r.sequence_number).collect::<Vec<_>>(),
+            vec![3]
+        );
+        assert_eq!(
+            b.read_range_by_time(reference, -1).unwrap().iter()
+                .map(|r| r.sequence_number).collect::<Vec<_>>(),
+            vec![1]
+        );
+    }
+
+    #[test]
+    fn sequence_numbers_must_increase_and_zero_read_range_count_is_invalid() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
         let first = record(1, 20.0);
-        let timestamp = first.timestamp;
-        b.append(first).unwrap();
+        b.append(first.clone()).unwrap();
         assert_eq!(
             b.append(record(1, 21.0)),
             Err(BacnetHistoryError::SequenceNotIncreasing)
         );
         assert_eq!(
-            b.read_range_by_time(timestamp, timestamp, 1).unwrap().len(),
-            1
+            b.read_range_by_time(first.timestamp, 0),
+            Err(BacnetHistoryError::InvalidReadRange)
         );
         assert_eq!(b.status().total_record_count, 1);
     }
