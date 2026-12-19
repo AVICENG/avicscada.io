@@ -1,4 +1,5 @@
 #include "bacnet_server_file_service.h"
+#include "bacnet_server_value_codec.h"
 
 #include <float.h>
 #include <limits.h>
@@ -252,109 +253,6 @@ static void handler_read_range_rust(
 #include "bacnet/bacdcode.h"
 #include "bacnet/bacstr.h"
 
-static int encode_read_property_value(
-    const json_t *value, uint8_t *buffer, size_t capacity)
-{
-    BACNET_APPLICATION_DATA_VALUE app = { 0 };
-    const char *kind = NULL;
-    json_t *payload = NULL;
-    json_int_t integer;
-    int length;
-    size_t i, used = 0;
-
-    /* BacnetReadPropertyValue uses serde's internally tagged
-     * { "kind": "...", "value": ... } representation. Also accept the
-     * externally-tagged form used by legacy RPC fixtures. */
-    if (json_is_object(value)) {
-        kind = json_string_value(json_object_get((json_t *)value, "kind"));
-        if (kind) {
-            payload = json_object_get((json_t *)value, "value");
-        } else if (json_object_size((json_t *)value) == 1u) {
-            void *iter = json_object_iter((json_t *)value);
-            if (!iter) return -1;
-            kind = json_object_iter_key(iter);
-            payload = json_object_iter_value(iter);
-        }
-        if (!kind) return -1;
-        if (strcmp(kind, "null") == 0) {
-            app.tag = BACNET_APPLICATION_TAG_NULL;
-        } else if (strcmp(kind, "array") == 0 && json_is_array(payload)) {
-            for (i = 0; i < json_array_size(payload); ++i) {
-                int item_length = encode_read_property_value(
-                    json_array_get(payload, i), buffer + used, capacity - used);
-                if (item_length <= 0 || (size_t)item_length > capacity - used)
-                    return -1;
-                used += (size_t)item_length;
-            }
-            return used <= (size_t)INT_MAX ? (int)used : -1;
-        } else if (strcmp(kind, "bit_string") == 0 && json_is_array(payload)) {
-            BACNET_BIT_STRING bits;
-            if (json_array_size(payload) != 4u) return -1;
-            bitstring_init(&bits);
-            for (i = 0; i < 4u; ++i) {
-                json_t *bit = json_array_get(payload, i);
-                if (!json_is_boolean(bit)) return -1;
-                bitstring_set_bit(&bits, (uint8_t)i, json_is_true(bit));
-            }
-            if (!bitstring_bits_used_set(&bits, 4u)) return -1;
-            app.tag = BACNET_APPLICATION_TAG_BIT_STRING;
-            app.type.Bit_String = bits;
-        } else if (strcmp(kind, "boolean") == 0 && json_is_boolean(payload)) {
-            app.tag = BACNET_APPLICATION_TAG_BOOLEAN;
-            app.type.Boolean = json_is_true(payload);
-        } else if (strcmp(kind, "unsigned") == 0 && json_is_integer(payload)) {
-            integer = json_integer_value(payload);
-            if (integer < 0 || (uint64_t)integer > UINT32_MAX) return -1;
-            app.tag = BACNET_APPLICATION_TAG_UNSIGNED_INT;
-            app.type.Unsigned_Int = (BACNET_UNSIGNED_INTEGER)integer;
-        } else if (strcmp(kind, "signed") == 0 && json_is_integer(payload)) {
-            integer = json_integer_value(payload);
-            if (integer < INT32_MIN || integer > INT32_MAX) return -1;
-            app.tag = BACNET_APPLICATION_TAG_SIGNED_INT;
-            app.type.Signed_Int = (int32_t)integer;
-        } else if (strcmp(kind, "real") == 0 && json_is_number(payload)) {
-            double number = json_number_value(payload);
-            if (!isfinite(number) || number > FLT_MAX || number < -FLT_MAX) return -1;
-            app.tag = BACNET_APPLICATION_TAG_REAL;
-            app.type.Real = (float)number;
-        } else if (strcmp(kind, "enumerated") == 0 && json_is_integer(payload)) {
-            integer = json_integer_value(payload);
-            if (integer < 0 || (uint64_t)integer > UINT32_MAX) return -1;
-            app.tag = BACNET_APPLICATION_TAG_ENUMERATED;
-            app.type.Enumerated = (uint32_t)integer;
-        } else if (strcmp(kind, "character_string") == 0 && json_is_string(payload)) {
-            const char *text = json_string_value(payload);
-            size_t text_length = json_string_length(payload);
-            if (text_length > 4096u || memchr(text, '\0', text_length) != NULL ||
-                !characterstring_init(&app.type.Character_String,
-                    CHARACTER_UTF8, text, text_length)) return -1;
-            app.tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
-        } else if (strcmp(kind, "object_identifier") == 0 && json_is_object(payload)) {
-            json_t *object_type = json_object_get(payload, "object_type");
-            json_t *instance = json_object_get(payload, "instance");
-            if (!json_is_integer(object_type) || !json_is_integer(instance) ||
-                json_integer_value(object_type) < 0 || json_integer_value(object_type) > 1023 ||
-                json_integer_value(instance) < 0 || json_integer_value(instance) > 4194303)
-                return -1;
-            app.tag = BACNET_APPLICATION_TAG_OBJECT_ID;
-            app.type.Object_Id.type = (BACNET_OBJECT_TYPE)json_integer_value(object_type);
-            app.type.Object_Id.instance = (uint32_t)json_integer_value(instance);
-        } else {
-            return -1;
-        }
-    } else {
-        return -1;
-    }
-
-    {
-        uint8_t encoded[MAX_APDU];
-        length = bacapp_encode_application_data(encoded, &app);
-        if (length <= 0 || (size_t)length > capacity ||
-            (size_t)length > sizeof(encoded)) return -1;
-        memcpy(buffer, encoded, (size_t)length);
-    }
-    return length;
-}
 
 static void handler_read_property_rust(
     uint8_t *service_request, uint16_t service_length,
@@ -431,7 +329,7 @@ static void handler_read_property_rust(
                 request.application_data = apdu + apdu_length;
                 apdu_capacity = sizeof(apdu) - (size_t)apdu_length;
                 request.application_data_len = (int)apdu_capacity;
-                value_length = encode_read_property_value(value,
+                value_length = avic_bacnet_server_encode_read_value(value,
                     request.application_data, apdu_capacity);
                 if (value_length > 0) {
                     int end_length = rp_ack_encode_apdu_object_property_end(
@@ -644,7 +542,7 @@ static void handler_read_property_multiple_rust(
 
             if (strcmp(json_string_value(kind), "value") == 0) {
                 json_t *value = ack ? json_object_get(ack, "value") : NULL;
-                int value_length = encode_read_property_value(
+                int value_length = avic_bacnet_server_encode_read_value(
                     value, value_buffer, sizeof(value_buffer));
                 if (value_length <= 0) goto rpm_internal_error;
                 length = rpm_ack_encode_apdu_object_property_value(
