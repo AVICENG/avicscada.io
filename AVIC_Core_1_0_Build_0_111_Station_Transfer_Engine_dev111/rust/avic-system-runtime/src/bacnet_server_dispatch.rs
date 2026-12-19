@@ -23,23 +23,29 @@ use crate::station_control_service::BacnetServerRpcDispatcher;
 use crate::station_runtime::StationRuntime;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 
+type PrincipalResolver = Box<
+    dyn FnMut(
+            &BacnetServerRpcRequest,
+            &TrustedWorkerIngressBinding,
+        ) -> Result<BacnetWritePrincipal, String>
+        + Send,
+>;
+type PeerAuthorizer =
+    Box<dyn FnMut(&BacnetWritePrincipal, &BacnetServerRpcRequest) -> Result<(), String> + Send>;
+type WriteAuthorizer =
+    Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>;
+type DurableModelAuditCommit =
+    Box<dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send>;
+
 /// Server-side callbacks. Implementations must consult the live security
 /// authority and durable Station store; none of these callbacks are fed by
 /// principal or role data from the BACnet APDU.
 pub struct BacnetServerRuntimeDispatcher {
     device: BacnetServerDevice,
-    resolve_principal: Box<
-        dyn FnMut(
-                &BacnetServerRpcRequest,
-                &TrustedWorkerIngressBinding,
-            ) -> Result<BacnetWritePrincipal, String>
-            + Send,
-    >,
-    authorize_peer:
-        Box<dyn FnMut(&BacnetWritePrincipal, &BacnetServerRpcRequest) -> Result<(), String> + Send>,
-    authorize_write: Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>,
-    durable_commit:
-        Box<dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send>,
+    resolve_principal: PrincipalResolver,
+    authorize_peer: PeerAuthorizer,
+    authorize_write: WriteAuthorizer,
+    durable_commit: DurableModelAuditCommit,
 }
 
 impl BacnetServerRuntimeDispatcher {
