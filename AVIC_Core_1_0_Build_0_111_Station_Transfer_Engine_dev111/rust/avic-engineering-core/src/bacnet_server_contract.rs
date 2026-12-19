@@ -188,6 +188,25 @@ pub struct BacnetExportObject {
 }
 
 impl BacnetExportObject {
+    /// Niagara's stable tree slot convention; Object_Name remains independent.
+    pub fn descriptor_slot_name(&self) -> String {
+        let type_name = match self.object_type {
+            BacnetExportObjectType::AnalogInput => "analogInput",
+            BacnetExportObjectType::AnalogOutput => "analogOutput",
+            BacnetExportObjectType::AnalogValue => "analogValue",
+            BacnetExportObjectType::BinaryInput => "binaryInput",
+            BacnetExportObjectType::BinaryOutput => "binaryOutput",
+            BacnetExportObjectType::BinaryValue => "binaryValue",
+            BacnetExportObjectType::MultiStateInput => "multiStateInput",
+            BacnetExportObjectType::MultiStateOutput => "multiStateOutput",
+            BacnetExportObjectType::MultiStateValue => "multiStateValue",
+            BacnetExportObjectType::CharacterStringValue => "characterStringValue",
+            BacnetExportObjectType::IntegerValue => "integerValue",
+            BacnetExportObjectType::PositiveIntegerValue => "positiveIntegerValue",
+        };
+        format!("{type_name}_{}", self.id.instance)
+    }
+
     pub fn new(
         id: BacnetObjectId,
         object_type: BacnetExportObjectType,
@@ -470,6 +489,20 @@ pub struct BacnetServerAuxObject {
 }
 
 impl BacnetServerAuxObject {
+    /// Niagara's stable descriptor slot name, separate from BACnet Object_Name.
+    pub fn descriptor_slot_name(&self) -> String {
+        let type_name = match self.object_type {
+            BacnetServerAuxObjectType::Calendar => "calendar",
+            BacnetServerAuxObjectType::File => "file",
+            BacnetServerAuxObjectType::EventEnrollment => "eventEnrollment",
+            BacnetServerAuxObjectType::NotificationClass => "notificationClass",
+            BacnetServerAuxObjectType::Schedule => "schedule",
+            BacnetServerAuxObjectType::TrendLog => "trendLog",
+            BacnetServerAuxObjectType::TrendLogMultiple => "trendLogMultiple",
+        };
+        format!("{type_name}_{}", self.id.instance)
+    }
+
     pub fn validate(&self) -> Result<(), BacnetServerError> {
         self.id.validate()?;
         self.component.validate()?;
@@ -571,7 +604,7 @@ impl BacnetServerExportFolderTable {
         Ok(())
     }
 
-    pub fn remove(&mut self, folder_id: &str) -> Result<BacnetServerExportFolder, BacnetServerError> {
+    fn remove(&mut self, folder_id: &str) -> Result<BacnetServerExportFolder, BacnetServerError> {
         if self
             .folders
             .values()
@@ -962,6 +995,16 @@ mod tests {
             folder_id: None,
             property_revision: 1,
         }
+    }
+
+    #[test]
+    fn descriptor_slot_names_follow_niagara_type_instance_convention() {
+        assert_eq!(analog_output(7).descriptor_slot_name(), "analogOutput_7");
+        assert_eq!(schedule_aux_object(3).descriptor_slot_name(), "schedule_3");
+        let mut history = schedule_aux_object(4);
+        history.id.object_type = BacnetServerAuxObjectType::TrendLog.protocol_id();
+        history.object_type = BacnetServerAuxObjectType::TrendLog;
+        assert_eq!(history.descriptor_slot_name(), "trendLog_4");
     }
 
     #[test]
