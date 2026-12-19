@@ -50,6 +50,8 @@ static int json_schedule_date(const json_t *value, BACNET_DATE *date)
         json_integer_value(year) < 1900 || json_integer_value(year) > 2154 ||
         !json_octet(value, "month", &date->month) ||
         !json_octet(value, "day", &date->day)) return 0;
+    if (date->month < 1u || date->month > 12u ||
+        date->day < 1u || date->day > 31u) return 0;
     date->year = (uint16_t)json_integer_value(year);
     date->wday = 255u;
     return 1;
@@ -243,9 +245,10 @@ int avic_bacnet_server_encode_read_value(
         return encoded_length > 0 && (size_t)encoded_length <= capacity
             ? encoded_length : -1;
     } else if (strcmp(kind, "schedule_value") == 0) {
-        if (!json_schedule_primitive(value, (BACNET_PRIMITIVE_DATA_VALUE *)&app.type)) return -1;
-        app.tag = app.type.Enumerated; /* replaced below by the primitive tag */
-        return -1;
+        BACNET_PRIMITIVE_DATA_VALUE primitive = { 0 };
+        if (!json_schedule_primitive(value, &primitive)) return -1;
+        app.tag = primitive.tag;
+        memcpy(&app.type, &primitive.type, sizeof(primitive.type));
     } else {
         return -1;
     }
