@@ -1569,6 +1569,92 @@ mod tests {
         );
     }
 
+    #[test]
+    fn station_owns_generation_fenced_bacnet_history_and_read_range() {
+        use avic_engineering_core::bacnet_server_history::{
+            BacnetHistoryRangeReference, BacnetHistoryReadRangeRequest, BacnetHistorySample,
+            BacnetLogTimestamp, BacnetLogValue,
+        };
+        use avic_engineering_core::bacnet_server_resources::{
+            BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryExportTable,
+            BacnetHistoryRecordMode, BacnetTrendLogKind,
+        };
+
+        let mut exports = BacnetHistoryExportTable::default();
+        exports
+            .insert(BacnetHistoryExportDescriptor {
+                object_instance: 9,
+                object_name: "zone-temp".into(),
+                description: String::new(),
+                log_kind: BacnetTrendLogKind::TrendLog,
+                record_mode: BacnetHistoryRecordMode::TimestampedValue,
+                histories: vec![BacnetHistoryBinding {
+                    station_id: "station-a".into(),
+                    history_id: "space.temp".into(),
+                    generation: 1,
+                }],
+                buffer_size: 16,
+                stop_when_full: false,
+                enable: true,
+                folder_id: None,
+                property_revision: 1,
+            })
+            .unwrap();
+
+        let mut station = StationRuntime::new("station-a", 1).unwrap();
+        station.configure_bacnet_history_exports(&exports).unwrap();
+        station.start().unwrap();
+
+        let timestamp = BacnetLogTimestamp {
+            year: 2026,
+            month: 12,
+            day: 19,
+            weekday: 6,
+            hour: 14,
+            minute: 30,
+            second: 0,
+            hundredth: 0,
+        };
+        let sample = BacnetHistorySample {
+            station_id: "station-a".into(),
+            history_id: "space.temp".into(),
+            generation: 1,
+            value: BacnetLogValue::Real(21.5),
+        };
+        station
+            .append_bacnet_history_record(20, 9, timestamp, &[sample.clone()], 0, 1)
+            .unwrap();
+
+        let request = BacnetHistoryReadRangeRequest {
+            object_type: 20,
+            object_instance: 9,
+            reference: BacnetHistoryRangeReference::ByPosition { reference_index: 1 },
+            count: 1,
+        };
+        let ack = station.read_bacnet_history_range(request).unwrap();
+        assert_eq!(ack.item_count, 1);
+        assert!(ack.first_item);
+        assert!(ack.last_item);
+        assert_eq!(ack.records[0].values, vec![BacnetLogValue::Real(21.5)]);
+
+        let mut stale = sample;
+        stale.history_id = "space.humidity".into();
+        assert_eq!(
+            station.append_bacnet_history_record(20, 9, timestamp, &[stale], 0, 2),
+            Err(StationHistoryError::History(
+                BacnetHistoryError::StaleSourceGeneration
+            ))
+        );
+
+        station.stop().unwrap();
+        station.prepare_generation(2).unwrap();
+        station.start().unwrap();
+        assert_eq!(
+            station.read_bacnet_history_range(request),
+            Err(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))
+        );
+    }
+
     fn point(generation: u64, sequence: u64) -> PointValue {
         PointValue {
             value: Value::from(21.5),
