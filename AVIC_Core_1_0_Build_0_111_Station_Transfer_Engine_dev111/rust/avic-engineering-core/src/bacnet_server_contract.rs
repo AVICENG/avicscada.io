@@ -482,6 +482,33 @@ impl BacnetServerAuxObjectTable {
         Ok(())
     }
 
+    pub fn remove(
+        &mut self,
+        id: BacnetObjectId,
+    ) -> Result<BacnetServerAuxObject, BacnetServerError> {
+        self.objects
+            .remove(&object_key(id))
+            .ok_or(BacnetServerError::UnknownObject)
+    }
+
+    pub fn get(
+        &self,
+        id: BacnetObjectId,
+    ) -> Result<&BacnetServerAuxObject, BacnetServerError> {
+        self.objects
+            .get(&object_key(id))
+            .ok_or(BacnetServerError::UnknownObject)
+    }
+
+    pub fn get_mut(
+        &mut self,
+        id: BacnetObjectId,
+    ) -> Result<&mut BacnetServerAuxObject, BacnetServerError> {
+        self.objects
+            .get_mut(&object_key(id))
+            .ok_or(BacnetServerError::UnknownObject)
+    }
+
     pub fn validate(&self) -> Result<(), BacnetServerError> {
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
@@ -803,6 +830,20 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn auxiliary_object_creator_and_deletor_use_stable_object_identity() {
+        let mut table = BacnetServerAuxObjectTable::default();
+        let schedule = schedule_aux_object(9);
+        let id = schedule.id;
+        table.insert(schedule).unwrap();
+        assert_eq!(table.get(id).unwrap().object_name, "AHU-Schedule-9");
+        table.get_mut(id).unwrap().property_revision = 2;
+        assert_eq!(table.get(id).unwrap().property_revision, 2);
+        let removed = table.remove(id).unwrap();
+        assert_eq!(removed.id, id);
+        assert_eq!(table.get(id), Err(BacnetServerError::UnknownObject));
     }
 
     #[test]
