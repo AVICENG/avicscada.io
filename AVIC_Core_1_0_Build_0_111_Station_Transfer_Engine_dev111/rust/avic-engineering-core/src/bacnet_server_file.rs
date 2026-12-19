@@ -343,14 +343,20 @@ mod tests {
                 id: object,
                 object_name: "StationBackup".into(),
                 description: "Station backup".into(),
-                    file_type: "application/octet-stream".into(),
-                    archive: false,
-                    modification_date: crate::bacnet_server_calendar::BacnetCalendarDate {
-                        year: 126, month: 12, day: 19, weekday: 6,
-                    },
-                    modification_time: crate::bacnet_server_calendar::BacnetTime {
-                        hour: 12, minute: 0, second: 0, hundredths: 0,
-                    },
+                file_type: "application/octet-stream".into(),
+                archive: false,
+                modification_date: crate::bacnet_server_calendar::BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 19,
+                    weekday: 6,
+                },
+                modification_time: crate::bacnet_server_calendar::BacnetTime {
+                    hour: 12,
+                    minute: 0,
+                    second: 0,
+                    hundredths: 0,
+                },
                 file: binding.clone(),
                 access_method,
                 read_only,
