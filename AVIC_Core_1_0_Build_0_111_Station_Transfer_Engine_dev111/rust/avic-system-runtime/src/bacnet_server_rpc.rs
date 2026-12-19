@@ -72,7 +72,9 @@ impl BacnetServerRpcRequest {
         {
             return Err(BacnetServerRpcError::InvalidDeadline);
         }
-        let object = self.decoded_request.as_object()
+        let object = self
+            .decoded_request
+            .as_object()
             .ok_or(BacnetServerRpcError::InvalidDecodedRequest)?;
         if object.keys().any(|key| matches!(
             key.as_str(),
@@ -109,7 +111,10 @@ pub struct BacnetServerRpcResponse {
 
 impl BacnetServerRpcResponse {
     /// Prevent late, replayed or cross-service responses from being encoded as APDUs.
-    pub fn validate_for(&self, request: &BacnetServerRpcRequest) -> Result<(), BacnetServerRpcError> {
+    pub fn validate_for(
+        &self,
+        request: &BacnetServerRpcRequest,
+    ) -> Result<(), BacnetServerRpcError> {
         if self.schema_version != BACNET_SERVER_RPC_SCHEMA_VERSION {
             return Err(BacnetServerRpcError::UnsupportedSchema);
         }
@@ -142,10 +147,15 @@ pub enum BacnetServerRpcError {
 }
 
 fn valid_uuid(value: &str) -> bool {
-    if value.len() != 36 { return false; }
+    if value.len() != 36 {
+        return false;
+    }
     value.bytes().enumerate().all(|(index, byte)| {
-        if matches!(index, 8 | 13 | 18 | 23) { byte == b'-' }
-        else { byte.is_ascii_hexdigit() }
+        if matches!(index, 8 | 13 | 18 | 23) {
+            byte == b'-'
+        } else {
+            byte.is_ascii_hexdigit()
+        }
     })
 }
 
@@ -183,7 +193,10 @@ mod tests {
     fn rejects_authority_smuggled_inside_worker_payload() {
         let mut request = request();
         request.decoded_request["principal_id"] = json!("operator-admin");
-        assert_eq!(request.validate(), Err(BacnetServerRpcError::UntrustedAuthorityField));
+        assert_eq!(
+            request.validate(),
+            Err(BacnetServerRpcError::UntrustedAuthorityField)
+        );
     }
 
     #[test]
@@ -196,24 +209,35 @@ mod tests {
             service: request.service,
             station_generation: request.station_generation,
             worker_epoch: request.worker_epoch,
-            outcome: BacnetServerRpcOutcome::Ack { encoded_value: json!({"value":21.5}) },
+            outcome: BacnetServerRpcOutcome::Ack {
+                encoded_value: json!({"value":21.5}),
+            },
         };
         response.validate_for(&request).unwrap();
 
         let mut stale = response.clone();
         stale.worker_epoch += 1;
-        assert_eq!(stale.validate_for(&request), Err(BacnetServerRpcError::StaleResponseFence));
+        assert_eq!(
+            stale.validate_for(&request),
+            Err(BacnetServerRpcError::StaleResponseFence)
+        );
 
         let mut wrong_invoke = response;
         wrong_invoke.invoke_id += 1;
-        assert_eq!(wrong_invoke.validate_for(&request), Err(BacnetServerRpcError::CorrelationMismatch));
+        assert_eq!(
+            wrong_invoke.validate_for(&request),
+            Err(BacnetServerRpcError::CorrelationMismatch)
+        );
     }
 
     #[test]
     fn rejects_zero_or_excessive_deadline_and_invalid_source() {
         let mut request = request();
         request.deadline_budget_ms = 0;
-        assert_eq!(request.validate(), Err(BacnetServerRpcError::InvalidDeadline));
+        assert_eq!(
+            request.validate(),
+            Err(BacnetServerRpcError::InvalidDeadline)
+        );
         request.deadline_budget_ms = BACNET_SERVER_RPC_MAX_DEADLINE_MS + 1;
         assert_eq!(request.validate(), Err(BacnetServerRpcError::InvalidDeadline));
         request.deadline_budget_ms = 100;

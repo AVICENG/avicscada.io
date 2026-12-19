@@ -6,6 +6,10 @@
 //! or accepts physical command payloads. Platform endpoint threads must submit
 //! bounded decoded telemetry events through this owner's client.
 
+use crate::bacnet_server_rpc::{
+    BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
+    BACNET_SERVER_RPC_SCHEMA_VERSION,
+};
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_PROTOCOL_VERSION, MAX_CONTROL_FRAME_BYTES,
@@ -16,10 +20,6 @@ use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{
     PointValue, RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
-};
-use crate::bacnet_server_rpc::{
-    BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
-    BACNET_SERVER_RPC_SCHEMA_VERSION,
 };
 use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
@@ -415,7 +415,9 @@ impl StationRuntimeControlClient {
             binding,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 
     /// Niagara forceRead/pollNow entry point. The Station owner validates and
@@ -1405,7 +1407,11 @@ fn run_owner(
                     points,
                 });
             }
-            Command::BacnetServerRpc { request, binding, response } => {
+            Command::BacnetServerRpc {
+                request,
+                binding,
+                response,
+            } => {
                 let active = runtime.active_worker_ingress_binding(
                     binding.worker_id(),
                     clock.now_ms(),
