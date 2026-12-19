@@ -270,8 +270,7 @@ pub fn write_file_descriptor_property<Authorize, Audit>(
     snapshot: &BacnetFileContentSnapshot,
     principal: &BacnetWritePrincipal,
     request: BacnetFileDescriptorWriteRequest,
-    modification_date: BacnetCalendarDate,
-    modification_time: BacnetTime,
+    modification: (BacnetCalendarDate, BacnetTime),
     mut authorize: Authorize,
     mut audit: Audit,
 ) -> Result<BacnetFileDescriptorWriteCommit, BacnetServerWriteError>
@@ -302,7 +301,8 @@ where
     }
     validate_file_snapshot(current, snapshot).map_err(BacnetServerWriteError::FileTransfer)?;
 
-    let (previous_value, requested_value, mut next_descriptor, next_snapshot) = (match request
+    let (modification_date, modification_time) = modification;
+    let (previous_value, requested_value, mut next_descriptor, next_snapshot) = match request
         .property_id
     {
         13 => {
@@ -395,7 +395,7 @@ where
             )
         }
         _ => return Err(BacnetServerWriteError::UnsupportedProperty),
-    });
+    };
 
     match request.property_id {
         13 => {
@@ -854,8 +854,7 @@ mod tests {
             &snapshot,
             &principal(),
             file_write_request(id, 42, BacnetServerValue::Unsigned(0)),
-            date,
-            time,
+            (date, time),
             |request| {
                 authorized = true;
                 assert_eq!(request.file_id, "backup.station");
@@ -889,8 +888,7 @@ mod tests {
             &snapshot,
             &principal(),
             file_write_request(id, 28, BacnetServerValue::Text("Nightly export".into())),
-            date,
-            time,
+            (date, time),
             |_| Ok(()),
             |_| Ok(()),
         )
@@ -903,8 +901,7 @@ mod tests {
             &snapshot,
             &principal(),
             file_write_request(id, 13, BacnetServerValue::Boolean(true)),
-            date,
-            time,
+            (date, time),
             |_| Ok(()),
             |_| Ok(()),
         )
@@ -917,8 +914,7 @@ mod tests {
             &snapshot,
             &principal(),
             file_write_request(id, 77, BacnetServerValue::Text("BackupCurrent".into())),
-            date,
-            time,
+            (date, time),
             |_| Ok(()),
             |_| Ok(()),
         )
@@ -936,8 +932,7 @@ mod tests {
                 &snapshot,
                 &principal(),
                 file_write_request(id, 42, BacnetServerValue::Unsigned(1)),
-                date,
-                time,
+                (date, time),
                 |_| Ok(()),
                 |_| Ok(()),
             ),
@@ -951,8 +946,7 @@ mod tests {
                 &read_only_snapshot,
                 &principal(),
                 file_write_request(read_only_id, 42, BacnetServerValue::Unsigned(0)),
-                date,
-                time,
+                (date, time),
                 |_| Ok(()),
                 |_| Ok(()),
             ),
@@ -970,8 +964,7 @@ mod tests {
                 &snapshot,
                 &principal(),
                 file_write_request(id, 13, BacnetServerValue::Boolean(true)),
-                date,
-                time,
+                (date, time),
                 |_| Err("denied".into()),
                 |_| Ok(()),
             ),
@@ -983,8 +976,7 @@ mod tests {
                 &snapshot,
                 &principal(),
                 file_write_request(id, 13, BacnetServerValue::Boolean(true)),
-                date,
-                time,
+                (date, time),
                 |_| Ok(()),
                 |_| Err("audit unavailable".into()),
             ),
