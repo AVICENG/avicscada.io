@@ -761,7 +761,6 @@ pub fn read_property_multiple(
             // BACnet's ALL/REQUIRED/OPTIONAL identifiers are RPM selectors,
             // not ordinary object properties. Resolve them from the object's
             // advertised Property_List and keep normal per-property errors.
-            let expanded;
             let selected: Vec<BacnetPropertyReference> = if matches!(
                 property.property_id,
                 PROP_ALL | PROP_REQUIRED | PROP_OPTIONAL
@@ -857,11 +856,10 @@ pub fn read_property_multiple(
             } else {
                 vec![*property]
             };
-            expanded = selected;
-            if results.len().saturating_add(expanded.len()) > BACNET_RPM_MAX_PROPERTY_RESULTS {
+            if results.len().saturating_add(selected.len()) > BACNET_RPM_MAX_PROPERTY_RESULTS {
                 return Err(BacnetReadPropertyMultipleError::TooManyProperties);
             }
-            for selected_property in &expanded {
+            for selected_property in &selected {
                 let request = BacnetReadPropertyRequest {
                     object: specification.object,
                     property_id: selected_property.property_id,
