@@ -283,66 +283,97 @@ impl BacnetHistoryBuffer {
     pub fn read_range_by_position(
         &self,
         start: i32,
-        count: u32,
+        count: i32,
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
         if count == 0 {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
         let len = self.records.len() as i64;
-        let start_index = if start < 0 {
+        let reference_index = if start < 0 {
             len + i64::from(start)
         } else {
             i64::from(start)
         };
-        if start_index < 0 || start_index > len {
+        if reference_index < 0 || reference_index > len {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
-        let end = (start_index + i64::from(count)).min(len);
-        Ok(self
-            .records
-            .iter()
-            .skip(start_index as usize)
-            .take((end - start_index) as usize)
-            .cloned()
-            .collect())
+        if count > 0 {
+            let end = (reference_index + i64::from(count)).min(len);
+            Ok(self
+                .records
+                .iter()
+                .skip(reference_index as usize)
+                .take((end - reference_index) as usize)
+                .cloned()
+                .collect())
+        } else {
+            let end = (reference_index + 1).min(len);
+            let begin = (end - i64::from(count.unsigned_abs())).max(0);
+            Ok(self
+                .records
+                .iter()
+                .skip(begin as usize)
+                .take((end - begin) as usize)
+                .cloned()
+                .collect())
+        }
     }
 
     pub fn read_range_by_time(
         &self,
         start: BacnetLogTimestamp,
         end: BacnetLogTimestamp,
-        count: u32,
+        count: i32,
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
         start.validate()?;
         end.validate()?;
         if start > end || count == 0 {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
-        Ok(self
+        let mut matching = self
             .records
             .iter()
             .filter(|record| record.timestamp >= start && record.timestamp <= end)
-            .take(count as usize)
             .cloned()
-            .collect())
+            .collect::<Vec<_>>();
+        if count < 0 {
+            let keep = count.unsigned_abs() as usize;
+            let remove = matching.len().saturating_sub(keep);
+            matching.drain(..remove);
+        } else {
+            matching.truncate(count as usize);
+        }
+        Ok(matching)
     }
 
     pub fn read_range_by_sequence(
         &self,
         reference: u64,
-        count: u32,
+        count: i32,
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
         if count == 0 {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
-        let matching = self
-            .records
-            .iter()
-            .filter(|record| record.sequence_number >= reference)
-            .take(count as usize)
-            .cloned()
-            .collect::<Vec<_>>();
-        Ok(matching)
+        if count > 0 {
+            Ok(self
+                .records
+                .iter()
+                .filter(|record| record.sequence_number >= reference)
+                .take(count as usize)
+                .cloned()
+                .collect())
+        } else {
+            let mut matching = self
+                .records
+                .iter()
+                .filter(|record| record.sequence_number <= reference)
+                .rev()
+                .take(count.unsigned_abs() as usize)
+                .cloned()
+                .collect::<Vec<_>>();
+            matching.reverse();
+            Ok(matching)
+        }
     }
 }
 
@@ -367,7 +398,8 @@ pub struct BacnetHistoryReadRangeRequest {
     pub object_type: u16,
     pub object_instance: u32,
     pub reference: BacnetHistoryRangeReference,
-    pub count: u32,
+    /// Signed BACnet count: positive reads forward; negative reads backward.
+    pub count: i32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -624,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn read_range_supports_position_and_sequence_windows() {
+    fn read_range_supports_forward_and_backward_position_and_sequence_windows() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
         for n in 1..=3 {
             b.append(record(n, n as f64)).unwrap();
@@ -648,6 +680,22 @@ mod tests {
         assert_eq!(
             b.read_range_by_sequence(2, 1).unwrap()[0].sequence_number,
             2
+        );
+        assert_eq!(
+            b.read_range_by_position(1, -2)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(
+            b.read_range_by_sequence(2, -2)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
+            vec![1, 2]
         );
     }
 
