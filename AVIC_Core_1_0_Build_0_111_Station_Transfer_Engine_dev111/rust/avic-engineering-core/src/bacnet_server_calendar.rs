@@ -342,6 +342,46 @@ mod tests {
         }
     }
     #[test]
+    fn bacnet_time_accepts_valid_and_wildcard_octets_and_rejects_invalid_fields() {
+        assert!(BacnetTime {
+            hour: 23,
+            minute: 59,
+            second: 59,
+            hundredths: 99,
+        }
+        .validate()
+        .is_ok());
+        assert!(BacnetTime {
+            hour: 255,
+            minute: 255,
+            second: 255,
+            hundredths: 255,
+        }
+        .validate()
+        .is_ok());
+        assert_eq!(
+            BacnetTime {
+                hour: 24,
+                minute: 0,
+                second: 0,
+                hundredths: 0,
+            }
+            .validate(),
+            Err(BacnetCalendarError::InvalidTime)
+        );
+        assert_eq!(
+            BacnetTime {
+                hour: 0,
+                minute: 0,
+                second: 0,
+                hundredths: 100,
+            }
+            .validate(),
+            Err(BacnetCalendarError::InvalidTime)
+        );
+    }
+
+    #[test]
     fn calendar_entry_supports_date_wildcards_ranges_and_week_n_day() {
         let wildcard = BacnetCalendarEntry::Date {
             date: date(255, 12, 25, 255),
