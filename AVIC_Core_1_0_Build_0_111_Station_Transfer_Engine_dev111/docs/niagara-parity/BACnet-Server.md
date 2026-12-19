@@ -586,3 +586,12 @@ as one durable unit.
 - Unknown log objects map to BACnet OBJECT/31. Invalid request encoding is rejected; unavailable history runtime and internal buffer failures fail closed.
 - The builder contract explicitly requires the caller to materialize buffers from the validated Log Export table and feed them from generation-checked Station history commits. This commit does not invent a history source or claim that this bridge is already wired at production startup.
 - C Worker ReadRange APDU decode/encode, real Station history ingestion, and independent-client interoperability remain outstanding.
+
+## ReadRange wire-semantics correction
+
+- Rechecked the Rust history query model against the pinned BACnet Stack ReadRange decoder and TrendLog handler used as the BACnet wire-semantics reference.
+- ByPosition is now one-based; a negative count ends at the reference position and returns the selected records in ascending order. Position zero or a reference beyond the current buffer returns an empty result.
+- BySequence uses the BACnet unsigned 32-bit reference number and signed count. Internal record counters remain 64-bit; sequence wrap-around parity is still a separate boundary.
+- ByTime now carries one reference DateTime plus signed count, not a start/end interval. Positive count returns records strictly later than the reference; negative count returns records strictly earlier than it, in chronological order. Equal timestamps are excluded, matching the pinned TrendLog implementation.
+- DateTime ordering compares calendar/time fields and does not sort by weekday. BACnet wildcard weekday is accepted for the request reference.
+- Regression tests now cover one-based position, backward position, out-of-range empty results, strict ByTime comparison and zero-count rejection.
