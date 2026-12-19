@@ -29,6 +29,21 @@ pub struct BacnetCalendarDate {
     pub weekday: u8,
 }
 
+/// BACnet Time value; 255 represents an unspecified octet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetTime { pub hour: u8, pub minute: u8, pub second: u8, pub hundredths: u8 }
+impl BacnetTime {
+    pub fn validate(self) -> Result<(), BacnetCalendarError> {
+        if (self.hour != BACNET_CALENDAR_WILDCARD && self.hour > 23)
+            || (self.minute != BACNET_CALENDAR_WILDCARD && self.minute > 59)
+            || (self.second != BACNET_CALENDAR_WILDCARD && self.second > 59)
+            || (self.hundredths != BACNET_CALENDAR_WILDCARD && self.hundredths > 99)
+        { return Err(BacnetCalendarError::InvalidTime); }
+        Ok(())
+    }
+}
+
 impl BacnetCalendarDate {
     pub fn validate(self) -> Result<(), BacnetCalendarError> {
         if self.month != BACNET_CALENDAR_WILDCARD && !(1..=12).contains(&self.month) {
@@ -295,6 +310,7 @@ impl BacnetCalendarTable {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetCalendarError {
     InvalidDate,
+    InvalidTime,
     InvalidDateRange,
     InvalidWeekNDay,
     InvalidDescriptor,

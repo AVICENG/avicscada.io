@@ -727,6 +727,14 @@ pub struct BacnetServerFileDescriptor {
     pub id: BacnetObjectId,
     pub object_name: String,
     pub description: String,
+    /// BACnet File_Type property (43).
+    pub file_type: String,
+    /// BACnet Archive property (13).
+    pub archive: bool,
+    /// BACnet Modification_Date property (71).
+    pub modification_date: crate::bacnet_server_calendar::BacnetCalendarDate,
+    /// BACnet Modification_Time property (72).
+    pub modification_time: crate::bacnet_server_calendar::BacnetTime,
     pub file: BacnetServerFileBinding,
     pub access_method: BacnetServerFileAccessMethod,
     pub read_only: bool,
@@ -750,6 +758,11 @@ impl BacnetServerFileDescriptor {
         if self.object_name.trim().is_empty() || self.object_name.len() > 255 {
             return Err(BacnetServerError::InvalidObjectName);
         }
+        if self.file_type.trim().is_empty() || self.file_type.len() > 255 {
+            return Err(BacnetServerError::InvalidFileBinding);
+        }
+        self.modification_date.validate().map_err(|_| BacnetServerError::InvalidFileBinding)?;
+        self.modification_time.validate().map_err(|_| BacnetServerError::InvalidFileBinding)?;
         if self.content_revision == 0 {
             return Err(BacnetServerError::InvalidRevision);
         }
@@ -1703,7 +1716,11 @@ mod tests {
             },
             object_name: format!("Station-Config-{instance}"),
             description: "Exported station configuration file".into(),
-            file: BacnetServerFileBinding {
+            file_type: "application/octet-stream".into(),
+                archive: false,
+                modification_date: crate::bacnet_server_calendar::BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
+                modification_time: crate::bacnet_server_calendar::BacnetTime { hour: 12, minute: 0, second: 0, hundredths: 0 },
+                file: BacnetServerFileBinding {
                 station_id: "station-1".into(),
                 file_id: format!("files.config.{instance}"),
                 generation: 1,

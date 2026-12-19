@@ -12,10 +12,14 @@ use crate::bacnet_server_contract::{
 };
 use serde::{Deserialize, Serialize};
 
+pub const PROP_ARCHIVE: u32 = 13;
 pub const PROP_DESCRIPTION: u32 = 28;
 pub const PROP_DATE_LIST: u32 = 23;
 pub const PROP_FILE_ACCESS_METHOD: u32 = 41;
 pub const PROP_FILE_SIZE: u32 = 42;
+pub const PROP_FILE_TYPE: u32 = 43;
+pub const PROP_MODIFICATION_DATE: u32 = 71;
+pub const PROP_MODIFICATION_TIME: u32 = 72;
 pub const PROP_READ_ONLY: u32 = 99;
 pub const PROP_EFFECTIVE_PERIOD: u32 = 32;
 pub const PROP_EXCEPTION_SCHEDULE: u32 = 38;
@@ -66,6 +70,8 @@ pub enum BacnetReadPropertyValue {
     Array(Vec<BacnetReadPropertyValue>),
     /// Typed BACnet CalendarEntry CHOICE for the APDU value codec.
     CalendarEntry(BacnetCalendarEntry),
+    Date(crate::bacnet_server_calendar::BacnetCalendarDate),
+    Time(crate::bacnet_server_calendar::BacnetTime),
     ScheduleValue(crate::bacnet_server_schedule::ScheduleValue),
     ScheduleTimeValue(crate::bacnet_server_schedule::ScheduleTimeValue),
     ScheduleException(crate::bacnet_server_schedule::ScheduleException),
@@ -326,6 +332,10 @@ fn read_file_property(
         PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
             file.description.clone(),
         )),
+        PROP_ARCHIVE => Ok(BacnetReadPropertyValue::Boolean(file.archive)),
+        PROP_FILE_TYPE => Ok(BacnetReadPropertyValue::CharacterString(file.file_type.clone())),
+        PROP_MODIFICATION_DATE => Ok(BacnetReadPropertyValue::Date(file.modification_date)),
+        PROP_MODIFICATION_TIME => Ok(BacnetReadPropertyValue::Time(file.modification_time)),
         PROP_FILE_ACCESS_METHOD => Ok(BacnetReadPropertyValue::Enumerated(
             match file.access_method {
                 crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream => 0,
@@ -1109,6 +1119,10 @@ mod tests {
                 },
                 object_name: "StationBackup".into(),
                 description: "Station backup archive".into(),
+                file_type: "application/octet-stream".into(),
+                archive: false,
+                modification_date: crate::bacnet_server_calendar::BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
+                modification_time: crate::bacnet_server_calendar::BacnetTime { hour: 12, minute: 0, second: 0, hundredths: 0 },
                 file: crate::bacnet_server_contract::BacnetServerFileBinding {
                     station_id: "station-1".into(),
                     file_id: "backup.station".into(),
@@ -1125,6 +1139,14 @@ mod tests {
             object_type: 10,
             instance: 5,
         };
+        for (property_id, expected) in [
+            (PROP_ARCHIVE, BacnetReadPropertyValue::Boolean(false)),
+            (PROP_FILE_TYPE, BacnetReadPropertyValue::CharacterString("application/octet-stream".into())),
+        ] {
+            assert_eq!(read_property(&device, BacnetReadPropertyRequest { object: id, property_id, array_index: None }).unwrap().value, expected);
+        }
+        assert!(matches!(read_property(&device, BacnetReadPropertyRequest { object: id, property_id: PROP_MODIFICATION_DATE, array_index: None }).unwrap().value, BacnetReadPropertyValue::Date(_)));
+        assert!(matches!(read_property(&device, BacnetReadPropertyRequest { object: id, property_id: PROP_MODIFICATION_TIME, array_index: None }).unwrap().value, BacnetReadPropertyValue::Time(_)));
         let read = |property_id| {
             read_property(
                 &device,
