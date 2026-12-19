@@ -858,9 +858,7 @@ pub fn read_property_multiple(
                 vec![*property]
             };
             expanded = selected;
-            if results.len().saturating_add(expanded.len())
-                > BACNET_RPM_MAX_PROPERTY_RESULTS
-            {
+            if results.len().saturating_add(expanded.len()) > BACNET_RPM_MAX_PROPERTY_RESULTS {
                 return Err(BacnetReadPropertyMultipleError::TooManyProperties);
             }
             for selected_property in &expanded {
