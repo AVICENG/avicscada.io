@@ -553,3 +553,28 @@ including content, descriptor revision and audit persistence. This is a
 Rust-side WriteProperty route; File descriptor WritePropertyMultiple,
 independent BACnet client interoperability and the full C APDU/Station-host
 composition remain separate verification items.
+
+
+## Atomic File C decode boundary and WritePropertyMultiple safety
+
+The C APDU decoder now preserves Niagara FileHandler's protocol error classes
+instead of converting every pre-dispatch failure into a generic missing-
+parameter Reject:
+
+- non-File object identifier: OBJECT / 31;
+- Record Access against this Stream-only handler: SERVICES / 10;
+- negative start position: SERVICES / 11;
+- oversized transfer: Reject / 6;
+- malformed service payload: Reject / 4.
+
+These outcomes are encoded by the existing confirmed-service response path;
+no ACK is generated for a decode failure.
+
+File descriptor WriteProperty is committed through the dedicated Station
+FileStore transaction. File descriptor items in WritePropertyMultiple are
+currently failed closed by the dispatcher: the point-only WPM transaction
+cannot atomically update one or more FileStore envelopes, so it must not
+return a success ACK while leaving file descriptors or content unchanged.
+Full Niagara-compatible File WPM support remains open until a Station-level
+multi-file transaction can commit every descriptor/content/audit envelope
+as one durable unit.
