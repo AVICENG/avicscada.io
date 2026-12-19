@@ -309,6 +309,34 @@ impl BacnetHistoryBuffer {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BacnetHistoryRangeReference {
+    ByPosition { reference_index: i32 },
+    BySequence { reference_sequence_number: u64 },
+    ByTime { start: BacnetLogTimestamp, end: BacnetLogTimestamp },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetHistoryReadRangeRequest {
+    pub object_type: u16,
+    pub object_instance: u32,
+    pub reference: BacnetHistoryRangeReference,
+    pub count: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetHistoryReadRangeAck {
+    pub object_type: u16,
+    pub object_instance: u32,
+    pub first_sequence_number: Option<u64>,
+    pub item_count: u32,
+    pub buffer_revision: u64,
+    pub records: Vec<BacnetLogRecord>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetHistoryRuntimeTable {
@@ -356,6 +384,38 @@ impl BacnetHistoryRuntimeTable {
     ) -> Result<BacnetHistoryBuffer, BacnetHistoryError> {
         self.buffers.remove(&format!("{}:{instance}", kind.object_type_id()))
             .ok_or(BacnetHistoryError::UnknownBuffer)
+    }
+
+    /// Resolve a BACnet ReadRange service request against the configured
+    /// TrendLog object family and return the exact sequence cursor from the
+    /// selected records. No cursor is fabricated for an empty response.
+    pub fn read_range(
+        &self,
+        request: BacnetHistoryReadRangeRequest,
+    ) -> Result<BacnetHistoryReadRangeAck, BacnetHistoryError> {
+        let kind = match request.object_type {
+            20 => BacnetTrendLogKind::TrendLog,
+            27 => BacnetTrendLogKind::TrendLogMultiple,
+            _ => return Err(BacnetHistoryError::UnknownBuffer),
+        };
+        let buffer = self.get(kind, request.object_instance)
+            .ok_or(BacnetHistoryError::UnknownBuffer)?;
+        let records = match request.reference {
+            BacnetHistoryRangeReference::ByPosition { reference_index } =>
+                buffer.read_range_by_position(reference_index, request.count)?,
+            BacnetHistoryRangeReference::BySequence { reference_sequence_number } =>
+                buffer.read_range_by_sequence(reference_sequence_number, request.count)?,
+            BacnetHistoryRangeReference::ByTime { start, end } =>
+                buffer.read_range_by_time(start, end, request.count)?,
+        };
+        Ok(BacnetHistoryReadRangeAck {
+            object_type: request.object_type,
+            object_instance: request.object_instance,
+            first_sequence_number: records.first().map(|record| record.sequence_number),
+            item_count: records.len() as u32,
+            buffer_revision: buffer.revision,
+            records,
+        })
     }
 
     pub fn get(&self, kind: BacnetTrendLogKind, instance: u32) -> Option<&BacnetHistoryBuffer> {
@@ -555,6 +615,40 @@ mod tests {
         assert!(runtime.get(BacnetTrendLogKind::TrendLog, 9).is_none());
         assert!(runtime.remove(BacnetTrendLogKind::TrendLog, 10).is_ok());
         assert_eq!(runtime.remove(BacnetTrendLogKind::TrendLog, 10), Err(BacnetHistoryError::UnknownBuffer));
+    }
+
+    #[test]
+    fn read_range_service_dispatches_by_object_family_and_returns_actual_cursor() {
+        let mut runtime = BacnetHistoryRuntimeTable::default();
+        runtime.insert_descriptor(&descriptor(false, 4)).unwrap();
+        let buffer = runtime.get_mut(BacnetTrendLogKind::TrendLog, 9).unwrap();
+        buffer.append(record(41, 20.0)).unwrap();
+        buffer.append(record(42, 21.0)).unwrap();
+
+        let ack = runtime.read_range(BacnetHistoryReadRangeRequest {
+            object_type: 20,
+            object_instance: 9,
+            reference: BacnetHistoryRangeReference::BySequence { reference_sequence_number: 42 },
+            count: 10,
+        }).unwrap();
+        assert_eq!(ack.first_sequence_number, Some(42));
+        assert_eq!(ack.item_count, 1);
+        assert_eq!(ack.records[0].sequence_number, 42);
+
+        let empty = runtime.read_range(BacnetHistoryReadRangeRequest {
+            object_type: 20,
+            object_instance: 9,
+            reference: BacnetHistoryRangeReference::BySequence { reference_sequence_number: 99 },
+            count: 10,
+        }).unwrap();
+        assert_eq!(empty.first_sequence_number, None);
+        assert_eq!(empty.item_count, 0);
+        assert_eq!(runtime.read_range(BacnetHistoryReadRangeRequest {
+            object_type: 27,
+            object_instance: 9,
+            reference: BacnetHistoryRangeReference::ByPosition { reference_index: 0 },
+            count: 1,
+        }), Err(BacnetHistoryError::UnknownBuffer));
     }
 
     #[test]
