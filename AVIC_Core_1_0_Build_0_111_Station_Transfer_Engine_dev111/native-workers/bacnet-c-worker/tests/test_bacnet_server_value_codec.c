@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "bacnet/bacapp.h"
+#include "bacnet/bactimevalue.h"
 
 static int encode_json(const char *json, uint8_t *buffer, size_t capacity)
 {
@@ -79,6 +80,45 @@ static void test_calendar_entry_choices(void)
     }
 }
 
+static void test_schedule_date_range_and_time_value(void)
+{
+    uint8_t buffer[MAX_APDU];
+    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    BACNET_TIME_VALUE time_value = { 0 };
+    int length = encode_json(
+        "{\\"kind\\":\\"schedule_date_range\\",\\"value\\":{"
+        "\\"start\\":{\\"year\\":2026,\\"month\\":12,\\"day\\":19},"
+        "\\"end\\":{\\"year\\":2026,\\"month\\":12,\\"day\\":25}}}",
+        buffer, sizeof(buffer));
+    assert(length > 0);
+    assert(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
+    assert(decoded.tag == BACNET_APPLICATION_TAG_DATERANGE);
+    assert(decoded.type.Date_Range.startdate.year == 2026);
+    assert(decoded.type.Date_Range.startdate.day == 19);
+    assert(decoded.type.Date_Range.enddate.day == 25);
+
+    length = encode_json(
+        "{\\"kind\\":\\"schedule_time_value\\",\\"value\\":{"
+        "\\"minute_of_day\\":615,\\"value\\":{"
+        "\\"kind\\":\\"real\\",\\"value\\":22.5}}}",
+        buffer, sizeof(buffer));
+    assert(length > 0);
+    assert(bacnet_time_value_decode(buffer, length, &time_value) == length);
+    assert(time_value.Time.hour == 10);
+    assert(time_value.Time.min == 15);
+    assert(time_value.Value.tag == BACNET_APPLICATION_TAG_REAL);
+    assert(time_value.Value.type.Real == 22.5f);
+
+    length = encode_json(
+        "{\\"kind\\":\\"schedule_value\\",\\"value\\":{"
+        "\\"kind\\":\\"boolean\\",\\"value\\":true}}",
+        buffer, sizeof(buffer));
+    assert(length > 0);
+    assert(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
+    assert(decoded.tag == BACNET_APPLICATION_TAG_BOOLEAN);
+    assert(decoded.type.Boolean);
+}
+
 static void test_reject_invalid_typed_values(void)
 {
     uint8_t buffer[MAX_APDU];
@@ -96,6 +136,7 @@ int main(void)
 {
     test_date_time_round_trip();
     test_calendar_entry_choices();
+    test_schedule_date_range_and_time_value();
     test_reject_invalid_typed_values();
     puts("BACnet server typed read value codec tests passed");
     return 0;
