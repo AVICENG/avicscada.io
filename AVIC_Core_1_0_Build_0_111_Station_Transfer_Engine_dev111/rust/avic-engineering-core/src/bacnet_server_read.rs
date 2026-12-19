@@ -1824,6 +1824,36 @@ mod tests {
                 .iter()
                 .all(|result| matches!(result, BacnetReadPropertyResult::Value { .. })));
         }
+        let required = read_property_multiple(
+            &device,
+            &[BacnetReadAccessSpecification {
+                object: calendar,
+                properties: vec![BacnetPropertyReference {
+                    property_id: PROP_REQUIRED,
+                    array_index: None,
+                }],
+            }],
+        )
+        .unwrap();
+        assert!(required.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_DATE_LIST
+        )));
+        let optional = read_property_multiple(
+            &device,
+            &[BacnetReadAccessSpecification {
+                object: calendar,
+                properties: vec![BacnetPropertyReference {
+                    property_id: PROP_OPTIONAL,
+                    array_index: None,
+                }],
+            }],
+        )
+        .unwrap();
+        assert!(optional.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_DESCRIPTION
+        )));
     }
     #[test]
     fn rpm_all_required_optional_expand_from_export_property_list() {
