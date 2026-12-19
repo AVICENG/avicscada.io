@@ -158,6 +158,9 @@ pub struct BacnetExportObject {
     pub object_name: String,
     pub description: String,
     pub point: BacnetPointBinding,
+    /// Optional Niagara BacnetExportFolder stable ID.
+    #[serde(default)]
+    pub folder_id: Option<String>,
     pub units: Option<u16>,
     pub relinquish_default: BacnetServerValue,
     /// BACnet Priority_Array is 1-based on the wire; the model is zero-based.
@@ -182,6 +185,7 @@ impl BacnetExportObject {
             object_name,
             description: String::new(),
             point,
+            folder_id: None,
             units: None,
             relinquish_default: initial_value.clone(),
             priority_array: std::array::from_fn(|_| BacnetServerValue::Null),
@@ -196,6 +200,13 @@ impl BacnetExportObject {
     pub fn validate(&self) -> Result<(), BacnetServerError> {
         self.id.validate()?;
         self.point.validate()?;
+        if self
+            .folder_id
+            .as_ref()
+            .is_some_and(|folder_id| !valid_id(folder_id))
+        {
+            return Err(BacnetServerError::InvalidFolderId);
+        }
         if self.id.object_type != self.object_type.protocol_id() {
             return Err(BacnetServerError::ObjectTypeMismatch);
         }
@@ -697,6 +708,13 @@ impl BacnetServerDevice {
         let mut names = BTreeSet::new();
         names.insert(self.object_name.as_str());
         for object in self.export_table.objects.values() {
+            if object
+                .folder_id
+                .as_ref()
+                .is_some_and(|folder_id| !self.export_folders.folders.contains_key(folder_id))
+            {
+                return Err(BacnetServerError::UnknownFolder);
+            }
             if !names.insert(object.object_name.as_str()) {
                 return Err(BacnetServerError::DuplicateObjectName);
             }
@@ -1102,6 +1120,35 @@ mod tests {
             table.validate(),
             Err(BacnetServerError::UnsupportedSchemaVersion)
         );
+    }
+
+    #[test]
+    fn point_export_descriptors_can_be_organized_in_niagara_export_folders() {
+        let mut device = BacnetServerDevice {
+            device_instance: 1234,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: BacnetSegmentationSupport::Both,
+            export_table: BacnetExportTable::default(),
+            auxiliary_objects: BacnetServerAuxObjectTable::default(),
+            export_folders: BacnetServerExportFolderTable::default(),
+        };
+        device.export_folders.insert(BacnetServerExportFolder {
+            folder_id: "ahu".into(),
+            display_name: "AHU".into(),
+            parent_folder_id: None,
+        }).unwrap();
+        let mut point = analog_output(3);
+        point.folder_id = Some("ahu".into());
+        device.export_table.insert(point).unwrap();
+        device.validate().unwrap();
+        device.export_folders.remove("ahu").unwrap_err();
     }
 
     #[test]
