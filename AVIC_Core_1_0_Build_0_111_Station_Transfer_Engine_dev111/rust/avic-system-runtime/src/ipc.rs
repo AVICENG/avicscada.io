@@ -215,6 +215,7 @@ impl IpcEnvelope {
         let asynchronous = matches!(
             self.kind.as_str(),
             "event"
+                | "bacnet_server_request"
                 | "sample"
                 | "device_discovered"
                 | "point_discovered"
@@ -438,6 +439,12 @@ mod tests {
         raw["correlation_id"] = json!(null);
         let sample = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
         assert!(sample
+            .validate_inbound_correlation(&BTreeSet::new())
+            .is_ok());
+
+        raw["kind"] = json!("bacnet_server_request");
+        let bacnet_request = IpcEnvelope::parse(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        assert!(bacnet_request
             .validate_inbound_correlation(&BTreeSet::new())
             .is_ok());
 
