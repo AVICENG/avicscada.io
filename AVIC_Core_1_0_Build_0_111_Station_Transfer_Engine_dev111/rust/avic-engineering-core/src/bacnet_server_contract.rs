@@ -1497,6 +1497,8 @@ mod tests {
                 crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
             calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
+            schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
+            history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device.export_table.insert(analog_output(2)).unwrap();
@@ -1734,6 +1736,9 @@ mod tests {
             notification_classes:
                 crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
+            calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
+            schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
+            history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
         };
         device.file_descriptors.insert(file_descriptor(5)).unwrap();
         device.validate().unwrap();
@@ -1815,6 +1820,9 @@ mod tests {
             notification_classes:
                 crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
+            calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
+            schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
+            history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device
@@ -1887,6 +1895,9 @@ mod tests {
             notification_classes:
                 crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
+            calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
+            schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
+            history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
         };
         device.export_table.insert(analog_output(7)).unwrap();
         let mut legacy = serde_json::to_value(device).unwrap();
@@ -1916,6 +1927,9 @@ mod tests {
             notification_classes:
                 crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
+            calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
+            schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
+            history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
         };
         device.export_table.insert(analog_output(7)).unwrap();
         let mut schedule = schedule_aux_object(1);
@@ -2013,6 +2027,9 @@ mod tests {
             notification_classes:
                 crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
+            calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
+            schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
+            history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
         };
         device
             .export_folders
