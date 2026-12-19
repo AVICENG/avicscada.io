@@ -71,6 +71,9 @@ pub enum BacnetReadPropertyValue {
     ObjectIdentifier(BacnetObjectId),
     BitString([bool; 4]),
     Array(Vec<BacnetReadPropertyValue>),
+    /// BACnet Schedule's seven-day WeeklySchedule CHOICE. Kept distinct from
+    /// ordinary BACnet arrays so a seven-element array cannot be misdetected.
+    WeeklySchedule(Vec<Vec<BacnetReadPropertyValue>>),
     /// Typed BACnet CalendarEntry CHOICE for the APDU value codec.
     CalendarEntry(BacnetCalendarEntry),
     DateTime {
@@ -505,22 +508,28 @@ fn read_schedule_property(
         PROP_EFFECTIVE_PERIOD => Ok(BacnetReadPropertyValue::ScheduleDateRange(
             program.effective_period.clone(),
         )),
-        PROP_WEEKLY_SCHEDULE => array_element(
-            program
+        PROP_WEEKLY_SCHEDULE => {
+            let days: Vec<Vec<BacnetReadPropertyValue>> = program
                 .weekly_schedule
                 .iter()
                 .map(|day| {
-                    BacnetReadPropertyValue::Array(
-                        day.entries
-                            .iter()
-                            .cloned()
-                            .map(BacnetReadPropertyValue::ScheduleTimeValue)
-                            .collect(),
-                    )
+                    day.entries
+                        .iter()
+                        .cloned()
+                        .map(BacnetReadPropertyValue::ScheduleTimeValue)
+                        .collect()
                 })
-                .collect(),
-            request.array_index,
-        ),
+                .collect();
+            match request.array_index {
+                None => Ok(BacnetReadPropertyValue::WeeklySchedule(days)),
+                Some(0) => Ok(BacnetReadPropertyValue::Unsigned(days.len() as u32)),
+                Some(index) => days
+                    .get((index - 1) as usize)
+                    .cloned()
+                    .map(BacnetReadPropertyValue::Array)
+                    .ok_or(BacnetReadPropertyError::InvalidArrayIndex),
+            }
+        },
         PROP_EXCEPTION_SCHEDULE => array_element(
             program
                 .exception_schedule
