@@ -335,18 +335,12 @@ where
             let BacnetServerValue::Text(value) = request.value.clone() else {
                 return Err(BacnetServerWriteError::InvalidFileValue);
             };
-            if value.trim().is_empty() || value.len() > 255 {
+            // Niagara BacUtil.setObjectName decodes a CharacterString and
+            // rejects only null/empty values before calling BComponent.setString.
+            // It does not impose a 255-byte cap or scan other exported objects
+            // for duplicate Object_Name values.
+            if value.is_empty() {
                 return Err(BacnetServerWriteError::InvalidFileValue);
-            }
-            if device
-                .file_descriptors
-                .objects
-                .values()
-                .any(|other| other.id != request.object && other.object_name == value)
-            {
-                return Err(BacnetServerWriteError::Server(
-                    BacnetServerError::DuplicateObjectName,
-                ));
             }
             (
                 BacnetServerValue::Text(current.object_name.clone()),
