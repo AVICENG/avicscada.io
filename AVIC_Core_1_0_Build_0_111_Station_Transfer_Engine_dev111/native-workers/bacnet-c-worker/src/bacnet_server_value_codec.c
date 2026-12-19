@@ -45,8 +45,10 @@ static int json_time(const json_t *value, BACNET_TIME *time)
 
 static int json_schedule_date(const json_t *value, BACNET_DATE *date)
 {
-    json_t *year = json_object_get((json_t *)value, "year");
-    if (!json_is_object(value) || !json_is_integer(year) ||
+    json_t *year;
+    if (!json_is_object(value)) return 0;
+    year = json_object_get((json_t *)value, "year");
+    if (!json_is_integer(year) ||
         json_integer_value(year) < 1900 || json_integer_value(year) > 2154 ||
         !json_octet(value, "month", &date->month) ||
         !json_octet(value, "day", &date->day)) return 0;
@@ -139,12 +141,16 @@ static int json_weekly_schedule(
     return 1;
 }
 
+static int json_calendar_entry(
+    const json_t *value, BACNET_CALENDAR_ENTRY *entry);
+
 static int json_schedule_exception_encode(
     const json_t *value, uint8_t *buffer, size_t capacity)
 {
     json_t *dates = json_object_get((json_t *)value, "dates");
     json_t *daily = json_object_get((json_t *)value, "daily_program");
-    json_t *entries = json_object_get(daily, "entries");
+    json_t *entries = json_is_object(daily)
+        ? json_object_get(daily, "entries") : NULL;
     json_t *priority_value = json_object_get((json_t *)value, "event_priority");
     json_int_t priority;
     size_t date_index, used = 0;
@@ -156,8 +162,8 @@ static int json_schedule_exception_encode(
     if (priority < 1 || priority > 16) return -1;
     for (date_index = 0; date_index < json_array_size(dates); ++date_index) {
         json_t *date = json_array_get(dates, date_index);
-        const char *date_kind = json_string_value(
-            json_object_get(date, "kind"));
+        const char *date_kind = json_is_object(date)
+            ? json_string_value(json_object_get(date, "kind")) : NULL;
         BACNET_SPECIAL_EVENT special = { 0 };
         BACNET_APPLICATION_DATA_VALUE app = { 0 };
         uint8_t encoded[MAX_APDU];
@@ -200,11 +206,16 @@ static int json_schedule_exception_encode(
 static int json_schedule_object_property_reference(
     const json_t *value, BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *reference)
 {
-    json_t *object_type = json_object_get((json_t *)value, "object_type");
-    json_t *instance = json_object_get((json_t *)value, "object_instance");
-    json_t *property = json_object_get((json_t *)value, "property_id");
-    json_t *array_index = json_object_get((json_t *)value, "array_index");
-    if (!json_is_object(value) || !json_is_integer(object_type) ||
+    json_t *object_type;
+    json_t *instance;
+    json_t *property;
+    json_t *array_index;
+    if (!json_is_object(value)) return 0;
+    object_type = json_object_get((json_t *)value, "object_type");
+    instance = json_object_get((json_t *)value, "object_instance");
+    property = json_object_get((json_t *)value, "property_id");
+    array_index = json_object_get((json_t *)value, "array_index");
+    if (!json_is_integer(object_type) ||
         !json_is_integer(instance) || !json_is_integer(property) ||
         json_integer_value(object_type) < 0 || json_integer_value(object_type) > 1023 ||
         json_integer_value(instance) < 0 || json_integer_value(instance) > 4194303 ||
