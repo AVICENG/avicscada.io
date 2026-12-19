@@ -17,7 +17,7 @@ pub const BACNET_LOG_STATUS_OVERRIDDEN: u8 = 0x04;
 pub const BACNET_LOG_STATUS_OUT_OF_SERVICE: u8 = 0x08;
 const BACNET_LOG_STATUS_MASK: u8 = 0x0f;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetLogTimestamp {
     /// Full calendar year (1900..=2154); conversion to BACnet wire date is in the C codec.
@@ -172,6 +172,9 @@ impl BacnetHistoryBuffer {
             return Err(BacnetHistoryError::LoggingDisabled);
         }
         record.validate(self.expected_values)?;
+        if self.records.back().is_some_and(|last| record.sequence_number <= last.sequence_number) {
+            return Err(BacnetHistoryError::SequenceNotIncreasing);
+        }
         let next_total = self.total_record_count.checked_add(1)
             .ok_or(BacnetHistoryError::CounterOverflow)?;
         let next_revision = self.revision.checked_add(1)
@@ -180,6 +183,7 @@ impl BacnetHistoryBuffer {
         if self.records.len() >= self.buffer_size as usize {
             if self.stop_when_full {
                 self.stopped = true;
+                self.revision = next_revision;
                 return Err(BacnetHistoryError::BufferFull);
             }
             self.records.pop_front();
@@ -221,9 +225,6 @@ impl BacnetHistoryBuffer {
         let next_revision = self.revision.checked_add(1)
             .ok_or(BacnetHistoryError::CounterOverflow)?;
         self.enabled = enabled;
-        if enabled {
-            self.stopped = false;
-        }
         self.revision = next_revision;
         Ok(())
     }
@@ -271,6 +272,24 @@ impl BacnetHistoryBuffer {
         let end = (start_index + i64::from(count)).min(len);
         Ok(self.records.iter().skip(start_index as usize)
             .take((end - start_index) as usize).cloned().collect())
+    }
+
+    pub fn read_range_by_time(
+        &self,
+        start: BacnetLogTimestamp,
+        end: BacnetLogTimestamp,
+        count: u32,
+    ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
+        start.validate()?;
+        end.validate()?;
+        if start > end || count == 0 || count > self.buffer_size {
+            return Err(BacnetHistoryError::InvalidReadRange);
+        }
+        Ok(self.records.iter()
+            .filter(|record| record.timestamp >= start && record.timestamp <= end)
+            .take(count as usize)
+            .cloned()
+            .collect())
     }
 
     pub fn read_range_by_sequence(
@@ -330,6 +349,7 @@ pub enum BacnetHistoryError {
     LoggingDisabled,
     BufferFull,
     CounterOverflow,
+    SequenceNotIncreasing,
     InvalidReadRange,
     DuplicateBuffer,
     StaleSourceGeneration,
@@ -397,6 +417,7 @@ mod tests {
         assert_eq!(b.records().front().unwrap().sequence_number, 1);
         assert_eq!(b.status().total_record_count, 1);
         assert_eq!(b.append(record(3, 22.0)), Err(BacnetHistoryError::LoggingDisabled));
+        assert_eq!(b.status().revision, 3);
     }
 
     #[test]
@@ -438,6 +459,17 @@ mod tests {
         assert_eq!(b.read_range_by_position(1, 2).unwrap().iter().map(|r| r.sequence_number).collect::<Vec<_>>(), vec![2, 3]);
         assert_eq!(b.read_range_by_position(-2, 2).unwrap().iter().map(|r| r.sequence_number).collect::<Vec<_>>(), vec![2, 3]);
         assert_eq!(b.read_range_by_sequence(2, 1).unwrap()[0].sequence_number, 2);
+    }
+
+    #[test]
+    fn sequence_numbers_must_increase_and_time_range_is_inclusive() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
+        let first = record(1, 20.0);
+        let timestamp = first.timestamp;
+        b.append(first).unwrap();
+        assert_eq!(b.append(record(1, 21.0)), Err(BacnetHistoryError::SequenceNotIncreasing));
+        assert_eq!(b.read_range_by_time(timestamp, timestamp, 1).unwrap().len(), 1);
+        assert_eq!(b.status().total_record_count, 1);
     }
 
     #[test]
