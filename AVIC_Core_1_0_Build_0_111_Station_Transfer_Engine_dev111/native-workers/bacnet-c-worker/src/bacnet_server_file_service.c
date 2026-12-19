@@ -1,6 +1,7 @@
 #include "bacnet_server_file_service.h"
 
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -334,8 +335,14 @@ static int encode_read_property_value(
         return -1;
     }
 
-    length = bacapp_encode_application_data(buffer, &app);
-    return length > 0 && (size_t)length <= capacity ? length : -1;
+    {
+        uint8_t encoded[MAX_APDU];
+        length = bacapp_encode_application_data(encoded, &app);
+        if (length <= 0 || (size_t)length > capacity ||
+            (size_t)length > sizeof(encoded)) return -1;
+        memcpy(buffer, encoded, (size_t)length);
+    }
+    return length;
 }
 
 static void handler_read_property_rust(
