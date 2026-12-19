@@ -291,7 +291,6 @@ impl WorkerNamedPipeEndpoint {
         result
     }
 
-
     /// Multiplex the shared Named Pipe channel: telemetry batches are
     /// forwarded to Station ingress, while BACnet Server RPC is dispatched
     /// on the same Station owner and receives a correlated response frame.
@@ -303,7 +302,9 @@ impl WorkerNamedPipeEndpoint {
         server_timestamp_ns: u64,
         owner_timeout: Duration,
     ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
-        let _serial = self.receive_lock.lock()
+        let _serial = self
+            .receive_lock
+            .lock()
             .map_err(|_| io::Error::other("Worker Named Pipe receive lock poisoned"))?;
         let pipe = self.pipe.as_raw_handle() as HANDLE;
         let deadline = Instant::now() + self.config.io_timeout;
@@ -315,8 +316,10 @@ impl WorkerNamedPipeEndpoint {
             let payload_length =
                 u32::from_be_bytes(header_bytes[16..20].try_into().expect("fixed header")) as usize;
             if payload_length > WORKER_MAX_PAYLOAD_BYTES {
-                return Err(io::Error::new(io::ErrorKind::InvalidData,
-                    "Worker Data Plane payload exceeds the protocol maximum"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Worker Data Plane payload exceeds the protocol maximum",
+                ));
             }
             let mut frame = Vec::with_capacity(WORKER_HEADER_SIZE + payload_length);
             frame.extend_from_slice(&header_bytes);
@@ -328,47 +331,66 @@ impl WorkerNamedPipeEndpoint {
                 return Err(io::Error::last_os_error());
             }
             if actual_pid != self.config.worker_pid {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied,
-                    "Named Pipe client PID does not match Supervisor binding"));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Named Pipe client PID does not match Supervisor binding",
+                ));
             }
             let actual_sid = impersonated_client_sid(pipe)?;
             if !actual_sid.eq_ignore_ascii_case(&self.config.worker_sid) {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied,
-                    "Named Pipe client SID is not the registered Worker identity"));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Named Pipe client SID is not the registered Worker identity",
+                ));
             }
 
-            let parsed = validate_worker_frame(&frame).map_err(|error|
-                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+            let parsed = validate_worker_frame(&frame).map_err(|error| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+            })?;
             if parsed.worker_id != self.config.worker_id
-                || !matches!(parsed.kind, WorkerFrameKind::TelemetryBatch | WorkerFrameKind::BacnetServerRequest)
+                || !matches!(
+                    parsed.kind,
+                    WorkerFrameKind::TelemetryBatch | WorkerFrameKind::BacnetServerRequest
+                )
             {
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
-                return Err(io::Error::new(io::ErrorKind::InvalidData,
-                    "unsupported Worker frame for Named Pipe endpoint"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unsupported Worker frame for Named Pipe endpoint",
+                ));
             }
             let payload = &frame[WORKER_HEADER_SIZE..];
-            let acceptance = self.session_guard.lock()
+            let acceptance = self
+                .session_guard
+                .lock()
                 .map_err(|_| io::Error::other("Worker session guard poisoned"))?
                 .preview_with_payload(&parsed, payload)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+                .map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                })?;
 
             let binding = match client.active_ingress_binding(&self.config.worker_id, owner_timeout) {
                 Ok(Some(binding)) => binding,
                 _ => {
                     write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
-                    return Err(io::Error::new(io::ErrorKind::PermissionDenied,
-                        "Station Runtime has no live ACTIVE Worker binding"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Station Runtime has no live ACTIVE Worker binding",
+                    ));
                 }
             };
             if binding.endpoint_identity() != *expected_identity
                 || binding.worker_id() != self.config.worker_id
                 || binding.generation() != parsed.station_generation
                 || binding.process_identity().pid != actual_pid
-                || !crate::process_host::verify_process_start_token(binding.process_identity()).unwrap_or(false)
+                || !crate::process_host::verify_process_start_token(binding.process_identity())
+                    .unwrap_or(false)
             {
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied,
-                    "Station Runtime binding, Generation or process identity mismatch"));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime binding, Generation or process identity mismatch",
+                ));
             }
 
             if parsed.kind == WorkerFrameKind::TelemetryBatch {
@@ -377,27 +399,43 @@ impl WorkerNamedPipeEndpoint {
                     return Ok((actual_pid, parsed, acceptance, 0));
                 }
                 let decoded = match decode_telemetry_batch(
-                    payload, &self.config.source_id, parsed.station_generation,
-                    receive_timestamp_ns, server_timestamp_ns,
+                    payload,
+                    &self.config.source_id,
+                    parsed.station_generation,
+                    receive_timestamp_ns,
+                    server_timestamp_ns,
                 ) {
                     Ok(items) => items,
                     Err(error) => {
                         write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
-                        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")));
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("{error:?}"),
+                        ));
                     }
                 };
                 let count = decoded.len();
-                let items = decoded.into_iter()
+                let items = decoded
+                    .into_iter()
                     .map(|(point_id, point)| WorkerPoint { point_id, point })
                     .collect();
-                if client.enqueue_authenticated_batch(
-                    &self.config.worker_id, binding.clone(), items, owner_timeout,
-                ).is_err() {
+                if client
+                    .enqueue_authenticated_batch(
+                        &self.config.worker_id,
+                        binding.clone(),
+                        items,
+                        owner_timeout,
+                    )
+                    .is_err()
+                {
                     write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
-                    return Err(io::Error::new(io::ErrorKind::WouldBlock,
-                        "Station Runtime owner rejected telemetry batch"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "Station Runtime owner rejected telemetry batch",
+                    ));
                 }
-                self.session_guard.lock()
+                self.session_guard
+                    .lock()
                     .map_err(|_| io::Error::other("Worker session guard poisoned"))?
                     .commit_with_payload(&parsed, payload)
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
@@ -408,45 +446,57 @@ impl WorkerNamedPipeEndpoint {
             if acceptance.duplicate {
                 // No durable response cache exists yet; never replay a mutating RPC.
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
-                return Err(io::Error::new(io::ErrorKind::InvalidData,
-                    "duplicate BACnet RPC rejected without re-execution"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "duplicate BACnet RPC rejected without re-execution",
+                ));
             }
             let request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
-                serde_json::from_slice(payload).map_err(|error|
-                    io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+                serde_json::from_slice(payload).map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+                })?;
             if request.validate().is_err()
                 || request.station_generation != parsed.station_generation
                 || request.worker_epoch != binding.epoch()
             {
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied,
-                    "BACnet RPC does not match the active Worker fence"));
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "BACnet RPC does not match the active Worker fence",
+                ));
             }
-            let response = client.dispatch_bacnet_server_rpc(
-                request.clone(), binding, owner_timeout,
-            ).map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, format!("{error:?}")))?;
-            response.validate_for(&request).map_err(|error|
-                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+            let response = client
+                .dispatch_bacnet_server_rpc(request.clone(), binding, owner_timeout)
+                .map_err(|error| {
+                    io::Error::new(io::ErrorKind::PermissionDenied, format!("{error:?}"))
+                })?;
+            response.validate_for(&request).map_err(|error| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+            })?;
             let response_payload = serde_json::to_vec(&response)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
             if response_payload.len() > WORKER_MAX_PAYLOAD_BYTES {
-                return Err(io::Error::new(io::ErrorKind::InvalidData,
-                    "BACnet RPC response exceeds Worker frame limit"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "BACnet RPC response exceeds Worker frame limit",
+                ));
             }
             let mut reply = vec![0u8; WORKER_HEADER_SIZE + response_payload.len()];
             reply[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
             reply[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
             reply[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
             reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-            reply[10..12].copy_from_slice(&(WorkerFrameKind::BacnetServerResponse as u16).to_be_bytes());
+            reply[10..12]
+                .copy_from_slice(&(WorkerFrameKind::BacnetServerResponse as u16).to_be_bytes());
             reply[16..20].copy_from_slice(&(response_payload.len() as u32).to_be_bytes());
             reply[20..20 + parsed.worker_id.len()].copy_from_slice(parsed.worker_id.as_bytes());
             reply[84..92].copy_from_slice(&parsed.station_generation.to_be_bytes());
             reply[92..100].copy_from_slice(&parsed.sequence.to_be_bytes());
             reply[100..108].copy_from_slice(&parsed.correlation_id.to_be_bytes());
             reply[WORKER_HEADER_SIZE..].copy_from_slice(&response_payload);
-            validate_worker_frame(&reply).map_err(|error|
-                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+            validate_worker_frame(&reply).map_err(|error| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+            })?;
             self.session_guard.lock()
                 .map_err(|_| io::Error::other("Worker session guard poisoned"))?
                 .commit_with_payload(&parsed, payload)
@@ -704,8 +754,12 @@ struct WorkerNamedPipeDataPlaneEndpointLease {
 
 impl Drop for WorkerNamedPipeDataPlaneEndpointLease {
     fn drop(&mut self) {
-        if let Some(stop) = self.pump_stop.take() { stop.store(true, Ordering::Release); }
-        if let Some(thread) = self.pump_thread.take() { let _ = thread.join(); }
+        if let Some(stop) = self.pump_stop.take() {
+            stop.store(true, Ordering::Release);
+        }
+        if let Some(thread) = self.pump_thread.take() {
+            let _ = thread.join();
+        }
     }
 }
 

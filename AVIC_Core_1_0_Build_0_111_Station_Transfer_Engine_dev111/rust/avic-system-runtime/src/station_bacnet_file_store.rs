@@ -110,7 +110,12 @@ impl StationBacnetFileStore {
         binding: &avic_engineering_core::bacnet_server_contract::BacnetServerFileBinding,
     ) -> String {
         let mut key = String::new();
-        for byte in format!("{}\0{}\0{}", binding.station_id, binding.generation, binding.file_id).as_bytes() {
+        for byte in format!(
+            "{}\0{}\0{}",
+            binding.station_id, binding.generation, binding.file_id
+        )
+        .as_bytes()
+        {
             use std::fmt::Write as _;
             let _ = write!(key, "{byte:02x}");
         }

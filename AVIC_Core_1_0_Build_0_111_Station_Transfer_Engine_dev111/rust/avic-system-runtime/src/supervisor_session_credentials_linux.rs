@@ -102,7 +102,13 @@ pub fn start_linux_station_runtime_host_composition(
     HostControlProvisioningDeps,
 )> {
     start_linux_station_runtime_host_composition_inner(
-        runtime, clock, runtime_uds_config, shutdown, host_config, admission_authority, None,
+        runtime,
+        clock,
+        runtime_uds_config,
+        shutdown,
+        host_config,
+        admission_authority,
+        None,
     )
 }
 
@@ -123,7 +129,12 @@ pub fn start_linux_station_runtime_host_composition_with_bacnet_server(
     HostControlProvisioningDeps,
 )> {
     start_linux_station_runtime_host_composition_inner(
-        runtime, clock, runtime_uds_config, shutdown, host_config, admission_authority,
+        runtime,
+        clock,
+        runtime_uds_config,
+        shutdown,
+        host_config,
+        admission_authority,
         Some(dispatcher),
     )
 }
