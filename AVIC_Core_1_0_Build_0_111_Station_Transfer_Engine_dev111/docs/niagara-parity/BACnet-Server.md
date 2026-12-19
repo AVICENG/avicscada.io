@@ -385,3 +385,10 @@ The Niagara ZIP inventory contains the dedicated Calendar descriptor and Calenda
 - Weekly_Schedule is exposed as seven indexed daily arrays of typed Time_Value entries; Exception_Schedule preserves typed exception/date CHOICE data; target references retain object/property/array-index fields. Array index zero returns the count, positive indexes are one-based, and array indexes on scalar properties are rejected.
 - Descriptor-only Schedule imports without an AVIC-owned program continue to expose identity properties only; no fabricated weekly/exception values or current Present_Value are returned. Present_Value requires a trusted Station-local clock and schedule execution binding and remains outstanding.
 - This is a Rust property projection, not an inbound ReadProperty APDU handler or a complete BACnet application-tag encoder. C Worker dispatch, ACK/Error wire encoding, segmentation and simulator interoperability remain open.
+
+
+## File Export ReadProperty projection
+
+- Added ReadProperty support for Niagara File Export descriptors: File_Access_Method (41) and File_Size (42), alongside Object_Identifier/Name/Type/Description.
+- Stream and Record map to BACnet enumerated values 0 and 1. The AVIC 64-bit stored size is range-checked before encoding as BACnet Unsigned; overflow returns an explicit value-range error rather than truncating.
+- The descriptor's local read-only policy is deliberately not exposed as a fabricated BACnet property. File payload access, ReadFile/WriteFile APDU handlers, stream/record transfer windows, and Station file-generation revalidation at transfer time remain outstanding. No file bytes are read by this metadata projection.

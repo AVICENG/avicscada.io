@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 
 pub const PROP_DESCRIPTION: u32 = 28;
 pub const PROP_DATE_LIST: u32 = 23;
+pub const PROP_FILE_ACCESS_METHOD: u32 = 41;
+pub const PROP_FILE_SIZE: u32 = 42;
 pub const PROP_EFFECTIVE_PERIOD: u32 = 32;
 pub const PROP_EXCEPTION_SCHEDULE: u32 = 38;
 pub const PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES: u32 = 54;
@@ -89,6 +91,7 @@ pub enum BacnetReadPropertyError {
     UnknownProperty,
     InvalidArrayIndex,
     NonFiniteValue,
+    ValueOutOfRange,
 }
 
 fn server_value(
@@ -303,6 +306,38 @@ fn read_export_property(
     }
 }
 
+fn read_file_property(
+    device: &BacnetServerDevice,
+    request: BacnetReadPropertyRequest,
+) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
+    let file = device
+        .file_descriptors
+        .objects
+        .values()
+        .find(|file| file.id == request.object)
+        .ok_or(BacnetReadPropertyError::UnknownObject)?;
+    match request.property_id {
+        PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(file.id)),
+        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(
+            file.object_name.clone(),
+        )),
+        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(u32::from(
+            file.id.object_type,
+        ))),
+        PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
+            file.description.clone(),
+        )),
+        PROP_FILE_ACCESS_METHOD => Ok(BacnetReadPropertyValue::Enumerated(match file.access_method {
+            crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream => 0,
+            crate::bacnet_server_contract::BacnetServerFileAccessMethod::Record => 1,
+        })),
+        PROP_FILE_SIZE => Ok(BacnetReadPropertyValue::Unsigned(
+            u32::try_from(file.file_size).map_err(|_| BacnetReadPropertyError::ValueOutOfRange)?,
+        )),
+        _ => Err(BacnetReadPropertyError::UnknownProperty),
+    }
+}
+
 fn read_schedule_property(
     device: &BacnetServerDevice,
     request: BacnetReadPropertyRequest,
@@ -435,6 +470,11 @@ fn read_property_validated(
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
             }
             read_calendar_property(device, request)?
+        } else if request.object.object_type == 10 {
+            if request.array_index.is_some() {
+                return Err(BacnetReadPropertyError::InvalidArrayIndex);
+            }
+            read_file_property(device, request)?
         } else if request.object.object_type
             == crate::bacnet_server_schedule::BACNET_SCHEDULE_OBJECT_TYPE
         {
@@ -1046,6 +1086,85 @@ mod tests {
             Err(BacnetReadPropertyError::InvalidArrayIndex)
         );
     }
+    #[test]
+    fn reads_file_export_identity_access_method_and_size() {
+        let mut device = device();
+        device
+            .file_descriptors
+            .insert(crate::bacnet_server_contract::BacnetServerFileDescriptor {
+                id: BacnetObjectId {
+                    object_type: 10,
+                    instance: 5,
+                },
+                object_name: "StationBackup".into(),
+                description: "Station backup archive".into(),
+                file: crate::bacnet_server_contract::BacnetServerFileBinding {
+                    station_id: "station-1".into(),
+                    file_id: "backup.station".into(),
+                    generation: 1,
+                },
+                access_method:
+                    crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream,
+                read_only: true,
+                file_size: 4096,
+                content_revision: 3,
+                folder_id: None,
+            })
+            .unwrap();
+        let id = BacnetObjectId {
+            object_type: 10,
+            instance: 5,
+        };
+        let read = |property_id| {
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id,
+                    array_index: None,
+                },
+            )
+            .unwrap()
+            .value
+        };
+        assert_eq!(
+            read(PROP_FILE_ACCESS_METHOD),
+            BacnetReadPropertyValue::Enumerated(0)
+        );
+        assert_eq!(
+            read(PROP_FILE_SIZE),
+            BacnetReadPropertyValue::Unsigned(4096)
+        );
+        assert_eq!(
+            read(PROP_OBJECT_NAME),
+            BacnetReadPropertyValue::CharacterString("StationBackup".into())
+        );
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id: PROP_FILE_SIZE,
+                    array_index: Some(0),
+                },
+            ),
+            Err(BacnetReadPropertyError::InvalidArrayIndex)
+        );
+        device.file_descriptors.objects.get_mut("10:5").unwrap().file_size =
+            u64::from(u32::MAX) + 1;
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id: PROP_FILE_SIZE,
+                    array_index: None,
+                },
+            ),
+            Err(BacnetReadPropertyError::ValueOutOfRange)
+        );
+    }
+
     #[test]
     fn reads_schedule_program_properties_with_bacnet_array_semantics() {
         let mut device = device();
