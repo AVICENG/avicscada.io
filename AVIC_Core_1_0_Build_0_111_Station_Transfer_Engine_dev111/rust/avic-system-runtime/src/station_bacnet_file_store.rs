@@ -6,7 +6,7 @@
 //! compare-and-swap and fsyncs the temporary file before atomic replacement.
 
 use avic_engineering_core::bacnet_server_contract::{
-    BacnetObjectId, BacnetServerFileAccessMethod, BacnetServerFileDescriptor,
+    BacnetObjectId, BacnetServerFileAccessMethod, BacnetServerFileBinding, BacnetServerFileDescriptor,
 };
 use avic_engineering_core::bacnet_server_file::{
     BacnetFileContentSnapshot, BacnetFileWriteCommit, BacnetFileWritePlan,
@@ -168,9 +168,19 @@ impl StationBacnetFileStore {
         descriptor: BacnetServerFileDescriptor,
         snapshot: BacnetFileContentSnapshot,
     ) -> Result<(), StationBacnetFileStoreError> {
+        let content_size_matches = match descriptor.access_method {
+            BacnetServerFileAccessMethod::Stream => snapshot.stream_data.as_ref()
+                .and_then(|bytes| u64::try_from(bytes.len()).ok()) == Some(descriptor.file_size)
+                && snapshot.records.is_none(),
+            BacnetServerFileAccessMethod::Record => snapshot.records.as_ref()
+                .and_then(|records| records.iter().try_fold(0u64, |sum, row| sum.checked_add(row.len() as u64)))
+                == Some(descriptor.file_size)
+                && snapshot.stream_data.is_none(),
+        };
         if descriptor.file != snapshot.binding
             || descriptor.content_revision != snapshot.content_revision
             || descriptor.validate().is_err()
+            || !content_size_matches
         {
             return Err(StationBacnetFileStoreError::InvalidCommit);
         }
@@ -422,3 +432,145 @@ fn sync_directory(_path: &Path) -> Result<(), StationBacnetFileStoreError> { Ok(
 
 #[cfg(not(any(unix, windows)))]
 fn sync_directory(_path: &Path) -> Result<(), StationBacnetFileStoreError> { Ok(()) }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn fixture() -> (BacnetServerFileDescriptor, BacnetFileContentSnapshot, BacnetObjectId, PathBuf) {
+        let binding = BacnetServerFileBinding {
+            station_id: "station-atomic".into(),
+            file_id: "backup/main".into(),
+            generation: 9,
+        };
+        let object = BacnetObjectId { object_type: 10, instance: 42 };
+        let snapshot = BacnetFileContentSnapshot {
+            binding: binding.clone(),
+            content_revision: 1,
+            stream_data: Some(b"abcdef".to_vec()),
+            records: None,
+        };
+        let descriptor = BacnetServerFileDescriptor {
+            id: object,
+            object_name: "StationBackup".into(),
+            description: "Station backup".into(),
+            file_type: "application/octet-stream".into(),
+            archive: false,
+            modification_date: BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
+            modification_time: BacnetTime { hour: 10, minute: 0, second: 0, hundredths: 0 },
+            file: binding,
+            access_method: BacnetServerFileAccessMethod::Stream,
+            read_only: false,
+            file_size: 6,
+            content_revision: 1,
+            folder_id: None,
+        };
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("avic-bacnet-filestore-{}-{nonce}", std::process::id()));
+        (descriptor, snapshot, object, root)
+    }
+
+    #[test]
+    fn atomic_write_persists_bytes_descriptor_revision_and_audit_together() {
+        let (descriptor, snapshot, object, root) = fixture();
+        let store = StationBacnetFileStore::open(&root).unwrap();
+        store.create(descriptor.clone(), snapshot.clone()).unwrap();
+        let principal = BacnetWritePrincipal {
+            principal_id: "engineer-1".into(),
+            station_id: "station-atomic".into(),
+            expected_station_generation: 9,
+            lease_epoch: 17,
+        };
+        let plan = BacnetFileWritePlan::Stream {
+            binding: snapshot.binding.clone(),
+            start_position: 2,
+            file_data: b"XYZ".to_vec(),
+            expected_content_revision: 1,
+        };
+        let candidate = BacnetFileWriteCommit {
+            descriptor: BacnetServerFileDescriptor {
+                file_size: 6,
+                content_revision: 2,
+                ..descriptor
+            },
+            snapshot: BacnetFileContentSnapshot {
+                binding: snapshot.binding.clone(),
+                content_revision: 2,
+                stream_data: Some(b"abXYZf".to_vec()),
+                records: None,
+            },
+        };
+        store.commit_atomic_write(&principal, object, 1, &plan, candidate).unwrap();
+        let loaded = store.load(&snapshot.binding).unwrap();
+        assert_eq!(loaded.snapshot.stream_data.as_deref(), Some(&b"abXYZf"[..]));
+        assert_eq!(loaded.descriptor.file_size, 6);
+        assert_eq!(loaded.descriptor.content_revision, 2);
+        let audit = store.audit_history(&snapshot.binding).unwrap();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0].previous_content_revision, 1);
+        assert_eq!(audit[0].resulting_content_revision, 2);
+        assert_eq!(audit[0].principal_id, "engineer-1");
+        assert_eq!(audit[0].payload_sha256, hex_digest(b"XYZ"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn atomic_write_rejects_stale_revision_without_changing_file_or_audit() {
+        let (descriptor, snapshot, object, root) = fixture();
+        let store = StationBacnetFileStore::open(&root).unwrap();
+        store.create(descriptor.clone(), snapshot.clone()).unwrap();
+        let principal = BacnetWritePrincipal {
+            principal_id: "engineer-1".into(),
+            station_id: "station-atomic".into(),
+            expected_station_generation: 9,
+            lease_epoch: 17,
+        };
+        let plan = BacnetFileWritePlan::Stream {
+            binding: snapshot.binding.clone(),
+            start_position: 0,
+            file_data: b"Q".to_vec(),
+            expected_content_revision: 0,
+        };
+        let candidate = BacnetFileWriteCommit { descriptor, snapshot: snapshot.clone() };
+        assert!(matches!(
+            store.commit_atomic_write(&principal, object, 0, &plan, candidate),
+            Err(StationBacnetFileStoreError::StaleContentRevision { .. })
+        ));
+        let loaded = store.load(&snapshot.binding).unwrap();
+        assert_eq!(loaded.snapshot.stream_data, snapshot.stream_data);
+        assert_eq!(loaded.snapshot.content_revision, 1);
+        assert!(store.audit_history(&snapshot.binding).unwrap().is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn atomic_write_rejects_generation_mismatch_before_commit() {
+        let (descriptor, snapshot, object, root) = fixture();
+        let store = StationBacnetFileStore::open(&root).unwrap();
+        store.create(descriptor.clone(), snapshot.clone()).unwrap();
+        let principal = BacnetWritePrincipal {
+            principal_id: "engineer-1".into(),
+            station_id: "station-atomic".into(),
+            expected_station_generation: 8,
+            lease_epoch: 17,
+        };
+        let plan = BacnetFileWritePlan::Stream {
+            binding: snapshot.binding.clone(),
+            start_position: 0,
+            file_data: b"Q".to_vec(),
+            expected_content_revision: 1,
+        };
+        assert!(matches!(
+            store.commit_atomic_write(&principal, object, 1, &plan, BacnetFileWriteCommit {
+                descriptor,
+                snapshot: snapshot.clone(),
+            }),
+            Err(StationBacnetFileStoreError::StaleGeneration)
+        ));
+        assert_eq!(store.load(&snapshot.binding).unwrap().snapshot.content_revision, 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
