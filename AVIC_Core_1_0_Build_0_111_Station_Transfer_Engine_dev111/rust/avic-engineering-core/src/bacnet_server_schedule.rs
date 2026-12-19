@@ -13,6 +13,7 @@ pub const BACNET_SCHEDULE_OBJECT_TYPE: u16 = 17;
 pub const BACNET_SCHEDULE_MAX_INSTANCE: u32 = 4_194_302;
 pub const BACNET_SCHEDULE_MAX_DAILY_ENTRIES: usize = 48;
 pub const BACNET_SCHEDULE_MAX_EXCEPTION_ENTRIES: usize = 256;
+pub const BACNET_SCHEDULE_WILDCARD: u8 = 255;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -56,7 +57,7 @@ pub struct ScheduleDate { pub year: u16, pub month: u8, pub day: u8 }
 
 impl ScheduleDate {
     pub fn validate(self) -> Result<(), ScheduleError> {
-        if self.year == 0 || !(1..=12).contains(&self.month) { return Err(ScheduleError::InvalidDate); }
+        if !(1900..=2154).contains(&self.year) || !(1..=12).contains(&self.month) { return Err(ScheduleError::InvalidDate); }
         let leap = self.year % 4 == 0 && (self.year % 100 != 0 || self.year % 400 == 0);
         let days = match self.month { 2 if leap => 29, 2 => 28, 4 | 6 | 9 | 11 => 30, _ => 31 };
         if self.day == 0 || self.day > days { return Err(ScheduleError::InvalidDate); }
@@ -125,7 +126,9 @@ impl ScheduleExceptionDate {
                 Ok(())
             }
             Self::WeekNDay { month, week_of_month, day_of_week } => {
-                if !(1..=12).contains(month) || *week_of_month > 5 || !(1..=7).contains(day_of_week) {
+                if (*month != BACNET_SCHEDULE_WILDCARD && !(1..=12).contains(month))
+                    || (*week_of_month != BACNET_SCHEDULE_WILDCARD && !(1..=6).contains(week_of_month))
+                    || (*day_of_week != BACNET_SCHEDULE_WILDCARD && !(1..=7).contains(day_of_week)) {
                     return Err(ScheduleError::InvalidWeekNDay);
                 }
                 Ok(())
@@ -241,9 +244,10 @@ impl BacnetScheduleProgram {
                     ScheduleExceptionDate::Date { date: special } => matches |= *special == date,
                     ScheduleExceptionDate::DateRange { range } => matches |= range.start <= date && date <= range.end,
                     ScheduleExceptionDate::WeekNDay { month, week_of_month, day_of_week } => {
-                        matches |= *month == date.month && *day_of_week == weekday
-                            && (*week_of_month == 0
-                                || (*week_of_month == 5 && date.day + 7 > days_in_month(date.year, date.month))
+                        matches |= (*month == BACNET_SCHEDULE_WILDCARD || *month == date.month)
+                            && (*day_of_week == BACNET_SCHEDULE_WILDCARD || *day_of_week == weekday)
+                            && (*week_of_month == BACNET_SCHEDULE_WILDCARD
+                                || (*week_of_month == 6 && date.day + 7 > days_in_month(date.year, date.month))
                                 || ((date.day - 1) / 7 + 1) == *week_of_month);
                     }
                 }
