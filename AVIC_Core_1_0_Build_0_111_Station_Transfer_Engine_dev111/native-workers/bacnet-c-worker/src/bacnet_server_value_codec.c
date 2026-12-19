@@ -415,7 +415,25 @@ int avic_bacnet_server_encode_read_value(
         BACNET_PRIMITIVE_DATA_VALUE primitive = { 0 };
         if (!json_schedule_primitive(payload, &primitive)) return -1;
         app.tag = primitive.tag;
-        memcpy(&app.type, &primitive.type, sizeof(primitive.type));
+        switch (primitive.tag) {
+            case BACNET_APPLICATION_TAG_BOOLEAN:
+                app.type.Boolean = primitive.type.Boolean;
+                break;
+            case BACNET_APPLICATION_TAG_UNSIGNED_INT:
+                app.type.Unsigned_Int = primitive.type.Unsigned_Int;
+                break;
+            case BACNET_APPLICATION_TAG_SIGNED_INT:
+                app.type.Signed_Int = primitive.type.Signed_Int;
+                break;
+            case BACNET_APPLICATION_TAG_REAL:
+                app.type.Real = primitive.type.Real;
+                break;
+            case BACNET_APPLICATION_TAG_ENUMERATED:
+                app.type.Enumerated = primitive.type.Enumerated;
+                break;
+            default:
+                return -1;
+        }
     } else {
         return -1;
     }
