@@ -216,9 +216,7 @@ pub fn read_file(
                 content_revision: snapshot.content_revision,
             })
         }
-        BacnetFileReadRequest::Record { .. } => {
-            Err(BacnetFileTransferError::AccessMethodMismatch)
-        }
+        BacnetFileReadRequest::Record { .. } => Err(BacnetFileTransferError::AccessMethodMismatch),
     }
 }
 
@@ -275,9 +273,7 @@ pub fn prepare_write_file(
                     .map_err(|_| BacnetFileTransferError::TransferTooLarge)?,
             })
         }
-        BacnetFileWriteRequest::Record { .. } => {
-            Err(BacnetFileTransferError::AccessMethodMismatch)
-        }
+        BacnetFileWriteRequest::Record { .. } => Err(BacnetFileTransferError::AccessMethodMismatch),
     }
 }
 
@@ -474,7 +470,9 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(matches!(zero, BacnetFileReadAck::Stream { file_data, end_of_file: false, .. } if file_data.is_empty()));
+        assert!(
+            matches!(zero, BacnetFileReadAck::Stream { file_data, end_of_file: false, .. } if file_data.is_empty())
+        );
     }
 
     #[test]
