@@ -377,6 +377,130 @@ impl BacnetExportTable {
     }
 }
 
+/// Non-point objects published by Niagara's BACnet Server object managers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetServerAuxObjectType {
+    Calendar,
+    EventEnrollment,
+    NotificationClass,
+    Schedule,
+    TrendLog,
+    TrendLogMultiple,
+}
+
+impl BacnetServerAuxObjectType {
+    pub const fn protocol_id(self) -> u16 {
+        match self {
+            Self::Calendar => 6,
+            Self::EventEnrollment => 9,
+            Self::NotificationClass => 15,
+            Self::Schedule => 17,
+            Self::TrendLog => 20,
+            Self::TrendLogMultiple => 27,
+        }
+    }
+}
+
+/// Stable Station component reference for schedules, logs and event objects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetServerComponentBinding {
+    pub station_id: String,
+    pub component_id: String,
+    pub generation: u64,
+}
+
+impl BacnetServerComponentBinding {
+    fn validate(&self) -> Result<(), BacnetServerError> {
+        if !valid_id(&self.station_id)
+            || !valid_id(&self.component_id)
+            || self.generation == 0
+        {
+            return Err(BacnetServerError::InvalidComponentBinding);
+        }
+        Ok(())
+    }
+}
+
+/// Niagara BBacnetSchedule, BBacnetTrendLog, BBacnetTrendLogMultiple,
+/// BBacnetNotificationClass and BBacnetEventEnrollment registry entry.
+/// Detailed protocol properties remain owned by their typed Station component.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetServerAuxObject {
+    pub id: BacnetObjectId,
+    pub object_type: BacnetServerAuxObjectType,
+    pub object_name: String,
+    pub description: String,
+    pub component: BacnetServerComponentBinding,
+    pub property_revision: u64,
+}
+
+impl BacnetServerAuxObject {
+    pub fn validate(&self) -> Result<(), BacnetServerError> {
+        self.id.validate()?;
+        self.component.validate()?;
+        if self.id.object_type != self.object_type.protocol_id() {
+            return Err(BacnetServerError::ObjectTypeMismatch);
+        }
+        if self.object_name.trim().is_empty() || self.object_name.len() > 255 {
+            return Err(BacnetServerError::InvalidObjectName);
+        }
+        if self.property_revision == 0 {
+            return Err(BacnetServerError::InvalidRevision);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetServerAuxObjectTable {
+    #[serde(default)]
+    pub objects: BTreeMap<String, BacnetServerAuxObject>,
+}
+
+impl BacnetServerAuxObjectTable {
+    pub fn insert(
+        &mut self,
+        object: BacnetServerAuxObject,
+    ) -> Result<(), BacnetServerError> {
+        object.validate()?;
+        let key = object_key(object.id);
+        if self.objects.contains_key(&key) {
+            return Err(BacnetServerError::DuplicateObjectId);
+        }
+        if self
+            .objects
+            .values()
+            .any(|existing| existing.object_name == object.object_name)
+        {
+            return Err(BacnetServerError::DuplicateObjectName);
+        }
+        self.objects.insert(key, object);
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), BacnetServerError> {
+        let mut ids = BTreeSet::new();
+        let mut names = BTreeSet::new();
+        for (key, object) in &self.objects {
+            object.validate()?;
+            if key != &object_key(object.id) {
+                return Err(BacnetServerError::ObjectKeyMismatch);
+            }
+            if !ids.insert(object.id) {
+                return Err(BacnetServerError::DuplicateObjectId);
+            }
+            if !names.insert(object.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetSegmentationSupport {
@@ -402,6 +526,9 @@ pub struct BacnetServerDevice {
     pub max_apdu_length_accepted: u16,
     pub segmentation_supported: BacnetSegmentationSupport,
     pub export_table: BacnetExportTable,
+    /// Schedule, Calendar, Trend Log and event objects from Niagara server managers.
+    #[serde(default)]
+    pub auxiliary_objects: BacnetServerAuxObjectTable,
 }
 
 impl BacnetServerDevice {
@@ -418,13 +545,31 @@ impl BacnetServerDevice {
             return Err(BacnetServerError::InvalidDeviceObject);
         }
         self.export_table.validate()?;
-        if self
-            .export_table
-            .objects
-            .values()
-            .any(|object| object.object_name == self.object_name)
-        {
-            return Err(BacnetServerError::DuplicateObjectName);
+        self.auxiliary_objects.validate()?;
+        let mut names = BTreeSet::new();
+        names.insert(self.object_name.as_str());
+        for object in self.export_table.objects.values() {
+            if !names.insert(object.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+        }
+        let mut ids = BTreeSet::new();
+        ids.insert(BacnetObjectId {
+            object_type: 8,
+            instance: self.device_instance,
+        });
+        for object in self.export_table.objects.values() {
+            if !ids.insert(object.id) {
+                return Err(BacnetServerError::DuplicateObjectId);
+            }
+        }
+        for object in self.auxiliary_objects.objects.values() {
+            if !names.insert(object.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+            if !ids.insert(object.id) {
+                return Err(BacnetServerError::DuplicateObjectId);
+            }
         }
         Ok(())
     }
@@ -437,6 +582,12 @@ impl BacnetServerDevice {
             .objects
             .values()
             .map(|object| object.id)
+            .chain(
+                self.auxiliary_objects
+                    .objects
+                    .values()
+                    .map(|object| object.id),
+            )
             .collect::<Vec<_>>();
         objects.sort_unstable();
         let mut result = Vec::with_capacity(objects.len() + 1);
@@ -468,6 +619,7 @@ pub enum BacnetServerError {
     ObjectKeyMismatch,
     UnsupportedSchemaVersion,
     InvalidDeviceObject,
+    InvalidComponentBinding,
 }
 
 fn object_key(id: BacnetObjectId) -> String {
@@ -558,6 +710,7 @@ mod tests {
             max_apdu_length_accepted: 1476,
             segmentation_supported: BacnetSegmentationSupport::Both,
             export_table: BacnetExportTable::default(),
+            auxiliary_objects: BacnetServerAuxObjectTable::default(),
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device.export_table.insert(analog_output(2)).unwrap();
@@ -578,6 +731,95 @@ mod tests {
                     instance: 10
                 },
             ]
+        );
+    }
+
+    fn schedule_aux_object(instance: u32) -> BacnetServerAuxObject {
+        BacnetServerAuxObject {
+            id: BacnetObjectId {
+                object_type: BacnetServerAuxObjectType::Schedule.protocol_id(),
+                instance,
+            },
+            object_type: BacnetServerAuxObjectType::Schedule,
+            object_name: format!("AHU-Schedule-{instance}"),
+            description: "Weekly occupancy schedule".into(),
+            component: BacnetServerComponentBinding {
+                station_id: "station-1".into(),
+                component_id: format!("schedules.ahu.{instance}"),
+                generation: 1,
+            },
+            property_revision: 1,
+        }
+    }
+
+    #[test]
+    fn auxiliary_niagara_server_objects_join_device_object_list() {
+        let mut device = BacnetServerDevice {
+            device_instance: 1234,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: BacnetSegmentationSupport::Both,
+            export_table: BacnetExportTable::default(),
+            auxiliary_objects: BacnetServerAuxObjectTable::default(),
+        };
+        device.export_table.insert(analog_output(10)).unwrap();
+        device
+            .auxiliary_objects
+            .insert(schedule_aux_object(4))
+            .unwrap();
+        let mut trend = schedule_aux_object(2);
+        trend.id = BacnetObjectId {
+            object_type: BacnetServerAuxObjectType::TrendLog.protocol_id(),
+            instance: 2,
+        };
+        trend.object_type = BacnetServerAuxObjectType::TrendLog;
+        trend.object_name = "AHU-Supply-Temperature-History".into();
+        device.auxiliary_objects.insert(trend).unwrap();
+        device.validate().unwrap();
+        assert_eq!(
+            device.object_list(),
+            vec![
+                BacnetObjectId {
+                    object_type: 8,
+                    instance: 1234
+                },
+                BacnetObjectId {
+                    object_type: 1,
+                    instance: 10
+                },
+                BacnetObjectId {
+                    object_type: 17,
+                    instance: 4
+                },
+                BacnetObjectId {
+                    object_type: 20,
+                    instance: 2
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn auxiliary_objects_reject_duplicate_names_and_stale_bindings() {
+        let mut table = BacnetServerAuxObjectTable::default();
+        table.insert(schedule_aux_object(1)).unwrap();
+        let mut duplicate = schedule_aux_object(2);
+        duplicate.object_name = "AHU-Schedule-1".into();
+        assert_eq!(
+            table.insert(duplicate),
+            Err(BacnetServerError::DuplicateObjectName)
+        );
+        let mut stale = schedule_aux_object(3);
+        stale.component.generation = 0;
+        assert_eq!(
+            stale.validate(),
+            Err(BacnetServerError::InvalidComponentBinding)
         );
     }
 
