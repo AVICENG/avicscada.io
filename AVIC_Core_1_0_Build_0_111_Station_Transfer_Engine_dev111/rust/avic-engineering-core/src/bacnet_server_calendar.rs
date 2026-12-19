@@ -71,7 +71,7 @@ fn days_in_month(year: u16, month: u8) -> u8 {
 }
 
 /// BACnet CalendarEntry CHOICE: date, dateRange, or weekNDay.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BacnetCalendarEntry {
     Date { date: BacnetCalendarDate },
@@ -107,6 +107,7 @@ impl BacnetCalendarEntry {
     }
 
     pub fn matches(self, date: BacnetCalendarDate) -> bool {
+        if date.validate().is_err() || date.year == BACNET_CALENDAR_WILDCARD || date.month == BACNET_CALENDAR_WILDCARD || date.day == BACNET_CALENDAR_WILDCARD || date.weekday == BACNET_CALENDAR_WILDCARD { return false; }
         match self {
             Self::Date { date: pattern } => pattern.matches(date),
             Self::DateRange { start, end } => {
@@ -155,7 +156,7 @@ impl BacnetCalendarDescriptor {
         let mut entries = BTreeSet::new();
         for entry in &self.date_list {
             entry.validate()?;
-            if !entries.insert(format!("{entry:?}")) { return Err(BacnetCalendarError::DuplicateEntry); }
+            if !entries.insert(*entry) { return Err(BacnetCalendarError::DuplicateEntry); }
         }
         Ok(())
     }
