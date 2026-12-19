@@ -307,8 +307,9 @@ int avic_bacnet_server_encode_read_value(
             int weekly_status = json_weekly_schedule(payload, &weekly);
             if (weekly_status < 0) return -1;
             if (weekly_status > 0) {
-                app.tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
-                app.type.Weekly_Schedule = weekly;
+                int weekly_length = bacnet_weeklyschedule_encode(buffer, &weekly);
+                return weekly_length > 0 && (size_t)weekly_length <= capacity
+                    ? weekly_length : -1;
             } else {
                 for (i = 0; i < json_array_size(payload); ++i) {
                     int item_length = avic_bacnet_server_encode_read_value(
@@ -412,7 +413,7 @@ int avic_bacnet_server_encode_read_value(
         app.tag = BACNET_APPLICATION_TAG_DEVICE_OBJECT_PROPERTY_REFERENCE;
     } else if (strcmp(kind, "schedule_value") == 0) {
         BACNET_PRIMITIVE_DATA_VALUE primitive = { 0 };
-        if (!json_schedule_primitive(value, &primitive)) return -1;
+        if (!json_schedule_primitive(payload, &primitive)) return -1;
         app.tag = primitive.tag;
         memcpy(&app.type, &primitive.type, sizeof(primitive.type));
     } else {
