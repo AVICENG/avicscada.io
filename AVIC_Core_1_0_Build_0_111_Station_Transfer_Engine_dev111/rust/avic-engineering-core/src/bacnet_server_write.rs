@@ -173,7 +173,7 @@ where
     let mut audit_events = Vec::with_capacity(requests.len());
 
     for (index, request) in requests.iter().enumerate() {
-        let item_error = |error| BacnetServerWriteError::WriteMultipleItemFailed {
+        let item_error = |error: BacnetServerWriteError| BacnetServerWriteError::WriteMultipleItemFailed {
             index,
             object: request.object,
             property_id: request.property_id,
@@ -188,7 +188,9 @@ where
         }
 
         let priority = BacnetPriority(request.priority.unwrap_or(BACNET_DEFAULT_WRITE_PRIORITY));
-        let current = next_table.get(request.object).map_err(|error| item_error(error))?;
+        let current = next_table.get(request.object)
+            .map_err(BacnetServerWriteError::from)
+            .map_err(item_error)?;
         if current.point.station_id != principal.station_id
             || current.point.generation != principal.expected_station_generation
         {
@@ -212,6 +214,7 @@ where
         let previous_value = current.present_value.clone();
         let outcome = next_table
             .get_mut(request.object)
+            .map_err(BacnetServerWriteError::from)
             .map_err(item_error)?
             .write_present_value(request.value.clone(), priority)
             .map_err(BacnetServerWriteError::from)
