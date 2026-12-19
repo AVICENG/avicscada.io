@@ -187,6 +187,7 @@ pub enum WorkerUdsError {
     Ingress(WorkerIngressError),
     RuntimeOwnerRejected,
     EndpointArm(EndpointArmError),
+    BacnetServerRpc(String),
 }
 
 impl From<io::Error> for WorkerUdsError {
@@ -353,7 +354,7 @@ impl WorkerUdsEndpoint {
                 actual: parsed.worker_id,
             });
         }
-        if parsed.kind != WorkerFrameKind::TelemetryBatch {
+        if !matches!(parsed.kind, WorkerFrameKind::TelemetryBatch | WorkerFrameKind::BacnetServerRequest) {
             return Err(WorkerUdsError::UnsupportedFrameKind);
         }
         let acceptance = self
@@ -429,6 +430,87 @@ impl WorkerUdsEndpoint {
         Ok((peer, header, sequence, count))
     }
 
+    /// Receive one authenticated BACnet server APDU request and return its
+    /// correlated Rust decision on the same connection. The dispatcher is
+    /// expected to submit the request to the Station Runtime owner; it must
+    /// return ACK only after any write and audit have been durably committed.
+    pub fn receive_bacnet_server_rpc_and_respond<F>(
+        &self,
+        client: &StationRuntimeControlClient,
+        expected_identity: &EndpointBindingIdentity,
+        owner_timeout: Duration,
+        dispatch: F,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader), WorkerUdsError>
+    where
+        F: FnOnce(
+            &crate::bacnet_server_rpc::BacnetServerRpcRequest,
+            &TrustedWorkerIngressBinding,
+        ) -> Result<crate::bacnet_server_rpc::BacnetServerRpcResponse, WorkerUdsError>,
+    {
+        let _serial = self
+            .receive_lock
+            .lock()
+            .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
+        let (mut stream, peer, header, _sequence, frame) = self.receive_one_unlocked()?;
+        if header.kind != WorkerFrameKind::BacnetServerRequest {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 4)?;
+            return Err(WorkerUdsError::UnsupportedFrameKind);
+        }
+        let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
+            Ok(Some(binding)) => binding,
+            _ => {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+                return Err(WorkerUdsError::BindingNotAdmitted);
+            }
+        };
+        if binding.endpoint_identity() != *expected_identity
+            || binding.worker_id() != self.worker_id
+            || binding.generation() != header.station_generation
+            || binding.process_identity().pid != peer.pid
+            || !crate::process_host::verify_process_start_token(binding.process_identity())
+                .unwrap_or(false)
+        {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        let request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
+            serde_json::from_slice(&frame[WORKER_HEADER_SIZE..])
+                .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
+        request.validate()
+            .map_err(|error| WorkerUdsError::BacnetServerRpc(format!("{error:?}")))?;
+        if request.station_generation != header.station_generation
+            || request.worker_epoch != binding.epoch()
+        {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
+        let response = dispatch(&request, &binding)?;
+        response.validate_for(&request)
+            .map_err(|error| WorkerUdsError::BacnetServerRpc(format!("{error:?}")))?;
+        let payload = serde_json::to_vec(&response)
+            .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
+        if payload.len() > WORKER_MAX_PAYLOAD_BYTES {
+            return Err(WorkerUdsError::BacnetServerRpc("response payload exceeds Worker frame limit".into()));
+        }
+        let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+        reply[0..4].copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+        reply[4..6].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+        reply[6..8].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+        reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+        reply[10..12].copy_from_slice(&(WorkerFrameKind::BacnetServerResponse as u16).to_be_bytes());
+        reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+        reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
+        reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
+        reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
+        reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
+        reply[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
+        validate_worker_frame(&reply)?;
+        self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
+        stream.set_write_timeout(Some(self.io_timeout))?;
+        stream.write_all(&reply)?;
+        Ok((peer, header))
+    }
+
     /// Production endpoint-thread path. Socket I/O and OS peer verification
     /// stay on this thread; decoded events are forwarded through the bounded
     /// Station Runtime owner queue. No mutable Runtime or ingress reference is
@@ -446,6 +528,10 @@ impl WorkerUdsEndpoint {
             .lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
         let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
+        if header.kind != WorkerFrameKind::TelemetryBatch {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 4)?;
+            return Err(WorkerUdsError::UnsupportedFrameKind);
+        }
         let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
             Ok(Some(binding)) => binding,
             _ => {
