@@ -6,14 +6,13 @@
 //! The C Worker is not an authority: it may decode requests and encode the
 //! resulting ACK/Error only after Rust has authorized and committed them.
 
+use crate::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 use crate::bacnet_server_contract::{
     BacnetObjectId, BacnetPriority, BacnetServerDevice, BacnetServerError, BacnetServerValue,
     BacnetWriteOutcome,
 };
-use crate::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 use crate::bacnet_server_file::{
-    validate_snapshot as validate_file_snapshot, BacnetFileContentSnapshot,
-    BacnetFileTransferError,
+    validate_snapshot as validate_file_snapshot, BacnetFileContentSnapshot, BacnetFileTransferError,
 };
 
 pub const BACNET_PROPERTY_PRESENT_VALUE: u32 = 85;
@@ -219,7 +218,6 @@ where
     Ok(BacnetWritePropertyMultipleAck { results: acks })
 }
 
-
 /// Niagara BBacnetFileDescriptor WriteProperty authorization request.
 /// The Station file binding, not a caller-provided path, identifies the target.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -296,16 +294,13 @@ where
         .values()
         .find(|file| file.id == request.object)
         .ok_or(BacnetServerWriteError::UnknownFileObject)?;
-    current
-        .validate()
-        .map_err(BacnetServerWriteError::Server)?;
+    current.validate().map_err(BacnetServerWriteError::Server)?;
     if current.file.station_id != principal.station_id
         || current.file.generation != principal.expected_station_generation
     {
         return Err(BacnetServerWriteError::InvalidStationFence);
     }
-    validate_file_snapshot(current, snapshot)
-        .map_err(BacnetServerWriteError::FileTransfer)?;
+    validate_file_snapshot(current, snapshot).map_err(BacnetServerWriteError::FileTransfer)?;
 
     let (previous_value, requested_value, mut next_descriptor, next_snapshot) = (match request
         .property_id
@@ -369,12 +364,9 @@ where
             modification_time
                 .validate()
                 .map_err(|_| BacnetServerWriteError::InvalidFileValue)?;
-            let next_revision = current
-                .content_revision
-                .checked_add(1)
-                .ok_or(BacnetServerWriteError::FileTransfer(
-                    BacnetFileTransferError::RevisionExhausted,
-                ))?;
+            let next_revision = current.content_revision.checked_add(1).ok_or(
+                BacnetServerWriteError::FileTransfer(BacnetFileTransferError::RevisionExhausted),
+            )?;
             let mut next = snapshot.clone();
             match current.access_method {
                 crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream => {
