@@ -60,6 +60,31 @@ AVIC maps these exact property numbers and returns the ten-entry
 Property_List in Niagara order. This corrects the reversed mapping and
 incomplete list introduced by the previous provisional transfer.
 
+## Descriptor WriteProperty behavior extracted from Niagara
+
+The `BBacnetFileDescriptor.writeProperty` bytecode accepts only a small
+writable subset:
+
+- Object_Name (77) delegates to Niagara's BACnet object-name setter.
+- Archive (13) decodes a BACnet Boolean; true sets Archive_Time to the current
+  absolute time and false resets Archive_Time to its default.
+- Description (28) decodes a CharacterString and updates the descriptor.
+- File_Size (42) is writable only when the backing file is not read-only and
+  the requested unsigned value is exactly zero. Niagara writes an empty byte
+  array to the backing file, truncating it. A nonzero value is rejected.
+- File_Access_Method (41), File_Type (43), Modification_Date (71), Read_Only
+  (99), Object_Identifier (75), Object_Type (79), and Property_List (371)
+  are not writable through this method.
+- An array index is rejected for non-array properties; Property_List itself
+  remains read-only.
+
+AVIC's Rust gate now mirrors this writable subset. It returns the complete
+next descriptor and file-content snapshot as one transaction candidate.
+The Station persistence layer must durably commit both before C may send a
+successful WriteProperty ACK. Authorization is checked against the trusted
+file binding's Station ID and generation, and the audit callback must accept
+the operation before a candidate is returned.
+
 ## AVIC implementation mapping
 
 - Rust owns file identity, binding generation, content revision, access

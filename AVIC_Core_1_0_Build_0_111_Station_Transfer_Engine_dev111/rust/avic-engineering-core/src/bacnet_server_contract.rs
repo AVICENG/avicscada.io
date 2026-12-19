@@ -733,7 +733,7 @@ pub struct BacnetServerFileDescriptor {
     pub archive: bool,
     /// BACnet Modification_Date property (71).
     pub modification_date: crate::bacnet_server_calendar::BacnetCalendarDate,
-    /// BACnet Modification_Time property (72).
+    /// Time component carried inside BACnet Modification_Date (71); not a separate property.
     pub modification_time: crate::bacnet_server_calendar::BacnetTime,
     pub file: BacnetServerFileBinding,
     pub access_method: BacnetServerFileAccessMethod,
