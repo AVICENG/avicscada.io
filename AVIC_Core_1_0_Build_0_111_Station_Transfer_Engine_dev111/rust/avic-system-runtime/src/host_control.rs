@@ -7900,8 +7900,6 @@ pub(crate) mod provisioning_fault_injection_tests {
             let adapter =
                 HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
                     .unwrap();
-            let clock = adapter.monotonic_clock();
-
             let runtime_directory =
                 crate::worker_uds::WorkerUdsRuntimeDirectory::open(&endpoint_dir, unsafe {
                     libc::geteuid()
@@ -7919,7 +7917,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 .unwrap();
             let endpoint_base = Arc::new(HostPlatformEndpointAdapter::unix_uds(
                 manager.clone(),
-                clock,
+                &adapter,
             ));
             let endpoint_inner: Arc<dyn DataPlaneEndpointManager> = endpoint_base.clone();
             let trace = RuntimeRollbackTrace::default();
