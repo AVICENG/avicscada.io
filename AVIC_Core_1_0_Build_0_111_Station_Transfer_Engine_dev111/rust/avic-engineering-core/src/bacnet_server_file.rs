@@ -493,7 +493,6 @@ mod tests {
                 start_position: 4,
                 file_data: b"XY".to_vec(),
                 expected_content_revision: 3,
-                zero_fill_octets: 0,
             })
         );
         assert_eq!(
