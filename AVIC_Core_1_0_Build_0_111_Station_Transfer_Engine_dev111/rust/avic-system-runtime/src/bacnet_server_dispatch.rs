@@ -17,7 +17,9 @@ use avic_engineering_core::bacnet_server_service::{
     dispatch_server_service, BacnetServerServiceError, BacnetServerServiceRequest,
 };
 use avic_engineering_core::bacnet_server_write::{
-    BacnetWriteAuditEvent, BacnetWriteAuthorizationRequest, BacnetWritePrincipal,
+    write_file_descriptor_property, BacnetFileDescriptorWriteCommit,
+    BacnetFileDescriptorWriteRequest, BacnetFileWriteAuditEvent, BacnetWriteAuditEvent,
+    BacnetWriteAuthorizationRequest, BacnetWritePrincipal,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -59,6 +61,15 @@ type AtomicFileWriteCommitter = Box<
         ) -> Result<BacnetFileWriteCommit, String>
         + Send,
 >;
+type FileDescriptorWriteCommitter = Box<
+    dyn FnMut(
+            &BacnetWritePrincipal,
+            u64,
+            BacnetFileDescriptorWriteCommit,
+            BacnetFileWriteAuditEvent,
+        ) -> Result<BacnetFileDescriptorWriteCommit, String>
+        + Send,
+>;
 
 /// Wire-level AtomicWriteFile payload. The content revision is deliberately
 /// absent: it is a Station-side compare-and-swap token, never supplied by a
@@ -90,6 +101,8 @@ pub struct BacnetServerRuntimeDispatcher {
     file_snapshot: Option<FileSnapshotResolver>,
     authorize_file_write: Option<FileWriteAuthorizer>,
     file_write_commit: Option<AtomicFileWriteCommitter>,
+    file_descriptor_write_commit: Option<FileDescriptorWriteCommitter>,
+    file_modification_clock: Option<Box<dyn FnMut() -> (BacnetCalendarDate, BacnetTime) + Send>>,
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -127,6 +140,8 @@ impl BacnetServerRuntimeDispatcher {
             file_snapshot: None,
             authorize_file_write: None,
             file_write_commit: None,
+            file_descriptor_write_commit: None,
+            file_modification_clock: None,
         }
     }
 
@@ -165,6 +180,7 @@ impl BacnetServerRuntimeDispatcher {
         Clock: FnMut() -> (BacnetCalendarDate, BacnetTime) + Send + 'static,
     {
         self.authorize_file_write = Some(Box::new(authorize));
+        let modification_clock = std::sync::Arc::new(std::sync::Mutex::new(clock));
         let snapshot_store = store.clone();
         let snapshot_device = self.device.clone();
         self.file_snapshot = Some(Box::new(move |object| {
@@ -179,6 +195,7 @@ impl BacnetServerRuntimeDispatcher {
                 .map(|committed| committed.snapshot)
                 .map_err(|error| format!("Station FileStore load failed: {:?}", error))
         }));
+        let atomic_clock = modification_clock.clone();
         self.file_write_commit = Some(Box::new(move |device, principal, snapshot, plan| {
             let binding = match &plan {
                 BacnetFileWritePlan::Stream { binding, .. }
@@ -191,7 +208,7 @@ impl BacnetServerRuntimeDispatcher {
                 .find(|descriptor| descriptor.file == *binding)
                 .ok_or_else(|| "Station BACnet File descriptor binding not found".to_owned())?;
             let object = descriptor.id;
-            let (date, time) = clock();
+            let (date, time) = (atomic_clock.lock().map_err(|_| "Station BACnet clock lock poisoned".to_owned())?)();
             let candidate = commit_write_file(descriptor, &snapshot, plan.clone(), date, time)
                 .map_err(|error| format!("Station BACnet File transition rejected: {:?}", error))?;
             store
@@ -203,6 +220,27 @@ impl BacnetServerRuntimeDispatcher {
                     candidate,
                 )
                 .map_err(|error| format!("Station BACnet File transaction failed: {:?}", error))
+        }));
+        let descriptor_store = store.clone();
+        self.file_descriptor_write_commit = Some(Box::new(
+            move |principal, expected_revision, candidate, event| {
+                descriptor_store
+                    .commit_descriptor_write(
+                        principal,
+                        event.object,
+                        expected_revision,
+                        candidate,
+                        event,
+                    )
+                    .map_err(|error| format!("Station BACnet descriptor transaction failed: {:?}", error))
+            },
+        ));
+        self.file_modification_clock = Some(Box::new(move || {
+            modification_clock
+                .lock()
+                .map(|mut clock| (*clock)())
+                .unwrap_or((BacnetCalendarDate { year: 0, month: 0, day: 0, weekday: 0 },
+                    BacnetTime { hour: 0, minute: 0, second: 0, hundredths: 0 }))
         }));
         self
     }
@@ -416,6 +454,91 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             _ => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
         };
 
+        if let BacnetServerServiceRequest::WriteProperty {
+            object,
+            property_id,
+            array_index,
+            value,
+            ..
+        } = service_request.clone()
+        {
+            if self.device.file_descriptors.objects.values().any(|file| file.id == object) {
+                let Some(resolve_snapshot) = self.file_snapshot.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let snapshot = match resolve_snapshot(object) {
+                    Ok(snapshot)
+                        if snapshot.binding.station_id == runtime.station_id()
+                            && snapshot.binding.generation == runtime.generation() => snapshot,
+                    _ => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+                let Some(clock) = self.file_modification_clock.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let modification = clock();
+                let Some(authorize_file_write) = self.authorize_file_write.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let mut audit_event = None;
+                let candidate = match write_file_descriptor_property(
+                    &self.device,
+                    &snapshot,
+                    &principal,
+                    BacnetFileDescriptorWriteRequest {
+                        object,
+                        property_id,
+                        array_index,
+                        value,
+                    },
+                    modification,
+                    |authorization| authorize_file_write(&principal, authorization.object),
+                    |event| {
+                        audit_event = Some(event.clone());
+                        Ok(())
+                    },
+                ) {
+                    Ok(candidate) => candidate,
+                    Err(error) => return response(map_file_descriptor_write_error(error)),
+                };
+                let Some(event) = audit_event else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let Some(commit_descriptor) = self.file_descriptor_write_commit.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let committed = match commit_descriptor(
+                    &principal,
+                    snapshot.content_revision,
+                    candidate,
+                    event,
+                ) {
+                    Ok(committed) => committed,
+                    Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+                if committed.snapshot.binding.station_id != runtime.station_id()
+                    || committed.snapshot.binding.generation != runtime.generation()
+                    || committed.descriptor.file != committed.snapshot.binding
+                    || committed.descriptor.content_revision != committed.snapshot.content_revision
+                {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+                let Some((_, current)) = self.device.file_descriptors.objects.iter_mut()
+                    .find(|(_, descriptor)| descriptor.id == object)
+                else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                *current = committed.descriptor.clone();
+                return response(BacnetServerRpcOutcome::Ack {
+                    encoded_value: serde_json::json!({
+                        "service_ack": "file_descriptor_write_property",
+                        "object": object,
+                        "property_id": property_id,
+                        "content_revision": committed.snapshot.content_revision,
+                    }),
+                });
+            }
+        }
+
         let is_write = matches!(
             service_request,
             BacnetServerServiceRequest::WriteProperty { .. }
@@ -450,6 +573,27 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 encoded_value: value,
             }),
             Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+        }
+    }
+}
+
+fn map_file_descriptor_write_error(
+    error: avic_engineering_core::bacnet_server_write::BacnetServerWriteError,
+) -> BacnetServerRpcOutcome {
+    use avic_engineering_core::bacnet_server_write::BacnetServerWriteError as WriteError;
+    match error {
+        WriteError::UnknownFileObject => BacnetServerRpcOutcome::Error { error_class: 1, error_code: 1000 },
+        WriteError::ArrayIndexNotSupported => BacnetServerRpcOutcome::Error { error_class: 2, error_code: 50 },
+        WriteError::FileReadOnly | WriteError::FilePropertyNotWritable => {
+            BacnetServerRpcOutcome::Error { error_class: 2, error_code: 40 }
+        }
+        WriteError::InvalidFileValue => BacnetServerRpcOutcome::Error { error_class: 2, error_code: 37 },
+        WriteError::UnknownFileProperty => BacnetServerRpcOutcome::Error { error_class: 2, error_code: 32 },
+        WriteError::FileStoreIo => BacnetServerRpcOutcome::Error { error_class: 0, error_code: 25 },
+        WriteError::AuthorizationDenied(_) => BacnetServerRpcOutcome::Error { error_class: 2, error_code: 40 },
+        WriteError::FileTransfer(_) | WriteError::InvalidStationFence | WriteError::InvalidPrincipal
+        | WriteError::AuditUnavailable(_) | WriteError::Server(_) | WriteError::TooManyProperties => {
+            BacnetServerRpcOutcome::Abort { reason: 0 }
         }
     }
 }
