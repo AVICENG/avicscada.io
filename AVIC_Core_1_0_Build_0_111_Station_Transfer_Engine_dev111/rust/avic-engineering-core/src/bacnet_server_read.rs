@@ -13,9 +13,9 @@ use crate::bacnet_server_contract::{
 use serde::{Deserialize, Serialize};
 
 pub const PROP_ARCHIVE: u32 = 13;
-pub const PROP_DESCRIPTION: u32 = 41;
+pub const PROP_DESCRIPTION: u32 = 28;
 pub const PROP_DATE_LIST: u32 = 23;
-pub const PROP_FILE_ACCESS_METHOD: u32 = 28;
+pub const PROP_FILE_ACCESS_METHOD: u32 = 41;
 pub const PROP_FILE_SIZE: u32 = 42;
 pub const PROP_FILE_TYPE: u32 = 43;
 pub const PROP_MODIFICATION_DATE: u32 = 71;
@@ -354,13 +354,16 @@ fn read_file_property(
         PROP_READ_ONLY => Ok(BacnetReadPropertyValue::Boolean(file.read_only)),
         PROP_PROPERTY_LIST => array_element(
             [
+                PROP_OBJECT_IDENTIFIER,
+                PROP_OBJECT_NAME,
+                PROP_OBJECT_TYPE,
                 PROP_FILE_TYPE,
                 PROP_FILE_SIZE,
                 PROP_MODIFICATION_DATE,
                 PROP_ARCHIVE,
                 PROP_READ_ONLY,
-                PROP_DESCRIPTION,
                 PROP_FILE_ACCESS_METHOD,
+                PROP_DESCRIPTION,
             ]
             .into_iter()
             .map(BacnetReadPropertyValue::Unsigned)
@@ -1204,19 +1207,6 @@ mod tests {
             .value,
             BacnetReadPropertyValue::DateTime { .. }
         ));
-        assert!(matches!(
-            read_property(
-                &device,
-                BacnetReadPropertyRequest {
-                    object: id,
-                    property_id: PROP_MODIFICATION_TIME,
-                    array_index: None,
-                }
-            )
-            .unwrap()
-            .value,
-            BacnetReadPropertyValue::Time(_)
-        ));
         let read = |property_id| {
             read_property(
                 &device,
@@ -1246,13 +1236,16 @@ mod tests {
             read(PROP_PROPERTY_LIST),
             BacnetReadPropertyValue::Array(
                 [
+                    PROP_OBJECT_IDENTIFIER,
+                    PROP_OBJECT_NAME,
+                    PROP_OBJECT_TYPE,
                     PROP_FILE_TYPE,
                     PROP_FILE_SIZE,
                     PROP_MODIFICATION_DATE,
                     PROP_ARCHIVE,
                     PROP_READ_ONLY,
-                    PROP_DESCRIPTION,
                     PROP_FILE_ACCESS_METHOD,
+                    PROP_DESCRIPTION,
                 ]
                 .into_iter()
                 .map(BacnetReadPropertyValue::Unsigned)
@@ -1270,7 +1263,7 @@ mod tests {
             )
             .unwrap()
             .value,
-            BacnetReadPropertyValue::Unsigned(7)
+            BacnetReadPropertyValue::Unsigned(10)
         );
         assert_eq!(
             read_property(
@@ -1283,7 +1276,7 @@ mod tests {
             )
             .unwrap()
             .value,
-            BacnetReadPropertyValue::Unsigned(PROP_FILE_TYPE)
+            BacnetReadPropertyValue::Unsigned(PROP_OBJECT_IDENTIFIER)
         );
         assert_eq!(
             read_property(

@@ -44,20 +44,21 @@ The two server entry points are `processAtomicReadFileRequest` and
 
 ## File descriptor ReadProperty contract extracted from Niagara
 
-The `BBacnetFileDescriptor` bytecode declares the following required
-properties in its Property_List: Object_Identifier (75), Object_Name (77),
-Object_Type (79), File_Type (43), File_Size (42), Modification_Date (71),
-Archive (13), Read_Only (99), and Description (41). File_Access_Method (28)
-is the single optional property. The Niagara helper concatenates required
-then optional properties for Property_List; it does not advertise a separate
-Modification_Time (72) property. Modification_Date (71) is encoded as the
-BACnet DateTime value, carrying both date and time.
+The `BBacnetFileDescriptor` bytecode declares these required
+properties in its Property_List, in exact order: Object_Identifier (75),
+Object_Name (77), Object_Type (79), File_Type (43), File_Size (42),
+Modification_Date (71), Archive (13), Read_Only (99), and
+File_Access_Method (41). Description (28) is the single optional property.
+The Niagara helper concatenates required then optional properties, yielding
+ten entries. It does not advertise a separate Modification_Time (72)
+property. Modification_Date (71) is encoded as BACnet DateTime, carrying both
+date and time.
 
-AVIC therefore maps File_Access_Method to property 28 and Description to 41,
-returns the paired date/time as one DateTime value for property 71, and exposes
-the seven non-identity properties in Property_List array order. This corrects
-the earlier provisional property-number mapping; it is based on the actual
-class switch and static REQUIRED_PROPS/OPTIONAL_PROPS arrays.
+The class's WriteProperty switch independently confirms Description=28 and
+File_Access_Method=41: Description is writable; File_Access_Method is not.
+AVIC maps these exact property numbers and returns the ten-entry
+Property_List in Niagara order. This corrects the reversed mapping and
+incomplete list introduced by the previous provisional transfer.
 
 ## AVIC implementation mapping
 
