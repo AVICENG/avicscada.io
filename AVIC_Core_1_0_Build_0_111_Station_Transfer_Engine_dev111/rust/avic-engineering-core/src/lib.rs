@@ -13,6 +13,8 @@ pub mod bacnet_manager_contract;
 pub mod bacnet_port_contract;
 /// Niagara-derived BACnet Server object export and writable-slot arbitration.
 pub mod bacnet_server_contract;
+/// Typed Niagara-aligned BACnet Schedule and History export descriptors.
+pub mod bacnet_server_resources;
 pub mod durable_project_store;
 pub mod engineering_tree_service;
 pub mod interface_contracts;
