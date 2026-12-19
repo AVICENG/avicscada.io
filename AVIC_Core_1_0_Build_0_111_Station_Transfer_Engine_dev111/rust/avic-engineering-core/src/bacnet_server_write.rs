@@ -307,8 +307,9 @@ where
     validate_file_snapshot(current, snapshot)
         .map_err(BacnetServerWriteError::FileTransfer)?;
 
-    let (previous_value, requested_value, mut next_descriptor, mut next_snapshot) =
-        (match request.property_id {
+    let (previous_value, requested_value, mut next_descriptor, mut next_snapshot) = (match request
+        .property_id
+    {
             13 => {
                 let BacnetServerValue::Boolean(value) = request.value.clone() else {
                     return Err(BacnetServerWriteError::InvalidFileValue);
@@ -338,9 +339,12 @@ where
                 if value.trim().is_empty() || value.len() > 255 {
                     return Err(BacnetServerWriteError::InvalidFileValue);
                 }
-                if device.file_descriptors.objects.values().any(|other| {
-                    other.id != request.object && other.object_name == value
-                }) {
+                if device
+                    .file_descriptors
+                    .objects
+                    .values()
+                    .any(|other| other.id != request.object && other.object_name == value)
+                {
                     return Err(BacnetServerWriteError::Server(
                         BacnetServerError::DuplicateObjectName,
                     ));
@@ -403,15 +407,21 @@ where
 
     match request.property_id {
         13 => {
-            let BacnetServerValue::Boolean(value) = requested_value else { unreachable!() };
+            let BacnetServerValue::Boolean(value) = requested_value else {
+                unreachable!()
+            };
             next_descriptor.archive = value;
         }
         28 => {
-            let BacnetServerValue::Text(value) = requested_value.clone() else { unreachable!() };
+            let BacnetServerValue::Text(value) = requested_value.clone() else {
+                unreachable!()
+            };
             next_descriptor.description = value;
         }
         77 => {
-            let BacnetServerValue::Text(value) = requested_value.clone() else { unreachable!() };
+            let BacnetServerValue::Text(value) = requested_value.clone() else {
+                unreachable!()
+            };
             next_descriptor.object_name = value;
         }
         42 => {}
@@ -840,7 +850,6 @@ mod tests {
         ));
         assert_eq!(device.export_table, before);
     }
-
 
     #[test]
     fn niagara_file_size_zero_truncates_file_after_authorization_and_audit() {
