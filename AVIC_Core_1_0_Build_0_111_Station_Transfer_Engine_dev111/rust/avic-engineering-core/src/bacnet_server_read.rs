@@ -137,6 +137,45 @@ fn read_device_property(
     }
 }
 
+fn read_descriptor_identity(
+    device: &BacnetServerDevice,
+    request: BacnetReadPropertyRequest,
+) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
+    let id = request.object;
+    let identity = device.auxiliary_objects.objects.values()
+        .find(|object| object.id == id)
+        .map(|object| (object.object_name.as_str(), object.description.as_str()))
+        .or_else(|| device.file_descriptors.objects.values()
+            .find(|object| object.id == id)
+            .map(|object| (object.object_name.as_str(), object.description.as_str())))
+        .or_else(|| device.notification_classes.descriptors.values()
+            .find(|object| object.id == id)
+            .map(|object| (object.object_name.as_str(), object.description.as_str())))
+        .or_else(|| device.event_enrollments.descriptors.values()
+            .find(|object| object.id == id)
+            .map(|object| (object.object_name.as_str(), object.description.as_str())))
+        .or_else(|| device.calendars.descriptors.values()
+            .find(|object| object.id == id)
+            .map(|object| (object.object_name.as_str(), object.description.as_str())))
+        .or_else(|| device.schedule_exports.descriptors.values()
+            .find(|object| object.object_type_id() == id.object_type
+                && object.object_instance == id.instance)
+            .map(|object| (object.object_name.as_str(), object.description.as_str())))
+        .or_else(|| device.history_exports.descriptors.values()
+            .find(|object| object.log_kind.object_type_id() == id.object_type
+                && object.object_instance == id.instance)
+            .map(|object| (object.object_name.as_str(), object.description.as_str())))
+        .ok_or(BacnetReadPropertyError::UnknownObject)?;
+
+    match request.property_id {
+        PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(id)),
+        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(identity.0.to_owned())),
+        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(u32::from(id.object_type))),
+        PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(identity.1.to_owned())),
+        _ => Err(BacnetReadPropertyError::UnknownProperty),
+    }
+}
+
 fn read_export_property(
     object: &BacnetExportObject,
     request: BacnetReadPropertyRequest,
@@ -179,13 +218,16 @@ fn read_property_validated(
             return Err(BacnetReadPropertyError::InvalidArrayIndex);
         }
         read_device_property(device, request)?
-    } else {
-        let object = device.export_table.get(request.object)
-            .map_err(|_| BacnetReadPropertyError::UnknownObject)?;
+    } else if let Ok(object) = device.export_table.get(request.object) {
         if request.array_index.is_some() && request.property_id != PROP_PRIORITY_ARRAY {
             return Err(BacnetReadPropertyError::InvalidArrayIndex);
         }
         read_export_property(object, request)?
+    } else {
+        if request.array_index.is_some() {
+            return Err(BacnetReadPropertyError::InvalidArrayIndex);
+        }
+        read_descriptor_identity(device, request)?
     };
     Ok(BacnetReadPropertyAck {
         object: request.object,
@@ -393,6 +435,72 @@ mod tests {
         assert_eq!(read_property(&device, BacnetReadPropertyRequest {
             object: id, property_id: PROP_STATUS_FLAGS, array_index: None,
         }).unwrap().value, BacnetReadPropertyValue::BitString([false, false, false, false]));
+    }
+
+    #[test]
+    fn reads_common_identity_properties_for_niagara_auxiliary_descriptors() {
+        let mut device = device();
+        device.calendars.insert(crate::bacnet_server_calendar::BacnetCalendarDescriptor {
+            id: BacnetObjectId { object_type: 6, instance: 9 },
+            object_name: "PublicHolidays".into(),
+            description: "Public holiday dates".into(),
+            component: crate::bacnet_server_contract::BacnetServerComponentBinding {
+                station_id: "station-1".into(),
+                component_id: "calendar.public".into(),
+                generation: 1,
+            },
+            date_list: vec![],
+            folder_id: None,
+            revision: 1,
+        }).unwrap();
+        device.schedule_exports.insert(
+            crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
+                object_instance: 11,
+                object_name: "AHU-Weekly".into(),
+                description: "AHU weekly schedule".into(),
+                source_mode: crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
+                data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
+                binding: crate::bacnet_server_resources::BacnetScheduleBinding {
+                    station_id: "station-1".into(), schedule_id: "ahu.weekly".into(), generation: 1,
+                },
+                folder_id: None,
+                property_revision: 1,
+                program: None,
+            },
+        ).unwrap();
+        device.history_exports.insert(
+            crate::bacnet_server_resources::BacnetHistoryExportDescriptor {
+                object_instance: 12,
+                object_name: "AHU-Log".into(),
+                description: "AHU history log".into(),
+                log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
+                record_mode: crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
+                histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
+                    station_id: "station-1".into(), history_id: "ahu.temp".into(), generation: 1,
+                }],
+                buffer_size: 100,
+                stop_when_full: false,
+                enable: true,
+                folder_id: None,
+                property_revision: 1,
+            },
+        ).unwrap();
+
+        for (id, name, description) in [
+            (BacnetObjectId { object_type: 6, instance: 9 }, "PublicHolidays", "Public holiday dates"),
+            (BacnetObjectId { object_type: 17, instance: 11 }, "AHU-Weekly", "AHU weekly schedule"),
+            (BacnetObjectId { object_type: 20, instance: 12 }, "AHU-Log", "AHU history log"),
+        ] {
+            assert_eq!(read_property(&device, BacnetReadPropertyRequest {
+                object: id, property_id: PROP_OBJECT_NAME, array_index: None,
+            }).unwrap().value, BacnetReadPropertyValue::CharacterString(name.into()));
+            assert_eq!(read_property(&device, BacnetReadPropertyRequest {
+                object: id, property_id: PROP_DESCRIPTION, array_index: None,
+            }).unwrap().value, BacnetReadPropertyValue::CharacterString(description.into()));
+            assert_eq!(read_property(&device, BacnetReadPropertyRequest {
+                object: id, property_id: PROP_OBJECT_IDENTIFIER, array_index: None,
+            }).unwrap().value, BacnetReadPropertyValue::ObjectIdentifier(id));
+        }
     }
 
     #[test]
