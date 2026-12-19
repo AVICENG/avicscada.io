@@ -1433,7 +1433,7 @@ impl WorkerUdsEndpointManager {
             expected_peer,
             binding.generation,
             registration.io_timeout,
-        )?));
+        )?);
         self.endpoints.insert(
             binding.worker_id.clone(),
             ActiveWorkerUdsEndpoint {
@@ -1758,7 +1758,7 @@ impl WorkerUdsEndpointManager {
             generation,
             registration.io_timeout,
         ) {
-            Ok(endpoint) => endpoint,
+            Ok(endpoint) => Arc::new(endpoint),
             Err(error) => {
                 *state = previous_state;
                 return Err(error);
