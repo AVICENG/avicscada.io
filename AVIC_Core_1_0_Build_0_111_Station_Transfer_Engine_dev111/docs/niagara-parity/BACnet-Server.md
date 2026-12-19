@@ -411,3 +411,11 @@ Niagara's BACnet runtime inventory includes the dedicated ReadFileConfig and Wri
 - WriteFile validates the descriptor's read-only policy and expected content revision, then produces a typed Station-store commit plan. The caller must authorize the principal and atomically apply the plan while rechecking binding generation and content revision. C Worker cannot write a local file or bypass the Station file service.
 
 This is the Rust transfer/authority boundary, not the complete network service: BACnet ReadFile/WriteFile APDU decode/encode, transfer segmentation, authenticated IPC, Station file-store adapter, audit integration and live BACnet-client interoperability remain outstanding. Negative offsets are explicitly rejected rather than assigned undocumented semantics.
+
+## BACnet File Export Manager projection
+
+- Niagara 4.7 `bacnet-wb` inventory confirms a dedicated `BBacnetFileExportManager` with `FileExportOrd`, `FileName`, `FileType`, `FileSize` and `LastModified` column classes. The module XML registers this manager against `BacnetExportTable` and `BacnetExportFolder`, with write permission. This is separate from the runtime `BBacnetFileDescriptor` and `ReadFileConfig`/`WriteFileConfig` types.
+- AVIC adds a Rust read-model projection for those five columns. It joins File Object descriptors to Station file metadata by stable station/file/generation binding; BACnet Object_Name remains distinct from the Station FileName. FileType and LastModified are supplied by the Station file service, not guessed from extensions or local clocks. Missing, duplicate or stale metadata fails closed.
+- The AVIC row order is deterministic numeric Object_Identifier order. This is an explicit current AVIC ordering rule, not a claim that Niagara's interactive table sort/default order has been reverse-engineered; the Workbench class bytecode/implementation is not present in the extracted inventory.
+- This is a manager data projection, not a completed Workbench UI/controller. Create/delete actions are already represented in the Rust manager catalog, but manager interaction, Station metadata provider wiring, File APDU dispatch and authenticated C Worker IPC remain outstanding.
+
