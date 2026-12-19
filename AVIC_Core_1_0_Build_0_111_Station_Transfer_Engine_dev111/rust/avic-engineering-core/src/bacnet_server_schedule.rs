@@ -77,7 +77,7 @@ impl ScheduleTimeValue {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleDailyProgram { pub entries: Vec<ScheduleTimeValue> }
 
@@ -94,7 +94,7 @@ impl ScheduleDailyProgram {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleDateRange { pub start: ScheduleDate, pub end: ScheduleDate }
 
@@ -127,7 +127,7 @@ impl ScheduleExceptionDate {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduleException { pub dates: Vec<ScheduleExceptionDate>, pub daily_program: ScheduleDailyProgram, pub event_priority: u8 }
 
@@ -157,7 +157,7 @@ impl ScheduleObjectPropertyReference {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetScheduleProgram {
     pub value_type: ScheduleValueType,
