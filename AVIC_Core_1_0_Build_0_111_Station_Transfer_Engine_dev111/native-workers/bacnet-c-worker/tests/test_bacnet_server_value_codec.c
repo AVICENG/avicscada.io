@@ -134,7 +134,7 @@ static int test_weekly_schedule_encoding(void)
     uint8_t buffer[MAX_APDU];
     BACNET_WEEKLY_SCHEDULE decoded = { 0 };
     int length = encode_json(
-        "{\"kind\":\"array\",\"value\":["
+        "{\"kind\":\"weekly_schedule\",\"value\":["
         "[{\"kind\":\"schedule_time_value\",\"value\":{"
         "\"minute_of_day\":360,\"value\":{\"kind\":\"real\","
         "\"value\":20.5}}}],[],[],[],[],[],[]]}",
@@ -146,6 +146,35 @@ static int test_weekly_schedule_encoding(void)
     CHECK(decoded.weeklySchedule[0].Time_Values[0].Value.tag ==
         BACNET_APPLICATION_TAG_REAL);
     CHECK(decoded.weeklySchedule[0].Time_Values[0].Value.type.Real == 20.5f);
+    return 1;
+}
+
+static int test_generic_seven_item_array_is_not_weekly_schedule(void)
+{
+    uint8_t buffer[MAX_APDU];
+    size_t offset = 0;
+    int length = encode_json(
+        "{\"kind\":\"array\",\"value\":["
+        "{\"kind\":\"unsigned\",\"value\":1},"
+        "{\"kind\":\"unsigned\",\"value\":2},"
+        "{\"kind\":\"unsigned\",\"value\":3},"
+        "{\"kind\":\"unsigned\",\"value\":4},"
+        "{\"kind\":\"unsigned\",\"value\":5},"
+        "{\"kind\":\"unsigned\",\"value\":6},"
+        "{\"kind\":\"unsigned\",\"value\":7}]}",
+        buffer, sizeof(buffer));
+    size_t index;
+    CHECK(length > 0);
+    for (index = 0; index < 7u; ++index) {
+        BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+        int consumed = bacapp_decode_application_data(
+            buffer + offset, (uint32_t)((size_t)length - offset), &decoded);
+        CHECK(consumed > 0);
+        CHECK(decoded.tag == BACNET_APPLICATION_TAG_UNSIGNED_INT);
+        CHECK(decoded.type.Unsigned_Int == index + 1u);
+        offset += (size_t)consumed;
+    }
+    CHECK(offset == (size_t)length);
     return 1;
 }
 
@@ -219,6 +248,7 @@ int main(void)
     failures += !test_calendar_entry_choices();
     failures += !test_schedule_date_range_and_time_value();
     failures += !test_weekly_schedule_encoding();
+    failures += !test_generic_seven_item_array_is_not_weekly_schedule();
     failures += !test_schedule_exception_and_target_reference();
     failures += !test_reject_invalid_typed_values();
     if (failures) {
