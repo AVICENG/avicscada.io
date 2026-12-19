@@ -1420,7 +1420,10 @@ mod tests {
     #[test]
     fn niagara_server_export_managers_expose_separate_descriptor_lifecycle_contracts() {
         let find = |id: BacnetManagerId| {
-            BACNET_MANAGER_CATALOG.iter().find(|manager| manager.id == id).unwrap()
+            BACNET_MANAGER_CATALOG
+                .iter()
+                .find(|manager| manager.id == id)
+                .unwrap()
         };
         let export = find(BacnetManagerId::Export);
         assert!(export.supports(BacnetManagerOperation::CreateExportFolder));
@@ -1462,7 +1465,6 @@ mod tests {
             assert_eq!(worker_ipc_kind_for_operation(operation), None);
         }
     }
-
 
     #[test]
     fn property_info_defaults_and_enum_control_match_niagara_constructor() {
