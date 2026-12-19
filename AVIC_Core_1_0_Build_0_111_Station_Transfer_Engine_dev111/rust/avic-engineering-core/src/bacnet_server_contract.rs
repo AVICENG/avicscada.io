@@ -1522,8 +1522,10 @@ mod tests {
 
     #[test]
     fn auxiliary_registry_rejects_unknown_schema_versions() {
-        let mut table = BacnetServerAuxObjectTable::default();
-        table.schema_version = BACNET_SERVER_SCHEMA_VERSION + 1;
+        let table = BacnetServerAuxObjectTable {
+            schema_version: BACNET_SERVER_SCHEMA_VERSION + 1,
+            ..BacnetServerAuxObjectTable::default()
+        };
         assert_eq!(
             table.validate(),
             Err(BacnetServerError::UnsupportedSchemaVersion)
