@@ -324,3 +324,6 @@ This is the Rust resolution layer, not an APDU server: inbound confirmed ReadPro
 ### ReadPropertyMultiple resolution contract
 
 The same Rust resolver now accepts BACnet ReadAccessSpecifications containing one object and multiple property references. It returns one ordered result per requested property and preserves property-level Error outcomes alongside successful siblings, as required for ReadPropertyMultiple response construction. Requests are bounded to 256 object specifications and 4,096 property results to prevent unbounded allocation. Empty specifications and empty property lists are rejected. The C Worker still needs inbound RPM callback dispatch and BACnet APDU encoding/segmentation.
+
+
+The common identity projection is also available for the other object families included in Device Object.Object_List: Calendar, Schedule, TrendLog, TrendLogMultiple, File, Notification Class, Event Enrollment and the auxiliary descriptor family. For these objects the resolver currently supports Object_Identifier, Object_Name, Object_Type and Description. Resource-specific properties such as Calendar Date_List, Schedule program properties, TrendLog Log_Buffer, File services and event properties remain unsupported until their typed wire-value codecs and service handlers are added; they are not returned as placeholder values.
