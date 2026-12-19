@@ -203,6 +203,7 @@ const LOG_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::CreateHistoryExport,
     BacnetManagerOperation::DeleteHistoryExport,
     BacnetManagerOperation::CreateTrendLogExport,
+    BacnetManagerOperation::DeleteTrendLogExport,
 ];
 const FILE_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::ExportFiles,
@@ -1449,6 +1450,7 @@ mod tests {
         assert!(logs.supports(BacnetManagerOperation::CreateHistoryExport));
         assert!(logs.supports(BacnetManagerOperation::DeleteHistoryExport));
         assert!(logs.supports(BacnetManagerOperation::CreateTrendLogExport));
+        assert!(logs.supports(BacnetManagerOperation::DeleteTrendLogExport));
 
         let schedules = find(BacnetManagerId::ScheduleExport);
         assert!(schedules.supports(BacnetManagerOperation::CreateScheduleExport));
