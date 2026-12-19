@@ -1631,4 +1631,40 @@ mod tests {
             Err(BacnetReadPropertyError::InvalidArrayIndex)
         );
     }
+    #[test]
+    fn rpm_all_required_optional_expand_from_export_property_list() {
+        let device = device();
+        let object = BacnetObjectId {
+            object_type: 1,
+            instance: 7,
+        };
+        let request = |property_id| BacnetReadAccessSpecification {
+            object,
+            properties: vec![BacnetPropertyReference {
+                property_id,
+                array_index: None,
+            }],
+        };
+        let all = read_property_multiple(&device, &[request(PROP_ALL)]).unwrap();
+        let required = read_property_multiple(&device, &[request(PROP_REQUIRED)]).unwrap();
+        let optional = read_property_multiple(&device, &[request(PROP_OPTIONAL)]).unwrap();
+        let ids = |ack: &BacnetReadPropertyMultipleAck| {
+            ack.results.iter().map(|result| match result {
+                BacnetReadPropertyResult::Value { ack } => ack.property_id,
+                BacnetReadPropertyResult::Error { property_id, .. } => *property_id,
+            }).collect::<Vec<_>>()
+        };
+        let all_ids = ids(&all);
+        let required_ids = ids(&required);
+        let optional_ids = ids(&optional);
+        assert!(all_ids.contains(&PROP_DESCRIPTION));
+        assert!(all_ids.contains(&PROP_PRIORITY_ARRAY));
+        assert!(required_ids.contains(&PROP_PRESENT_VALUE));
+        assert!(!required_ids.contains(&PROP_DESCRIPTION));
+        assert!(optional_ids.contains(&PROP_DESCRIPTION));
+        assert!(optional_ids.contains(&PROP_PRIORITY_ARRAY));
+        assert!(required_ids.iter().all(|id| !optional_ids.contains(id)));
+        assert_eq!(all.property_result_count as usize, all_ids.len());
+    }
+
 }
