@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 pub struct BacnetFileExportMetadata {
     /// Stable Station file identity and generation; prevents stale row joins.
     pub binding: BacnetServerFileBinding,
+    /// FileExportOrd is the Station file Ord, not a row number.
+    pub file_ord: String,
     /// FileName column comes from Station file metadata, not BACnet Object_Name.
     pub file_name: String,
     /// FileType is supplied by the Station file service; never guessed by extension.
@@ -27,6 +29,7 @@ impl BacnetFileExportMetadata {
         if self.binding.station_id.trim().is_empty()
             || self.binding.file_id.trim().is_empty()
             || self.binding.generation == 0
+            || self.file_ord.trim().is_empty()
             || self.file_name.trim().is_empty()
             || self.file_type.trim().is_empty()
         {
@@ -41,8 +44,8 @@ impl BacnetFileExportMetadata {
 pub struct BacnetFileExportRow {
     /// BACnet File Object identity; distinct from Station file identity.
     pub object: BacnetObjectId,
-    /// Niagara FileExportOrd column: current descriptor order in the export table.
-    pub file_export_ord: u32,
+    /// Niagara FileExportOrd column: the Station file Ord bound to this descriptor.
+    pub file_export_ord: String,
     pub object_name: String,
     pub file_name: String,
     pub file_type: String,
@@ -58,12 +61,41 @@ pub enum BacnetFileManagerError {
     StaleMetadata,
     DuplicateMetadata,
     InvalidDescriptor,
+    InstanceSpaceExhausted,
 }
 
-/// Build the File Export Manager rows from the validated BACnet descriptor
-/// table and Station metadata. Descriptor order is deterministic numeric
-/// Object_Identifier order; exact Niagara interactive sort/controller behavior
-/// remains unclaimed until the Workbench implementation is extracted.
+/// Niagara BBacnetExportTable.getNextInstance(type): first free non-negative
+/// instance of the requested object type across the entire exported Object_List.
+pub fn next_file_object_instance(
+    device: &BacnetServerDevice,
+    object_type: u16,
+) -> Result<u32, BacnetFileManagerError> {
+    let used: BTreeSet<u32> = device
+        .object_list()
+        .into_iter()
+        .filter(|object| object.object_type == object_type)
+        .map(|object| object.instance)
+        .collect();
+    let mut candidate = 0u32;
+    for instance in used {
+        if instance > candidate {
+            return Ok(candidate);
+        }
+        if instance == candidate {
+            candidate = candidate
+                .checked_add(1)
+                .ok_or(BacnetFileManagerError::InstanceSpaceExhausted)?;
+        }
+    }
+    if candidate <= BACNET_MAX_OBJECT_INSTANCE {
+        Ok(candidate)
+    } else {
+        Err(BacnetFileManagerError::InstanceSpaceExhausted)
+    }
+}
+
+/// Build File Export Manager rows from descriptors and Station metadata.
+/// FileExportOrd is the Station file Ord; it is not a numeric display index.
 pub fn file_export_rows(
     device: &BacnetServerDevice,
     metadata: &[BacnetFileExportMetadata],
@@ -84,7 +116,7 @@ pub fn file_export_rows(
     descriptors.sort_by_key(|file| (file.id.object_type, file.id.instance));
 
     let mut rows = Vec::with_capacity(descriptors.len());
-    for (index, file) in descriptors.into_iter().enumerate() {
+    for file in descriptors {
         file.validate()
             .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
         let key = (file.file.station_id.as_str(), file.file.file_id.as_str());
@@ -96,8 +128,7 @@ pub fn file_export_rows(
         }
         rows.push(BacnetFileExportRow {
             object: file.id,
-            file_export_ord: u32::try_from(index)
-                .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?,
+            file_export_ord: item.file_ord.clone(),
             object_name: file.object_name.clone(),
             file_name: item.file_name.clone(),
             file_type: item.file_type.clone(),
@@ -172,6 +203,7 @@ mod tests {
                 file_id: file_id.into(),
                 generation: 7,
             },
+            file_ord: format!("file:^/{file_id}"),
             file_name: name.into(),
             file_type: "application/octet-stream".into(),
             last_modified_unix_ms: Some(1_800_000_000_000),
@@ -190,7 +222,7 @@ mod tests {
         .unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].object.instance, 2);
-        assert_eq!(rows[0].file_export_ord, 0);
+        assert_eq!(rows[0].file_export_ord, "file:^/backup-a");
         assert_eq!(rows[0].object_name, "Export_2");
         assert_eq!(rows[0].file_name, "backup-2025.bin");
         assert_eq!(rows[0].file_type, "application/octet-stream");
@@ -230,4 +262,32 @@ mod tests {
             Err(BacnetFileManagerError::DuplicateMetadata)
         );
     }
+    #[test]
+    fn allocates_first_free_instance_across_file_exports() {
+        let mut device = device();
+        assert_eq!(next_file_object_instance(&device, 10), Ok(0));
+        device
+            .file_descriptors
+            .insert(BacnetServerFileDescriptor {
+                id: BacnetObjectId {
+                    object_type: 10,
+                    instance: 0,
+                },
+                object_name: "Export_0".into(),
+                description: String::new(),
+                file: BacnetServerFileBinding {
+                    station_id: "station-1".into(),
+                    file_id: "backup-zero".into(),
+                    generation: 7,
+                },
+                access_method: BacnetServerFileAccessMethod::Stream,
+                read_only: true,
+                file_size: 0,
+                content_revision: 1,
+                folder_id: None,
+            })
+            .unwrap();
+        assert_eq!(next_file_object_instance(&device, 10), Ok(1));
+    }
+
 }
