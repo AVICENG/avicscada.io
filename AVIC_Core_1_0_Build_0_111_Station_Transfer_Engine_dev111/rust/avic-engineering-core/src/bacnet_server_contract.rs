@@ -44,6 +44,9 @@ pub enum BacnetExportObjectType {
     MultiStateInput,
     MultiStateOutput,
     MultiStateValue,
+    CharacterStringValue,
+    IntegerValue,
+    PositiveIntegerValue,
 }
 
 impl BacnetExportObjectType {
@@ -59,6 +62,9 @@ impl BacnetExportObjectType {
             Self::MultiStateInput => 13,
             Self::MultiStateOutput => 14,
             Self::MultiStateValue => 19,
+            Self::CharacterStringValue => 40,
+            Self::IntegerValue => 45,
+            Self::PositiveIntegerValue => 48,
         }
     }
 
@@ -71,6 +77,9 @@ impl BacnetExportObjectType {
                 | Self::BinaryValue
                 | Self::MultiStateOutput
                 | Self::MultiStateValue
+                | Self::CharacterStringValue
+                | Self::IntegerValue
+                | Self::PositiveIntegerValue
         )
     }
 
@@ -78,9 +87,10 @@ impl BacnetExportObjectType {
         match self {
             Self::AnalogInput | Self::AnalogOutput | Self::AnalogValue => BacnetValueKind::Real,
             Self::BinaryInput | Self::BinaryOutput | Self::BinaryValue => BacnetValueKind::Boolean,
-            Self::MultiStateInput | Self::MultiStateOutput | Self::MultiStateValue => {
-                BacnetValueKind::Unsigned
-            }
+            Self::MultiStateInput | Self::MultiStateOutput | Self::MultiStateValue
+            | Self::PositiveIntegerValue => BacnetValueKind::Unsigned,
+            Self::CharacterStringValue => BacnetValueKind::Text,
+            Self::IntegerValue => BacnetValueKind::Signed,
         }
     }
 }
@@ -90,6 +100,8 @@ enum BacnetValueKind {
     Real,
     Boolean,
     Unsigned,
+    Signed,
+    Text,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -99,6 +111,8 @@ pub enum BacnetServerValue {
     Real(f64),
     Boolean(bool),
     Unsigned(u32),
+    Signed(i32),
+    Text(String),
 }
 
 impl BacnetServerValue {
@@ -108,6 +122,8 @@ impl BacnetServerValue {
             Self::Real(_) => Some(BacnetValueKind::Real),
             Self::Boolean(_) => Some(BacnetValueKind::Boolean),
             Self::Unsigned(_) => Some(BacnetValueKind::Unsigned),
+            Self::Signed(_) => Some(BacnetValueKind::Signed),
+            Self::Text(_) => Some(BacnetValueKind::Text),
         }
     }
 
@@ -946,6 +962,53 @@ mod tests {
             folder_id: None,
             property_revision: 1,
         }
+    }
+
+    #[test]
+    fn niagara_integer_and_character_string_export_descriptors_are_typed_and_commandable() {
+        let binding = BacnetPointBinding {
+            station_id: "station-1".into(),
+            point_id: "values.text".into(),
+            generation: 1,
+        };
+        let mut text_object = BacnetExportObject::new(
+            BacnetObjectId { object_type: 40, instance: 1 },
+            BacnetExportObjectType::CharacterStringValue,
+            "Mode-Text".into(),
+            binding.clone(),
+            BacnetServerValue::Text("Occupied".into()),
+        ).unwrap();
+        let outcome = text_object.write_present_value(
+            BacnetServerValue::Text("Unoccupied".into()),
+            BacnetPriority(8),
+        ).unwrap();
+        assert!(outcome.changed);
+        assert_eq!(outcome.present_value, BacnetServerValue::Text("Unoccupied".into()));
+
+        let mut integer_object = BacnetExportObject::new(
+            BacnetObjectId { object_type: 45, instance: 2 },
+            BacnetExportObjectType::IntegerValue,
+            "Mode-Code".into(),
+            binding,
+            BacnetServerValue::Signed(-12),
+        ).unwrap();
+        assert!(integer_object.write_present_value(
+            BacnetServerValue::Signed(7),
+            BacnetPriority(4),
+        ).unwrap().changed);
+
+        let positive = BacnetExportObject::new(
+            BacnetObjectId { object_type: 48, instance: 3 },
+            BacnetExportObjectType::PositiveIntegerValue,
+            "Counter".into(),
+            BacnetPointBinding {
+                station_id: "station-1".into(),
+                point_id: "values.counter".into(),
+                generation: 1,
+            },
+            BacnetServerValue::Unsigned(0),
+        ).unwrap();
+        assert!(positive.object_type.is_commandable());
     }
 
     #[test]
