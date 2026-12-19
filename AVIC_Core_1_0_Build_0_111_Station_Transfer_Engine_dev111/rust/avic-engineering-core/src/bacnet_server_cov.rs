@@ -278,11 +278,17 @@ impl BacnetCovSubscriptionTable {
             if subscription.station_generation == 0 || subscription.revision == 0 {
                 return Err(BacnetCovError::InvalidStationGeneration);
             }
-            if subscription.cov_increment.is_some_and(|value| !value.is_finite() || value < 0.0) {
+            if subscription
+                .cov_increment
+                .is_some_and(|value| !value.is_finite() || value < 0.0)
+            {
                 return Err(BacnetCovError::InvalidCovIncrement);
             }
             if subscription.expires_at_monotonic_ms
-                != expiry(subscription.renewed_at_monotonic_ms, subscription.lifetime_seconds)?
+                != expiry(
+                    subscription.renewed_at_monotonic_ms,
+                    subscription.lifetime_seconds,
+                )?
             {
                 return Err(BacnetCovError::ExpiryMismatch);
             }
@@ -317,8 +323,14 @@ mod tests {
 
     fn subscription(lifetime: u32) -> BacnetCovSubscription {
         BacnetCovSubscription::new(
-            BacnetCovSubscriber { device_instance: 42, process_id: 7 },
-            BacnetObjectId { object_type: 2, instance: 9 },
+            BacnetCovSubscriber {
+                device_instance: 42,
+                process_id: 7,
+            },
+            BacnetObjectId {
+                object_type: 2,
+                instance: 9,
+            },
             BacnetCovPropertyReference::PRESENT_VALUE,
             true,
             lifetime,
@@ -357,7 +369,10 @@ mod tests {
         let item = subscription(30);
         let key = item.key();
         table.insert(item.clone()).unwrap();
-        assert_eq!(table.insert(item), Err(BacnetCovError::DuplicateSubscription));
+        assert_eq!(
+            table.insert(item),
+            Err(BacnetCovError::DuplicateSubscription)
+        );
         assert!(table.expire_due(39_999).is_empty());
         assert_eq!(table.expire_due(40_000), vec![subscription(30)]);
         assert!(table.get(&key).is_none());
@@ -409,8 +424,14 @@ mod tests {
     fn invalid_increment_and_expiry_overflow_are_rejected() {
         assert_eq!(
             BacnetCovSubscription::new(
-                BacnetCovSubscriber { device_instance: 1, process_id: 1 },
-                BacnetObjectId { object_type: 2, instance: 1 },
+                BacnetCovSubscriber {
+                    device_instance: 1,
+                    process_id: 1,
+                },
+                BacnetObjectId {
+                    object_type: 2,
+                    instance: 1,
+                },
                 BacnetCovPropertyReference::PRESENT_VALUE,
                 false,
                 1,
@@ -420,7 +441,10 @@ mod tests {
             ),
             Err(BacnetCovError::InvalidCovIncrement)
         );
-        assert_eq!(expiry(u64::MAX - 500, 1), Err(BacnetCovError::ExpiryOverflow));
+        assert_eq!(
+            expiry(u64::MAX - 500, 1),
+            Err(BacnetCovError::ExpiryOverflow)
+        );
     }
 
     #[test]
