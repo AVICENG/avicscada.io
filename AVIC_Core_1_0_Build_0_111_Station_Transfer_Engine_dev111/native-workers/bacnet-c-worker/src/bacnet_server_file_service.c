@@ -702,29 +702,31 @@ static json_t *write_value_json(const BACNET_APPLICATION_DATA_VALUE *value)
     if (!value) return NULL;
     switch (value->tag) {
     case BACNET_APPLICATION_TAG_NULL:
-        return json_string("Null");
+        return json_pack("{s:s}", "kind", "null");
     case BACNET_APPLICATION_TAG_BOOLEAN:
-        return json_pack("{s:b}", "Boolean", value->type.Boolean);
+        return json_pack("{s:s,s:b}", "kind", "boolean",
+            "value", value->type.Boolean);
     case BACNET_APPLICATION_TAG_UNSIGNED_INT:
-        return json_pack("{s:I}", "Unsigned",
+        return json_pack("{s:s,s:I}", "kind", "unsigned", "value",
             (json_int_t)value->type.Unsigned_Int);
     case BACNET_APPLICATION_TAG_SIGNED_INT:
-        return json_pack("{s:I}", "Signed",
+        return json_pack("{s:s,s:I}", "kind", "signed", "value",
             (json_int_t)value->type.Signed_Int);
     case BACNET_APPLICATION_TAG_REAL:
         if (!isfinite(value->type.Real)) return NULL;
-        return json_pack("{s:f}", "Real", (double)value->type.Real);
+        return json_pack("{s:s,s:f}", "kind", "real", "value",
+            (double)value->type.Real);
     case BACNET_APPLICATION_TAG_DOUBLE:
         if (!isfinite(value->type.Double)) return NULL;
-        return json_pack("{s:f}", "Real", value->type.Double);
+        return json_pack("{s:s,s:f}", "kind", "real", "value",
+            value->type.Double);
     case BACNET_APPLICATION_TAG_CHARACTER_STRING: {
         const char *text = characterstring_value_const(&value->type.Character_String);
         if (!text || strlen(text) > 4096u) return NULL;
-        return json_pack("{s:s}", "Text", text);
+        return json_pack("{s:s,s:s}", "kind", "text", "value", text);
     }
     default:
-        /* Present_Value types supported by AVIC's exported point model only.
-         * Complex/context values must not be coerced into a lossy scalar. */
+        /* Complex/context values are never coerced into lossy scalars. */
         return NULL;
     }
 }
@@ -771,27 +773,37 @@ static void handler_write_property_rust(
     object = json_pack("{s:i,s:I}", "object_type", (int)request.object_type,
         "instance", (json_int_t)request.object_instance);
     value = write_value_json(&application_value);
-    if (!decoded || !object || !value ||
-        json_object_set_new(decoded, "object", object) != 0 ||
-        json_object_set_new(decoded, "property_id",
+    if (!decoded || !object || !value) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        goto wp_cleanup;
+    }
+    if (json_object_set_new(decoded, "object", object) != 0) {
+        object = NULL;
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        goto wp_cleanup;
+    }
+    object = NULL;
+    if (json_object_set_new(decoded, "property_id",
             json_integer((json_int_t)request.object_property)) != 0 ||
         (request.array_index != BACNET_ARRAY_ALL &&
          json_object_set_new(decoded, "array_index",
             json_integer((json_int_t)request.array_index)) != 0) ||
-        json_object_set_new(decoded, "value", value) != 0 ||
-        (request.priority != BACNET_NO_PRIORITY &&
-         json_object_set_new(decoded, "priority",
-            json_integer((json_int_t)request.priority)) != 0)) {
-        json_decref(decoded);
-        decoded = NULL;
-        json_decref(object);
-        json_decref(value);
+        json_object_set_new(decoded, "value", value) != 0) {
+        value = NULL;
         response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
             ABORT_REASON_OTHER, true);
-        goto wp_send;
+        goto wp_cleanup;
     }
-    object = NULL;
     value = NULL;
+    if (request.priority != BACNET_NO_PRIORITY &&
+        json_object_set_new(decoded, "priority",
+            json_integer((json_int_t)request.priority)) != 0) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        goto wp_cleanup;
+    }
     if (avic_bacnet_server_rpc_call(active_publisher, service_data->invoke_id,
             source_ip, source_port, "write_property", decoded, &response) != 1 ||
         !json_is_object(response)) {
