@@ -124,6 +124,24 @@ provides:
 The module contains unit tests for the above behaviors. These tests are not
 evidence of BACnet wire interoperability.
 
+### Additional Niagara value descriptor mapping
+
+| Niagara export descriptor family | BACnet object type | AVIC value representation |
+|---|---:|---|
+| Analog Input / Output / Value | 0 / 1 / 2 | Real |
+| Binary Input / Output / Value | 3 / 4 / 5 | Boolean |
+| Multi-state Input / Output / Value | 13 / 14 / 19 | Unsigned |
+| Character String Value | 40 | Text |
+| Integer Value | 45 | Signed |
+| Positive Integer Value | 48 | Unsigned |
+
+These IDs are protocol object-type identifiers, not Niagara tree slot IDs.
+Niagara's tree descriptor slot name is generated separately using the
+`<objectType>_<instance>` convention. The BACnet `Object_Name` is another
+independent property and must not be derived by overwriting the descriptor
+slot name.
+
+
 ## Required protocol implementation sequence
 
 1. **Server lifecycle and network binding**
