@@ -135,9 +135,7 @@ where
     Authorize: FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String>,
     Audit: FnMut(&[BacnetWriteAuditEvent]) -> Result<(), String>,
 {
-    if principal.principal_id.trim().is_empty()
-        || principal.station_id.trim().is_empty()
-    {
+    if principal.principal_id.trim().is_empty() || principal.station_id.trim().is_empty() {
         return Err(BacnetServerWriteError::InvalidPrincipal);
     }
     if principal.expected_station_generation == 0 || principal.lease_epoch == 0 {
