@@ -512,3 +512,44 @@ The property-index check follows Niagara's exception for Property_List (371): an
 The mapping is implemented in `bacnet_server_file_error.rs` and exercised by exact class/code regression tests. At this stage, `UnknownFileObject` covers an unresolved BACnet File descriptor; the Station `file:` Ord lookup that would detect a descriptor whose backing file has disappeared is not yet connected. Likewise, `FileStoreIo` defines the Niagara DEVICE / 25 translation, but the Station Store adapter that can produce this error is still outstanding. Authorization denial, audit failure, stale generation/lease, and Station persistence failures are not converted into BACnet File errors and cannot produce a success response.
 
 **Evidence boundary:** these codes are from the extracted Niagara 4.7 BACnet runtime bytecode. The C Worker still does not dispatch inbound WriteProperty APDUs to this Rust gate; C↔Rust authenticated request/response transport and Station Store durability are still outstanding.
+
+
+## File descriptor WriteProperty — Niagara bytecode recheck and Station commit
+
+The supplied `bacnet-rt.jar` was re-opened and the bytecode of
+`BBacnetFileDescriptor.writeProperty(int,int,byte[],int)` and
+`com.tridium.bacnet.BacUtil.setObjectName(BComponent,Property,byte[])`
+was inspected directly.
+
+- A missing backing file is rejected first with OBJECT / 1000.
+- An array index on any property except Property_List (371) is PROPERTY / 50.
+- Archive (13) decodes BACnet Boolean and sets the Archive time to the current
+  Niagara absolute time when true, or the default absolute time when false.
+- Description (28) decodes CharacterString and sets the Description slot.
+- File_Size (42) checks the underlying file's read-only flag, accepts only
+  Unsigned zero, and truncates by writing an empty byte array. A non-zero value
+  is PROPERTY / 37; read-only is PROPERTY / 40; I/O failure is DEVICE / 25.
+- Object_Name (77) delegates to `BacUtil.setObjectName`. Its bytecode rejects
+  only a null or zero-length decoded string before calling `BComponent.setString`.
+  It contains no 255-byte limit and no duplicate-name scan. AVIC therefore
+  rejects only the empty string here; it does not invent a stricter uniqueness
+  rule for File Object_Name.
+- File_Access_Method, File_Type, Modification_Date, Object_Identifier,
+  Object_Type, Read_Only and Property_List writes return PROPERTY / 40;
+  unknown property identifiers return PROPERTY / 32.
+
+AVIC now routes a File-object WriteProperty through the Rust File descriptor
+gate, the trusted file-write Authority callback, and
+`StationBacnetFileStore::commit_descriptor_write`. The Store rechecks Station,
+generation and content revision, persists the candidate descriptor and content
+snapshot in one atomic envelope, appends the audit-chain event, and advances
+the envelope revision for metadata writes as well as truncation. The dispatcher
+updates its in-memory descriptor and returns ACK only after the Store commit
+succeeds. The Station-local clock is shared with AtomicWriteFile and a poisoned
+clock lock fails closed.
+
+Regression tests cover an Archive metadata write and File_Size=0 truncation,
+including content, descriptor revision and audit persistence. This is a
+Rust-side WriteProperty route; File descriptor WritePropertyMultiple,
+independent BACnet client interoperability and the full C APDU/Station-host
+composition remain separate verification items.
