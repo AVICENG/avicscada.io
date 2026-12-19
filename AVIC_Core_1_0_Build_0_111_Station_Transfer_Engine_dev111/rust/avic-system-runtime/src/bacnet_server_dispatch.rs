@@ -339,16 +339,18 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             };
             return match history.read_range(read_request) {
                 Ok(ack) => match serde_json::to_value(ack) {
-                    Ok(value) => response(BacnetServerRpcOutcome::Ack { encoded_value: value }),
+                    Ok(value) => response(BacnetServerRpcOutcome::Ack {
+                        encoded_value: value,
+                    }),
                     Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
                 },
                 Err(BacnetHistoryError::UnknownBuffer) => response(BacnetServerRpcOutcome::Error {
                     error_class: 1,
                     error_code: 31,
                 }),
-                Err(BacnetHistoryError::InvalidReadRange | BacnetHistoryError::InvalidTimestamp) => {
-                    response(BacnetServerRpcOutcome::Reject { reason: 4 })
-                }
+                Err(
+                    BacnetHistoryError::InvalidReadRange | BacnetHistoryError::InvalidTimestamp,
+                ) => response(BacnetServerRpcOutcome::Reject { reason: 4 }),
                 Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
             };
         }
