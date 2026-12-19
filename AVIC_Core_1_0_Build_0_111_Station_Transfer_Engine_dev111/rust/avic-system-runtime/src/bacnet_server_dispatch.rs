@@ -7,8 +7,9 @@
 //! callback confirms the combined model + audit commit.
 
 use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
+use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 use avic_engineering_core::bacnet_server_file::{
-    prepare_write_file, read_file, BacnetFileContentSnapshot, BacnetFileReadRequest,
+    commit_write_file, prepare_write_file, read_file, BacnetFileContentSnapshot, BacnetFileReadRequest,
     BacnetFileTransferError, BacnetFileWriteCommit, BacnetFileWritePlan, BacnetFileWriteRequest,
 };
 use avic_engineering_core::bacnet_server_service::{
@@ -26,6 +27,7 @@ use crate::bacnet_server_rpc::{
 };
 use crate::station_control_service::BacnetServerRpcDispatcher;
 use crate::station_runtime::StationRuntime;
+use crate::station_bacnet_file_store::StationBacnetFileStore;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 
 type PrincipalResolver = Box<
@@ -41,6 +43,7 @@ type WriteAuthorizer =
     Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>;
 type DurableModelAuditCommit =
     Box<dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send>;
+type FileWriteAuthorizer = Box<dyn FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send>;
 type FileSnapshotResolver =
     Box<dyn FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String> + Send>;
 /// Station adapter: re-authorizes, atomically persists file bytes + descriptor
@@ -83,6 +86,7 @@ pub struct BacnetServerRuntimeDispatcher {
     authorize_write: WriteAuthorizer,
     durable_commit: DurableModelAuditCommit,
     file_snapshot: Option<FileSnapshotResolver>,
+    authorize_file_write: Option<FileWriteAuthorizer>,
     file_write_commit: Option<AtomicFileWriteCommitter>,
 }
 
@@ -119,6 +123,7 @@ impl BacnetServerRuntimeDispatcher {
             authorize_write: Box::new(authorize_write),
             durable_commit: Box::new(durable_commit),
             file_snapshot: None,
+            authorize_file_write: None,
             file_write_commit: None,
         }
     }
@@ -143,6 +148,46 @@ impl BacnetServerRuntimeDispatcher {
     /// persist the new content, descriptor and audit record atomically, and
     /// return only after durable success. It must resolve the canonical
     /// Station file binding, never a Worker-supplied path.
+    /// Bind the concrete Station FileStore. The authorization callback must
+    /// re-check the live Authority and lease for this File object; the clock
+    /// callback supplies the Station-local BACnet Modification_Date.
+    pub fn with_station_file_store<Authorize, Clock>(
+        mut self,
+        store: StationBacnetFileStore,
+        mut authorize: Authorize,
+        mut clock: Clock,
+    ) -> Self
+    where
+        Authorize: FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send + 'static,
+        Clock: FnMut() -> (BacnetCalendarDate, BacnetTime) + Send + 'static,
+    {
+        self.authorize_file_write = Some(Box::new(authorize));
+        let snapshot_store = store.clone();
+        let snapshot_device = self.device.clone();
+        self.file_snapshot = Some(Box::new(move |object| {
+            let descriptor = snapshot_device.file_descriptors.objects.values()
+                .find(|descriptor| descriptor.id == object)
+                .ok_or_else(|| "BACnet File descriptor not found".to_owned())?;
+            snapshot_store.load(&descriptor.file)
+                .map(|committed| committed.snapshot)
+                .map_err(|error| format!("Station FileStore load failed: {:?}", error))
+        }));
+        self.file_write_commit = Some(Box::new(move |device, principal, snapshot, plan| {
+            let binding = match &plan {
+                BacnetFileWritePlan::Stream { binding, .. } | BacnetFileWritePlan::Record { binding, .. } => binding,
+            };
+            let descriptor = device.file_descriptors.objects.values()
+                .find(|descriptor| descriptor.file == *binding)
+                .ok_or_else(|| "Station BACnet File descriptor binding not found".to_owned())?;
+            let object = descriptor.id;
+            let (date, time) = clock();
+            let candidate = commit_write_file(descriptor, &snapshot, plan.clone(), date, time)
+                .map_err(|error| format!("Station BACnet File transition rejected: {:?}", error))?;
+            store.commit_atomic_write(principal, object, snapshot.content_revision, &plan, candidate)
+                .map_err(|error| format!("Station BACnet File transaction failed: {:?}", error))
+        }));
+        self
+    }
     pub fn with_atomic_file_write_committer<Commit>(mut self, commit: Commit) -> Self
     where
         Commit: FnMut(
@@ -291,6 +336,12 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     Ok(plan) => plan,
                     Err(error) => return response(map_file_write_error(error)),
                 };
+                let Some(authorize_file_write) = self.authorize_file_write.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                if authorize_file_write(&principal, object).is_err() {
+                    return response(BacnetServerRpcOutcome::Error { error_class: 2, error_code: 40 });
+                }
                 let start_position = match &plan {
                     BacnetFileWritePlan::Stream { start_position, .. } => *start_position,
                     BacnetFileWritePlan::Record { .. } => {
