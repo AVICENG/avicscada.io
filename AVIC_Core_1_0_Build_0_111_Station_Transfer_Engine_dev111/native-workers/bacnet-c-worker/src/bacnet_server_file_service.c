@@ -717,10 +717,6 @@ static json_t *write_value_json(const BACNET_APPLICATION_DATA_VALUE *value)
         if (!isfinite(value->type.Real)) return NULL;
         return json_pack("{s:s,s:f}", "kind", "real", "value",
             (double)value->type.Real);
-    case BACNET_APPLICATION_TAG_DOUBLE:
-        if (!isfinite(value->type.Double)) return NULL;
-        return json_pack("{s:s,s:f}", "kind", "real", "value",
-            value->type.Double);
     case BACNET_APPLICATION_TAG_CHARACTER_STRING: {
         const char *text = characterstring_value_const(&value->type.Character_String);
         if (!text || strlen(text) > 4096u) return NULL;
@@ -787,11 +783,19 @@ static void handler_write_property_rust(
     }
     object = NULL;
     if (json_object_set_new(decoded, "property_id",
-            json_integer((json_int_t)request.object_property)) != 0 ||
-        (request.array_index != BACNET_ARRAY_ALL &&
-         json_object_set_new(decoded, "array_index",
-            json_integer((json_int_t)request.array_index)) != 0) ||
-        json_object_set_new(decoded, "value", value) != 0) {
+            json_integer((json_int_t)request.object_property)) != 0) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        goto wp_cleanup;
+    }
+    if (request.array_index != BACNET_ARRAY_ALL &&
+        json_object_set_new(decoded, "array_index",
+            json_integer((json_int_t)request.array_index)) != 0) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        goto wp_cleanup;
+    }
+    if (json_object_set_new(decoded, "value", value) != 0) {
         value = NULL;
         response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
             ABORT_REASON_OTHER, true);
