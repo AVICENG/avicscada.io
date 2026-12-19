@@ -74,13 +74,17 @@ pub enum BacnetReadPropertyError {
     NonFiniteValue,
 }
 
-fn server_value(value: &BacnetServerValue) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
+fn server_value(
+    value: &BacnetServerValue,
+) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
     Ok(match value {
         BacnetServerValue::Null => BacnetReadPropertyValue::Null,
         BacnetServerValue::Boolean(value) => BacnetReadPropertyValue::Boolean(*value),
         BacnetServerValue::Unsigned(value) => BacnetReadPropertyValue::Unsigned(*value),
         BacnetServerValue::Signed(value) => BacnetReadPropertyValue::Signed(*value),
-        BacnetServerValue::Real(value) if value.is_finite() => BacnetReadPropertyValue::Real(*value),
+        BacnetServerValue::Real(value) if value.is_finite() => {
+            BacnetReadPropertyValue::Real(*value)
+        }
         BacnetServerValue::Real(_) => return Err(BacnetReadPropertyError::NonFiniteValue),
         BacnetServerValue::Text(value) => BacnetReadPropertyValue::CharacterString(value.clone()),
     })
@@ -106,24 +110,45 @@ fn read_device_property(
     device: &BacnetServerDevice,
     request: BacnetReadPropertyRequest,
 ) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
-    let object = BacnetObjectId { object_type: 8, instance: device.device_instance };
+    let object = BacnetObjectId {
+        object_type: 8,
+        instance: device.device_instance,
+    };
     match request.property_id {
         PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(object)),
-        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(device.object_name.clone())),
+        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(
+            device.object_name.clone(),
+        )),
         PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(8)),
         PROP_OBJECT_LIST => array_element(
-            device.object_list().into_iter()
+            device
+                .object_list()
+                .into_iter()
                 .map(BacnetReadPropertyValue::ObjectIdentifier)
                 .collect(),
             request.array_index,
         ),
-        PROP_VENDOR_IDENTIFIER => Ok(BacnetReadPropertyValue::Unsigned(u32::from(device.vendor_identifier))),
-        PROP_VENDOR_NAME => Ok(BacnetReadPropertyValue::CharacterString(device.vendor_name.clone())),
-        PROP_MODEL_NAME => Ok(BacnetReadPropertyValue::CharacterString(device.model_name.clone())),
-        PROP_FIRMWARE_REVISION => Ok(BacnetReadPropertyValue::CharacterString(device.firmware_revision.clone())),
-        PROP_APPLICATION_SOFTWARE_VERSION => Ok(BacnetReadPropertyValue::CharacterString(device.application_software_version.clone())),
-        PROP_PROTOCOL_REVISION => Ok(BacnetReadPropertyValue::Unsigned(u32::from(device.protocol_revision))),
-        PROP_MAX_APDU_LENGTH_ACCEPTED => Ok(BacnetReadPropertyValue::Unsigned(u32::from(device.max_apdu_length_accepted))),
+        PROP_VENDOR_IDENTIFIER => Ok(BacnetReadPropertyValue::Unsigned(u32::from(
+            device.vendor_identifier,
+        ))),
+        PROP_VENDOR_NAME => Ok(BacnetReadPropertyValue::CharacterString(
+            device.vendor_name.clone(),
+        )),
+        PROP_MODEL_NAME => Ok(BacnetReadPropertyValue::CharacterString(
+            device.model_name.clone(),
+        )),
+        PROP_FIRMWARE_REVISION => Ok(BacnetReadPropertyValue::CharacterString(
+            device.firmware_revision.clone(),
+        )),
+        PROP_APPLICATION_SOFTWARE_VERSION => Ok(BacnetReadPropertyValue::CharacterString(
+            device.application_software_version.clone(),
+        )),
+        PROP_PROTOCOL_REVISION => Ok(BacnetReadPropertyValue::Unsigned(u32::from(
+            device.protocol_revision,
+        ))),
+        PROP_MAX_APDU_LENGTH_ACCEPTED => Ok(BacnetReadPropertyValue::Unsigned(u32::from(
+            device.max_apdu_length_accepted,
+        ))),
         PROP_SEGMENTATION_SUPPORTED => {
             let value = match device.segmentation_supported {
                 crate::bacnet_server_contract::BacnetSegmentationSupport::Both => 0,
@@ -142,36 +167,79 @@ fn read_descriptor_identity(
     request: BacnetReadPropertyRequest,
 ) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
     let id = request.object;
-    let identity = device.auxiliary_objects.objects.values()
+    let identity = device
+        .auxiliary_objects
+        .objects
+        .values()
         .find(|object| object.id == id)
         .map(|object| (object.object_name.as_str(), object.description.as_str()))
-        .or_else(|| device.file_descriptors.objects.values()
-            .find(|object| object.id == id)
-            .map(|object| (object.object_name.as_str(), object.description.as_str())))
-        .or_else(|| device.notification_classes.descriptors.values()
-            .find(|object| object.id == id)
-            .map(|object| (object.object_name.as_str(), object.description.as_str())))
-        .or_else(|| device.event_enrollments.descriptors.values()
-            .find(|object| object.id == id)
-            .map(|object| (object.object_name.as_str(), object.description.as_str())))
-        .or_else(|| device.calendars.descriptors.values()
-            .find(|object| object.id == id)
-            .map(|object| (object.object_name.as_str(), object.description.as_str())))
-        .or_else(|| device.schedule_exports.descriptors.values()
-            .find(|object| object.object_type_id() == id.object_type
-                && object.object_instance == id.instance)
-            .map(|object| (object.object_name.as_str(), object.description.as_str())))
-        .or_else(|| device.history_exports.descriptors.values()
-            .find(|object| object.log_kind.object_type_id() == id.object_type
-                && object.object_instance == id.instance)
-            .map(|object| (object.object_name.as_str(), object.description.as_str())))
+        .or_else(|| {
+            device
+                .file_descriptors
+                .objects
+                .values()
+                .find(|object| object.id == id)
+                .map(|object| (object.object_name.as_str(), object.description.as_str()))
+        })
+        .or_else(|| {
+            device
+                .notification_classes
+                .descriptors
+                .values()
+                .find(|object| object.id == id)
+                .map(|object| (object.object_name.as_str(), object.description.as_str()))
+        })
+        .or_else(|| {
+            device
+                .event_enrollments
+                .descriptors
+                .values()
+                .find(|object| object.id == id)
+                .map(|object| (object.object_name.as_str(), object.description.as_str()))
+        })
+        .or_else(|| {
+            device
+                .calendars
+                .descriptors
+                .values()
+                .find(|object| object.id == id)
+                .map(|object| (object.object_name.as_str(), object.description.as_str()))
+        })
+        .or_else(|| {
+            device
+                .schedule_exports
+                .descriptors
+                .values()
+                .find(|object| {
+                    object.object_type_id() == id.object_type
+                        && object.object_instance == id.instance
+                })
+                .map(|object| (object.object_name.as_str(), object.description.as_str()))
+        })
+        .or_else(|| {
+            device
+                .history_exports
+                .descriptors
+                .values()
+                .find(|object| {
+                    object.log_kind.object_type_id() == id.object_type
+                        && object.object_instance == id.instance
+                })
+                .map(|object| (object.object_name.as_str(), object.description.as_str()))
+        })
         .ok_or(BacnetReadPropertyError::UnknownObject)?;
 
     match request.property_id {
         PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(id)),
-        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(identity.0.to_owned())),
-        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(u32::from(id.object_type))),
-        PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(identity.1.to_owned())),
+        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(
+            identity.0.to_owned(),
+        )),
+        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(u32::from(
+            id.object_type,
+        ))),
+        PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
+            identity.1.to_owned(),
+        )),
         _ => Err(BacnetReadPropertyError::UnknownProperty),
     }
 }
@@ -182,19 +250,33 @@ fn read_export_property(
 ) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
     match request.property_id {
         PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(object.id)),
-        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(object.object_name.clone())),
-        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(u32::from(object.id.object_type))),
-        PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(object.description.clone())),
+        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(
+            object.object_name.clone(),
+        )),
+        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(u32::from(
+            object.id.object_type,
+        ))),
+        PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
+            object.description.clone(),
+        )),
         PROP_PRESENT_VALUE => server_value(&object.present_value),
         PROP_OUT_OF_SERVICE => Ok(BacnetReadPropertyValue::Boolean(object.out_of_service)),
         PROP_STATUS_FLAGS => Ok(BacnetReadPropertyValue::BitString([
-            false, false, false, object.out_of_service,
+            false,
+            false,
+            false,
+            object.out_of_service,
         ])),
-        PROP_UNITS => object.units
+        PROP_UNITS => object
+            .units
             .map(|units| BacnetReadPropertyValue::Enumerated(u32::from(units)))
             .ok_or(BacnetReadPropertyError::UnknownProperty),
         PROP_PRIORITY_ARRAY if object.object_type.is_commandable() => array_element(
-            object.priority_array.iter().map(server_value).collect::<Result<Vec<_>, _>>()?,
+            object
+                .priority_array
+                .iter()
+                .map(server_value)
+                .collect::<Result<Vec<_>, _>>()?,
             request.array_index,
         ),
         PROP_RELINQUISH_DEFAULT if object.object_type.is_commandable() => {
@@ -211,24 +293,23 @@ fn read_property_validated(
     device: &BacnetServerDevice,
     request: BacnetReadPropertyRequest,
 ) -> Result<BacnetReadPropertyAck, BacnetReadPropertyError> {
-    let value = if request.object.object_type == 8
-        && request.object.instance == device.device_instance
-    {
-        if request.array_index.is_some() && request.property_id != PROP_OBJECT_LIST {
-            return Err(BacnetReadPropertyError::InvalidArrayIndex);
-        }
-        read_device_property(device, request)?
-    } else if let Ok(object) = device.export_table.get(request.object) {
-        if request.array_index.is_some() && request.property_id != PROP_PRIORITY_ARRAY {
-            return Err(BacnetReadPropertyError::InvalidArrayIndex);
-        }
-        read_export_property(object, request)?
-    } else {
-        if request.array_index.is_some() {
-            return Err(BacnetReadPropertyError::InvalidArrayIndex);
-        }
-        read_descriptor_identity(device, request)?
-    };
+    let value =
+        if request.object.object_type == 8 && request.object.instance == device.device_instance {
+            if request.array_index.is_some() && request.property_id != PROP_OBJECT_LIST {
+                return Err(BacnetReadPropertyError::InvalidArrayIndex);
+            }
+            read_device_property(device, request)?
+        } else if let Ok(object) = device.export_table.get(request.object) {
+            if request.array_index.is_some() && request.property_id != PROP_PRIORITY_ARRAY {
+                return Err(BacnetReadPropertyError::InvalidArrayIndex);
+            }
+            read_export_property(object, request)?
+        } else {
+            if request.array_index.is_some() {
+                return Err(BacnetReadPropertyError::InvalidArrayIndex);
+            }
+            read_descriptor_identity(device, request)?
+        };
     Ok(BacnetReadPropertyAck {
         object: request.object,
         property_id: request.property_id,
@@ -265,7 +346,9 @@ pub struct BacnetPropertyReference {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum BacnetReadPropertyResult {
-    Value { ack: BacnetReadPropertyAck },
+    Value {
+        ack: BacnetReadPropertyAck,
+    },
     Error {
         object: BacnetObjectId,
         property_id: u32,
@@ -308,12 +391,18 @@ pub fn read_property_multiple(
     if specifications.len() > BACNET_RPM_MAX_OBJECTS {
         return Err(BacnetReadPropertyMultipleError::TooManyObjects);
     }
-    if specifications.iter().any(|specification| specification.properties.is_empty()) {
+    if specifications
+        .iter()
+        .any(|specification| specification.properties.is_empty())
+    {
         return Err(BacnetReadPropertyMultipleError::EmptyPropertyList);
     }
-    let count = specifications.iter().try_fold(0usize, |total, specification| {
-        total.checked_add(specification.properties.len())
-    }).ok_or(BacnetReadPropertyMultipleError::TooManyProperties)?;
+    let count = specifications
+        .iter()
+        .try_fold(0usize, |total, specification| {
+            total.checked_add(specification.properties.len())
+        })
+        .ok_or(BacnetReadPropertyMultipleError::TooManyProperties)?;
     if count > BACNET_RPM_MAX_PROPERTY_RESULTS {
         return Err(BacnetReadPropertyMultipleError::TooManyProperties);
     }
@@ -354,7 +443,10 @@ mod tests {
     fn device() -> BacnetServerDevice {
         let mut exports = BacnetExportTable::default();
         let mut point = BacnetExportObject::new(
-            BacnetObjectId { object_type: 1, instance: 7 },
+            BacnetObjectId {
+                object_type: 1,
+                instance: 7,
+            },
             BacnetExportObjectType::AnalogOutput,
             "SupplyTemp".into(),
             BacnetPointBinding {
@@ -363,11 +455,16 @@ mod tests {
                 generation: 1,
             },
             BacnetServerValue::Real(18.5),
-        ).unwrap();
+        )
+        .unwrap();
         point.description = "Supply air temperature setpoint".into();
         point.units = Some(62);
-        point.write_present_value(BacnetServerValue::Real(21.0),
-            crate::bacnet_server_contract::BacnetPriority(8)).unwrap();
+        point
+            .write_present_value(
+                BacnetServerValue::Real(21.0),
+                crate::bacnet_server_contract::BacnetPriority(8),
+            )
+            .unwrap();
         exports.insert(point).unwrap();
         BacnetServerDevice {
             device_instance: 1234,
@@ -395,182 +492,408 @@ mod tests {
     #[test]
     fn reads_device_object_identity_and_object_list_with_bacnet_array_semantics() {
         let device = device();
-        let object_list = read_property(&device, BacnetReadPropertyRequest {
-            object: BacnetObjectId { object_type: 8, instance: 1234 },
-            property_id: PROP_OBJECT_LIST,
-            array_index: None,
-        }).unwrap();
-        assert_eq!(object_list.value, BacnetReadPropertyValue::Array(vec![
-            BacnetReadPropertyValue::ObjectIdentifier(BacnetObjectId { object_type: 8, instance: 1234 }),
-            BacnetReadPropertyValue::ObjectIdentifier(BacnetObjectId { object_type: 1, instance: 7 }),
-        ]));
-        let count = read_property(&device, BacnetReadPropertyRequest {
-            object: BacnetObjectId { object_type: 8, instance: 1234 },
-            property_id: PROP_OBJECT_LIST,
-            array_index: Some(0),
-        }).unwrap();
+        let object_list = read_property(
+            &device,
+            BacnetReadPropertyRequest {
+                object: BacnetObjectId {
+                    object_type: 8,
+                    instance: 1234,
+                },
+                property_id: PROP_OBJECT_LIST,
+                array_index: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            object_list.value,
+            BacnetReadPropertyValue::Array(vec![
+                BacnetReadPropertyValue::ObjectIdentifier(BacnetObjectId {
+                    object_type: 8,
+                    instance: 1234
+                }),
+                BacnetReadPropertyValue::ObjectIdentifier(BacnetObjectId {
+                    object_type: 1,
+                    instance: 7
+                }),
+            ])
+        );
+        let count = read_property(
+            &device,
+            BacnetReadPropertyRequest {
+                object: BacnetObjectId {
+                    object_type: 8,
+                    instance: 1234,
+                },
+                property_id: PROP_OBJECT_LIST,
+                array_index: Some(0),
+            },
+        )
+        .unwrap();
         assert_eq!(count.value, BacnetReadPropertyValue::Unsigned(2));
-        let first = read_property(&device, BacnetReadPropertyRequest {
-            object: BacnetObjectId { object_type: 8, instance: 1234 },
-            property_id: PROP_OBJECT_LIST,
-            array_index: Some(1),
-        }).unwrap();
-        assert_eq!(first.value, BacnetReadPropertyValue::ObjectIdentifier(
-            BacnetObjectId { object_type: 8, instance: 1234 }));
+        let first = read_property(
+            &device,
+            BacnetReadPropertyRequest {
+                object: BacnetObjectId {
+                    object_type: 8,
+                    instance: 1234,
+                },
+                property_id: PROP_OBJECT_LIST,
+                array_index: Some(1),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            first.value,
+            BacnetReadPropertyValue::ObjectIdentifier(BacnetObjectId {
+                object_type: 8,
+                instance: 1234
+            })
+        );
     }
 
     #[test]
     fn reads_point_properties_and_command_priority_array() {
         let device = device();
-        let id = BacnetObjectId { object_type: 1, instance: 7 };
-        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
-            object: id, property_id: PROP_PRESENT_VALUE, array_index: None,
-        }).unwrap().value, BacnetReadPropertyValue::Real(21.0));
-        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
-            object: id, property_id: PROP_PRIORITY_ARRAY, array_index: Some(8),
-        }).unwrap().value, BacnetReadPropertyValue::Real(21.0));
-        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
-            object: id, property_id: PROP_PRIORITY_ARRAY, array_index: Some(0),
-        }).unwrap().value, BacnetReadPropertyValue::Unsigned(16));
-        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
-            object: id, property_id: PROP_STATUS_FLAGS, array_index: None,
-        }).unwrap().value, BacnetReadPropertyValue::BitString([false, false, false, false]));
+        let id = BacnetObjectId {
+            object_type: 1,
+            instance: 7,
+        };
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id: PROP_PRESENT_VALUE,
+                    array_index: None,
+                }
+            )
+            .unwrap()
+            .value,
+            BacnetReadPropertyValue::Real(21.0)
+        );
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id: PROP_PRIORITY_ARRAY,
+                    array_index: Some(8),
+                }
+            )
+            .unwrap()
+            .value,
+            BacnetReadPropertyValue::Real(21.0)
+        );
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id: PROP_PRIORITY_ARRAY,
+                    array_index: Some(0),
+                }
+            )
+            .unwrap()
+            .value,
+            BacnetReadPropertyValue::Unsigned(16)
+        );
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id: PROP_STATUS_FLAGS,
+                    array_index: None,
+                }
+            )
+            .unwrap()
+            .value,
+            BacnetReadPropertyValue::BitString([false, false, false, false])
+        );
     }
 
     #[test]
     fn reads_common_identity_properties_for_niagara_auxiliary_descriptors() {
         let mut device = device();
-        device.calendars.insert(crate::bacnet_server_calendar::BacnetCalendarDescriptor {
-            id: BacnetObjectId { object_type: 6, instance: 9 },
-            object_name: "PublicHolidays".into(),
-            description: "Public holiday dates".into(),
-            component: crate::bacnet_server_contract::BacnetServerComponentBinding {
-                station_id: "station-1".into(),
-                component_id: "calendar.public".into(),
-                generation: 1,
-            },
-            date_list: vec![],
-            folder_id: None,
-            revision: 1,
-        }).unwrap();
-        device.schedule_exports.insert(
-            crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
-                object_instance: 11,
-                object_name: "AHU-Weekly".into(),
-                description: "AHU weekly schedule".into(),
-                source_mode: crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
-                data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
-                binding: crate::bacnet_server_resources::BacnetScheduleBinding {
-                    station_id: "station-1".into(), schedule_id: "ahu.weekly".into(), generation: 1,
+        device
+            .calendars
+            .insert(crate::bacnet_server_calendar::BacnetCalendarDescriptor {
+                id: BacnetObjectId {
+                    object_type: 6,
+                    instance: 9,
                 },
+                object_name: "PublicHolidays".into(),
+                description: "Public holiday dates".into(),
+                component: crate::bacnet_server_contract::BacnetServerComponentBinding {
+                    station_id: "station-1".into(),
+                    component_id: "calendar.public".into(),
+                    generation: 1,
+                },
+                date_list: vec![],
                 folder_id: None,
-                property_revision: 1,
-                program: None,
-            },
-        ).unwrap();
-        device.history_exports.insert(
-            crate::bacnet_server_resources::BacnetHistoryExportDescriptor {
-                object_instance: 12,
-                object_name: "AHU-Log".into(),
-                description: "AHU history log".into(),
-                log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
-                record_mode: crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
-                histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
-                    station_id: "station-1".into(), history_id: "ahu.temp".into(), generation: 1,
-                }],
-                buffer_size: 100,
-                stop_when_full: false,
-                enable: true,
-                folder_id: None,
-                property_revision: 1,
-            },
-        ).unwrap();
+                revision: 1,
+            })
+            .unwrap();
+        device
+            .schedule_exports
+            .insert(
+                crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
+                    object_instance: 11,
+                    object_name: "AHU-Weekly".into(),
+                    description: "AHU weekly schedule".into(),
+                    source_mode:
+                        crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
+                    data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
+                    binding: crate::bacnet_server_resources::BacnetScheduleBinding {
+                        station_id: "station-1".into(),
+                        schedule_id: "ahu.weekly".into(),
+                        generation: 1,
+                    },
+                    folder_id: None,
+                    property_revision: 1,
+                    program: None,
+                },
+            )
+            .unwrap();
+        device
+            .history_exports
+            .insert(
+                crate::bacnet_server_resources::BacnetHistoryExportDescriptor {
+                    object_instance: 12,
+                    object_name: "AHU-Log".into(),
+                    description: "AHU history log".into(),
+                    log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
+                    record_mode:
+                        crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
+                    histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
+                        station_id: "station-1".into(),
+                        history_id: "ahu.temp".into(),
+                        generation: 1,
+                    }],
+                    buffer_size: 100,
+                    stop_when_full: false,
+                    enable: true,
+                    folder_id: None,
+                    property_revision: 1,
+                },
+            )
+            .unwrap();
 
         for (id, name, description) in [
-            (BacnetObjectId { object_type: 6, instance: 9 }, "PublicHolidays", "Public holiday dates"),
-            (BacnetObjectId { object_type: 17, instance: 11 }, "AHU-Weekly", "AHU weekly schedule"),
-            (BacnetObjectId { object_type: 20, instance: 12 }, "AHU-Log", "AHU history log"),
+            (
+                BacnetObjectId {
+                    object_type: 6,
+                    instance: 9,
+                },
+                "PublicHolidays",
+                "Public holiday dates",
+            ),
+            (
+                BacnetObjectId {
+                    object_type: 17,
+                    instance: 11,
+                },
+                "AHU-Weekly",
+                "AHU weekly schedule",
+            ),
+            (
+                BacnetObjectId {
+                    object_type: 20,
+                    instance: 12,
+                },
+                "AHU-Log",
+                "AHU history log",
+            ),
         ] {
-            assert_eq!(read_property(&device, BacnetReadPropertyRequest {
-                object: id, property_id: PROP_OBJECT_NAME, array_index: None,
-            }).unwrap().value, BacnetReadPropertyValue::CharacterString(name.into()));
-            assert_eq!(read_property(&device, BacnetReadPropertyRequest {
-                object: id, property_id: PROP_DESCRIPTION, array_index: None,
-            }).unwrap().value, BacnetReadPropertyValue::CharacterString(description.into()));
-            assert_eq!(read_property(&device, BacnetReadPropertyRequest {
-                object: id, property_id: PROP_OBJECT_IDENTIFIER, array_index: None,
-            }).unwrap().value, BacnetReadPropertyValue::ObjectIdentifier(id));
+            assert_eq!(
+                read_property(
+                    &device,
+                    BacnetReadPropertyRequest {
+                        object: id,
+                        property_id: PROP_OBJECT_NAME,
+                        array_index: None,
+                    }
+                )
+                .unwrap()
+                .value,
+                BacnetReadPropertyValue::CharacterString(name.into())
+            );
+            assert_eq!(
+                read_property(
+                    &device,
+                    BacnetReadPropertyRequest {
+                        object: id,
+                        property_id: PROP_DESCRIPTION,
+                        array_index: None,
+                    }
+                )
+                .unwrap()
+                .value,
+                BacnetReadPropertyValue::CharacterString(description.into())
+            );
+            assert_eq!(
+                read_property(
+                    &device,
+                    BacnetReadPropertyRequest {
+                        object: id,
+                        property_id: PROP_OBJECT_IDENTIFIER,
+                        array_index: None,
+                    }
+                )
+                .unwrap()
+                .value,
+                BacnetReadPropertyValue::ObjectIdentifier(id)
+            );
         }
     }
 
     #[test]
     fn read_property_multiple_preserves_successes_and_per_property_errors() {
         let device = device();
-        let point = BacnetObjectId { object_type: 1, instance: 7 };
-        let response = read_property_multiple(&device, &[
-            BacnetReadAccessSpecification {
-                object: point,
-                properties: vec![
-                    BacnetPropertyReference { property_id: PROP_PRESENT_VALUE, array_index: None },
-                    BacnetPropertyReference { property_id: 9999, array_index: None },
-                    BacnetPropertyReference { property_id: PROP_PRIORITY_ARRAY, array_index: Some(0) },
-                ],
-            },
-            BacnetReadAccessSpecification {
-                object: BacnetObjectId { object_type: 8, instance: 1234 },
-                properties: vec![
-                    BacnetPropertyReference { property_id: PROP_OBJECT_NAME, array_index: None },
-                ],
-            },
-        ]).unwrap();
+        let point = BacnetObjectId {
+            object_type: 1,
+            instance: 7,
+        };
+        let response = read_property_multiple(
+            &device,
+            &[
+                BacnetReadAccessSpecification {
+                    object: point,
+                    properties: vec![
+                        BacnetPropertyReference {
+                            property_id: PROP_PRESENT_VALUE,
+                            array_index: None,
+                        },
+                        BacnetPropertyReference {
+                            property_id: 9999,
+                            array_index: None,
+                        },
+                        BacnetPropertyReference {
+                            property_id: PROP_PRIORITY_ARRAY,
+                            array_index: Some(0),
+                        },
+                    ],
+                },
+                BacnetReadAccessSpecification {
+                    object: BacnetObjectId {
+                        object_type: 8,
+                        instance: 1234,
+                    },
+                    properties: vec![BacnetPropertyReference {
+                        property_id: PROP_OBJECT_NAME,
+                        array_index: None,
+                    }],
+                },
+            ],
+        )
+        .unwrap();
         assert_eq!(response.property_result_count, 4);
-        assert!(matches!(response.results[0],
-            BacnetReadPropertyResult::Value { .. }));
-        assert_eq!(response.results[1], BacnetReadPropertyResult::Error {
-            object: point, property_id: 9999, array_index: None,
-            error: BacnetReadPropertyError::UnknownProperty,
-        });
-        assert!(matches!(response.results[2],
-            BacnetReadPropertyResult::Value { .. }));
-        assert!(matches!(response.results[3],
-            BacnetReadPropertyResult::Value { .. }));
+        assert!(matches!(
+            response.results[0],
+            BacnetReadPropertyResult::Value { .. }
+        ));
+        assert_eq!(
+            response.results[1],
+            BacnetReadPropertyResult::Error {
+                object: point,
+                property_id: 9999,
+                array_index: None,
+                error: BacnetReadPropertyError::UnknownProperty,
+            }
+        );
+        assert!(matches!(
+            response.results[2],
+            BacnetReadPropertyResult::Value { .. }
+        ));
+        assert!(matches!(
+            response.results[3],
+            BacnetReadPropertyResult::Value { .. }
+        ));
     }
 
     #[test]
     fn read_property_multiple_rejects_empty_and_unbounded_requests() {
         let device = device();
-        assert_eq!(read_property_multiple(&device, &[]),
-            Err(BacnetReadPropertyMultipleError::EmptySpecification));
-        assert_eq!(read_property_multiple(&device, &[
-            BacnetReadAccessSpecification {
-                object: BacnetObjectId { object_type: 1, instance: 7 },
-                properties: vec![],
-            },
-        ]), Err(BacnetReadPropertyMultipleError::EmptyPropertyList));
+        assert_eq!(
+            read_property_multiple(&device, &[]),
+            Err(BacnetReadPropertyMultipleError::EmptySpecification)
+        );
+        assert_eq!(
+            read_property_multiple(
+                &device,
+                &[BacnetReadAccessSpecification {
+                    object: BacnetObjectId {
+                        object_type: 1,
+                        instance: 7
+                    },
+                    properties: vec![],
+                },]
+            ),
+            Err(BacnetReadPropertyMultipleError::EmptyPropertyList)
+        );
         let oversized = BacnetReadAccessSpecification {
-            object: BacnetObjectId { object_type: 1, instance: 7 },
-            properties: vec![BacnetPropertyReference {
-                property_id: PROP_PRESENT_VALUE, array_index: None,
-            }; BACNET_RPM_MAX_PROPERTY_RESULTS + 1],
+            object: BacnetObjectId {
+                object_type: 1,
+                instance: 7,
+            },
+            properties: vec![
+                BacnetPropertyReference {
+                    property_id: PROP_PRESENT_VALUE,
+                    array_index: None,
+                };
+                BACNET_RPM_MAX_PROPERTY_RESULTS + 1
+            ],
         };
-        assert_eq!(read_property_multiple(&device, &[oversized]),
-            Err(BacnetReadPropertyMultipleError::TooManyProperties));
+        assert_eq!(
+            read_property_multiple(&device, &[oversized]),
+            Err(BacnetReadPropertyMultipleError::TooManyProperties)
+        );
     }
 
     #[test]
     fn rejects_unknown_objects_properties_and_invalid_array_indices() {
         let device = device();
-        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
-            object: BacnetObjectId { object_type: 2, instance: 99 },
-            property_id: PROP_PRESENT_VALUE, array_index: None,
-        }), Err(BacnetReadPropertyError::UnknownObject));
-        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
-            object: BacnetObjectId { object_type: 1, instance: 7 },
-            property_id: 9999, array_index: None,
-        }), Err(BacnetReadPropertyError::UnknownProperty));
-        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
-            object: BacnetObjectId { object_type: 1, instance: 7 },
-            property_id: PROP_PRIORITY_ARRAY, array_index: Some(17),
-        }), Err(BacnetReadPropertyError::InvalidArrayIndex));
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: BacnetObjectId {
+                        object_type: 2,
+                        instance: 99
+                    },
+                    property_id: PROP_PRESENT_VALUE,
+                    array_index: None,
+                }
+            ),
+            Err(BacnetReadPropertyError::UnknownObject)
+        );
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: BacnetObjectId {
+                        object_type: 1,
+                        instance: 7
+                    },
+                    property_id: 9999,
+                    array_index: None,
+                }
+            ),
+            Err(BacnetReadPropertyError::UnknownProperty)
+        );
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: BacnetObjectId {
+                        object_type: 1,
+                        instance: 7
+                    },
+                    property_id: PROP_PRIORITY_ARRAY,
+                    array_index: Some(17),
+                }
+            ),
+            Err(BacnetReadPropertyError::InvalidArrayIndex)
+        );
     }
 }
