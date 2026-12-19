@@ -17,6 +17,7 @@ use avic_engineering_core::bacnet_server_service::{
 use avic_engineering_core::bacnet_server_write::{
     BacnetWriteAuditEvent, BacnetWriteAuthorizationRequest, BacnetWritePrincipal,
 };
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::bacnet_server_rpc::{
@@ -53,6 +54,24 @@ type AtomicFileWriteCommitter = Box<
         ) -> Result<BacnetFileWriteCommit, String>
         + Send,
 >;
+
+/// Wire-level AtomicWriteFile payload. The content revision is deliberately
+/// absent: it is a Station-side compare-and-swap token, never supplied by a
+/// BACnet client or trusted from the C Worker.
+#[derive(Deserialize)]
+#[serde(tag = "access", rename_all = "snake_case", deny_unknown_fields)]
+enum AtomicWriteFileApduRequest {
+    Stream {
+        object: BacnetObjectId,
+        start_position: i32,
+        file_data: Vec<u8>,
+    },
+    Record {
+        object: BacnetObjectId,
+        start_record: i32,
+        file_record_data: Vec<Vec<u8>>,
+    },
+}
 
 /// Server-side callbacks. Implementations must consult the live security
 /// authority and durable Station store; none of these callbacks are fed by
@@ -219,15 +238,15 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 };
             }
             BacnetServerRpcService::AtomicWriteFile => {
-                let file_request = match serde_json::from_value::<BacnetFileWriteRequest>(
+                let apdu_request = match serde_json::from_value::<AtomicWriteFileApduRequest>(
                     request.decoded_request.clone(),
                 ) {
                     Ok(value) => value,
                     Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
                 };
-                let object = match &file_request {
-                    BacnetFileWriteRequest::Stream { object, .. }
-                    | BacnetFileWriteRequest::Record { object, .. } => *object,
+                let object = match &apdu_request {
+                    AtomicWriteFileApduRequest::Stream { object, .. }
+                    | AtomicWriteFileApduRequest::Record { object, .. } => *object,
                 };
                 let Some(resolve_snapshot) = self.file_snapshot.as_mut() else {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
@@ -235,6 +254,29 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 let snapshot = match resolve_snapshot(object) {
                     Ok(snapshot) => snapshot,
                     Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+                if snapshot.binding.station_id != runtime.station_id()
+                    || snapshot.binding.generation != runtime.generation()
+                {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+                let file_request = match apdu_request {
+                    AtomicWriteFileApduRequest::Stream {
+                        object,
+                        start_position,
+                        file_data,
+                    } => BacnetFileWriteRequest::Stream {
+                        object,
+                        start_position,
+                        file_data,
+                        expected_content_revision: snapshot.content_revision,
+                    },
+                    AtomicWriteFileApduRequest::Record { .. } => {
+                        return response(BacnetServerRpcOutcome::Error {
+                            error_class: 5,
+                            error_code: 10,
+                        });
+                    }
                 };
                 let plan = match prepare_write_file(&self.device, &snapshot, file_request) {
                     Ok(plan) => plan,
