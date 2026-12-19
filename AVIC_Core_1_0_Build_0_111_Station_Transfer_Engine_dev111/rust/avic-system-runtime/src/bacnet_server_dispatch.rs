@@ -271,7 +271,16 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                         file_data,
                         expected_content_revision: snapshot.content_revision,
                     },
-                    AtomicWriteFileApduRequest::Record { .. } => {
+                    AtomicWriteFileApduRequest::Record {
+                        start_record,
+                        file_record_data,
+                        ..
+                    } => {
+                        // Consume the decoded record fields explicitly: the
+                        // Niagara FileHandler rejects Record Access before
+                        // touching the file, but malformed record payloads
+                        // must still be fully decoded and bounded by serde.
+                        let _record_request = (start_record, file_record_data);
                         return response(BacnetServerRpcOutcome::Error {
                             error_class: 5,
                             error_code: 10,
