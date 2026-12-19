@@ -1583,6 +1583,33 @@ mod tests {
             ),
             Err(BacnetReadPropertyError::InvalidArrayIndex)
         );
+        let property_list = read(PROP_PROPERTY_LIST, None);
+        let BacnetReadPropertyValue::Array(property_ids) = property_list else {
+            panic!("Schedule Property_List must be an array");
+        };
+        assert!(property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_WEEKLY_SCHEDULE)));
+        assert_eq!(
+            read(PROP_PROPERTY_LIST, Some(0)),
+            BacnetReadPropertyValue::Unsigned(property_ids.len() as u32)
+        );
+        for selector in [PROP_ALL, PROP_REQUIRED, PROP_OPTIONAL] {
+            let ack = read_property_multiple(
+                &device,
+                &[BacnetReadAccessSpecification {
+                    object: id,
+                    properties: vec![BacnetPropertyReference {
+                        property_id: selector,
+                        array_index: None,
+                    }],
+                }],
+            )
+            .unwrap();
+            assert!(!ack.results.is_empty());
+            assert!(ack.results.iter().all(|result| matches!(
+                result,
+                BacnetReadPropertyResult::Value { .. }
+            )));
+        }
     }
 
     #[test]
