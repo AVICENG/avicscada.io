@@ -375,7 +375,7 @@ impl BacnetHistoryBuffer {
             Ok(self
                 .records
                 .iter()
-                .filter(|record| record.sequence_number >= reference)
+                .filter(|record| record.sequence_number >= u64::from(reference))
                 .take(count as usize)
                 .cloned()
                 .collect())
@@ -383,7 +383,7 @@ impl BacnetHistoryBuffer {
             let mut matching = self
                 .records
                 .iter()
-                .filter(|record| record.sequence_number <= reference)
+                .filter(|record| record.sequence_number <= u64::from(reference))
                 .rev()
                 .take(count.unsigned_abs() as usize)
                 .cloned()
@@ -707,7 +707,8 @@ mod tests {
             item.timestamp.minute = 30 + n as u8;
             b.append(item).unwrap();
         }
-        let reference = record(2, 0.0).timestamp;
+        let mut reference = record(2, 0.0).timestamp;
+        reference.minute = 32;
         assert_eq!(
             b.read_range_by_time(reference, 1).unwrap().iter()
                 .map(|r| r.sequence_number).collect::<Vec<_>>(),
