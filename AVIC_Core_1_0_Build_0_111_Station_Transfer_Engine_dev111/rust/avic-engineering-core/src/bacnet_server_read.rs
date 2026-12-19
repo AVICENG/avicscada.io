@@ -351,20 +351,31 @@ fn read_schedule_property(
                 && schedule.object_instance == request.object.instance
         })
         .ok_or(BacnetReadPropertyError::UnknownObject)?;
+    match request.property_id {
+        PROP_OBJECT_IDENTIFIER => {
+            return Ok(BacnetReadPropertyValue::ObjectIdentifier(request.object));
+        }
+        PROP_OBJECT_NAME => {
+            return Ok(BacnetReadPropertyValue::CharacterString(
+                descriptor.object_name.clone(),
+            ));
+        }
+        PROP_OBJECT_TYPE => {
+            return Ok(BacnetReadPropertyValue::Enumerated(u32::from(
+                request.object.object_type,
+            )));
+        }
+        PROP_DESCRIPTION => {
+            return Ok(BacnetReadPropertyValue::CharacterString(
+                descriptor.description.clone(),
+            ));
+        }
+        _ => {}
+    }
     let Some(program) = descriptor.program.as_ref() else {
         return Err(BacnetReadPropertyError::UnknownProperty);
     };
     match request.property_id {
-        PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(request.object)),
-        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(
-            descriptor.object_name.clone(),
-        )),
-        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(u32::from(
-            request.object.object_type,
-        ))),
-        PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
-            descriptor.description.clone(),
-        )),
         PROP_EFFECTIVE_PERIOD => Ok(BacnetReadPropertyValue::ScheduleDateRange(
             program.effective_period.clone(),
         )),
