@@ -210,3 +210,22 @@ The BACnet C Worker still does not expose a complete BACnet Server APDU service
 surface. Full BACnet Server readiness must remain below complete until the
 protocol services, Rust authorization bridge, COV, object lifecycle and
 simulator interoperability acceptance above are implemented and verified.
+
+
+## COV subscription lifecycle — Niagara-derived AVIC transfer
+
+The archive inventory identifies the `BIBacnetCovSource` export-source contract and `BBacnetCovWorker` server worker as separate types. The runtime package also contains the BACnet server COV package. These names establish that COV is a first-class server capability, but the inventory alone does not establish Niagara's exact retry, queue, or timeout algorithm.
+
+AVIC now has `rust/avic-engineering-core/src/bacnet_server_cov.rs`:
+
+- A subscription is keyed by subscriber Device instance + process identifier + monitored BACnet object + property identifier + optional array index.
+- Confirmed/unconfirmed notification preference is preserved as subscription data; transport selection and actual notification delivery remain outside this registry.
+- BACnet lifetime zero is modeled as indefinite; finite lifetime uses only monotonic milliseconds, never wall-clock time.
+- Renew and cancel require the expected subscription revision and the active Station generation. A stale generation cannot extend or cancel a newer subscription.
+- Generation changes invalidate old subscriptions; expiry removes only entries whose monotonic deadline has elapsed.
+- Optional COV increment rejects negative and non-finite values.
+- The versioned table validates stable keys and supports JSON round-trip.
+
+The existing export object `value_revision` is the source-side change token. The next integration step is a Rust-owned change evaluator that compares property values/increments, snapshots eligible subscriptions and creates authorized delivery work items. Only then may the C Worker encode and send confirmed or unconfirmed COV notifications.
+
+Not implemented by this transfer: SubscribeCOV/SubscribeCOVProperty APDU handlers, COV notification APDUs, confirmed-notification retry/ack state, segmentation, delivery queue persistence, or live-device interoperability. No network write or notification path is enabled by merely creating a subscription record.
