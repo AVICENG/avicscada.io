@@ -104,7 +104,8 @@ impl BacnetServerServiceRequest {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "service_ack", content = "value", rename_all = "snake_case")]
 pub enum BacnetServerServiceAck {
     ReadProperty(BacnetReadPropertyAck),
     ReadPropertyMultiple(BacnetReadPropertyMultipleAck),

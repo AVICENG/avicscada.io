@@ -66,14 +66,14 @@ pub struct BacnetWriteAuditEvent {
     pub resulting_revision: u64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BacnetWritePropertyAck {
     pub object: BacnetObjectId,
     pub property_id: u32,
     pub outcome: BacnetWriteOutcome,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BacnetWritePropertyMultipleAck {
     pub results: Vec<BacnetWritePropertyAck>,
 }

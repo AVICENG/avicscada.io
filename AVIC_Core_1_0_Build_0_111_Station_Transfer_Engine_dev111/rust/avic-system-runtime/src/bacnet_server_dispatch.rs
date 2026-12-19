@@ -1,0 +1,249 @@
+//! Concrete Station-owner BACnet confirmed-service dispatcher.
+//!
+//! The dispatcher owns a private working copy of the Niagara-derived BACnet
+//! Server model. Writes are applied to a candidate copy, authorized against
+//! trusted Rust principal state, and passed with their audit events to one
+//! durable transaction callback. The live model is swapped only after that
+//! callback confirms the combined model + audit commit.
+
+use avic_engineering_core::bacnet_server_contract::BacnetServerDevice;
+use avic_engineering_core::bacnet_server_service::{
+    dispatch_server_service, BacnetServerServiceAck, BacnetServerServiceError,
+    BacnetServerServiceRequest,
+};
+use avic_engineering_core::bacnet_server_write::{
+    BacnetServerWriteError, BacnetWriteAuditEvent, BacnetWriteAuthorizationRequest,
+    BacnetWritePrincipal,
+};
+use serde_json::Value;
+
+use crate::bacnet_server_rpc::{
+    BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
+    BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
+};
+use crate::station_control_service::BacnetServerRpcDispatcher;
+use crate::station_runtime::StationRuntime;
+use crate::worker_ingress::TrustedWorkerIngressBinding;
+
+/// Server-side callbacks. Implementations must consult the live security
+/// authority and durable Station store; none of these callbacks are fed by
+/// principal or role data from the BACnet APDU.
+pub struct BacnetServerRuntimeDispatcher {
+    device: BacnetServerDevice,
+    resolve_principal: Box<
+        dyn FnMut(
+                &BacnetServerRpcRequest,
+                &TrustedWorkerIngressBinding,
+            ) -> Result<BacnetWritePrincipal, String>
+            + Send,
+    >,
+    authorize_peer: Box<
+        dyn FnMut(&BacnetWritePrincipal, &BacnetServerRpcRequest) -> Result<(), String> + Send,
+    >,
+    authorize_write: Box<
+        dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send,
+    >,
+    durable_commit: Box<
+        dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send,
+    >,
+}
+
+impl BacnetServerRuntimeDispatcher {
+    /// durable_commit must atomically persist the candidate Server model and
+    /// the complete audit batch before this dispatcher returns a Write ACK.
+    pub fn new<Resolve, PeerAuthorize, WriteAuthorize, Commit>(
+        device: BacnetServerDevice,
+        resolve_principal: Resolve,
+        authorize_peer: PeerAuthorize,
+        authorize_write: WriteAuthorize,
+        durable_commit: Commit,
+    ) -> Self
+    where
+        Resolve: FnMut(
+                &BacnetServerRpcRequest,
+                &TrustedWorkerIngressBinding,
+            ) -> Result<BacnetWritePrincipal, String>
+            + Send
+            + 'static,
+        PeerAuthorize: FnMut(&BacnetWritePrincipal, &BacnetServerRpcRequest) -> Result<(), String>
+            + Send
+            + 'static,
+        WriteAuthorize: FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String>
+            + Send
+            + 'static,
+        Commit: FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        Self {
+            device,
+            resolve_principal: Box::new(resolve_principal),
+            authorize_peer: Box::new(authorize_peer),
+            authorize_write: Box::new(authorize_write),
+            durable_commit: Box::new(durable_commit),
+        }
+    }
+
+    pub fn device(&self) -> &BacnetServerDevice {
+        &self.device
+    }
+}
+
+impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
+    fn dispatch(
+        &mut self,
+        runtime: &mut StationRuntime,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+    ) -> BacnetServerRpcResponse {
+        let response = |outcome| BacnetServerRpcResponse {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: request.rpc_id.clone(),
+            invoke_id: request.invoke_id,
+            service: request.service,
+            station_generation: request.station_generation,
+            worker_epoch: request.worker_epoch,
+            outcome,
+        };
+
+        if request.validate().is_err()
+            || runtime.state() != crate::station_runtime::StationRuntimeState::Running
+            || request.station_generation != runtime.generation()
+            || request.station_generation != binding.generation()
+            || request.worker_epoch != binding.epoch()
+        {
+            return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+        }
+
+        // Resolve a BACnet/IP source endpoint to a configured Station principal.
+        // The resolver must check the current peer map and Supervisor lease.
+        let principal = match (self.resolve_principal)(request, binding) {
+            Ok(principal)
+                if principal.station_id == runtime.station_id()
+                    && principal.expected_station_generation == runtime.generation()
+                    && principal.lease_epoch != 0 =>
+            {
+                principal
+            }
+            _ => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+        };
+        if (self.authorize_peer)(&principal, request).is_err() {
+            return response(BacnetServerRpcOutcome::Error {
+                error_class: 2,
+                error_code: 40,
+            });
+        }
+
+        let service_name = match request.service {
+            BacnetServerRpcService::ReadProperty => "read_property",
+            BacnetServerRpcService::ReadPropertyMultiple => "read_property_multiple",
+            BacnetServerRpcService::WriteProperty => "write_property",
+            BacnetServerRpcService::WritePropertyMultiple => "write_property_multiple",
+            BacnetServerRpcService::AtomicReadFile | BacnetServerRpcService::AtomicWriteFile => {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            }
+        };
+        let mut decoded = request.decoded_request.clone();
+        let Some(fields) = decoded.as_object_mut() else {
+            return response(BacnetServerRpcOutcome::Reject { reason: 4 });
+        };
+        fields.insert("service".to_owned(), Value::String(service_name.to_owned()));
+        let service_request = match serde_json::from_value::<BacnetServerServiceRequest>(decoded) {
+            Ok(service_request) if service_request.validate_bounds().is_ok() => service_request,
+            _ => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+        };
+
+        let is_write = matches!(
+            service_request,
+            BacnetServerServiceRequest::WriteProperty { .. }
+                | BacnetServerServiceRequest::WritePropertyMultiple { .. }
+        );
+        let mut candidate = self.device.clone();
+        let mut audit_events = Vec::new();
+        let dispatch_result = dispatch_server_service(
+            &mut candidate,
+            &principal,
+            service_request,
+            |authorization| (self.authorize_write)(authorization),
+            |events| {
+                audit_events = events.to_vec();
+                Ok(())
+            },
+        );
+        let ack = match dispatch_result {
+            Ok(ack) => ack,
+            Err(error) => return response(map_service_error(error)),
+        };
+
+        if is_write {
+            if audit_events.is_empty()
+                || (self.durable_commit)(&candidate, &audit_events).is_err()
+            {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            }
+            self.device = candidate;
+        }
+        match serde_json::to_value(ack) {
+            Ok(value) => response(BacnetServerRpcOutcome::Ack { encoded_value: value }),
+            Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+        }
+    }
+}
+
+fn map_service_error(error: BacnetServerServiceError) -> BacnetServerRpcOutcome {
+    use avic_engineering_core::bacnet_server_read::BacnetReadPropertyError as ReadError;
+    use avic_engineering_core::bacnet_server_write::BacnetServerWriteError as WriteError;
+
+    let pair = match error {
+        BacnetServerServiceError::ReadProperty(ReadError::InvalidDeviceObject)
+        | BacnetServerServiceError::ReadProperty(ReadError::UnknownObject) => Some((1, 31)),
+        BacnetServerServiceError::ReadProperty(ReadError::UnknownProperty) => Some((2, 32)),
+        BacnetServerServiceError::ReadProperty(ReadError::InvalidArrayIndex) => Some((2, 42)),
+        BacnetServerServiceError::ReadProperty(ReadError::NonFiniteValue)
+        | BacnetServerServiceError::ReadProperty(ReadError::ValueOutOfRange) => Some((2, 37)),
+        BacnetServerServiceError::WriteProperty(WriteError::UnsupportedProperty) => Some((2, 40)),
+        BacnetServerServiceError::WriteProperty(WriteError::ArrayIndexNotSupported) => Some((2, 50)),
+        BacnetServerServiceError::WriteProperty(WriteError::AuthorizationDenied(_)) => Some((2, 40)),
+        BacnetServerServiceError::WriteProperty(WriteError::Server(
+            avic_engineering_core::bacnet_server_contract::BacnetServerError::UnknownObject,
+        )) => Some((1, 31)),
+        BacnetServerServiceError::WriteProperty(WriteError::Server(
+            avic_engineering_core::bacnet_server_contract::BacnetServerError::PropertyNotWritable,
+        )) => Some((2, 40)),
+        BacnetServerServiceError::WriteProperty(WriteError::Server(
+            avic_engineering_core::bacnet_server_contract::BacnetServerError::InvalidPriority
+            | avic_engineering_core::bacnet_server_contract::BacnetServerError::ValueTypeMismatch
+            | avic_engineering_core::bacnet_server_contract::BacnetServerError::NonFiniteReal,
+        )) => Some((2, 37)),
+        _ => None,
+    };
+    match pair {
+        Some((error_class, error_code)) => BacnetServerRpcOutcome::Error {
+            error_class,
+            error_code,
+        },
+        None => BacnetServerRpcOutcome::Abort { reason: 0 },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internal_store_failures_never_become_protocol_success() {
+        let mapped = map_service_error(BacnetServerServiceError::WriteProperty(
+            BacnetServerWriteError::AuditUnavailable("store offline".into()),
+        ));
+        assert_eq!(mapped, BacnetServerRpcOutcome::Abort { reason: 0 });
+        assert_eq!(
+            map_service_error(BacnetServerServiceError::ReadProperty(
+                avic_engineering_core::bacnet_server_read::BacnetReadPropertyError::UnknownProperty,
+            )),
+            BacnetServerRpcOutcome::Error {
+                error_class: 2,
+                error_code: 32,
+            }
+        );
+    }
+}
