@@ -146,28 +146,22 @@ impl StationBacnetFileStore {
                 "BACnet file envelope exceeds configured bound".into(),
             ));
         }
-        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        let mut bytes = Vec::new();
         File::open(path)
             .map_err(io_error)?
+            .take(MAX_FILE_ENVELOPE_BYTES + 1)
             .read_to_end(&mut bytes)
             .map_err(io_error)?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_FILE_ENVELOPE_BYTES {
+            return Err(StationBacnetFileStoreError::CorruptStore(
+                "BACnet file envelope exceeds configured bound".into(),
+            ));
+        }
         let envelope: StationBacnetFileEnvelope = serde_json::from_slice(&bytes)
             .map_err(|error| StationBacnetFileStoreError::CorruptStore(error.to_string()))?;
-        if envelope.schema_version != STORE_SCHEMA_VERSION
-            || envelope.snapshot.binding != *binding
-            || envelope.descriptor.file != *binding
-            || envelope.descriptor.content_revision != envelope.snapshot.content_revision
-            || envelope.audit.windows(2).any(|pair| {
-                pair[1].sequence != pair[0].sequence.saturating_add(1)
-                    || pair[1].previous_entry_sha256 != pair[0].entry_sha256
-                    || audit_digest(&pair[0]).ok().as_deref() != Some(pair[0].entry_sha256.as_str())
-            })
-            || envelope.audit.last().is_some_and(|entry| {
-                audit_digest(entry).ok().as_deref() != Some(entry.entry_sha256.as_str())
-            })
-        {
+        if !validate_envelope(&envelope, binding) {
             return Err(StationBacnetFileStoreError::CorruptStore(
-                "BACnet file envelope identity/revision/audit chain mismatch".into(),
+                "BACnet file envelope identity/content/audit chain mismatch".into(),
             ));
         }
         Ok(envelope)
@@ -379,6 +373,72 @@ impl StationBacnetFileStore {
     }
 }
 
+
+fn validate_envelope(
+    envelope: &StationBacnetFileEnvelope,
+    binding: &BacnetServerFileBinding,
+) -> bool {
+    if envelope.schema_version != STORE_SCHEMA_VERSION
+        || envelope.snapshot.binding != *binding
+        || envelope.descriptor.file != *binding
+        || envelope.descriptor.content_revision != envelope.snapshot.content_revision
+        || envelope.descriptor.validate().is_err()
+    {
+        return false;
+    }
+
+    let content_size_matches = match envelope.descriptor.access_method {
+        BacnetServerFileAccessMethod::Stream => {
+            envelope.snapshot.stream_data.as_ref()
+                .and_then(|bytes| u64::try_from(bytes.len()).ok())
+                == Some(envelope.descriptor.file_size)
+                && envelope.snapshot.records.is_none()
+        }
+        BacnetServerFileAccessMethod::Record => {
+            envelope.snapshot.records.as_ref().and_then(|records| {
+                records.iter().try_fold(0u64, |sum, row| {
+                    sum.checked_add(u64::try_from(row.len()).ok()?)
+                })
+            }) == Some(envelope.descriptor.file_size)
+                && envelope.snapshot.stream_data.is_none()
+        }
+    };
+    if !content_size_matches {
+        return false;
+    }
+
+    let mut previous_hash = "0".repeat(64);
+    let mut previous_revision = None;
+    for (index, entry) in envelope.audit.iter().enumerate() {
+        let expected_sequence = match u64::try_from(index).ok().and_then(|n| n.checked_add(1)) {
+            Some(value) => value,
+            None => return false,
+        };
+        let expected_revision = match entry.previous_content_revision.checked_add(1) {
+            Some(value) => value,
+            None => return false,
+        };
+        if entry.sequence != expected_sequence
+            || entry.previous_entry_sha256 != previous_hash
+            || entry.station_id != binding.station_id
+            || entry.station_generation != binding.generation
+            || entry.object != envelope.descriptor.id
+            || entry.principal_id.trim().is_empty()
+            || entry.lease_epoch == 0
+            || entry.resulting_content_revision != expected_revision
+            || previous_revision.is_some_and(|revision| revision != entry.previous_content_revision)
+            || entry.payload_sha256.len() != 64
+            || !entry.payload_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || audit_digest(entry).ok().as_deref() != Some(entry.entry_sha256.as_str())
+        {
+            return false;
+        }
+        previous_hash.clone_from(&entry.entry_sha256);
+        previous_revision = Some(entry.resulting_content_revision);
+    }
+    previous_revision.is_none_or(|revision| revision == envelope.snapshot.content_revision)
+}
+
 fn audit_digest(
     entry: &StationBacnetFileAuditEntry,
 ) -> Result<String, StationBacnetFileStoreError> {
@@ -560,6 +620,70 @@ mod tests {
             std::process::id()
         ));
         (descriptor, snapshot, object, root)
+    }
+
+
+    #[test]
+    fn load_rejects_audit_chain_with_a_rewritten_genesis_link() {
+        let (descriptor, snapshot, object, root) = fixture();
+        let store = StationBacnetFileStore::open(&root).unwrap();
+        store.create(descriptor.clone(), snapshot.clone()).unwrap();
+        let principal = BacnetWritePrincipal {
+            principal_id: "engineer-1".into(),
+            station_id: "station-atomic".into(),
+            expected_station_generation: 9,
+            lease_epoch: 17,
+        };
+        let plan = BacnetFileWritePlan::Stream {
+            binding: snapshot.binding.clone(),
+            start_position: 0,
+            file_data: b"Q".to_vec(),
+            expected_content_revision: 1,
+        };
+        let candidate = BacnetFileWriteCommit {
+            descriptor: BacnetServerFileDescriptor {
+                file_size: 6,
+                content_revision: 2,
+                ..descriptor
+            },
+            snapshot: BacnetFileContentSnapshot {
+                binding: snapshot.binding.clone(),
+                content_revision: 2,
+                stream_data: Some(b"Qbcdef".to_vec()),
+                records: None,
+            },
+        };
+        store.commit_atomic_write(&principal, object, 1, &plan, candidate).unwrap();
+
+        let path = store.path(&snapshot.binding);
+        let mut envelope: StationBacnetFileEnvelope =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        envelope.audit[0].previous_entry_sha256 = "f".repeat(64);
+        envelope.audit[0].entry_sha256 = audit_digest(&envelope.audit[0]).unwrap();
+        fs::write(&path, serde_json::to_vec(&envelope).unwrap()).unwrap();
+
+        assert!(matches!(
+            store.load(&snapshot.binding),
+            Err(StationBacnetFileStoreError::CorruptStore(_))
+        ));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn load_rejects_descriptor_size_that_disagrees_with_persisted_bytes() {
+        let (descriptor, snapshot, _, root) = fixture();
+        let store = StationBacnetFileStore::open(&root).unwrap();
+        store.create(descriptor, snapshot.clone()).unwrap();
+        let path = store.path(&snapshot.binding);
+        let mut envelope: StationBacnetFileEnvelope =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        envelope.descriptor.file_size += 1;
+        fs::write(&path, serde_json::to_vec(&envelope).unwrap()).unwrap();
+        assert!(matches!(
+            store.load(&snapshot.binding),
+            Err(StationBacnetFileStoreError::CorruptStore(_))
+        ));
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
