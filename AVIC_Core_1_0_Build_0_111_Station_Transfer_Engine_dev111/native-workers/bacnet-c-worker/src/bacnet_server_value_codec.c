@@ -160,7 +160,7 @@ static int json_schedule_exception_encode(
         ? json_object_get(daily, "entries") : NULL;
     priority_value = json_object_get((json_t *)value, "event_priority");
     if (!json_is_array(dates) || json_array_size(dates) == 0 ||
-        !json_is_array(entries) ||
+        json_array_size(dates) > 256u || !json_is_array(entries) ||
         json_array_size(entries) > BACNET_DAILY_SCHEDULE_TIME_VALUES_SIZE ||
         !json_is_integer(priority_value)) return -1;
     priority = json_integer_value(priority_value);
