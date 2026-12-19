@@ -1433,7 +1433,7 @@ impl WorkerUdsEndpointManager {
             expected_peer,
             binding.generation,
             registration.io_timeout,
-        )?);
+        )?));
         self.endpoints.insert(
             binding.worker_id.clone(),
             ActiveWorkerUdsEndpoint {

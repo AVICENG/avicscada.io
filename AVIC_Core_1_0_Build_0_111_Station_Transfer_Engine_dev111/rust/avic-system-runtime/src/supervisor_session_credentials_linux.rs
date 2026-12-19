@@ -70,7 +70,10 @@ fn build_linux_host_control_provisioning_deps(
         WorkerUdsEndpointManager::new_with_runtime_directory(config.worker_runtime_directory),
     ));
     let endpoint_manager = Box::new(HostPlatformEndpointAdapter::with_runtime_client(
-        Box::new(WorkerUdsDataPlaneEndpointAdapter::new(endpoint_registry)),
+        Box::new(WorkerUdsDataPlaneEndpointAdapter::new(
+            endpoint_registry,
+            runtime_client.station_control_client(),
+        )),
         &runtime_client,
     ));
     HostControlProvisioningDeps::with_filesystem_manifest_trust(

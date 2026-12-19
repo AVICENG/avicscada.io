@@ -255,6 +255,11 @@ impl HostStationRuntimeControlAdapter {
     pub fn monotonic_clock(&self) -> StationMonotonicClock {
         self.client.monotonic_clock()
     }
+
+    /// Clone the bounded Station owner handle for the shared Worker receive pump.
+    pub fn station_control_client(&self) -> StationRuntimeControlClient {
+        self.client.clone()
+    }
 }
 
 impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeControlAdapter {
