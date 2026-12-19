@@ -96,6 +96,49 @@ static int json_schedule_primitive(
     return 1;
 }
 
+static int json_schedule_time_value(
+    const json_t *value, BACNET_TIME_VALUE *time_value)
+{
+    json_t *minute;
+    json_t *schedule_value;
+    if (!json_is_object(value)) return 0;
+    minute = json_object_get((json_t *)value, "minute_of_day");
+    schedule_value = json_object_get((json_t *)value, "value");
+    if (!json_is_integer(minute) || json_integer_value(minute) < 0 ||
+        json_integer_value(minute) > 1439 ||
+        !json_schedule_primitive(schedule_value, &time_value->Value)) return 0;
+    time_value->Time.hour = (uint8_t)(json_integer_value(minute) / 60);
+    time_value->Time.min = (uint8_t)(json_integer_value(minute) % 60);
+    time_value->Time.sec = 0;
+    time_value->Time.hundredths = 0;
+    return 1;
+}
+
+static int json_weekly_schedule(
+    const json_t *value, BACNET_WEEKLY_SCHEDULE *weekly)
+{
+    size_t day_index;
+    if (!json_is_array(value) || json_array_size(value) != BACNET_WEEKLY_SCHEDULE_SIZE)
+        return 0;
+    memset(weekly, 0, sizeof(*weekly));
+    for (day_index = 0; day_index < BACNET_WEEKLY_SCHEDULE_SIZE; ++day_index) {
+        json_t *entries = json_array_get(value, day_index);
+        size_t entry_index;
+        if (!json_is_array(entries)) return 0;
+        if (json_array_size(entries) > BACNET_DAILY_SCHEDULE_TIME_VALUES_SIZE)
+            return -1;
+        weekly->weeklySchedule[day_index].TV_Count = (uint16_t)json_array_size(entries);
+        for (entry_index = 0; entry_index < json_array_size(entries); ++entry_index) {
+            if (!json_schedule_time_value(
+                    json_array_get(entries, entry_index),
+                    &weekly->weeklySchedule[day_index].Time_Values[entry_index]))
+                return -1;
+        }
+    }
+    weekly->singleDay = false;
+    return 1;
+}
+
 static int json_calendar_entry(
     const json_t *value, BACNET_CALENDAR_ENTRY *entry)
 {
@@ -154,14 +197,33 @@ int avic_bacnet_server_encode_read_value(
     if (strcmp(kind, "null") == 0) {
         app.tag = BACNET_APPLICATION_TAG_NULL;
     } else if (strcmp(kind, "array") == 0 && json_is_array(payload)) {
-        for (i = 0; i < json_array_size(payload); ++i) {
-            int item_length = avic_bacnet_server_encode_read_value(
-                json_array_get(payload, i), buffer + used, capacity - used);
-            if (item_length <= 0 || (size_t)item_length > capacity - used)
-                return -1;
-            used += (size_t)item_length;
+        if (json_array_size(payload) == BACNET_WEEKLY_SCHEDULE_SIZE) {
+            BACNET_WEEKLY_SCHEDULE weekly = { 0 };
+            int weekly_status = json_weekly_schedule(payload, &weekly);
+            if (weekly_status < 0) return -1;
+            if (weekly_status > 0) {
+                app.tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
+                app.type.Weekly_Schedule = weekly;
+            } else {
+                for (i = 0; i < json_array_size(payload); ++i) {
+                    int item_length = avic_bacnet_server_encode_read_value(
+                        json_array_get(payload, i), buffer + used, capacity - used);
+                    if (item_length <= 0 || (size_t)item_length > capacity - used)
+                        return -1;
+                    used += (size_t)item_length;
+                }
+                return used <= (size_t)INT_MAX ? (int)used : -1;
+            }
+        } else {
+            for (i = 0; i < json_array_size(payload); ++i) {
+                int item_length = avic_bacnet_server_encode_read_value(
+                    json_array_get(payload, i), buffer + used, capacity - used);
+                if (item_length <= 0 || (size_t)item_length > capacity - used)
+                    return -1;
+                used += (size_t)item_length;
+            }
+            return used <= (size_t)INT_MAX ? (int)used : -1;
         }
-        return used <= (size_t)INT_MAX ? (int)used : -1;
     } else if (strcmp(kind, "bit_string") == 0 && json_is_array(payload)) {
         BACNET_BIT_STRING bits;
         if (json_array_size(payload) != 4u) return -1;
@@ -231,16 +293,8 @@ int avic_bacnet_server_encode_read_value(
         app.tag = BACNET_APPLICATION_TAG_DATERANGE;
     } else if (strcmp(kind, "schedule_time_value") == 0 && json_is_object(payload)) {
         BACNET_TIME_VALUE time_value = { 0 };
-        json_t *minute = json_object_get(payload, "minute_of_day");
-        json_t *schedule_value = json_object_get(payload, "value");
         int encoded_length;
-        if (!json_is_integer(minute) || json_integer_value(minute) < 0 ||
-            json_integer_value(minute) > 1439 ||
-            !json_schedule_primitive(schedule_value, &time_value.Value)) return -1;
-        time_value.Time.hour = (uint8_t)(json_integer_value(minute) / 60);
-        time_value.Time.min = (uint8_t)(json_integer_value(minute) % 60);
-        time_value.Time.sec = 0;
-        time_value.Time.hundredths = 0;
+        if (!json_schedule_time_value(payload, &time_value)) return -1;
         encoded_length = bacnet_time_value_encode(buffer, &time_value);
         return encoded_length > 0 && (size_t)encoded_length <= capacity
             ? encoded_length : -1;
