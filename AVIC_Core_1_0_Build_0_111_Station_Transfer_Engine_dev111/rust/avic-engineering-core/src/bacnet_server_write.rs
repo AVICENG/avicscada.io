@@ -10,6 +10,11 @@ use crate::bacnet_server_contract::{
     BacnetObjectId, BacnetPriority, BacnetServerDevice, BacnetServerError, BacnetServerValue,
     BacnetWriteOutcome,
 };
+use crate::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
+use crate::bacnet_server_file::{
+    validate_snapshot as validate_file_snapshot, BacnetFileContentSnapshot,
+    BacnetFileTransferError,
+};
 
 pub const BACNET_PROPERTY_PRESENT_VALUE: u32 = 85;
 pub const BACNET_DEFAULT_WRITE_PRIORITY: u8 = 16;
@@ -83,6 +88,10 @@ pub enum BacnetServerWriteError {
     ArrayIndexNotSupported,
     AuthorizationDenied(String),
     AuditUnavailable(String),
+    UnknownFileObject,
+    InvalidFileValue,
+    FileReadOnly,
+    FileTransfer(BacnetFileTransferError),
     Server(BacnetServerError),
 }
 
@@ -208,6 +217,237 @@ where
     audit(&audit_events).map_err(BacnetServerWriteError::AuditUnavailable)?;
     device.export_table = next_table;
     Ok(BacnetWritePropertyMultipleAck { results: acks })
+}
+
+
+/// Niagara BBacnetFileDescriptor WriteProperty authorization request.
+/// The Station file binding, not a caller-provided path, identifies the target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetFileWriteAuthorizationRequest {
+    pub principal_id: String,
+    pub station_id: String,
+    pub station_generation: u64,
+    pub lease_epoch: u64,
+    pub object: BacnetObjectId,
+    pub file_id: String,
+    pub property_id: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BacnetFileWriteAuditEvent {
+    pub principal_id: String,
+    pub station_id: String,
+    pub station_generation: u64,
+    pub lease_epoch: u64,
+    pub object: BacnetObjectId,
+    pub file_id: String,
+    pub property_id: u32,
+    pub previous_value: BacnetServerValue,
+    pub requested_value: BacnetServerValue,
+    pub resulting_content_revision: u64,
+}
+
+/// Only the Station store may persist this next descriptor/content pair.
+/// The C Worker must not ACK WriteProperty until both are durably committed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetFileDescriptorWriteCommit {
+    pub descriptor: crate::bacnet_server_contract::BacnetServerFileDescriptor,
+    pub snapshot: BacnetFileContentSnapshot,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BacnetFileDescriptorWriteRequest {
+    pub object: BacnetObjectId,
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub value: BacnetServerValue,
+}
+
+/// Niagara BBacnetFileDescriptor's writable properties are deliberately
+/// narrower than its readable Property_List: Description (28), Archive (13),
+/// Object_Name (77), and File_Size (42) only when set to zero. File_Size=0
+/// truncates the underlying file; all other File_Size values are rejected.
+pub fn write_file_descriptor_property<Authorize, Audit>(
+    device: &BacnetServerDevice,
+    snapshot: &BacnetFileContentSnapshot,
+    principal: &BacnetWritePrincipal,
+    request: BacnetFileDescriptorWriteRequest,
+    modification_date: BacnetCalendarDate,
+    modification_time: BacnetTime,
+    mut authorize: Authorize,
+    mut audit: Audit,
+) -> Result<BacnetFileDescriptorWriteCommit, BacnetServerWriteError>
+where
+    Authorize: FnMut(&BacnetFileWriteAuthorizationRequest) -> Result<(), String>,
+    Audit: FnMut(&BacnetFileWriteAuditEvent) -> Result<(), String>,
+{
+    if principal.principal_id.trim().is_empty() || principal.station_id.trim().is_empty() {
+        return Err(BacnetServerWriteError::InvalidPrincipal);
+    }
+    if principal.expected_station_generation == 0 || principal.lease_epoch == 0 {
+        return Err(BacnetServerWriteError::InvalidStationFence);
+    }
+    if request.array_index.is_some() {
+        return Err(BacnetServerWriteError::ArrayIndexNotSupported);
+    }
+    let current = device
+        .file_descriptors
+        .objects
+        .values()
+        .find(|file| file.id == request.object)
+        .ok_or(BacnetServerWriteError::UnknownFileObject)?;
+    current
+        .validate()
+        .map_err(BacnetServerWriteError::Server)?;
+    if current.file.station_id != principal.station_id
+        || current.file.generation != principal.expected_station_generation
+    {
+        return Err(BacnetServerWriteError::InvalidStationFence);
+    }
+    validate_file_snapshot(current, snapshot)
+        .map_err(BacnetServerWriteError::FileTransfer)?;
+
+    let (previous_value, requested_value, mut next_descriptor, mut next_snapshot) =
+        (match request.property_id {
+            13 => {
+                let BacnetServerValue::Boolean(value) = request.value.clone() else {
+                    return Err(BacnetServerWriteError::InvalidFileValue);
+                };
+                (
+                    BacnetServerValue::Boolean(current.archive),
+                    BacnetServerValue::Boolean(value),
+                    current.clone(),
+                    snapshot.clone(),
+                )
+            }
+            28 => {
+                let BacnetServerValue::Text(value) = request.value.clone() else {
+                    return Err(BacnetServerWriteError::InvalidFileValue);
+                };
+                (
+                    BacnetServerValue::Text(current.description.clone()),
+                    BacnetServerValue::Text(value),
+                    current.clone(),
+                    snapshot.clone(),
+                )
+            }
+            77 => {
+                let BacnetServerValue::Text(value) = request.value.clone() else {
+                    return Err(BacnetServerWriteError::InvalidFileValue);
+                };
+                if value.trim().is_empty() || value.len() > 255 {
+                    return Err(BacnetServerWriteError::InvalidFileValue);
+                }
+                if device.file_descriptors.objects.values().any(|other| {
+                    other.id != request.object && other.object_name == value
+                }) {
+                    return Err(BacnetServerWriteError::Server(
+                        BacnetServerError::DuplicateObjectName,
+                    ));
+                }
+                (
+                    BacnetServerValue::Text(current.object_name.clone()),
+                    BacnetServerValue::Text(value),
+                    current.clone(),
+                    snapshot.clone(),
+                )
+            }
+            42 => {
+                if current.read_only {
+                    return Err(BacnetServerWriteError::FileReadOnly);
+                }
+                if request.value != BacnetServerValue::Unsigned(0) {
+                    return Err(BacnetServerWriteError::InvalidFileValue);
+                }
+                modification_date
+                    .validate()
+                    .map_err(|_| BacnetServerWriteError::InvalidFileValue)?;
+                modification_time
+                    .validate()
+                    .map_err(|_| BacnetServerWriteError::InvalidFileValue)?;
+                let next_revision = current
+                    .content_revision
+                    .checked_add(1)
+                    .ok_or(BacnetServerWriteError::FileTransfer(
+                        BacnetFileTransferError::RevisionExhausted,
+                    ))?;
+                let mut next = snapshot.clone();
+                match current.access_method {
+                    crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream => {
+                        next.stream_data = Some(Vec::new());
+                        next.records = None;
+                    }
+                    crate::bacnet_server_contract::BacnetServerFileAccessMethod::Record => {
+                        next.stream_data = None;
+                        next.records = Some(Vec::new());
+                    }
+                }
+                next.content_revision = next_revision;
+                let mut descriptor = current.clone();
+                descriptor.file_size = 0;
+                descriptor.content_revision = next_revision;
+                descriptor.modification_date = modification_date;
+                descriptor.modification_time = modification_time;
+                (
+                    BacnetServerValue::Unsigned(
+                        u32::try_from(current.file_size)
+                            .map_err(|_| BacnetServerWriteError::InvalidFileValue)?,
+                    ),
+                    BacnetServerValue::Unsigned(0),
+                    descriptor,
+                    next,
+                )
+            }
+            _ => return Err(BacnetServerWriteError::UnsupportedProperty),
+        });
+
+    match request.property_id {
+        13 => {
+            let BacnetServerValue::Boolean(value) = requested_value else { unreachable!() };
+            next_descriptor.archive = value;
+        }
+        28 => {
+            let BacnetServerValue::Text(value) = requested_value.clone() else { unreachable!() };
+            next_descriptor.description = value;
+        }
+        77 => {
+            let BacnetServerValue::Text(value) = requested_value.clone() else { unreachable!() };
+            next_descriptor.object_name = value;
+        }
+        42 => {}
+        _ => unreachable!(),
+    }
+    next_descriptor
+        .validate()
+        .map_err(BacnetServerWriteError::Server)?;
+
+    let auth_request = BacnetFileWriteAuthorizationRequest {
+        principal_id: principal.principal_id.clone(),
+        station_id: principal.station_id.clone(),
+        station_generation: principal.expected_station_generation,
+        lease_epoch: principal.lease_epoch,
+        object: request.object,
+        file_id: current.file.file_id.clone(),
+        property_id: request.property_id,
+    };
+    authorize(&auth_request).map_err(BacnetServerWriteError::AuthorizationDenied)?;
+    let audit_event = BacnetFileWriteAuditEvent {
+        principal_id: principal.principal_id.clone(),
+        station_id: principal.station_id.clone(),
+        station_generation: principal.expected_station_generation,
+        lease_epoch: principal.lease_epoch,
+        object: request.object,
+        file_id: current.file.file_id.clone(),
+        property_id: request.property_id,
+        previous_value,
+        requested_value,
+        resulting_content_revision: next_descriptor.content_revision,
+    };
+    audit(&audit_event).map_err(BacnetServerWriteError::AuditUnavailable)?;
+    Ok(BacnetFileDescriptorWriteCommit {
+        descriptor: next_descriptor,
+        snapshot: next_snapshot,
+    })
 }
 
 #[cfg(test)]

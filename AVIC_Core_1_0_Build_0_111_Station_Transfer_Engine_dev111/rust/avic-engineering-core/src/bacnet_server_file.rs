@@ -120,7 +120,7 @@ fn file_descriptor(
         .ok_or(BacnetFileTransferError::UnknownFile)
 }
 
-fn validate_snapshot(
+pub(crate) fn validate_snapshot(
     file: &BacnetServerFileDescriptor,
     snapshot: &BacnetFileContentSnapshot,
 ) -> Result<(), BacnetFileTransferError> {
