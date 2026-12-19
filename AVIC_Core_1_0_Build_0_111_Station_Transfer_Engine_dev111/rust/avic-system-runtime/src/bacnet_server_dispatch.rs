@@ -198,6 +198,7 @@ impl BacnetServerRuntimeDispatcher {
                 .map_err(|error| format!("Station FileStore load failed: {:?}", error))
         }));
         let atomic_clock = modification_clock.clone();
+        let atomic_store = store.clone();
         self.file_write_commit = Some(Box::new(move |device, principal, snapshot, plan| {
             let binding = match &plan {
                 BacnetFileWritePlan::Stream { binding, .. }
@@ -218,7 +219,7 @@ impl BacnetServerRuntimeDispatcher {
             };
             let candidate = commit_write_file(descriptor, &snapshot, plan.clone(), date, time)
                 .map_err(|error| format!("Station BACnet File transition rejected: {:?}", error))?;
-            store
+            atomic_store
                 .commit_atomic_write(
                     principal,
                     object,
