@@ -529,7 +529,6 @@ fn read_schedule_property(
                     .map(BacnetReadPropertyValue::Array)
                     .ok_or(BacnetReadPropertyError::InvalidArrayIndex),
             }
-        },
         PROP_EXCEPTION_SCHEDULE => array_element(
             program
                 .exception_schedule
