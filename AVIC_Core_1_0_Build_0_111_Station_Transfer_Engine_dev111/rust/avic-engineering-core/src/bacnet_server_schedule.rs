@@ -331,7 +331,9 @@ mod tests {
             folder_id: None,
             revision: 1,
         }).unwrap();
-        assert_eq!(p.evaluate_at(date, 1, 400, &calendars), Ok(ScheduleValue::Boolean(true)));
+        // At minute 350 the weekly entry (06:00) has not fired, while the
+        // Calendar exception's 05:00 entry has; this proves exception selection.
+        assert_eq!(p.evaluate_at(date, 1, 350, &calendars), Ok(ScheduleValue::Boolean(true)));
     }
 
     #[test] fn exception_priority_selects_lowest_numeric_priority() {
