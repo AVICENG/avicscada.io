@@ -202,11 +202,10 @@ where
         });
     }
 
-    // Audit is durable/authoritative in the host service. Do not mutate the
-    // export model if any audit append fails.
-    audit(&audit_events).map_err(BacnetServerWriteError::AuditUnavailable)?;
-
+    // Finish every fallible model check before writing the durable audit.
+    // After the audit service accepts the batch, the final table swap cannot fail.
     next_table.validate()?;
+    audit(&audit_events).map_err(BacnetServerWriteError::AuditUnavailable)?;
     device.export_table = next_table;
     Ok(BacnetWritePropertyMultipleAck { results: acks })
 }
