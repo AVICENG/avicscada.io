@@ -229,25 +229,41 @@ pub struct BacnetScheduleExportTable {
 
 impl Default for BacnetScheduleExportTable {
     fn default() -> Self {
-        Self { schema_version: BACNET_RESOURCE_SCHEMA_VERSION, descriptors: BTreeMap::new() }
+        Self {
+            schema_version: BACNET_RESOURCE_SCHEMA_VERSION,
+            descriptors: BTreeMap::new(),
+        }
     }
 }
 
 impl BacnetScheduleExportTable {
-    pub fn insert(&mut self, descriptor: BacnetScheduleExportDescriptor) -> Result<(), BacnetResourceError> {
+    pub fn insert(
+        &mut self,
+        descriptor: BacnetScheduleExportDescriptor,
+    ) -> Result<(), BacnetResourceError> {
         descriptor.validate()?;
         if self.descriptors.contains_key(&descriptor.object_instance) {
             return Err(BacnetResourceError::DuplicateObjectInstance);
         }
-        if self.descriptors.values().any(|existing| existing.object_name == descriptor.object_name) {
+        if self
+            .descriptors
+            .values()
+            .any(|existing| existing.object_name == descriptor.object_name)
+        {
             return Err(BacnetResourceError::DuplicateObjectName);
         }
-        self.descriptors.insert(descriptor.object_instance, descriptor);
+        self.descriptors
+            .insert(descriptor.object_instance, descriptor);
         Ok(())
     }
 
-    pub fn remove(&mut self, instance: u32) -> Result<BacnetScheduleExportDescriptor, BacnetResourceError> {
-        self.descriptors.remove(&instance).ok_or(BacnetResourceError::UnknownObject)
+    pub fn remove(
+        &mut self,
+        instance: u32,
+    ) -> Result<BacnetScheduleExportDescriptor, BacnetResourceError> {
+        self.descriptors
+            .remove(&instance)
+            .ok_or(BacnetResourceError::UnknownObject)
     }
 
     pub fn validate(&self) -> Result<(), BacnetResourceError> {
@@ -282,9 +298,16 @@ impl Default for BacnetHistoryExportTable {
 }
 
 impl BacnetHistoryExportTable {
-    pub fn insert(&mut self, descriptor: BacnetHistoryExportDescriptor) -> Result<(), BacnetResourceError> {
+    pub fn insert(
+        &mut self,
+        descriptor: BacnetHistoryExportDescriptor,
+    ) -> Result<(), BacnetResourceError> {
         descriptor.validate()?;
-        let key = format!("{}:{}", descriptor.log_kind.object_type_id(), descriptor.object_instance);
+        let key = format!(
+            "{}:{}",
+            descriptor.log_kind.object_type_id(),
+            descriptor.object_instance
+        );
         if self.descriptors.contains_key(&key) {
             return Err(BacnetResourceError::DuplicateObjectInstance);
         }
@@ -295,8 +318,14 @@ impl BacnetHistoryExportTable {
         Ok(())
     }
 
-    pub fn remove(&mut self, kind: BacnetTrendLogKind, instance: u32) -> Result<BacnetHistoryExportDescriptor, BacnetResourceError> {
-        self.descriptors.remove(&format!("{}:{}", kind.object_type_id(), instance)).ok_or(BacnetResourceError::UnknownObject)
+    pub fn remove(
+        &mut self,
+        kind: BacnetTrendLogKind,
+        instance: u32,
+    ) -> Result<BacnetHistoryExportDescriptor, BacnetResourceError> {
+        self.descriptors
+            .remove(&format!("{}:{}", kind.object_type_id(), instance))
+            .ok_or(BacnetResourceError::UnknownObject)
     }
 
     pub fn validate(&self) -> Result<(), BacnetResourceError> {
@@ -306,7 +335,13 @@ impl BacnetHistoryExportTable {
         let mut names = std::collections::BTreeSet::new();
         for (key, descriptor) in &self.descriptors {
             descriptor.validate()?;
-            if key != &format!("{}:{}", descriptor.log_kind.object_type_id(), descriptor.object_instance) {
+            if key
+                != &format!(
+                    "{}:{}",
+                    descriptor.log_kind.object_type_id(),
+                    descriptor.object_instance
+                )
+            {
                 return Err(BacnetResourceError::ObjectKeyMismatch);
             }
             if !names.insert(descriptor.object_name.as_str()) {
@@ -347,7 +382,11 @@ mod tests {
             description: String::new(),
             source_mode: BacnetScheduleSourceMode::StationSchedule,
             data_type: BacnetScheduleDataType::Boolean,
-            binding: BacnetScheduleBinding { station_id: "station".into(), schedule_id: "weekly".into(), generation: 1 },
+            binding: BacnetScheduleBinding {
+                station_id: "station".into(),
+                schedule_id: "weekly".into(),
+                generation: 1,
+            },
             folder_id: None,
             property_revision: 1,
         }
@@ -359,8 +398,16 @@ mod tests {
             object_name: format!("log-{instance}"),
             description: String::new(),
             log_kind: kind,
-            record_mode: if kind == BacnetTrendLogKind::TrendLog { BacnetHistoryRecordMode::TimestampedValue } else { BacnetHistoryRecordMode::TimestampedMultiValue },
-            histories: vec![BacnetHistoryBinding { station_id: "station".into(), history_id: id.into(), generation: 2 }],
+            record_mode: if kind == BacnetTrendLogKind::TrendLog {
+                BacnetHistoryRecordMode::TimestampedValue
+            } else {
+                BacnetHistoryRecordMode::TimestampedMultiValue
+            },
+            histories: vec![BacnetHistoryBinding {
+                station_id: "station".into(),
+                history_id: id.into(),
+                generation: 2,
+            }],
             buffer_size: 1000,
             stop_when_full: false,
             enable: true,
@@ -384,10 +431,16 @@ mod tests {
     fn station_schedule_rejects_null_datatype_and_stale_generation() {
         let mut descriptor = schedule(1, "schedule");
         descriptor.data_type = BacnetScheduleDataType::Null;
-        assert_eq!(descriptor.validate(), Err(BacnetResourceError::InvalidScheduleDataType));
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetResourceError::InvalidScheduleDataType)
+        );
         descriptor.data_type = BacnetScheduleDataType::Boolean;
         descriptor.binding.generation = 0;
-        assert_eq!(descriptor.validate(), Err(BacnetResourceError::InvalidBinding));
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetResourceError::InvalidBinding)
+        );
     }
 
     #[test]
@@ -406,30 +459,52 @@ mod tests {
     fn trend_log_multiple_requires_multiple_record_shape() {
         let mut descriptor = history(BacnetTrendLogKind::TrendLogMultiple, 4, "zone-temp");
         descriptor.record_mode = BacnetHistoryRecordMode::TimestampedValue;
-        assert_eq!(descriptor.validate(), Err(BacnetResourceError::HistoryShapeMismatch));
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetResourceError::HistoryShapeMismatch)
+        );
     }
 
     #[test]
     fn history_exports_reject_duplicate_sources_and_invalid_capacity() {
         let mut descriptor = history(BacnetTrendLogKind::TrendLogMultiple, 4, "zone-temp");
         descriptor.histories.push(descriptor.histories[0].clone());
-        assert_eq!(descriptor.validate(), Err(BacnetResourceError::DuplicateHistoryBinding));
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetResourceError::DuplicateHistoryBinding)
+        );
         descriptor.histories.pop();
         descriptor.buffer_size = 0;
-        assert_eq!(descriptor.validate(), Err(BacnetResourceError::InvalidBufferSize));
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetResourceError::InvalidBufferSize)
+        );
     }
 
     #[test]
     fn schedule_and_history_tables_reject_duplicate_ids_and_names() {
         let mut schedules = BacnetScheduleExportTable::default();
         schedules.insert(schedule(1, "same")).unwrap();
-        assert_eq!(schedules.insert(schedule(1, "other")), Err(BacnetResourceError::DuplicateObjectInstance));
-        assert_eq!(schedules.insert(schedule(2, "same")), Err(BacnetResourceError::DuplicateObjectName));
+        assert_eq!(schedules.insert(schedule(1, "other")),
+            Err(BacnetResourceError::DuplicateObjectInstance)
+        );
+        assert_eq!(
+            schedules.insert(schedule(2, "same")),
+            Err(BacnetResourceError::DuplicateObjectName)
+        );
 
         let mut histories = BacnetHistoryExportTable::default();
-        histories.insert(history(BacnetTrendLogKind::TrendLog, 1, "h1")).unwrap();
-        assert_eq!(histories.insert(history(BacnetTrendLogKind::TrendLog, 1, "h2")), Err(BacnetResourceError::DuplicateObjectInstance));
-        assert_eq!(histories.insert(history(BacnetTrendLogKind::TrendLogMultiple, 2, "h3")), Ok(()));
+        histories
+            .insert(history(BacnetTrendLogKind::TrendLog, 1, "h1"))
+            .unwrap();
+        assert_eq!(
+            histories.insert(history(BacnetTrendLogKind::TrendLog, 1, "h2")),
+            Err(BacnetResourceError::DuplicateObjectInstance)
+        );
+        assert_eq!(
+            histories.insert(history(BacnetTrendLogKind::TrendLogMultiple, 2, "h3")),
+            Ok(())
+        );
         assert_eq!(histories.validate(), Ok(()));
     }
 
@@ -442,7 +517,9 @@ mod tests {
         assert_eq!(decoded, schedules);
 
         let mut histories = BacnetHistoryExportTable::default();
-        histories.insert(history(BacnetTrendLogKind::TrendLog, 9, "history")).unwrap();
+        histories
+            .insert(history(BacnetTrendLogKind::TrendLog, 9, "history"))
+            .unwrap();
         let encoded = serde_json::to_string(&histories).unwrap();
         let decoded: BacnetHistoryExportTable = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, histories);
