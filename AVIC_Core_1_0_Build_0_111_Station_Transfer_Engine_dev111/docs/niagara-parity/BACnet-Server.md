@@ -319,3 +319,8 @@ Device Object properties currently resolved include Object_Identifier, Object_Na
 Exported point objects currently resolve Object_Identifier, Object_Name, Object_Type, Description, Present_Value, Out_Of_Service, Status_Flags, configured Units, Priority_Array and Relinquish_Default. Priority_Array supports whole-array, length and one-based slot reads. Properties without an authoritative value in the engineering model are reported unsupported rather than fabricated.
 
 This is the Rust resolution layer, not an APDU server: inbound confirmed ReadProperty dispatch, BACnet Error encoding, response segmentation and the C Worker callback remain to be integrated and tested against a BACnet client.
+
+
+### ReadPropertyMultiple resolution contract
+
+The same Rust resolver now accepts BACnet ReadAccessSpecifications containing one object and multiple property references. It returns one ordered result per requested property and preserves property-level Error outcomes alongside successful siblings, as required for ReadPropertyMultiple response construction. Requests are bounded to 256 object specifications and 4,096 property results to prevent unbounded allocation. Empty specifications and empty property lists are rejected. The C Worker still needs inbound RPM callback dispatch and BACnet APDU encoding/segmentation.
