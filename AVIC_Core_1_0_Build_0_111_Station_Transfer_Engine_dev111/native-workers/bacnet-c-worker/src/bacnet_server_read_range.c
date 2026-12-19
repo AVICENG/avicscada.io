@@ -200,9 +200,10 @@ static int encode_read_range_ack(
         json_object_get(value, "first_sequence_number") : NULL;
     json_t *first_item = value ? json_object_get(value, "first_item") : NULL;
     json_t *last_item = value ? json_object_get(value, "last_item") : NULL;
-    uint8_t application_data[MAX_APDU] = { 0 };
+    uint8_t application_data[MAX_APDU - 32] = { 0 };
     size_t application_length = 0;
     size_t record_count;
+    size_t application_capacity;
     size_t i;
     BACNET_READ_RANGE_DATA ack = { 0 };
     uint8_t encoded[MAX_PDU];
@@ -216,6 +217,10 @@ static int encode_read_range_ack(
         return 0;
     }
     record_count = json_array_size(records);
+    application_capacity = capacity > 32u ? capacity - 32u : 0u;
+    if (application_capacity > sizeof(application_data)) {
+        application_capacity = sizeof(application_data);
+    }
     ack.object_type = request->object_type;
     ack.object_instance = request->object_instance;
     ack.object_property = request->object_property;
@@ -237,7 +242,7 @@ static int encode_read_range_ack(
                 json_array_get(records, i), &record_length)) {
             return 0;
         }
-        if (record_length > sizeof(application_data) - application_length) {
+        if (record_length > application_capacity - application_length) {
             bitstring_set_bit(&ack.ResultFlags, RESULT_FLAG_MORE_ITEMS, true);
             break;
         }
@@ -247,6 +252,10 @@ static int encode_read_range_ack(
     }
     if (ack.ItemCount < record_count) {
         bitstring_set_bit(&ack.ResultFlags, RESULT_FLAG_MORE_ITEMS, true);
+        bitstring_set_bit(&ack.ResultFlags, RESULT_FLAG_LAST_ITEM, false);
+    }
+    if (ack.ItemCount == 0u) {
+        bitstring_set_bit(&ack.ResultFlags, RESULT_FLAG_FIRST_ITEM, false);
         bitstring_set_bit(&ack.ResultFlags, RESULT_FLAG_LAST_ITEM, false);
     }
     ack.application_data = application_data;

@@ -168,8 +168,12 @@ static void handler_read_range_rust(
     json_t *outcome;
     int dispatch_status;
     int encoded_length;
+    size_t max_response_length;
 
     if (!service_data || !source_endpoint(source, source_ip, &source_port)) return;
+    max_response_length = service_data->max_resp > 0
+        ? (size_t)service_data->max_resp : (size_t)MAX_APDU;
+    if (max_response_length > MAX_APDU) max_response_length = MAX_APDU;
     if (!active_publisher || !service_request || service_length == 0 ||
         service_data->segmented_message) {
         encoded_length = abort_encode_apdu(
@@ -183,7 +187,7 @@ static void handler_read_range_rust(
     }
     dispatch_status = avic_bacnet_server_read_range_dispatch(
         active_publisher, service_data->invoke_id, source_ip, source_port,
-        service_request, service_length, response_apdu, sizeof(response_apdu),
+        service_request, service_length, response_apdu, max_response_length,
         &response_length, &rpc_response);
     if (dispatch_status == 2) {
         (void)send_response(source, service_data, SERVICE_CONFIRMED_READ_RANGE,
