@@ -296,3 +296,8 @@ The buffer rejects non-increasing sequence numbers and validates inclusive time 
 ### Station runtime materialization of Log Export descriptors
 
 The runtime buffer table can now atomically materialize the complete validated Niagara Log Export descriptor table. It retains existing runtime state and stages all new buffers in a temporary table; any duplicate object family/instance or invalid descriptor aborts without partially changing the live table. Removal is keyed by BACnet object family plus instance so TrendLog and TrendLogMultiple with the same instance number remain distinct. This is the descriptor-to-runtime construction boundary; it does not yet subscribe to the Station History service automatically.
+
+
+### Niagara Log Export manager lifecycle correction
+
+The Log Export manager operation catalog now exposes both Create and Delete for TrendLog exports, alongside the existing Create/Delete History Export operations. The parity test asserts both lifecycle commands are attached to the Niagara Log Export manager. These remain Rust engineering-manager operations and intentionally do not dispatch directly to the C protocol worker.
