@@ -549,7 +549,9 @@ fn read_property_validated(
 ) -> Result<BacnetReadPropertyAck, BacnetReadPropertyError> {
     let value =
         if request.object.object_type == 8 && request.object.instance == device.device_instance {
-            if request.array_index.is_some() && request.property_id != PROP_OBJECT_LIST {
+            if request.array_index.is_some()
+                && !matches!(request.property_id, PROP_OBJECT_LIST | PROP_PROPERTY_LIST)
+            {
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
             }
             read_device_property(device, request)?
@@ -580,7 +582,9 @@ fn read_property_validated(
             }
             read_schedule_property(device, request)?
         } else if let Ok(object) = device.export_table.get(request.object) {
-            if request.array_index.is_some() && request.property_id != PROP_PRIORITY_ARRAY {
+            if request.array_index.is_some()
+                && !matches!(request.property_id, PROP_PRIORITY_ARRAY | PROP_PROPERTY_LIST)
+            {
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
             }
             read_export_property(object, request)?
