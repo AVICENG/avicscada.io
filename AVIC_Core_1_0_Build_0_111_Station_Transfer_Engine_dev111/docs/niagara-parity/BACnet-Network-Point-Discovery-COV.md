@@ -16,6 +16,17 @@ Important: getDnets(portId) excludes routes owned by that same port, returning r
 
 BBacnetNetworkLayer adds routing orchestration above the table: direct-network/port lookup, remote traffic forwarding, router discovery (Who-Is-Router-To-Network / I-Am-Router-To-Network), pending DNET requests, route connection setup, and route status messages such as busy, available, reject and disconnect. Router entries carry status and last-update time; the router entry class has a 30-second busy timeout. Routing-enabled and maintain-routing-enabled are separate controls, as are minimum router update interval, router discovery timeout and router-entry lifetime. These are not interchangeable booleans.
 
+### Router message behavior extracted
+
+- Who-Is-Router-To-Network is ignored when routing is disabled. A request for a directly connected network is answered with I-Am-Router-To-Network on the requesting source network, except when the request originates on that same network. A request for a remote network is answered from a known route only when that route is not on the incoming port. If no route is known, the request may be forwarded to the other active ports.
+- A request without a specific DNET asks for reachable remote networks; the router table's getDnets(incomingPortId) result is returned in I-Am-Router-To-Network.
+- I-Am-Router-To-Network validates the advertised networks against local network configuration. If invalid and maintain-routing is false, Niagara disables routing rather than accepting an inconsistent topology. Valid advertisements update routes as OK, release pending NPDUs for those DNETs, and propagate the router advertisement to other healthy ports.
+- I-Could-Be-Router-To-Network records the route with routerNotConnected status; it is not treated as an active usable route.
+- Reject-Message-To-Network changes the matching route status: reject reason 1 marks routerUnavailable, reason 2 marks routerBusy; reason 3 is treated specially and does not take either transition.
+- Router busy/available messages have dedicated handlers and route states. A busy route is time-bounded (30 seconds in BBacnetRouterEntry); it must not be interpreted as permanent route deletion.
+- Pending application/network packets for an unresolved DNET are held until route discovery completes, then drained for that DNET. AVIC should bound this pending queue and surface expiry/failure rather than silently dropping traffic.
+- Network Number Is / What-Is-Network-Number are distinct from router discovery. Local port announcement and remote route discovery must not be merged into one “network found” state.
+
 ## Point discovery
 
 BDiscoveryPoint carries object name, object identifier, property identifier, optional array index, value, facets, point-type hint and description. BBacnetDiscoverPointsJob exposes separate discover, discoverFacets and checkForPriorityArray operations.
