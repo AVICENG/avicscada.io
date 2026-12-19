@@ -131,7 +131,11 @@ where
         std::slice::from_ref(&request),
         &mut authorize,
         &mut audit,
-    )?;
+    )
+    .map_err(|error| match error {
+        BacnetServerWriteError::WriteMultipleItemFailed { error, .. } => *error,
+        other => other,
+    })?;
     ack.results
         .into_iter()
         .next()
@@ -1028,4 +1032,35 @@ mod tests {
             Err(BacnetServerWriteError::ArrayIndexNotSupported)
         );
     }
+    #[test]
+    fn write_property_multiple_preserves_first_failed_item_reference() {
+        let mut device = device();
+        let bad = BacnetWritePropertyRequest {
+            property_id: 28,
+            ..request(BacnetServerValue::Real(21.0), None)
+        };
+        let error = write_property_multiple(
+            &mut device,
+            &principal(),
+            &[request(BacnetServerValue::Real(20.0), None), bad],
+            |_| Ok(()),
+            |_| Ok(()),
+        ).unwrap_err();
+        assert!(matches!(
+            error,
+            BacnetServerWriteError::WriteMultipleItemFailed {
+                index: 1,
+                object: BacnetObjectId { object_type: 2, instance: 7 },
+                property_id: 28,
+                array_index: None,
+                error,
+            } if matches!(*error, BacnetServerWriteError::UnsupportedProperty)
+        ));
+        assert_eq!(
+            device.export_table.get(BacnetObjectId { object_type: 2, instance: 7 })
+                .unwrap().present_value,
+            BacnetServerValue::Real(18.0)
+        );
+    }
+
 }
