@@ -6,8 +6,11 @@
 //! plus trusted Station file metadata. It does not infer unavailable metadata
 //! and does not claim to reproduce the unextracted Java manager controller.
 
-use crate::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice, BacnetServerFileBinding};
+use crate::bacnet_server_contract::{
+    BacnetObjectId, BacnetServerDevice, BacnetServerFileBinding, BACNET_MAX_OBJECT_INSTANCE,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -262,6 +265,7 @@ mod tests {
             Err(BacnetFileManagerError::DuplicateMetadata)
         );
     }
+
     #[test]
     fn allocates_first_free_instance_across_file_exports() {
         let mut device = device();
