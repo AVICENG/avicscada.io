@@ -793,6 +793,16 @@ mod tests {
     }
 
     #[test]
+    fn auxiliary_niagara_object_types_match_bacnet_protocol_identifiers() {
+        assert_eq!(BacnetServerAuxObjectType::Calendar.protocol_id(), 6);
+        assert_eq!(BacnetServerAuxObjectType::EventEnrollment.protocol_id(), 9);
+        assert_eq!(BacnetServerAuxObjectType::NotificationClass.protocol_id(), 15);
+        assert_eq!(BacnetServerAuxObjectType::Schedule.protocol_id(), 17);
+        assert_eq!(BacnetServerAuxObjectType::TrendLog.protocol_id(), 20);
+        assert_eq!(BacnetServerAuxObjectType::TrendLogMultiple.protocol_id(), 27);
+    }
+
+    #[test]
     fn auxiliary_niagara_server_objects_join_device_object_list() {
         let mut device = BacnetServerDevice {
             device_instance: 1234,
