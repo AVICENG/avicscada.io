@@ -232,7 +232,7 @@ pub fn prepare_write_file(
         | BacnetFileWriteRequest::Record { object, .. } => *object,
     };
     let file = file_descriptor(device, object)?;
-    if matches!(request, BacnetFileWriteRequest::Record { .. }) {
+    if matches!(&request, BacnetFileWriteRequest::Record { .. }) {
         // Niagara FileHandler rejects Record Access before invoking the file.
         return Err(BacnetFileTransferError::AccessMethodMismatch);
     }
