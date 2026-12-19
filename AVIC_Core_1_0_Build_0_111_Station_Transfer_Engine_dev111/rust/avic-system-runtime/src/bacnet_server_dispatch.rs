@@ -358,6 +358,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             BacnetServerRpcService::ReadPropertyMultiple => "read_property_multiple",
             BacnetServerRpcService::WriteProperty => "write_property",
             BacnetServerRpcService::WritePropertyMultiple => "write_property_multiple",
+            BacnetServerRpcService::ReadRange => "read_range",
             BacnetServerRpcService::AtomicReadFile => {
                 let file_request = match serde_json::from_value::<BacnetFileReadRequest>(
                     request.decoded_request.clone(),
