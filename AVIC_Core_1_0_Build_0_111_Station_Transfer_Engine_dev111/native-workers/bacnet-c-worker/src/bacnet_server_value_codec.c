@@ -108,8 +108,17 @@ static int json_schedule_time_value(
     minute = json_object_get((json_t *)value, "minute_of_day");
     schedule_value = json_object_get((json_t *)value, "value");
     if (!json_is_integer(minute) || json_integer_value(minute) < 0 ||
-        json_integer_value(minute) > 1439 ||
-        !json_schedule_primitive(schedule_value, &time_value->Value)) return 0;
+        json_integer_value(minute) > 1439) {
+        fprintf(stderr, "schedule minute invalid: integer=%d\\n", json_is_integer(minute));
+        return 0;
+    }
+    if (!json_schedule_primitive(schedule_value, &time_value->Value)) {
+        const char *value_kind = json_is_object(schedule_value)
+            ? json_string_value(json_object_get(schedule_value, "kind")) : NULL;
+        fprintf(stderr, "schedule primitive invalid: kind=%s\\n",
+            value_kind ? value_kind : "(null)");
+        return 0;
+    }
     time_value->Time.hour = (uint8_t)(json_integer_value(minute) / 60);
     time_value->Time.min = (uint8_t)(json_integer_value(minute) % 60);
     time_value->Time.sec = 0;
