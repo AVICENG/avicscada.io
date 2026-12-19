@@ -125,8 +125,6 @@ avic_bacnet_file_encode_status_t avic_bacnet_encode_atomic_read_file_ack(
         ack->file_data_length > (size_t)MAX_NPDU - 32u) {
         return AVIC_BACNET_FILE_ENCODE_TRANSFER_TOO_LARGE;
     }
-    data.object_type = (BACNET_OBJECT_TYPE)ack->object_type;
-    data.object_instance = ack->object_instance;
     data.access = FILE_STREAM_ACCESS;
     data.type.stream.fileStartPosition = (int32_t)ack->start_position;
     data.type.stream.requestedOctetCount =
@@ -169,8 +167,6 @@ avic_bacnet_file_encode_status_t avic_bacnet_encode_atomic_write_file_ack(
     }
 
     memset(&data, 0, sizeof(data));
-    data.object_type = (BACNET_OBJECT_TYPE)ack->object_type;
-    data.object_instance = ack->object_instance;
     data.access = FILE_STREAM_ACCESS;
     data.type.stream.fileStartPosition = (int32_t)ack->start_position;
 

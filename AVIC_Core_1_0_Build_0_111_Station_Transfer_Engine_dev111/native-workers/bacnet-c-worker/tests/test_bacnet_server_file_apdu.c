@@ -164,8 +164,6 @@ static void test_read_ack_encoding_round_trips_rust_response(void)
 {
     static const uint8_t payload[] = { 0xA1, 0xB2, 0xC3 };
     avic_bacnet_file_read_ack_t ack = {
-        .object_type = OBJECT_FILE,
-        .object_instance = 44,
         .start_position = 9,
         .file_data = payload,
         .file_data_length = sizeof(payload),
@@ -183,8 +181,6 @@ static void test_read_ack_encoding_round_trips_rust_response(void)
     assert(arf_ack_decode_apdu(
                apdu, (unsigned)encoded_length, &invoke_id, &decoded) > 0);
     assert(invoke_id == 71);
-    assert(decoded.object_type == OBJECT_FILE);
-    assert(decoded.object_instance == 44);
     assert(decoded.type.stream.fileStartPosition == 9);
     assert(decoded.endOfFile);
     assert(octetstring_length(&decoded.fileData[0]) == sizeof(payload));
@@ -197,8 +193,6 @@ static void test_read_ack_encoding_round_trips_rust_response(void)
 static void test_write_ack_encoding_round_trips_rust_response(void)
 {
     avic_bacnet_file_write_ack_t ack = {
-        .object_type = OBJECT_FILE,
-        .object_instance = 45,
         .start_position = 17
     };
     BACNET_ATOMIC_WRITE_FILE_DATA decoded = { 0 };
@@ -213,24 +207,18 @@ static void test_write_ack_encoding_round_trips_rust_response(void)
     assert(awf_ack_decode_apdu(
                apdu, (unsigned)encoded_length, &invoke_id, &decoded) > 0);
     assert(invoke_id == 72);
-    assert(decoded.object_type == OBJECT_FILE);
-    assert(decoded.object_instance == 45);
     assert(decoded.type.stream.fileStartPosition == 17);
 }
 
 static void test_ack_encoders_reject_invalid_bounds(void)
 {
     avic_bacnet_file_read_ack_t read_ack = {
-        .object_type = OBJECT_FILE,
-        .object_instance = 1,
         .start_position = 0,
         .file_data = NULL,
         .file_data_length = 0,
         .end_of_file = 1
     };
     avic_bacnet_file_write_ack_t write_ack = {
-        .object_type = OBJECT_FILE,
-        .object_instance = 1,
         .start_position = (uint32_t)INT32_MAX + 1u
     };
     uint8_t apdu[8] = { 0 };

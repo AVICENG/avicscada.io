@@ -48,9 +48,9 @@ typedef enum {
     AVIC_BACNET_FILE_ENCODE_FAILED
 } avic_bacnet_file_encode_status_t;
 
+/* Atomic File ACK payloads do not repeat the Object Identifier; it is
+ * correlated with the original confirmed request/invoke ID. */
 typedef struct {
-    uint16_t object_type;
-    uint32_t object_instance;
     uint32_t start_position;
     const uint8_t *file_data;
     size_t file_data_length;
@@ -58,8 +58,6 @@ typedef struct {
 } avic_bacnet_file_read_ack_t;
 
 typedef struct {
-    uint16_t object_type;
-    uint32_t object_instance;
     uint32_t start_position;
 } avic_bacnet_file_write_ack_t;
 
