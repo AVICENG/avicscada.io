@@ -8,7 +8,7 @@
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
-        fprintf(stderr, "%s:%d: check failed: %s\\n", __FILE__, __LINE__, #condition); \
+        fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #condition); \
         return 0; \
     } \
 } while (0)
@@ -19,7 +19,7 @@ static int encode_json(const char *json, uint8_t *buffer, size_t capacity)
     json_t *value = json_loads(json, 0, &error);
     int length;
     if (!value) {
-        fprintf(stderr, "invalid test JSON at line %d: %s\\n", error.line, error.text);
+        fprintf(stderr, "invalid test JSON at line %d: %s\n", error.line, error.text);
         return -1;
     }
     length = avic_bacnet_server_encode_read_value(value, buffer, capacity);
@@ -32,9 +32,9 @@ static int test_date_time_round_trip(void)
     uint8_t buffer[MAX_APDU];
     BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
     const char *json =
-        "{\\"kind\\":\\"date_time\\",\\"value\\":{"
-        "\\"date\\":{\\"year\\":126,\\"month\\":12,\\"day\\":19,\\"weekday\\":6},"
-        "\\"time\\":{\\"hour\\":14,\\"minute\\":35,\\"second\\":42,\\"hundredths\\":25}}}";
+        "{\"kind\":\"date_time\",\"value\":{"
+        "\"date\":{\"year\":126,\"month\":12,\"day\":19,\"weekday\":6},"
+        "\"time\":{\"hour\":14,\"minute\":35,\"second\":42,\"hundredths\":25}}}";
     int length = encode_json(json, buffer, sizeof(buffer));
     CHECK(length > 0);
     CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
@@ -53,13 +53,13 @@ static int test_date_time_round_trip(void)
 static int test_calendar_entry_choices(void)
 {
     static const char *const values[] = {
-        "{\\"kind\\":\\"calendar_entry\\",\\"value\\":{\\"kind\\":\\"date\\","
-        "\\"date\\":{\\"year\\":126,\\"month\\":12,\\"day\\":19,\\"weekday\\":6}}}",
-        "{\\"kind\\":\\"calendar_entry\\",\\"value\\":{\\"kind\\":\\"date_range\\","
-        "\\"start\\":{\\"year\\":126,\\"month\\":12,\\"day\\":19,\\"weekday\\":255},"
-        "\\"end\\":{\\"year\\":126,\\"month\\":12,\\"day\\":25,\\"weekday\\":255}}}",
-        "{\\"kind\\":\\"calendar_entry\\",\\"value\\":{\\"kind\\":\\"week_n_day\\","
-        "\\"month\\":12,\\"week\\":3,\\"weekday\\":5}}"
+        "{\"kind\":\"calendar_entry\",\"value\":{\"kind\":\"date\","
+        "\"date\":{\"year\":126,\"month\":12,\"day\":19,\"weekday\":6}}}",
+        "{\"kind\":\"calendar_entry\",\"value\":{\"kind\":\"date_range\","
+        "\"start\":{\"year\":126,\"month\":12,\"day\":19,\"weekday\":255},"
+        "\"end\":{\"year\":126,\"month\":12,\"day\":25,\"weekday\":255}}}",
+        "{\"kind\":\"calendar_entry\",\"value\":{\"kind\":\"week_n_day\","
+        "\"month\":12,\"week\":3,\"weekday\":5}}"
     };
     static const uint8_t expected_tags[] = {
         BACNET_CALENDAR_DATE,
@@ -97,9 +97,9 @@ static int test_schedule_date_range_and_time_value(void)
     BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
     BACNET_TIME_VALUE time_value = { 0 };
     int length = encode_json(
-        "{\\"kind\\":\\"schedule_date_range\\",\\"value\\":{"
-        "\\"start\\":{\\"year\\":2026,\\"month\\":12,\\"day\\":19},"
-        "\\"end\\":{\\"year\\":2026,\\"month\\":12,\\"day\\":25}}}",
+        "{\"kind\":\"schedule_date_range\",\"value\":{"
+        "\"start\":{\"year\":2026,\"month\":12,\"day\":19},"
+        "\"end\":{\"year\":2026,\"month\":12,\"day\":25}}}",
         buffer, sizeof(buffer));
     CHECK(length > 0);
     CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
@@ -109,9 +109,9 @@ static int test_schedule_date_range_and_time_value(void)
     CHECK(decoded.type.Date_Range.enddate.day == 25);
 
     length = encode_json(
-        "{\\"kind\\":\\"schedule_time_value\\",\\"value\\":{"
-        "\\"minute_of_day\\":615,\\"value\\":{"
-        "\\"kind\\":\\"real\\",\\"value\\":22.5}}}",
+        "{\"kind\":\"schedule_time_value\",\"value\":{"
+        "\"minute_of_day\":615,\"value\":{"
+        "\"kind\":\"real\",\"value\":22.5}}}",
         buffer, sizeof(buffer));
     CHECK(length > 0);
     CHECK(bacnet_time_value_decode(buffer, length, &time_value) == length);
@@ -121,8 +121,8 @@ static int test_schedule_date_range_and_time_value(void)
     CHECK(time_value.Value.type.Real == 22.5f);
 
     length = encode_json(
-        "{\\"kind\\":\\"schedule_value\\",\\"value\\":{"
-        "\\"kind\\":\\"boolean\\",\\"value\\":true}}",
+        "{\"kind\":\"schedule_value\",\"value\":{"
+        "\"kind\":\"boolean\",\"value\":true}}",
         buffer, sizeof(buffer));
     CHECK(length > 0);
     CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
@@ -136,10 +136,10 @@ static int test_weekly_schedule_encoding(void)
     uint8_t buffer[MAX_APDU];
     BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
     int length = encode_json(
-        "{\\"kind\\":\\"array\\",\\"value\\":["
-        "[{\\"kind\\":\\"schedule_time_value\\",\\"value\\":{"
-        "\\"minute_of_day\\":360,\\"value\\":{\\"kind\\":\\"real\\","
-        "\\"value\\":20.5}}}],[],[],[],[],[],[]]}",
+        "{\"kind\":\"array\",\"value\":["
+        "[{\"kind\":\"schedule_time_value\",\"value\":{"
+        "\"minute_of_day\":360,\"value\":{\"kind\":\"real\","
+        "\"value\":20.5}}}],[],[],[],[],[],[]]}",
         buffer, sizeof(buffer));
     CHECK(length > 0);
     CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
@@ -158,14 +158,14 @@ static int test_schedule_exception_and_target_reference(void)
     uint8_t buffer[MAX_APDU];
     BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
     const char *exception =
-        "{\\"kind\\":\\"schedule_exception\\",\\"value\\":{"
-        "\\"dates\\":["
-        "{\\"kind\\":\\"calendar_entry\\",\\"entry\\":{\\"kind\\":\\"date\\","
-        "\\"date\\":{\\"year\\":126,\\"month\\":12,\\"day\\":24,\\"weekday\\":4}}},"
-        "{\\"kind\\":\\"calendar_reference\\",\\"instance\\":4}],"
-        "\\"daily_program\\":{\\"entries\\":[{\\"minute_of_day\\":450,"
-        "\\"value\\":{\\"kind\\":\\"real\\",\\"value\\":19.0}}]},"
-        "\\"event_priority\\":2}}";
+        "{\"kind\":\"schedule_exception\",\"value\":{"
+        "\"dates\":["
+        "{\"kind\":\"calendar_entry\",\"entry\":{\"kind\":\"date\","
+        "\"date\":{\"year\":126,\"month\":12,\"day\":24,\"weekday\":4}}},"
+        "{\"kind\":\"calendar_reference\",\"instance\":4}],"
+        "\"daily_program\":{\"entries\":[{\"minute_of_day\":450,"
+        "\"value\":{\"kind\":\"real\",\"value\":19.0}}]},"
+        "\"event_priority\":2}}";
     int length = encode_json(exception, buffer, sizeof(buffer));
     int first_length;
     CHECK(length > 0);
@@ -190,9 +190,9 @@ static int test_schedule_exception_and_target_reference(void)
     CHECK(decoded.type.Special_Event.period.calendarReference.instance == 4);
 
     length = encode_json(
-        "{\\"kind\\":\\"schedule_object_property_reference\\",\\"value\\":{"
-        "\\"object_type\\":0,\\"object_instance\\":3,\\"property_id\\":85,"
-        "\\"array_index\\":null}}",
+        "{\"kind\":\"schedule_object_property_reference\",\"value\":{"
+        "\"object_type\":0,\"object_instance\":3,\"property_id\":85,"
+        "\"array_index\":null}}",
         buffer, sizeof(buffer));
     CHECK(length > 0);
     memset(&decoded, 0, sizeof(decoded));
@@ -210,12 +210,12 @@ static int test_reject_invalid_typed_values(void)
 {
     uint8_t buffer[MAX_APDU];
     CHECK(encode_json(
-        "{\\"kind\\":\\"date_time\\",\\"value\\":{"
-        "\\"date\\":{\\"year\\":256,\\"month\\":1,\\"day\\":1,\\"weekday\\":1},"
-        "\\"time\\":{\\"hour\\":0,\\"minute\\":0,\\"second\\":0,\\"hundredths\\":0}}}",
+        "{\"kind\":\"date_time\",\"value\":{"
+        "\"date\":{\"year\":256,\"month\":1,\"day\":1,\"weekday\":1},"
+        "\"time\":{\"hour\":0,\"minute\":0,\"second\":0,\"hundredths\":0}}}",
         buffer, sizeof(buffer)) < 0);
     CHECK(encode_json(
-        "{\\"kind\\":\\"calendar_entry\\",\\"value\\":{\\"kind\\":\\"unsupported\\"}}",
+        "{\"kind\":\"calendar_entry\",\"value\":{\"kind\":\"unsupported\"}}",
         buffer, sizeof(buffer)) < 0);
     return 1;
 }
@@ -230,7 +230,7 @@ int main(void)
     failures += !test_schedule_exception_and_target_reference();
     failures += !test_reject_invalid_typed_values();
     if (failures) {
-        fprintf(stderr, "bacnet_server_value_codec_failures=%d\\n", failures);
+        fprintf(stderr, "bacnet_server_value_codec_failures=%d\n", failures);
         return 1;
     }
     puts("BACnet server typed read value codec tests passed");
