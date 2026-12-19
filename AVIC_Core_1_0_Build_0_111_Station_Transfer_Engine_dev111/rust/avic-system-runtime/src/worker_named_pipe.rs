@@ -743,30 +743,40 @@ pub struct WorkerNamedPipeEndpointManager {
 
 /// Host Control adapter over the single-owner Named Pipe endpoint registry.
 /// The registry must be pre-registered by the Station Runtime owner.
+type WorkerNamedPipePump = (Arc<AtomicBool>, JoinHandle<()>);
+type WorkerNamedPipePumpRegistry =
+    Arc<Mutex<BTreeMap<String, WorkerNamedPipePump>>>;
+
+fn stop_named_pipe_pump(
+    pumps: &WorkerNamedPipePumpRegistry,
+    worker_id: &str,
+) -> Result<(), &'static str> {
+    let pump = pumps
+        .lock()
+        .map_err(|_| "named_pipe_receive_pump_registry_poisoned")?
+        .remove(worker_id);
+    if let Some((stop, thread)) = pump {
+        stop.store(true, Ordering::Release);
+        thread
+            .join()
+            .map_err(|_| "named_pipe_receive_pump_thread_panicked")?;
+    }
+    Ok(())
+}
+
 pub struct WorkerNamedPipeDataPlaneEndpointAdapter {
     manager: Arc<Mutex<WorkerNamedPipeEndpointManager>>,
     station_client: Option<StationRuntimeControlClient>,
     committed: Mutex<BTreeMap<String, Box<dyn DataPlaneEndpointLease>>>,
+    pumps: WorkerNamedPipePumpRegistry,
 }
 
 struct WorkerNamedPipeDataPlaneEndpointLease {
     manager: Arc<Mutex<WorkerNamedPipeEndpointManager>>,
+    pumps: WorkerNamedPipePumpRegistry,
     worker_id: String,
     identity: EndpointBindingIdentity,
     descriptor: serde_json::Value,
-    pump_stop: Option<Arc<AtomicBool>>,
-    pump_thread: Option<JoinHandle<()>>,
-}
-
-impl Drop for WorkerNamedPipeDataPlaneEndpointLease {
-    fn drop(&mut self) {
-        if let Some(stop) = self.pump_stop.take() {
-            stop.store(true, Ordering::Release);
-        }
-        if let Some(thread) = self.pump_thread.take() {
-            let _ = thread.join();
-        }
-    }
 }
 
 impl DataPlaneEndpointLease for WorkerNamedPipeDataPlaneEndpointLease {
@@ -775,13 +785,15 @@ impl DataPlaneEndpointLease for WorkerNamedPipeDataPlaneEndpointLease {
     }
 
     fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
-        let mut manager = self
+        let pump_result = stop_named_pipe_pump(&self.pumps, &self.worker_id);
+        let revoke_result = self
             .manager
             .lock()
-            .map_err(|_| "named_pipe_endpoint_manager_poisoned")?;
-        manager
+            .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
             .revoke(&self.worker_id, &self.identity)
-            .map_err(|_| "named_pipe_endpoint_revoke_failed")?;
+            .map_err(|_| "named_pipe_endpoint_revoke_failed");
+        pump_result?;
+        revoke_result?;
         Ok(())
     }
 }
@@ -792,6 +804,7 @@ impl WorkerNamedPipeDataPlaneEndpointAdapter {
             manager,
             station_client: None,
             committed: Mutex::new(BTreeMap::new()),
+            pumps: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -803,6 +816,23 @@ impl WorkerNamedPipeDataPlaneEndpointAdapter {
             manager,
             station_client: Some(station_client),
             committed: Mutex::new(BTreeMap::new()),
+            pumps: Arc::new(Mutex::new(BTreeMap::new())),
+        }
+    }
+}
+
+impl Drop for WorkerNamedPipeDataPlaneEndpointAdapter {
+    fn drop(&mut self) {
+        let pumps = self
+            .pumps
+            .lock()
+            .map(|mut pumps| std::mem::take(&mut *pumps))
+            .unwrap_or_default();
+        for (stop, _) in pumps.values() {
+            stop.store(true, Ordering::Release);
+        }
+        for (_, thread) in pumps.into_values() {
+            let _ = thread.join();
         }
     }
 }
@@ -852,6 +882,11 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
             .lock()
             .map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?
             .contains_key(&prepared.spec.id)
+            || self
+                .pumps
+                .lock()
+                .map_err(|_| "named_pipe_receive_pump_registry_poisoned")?
+                .contains_key(&prepared.spec.id)
         {
             return Err("named_pipe_previous_endpoint_lease_not_released");
         }
@@ -890,8 +925,6 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
         drop(manager);
 
         let identity = binding.endpoint_identity();
-        let mut pump_stop = None;
-        let mut pump_thread = None;
         if let Some(client) = self.station_client.clone() {
             let stop = Arc::new(AtomicBool::new(false));
             let thread_stop = stop.clone();
@@ -931,20 +964,33 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
                     return Err("named_pipe_receive_pump_start_failed");
                 }
             };
-            pump_stop = Some(stop);
-            pump_thread = Some(thread);
+            let mut pumps = self
+                .pumps
+                .lock()
+                .map_err(|_| "named_pipe_receive_pump_registry_poisoned")?;
+            if pumps.contains_key(&prepared.spec.id) {
+                stop.store(true, Ordering::Release);
+                let _ = thread.join();
+                let _ = self
+                    .manager
+                    .lock()
+                    .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
+                    .revoke(&prepared.spec.id, &identity);
+                return Err("named_pipe_receive_pump_already_registered");
+            }
+            pumps.insert(prepared.spec.id.clone(), (stop, thread));
         }
         Ok(Box::new(WorkerNamedPipeDataPlaneEndpointLease {
             manager: self.manager.clone(),
+            pumps: self.pumps.clone(),
             worker_id: prepared.spec.id.clone(),
             identity,
             descriptor,
-            pump_stop,
-            pump_thread,
         }))
     }
 
     fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
+        let pump_result = stop_named_pipe_pump(&self.pumps, worker_id);
         self.manager
             .lock()
             .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
@@ -953,7 +999,7 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
             .lock()
             .map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?
             .remove(worker_id);
-        Ok(())
+        pump_result
     }
 
     fn revoke(
@@ -961,15 +1007,19 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
         worker_id: &str,
         identity: &EndpointBindingIdentity,
     ) -> Result<(), &'static str> {
-        self.manager
+        let pump_result = stop_named_pipe_pump(&self.pumps, worker_id);
+        let revoke_result = self
+            .manager
             .lock()
             .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
             .revoke(worker_id, identity)
-            .map_err(|_| "named_pipe_endpoint_revoke_failed")?;
+            .map_err(|_| "named_pipe_endpoint_revoke_failed");
         self.committed
             .lock()
             .map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?
             .remove(worker_id);
+        pump_result?;
+        revoke_result?;
         Ok(())
     }
 
