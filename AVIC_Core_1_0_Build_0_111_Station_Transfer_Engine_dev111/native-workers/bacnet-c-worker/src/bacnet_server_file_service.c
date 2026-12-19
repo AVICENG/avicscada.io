@@ -244,6 +244,8 @@ static void handler_read_range_rust(
 #include "bacnet/bacdcode.h"
 #include "bacnet/bacenum.h"
 #include "bacnet/rp.h"
+#include "bacnet/rpm.h"
+#include "bacnet/bacdcode.h"
 #include "bacnet/bacstr.h"
 
 static int encode_read_property_value(
@@ -451,10 +453,247 @@ static void handler_read_property_rust(
     json_decref(response);
 }
 
+
+/* RPM is resolved against the same Rust export registry as ReadProperty.
+ * The wire worker preserves each property's independent ACK/Error result. */
+static void handler_read_property_multiple_rust(
+    uint8_t *service_request, uint16_t service_length,
+    BACNET_ADDRESS *source, BACNET_CONFIRMED_SERVICE_DATA *service_data)
+{
+    char source_ip[16];
+    uint16_t source_port = 0;
+    uint16_t offset = 0;
+    size_t max_response;
+    json_t *decoded = NULL, *specifications = NULL, *response = NULL;
+    json_t *outcome, *encoded, *ack_value, *results;
+    uint8_t apdu[MAX_NPDU];
+    int apdu_length = 0;
+    size_t i;
+    int status;
+
+    if (!service_data || !source_endpoint(source, source_ip, &source_port))
+        return;
+    max_response = service_data->max_resp > 0
+        ? (size_t)service_data->max_resp : (size_t)MAX_APDU;
+    if (max_response > sizeof(apdu)) max_response = sizeof(apdu);
+
+    if (!active_publisher || !service_request || service_length == 0 ||
+        service_data->segmented_message) {
+        apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
+            service_data->segmented_message
+                ? ABORT_REASON_SEGMENTATION_NOT_SUPPORTED : ABORT_REASON_OTHER,
+            true);
+        if (apdu_length > 0) (void)send_response(source, service_data,
+            SERVICE_CONFIRMED_READ_PROP_MULTIPLE, apdu, (size_t)apdu_length);
+        return;
+    }
+
+    decoded = json_object();
+    specifications = json_array();
+    if (!decoded || !specifications) goto rpm_internal_error;
+
+    while (offset < service_length) {
+        BACNET_RPM_DATA item = { 0 };
+        json_t *object = NULL, *properties = NULL, *specification = NULL;
+        size_t property_count = 0;
+        int length = rpm_decode_object_id(
+            service_request + offset, (unsigned)(service_length - offset), &item);
+        if (length < 0) goto rpm_bad_request;
+        offset = (uint16_t)(offset + length);
+        object = json_pack("{s:i,s:I}", "object_type", (int)item.object_type,
+            "instance", (json_int_t)item.object_instance);
+        properties = json_array();
+        if (!object || !properties) {
+            json_decref(object); json_decref(properties);
+            goto rpm_internal_error;
+        }
+        for (;;) {
+            int property_length;
+            json_t *property;
+            if (rpm_decode_object_end(service_request + offset,
+                    (unsigned)(service_length - offset)) > 0) {
+                /* The closing tag belongs to this object's property list. */
+                int end_length = rpm_decode_object_end(
+                    service_request + offset, (unsigned)(service_length - offset));
+                offset = (uint16_t)(offset + end_length);
+                break;
+            }
+            property_length = rpm_decode_object_property(
+                service_request + offset, (unsigned)(service_length - offset), &item);
+            if (property_length < 0 || property_count >= 4096u) {
+                json_decref(object); json_decref(properties);
+                goto rpm_bad_request;
+            }
+            offset = (uint16_t)(offset + property_length);
+            property = json_object();
+            if (!property ||
+                json_object_set_new(property, "property_id",
+                    json_integer((json_int_t)item.object_property)) != 0 ||
+                (item.array_index != BACNET_ARRAY_ALL &&
+                 json_object_set_new(property, "array_index",
+                    json_integer((json_int_t)item.array_index)) != 0) ||
+                json_array_append_new(properties, property) != 0) {
+                json_decref(object); json_decref(properties);
+                goto rpm_internal_error;
+            }
+            property_count++;
+        }
+        if (property_count == 0 || json_array_size(specifications) >= 256u) {
+            json_decref(object); json_decref(properties);
+            goto rpm_bad_request;
+        }
+        specification = json_object();
+        if (!specification ||
+            json_object_set_new(specification, "object", object) != 0 ||
+            json_object_set_new(specification, "properties", properties) != 0 ||
+            json_array_append_new(specifications, specification) != 0)
+            goto rpm_internal_error;
+    }
+    if (json_array_size(specifications) == 0 ||
+        json_object_set_new(decoded, "specifications", specifications) != 0)
+        goto rpm_internal_error;
+    specifications = NULL;
+
+    status = avic_bacnet_server_rpc_call(active_publisher, service_data->invoke_id,
+        source_ip, source_port, "read_property_multiple", decoded, &response);
+    json_decref(decoded); decoded = NULL;
+    if (status != 1 || !json_is_object(response)) goto rpm_internal_error;
+    outcome = json_object_get(response, "outcome");
+    if (json_is_string(outcome) &&
+        strcmp(json_string_value(outcome), "error") == 0) {
+        json_t *ec = json_object_get(response, "error_class");
+        json_t *ev = json_object_get(response, "error_code");
+        apdu_length = json_is_integer(ec) && json_is_integer(ev)
+            ? bacerror_encode_apdu(apdu, service_data->invoke_id,
+                SERVICE_CONFIRMED_READ_PROP_MULTIPLE,
+                (BACNET_ERROR_CLASS)json_integer_value(ec),
+                (BACNET_ERROR_CODE)json_integer_value(ev))
+            : abort_encode_apdu(apdu, service_data->invoke_id, ABORT_REASON_OTHER, true);
+        goto rpm_send;
+    }
+    if (!json_is_string(outcome) ||
+        strcmp(json_string_value(outcome), "ack") != 0) goto rpm_internal_error;
+
+    encoded = json_object_get(response, "encoded_value");
+    ack_value = encoded ? json_object_get(encoded, "value") : NULL;
+    results = ack_value ? json_object_get(ack_value, "results") : NULL;
+    if (!json_is_array(results) || json_array_size(results) == 0)
+        goto rpm_internal_error;
+
+    apdu_length = rpm_ack_encode_apdu_init(apdu, service_data->invoke_id);
+    if (apdu_length <= 0) goto rpm_internal_error;
+    {
+        json_t *previous_object = NULL;
+        int object_open = 0;
+        for (i = 0; i < json_array_size(results); ++i) {
+            json_t *result = json_array_get(results, i);
+            json_t *kind = json_object_get(result, "result");
+            json_t *ack = json_object_get(result, "ack");
+            json_t *object = ack ? json_object_get(ack, "object")
+                                 : json_object_get(result, "object");
+            json_t *property_id = ack ? json_object_get(ack, "property_id")
+                                      : json_object_get(result, "property_id");
+            json_t *array_index = ack ? json_object_get(ack, "array_index")
+                                      : json_object_get(result, "array_index");
+            BACNET_RPM_DATA item = { 0 };
+            uint8_t value_buffer[MAX_APDU];
+            int length;
+            if (!json_is_object(object) || !json_is_integer(json_object_get(object, "object_type")) ||
+                !json_is_integer(json_object_get(object, "instance")) ||
+                !json_is_integer(property_id) || !json_is_string(kind))
+                goto rpm_internal_error;
+            item.object_type = (BACNET_OBJECT_TYPE)json_integer_value(
+                json_object_get(object, "object_type"));
+            item.object_instance = (uint32_t)json_integer_value(
+                json_object_get(object, "instance"));
+            item.object_property = (BACNET_PROPERTY_ID)json_integer_value(property_id);
+            item.array_index = json_is_integer(array_index)
+                ? (BACNET_ARRAY_INDEX)json_integer_value(array_index) : BACNET_ARRAY_ALL;
+
+            if (!previous_object || !json_equal(previous_object, object)) {
+                if (object_open) {
+                    length = rpm_ack_encode_apdu_object_end(apdu + apdu_length);
+                    if (length <= 0 || (size_t)apdu_length + (size_t)length > max_response)
+                        goto rpm_too_large;
+                    apdu_length += length;
+                }
+                length = rpm_ack_encode_apdu_object_begin(apdu + apdu_length, &item);
+                if (length <= 0 || (size_t)apdu_length + (size_t)length > max_response)
+                    goto rpm_too_large;
+                apdu_length += length;
+                json_decref(previous_object);
+                previous_object = json_deep_copy(object);
+                if (!previous_object) goto rpm_internal_error;
+                object_open = 1;
+            }
+            length = rpm_ack_encode_apdu_object_property(
+                apdu + apdu_length, item.object_property, item.array_index);
+            if (length <= 0 || (size_t)apdu_length + (size_t)length > max_response)
+                goto rpm_too_large;
+            apdu_length += length;
+
+            if (strcmp(json_string_value(kind), "value") == 0) {
+                json_t *value = ack ? json_object_get(ack, "value") : NULL;
+                int value_length = encode_read_property_value(
+                    value, value_buffer, sizeof(value_buffer));
+                if (value_length <= 0) goto rpm_internal_error;
+                length = rpm_ack_encode_apdu_object_property_value(
+                    apdu + apdu_length, value_buffer, (unsigned)value_length);
+            } else if (strcmp(json_string_value(kind), "error") == 0) {
+                json_t *error = json_object_get(result, "error");
+                const char *name = json_is_string(error) ? json_string_value(error) : "";
+                BACNET_ERROR_CLASS error_class = ERROR_CLASS_PROPERTY;
+                BACNET_ERROR_CODE error_code = ERROR_CODE_UNKNOWN_PROPERTY;
+                if (strcmp(name, "unknown_object") == 0) {
+                    error_class = ERROR_CLASS_OBJECT;
+                    error_code = ERROR_CODE_UNKNOWN_OBJECT;
+                } else if (strcmp(name, "invalid_array_index") == 0) {
+                    error_code = ERROR_CODE_INVALID_ARRAY_INDEX;
+                }
+                length = rpm_ack_encode_apdu_object_property_error(
+                    apdu + apdu_length, error_class, error_code);
+            } else {
+                goto rpm_internal_error;
+            }
+            if (length <= 0 || (size_t)apdu_length + (size_t)length > max_response)
+                goto rpm_too_large;
+            apdu_length += length;
+        }
+        json_decref(previous_object);
+        if (object_open) {
+            int length = rpm_ack_encode_apdu_object_end(apdu + apdu_length);
+            if (length <= 0 || (size_t)apdu_length + (size_t)length > max_response)
+                goto rpm_too_large;
+            apdu_length += length;
+        }
+    }
+    goto rpm_send;
+
+rpm_bad_request:
+    apdu_length = reject_encode_apdu(apdu, service_data->invoke_id,
+        REJECT_REASON_INVALID_PARAMETER_DATA_TYPE);
+    goto rpm_send;
+rpm_too_large:
+    apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
+        ABORT_REASON_SEGMENTATION_NOT_SUPPORTED, true);
+    goto rpm_send;
+rpm_internal_error:
+    apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
+        ABORT_REASON_OTHER, true);
+rpm_send:
+    if (apdu_length > 0) (void)send_response(source, service_data,
+        SERVICE_CONFIRMED_READ_PROP_MULTIPLE, apdu, (size_t)apdu_length);
+    json_decref(decoded);
+    json_decref(specifications);
+    json_decref(response);
+}
+
 void avic_bacnet_server_file_service_register(void)
 {
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_READ_PROPERTY, handler_read_property_rust);
+    apdu_set_confirmed_handler(
+        SERVICE_CONFIRMED_READ_PROP_MULTIPLE, handler_read_property_multiple_rust);
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_ATOMIC_READ_FILE, handler_atomic_read_file_rust);
     apdu_set_confirmed_handler(
