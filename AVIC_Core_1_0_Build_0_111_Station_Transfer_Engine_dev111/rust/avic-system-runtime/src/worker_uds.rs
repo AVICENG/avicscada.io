@@ -445,7 +445,8 @@ impl WorkerUdsEndpoint {
         F: FnOnce(
             &crate::bacnet_server_rpc::BacnetServerRpcRequest,
             &TrustedWorkerIngressBinding,
-        ) -> Result<crate::bacnet_server_rpc::BacnetServerRpcResponse, WorkerUdsError>,
+        )
+            -> Result<crate::bacnet_server_rpc::BacnetServerRpcResponse, WorkerUdsError>,
     {
         let _serial = self
             .receive_lock
@@ -476,7 +477,8 @@ impl WorkerUdsEndpoint {
         let request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
             serde_json::from_slice(&frame[WORKER_HEADER_SIZE..])
                 .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
-        request.validate()
+        request
+            .validate()
             .map_err(|error| WorkerUdsError::BacnetServerRpc(format!("{error:?}")))?;
         if request.station_generation != header.station_generation
             || request.worker_epoch != binding.epoch()
@@ -485,19 +487,23 @@ impl WorkerUdsEndpoint {
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
         let response = dispatch(&request, &binding)?;
-        response.validate_for(&request)
+        response
+            .validate_for(&request)
             .map_err(|error| WorkerUdsError::BacnetServerRpc(format!("{error:?}")))?;
         let payload = serde_json::to_vec(&response)
             .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
         if payload.len() > WORKER_MAX_PAYLOAD_BYTES {
-            return Err(WorkerUdsError::BacnetServerRpc("response payload exceeds Worker frame limit".into()));
+            return Err(WorkerUdsError::BacnetServerRpc(
+                "response payload exceeds Worker frame limit".into(),
+            ));
         }
         let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
         reply[0..4].copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
         reply[4..6].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
         reply[6..8].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
         reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-        reply[10..12].copy_from_slice(&(WorkerFrameKind::BacnetServerResponse as u16).to_be_bytes());
+        reply[10..12]
+            .copy_from_slice(&(WorkerFrameKind::BacnetServerResponse as u16).to_be_bytes());
         reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
         reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
         reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
@@ -1548,7 +1554,8 @@ impl WorkerUdsEndpointManager {
         F: FnOnce(
             &crate::bacnet_server_rpc::BacnetServerRpcRequest,
             &TrustedWorkerIngressBinding,
-        ) -> Result<crate::bacnet_server_rpc::BacnetServerRpcResponse, WorkerUdsError>,
+        )
+            -> Result<crate::bacnet_server_rpc::BacnetServerRpcResponse, WorkerUdsError>,
     {
         let binding = match client.active_ingress_binding(worker_id, owner_timeout) {
             Ok(Some(binding)) => binding,
@@ -1563,7 +1570,10 @@ impl WorkerUdsEndpointManager {
             self.deactivate(worker_id);
             return Err(WorkerUdsError::BindingNotAdmitted);
         }
-        let active = self.endpoints.get(worker_id).ok_or(WorkerUdsError::WorkerNotReady)?;
+        let active = self
+            .endpoints
+            .get(worker_id)
+            .ok_or(WorkerUdsError::WorkerNotReady)?;
         active.endpoint.receive_bacnet_server_rpc_and_respond(
             client,
             &identity,
