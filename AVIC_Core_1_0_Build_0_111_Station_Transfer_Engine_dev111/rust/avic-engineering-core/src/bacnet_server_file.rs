@@ -594,8 +594,7 @@ mod tests {
 
     #[test]
     fn commit_write_overwrites_and_appends_with_one_revision_step() {
-        let (device, snapshot, object) =
-            fixture(BacnetServerFileAccessMethod::Stream, false);
+        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, false);
         let descriptor = file_descriptor(&device, object).unwrap().clone();
         let plan = prepare_write_file(
             &device,
@@ -635,8 +634,18 @@ mod tests {
             &committed.descriptor,
             &committed.snapshot,
             append,
-            BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
-            BacnetTime { hour: 14, minute: 31, second: 0, hundredths: 0 },
+            BacnetCalendarDate {
+                year: 126,
+                month: 12,
+                day: 19,
+                weekday: 6,
+            },
+            BacnetTime {
+                hour: 14,
+                minute: 31,
+                second: 0,
+                hundredths: 0,
+            },
         )
         .unwrap();
         assert_eq!(
@@ -663,8 +672,18 @@ mod tests {
                 &descriptor,
                 &snapshot,
                 plan,
-                BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
-                BacnetTime { hour: 14, minute: 30, second: 0, hundredths: 0 },
+                BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 19,
+                    weekday: 6,
+                },
+                BacnetTime {
+                    hour: 14,
+                    minute: 30,
+                    second: 0,
+                    hundredths: 0,
+                },
             ),
             Err(BacnetFileTransferError::StaleContentRevision)
         );
