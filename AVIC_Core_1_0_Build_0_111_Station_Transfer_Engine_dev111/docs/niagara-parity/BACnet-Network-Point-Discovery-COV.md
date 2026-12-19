@@ -1,6 +1,6 @@
 # BACnet Network, Point Discovery and COV — Niagara ZIP extraction
 
-Behavioral extraction from the supplied Niagara archive, not Java code migration. Inspected BACnet runtime classes: BNetworkPort, BBacnetRouterTable, BBacnetRouterEntry, BBacnetDiscoverPointsJob, BBacnetDiscoverJob, BDiscoveryPoint, BBacnetCovWorker, BacnetCovSubscriber, BBacnetClientLayer, BBacnetNetworkLayer, BBacnetPointDeviceExt, BBacnetNetwork and BBacnetDevice.
+Behavioral extraction from the supplied Niagara archive, not Java code migration. Inspected BACnet runtime classes: BNetworkPort, BBacnetRouterTable, BBacnetRouterEntry, BBacnetDiscoverPointsJob, BBacnetDiscoverJob, BDiscoveryPoint, BBacnetCovWorker, BacnetCovSubscriber, BBacnetClientLayer, BBacnetNetworkLayer, BBacnetPointDeviceExt, BBacnetProxyExt, CovHandler, BBacnetNetwork and BBacnetDevice.
 
 ## Network port lifecycle
 
@@ -32,19 +32,33 @@ BBacnetPointDeviceExt maintains indexes of station points for fast BACnet object
 
 AVIC acceptance rules: preserve object/property/index identity; preserve partial success and property errors; keep array parents/elements distinct; prefer RPM only when advertised; use typed decoding where metadata exists and generic decoding otherwise; never infer writability from discovery; never auto-create Station points from discovery observations.
 
-## COV client subscription protocol
+## COV client subscription lifecycle
 
-BBacnetClientLayer exposes separate confirmed SubscribeCOV and SubscribeCOVProperty operations and corresponding unsubscribe operations. Both check that BACnet communication initiation is enabled before sending. Each operation builds the appropriate confirmed request, sends it at normal network priority, waits for a SimpleACK through the confirmed-request path, and records debug send/receive events. A send alone is therefore not successful subscription establishment.
+BBacnetProxyExt does not simply mark a point “COV enabled”. It uses an explicit subscription state machine:
+- 0 = unsubscribed;
+- 1 = polled;
+- 2 = COV active;
+- 3 = COV pending;
+- 4 = polled pending/fallback;
+- 5 = COV pending while an existing COV state is being reconciled.
 
-The object-level SubscribeCOV request carries subscriber process identifier, monitored object identifier, cancellation flag and lifetime. Unsubscribe uses the same process/object identity. The property-specific variant additionally carries a property reference and COV increment; its cancellation form identifies the same process, object and property. AVIC subscription keys must consequently include device/address, subscriber process ID, object ID and, for property subscriptions, property reference. Lifetime/renewal and cancellation are explicit state transitions, not just a boolean “COV enabled”.
+The readSubscribed path attempts COV only when the tuning policy requests it, the device has capacity (canAddCov), the object type supports COV for that device, and the proxy property is Present_Value (property 85). On that path Niagara submits SubscribeCOV and immediately forces a read to initialize the value. Otherwise it joins the device/network poll service. If COV subscription fails or capacity is exhausted, Niagara ensures the point is polled and exposes the polled state rather than leaving the point dead. readUnsubscribed cancels remote COV when active, or removes the point from polling, cancels its scheduled ticket and resets the state.
 
-The same client layer receives confirmed and unconfirmed COV notifications. The exported server-side BacnetCovSubscriber is a separate mechanism: it maps subscribed local components to their COV source, and calls checkCov when the source output property or loopEnable changes. Do not conflate this local export observer with the remote client subscription manager.
+Tuning-policy changes trigger unsubscribe/resubscribe while the point is active. Proxy start registers the point identity index; stop unregisters it. A changed BACnet device-object/property reference causes unsubscribe then resubscribe. The proxy also exposes useConfirmedCov and a per-policy subscription lifetime.
 
-## COV server dispatch worker
+BBacnetDevice.canAddCov requires device-level Use COV to be enabled and current subscriptions to be below Max COV Subscriptions. subscribeCov uses subscriber process ID 1, clamps the requested lifetime to at least 300 seconds, uses the tuning policy's confirmed/unconfirmed preference, and waits for the confirmed-request SimpleACK. On success it removes the point from polling and increments the subscription count; on failure it adds/keeps polling and marks the point polled-pending. Unsubscribe sends the matching process/object cancellation and decrements the count after the request succeeds. AVIC should preserve the important distinction between requested COV, pending COV, active COV and polling fallback.
+
+BBacnetClientLayer also has property-specific SubscribeCOVProperty/UnsubscribeCOVProperty methods with a property reference and COV increment. These are distinct from the ordinary Present_Value point subscription path and must not be collapsed into one request type.
+
+## COV notification receive and server dispatch
+
+CovHandler accepts SubscribeCOV requests only for a local exported object that exists and implements the COV source contract; otherwise it returns a BACnet error. It creates a subscription record containing recipient address/process ID, monitored object, confirmed-notification preference and lifetime; it seeds the last value from the exported point, starts the lifetime timer and registers the subscription with the source. The property-specific path validates the monitored property and tracks the property reference/increment separately.
+
+For incoming confirmed COV notifications, Niagara processes the notification then returns SimpleACK. Unconfirmed notifications are processed without an ACK. Notification routing first resolves the initiating device identifier to a configured BACnet device; an unmapped device is ignored. For a mapped device, the handler updates device liveness, resolves the monitored object and applies returned property values/status flags to the corresponding point/device state. Status flags are handled separately from the point's Present_Value.
 
 BBacnetCovWorker is the outgoing server-side COV notification dispatcher. It derives the recipient address from the subscription, maintains queues keyed by recipient address hash, creates a bounded queue per recipient, and has an observed default maximum queue size of 1000. On queue full it attempts coalescing of a matching queued item; if still full it emits a severe diagnostic. It signals worker threads after queue changes and supports stale-queue cleanup; the observed stale threshold is one hour.
 
-This is not one unbounded global queue. Per-recipient isolation prevents one slow subscriber from consuming the entire dispatch backlog. AVIC must distinguish client-side SubscribeCOV/renew/cancel state from server-side notification dispatch; bound queues per recipient, define deterministic overflow/coalescing, expose counters and subscription health, and never silently drop notifications.
+BacnetCovSubscriber is yet another distinct server-side observer: it maps subscribed local components to their COV source and calls checkCov when the source output property or loopEnable changes. Do not conflate this local export observer, incoming client COV notifications, remote client subscriptions, and outgoing server notification dispatch.
 
 ## AVIC implementation split
 
@@ -55,12 +69,12 @@ This is not one unbounded global queue. Per-recipient isolation prevents one slo
 | Device Discovery | local + selected remote DNET Who-Is, collect all I-Am during response window |
 | Point Discovery | RPM/fallback ReadProperty, typed decode, partial errors, array expansion |
 | Facet/Priority service | metadata facets plus live Priority_Array check |
-| COV Client Manager | confirmed SubscribeCOV, property COV, ACK, lifetime, renew, cancel |
-| COV Server Dispatcher | per-recipient bounded queues, coalescing, health/overflow |
+| COV Client Manager | explicit state machine, capacity, confirmed ACK, lifetime, renew, cancel, polling fallback |
+| COV Server | validate exported source, subscription timer, confirmed/unconfirmed notification, bounded per-recipient dispatch |
 | Station acceptance | explicit validation and commit; never auto-import observations |
 
 ## Remaining extraction and non-claims
 
-This document does not claim AVIC has implemented Network Port Manager, router aging, full RPM point discovery, array expansion or COV lifecycle. The inspected COV worker is the outgoing server notification dispatcher; the client API methods were inspected for confirmed request/ACK behavior, but the complete runtime policy that decides when to subscribe, renew or cancel each point still needs a focused pass through the Niagara point proxy and COV manager. Network-layer routing transitions still need focused extraction for every message/status branch. BACnet WriteProperty and end-to-end Station writes remain separate work and must not be enabled by this extraction.
+This document does not claim AVIC has implemented Network Port Manager, router aging, full RPM point discovery, array expansion or COV lifecycle. The extracted point proxy state machine and COV server behavior are semantic requirements only. The precise timer/renewal scheduling and all BACnet error mapping branches still need a focused pass through the remaining Niagara methods. BACnet WriteProperty and end-to-end Station writes remain separate work and must not be enabled by this extraction.
 
-Extracted classes: BNetworkPort, BBacnetRouterTable, BBacnetRouterEntry, BBacnetNetworkLayer, BBacnetDiscoverPointsJob, BBacnetDiscoverJob, BDiscoveryPoint, BDiscoveryPointTable, BBacnetCovWorker, BacnetCovSubscriber, BBacnetClientLayer, BBacnetPointDeviceExt, BBacnetNetwork, BBacnetDevice.
+Extracted classes: BNetworkPort, BBacnetRouterTable, BBacnetRouterEntry, BBacnetNetworkLayer, BBacnetDiscoverPointsJob, BBacnetDiscoverJob, BDiscoveryPoint, BDiscoveryPointTable, BBacnetCovWorker, BacnetCovSubscriber, BBacnetClientLayer, BBacnetPointDeviceExt, BBacnetProxyExt, CovHandler, BBacnetNetwork, BBacnetDevice.
