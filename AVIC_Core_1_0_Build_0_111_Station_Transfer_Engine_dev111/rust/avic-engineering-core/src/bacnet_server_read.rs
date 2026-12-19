@@ -1464,6 +1464,7 @@ mod tests {
                     PROP_READ_ONLY,
                     PROP_FILE_ACCESS_METHOD,
                     PROP_DESCRIPTION,
+                    PROP_PROPERTY_LIST,
                 ]
                 .into_iter()
                 .map(BacnetReadPropertyValue::Unsigned)
@@ -1481,7 +1482,7 @@ mod tests {
             )
             .unwrap()
             .value,
-            BacnetReadPropertyValue::Unsigned(10)
+            BacnetReadPropertyValue::Unsigned(11)
         );
         assert_eq!(
             read_property(
