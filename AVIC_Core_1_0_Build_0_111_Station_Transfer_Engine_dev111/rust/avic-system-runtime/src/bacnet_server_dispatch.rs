@@ -102,7 +102,9 @@ pub struct BacnetServerRuntimeDispatcher {
     authorize_file_write: Option<FileWriteAuthorizer>,
     file_write_commit: Option<AtomicFileWriteCommitter>,
     file_descriptor_write_commit: Option<FileDescriptorWriteCommitter>,
-    file_modification_clock: Option<Box<dyn FnMut() -> (BacnetCalendarDate, BacnetTime) + Send>>,
+    file_modification_clock: Option<
+        Box<dyn FnMut() -> Result<(BacnetCalendarDate, BacnetTime), String> + Send>,
+    >,
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -208,7 +210,12 @@ impl BacnetServerRuntimeDispatcher {
                 .find(|descriptor| descriptor.file == *binding)
                 .ok_or_else(|| "Station BACnet File descriptor binding not found".to_owned())?;
             let object = descriptor.id;
-            let (date, time) = (atomic_clock.lock().map_err(|_| "Station BACnet clock lock poisoned".to_owned())?)();
+            let (date, time) = {
+                let mut clock = atomic_clock
+                    .lock()
+                    .map_err(|_| "Station BACnet clock lock poisoned".to_owned())?;
+                clock()
+            };
             let candidate = commit_write_file(descriptor, &snapshot, plan.clone(), date, time)
                 .map_err(|error| format!("Station BACnet File transition rejected: {:?}", error))?;
             store
@@ -239,8 +246,7 @@ impl BacnetServerRuntimeDispatcher {
             modification_clock
                 .lock()
                 .map(|mut clock| (*clock)())
-                .unwrap_or((BacnetCalendarDate { year: 0, month: 0, day: 0, weekday: 0 },
-                    BacnetTime { hour: 0, minute: 0, second: 0, hundredths: 0 }))
+                .map_err(|_| "Station BACnet clock lock poisoned".to_owned())
         }));
         self
     }
@@ -475,7 +481,10 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 let Some(clock) = self.file_modification_clock.as_mut() else {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 };
-                let modification = clock();
+                let modification = match clock() {
+                    Ok(modification) => modification,
+                    Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
                 let Some(authorize_file_write) = self.authorize_file_write.as_mut() else {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 };
@@ -592,7 +601,8 @@ fn map_file_descriptor_write_error(
         WriteError::FileStoreIo => BacnetServerRpcOutcome::Error { error_class: 0, error_code: 25 },
         WriteError::AuthorizationDenied(_) => BacnetServerRpcOutcome::Error { error_class: 2, error_code: 40 },
         WriteError::FileTransfer(_) | WriteError::InvalidStationFence | WriteError::InvalidPrincipal
-        | WriteError::AuditUnavailable(_) | WriteError::Server(_) | WriteError::TooManyProperties => {
+        | WriteError::AuditUnavailable(_) | WriteError::Server(_) | WriteError::TooManyProperties
+        | WriteError::UnsupportedProperty => {
             BacnetServerRpcOutcome::Abort { reason: 0 }
         }
     }
