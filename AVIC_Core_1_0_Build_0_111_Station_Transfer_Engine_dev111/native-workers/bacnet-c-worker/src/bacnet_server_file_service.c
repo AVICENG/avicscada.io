@@ -100,7 +100,7 @@ static void handle_file_request(
     if (dispatch_status == 0 || !json_is_object(rpc_response)) {
         encoded_length = reject_encode_apdu(
             response_apdu, service_data->invoke_id,
-            REJECT_REASON_INVALID_PARAMETER_DATA_TYPE);
+            REJECT_REASON_MISSING_REQUIRED_PARAMETER);
     } else {
         outcome = json_object_get(rpc_response, "outcome");
         if (json_is_string(outcome)
@@ -108,7 +108,7 @@ static void handle_file_request(
             json_t *class_value = json_object_get(rpc_response, "error_class");
             json_t *code_value = json_object_get(rpc_response, "error_code");
             if (json_is_integer(class_value) && json_is_integer(code_value)) {
-                encoded_length = error_encode_apdu(
+                encoded_length = bacerror_encode_apdu(
                     response_apdu, service_data->invoke_id, service_choice,
                     (BACNET_ERROR_CLASS)json_integer_value(class_value),
                     (BACNET_ERROR_CODE)json_integer_value(code_value));
