@@ -677,18 +677,6 @@ impl BacnetServerAuxObjectTable {
         if self.schema_version != BACNET_SERVER_SCHEMA_VERSION {
             return Err(BacnetServerError::UnsupportedSchemaVersion);
         }
-        for descriptor in self.file_descriptors.objects.values() {
-            if descriptor
-                .folder_id
-                .as_ref()
-                .is_some_and(|folder_id| !self.export_folders.folders.contains_key(folder_id))
-            {
-                return Err(BacnetServerError::UnknownFolder);
-            }
-            if !names.insert(descriptor.object_name.as_str()) {
-                return Err(BacnetServerError::DuplicateObjectName);
-            }
-        }
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
         for (key, object) in &self.objects {
@@ -961,6 +949,21 @@ impl BacnetServerDevice {
                 return Err(BacnetServerError::DuplicateObjectName);
             }
             if !ids.insert(object.id) {
+                return Err(BacnetServerError::DuplicateObjectId);
+            }
+        }
+        for descriptor in self.file_descriptors.objects.values() {
+            if descriptor
+                .folder_id
+                .as_ref()
+                .is_some_and(|folder_id| !self.export_folders.folders.contains_key(folder_id))
+            {
+                return Err(BacnetServerError::UnknownFolder);
+            }
+            if !names.insert(descriptor.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+            if !ids.insert(descriptor.id) {
                 return Err(BacnetServerError::DuplicateObjectId);
             }
         }
