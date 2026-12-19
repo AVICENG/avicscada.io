@@ -956,10 +956,14 @@ static void handler_write_property_multiple_rust(
         if (object_write_count == 0)
             goto wpm_bad_request;
     }
-    if (write_count == 0 ||
-        json_object_set_new(decoded, "writes", writes) != 0)
+    if (write_count == 0)
         goto wpm_internal_error;
-    writes = NULL;
+    {
+        int set_status = json_object_set_new(decoded, "writes", writes);
+        writes = NULL; /* json_object_set_new steals the reference on all paths */
+        if (set_status != 0)
+            goto wpm_internal_error;
+    }
 
     if (avic_bacnet_server_rpc_call(active_publisher, service_data->invoke_id,
             source_ip, source_port, "write_property_multiple", decoded, &response) != 1 ||
