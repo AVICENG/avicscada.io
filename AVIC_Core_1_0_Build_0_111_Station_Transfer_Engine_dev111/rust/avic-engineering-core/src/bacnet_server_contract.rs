@@ -1233,6 +1233,89 @@ mod tests {
         assert!(positive.object_type.is_commandable());
     }
 
+    fn file_descriptor(instance: u32) -> BacnetServerFileDescriptor {
+        BacnetServerFileDescriptor {
+            id: BacnetObjectId {
+                object_type: 10,
+                instance,
+            },
+            object_name: format!("Station-Config-{instance}"),
+            description: "Exported station configuration file".into(),
+            file: BacnetServerFileBinding {
+                station_id: "station-1".into(),
+                file_id: format!("files.config.{instance}"),
+                generation: 1,
+            },
+            access_method: BacnetServerFileAccessMethod::Stream,
+            read_only: true,
+            file_size: 4096,
+            content_revision: 1,
+            folder_id: None,
+        }
+    }
+
+    #[test]
+    fn file_descriptors_are_separate_from_point_and_history_descriptors() {
+        let mut device = BacnetServerDevice {
+            device_instance: 1234,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: BacnetSegmentationSupport::Both,
+            export_table: BacnetExportTable::default(),
+            auxiliary_objects: BacnetServerAuxObjectTable::default(),
+            export_folders: BacnetServerExportFolderTable::default(),
+            file_descriptors: BacnetServerFileDescriptorTable::default(),
+        };
+        device.file_descriptors.insert(file_descriptor(5)).unwrap();
+        device.validate().unwrap();
+        assert_eq!(
+            device.object_list(),
+            vec![
+                BacnetObjectId {
+                    object_type: 8,
+                    instance: 1234
+                },
+                BacnetObjectId {
+                    object_type: 10,
+                    instance: 5
+                },
+            ]
+        );
+        assert_eq!(
+            device
+                .file_descriptors
+                .get(BacnetObjectId {
+                    object_type: 10,
+                    instance: 5
+                })
+                .unwrap()
+                .descriptor_slot_name(),
+            "file_5"
+        );
+    }
+
+    #[test]
+    fn file_descriptors_reject_wrong_object_type_and_stale_file_binding() {
+        let mut descriptor = file_descriptor(1);
+        descriptor.id.object_type = 9;
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetServerError::ObjectTypeMismatch)
+        );
+        descriptor.id.object_type = 10;
+        descriptor.file.generation = 0;
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetServerError::InvalidFileBinding)
+        );
+    }
+
     #[test]
     fn auxiliary_niagara_object_types_match_bacnet_protocol_identifiers() {
         assert_eq!(BacnetServerAuxObjectType::Calendar.protocol_id(), 6);
@@ -1265,6 +1348,7 @@ mod tests {
             export_table: BacnetExportTable::default(),
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
+            file_descriptors: BacnetServerFileDescriptorTable::default(),
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device
@@ -1333,6 +1417,7 @@ mod tests {
             export_table: BacnetExportTable::default(),
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
+            file_descriptors: BacnetServerFileDescriptorTable::default(),
         };
         device.export_table.insert(analog_output(7)).unwrap();
         let mut legacy = serde_json::to_value(device).unwrap();
@@ -1358,6 +1443,7 @@ mod tests {
             export_table: BacnetExportTable::default(),
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
+            file_descriptors: BacnetServerFileDescriptorTable::default(),
         };
         device.export_table.insert(analog_output(7)).unwrap();
         let mut schedule = schedule_aux_object(1);
@@ -1449,6 +1535,7 @@ mod tests {
             export_table: BacnetExportTable::default(),
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
+            file_descriptors: BacnetServerFileDescriptorTable::default(),
         };
         device
             .export_folders
