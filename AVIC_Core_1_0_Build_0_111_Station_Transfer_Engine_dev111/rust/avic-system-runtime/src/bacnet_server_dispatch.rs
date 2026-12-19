@@ -50,6 +50,8 @@ type FileWriteAuthorizer =
     Box<dyn FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send>;
 type FileSnapshotResolver =
     Box<dyn FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String> + Send>;
+type FileModificationClock =
+    Box<dyn FnMut() -> Result<(BacnetCalendarDate, BacnetTime), String> + Send>;
 /// Station adapter: re-authorizes, atomically persists file bytes + descriptor
 /// + audit, and returns only after durable commit.
 type AtomicFileWriteCommitter = Box<
@@ -102,9 +104,7 @@ pub struct BacnetServerRuntimeDispatcher {
     authorize_file_write: Option<FileWriteAuthorizer>,
     file_write_commit: Option<AtomicFileWriteCommitter>,
     file_descriptor_write_commit: Option<FileDescriptorWriteCommitter>,
-    file_modification_clock: Option<
-        Box<dyn FnMut() -> Result<(BacnetCalendarDate, BacnetTime), String> + Send>,
-    >,
+    file_modification_clock: Option<FileModificationClock>,
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -173,8 +173,8 @@ impl BacnetServerRuntimeDispatcher {
     pub fn with_station_file_store<Authorize, Clock>(
         mut self,
         store: StationBacnetFileStore,
-        mut authorize: Authorize,
-        mut clock: Clock,
+        authorize: Authorize,
+        clock: Clock,
     ) -> Self
     where
         Authorize:
@@ -240,7 +240,9 @@ impl BacnetServerRuntimeDispatcher {
                         candidate,
                         event,
                     )
-                    .map_err(|error| format!("Station BACnet descriptor transaction failed: {:?}", error))
+                    .map_err(|error| {
+                        format!("Station BACnet descriptor transaction failed: {:?}", error)
+                    })
             },
         ));
         self.file_modification_clock = Some(Box::new(move || {
@@ -469,14 +471,23 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             ..
         } = service_request.clone()
         {
-            if self.device.file_descriptors.objects.values().any(|file| file.id == object) {
+            if self
+                .device
+                .file_descriptors
+                .objects
+                .values()
+                .any(|file| file.id == object)
+            {
                 let Some(resolve_snapshot) = self.file_snapshot.as_mut() else {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 };
                 let snapshot = match resolve_snapshot(object) {
                     Ok(snapshot)
                         if snapshot.binding.station_id == runtime.station_id()
-                            && snapshot.binding.generation == runtime.generation() => snapshot,
+                            && snapshot.binding.generation == runtime.generation() =>
+                    {
+                        snapshot
+                    },
                     _ => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
                 };
                 let Some(clock) = self.file_modification_clock.as_mut() else {
@@ -532,7 +543,11 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 }
-                let Some((_, current)) = self.device.file_descriptors.objects.iter_mut()
+                let Some((_, current)) = self
+                    .device
+                    .file_descriptors
+                    .objects
+                    .iter_mut()
                     .find(|(_, descriptor)| descriptor.id == object)
                 else {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
@@ -608,20 +623,43 @@ fn map_file_descriptor_write_error(
 ) -> BacnetServerRpcOutcome {
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError as WriteError;
     match error {
-        WriteError::UnknownFileObject => BacnetServerRpcOutcome::Error { error_class: 1, error_code: 1000 },
-        WriteError::ArrayIndexNotSupported => BacnetServerRpcOutcome::Error { error_class: 2, error_code: 50 },
+        WriteError::UnknownFileObject => BacnetServerRpcOutcome::Error {
+            error_class: 1,
+            error_code: 1000,
+        },
+        WriteError::ArrayIndexNotSupported => BacnetServerRpcOutcome::Error {
+            error_class: 2,
+            error_code: 50,
+        },
         WriteError::FileReadOnly | WriteError::FilePropertyNotWritable => {
-            BacnetServerRpcOutcome::Error { error_class: 2, error_code: 40 }
+            BacnetServerRpcOutcome::Error {
+                error_class: 2,
+                error_code: 40,
+            }
         }
-        WriteError::InvalidFileValue => BacnetServerRpcOutcome::Error { error_class: 2, error_code: 37 },
-        WriteError::UnknownFileProperty => BacnetServerRpcOutcome::Error { error_class: 2, error_code: 32 },
-        WriteError::FileStoreIo => BacnetServerRpcOutcome::Error { error_class: 0, error_code: 25 },
-        WriteError::AuthorizationDenied(_) => BacnetServerRpcOutcome::Error { error_class: 2, error_code: 40 },
-        WriteError::FileTransfer(_) | WriteError::InvalidStationFence | WriteError::InvalidPrincipal
-        | WriteError::AuditUnavailable(_) | WriteError::Server(_) | WriteError::TooManyProperties
-        | WriteError::UnsupportedProperty => {
-            BacnetServerRpcOutcome::Abort { reason: 0 }
-        }
+        WriteError::InvalidFileValue => BacnetServerRpcOutcome::Error {
+            error_class: 2,
+            error_code: 37,
+        },
+        WriteError::UnknownFileProperty => BacnetServerRpcOutcome::Error {
+            error_class: 2,
+            error_code: 32,
+        },
+        WriteError::FileStoreIo => BacnetServerRpcOutcome::Error {
+            error_class: 0,
+            error_code: 25,
+        },
+        WriteError::AuthorizationDenied(_) => BacnetServerRpcOutcome::Error {
+            error_class: 2,
+            error_code: 40,
+        },
+        WriteError::FileTransfer(_)
+        | WriteError::InvalidStationFence
+        | WriteError::InvalidPrincipal
+        | WriteError::AuditUnavailable(_)
+        | WriteError::Server(_)
+        | WriteError::TooManyProperties
+        | WriteError::UnsupportedProperty => BacnetServerRpcOutcome::Abort { reason: 0 },
     }
 }
 

@@ -12,7 +12,9 @@ use avic_engineering_core::bacnet_server_contract::{
 use avic_engineering_core::bacnet_server_file::{
     BacnetFileContentSnapshot, BacnetFileWriteCommit, BacnetFileWritePlan,
 };
-use avic_engineering_core::bacnet_server_write::{BacnetFileDescriptorWriteCommit, BacnetFileWriteAuditEvent, BacnetWritePrincipal};
+use avic_engineering_core::bacnet_server_write::{
+    BacnetFileDescriptorWriteCommit, BacnetFileWriteAuditEvent, BacnetWritePrincipal,
+};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -422,39 +424,61 @@ impl StationBacnetFileStore {
             && candidate.snapshot.records == current.snapshot.records;
         let content_truncated = match current.descriptor.access_method {
             BacnetServerFileAccessMethod::Stream => {
-                candidate.snapshot.stream_data.as_ref().is_some_and(Vec::is_empty)
+                candidate
+                    .snapshot
+                    .stream_data
+                    .as_ref()
+                    .is_some_and(Vec::is_empty)
                     && candidate.snapshot.records.is_none()
             }
             BacnetServerFileAccessMethod::Record => {
-                candidate.snapshot.records.as_ref().is_some_and(Vec::is_empty)
+                candidate
+                    .snapshot
+                    .records
+                    .as_ref()
+                    .is_some_and(Vec::is_empty)
                     && candidate.snapshot.stream_data.is_none()
             }
         };
         let metadata_change_valid = match event.property_id {
-            13 => candidate.descriptor.description == current.descriptor.description
-                && candidate.descriptor.object_name == current.descriptor.object_name
-                && candidate.descriptor.file_size == current.descriptor.file_size
-                && candidate.descriptor.modification_date == current.descriptor.modification_date
-                && candidate.descriptor.modification_time == current.descriptor.modification_time
-                && content_unchanged,
-            28 => candidate.descriptor.archive == current.descriptor.archive
-                && candidate.descriptor.object_name == current.descriptor.object_name
-                && candidate.descriptor.file_size == current.descriptor.file_size
-                && candidate.descriptor.modification_date == current.descriptor.modification_date
-                && candidate.descriptor.modification_time == current.descriptor.modification_time
-                && content_unchanged,
-            77 => candidate.descriptor.archive == current.descriptor.archive
-                && candidate.descriptor.description == current.descriptor.description
-                && candidate.descriptor.file_size == current.descriptor.file_size
-                && candidate.descriptor.modification_date == current.descriptor.modification_date
-                && candidate.descriptor.modification_time == current.descriptor.modification_time
-                && content_unchanged,
-            42 => !current.descriptor.read_only
-                && candidate.descriptor.file_size == 0
-                && content_truncated
-                && candidate.descriptor.archive == current.descriptor.archive
-                && candidate.descriptor.description == current.descriptor.description
-                && candidate.descriptor.object_name == current.descriptor.object_name,
+            13 => {
+                candidate.descriptor.description == current.descriptor.description
+                    && candidate.descriptor.object_name == current.descriptor.object_name
+                    && candidate.descriptor.file_size == current.descriptor.file_size
+                    && candidate.descriptor.modification_date
+                        == current.descriptor.modification_date
+                    && candidate.descriptor.modification_time
+                        == current.descriptor.modification_time
+                    && content_unchanged
+            }
+            28 => {
+                candidate.descriptor.archive == current.descriptor.archive
+                    && candidate.descriptor.object_name == current.descriptor.object_name
+                    && candidate.descriptor.file_size == current.descriptor.file_size
+                    && candidate.descriptor.modification_date
+                        == current.descriptor.modification_date
+                    && candidate.descriptor.modification_time
+                        == current.descriptor.modification_time
+                    && content_unchanged
+            }
+            77 => {
+                candidate.descriptor.archive == current.descriptor.archive
+                    && candidate.descriptor.description == current.descriptor.description
+                    && candidate.descriptor.file_size == current.descriptor.file_size
+                    && candidate.descriptor.modification_date
+                        == current.descriptor.modification_date
+                    && candidate.descriptor.modification_time
+                        == current.descriptor.modification_time
+                    && content_unchanged
+            }
+            42 => {
+                !current.descriptor.read_only
+                    && candidate.descriptor.file_size == 0
+                    && content_truncated
+                    && candidate.descriptor.archive == current.descriptor.archive
+                    && candidate.descriptor.description == current.descriptor.description
+                    && candidate.descriptor.object_name == current.descriptor.object_name
+            }
             _ => false,
         };
         if !metadata_change_valid {
@@ -466,16 +490,29 @@ impl StationBacnetFileStore {
             expected_content_revision
         };
         let audit_values_match = match event.property_id {
-            13 => event.previous_value == BacnetServerValue::Boolean(current.descriptor.archive)
-                && event.requested_value == BacnetServerValue::Boolean(candidate.descriptor.archive),
-            28 => event.previous_value == BacnetServerValue::Text(current.descriptor.description.clone())
-                && event.requested_value == BacnetServerValue::Text(candidate.descriptor.description.clone()),
-            77 => event.previous_value == BacnetServerValue::Text(current.descriptor.object_name.clone())
-                && event.requested_value == BacnetServerValue::Text(candidate.descriptor.object_name.clone()),
-            42 => u32::try_from(current.descriptor.file_size)
-                .ok()
-                .is_some_and(|size| event.previous_value == BacnetServerValue::Unsigned(size))
-                && event.requested_value == BacnetServerValue::Unsigned(0),
+            13 => {
+                event.previous_value == BacnetServerValue::Boolean(current.descriptor.archive)
+                    && event.requested_value
+                        == BacnetServerValue::Boolean(candidate.descriptor.archive)
+            }
+            28 => {
+                event.previous_value
+                    == BacnetServerValue::Text(current.descriptor.description.clone())
+                    && event.requested_value
+                        == BacnetServerValue::Text(candidate.descriptor.description.clone())
+            }
+            77 => {
+                event.previous_value
+                    == BacnetServerValue::Text(current.descriptor.object_name.clone())
+                    && event.requested_value
+                        == BacnetServerValue::Text(candidate.descriptor.object_name.clone())
+            }
+            42 => {
+                u32::try_from(current.descriptor.file_size)
+                    .ok()
+                    .is_some_and(|size| event.previous_value == BacnetServerValue::Unsigned(size))
+                    && event.requested_value == BacnetServerValue::Unsigned(0)
+            }
             _ => false,
         };
         if event.file_id != binding.file_id
@@ -488,15 +525,27 @@ impl StationBacnetFileStore {
         candidate.descriptor.content_revision = next_revision;
         candidate.snapshot.content_revision = next_revision;
         event.resulting_content_revision = next_revision;
-        candidate.descriptor.validate().map_err(|_| StationBacnetFileStoreError::InvalidCommit)?;
+        candidate
+            .descriptor
+            .validate()
+            .map_err(|_| StationBacnetFileStoreError::InvalidCommit)?;
         let size_matches = match candidate.descriptor.access_method {
-            BacnetServerFileAccessMethod::Stream => candidate.snapshot.stream_data.as_ref()
-                .and_then(|bytes| u64::try_from(bytes.len()).ok()) == Some(candidate.descriptor.file_size)
-                && candidate.snapshot.records.is_none(),
-            BacnetServerFileAccessMethod::Record => candidate.snapshot.records.as_ref()
-                .and_then(|rows| rows.iter().try_fold(0u64, |sum, row| sum.checked_add(row.len() as u64)))
-                == Some(candidate.descriptor.file_size)
-                && candidate.snapshot.stream_data.is_none(),
+            BacnetServerFileAccessMethod::Stream => {
+                candidate
+                    .snapshot
+                    .stream_data
+                    .as_ref()
+                    .and_then(|bytes| u64::try_from(bytes.len()).ok())
+                    == Some(candidate.descriptor.file_size)
+                    && candidate.snapshot.records.is_none()
+            }
+            BacnetServerFileAccessMethod::Record => {
+                candidate.snapshot.records.as_ref().and_then(|rows| {
+                    rows.iter()
+                        .try_fold(0u64, |sum, row| sum.checked_add(row.len() as u64))
+                }) == Some(candidate.descriptor.file_size)
+                    && candidate.snapshot.stream_data.is_none()
+            }
         };
         if !size_matches {
             return Err(StationBacnetFileStoreError::InvalidCommit);
@@ -515,11 +564,16 @@ impl StationBacnetFileStore {
             "resulting_content_revision": event.resulting_content_revision,
         }))
         .map_err(|error| StationBacnetFileStoreError::CorruptStore(error.to_string()))?;
-        let previous_hash = current.audit.last()
+        let previous_hash = current
+            .audit
+            .last()
             .map(|entry| entry.entry_sha256.clone())
             .unwrap_or_else(|| "0".repeat(64));
         let sequence = current.audit.last().map_or(Ok(1), |entry| {
-            entry.sequence.checked_add(1).ok_or(StationBacnetFileStoreError::RevisionExhausted)
+            entry
+                .sequence
+                .checked_add(1)
+                .ok_or(StationBacnetFileStoreError::RevisionExhausted)
         })?;
         let mut audit = StationBacnetFileAuditEntry {
             sequence,
@@ -949,20 +1003,24 @@ mod tests {
             object,
             file_id: snapshot.binding.file_id.clone(),
             property_id: 13,
-            previous_value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Boolean(false),
-            requested_value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Boolean(true),
+            previous_value:
+                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Boolean(false),
+            requested_value:
+                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Boolean(true),
             resulting_content_revision: 1,
         };
-        let committed = store.commit_descriptor_write(
-            &principal,
-            object,
-            1,
-            BacnetFileDescriptorWriteCommit {
-                descriptor: candidate_descriptor,
-                snapshot: snapshot.clone(),
-            },
-            event,
-        ).unwrap();
+        let committed = store
+            .commit_descriptor_write(
+                &principal,
+                object,
+                1,
+                BacnetFileDescriptorWriteCommit {
+                    descriptor: candidate_descriptor,
+                    snapshot: snapshot.clone(),
+                },
+                event,
+            )
+            .unwrap();
         assert!(committed.descriptor.archive);
         assert_eq!(committed.descriptor.content_revision, 2);
         assert_eq!(committed.snapshot.content_revision, 2);
@@ -1041,25 +1099,29 @@ mod tests {
             object,
             file_id: snapshot.binding.file_id.clone(),
             property_id: 42,
-            previous_value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Unsigned(6),
-            requested_value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Unsigned(0),
+            previous_value:
+                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Unsigned(6),
+            requested_value:
+                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Unsigned(0),
             resulting_content_revision: 2,
         };
-        let committed = store.commit_descriptor_write(
-            &principal,
-            object,
-            1,
-            BacnetFileDescriptorWriteCommit {
-                descriptor: candidate_descriptor,
-                snapshot: BacnetFileContentSnapshot {
-                    binding: snapshot.binding.clone(),
-                    content_revision: 2,
-                    stream_data: Some(Vec::new()),
-                    records: None,
+        let committed = store
+            .commit_descriptor_write(
+                &principal,
+                object,
+                1,
+                BacnetFileDescriptorWriteCommit {
+                    descriptor: candidate_descriptor,
+                    snapshot: BacnetFileContentSnapshot {
+                        binding: snapshot.binding.clone(),
+                        content_revision: 2,
+                        stream_data: Some(Vec::new()),
+                        records: None,
+                    },
                 },
-            },
-            event,
-        ).unwrap();
+                event,
+            )
+            .unwrap();
         assert_eq!(committed.descriptor.file_size, 0);
         assert_eq!(committed.snapshot.stream_data.as_deref(), Some(&[][..]));
         assert_eq!(committed.descriptor.content_revision, 2);

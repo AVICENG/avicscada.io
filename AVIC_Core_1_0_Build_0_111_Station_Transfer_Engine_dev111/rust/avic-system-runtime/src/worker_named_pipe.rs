@@ -13,8 +13,8 @@ use crate::lifecycle::WorkerLifecycleState;
 use crate::station_control_service::StationRuntimeControlClient;
 use crate::station_runtime::StationRuntime;
 use crate::worker_contract::{
-    validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE,
-    WORKER_MAX_PAYLOAD_BYTES,
+    validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_FRAME_MAGIC,
+    WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES, WORKER_PROTOCOL_MAJOR, WORKER_PROTOCOL_MINOR,
 };
 use crate::worker_ingress::{
     EndpointArmState, EndpointBindingIdentity, TrustedWorkerIngressBinding, WorkerIngressError,
@@ -438,7 +438,7 @@ impl WorkerNamedPipeEndpoint {
                 self.session_guard
                     .lock()
                     .map_err(|_| io::Error::other("Worker session guard poisoned"))?
-                   .commit_with_payload(&parsed, payload)
+                    .commit_with_payload(&parsed, payload)
                     .map_err(|error| {
                         io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
                     })?;
