@@ -1,5 +1,8 @@
 #include "bacnet_server_file_apdu.h"
 
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
