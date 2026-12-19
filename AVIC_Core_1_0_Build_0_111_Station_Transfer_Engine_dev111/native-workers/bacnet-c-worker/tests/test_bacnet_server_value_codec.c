@@ -131,6 +131,28 @@ static int test_schedule_date_range_and_time_value(void)
     return 1;
 }
 
+static int test_weekly_schedule_encoding(void)
+{
+    uint8_t buffer[MAX_APDU];
+    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    int length = encode_json(
+        "{\\"kind\\":\\"array\\",\\"value\\":["
+        "[{\\"kind\\":\\"schedule_time_value\\",\\"value\\":{"
+        "\\"minute_of_day\\":360,\\"value\\":{\\"kind\\":\\"real\\","
+        "\\"value\\":20.5}}}],[],[],[],[],[],[]]}",
+        buffer, sizeof(buffer));
+    CHECK(length > 0);
+    CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
+    CHECK(decoded.tag == BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE);
+    CHECK(decoded.type.Weekly_Schedule.weeklySchedule[0].TV_Count == 1);
+    CHECK(decoded.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hour == 6);
+    CHECK(decoded.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.tag ==
+        BACNET_APPLICATION_TAG_REAL);
+    CHECK(decoded.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.type.Real ==
+        20.5f);
+    return 1;
+}
+
 static int test_reject_invalid_typed_values(void)
 {
     uint8_t buffer[MAX_APDU];
@@ -151,6 +173,7 @@ int main(void)
     failures += !test_date_time_round_trip();
     failures += !test_calendar_entry_choices();
     failures += !test_schedule_date_range_and_time_value();
+    failures += !test_weekly_schedule_encoding();
     failures += !test_reject_invalid_typed_values();
     if (failures) {
         fprintf(stderr, "bacnet_server_value_codec_failures=%d\\n", failures);
