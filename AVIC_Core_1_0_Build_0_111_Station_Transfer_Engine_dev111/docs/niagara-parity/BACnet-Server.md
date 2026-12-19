@@ -56,6 +56,7 @@ provides:
 - Analog, Binary and Multi-state Input/Output/Value object families.
 - Stable Station point binding (Station ID, point ID and generation).
 - Export table uniqueness for Object Identifier and Object Name.
+- BACnet Device Object metadata and deterministic Object_List generation (Device Object first, exported objects in numeric type/instance order).
 - Datatype validation for Real, Boolean and Unsigned present values.
 - Commandability limited to Output and Value object types.
 - A 16-entry Priority_Array, with BACnet's 1-based priorities represented
