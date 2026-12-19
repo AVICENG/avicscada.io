@@ -1455,6 +1455,9 @@ mod tests {
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
             file_descriptors: BacnetServerFileDescriptorTable::default(),
+            notification_classes:
+                crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
         };
         device.file_descriptors.insert(file_descriptor(5)).unwrap();
         device.validate().unwrap();
@@ -1533,6 +1536,9 @@ mod tests {
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
             file_descriptors: BacnetServerFileDescriptorTable::default(),
+            notification_classes:
+                crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device
@@ -1602,6 +1608,9 @@ mod tests {
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
             file_descriptors: BacnetServerFileDescriptorTable::default(),
+            notification_classes:
+                crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
         };
         device.export_table.insert(analog_output(7)).unwrap();
         let mut legacy = serde_json::to_value(device).unwrap();
@@ -1628,6 +1637,9 @@ mod tests {
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
             file_descriptors: BacnetServerFileDescriptorTable::default(),
+            notification_classes:
+                crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
         };
         device.export_table.insert(analog_output(7)).unwrap();
         let mut schedule = schedule_aux_object(1);
@@ -1722,6 +1734,9 @@ mod tests {
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
             file_descriptors: BacnetServerFileDescriptorTable::default(),
+            notification_classes:
+                crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
         };
         device
             .export_folders
