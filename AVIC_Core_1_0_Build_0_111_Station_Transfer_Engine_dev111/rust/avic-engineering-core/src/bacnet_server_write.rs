@@ -211,7 +211,7 @@ where
         };
         authorize(&auth_request)
             .map_err(BacnetServerWriteError::AuthorizationDenied)
-            .map_err(|error| item_error(error))?;
+            .map_err(&item_error)?;
 
         let previous_value = current.present_value.clone();
         let outcome = next_table
