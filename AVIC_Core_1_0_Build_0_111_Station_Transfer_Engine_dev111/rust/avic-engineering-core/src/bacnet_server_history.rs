@@ -7,7 +7,7 @@
 //! feed records here after validating binding generation and access policy.
 //! This module does not implement APDU ReadRange or C Worker transport.
 
-use crate::bacnet_server_resources::{BacnetHistoryExportDescriptor, BacnetTrendLogKind};
+use crate::bacnet_server_resources::{BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetTrendLogKind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -84,6 +84,15 @@ impl BacnetLogValue {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct BacnetHistorySample {
+    pub station_id: String,
+    pub history_id: String,
+    pub generation: u64,
+    pub value: BacnetLogValue,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetLogRecord {
     pub sequence_number: u64,
     pub timestamp: BacnetLogTimestamp,
@@ -135,6 +144,7 @@ pub struct BacnetHistoryBuffer {
     pub revision: u64,
     records: VecDeque<BacnetLogRecord>,
     expected_values: usize,
+    bindings: Vec<BacnetHistoryBinding>,
 }
 
 impl BacnetHistoryBuffer {
@@ -153,10 +163,11 @@ impl BacnetHistoryBuffer {
             revision: descriptor.property_revision,
             records: VecDeque::with_capacity(descriptor.buffer_size.min(4096) as usize),
             expected_values: descriptor.histories.len(),
+            bindings: descriptor.histories.clone(),
         })
     }
 
-    pub fn append(&mut self, record: BacnetLogRecord) -> Result<(), BacnetHistoryError> {
+    fn append(&mut self, record: BacnetLogRecord) -> Result<(), BacnetHistoryError> {
         if !self.enabled || self.stopped {
             return Err(BacnetHistoryError::LoggingDisabled);
         }
@@ -177,6 +188,33 @@ impl BacnetHistoryBuffer {
         self.total_record_count = next_total;
         self.revision = next_revision;
         Ok(())
+    }
+
+    /// Accept samples only from the exact Station history bindings and generation
+    /// captured by this descriptor. Authorization is performed by the Station
+    /// history service before it calls this method.
+    pub fn append_from_station(
+        &mut self,
+        timestamp: BacnetLogTimestamp,
+        samples: &[BacnetHistorySample],
+        status_flags: u8,
+        sequence_number: u64,
+    ) -> Result<(), BacnetHistoryError> {
+        if samples.len() != self.bindings.len() {
+            return Err(BacnetHistoryError::RecordShapeMismatch);
+        }
+        let mut values = Vec::with_capacity(samples.len());
+        for (binding, sample) in self.bindings.iter().zip(samples) {
+            if binding.station_id != sample.station_id
+                || binding.history_id != sample.history_id
+                || binding.generation != sample.generation
+            {
+                return Err(BacnetHistoryError::StaleSourceGeneration);
+            }
+            sample.value.validate()?;
+            values.push(sample.value.clone());
+        }
+        self.append(BacnetLogRecord { sequence_number, timestamp, values, status_flags })
     }
 
     pub fn set_enabled(&mut self, enabled: bool) -> Result<(), BacnetHistoryError> {
@@ -294,6 +332,7 @@ pub enum BacnetHistoryError {
     CounterOverflow,
     InvalidReadRange,
     DuplicateBuffer,
+    StaleSourceGeneration,
 }
 
 #[cfg(test)]
@@ -369,6 +408,27 @@ mod tests {
         b.append(record(2, 21.0)).unwrap();
         assert_eq!(b.status().record_count, 1);
         assert_eq!(b.status().revision, 4);
+    }
+
+    #[test]
+    fn station_ingest_rejects_stale_or_mismatched_history_binding() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 2)).unwrap();
+        let timestamp = record(1, 20.0).timestamp;
+        let sample = BacnetHistorySample {
+            station_id: "station".into(),
+            history_id: "zone.temp".into(),
+            generation: 2,
+            value: BacnetLogValue::Real(20.0),
+        };
+        assert_eq!(
+            b.append_from_station(timestamp, &[sample.clone()], 0, 1),
+            Err(BacnetHistoryError::StaleSourceGeneration)
+        );
+        assert_eq!(b.status().record_count, 0);
+        let mut current = sample;
+        current.generation = 1;
+        b.append_from_station(timestamp, &[current], 0, 1).unwrap();
+        assert_eq!(b.status().record_count, 1);
     }
 
     #[test]
