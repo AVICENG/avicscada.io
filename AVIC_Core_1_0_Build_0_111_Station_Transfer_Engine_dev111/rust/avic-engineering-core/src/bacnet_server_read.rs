@@ -168,13 +168,10 @@ fn read_export_property(
 /// Resolve a confirmed ReadProperty request against the immutable Device
 /// configuration snapshot. The APDU layer must map errors to BACnet Error
 /// class/code and encode the returned value; it must not read Station state.
-pub fn read_property(
+fn read_property_validated(
     device: &BacnetServerDevice,
     request: BacnetReadPropertyRequest,
 ) -> Result<BacnetReadPropertyAck, BacnetReadPropertyError> {
-    if device.validate().is_err() {
-        return Err(BacnetReadPropertyError::InvalidDeviceObject);
-    }
     let value = if request.object.object_type == 8
         && request.object.instance == device.device_instance
     {
@@ -196,6 +193,16 @@ pub fn read_property(
         array_index: request.array_index,
         value,
     })
+}
+
+pub fn read_property(
+    device: &BacnetServerDevice,
+    request: BacnetReadPropertyRequest,
+) -> Result<BacnetReadPropertyAck, BacnetReadPropertyError> {
+    if device.validate().is_err() {
+        return Err(BacnetReadPropertyError::InvalidDeviceObject);
+    }
+    read_property_validated(device, request)
 }
 
 /// BACnet ReadAccessSpecification: one object and its requested properties.
@@ -249,6 +256,9 @@ pub fn read_property_multiple(
     device: &BacnetServerDevice,
     specifications: &[BacnetReadAccessSpecification],
 ) -> Result<BacnetReadPropertyMultipleAck, BacnetReadPropertyMultipleError> {
+    if device.validate().is_err() {
+        return Err(BacnetReadPropertyMultipleError::InvalidDeviceObject);
+    }
     if specifications.is_empty() {
         return Err(BacnetReadPropertyMultipleError::EmptySpecification);
     }
@@ -273,7 +283,7 @@ pub fn read_property_multiple(
                 property_id: property.property_id,
                 array_index: property.array_index,
             };
-            results.push(match read_property(device, request) {
+            results.push(match read_property_validated(device, request) {
                 Ok(ack) => BacnetReadPropertyResult::Value { ack },
                 Err(error) => BacnetReadPropertyResult::Error {
                     object: specification.object,
