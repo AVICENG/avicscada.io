@@ -293,7 +293,10 @@ pub struct BacnetHistoryExportTable {
 
 impl Default for BacnetHistoryExportTable {
     fn default() -> Self {
-        Self { schema_version: BACNET_RESOURCE_SCHEMA_VERSION, descriptors: BTreeMap::new() }
+        Self {
+            schema_version: BACNET_RESOURCE_SCHEMA_VERSION,
+            descriptors: BTreeMap::new(),
+        }
     }
 }
 
@@ -311,7 +314,11 @@ impl BacnetHistoryExportTable {
         if self.descriptors.contains_key(&key) {
             return Err(BacnetResourceError::DuplicateObjectInstance);
         }
-        if self.descriptors.values().any(|existing| existing.object_name == descriptor.object_name) {
+        if self
+            .descriptors
+            .values()
+            .any(|existing| existing.object_name == descriptor.object_name)
+        {
             return Err(BacnetResourceError::DuplicateObjectName);
         }
         self.descriptors.insert(key, descriptor);
@@ -485,7 +492,8 @@ mod tests {
     fn schedule_and_history_tables_reject_duplicate_ids_and_names() {
         let mut schedules = BacnetScheduleExportTable::default();
         schedules.insert(schedule(1, "same")).unwrap();
-        assert_eq!(schedules.insert(schedule(1, "other")),
+        assert_eq!(
+            schedules.insert(schedule(1, "other")),
             Err(BacnetResourceError::DuplicateObjectInstance)
         );
         assert_eq!(
