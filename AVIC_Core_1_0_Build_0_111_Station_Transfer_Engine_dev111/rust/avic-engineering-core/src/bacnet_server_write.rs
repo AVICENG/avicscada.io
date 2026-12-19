@@ -310,100 +310,100 @@ where
     let (previous_value, requested_value, mut next_descriptor, next_snapshot) = (match request
         .property_id
     {
-            13 => {
-                let BacnetServerValue::Boolean(value) = request.value.clone() else {
-                    return Err(BacnetServerWriteError::InvalidFileValue);
-                };
-                (
-                    BacnetServerValue::Boolean(current.archive),
-                    BacnetServerValue::Boolean(value),
-                    current.clone(),
-                    snapshot.clone(),
-                )
+        13 => {
+            let BacnetServerValue::Boolean(value) = request.value.clone() else {
+                return Err(BacnetServerWriteError::InvalidFileValue);
+            };
+            (
+                BacnetServerValue::Boolean(current.archive),
+                BacnetServerValue::Boolean(value),
+                current.clone(),
+                snapshot.clone(),
+            )
+        }
+        28 => {
+            let BacnetServerValue::Text(value) = request.value.clone() else {
+                return Err(BacnetServerWriteError::InvalidFileValue);
+            };
+            (
+                BacnetServerValue::Text(current.description.clone()),
+                BacnetServerValue::Text(value),
+                current.clone(),
+                snapshot.clone(),
+            )
+        }
+        77 => {
+            let BacnetServerValue::Text(value) = request.value.clone() else {
+                return Err(BacnetServerWriteError::InvalidFileValue);
+            };
+            if value.trim().is_empty() || value.len() > 255 {
+                return Err(BacnetServerWriteError::InvalidFileValue);
             }
-            28 => {
-                let BacnetServerValue::Text(value) = request.value.clone() else {
-                    return Err(BacnetServerWriteError::InvalidFileValue);
-                };
-                (
-                    BacnetServerValue::Text(current.description.clone()),
-                    BacnetServerValue::Text(value),
-                    current.clone(),
-                    snapshot.clone(),
-                )
+            if device
+                .file_descriptors
+                .objects
+                .values()
+                .any(|other| other.id != request.object && other.object_name == value)
+            {
+                return Err(BacnetServerWriteError::Server(
+                    BacnetServerError::DuplicateObjectName,
+                ));
             }
-            77 => {
-                let BacnetServerValue::Text(value) = request.value.clone() else {
-                    return Err(BacnetServerWriteError::InvalidFileValue);
-                };
-                if value.trim().is_empty() || value.len() > 255 {
-                    return Err(BacnetServerWriteError::InvalidFileValue);
-                }
-                if device
-                    .file_descriptors
-                    .objects
-                    .values()
-                    .any(|other| other.id != request.object && other.object_name == value)
-                {
-                    return Err(BacnetServerWriteError::Server(
-                        BacnetServerError::DuplicateObjectName,
-                    ));
-                }
-                (
-                    BacnetServerValue::Text(current.object_name.clone()),
-                    BacnetServerValue::Text(value),
-                    current.clone(),
-                    snapshot.clone(),
-                )
+            (
+                BacnetServerValue::Text(current.object_name.clone()),
+                BacnetServerValue::Text(value),
+                current.clone(),
+                snapshot.clone(),
+            )
+        }
+        42 => {
+            if current.read_only {
+                return Err(BacnetServerWriteError::FileReadOnly);
             }
-            42 => {
-                if current.read_only {
-                    return Err(BacnetServerWriteError::FileReadOnly);
-                }
-                if request.value != BacnetServerValue::Unsigned(0) {
-                    return Err(BacnetServerWriteError::InvalidFileValue);
-                }
-                modification_date
-                    .validate()
-                    .map_err(|_| BacnetServerWriteError::InvalidFileValue)?;
-                modification_time
-                    .validate()
-                    .map_err(|_| BacnetServerWriteError::InvalidFileValue)?;
-                let next_revision = current
-                    .content_revision
-                    .checked_add(1)
-                    .ok_or(BacnetServerWriteError::FileTransfer(
-                        BacnetFileTransferError::RevisionExhausted,
-                    ))?;
-                let mut next = snapshot.clone();
-                match current.access_method {
-                    crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream => {
-                        next.stream_data = Some(Vec::new());
-                        next.records = None;
-                    }
-                    crate::bacnet_server_contract::BacnetServerFileAccessMethod::Record => {
-                        next.stream_data = None;
-                        next.records = Some(Vec::new());
-                    }
-                }
-                next.content_revision = next_revision;
-                let mut descriptor = current.clone();
-                descriptor.file_size = 0;
-                descriptor.content_revision = next_revision;
-                descriptor.modification_date = modification_date;
-                descriptor.modification_time = modification_time;
-                (
-                    BacnetServerValue::Unsigned(
-                        u32::try_from(current.file_size)
-                            .map_err(|_| BacnetServerWriteError::InvalidFileValue)?,
-                    ),
-                    BacnetServerValue::Unsigned(0),
-                    descriptor,
-                    next,
-                )
+            if request.value != BacnetServerValue::Unsigned(0) {
+                return Err(BacnetServerWriteError::InvalidFileValue);
             }
-            _ => return Err(BacnetServerWriteError::UnsupportedProperty),
-        });
+            modification_date
+                .validate()
+                .map_err(|_| BacnetServerWriteError::InvalidFileValue)?;
+            modification_time
+                .validate()
+                .map_err(|_| BacnetServerWriteError::InvalidFileValue)?;
+            let next_revision = current
+                .content_revision
+                .checked_add(1)
+                .ok_or(BacnetServerWriteError::FileTransfer(
+                    BacnetFileTransferError::RevisionExhausted,
+                ))?;
+            let mut next = snapshot.clone();
+            match current.access_method {
+                crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream => {
+                    next.stream_data = Some(Vec::new());
+                    next.records = None;
+                }
+                crate::bacnet_server_contract::BacnetServerFileAccessMethod::Record => {
+                    next.stream_data = None;
+                    next.records = Some(Vec::new());
+                }
+            }
+            next.content_revision = next_revision;
+            let mut descriptor = current.clone();
+            descriptor.file_size = 0;
+            descriptor.content_revision = next_revision;
+            descriptor.modification_date = modification_date;
+            descriptor.modification_time = modification_time;
+            (
+                BacnetServerValue::Unsigned(
+                    u32::try_from(current.file_size)
+                        .map_err(|_| BacnetServerWriteError::InvalidFileValue)?,
+                ),
+                BacnetServerValue::Unsigned(0),
+                descriptor,
+                next,
+            )
+        }
+        _ => return Err(BacnetServerWriteError::UnsupportedProperty),
+    });
 
     match request.property_id {
         13 => {
