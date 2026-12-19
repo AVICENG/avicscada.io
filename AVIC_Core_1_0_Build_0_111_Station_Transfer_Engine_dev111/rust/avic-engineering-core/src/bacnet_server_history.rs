@@ -59,7 +59,7 @@ fn days_in_month(year: u16, month: u8) -> u8 {
         4 | 6 | 9 | 11 => 30,
         2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => {
             29
-        },
+        }
         2 => 28,
         _ => 0,
     }
