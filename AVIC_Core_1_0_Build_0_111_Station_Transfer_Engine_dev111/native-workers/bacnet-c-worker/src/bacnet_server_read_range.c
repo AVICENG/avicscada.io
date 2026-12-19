@@ -133,28 +133,28 @@ static int encode_log_record(
 
     length += bacapp_encode_context_datetime(apdu + length, 0, &date_time);
     length += encode_opening_tag(apdu + length, 1);
-    if (strcmp(datum_type, "Null") == 0 && json_is_null(datum_value)) {
+    if (strcmp(datum_type, "null") == 0 && json_is_null(datum_value)) {
         length += encode_context_null(apdu + length, 7);
-    } else if (strcmp(datum_type, "Boolean") == 0 &&
+    } else if (strcmp(datum_type, "boolean") == 0 &&
         json_is_boolean(datum_value)) {
         length += encode_context_boolean(apdu + length, 1,
             json_is_true(datum_value));
-    } else if (strcmp(datum_type, "Real") == 0 &&
+    } else if (strcmp(datum_type, "real") == 0 &&
         json_is_number(datum_value)) {
         double value = json_number_value(datum_value);
         if (!isfinite(value) || value > FLT_MAX || value < -FLT_MAX) return 0;
         length += encode_context_real(apdu + length, 2, (float)value);
-    } else if (strcmp(datum_type, "Enumerated") == 0 &&
+    } else if (strcmp(datum_type, "enumerated") == 0 &&
         json_is_integer(datum_value)) {
         json_int_t value = json_integer_value(datum_value);
         if (value < 0 || (uint64_t)value > UINT32_MAX) return 0;
         length += encode_context_enumerated(apdu + length, 3, (uint32_t)value);
-    } else if (strcmp(datum_type, "Unsigned") == 0 &&
+    } else if (strcmp(datum_type, "unsigned") == 0 &&
         json_is_integer(datum_value)) {
         json_int_t value = json_integer_value(datum_value);
         if (value < 0 || (uint64_t)value > UINT32_MAX) return 0;
         length += encode_context_unsigned(apdu + length, 4, (uint32_t)value);
-    } else if (strcmp(datum_type, "Signed") == 0 &&
+    } else if (strcmp(datum_type, "signed") == 0 &&
         json_is_integer(datum_value)) {
         json_int_t value = json_integer_value(datum_value);
         if (value < INT32_MIN || value > INT32_MAX) return 0;

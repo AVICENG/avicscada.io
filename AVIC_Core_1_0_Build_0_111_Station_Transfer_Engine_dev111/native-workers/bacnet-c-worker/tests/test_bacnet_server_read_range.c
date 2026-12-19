@@ -28,7 +28,6 @@ int avic_bacnet_server_rpc_call(
     assert(source_port == 47808);
     assert(strcmp(service, "read_range") == 0);
     captured_request = json_deep_copy((json_t *)decoded_request);
-    json_error_t parse_error;
     *response = json_loads(
         "{\"outcome\":\"ack\",\"encoded_value\":{"
         "\"object_type\":20,\"object_instance\":7,"
@@ -37,13 +36,9 @@ int avic_bacnet_server_rpc_call(
         "\"sequence_number\":11,"
         "\"timestamp\":{\"year\":2026,\"month\":12,\"day\":19,\"weekday\":6,"
         "\"hour\":13,\"minute\":0,\"second\":0,\"hundredth\":0},"
-        "\"status_flags\":0,\"values\":[{\"Real\":21.5}]"
+        "\"status_flags\":0,\"values\":[{\"real\":21.5}]"
         "}]}}",
-        0, &parse_error);
-    if (!*response) {
-        fprintf(stderr, "ReadRange fixture JSON error: %s at %d:%d\\n",
-            parse_error.text, parse_error.line, parse_error.column);
-    }
+        0, NULL);
     return captured_request && *response ? 1 : -1;
 }
 
@@ -73,15 +68,10 @@ static void test_by_position_rpc_and_ack_round_trip(void)
     request_length = encode_request(&request, encoded_request, sizeof(encoded_request));
     assert(request_length > 0);
 
-    int dispatch_status = avic_bacnet_server_read_range_dispatch(
+    assert(avic_bacnet_server_read_range_dispatch(
         (avic_bacnet_telemetry_publisher *)1, 41, "192.0.2.10", 47808,
         encoded_request, (uint16_t)request_length, ack, sizeof(ack),
-        &ack_length, &response);
-    fprintf(stderr, "ReadRange status=%d request=%s response=%s ack=%zu\\n",
-        dispatch_status,
-        captured_request ? json_dumps(captured_request, JSON_COMPACT) : "(null)",
-        response ? json_dumps(response, JSON_COMPACT) : "(null)", ack_length);
-    assert(dispatch_status == 2);
+        &ack_length, &response) == 2);
     assert(ack_length > 3);
     assert(json_is_object(captured_request));
     json_t *reference = json_object_get(captured_request, "reference");
