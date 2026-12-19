@@ -1467,9 +1467,13 @@ mod tests {
             BacnetManagerOperation::CreateScheduleExport,
             BacnetManagerOperation::DeleteScheduleExport,
             BacnetManagerOperation::CreateCalendarExport,
+            BacnetManagerOperation::DeleteCalendarExport,
             BacnetManagerOperation::CreateNotificationClassExport,
+            BacnetManagerOperation::DeleteNotificationClassExport,
             BacnetManagerOperation::CreateEventEnrollmentExport,
+            BacnetManagerOperation::DeleteEventEnrollmentExport,
             BacnetManagerOperation::CreateTrendLogExport,
+            BacnetManagerOperation::DeleteTrendLogExport,
         ] {
             assert_eq!(worker_ipc_kind_for_operation(operation), None);
         }
