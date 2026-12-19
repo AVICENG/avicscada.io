@@ -489,6 +489,20 @@ mod tests {
     }
 
     #[test]
+    fn revision_overflow_does_not_partially_commit_priority_slot() {
+        let mut object = analog_output(1);
+        object.value_revision = u64::MAX;
+        let before = object.priority_array.clone();
+        assert_eq!(
+            object.write_present_value(BacnetServerValue::Real(9.0), BacnetPriority(8)),
+            Err(BacnetServerError::RevisionExhausted)
+        );
+        assert_eq!(object.priority_array, before);
+        assert_eq!(object.present_value, BacnetServerValue::Real(18.0));
+        assert_eq!(object.value_revision, u64::MAX);
+    }
+
+    #[test]
     fn no_revision_change_when_higher_priority_still_controls() {
         let mut object = analog_output(1);
         object.write_present_value(BacnetServerValue::Real(10.0), BacnetPriority(4)).unwrap();
