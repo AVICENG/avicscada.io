@@ -30,6 +30,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 /// A service-owned private directory from which all Worker UDS paths are derived.
@@ -905,6 +907,7 @@ pub struct WorkerUdsEndpointManager {
 /// adapter never receives or mutates WorkerIngressHub directly.
 pub struct WorkerUdsDataPlaneEndpointAdapter {
     manager: Arc<Mutex<WorkerUdsEndpointManager>>,
+    station_client: Option<StationRuntimeControlClient>,
     committed: Mutex<std::collections::BTreeMap<String, Box<dyn DataPlaneEndpointLease>>>,
 }
 
@@ -913,6 +916,8 @@ struct WorkerUdsDataPlaneEndpointLease {
     worker_id: String,
     identity: EndpointBindingIdentity,
     descriptor: serde_json::Value,
+    pump_stop: Option<Arc<AtomicBool>>,
+    pump_thread: Option<JoinHandle<()>>,
 }
 
 impl DataPlaneEndpointLease for WorkerUdsDataPlaneEndpointLease {
@@ -920,7 +925,9 @@ impl DataPlaneEndpointLease for WorkerUdsDataPlaneEndpointLease {
         self.descriptor.clone()
     }
 
-    fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
+    fn cleanup(mut self: Box<Self>) -> Result<(), &'static str> {
+        if let Some(stop) = self.pump_stop.take() { stop.store(true, Ordering::Release); }
+        if let Some(thread) = self.pump_thread.take() { let _ = thread.join(); }
         let mut manager = self
             .manager
             .lock()
@@ -936,6 +943,20 @@ impl WorkerUdsDataPlaneEndpointAdapter {
     pub fn new(manager: Arc<Mutex<WorkerUdsEndpointManager>>) -> Self {
         Self {
             manager,
+            station_client: None,
+            committed: Mutex::new(std::collections::BTreeMap::new()),
+        }
+    }
+
+    /// Production constructor: starts the shared telemetry/BACnet receive pump
+    /// whenever an endpoint is armed. The client is the Station owner handle.
+    pub fn new_with_station_client(
+        manager: Arc<Mutex<WorkerUdsEndpointManager>>,
+        station_client: StationRuntimeControlClient,
+    ) -> Self {
+        Self {
+            manager,
+            station_client: Some(station_client),
             committed: Mutex::new(std::collections::BTreeMap::new()),
         }
     }
@@ -1015,11 +1036,53 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
                 return Err("uds_endpoint_descriptor_unavailable");
             }
         };
+        let endpoint = manager
+            .endpoints
+            .get(&prepared.spec.id)
+            .map(|active| active.endpoint.clone())
+            .ok_or("uds_endpoint_listener_unavailable")?;
+        drop(manager);
+
+        let identity = binding.endpoint_identity();
+        let mut pump_stop = None;
+        let mut pump_thread = None;
+        if let Some(client) = self.station_client.clone() {
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread_stop = stop.clone();
+            let worker_id = prepared.spec.id.clone();
+            let pump_identity = identity.clone();
+            let thread = std::thread::Builder::new()
+                .name(format!("avic-bacnet-uds-{worker_id}"))
+                .spawn(move || {
+                    while !thread_stop.load(Ordering::Acquire) {
+                        let now_ns = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos()
+                            .min(u64::MAX as u128) as u64;
+                        match endpoint.receive_and_dispatch(
+                            &client,
+                            &pump_identity,
+                            now_ns,
+                            now_ns,
+                            Duration::from_secs(5),
+                        ) {
+                            Ok(_) | Err(WorkerUdsError::AcceptTimeout) => {}
+                            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                        }
+                    }
+                })
+                .map_err(|_| "uds_receive_pump_start_failed")?;
+            pump_stop = Some(stop);
+            pump_thread = Some(thread);
+        }
         Ok(Box::new(WorkerUdsDataPlaneEndpointLease {
             manager: self.manager.clone(),
             worker_id: prepared.spec.id.clone(),
-            identity: binding.endpoint_identity(),
+            identity,
             descriptor,
+            pump_stop,
+            pump_thread,
         }))
     }
 
