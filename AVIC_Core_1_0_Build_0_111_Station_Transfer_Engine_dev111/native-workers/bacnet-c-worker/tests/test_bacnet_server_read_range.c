@@ -68,10 +68,15 @@ static void test_by_position_rpc_and_ack_round_trip(void)
     request_length = encode_request(&request, encoded_request, sizeof(encoded_request));
     assert(request_length > 0);
 
-    assert(avic_bacnet_server_read_range_dispatch(
+    int dispatch_status = avic_bacnet_server_read_range_dispatch(
         (avic_bacnet_telemetry_publisher *)1, 41, "192.0.2.10", 47808,
         encoded_request, (uint16_t)request_length, ack, sizeof(ack),
-        &ack_length, &response) == 2);
+        &ack_length, &response);
+    fprintf(stderr, "ReadRange status=%d request=%s response=%s ack=%zu\\n",
+        dispatch_status,
+        captured_request ? json_dumps(captured_request, JSON_COMPACT) : "(null)",
+        response ? json_dumps(response, JSON_COMPACT) : "(null)", ack_length);
+    assert(dispatch_status == 2);
     assert(ack_length > 3);
     assert(json_is_object(captured_request));
     json_t *reference = json_object_get(captured_request, "reference");
