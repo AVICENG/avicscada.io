@@ -156,20 +156,20 @@ pub enum BacnetEventParameters {
     None,
     ChangeOfValue {
         increment: f64,
-    }
+    },
     ChangeOfState {
         monitored_states: Vec<u32>,
-    }
+    },
     OutOfRange {
         low_limit: f64,
         high_limit: f64,
         deadband: f64,
-    }
+    },
     FloatingLimit {
         reference: f64,
         setpoint: f64,
         error_limit: f64,
-    }
+    },
 }
 
 impl BacnetEventParameters {
