@@ -454,11 +454,21 @@ impl BacnetServerAuxObject {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetServerAuxObjectTable {
+    pub schema_version: u16,
     #[serde(default)]
     pub objects: BTreeMap<String, BacnetServerAuxObject>,
+}
+
+impl Default for BacnetServerAuxObjectTable {
+    fn default() -> Self {
+        Self {
+            schema_version: BACNET_SERVER_SCHEMA_VERSION,
+            objects: BTreeMap::new(),
+        }
+    }
 }
 
 impl BacnetServerAuxObjectTable {
@@ -510,6 +520,9 @@ impl BacnetServerAuxObjectTable {
     }
 
     pub fn validate(&self) -> Result<(), BacnetServerError> {
+        if self.schema_version != BACNET_SERVER_SCHEMA_VERSION {
+            return Err(BacnetServerError::UnsupportedSchemaVersion);
+        }
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
         for (key, object) in &self.objects {
@@ -893,6 +906,16 @@ mod tests {
         assert_eq!(
             device.validate(),
             Err(BacnetServerError::DuplicateObjectName)
+        );
+    }
+
+    #[test]
+    fn auxiliary_registry_rejects_unknown_schema_versions() {
+        let mut table = BacnetServerAuxObjectTable::default();
+        table.schema_version = BACNET_SERVER_SCHEMA_VERSION + 1;
+        assert_eq!(
+            table.validate(),
+            Err(BacnetServerError::UnsupportedSchemaVersion)
         );
     }
 
