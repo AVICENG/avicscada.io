@@ -782,7 +782,10 @@ impl Default for BacnetServerFileDescriptorTable {
 }
 
 impl BacnetServerFileDescriptorTable {
-    pub fn insert(&mut self, descriptor: BacnetServerFileDescriptor) -> Result<(), BacnetServerError> {
+    pub fn insert(
+        &mut self,
+        descriptor: BacnetServerFileDescriptor,
+    ) -> Result<(), BacnetServerError> {
         descriptor.validate()?;
         let key = object_key(descriptor.id);
         if self.objects.contains_key(&key) {
@@ -808,10 +811,7 @@ impl BacnetServerFileDescriptorTable {
             .ok_or(BacnetServerError::UnknownObject)
     }
 
-    pub fn get(
-        &self,
-        id: BacnetObjectId,
-    ) -> Result<&BacnetServerFileDescriptor, BacnetServerError> {
+    pub fn get(&self, id: BacnetObjectId) -> Result<&BacnetServerFileDescriptor, BacnetServerError> {
         self.objects
             .get(&object_key(id))
             .ok_or(BacnetServerError::UnknownObject)
@@ -984,7 +984,12 @@ impl BacnetServerDevice {
                     .values()
                     .map(|object| object.id),
             )
-            .chain(self.file_descriptors.objects.values().map(|descriptor| descriptor.id))
+            .chain(
+                self.file_descriptors
+                    .objects
+                    .values()
+                    .map(|descriptor| descriptor.id),
+            )
             .collect::<Vec<_>>();
         objects.sort_unstable();
         let mut result = Vec::with_capacity(objects.len() + 1);
@@ -1275,7 +1280,10 @@ mod tests {
             export_folders: BacnetServerExportFolderTable::default(),
             file_descriptors: BacnetServerFileDescriptorTable::default(),
         };
-        device.file_descriptors.insert(file_descriptor(5)).unwrap();
+        device
+            .file_descriptors
+            .insert(file_descriptor(5))
+            .unwrap();
         device.validate().unwrap();
         assert_eq!(
             device.object_list(),
