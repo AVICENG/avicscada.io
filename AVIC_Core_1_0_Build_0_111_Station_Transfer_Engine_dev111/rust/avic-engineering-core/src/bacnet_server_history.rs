@@ -1,11 +1,10 @@
 //! Rust-owned BACnet TrendLog/TrendLogMultiple runtime buffers.
 //!
 //! The Niagara archive identifies separate TrendLog and TrendLogMultiple
-//! objects and Log Export manager surfaces. This module implements the
-//! BACnet-side bounded log-buffer semantics. Station history remains the
-//! authoritative source of engineering history; a later Station bridge must
-//! feed records here after validating binding generation and access policy.
-//! This module does not implement APDU ReadRange or C Worker transport.
+//! objects and Log Export manager surfaces. This module implements bounded
+//! BACnet log-buffer semantics; StationRuntime owns these buffers and accepts
+//! samples only from its generation-fenced history sampler. APDU decoding and
+//! encoding remain in the C Worker.
 
 use crate::bacnet_server_resources::{
     BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryExportTable,
@@ -160,6 +159,7 @@ pub struct BacnetHistoryBufferStatus {
     pub buffer_full: bool,
     pub buffer_size: u32,
     pub record_count: u32,
+    /// Niagara Total_Record_Count: current nonzero 32-bit sequence counter.
     pub total_record_count: u64,
     pub first_sequence_number: Option<u64>,
     pub last_sequence_number: Option<u64>,
@@ -852,6 +852,14 @@ mod tests {
         assert_eq!(
             b.append(invalid),
             Err(BacnetHistoryError::InvalidStatusFlags)
+        );
+        assert_eq!(
+            b.append(record(0, 20.0)),
+            Err(BacnetHistoryError::InvalidSequenceNumber)
+        );
+        assert_eq!(
+            b.append(record(u32::MAX as u64 + 1, 20.0)),
+            Err(BacnetHistoryError::InvalidSequenceNumber)
         );
         assert_eq!(b.status().record_count, 0);
         assert_eq!(b.status().total_record_count, 0);

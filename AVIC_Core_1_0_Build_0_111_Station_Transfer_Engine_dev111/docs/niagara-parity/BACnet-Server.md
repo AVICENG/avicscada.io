@@ -622,3 +622,5 @@ as one durable unit.
 - The extracted Niagara `BacnetTrendLogUtil.incrementSequenceNumber` increments the sequence counter and wraps values above `0xFFFFFFFF` back to 1.
 - Rust history now validates BACnet's nonzero unsigned 32-bit sequence range, stores `Total_Record_Count` as the current sequence counter, and compares sequence references with wrap-aware serial arithmetic.
 - Regression coverage includes a buffer spanning `0xFFFFFFFE, 0xFFFFFFFF, 1, 2`, forward/backward BySequence reads, and ByPosition across the wrap.
+
+- Invalid sequence values 0 and values above `0xFFFFFFFF` are rejected before mutating a TrendLog buffer.
