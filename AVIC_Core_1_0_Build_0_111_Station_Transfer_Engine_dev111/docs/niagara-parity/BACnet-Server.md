@@ -92,6 +92,8 @@ provides:
 - Export table uniqueness for Object Identifier and Object Name.
 - BACnet Device Object metadata and deterministic Object_List generation (Device Object first, exported objects in numeric type/instance order).
 - A separate auxiliary-object registry for Calendar, Schedule, Trend Log, Trend Log Multiple, Notification Class and Event Enrollment, each with a stable Station component binding and generation.
+- Auxiliary-object create, lookup, mutable lookup and delete operations keyed by numeric BACnet Object Identifier.
+- A separately versioned auxiliary registry schema; unknown versions fail validation instead of being silently accepted.
 - Cross-table Object Identifier and Object Name uniqueness, including collision checks against the Device Object.
 - Backward-compatible deserialization of earlier Device Object records without the auxiliary-object table.
 - Datatype validation for Real, Boolean and Unsigned present values.
