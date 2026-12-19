@@ -920,14 +920,23 @@ struct WorkerUdsDataPlaneEndpointLease {
     pump_thread: Option<JoinHandle<()>>,
 }
 
+impl Drop for WorkerUdsDataPlaneEndpointLease {
+    fn drop(&mut self) {
+        if let Some(stop) = self.pump_stop.take() {
+            stop.store(true, Ordering::Release);
+        }
+        if let Some(thread) = self.pump_thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 impl DataPlaneEndpointLease for WorkerUdsDataPlaneEndpointLease {
     fn descriptor(&self) -> serde_json::Value {
         self.descriptor.clone()
     }
 
     fn cleanup(mut self: Box<Self>) -> Result<(), &'static str> {
-        if let Some(stop) = self.pump_stop.take() { stop.store(true, Ordering::Release); }
-        if let Some(thread) = self.pump_thread.take() { let _ = thread.join(); }
         let mut manager = self
             .manager
             .lock()
@@ -940,17 +949,9 @@ impl DataPlaneEndpointLease for WorkerUdsDataPlaneEndpointLease {
 }
 
 impl WorkerUdsDataPlaneEndpointAdapter {
-    pub fn new(manager: Arc<Mutex<WorkerUdsEndpointManager>>) -> Self {
-        Self {
-            manager,
-            station_client: None,
-            committed: Mutex::new(std::collections::BTreeMap::new()),
-        }
-    }
-
     /// Production constructor: starts the shared telemetry/BACnet receive pump
-    /// whenever an endpoint is armed. The client is the Station owner handle.
-    pub fn new_with_station_client(
+    /// whenever an endpoint is armed. A Station owner client is mandatory.
+    pub fn new(
         manager: Arc<Mutex<WorkerUdsEndpointManager>>,
         station_client: StationRuntimeControlClient,
     ) -> Self {
@@ -1051,7 +1052,7 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
             let thread_stop = stop.clone();
             let worker_id = prepared.spec.id.clone();
             let pump_identity = identity.clone();
-            let thread = std::thread::Builder::new()
+            let thread = match std::thread::Builder::new()
                 .name(format!("avic-bacnet-uds-{worker_id}"))
                 .spawn(move || {
                     while !thread_stop.load(Ordering::Acquire) {
@@ -1071,8 +1072,15 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
                             Err(_) => std::thread::sleep(Duration::from_millis(10)),
                         }
                     }
-                })
-                .map_err(|_| "uds_receive_pump_start_failed")?;
+                }) {
+                Ok(thread) => thread,
+                Err(_) => {
+                    let _ = self.manager.lock()
+                        .map_err(|_| "uds_endpoint_manager_poisoned")?
+                        .revoke(&prepared.spec.id, &identity);
+                    return Err("uds_receive_pump_start_failed");
+                }
+            };
             pump_stop = Some(stop);
             pump_thread = Some(thread);
         }
