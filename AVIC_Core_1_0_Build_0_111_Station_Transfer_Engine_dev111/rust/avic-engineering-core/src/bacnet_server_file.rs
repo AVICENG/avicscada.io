@@ -65,8 +65,6 @@ pub enum BacnetFileWriteRequest {
         start_position: i32,
         file_data: Vec<u8>,
         expected_content_revision: u64,
-        /// Niagara extends a file with zero bytes when start_position is past EOF.
-        zero_fill_octets: u32,
     },
     Record {
         object: BacnetObjectId,
@@ -84,6 +82,8 @@ pub enum BacnetFileWritePlan {
         start_position: u32,
         file_data: Vec<u8>,
         expected_content_revision: u64,
+        /// Number of zero octets Niagara writes before file_data when offset is past EOF.
+        zero_fill_octets: u32,
     },
     Record {
         binding: BacnetServerFileBinding,
