@@ -184,7 +184,7 @@ where
         }
 
         let priority = BacnetPriority(request.priority.unwrap_or(BACNET_DEFAULT_WRITE_PRIORITY));
-        let current = next_table.get(request.object).map_err(item_error)?;
+        let current = next_table.get(request.object).map_err(|error| item_error(error))?;
         if current.point.station_id != principal.station_id
             || current.point.generation != principal.expected_station_generation
         {
@@ -203,7 +203,7 @@ where
         };
         authorize(&auth_request)
             .map_err(BacnetServerWriteError::AuthorizationDenied)
-            .map_err(item_error)?;
+            .map_err(|error| item_error(error))?;
 
         let previous_value = current.present_value.clone();
         let outcome = next_table
