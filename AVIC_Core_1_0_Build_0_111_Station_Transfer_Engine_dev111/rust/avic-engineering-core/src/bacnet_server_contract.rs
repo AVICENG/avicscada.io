@@ -327,7 +327,11 @@ impl BacnetExportTable {
         if self.objects.contains_key(&key) {
             return Err(BacnetServerError::DuplicateObjectId);
         }
-        if self.objects.values().any(|existing| existing.object_name == object.object_name) {
+        if self
+            .objects
+            .values()
+            .any(|existing| existing.object_name == object.object_name)
+        {
             return Err(BacnetServerError::DuplicateObjectName);
         }
         self.objects.insert(key, object);
