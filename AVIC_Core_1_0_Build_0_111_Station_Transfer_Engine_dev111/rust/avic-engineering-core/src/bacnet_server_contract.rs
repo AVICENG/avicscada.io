@@ -884,7 +884,8 @@ impl BacnetServerDevice {
     pub fn remove_event_enrollment(
         &mut self,
         instance: u32,
-    ) -> Result<crate::bacnet_server_events::BacnetEventEnrollmentDescriptor, BacnetServerError> {
+    ) -> Result<crate::bacnet_server_events::BacnetEventEnrollmentDescriptor, BacnetServerError>
+    {
         self.event_enrollments
             .remove(instance)
             .map_err(|_| BacnetServerError::UnknownEventEnrollment)
@@ -893,7 +894,8 @@ impl BacnetServerDevice {
     pub fn remove_notification_class(
         &mut self,
         instance: u32,
-    ) -> Result<crate::bacnet_server_events::BacnetNotificationClassDescriptor, BacnetServerError> {
+    ) -> Result<crate::bacnet_server_events::BacnetNotificationClassDescriptor, BacnetServerError>
+    {
         self.event_enrollments
             .ensure_notification_class_unused(instance)
             .map_err(|_| BacnetServerError::NotificationClassInUse)?;
@@ -1029,7 +1031,11 @@ impl BacnetServerDevice {
             }
         }
         for descriptor in self.event_enrollments.descriptors.values() {
-            if descriptor.folder_id.as_ref().is_some_and(|id| !self.export_folders.folders.contains_key(id)) {
+            if descriptor
+                .folder_id
+                .as_ref()
+                .is_some_and(|id| !self.export_folders.folders.contains_key(id))
+            {
                 return Err(BacnetServerError::UnknownFolder);
             }
             if !names.insert(descriptor.object_name.as_str()) {
@@ -1212,31 +1218,34 @@ mod tests {
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
             file_descriptors: BacnetServerFileDescriptorTable::default(),
-            notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            notification_classes:
+                crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device.export_table.insert(analog_output(2)).unwrap();
         device
             .notification_classes
-            .insert(crate::bacnet_server_events::BacnetNotificationClassDescriptor {
-                id: BacnetObjectId {
-                    object_type: 15,
-                    instance: 1,
+            .insert(
+                crate::bacnet_server_events::BacnetNotificationClassDescriptor {
+                    id: BacnetObjectId {
+                        object_type: 15,
+                        instance: 1,
+                    },
+                    object_name: "AHU-Notification".into(),
+                    description: String::new(),
+                    component: crate::bacnet_server_contract::BacnetServerComponentBinding {
+                        station_id: "station-1".into(),
+                        component_id: "ahu.notification".into(),
+                        generation: 1,
+                    },
+                    priorities: [1, 2, 3],
+                    ack_required_mask: 1,
+                    recipients: Vec::new(),
+                    folder_id: None,
+                    revision: 1,
                 },
-                object_name: "AHU-Notification".into(),
-                description: String::new(),
-                component: crate::bacnet_server_contract::BacnetServerComponentBinding {
-                    station_id: "station-1".into(),
-                    component_id: "ahu.notification".into(),
-                    generation: 1,
-                },
-                priorities: [1, 2, 3],
-                ack_required_mask: 1,
-                recipients: Vec::new(),
-                folder_id: None,
-                revision: 1,
-            })
+            )
             .unwrap();
         device
             .event_enrollments
@@ -1262,9 +1271,10 @@ mod tests {
                         array_index: None,
                     },
                     event_type: crate::bacnet_server_events::BacnetEventType::ChangeOfValue,
-                    event_parameters: crate::bacnet_server_events::BacnetEventParameters::ChangeOfValue {
-                        increment: 0.5,
-                    },
+                    event_parameters:
+                        crate::bacnet_server_events::BacnetEventParameters::ChangeOfValue {
+                            increment: 0.5,
+                        },
                     notification_class: BacnetObjectId {
                         object_type: 15,
                         instance: 1,

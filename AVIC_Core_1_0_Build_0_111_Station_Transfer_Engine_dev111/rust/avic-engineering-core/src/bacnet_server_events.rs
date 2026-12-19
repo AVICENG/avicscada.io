@@ -395,7 +395,11 @@ impl BacnetEventEnrollmentTable {
         if self.descriptors.contains_key(&descriptor.id.instance) {
             return Err(BacnetEventError::DuplicateObject);
         }
-        if self.descriptors.values().any(|item| item.object_name == descriptor.object_name) {
+        if self
+            .descriptors
+            .values()
+            .any(|item| item.object_name == descriptor.object_name)
+        {
             return Err(BacnetEventError::DuplicateObjectName);
         }
         self.descriptors.insert(descriptor.id.instance, descriptor);
@@ -406,7 +410,9 @@ impl BacnetEventEnrollmentTable {
         &mut self,
         instance: u32,
     ) -> Result<BacnetEventEnrollmentDescriptor, BacnetEventError> {
-        self.descriptors.remove(&instance).ok_or(BacnetEventError::UnknownObject)
+        self.descriptors
+            .remove(&instance)
+            .ok_or(BacnetEventError::UnknownObject)
     }
 
     pub fn validate(
