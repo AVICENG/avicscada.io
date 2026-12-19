@@ -481,3 +481,11 @@ but does not yet implement this Station file-space discovery tree, the
 first-free instance allocator, file-Ord identity matching, or the complete
 Workbench manager lifecycle. The manager UI and Station File Store adapter
 remain outstanding.
+
+
+## Niagara Atomic File error mapping
+
+- Added `bacnet_server_file_error.rs` to preserve the error distinctions extracted from Niagara's server bytecode: unknown File Object -> Error (OBJECT, 31); unsupported Record Access -> Error (SERVICES, 10); negative or beyond-EOF start -> Error (SERVICES, 11); read-only write -> Error (SERVICES, 5).
+- AtomicReadFile requested octet count above signed 32-bit range maps to Reject reason 6, not a SimpleError. This distinction is covered by tests.
+- Stale Station binding/content revision, invalid persisted snapshot and revision exhaustion remain internal Station commit failures. They are deliberately not mislabeled as remote BACnet File errors and must never produce a success ACK.
+- This is the Rust error translation boundary only. The C Worker still needs to encode these Error/Reject APDUs and receive the Rust result over the authenticated server RPC path.

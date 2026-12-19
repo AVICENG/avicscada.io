@@ -25,6 +25,8 @@ pub mod bacnet_server_cov_publish;
 pub mod bacnet_server_events;
 /// Rust-owned BACnet ReadFile/WriteFile transfer validation and commit plans.
 pub mod bacnet_server_file;
+/// Niagara-derived Atomic File SimpleError/Reject mapping.
+pub mod bacnet_server_file_error;
 /// Rust-owned BACnet TrendLog/TrendLogMultiple bounded log buffers.
 pub mod bacnet_server_history;
 /// Typed Niagara-aligned BACnet Schedule and History export descriptors.
