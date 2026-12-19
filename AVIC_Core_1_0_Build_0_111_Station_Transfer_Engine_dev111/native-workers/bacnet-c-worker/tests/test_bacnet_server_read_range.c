@@ -39,6 +39,8 @@ int avic_bacnet_server_rpc_call(
         "\"status_flags\":0,\"values\":[{\"real\":21.5}]"
         "}]}}",
         0, NULL);
+    fprintf(stderr, "RR fixture response=%s\\n",
+        *response ? json_dumps(*response, JSON_COMPACT) : "(null)");
     return captured_request && *response ? 1 : -1;
 }
 
