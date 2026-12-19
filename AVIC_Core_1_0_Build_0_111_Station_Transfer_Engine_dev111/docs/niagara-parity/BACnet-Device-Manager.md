@@ -212,3 +212,48 @@ No claim is made here that Change Device ID, Time Synchronization, Who-Has, full
 - `bacnet-rt.jar: com.tridium.bacnet.job.BTimeSynchJob`
 - `bacnet-rt.jar: com.tridium.bacnet.job.BWhoHasJob`
 - `bacnet-rt.jar: com.tridium.bacnet.datatypes.BDeviceDiscoveryConfig`
+
+
+## 11. Runtime command details confirmed from job bytecode
+
+### Change Device ID — remote write plus collision guard
+
+Source: `bacnet-rt.jar: com.tridium.bacnet.job.BChangeDeviceIdJob`.
+
+The job does not simply change the local Device Object identifier:
+1. It registers an I-Am listener.
+2. It validates that the current-ID and new-ID lists have equal lengths.
+3. It resolves every current device in the local BACnet network by its existing Device Object identifier; a missing current device aborts the operation.
+4. It rejects duplicate new instance numbers within the submitted batch.
+5. For every proposed new instance, it checks the local station database for an existing device with that identifier.
+6. It broadcasts a ranged Who-Is for each proposed new instance and listens for I-Am responses for a five-second collision-check window.
+7. Only when no collision was detected does it write the remote Device Object's `Object_Identifier` property (property ID 75), with no array index and no explicit priority.
+8. After the remote write returns successfully, it updates the local configured Device Object identifier.
+9. It unregisters the I-Am listener on completion/failure.
+
+The implementation therefore has a two-sided consistency boundary: collision checks first, remote write second, local engineering model update last. AVIC must not update the local identity before the remote device confirms the change. The job's multi-device behavior also requires batch-wide validation before applying writes.
+
+### Time Synchronization — explicit recipient scope
+
+Source: `bacnet-rt.jar: com.tridium.bacnet.job.BTimeSynchJob`.
+
+- The job must be submitted through `BacnetNetwork.submitDeviceManagerJob()`; it rejects a missing network context.
+- The selected time mode chooses BACnet `TimeSynchronization` or `UTCTimeSynchronization`.
+- Global scope sends to the global broadcast recipient.
+- Local scope enumerates network ports and sends only on ports whose status is OK, constructing a local broadcast recipient from each port's network number.
+- Exceptions are recorded as `failureCause` and fail the job.
+
+This is a user-authorized operation with an explicit target scope, not an automatic BACnet clock correction. AVIC's safety policy should require explicit permission before sending it.
+
+### Who-Has — object identifier or name, optional device range
+
+Source: `bacnet-rt.jar: com.tridium.bacnet.job.BWhoHasJob` and `BWhoHasConfig`.
+
+- The job registers an I-Have listener before sending requests.
+- It supports search by object identifier or object name.
+- It supports either the default device range or an inclusive low/high device-instance range.
+- It sends the query to each selected network recipient, then collects I-Have responses for the configured response interval.
+- Each I-Have response is retained as a result row; it is not collapsed into a local Station object.
+- The listener is unregistered after collection.
+
+For AVIC this should be a separate read-only diagnostic job with a bounded response window and explicit result provenance (network, source address, device/object identity).
