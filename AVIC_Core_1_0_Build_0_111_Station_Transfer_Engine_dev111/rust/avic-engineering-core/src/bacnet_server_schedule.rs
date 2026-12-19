@@ -1,0 +1,242 @@
+//! Niagara-derived BACnet Schedule program semantics.
+//!
+//! The supplied archive proves the BacnetScheduleDescriptor,
+//! BacnetDynamicScheduleDescriptor, ScheduleCreator and ScheduleDeletor
+//! type families. It does not expose complete slot metadata in the inventory.
+//! This module implements BACnet Schedule object semantics as a native AVIC
+//! contract; it does not claim Niagara bytecode equivalence.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+pub const BACNET_SCHEDULE_OBJECT_TYPE: u16 = 17;
+pub const BACNET_SCHEDULE_MAX_INSTANCE: u32 = 4_194_302;
+pub const BACNET_SCHEDULE_MAX_DAILY_ENTRIES: usize = 48;
+pub const BACNET_SCHEDULE_MAX_EXCEPTION_ENTRIES: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleValueType { Boolean, Unsigned, Signed, Real, Enumerated }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum ScheduleValue { Boolean(bool), Unsigned(u32), Signed(i32), Real(f64), Enumerated(u32) }
+
+impl ScheduleValue {
+    pub fn matches(&self, expected: ScheduleValueType) -> bool {
+        match (self, expected) {
+            (Self::Boolean(_), ScheduleValueType::Boolean)
+            | (Self::Unsigned(_), ScheduleValueType::Unsigned)
+            | (Self::Signed(_), ScheduleValueType::Signed)
+            | (Self::Real(_), ScheduleValueType::Real)
+            | (Self::Enumerated(_), ScheduleValueType::Enumerated) => self.valid(),
+            _ => false,
+        }
+    }
+    fn valid(&self) -> bool { !matches!(self, Self::Real(v) if !v.is_finite()) }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleDate { pub year: u16, pub month: u8, pub day: u8 }
+
+impl ScheduleDate {
+    pub fn validate(self) -> Result<(), ScheduleError> {
+        if self.year == 0 || !(1..=12).contains(&self.month) { return Err(ScheduleError::InvalidDate); }
+        let leap = self.year % 4 == 0 && (self.year % 100 != 0 || self.year % 400 == 0);
+        let days = match self.month { 2 if leap => 29, 2 => 28, 4 | 6 | 9 | 11 => 30, _ => 31 };
+        if self.day == 0 || self.day > days { return Err(ScheduleError::InvalidDate); }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleTimeValue { pub minute_of_day: u16, pub value: ScheduleValue }
+
+impl ScheduleTimeValue {
+    fn validate(&self, expected: ScheduleValueType) -> Result<(), ScheduleError> {
+        if self.minute_of_day > 1439 { return Err(ScheduleError::InvalidTime); }
+        if !self.value.matches(expected) { return Err(ScheduleError::ValueTypeMismatch); }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleDailyProgram { pub entries: Vec<ScheduleTimeValue> }
+
+impl ScheduleDailyProgram {
+    pub fn validate(&self, expected: ScheduleValueType) -> Result<(), ScheduleError> {
+        if self.entries.len() > BACNET_SCHEDULE_MAX_DAILY_ENTRIES { return Err(ScheduleError::TooManyDailyEntries); }
+        let mut previous = None;
+        for entry in &self.entries {
+            entry.validate(expected)?;
+            if previous.is_some_and(|minute| entry.minute_of_day <= minute) { return Err(ScheduleError::TimesNotStrictlyIncreasing); }
+            previous = Some(entry.minute_of_day);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleDateRange { pub start: ScheduleDate, pub end: ScheduleDate }
+
+impl ScheduleDateRange {
+    fn validate(&self) -> Result<(), ScheduleError> {
+        self.start.validate()?; self.end.validate()?;
+        if self.start > self.end { return Err(ScheduleError::InvalidDateRange); }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ScheduleExceptionDate {
+    Date { date: ScheduleDate },
+    DateRange { range: ScheduleDateRange },
+    WeekNDay { month: u8, week_of_month: u8, day_of_week: u8 },
+}
+
+impl ScheduleExceptionDate {
+    fn validate(&self) -> Result<(), ScheduleError> {
+        match self {
+            Self::Date { date } => date.validate(),
+            Self::DateRange { range } => range.validate(),
+            Self::WeekNDay { month, week_of_month, day_of_week } => {
+                if !(1..=12).contains(month) || *week_of_month > 5 || !(1..=7).contains(day_of_week) {
+                    return Err(ScheduleError::InvalidWeekNDay);
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleException { pub dates: Vec<ScheduleExceptionDate>, pub daily_program: ScheduleDailyProgram, pub event_priority: u8 }
+
+impl ScheduleException {
+    fn validate(&self, expected: ScheduleValueType) -> Result<(), ScheduleError> {
+        if self.dates.is_empty() || self.dates.len() > 256 { return Err(ScheduleError::InvalidExceptionDates); }
+        if !(1..=16).contains(&self.event_priority) { return Err(ScheduleError::InvalidPriority); }
+        for date in &self.dates { date.validate()?; }
+        self.daily_program.validate(expected)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleObjectPropertyReference {
+    pub object_type: u16,
+    pub object_instance: u32,
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+}
+
+impl ScheduleObjectPropertyReference {
+    fn validate(&self) -> Result<(), ScheduleError> {
+        if self.object_instance > BACNET_SCHEDULE_MAX_INSTANCE { return Err(ScheduleError::ObjectInstanceOutOfRange); }
+        if self.object_type == BACNET_SCHEDULE_OBJECT_TYPE { return Err(ScheduleError::SelfReference); }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetScheduleProgram {
+    pub value_type: ScheduleValueType,
+    pub effective_period: ScheduleDateRange,
+    pub weekly_schedule: [ScheduleDailyProgram; 7],
+    pub exception_schedule: Vec<ScheduleException>,
+    pub schedule_default: ScheduleValue,
+    pub list_of_object_property_references: Vec<ScheduleObjectPropertyReference>,
+    pub priority_for_writing: u8,
+    pub calendar_reference: Option<u32>,
+}
+
+impl BacnetScheduleProgram {
+    pub fn validate(&self) -> Result<(), ScheduleError> {
+        self.effective_period.validate()?;
+        if !self.schedule_default.matches(self.value_type) { return Err(ScheduleError::ValueTypeMismatch); }
+        for day in &self.weekly_schedule { day.validate(self.value_type)?; }
+        if self.exception_schedule.len() > BACNET_SCHEDULE_MAX_EXCEPTION_ENTRIES { return Err(ScheduleError::TooManyExceptions); }
+        for exception in &self.exception_schedule { exception.validate(self.value_type)?; }
+        if !(1..=16).contains(&self.priority_for_writing) { return Err(ScheduleError::InvalidPriority); }
+        if self.list_of_object_property_references.is_empty() || self.list_of_object_property_references.len() > 256 {
+            return Err(ScheduleError::InvalidTargetReferences);
+        }
+        let mut refs = BTreeSet::new();
+        for reference in &self.list_of_object_property_references {
+            reference.validate()?;
+            if !refs.insert((reference.object_type, reference.object_instance, reference.property_id, reference.array_index)) {
+                return Err(ScheduleError::DuplicateTargetReference);
+            }
+        }
+        if self.calendar_reference.is_some_and(|instance| instance > BACNET_SCHEDULE_MAX_INSTANCE) {
+            return Err(ScheduleError::ObjectInstanceOutOfRange);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScheduleError {
+    InvalidDate, InvalidDateRange, InvalidWeekNDay, InvalidTime, ValueTypeMismatch,
+    TooManyDailyEntries, TimesNotStrictlyIncreasing, InvalidExceptionDates,
+    TooManyExceptions, InvalidPriority, InvalidTargetReferences, DuplicateTargetReference,
+    ObjectInstanceOutOfRange, SelfReference,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn empty_day() -> ScheduleDailyProgram { ScheduleDailyProgram { entries: vec![] } }
+    fn program() -> BacnetScheduleProgram {
+        BacnetScheduleProgram {
+            value_type: ScheduleValueType::Boolean,
+            effective_period: ScheduleDateRange { start: ScheduleDate { year: 2026, month: 1, day: 1 }, end: ScheduleDate { year: 2026, month: 12, day: 31 } },
+            weekly_schedule: std::array::from_fn(|_| empty_day()),
+            exception_schedule: vec![],
+            schedule_default: ScheduleValue::Boolean(false),
+            list_of_object_property_references: vec![ScheduleObjectPropertyReference { object_type: 2, object_instance: 10, property_id: 85, array_index: None }],
+            priority_for_writing: 16,
+            calendar_reference: None,
+        }
+    }
+    #[test] fn weekly_entries_are_typed_and_strictly_ordered() {
+        let mut p = program();
+        p.weekly_schedule[0].entries = vec![
+            ScheduleTimeValue { minute_of_day: 360, value: ScheduleValue::Boolean(true) },
+            ScheduleTimeValue { minute_of_day: 1080, value: ScheduleValue::Boolean(false) }];
+        assert_eq!(p.validate(), Ok(()));
+        p.weekly_schedule[0].entries[1].minute_of_day = 360;
+        assert_eq!(p.validate(), Err(ScheduleError::TimesNotStrictlyIncreasing));
+    }
+    #[test] fn exceptions_validate_calendar_dates_and_priority() {
+        let mut p = program();
+        p.exception_schedule.push(ScheduleException {
+            dates: vec![ScheduleExceptionDate::Date { date: ScheduleDate { year: 2028, month: 2, day: 29 } }],
+            daily_program: empty_day(), event_priority: 2 });
+        assert_eq!(p.validate(), Ok(()));
+        p.exception_schedule[0].event_priority = 0;
+        assert_eq!(p.validate(), Err(ScheduleError::InvalidPriority));
+    }
+    #[test] fn rejects_wrong_value_type_and_non_finite_real() {
+        let mut p = program();
+        p.weekly_schedule[0].entries.push(ScheduleTimeValue { minute_of_day: 10, value: ScheduleValue::Unsigned(1) });
+        assert_eq!(p.validate(), Err(ScheduleError::ValueTypeMismatch));
+        p.value_type = ScheduleValueType::Real;
+        p.schedule_default = ScheduleValue::Real(f64::NAN);
+        assert_eq!(p.validate(), Err(ScheduleError::ValueTypeMismatch));
+    }
+    #[test] fn rejects_bad_targets_and_round_trips_json() {
+        let mut p = program();
+        p.list_of_object_property_references[0].object_type = BACNET_SCHEDULE_OBJECT_TYPE;
+        assert_eq!(p.validate(), Err(ScheduleError::SelfReference));
+        let p = program();
+        let bytes = serde_json::to_string(&p).unwrap();
+        assert_eq!(serde_json::from_str::<BacnetScheduleProgram>(&bytes).unwrap(), p);
+    }
+}

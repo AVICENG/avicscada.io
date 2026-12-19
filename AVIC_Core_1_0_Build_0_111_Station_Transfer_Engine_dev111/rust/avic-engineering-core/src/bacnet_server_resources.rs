@@ -72,6 +72,9 @@ pub struct BacnetScheduleExportDescriptor {
     pub binding: BacnetScheduleBinding,
     pub folder_id: Option<String>,
     pub property_revision: u64,
+    /// Optional BACnet Schedule program; absent for descriptor-only imports.
+    #[serde(default)]
+    pub program: Option<crate::bacnet_server_schedule::BacnetScheduleProgram>,
 }
 
 impl BacnetScheduleExportDescriptor {
@@ -97,6 +100,9 @@ impl BacnetScheduleExportDescriptor {
             return Err(BacnetResourceError::InvalidFolderId);
         }
         self.binding.validate()?;
+        if let Some(program) = &self.program {
+            program.validate().map_err(|_| BacnetResourceError::InvalidScheduleProgram)?;
+        }
         if self.source_mode == BacnetScheduleSourceMode::StationSchedule
             && self.data_type == BacnetScheduleDataType::Null
         {
@@ -366,6 +372,7 @@ pub enum BacnetResourceError {
     InvalidFolderId,
     InvalidRevision,
     InvalidScheduleDataType,
+    InvalidScheduleProgram,
     InvalidBufferSize,
     InvalidHistoryBindings,
     HistoryShapeMismatch,
@@ -396,6 +403,7 @@ mod tests {
             },
             folder_id: None,
             property_revision: 1,
+            program: None,
         }
     }
 

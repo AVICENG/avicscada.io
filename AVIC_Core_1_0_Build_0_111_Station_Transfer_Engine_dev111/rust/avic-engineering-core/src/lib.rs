@@ -23,6 +23,8 @@ pub mod bacnet_server_cov_publish;
 pub mod bacnet_server_events;
 /// Typed Niagara-aligned BACnet Schedule and History export descriptors.
 pub mod bacnet_server_resources;
+/// Typed BACnet Schedule weekly/exception programs and target bindings.
+pub mod bacnet_server_schedule;
 pub mod durable_project_store;
 pub mod engineering_tree_service;
 pub mod interface_contracts;
