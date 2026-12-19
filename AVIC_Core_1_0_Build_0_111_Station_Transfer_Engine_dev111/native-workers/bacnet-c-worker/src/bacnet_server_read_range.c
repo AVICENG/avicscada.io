@@ -1,5 +1,6 @@
 #include "bacnet_server_read_range.h"
 
+#include <float.h>
 #include <limits.h>
 #include <math.h>
 #include <string.h>
@@ -235,11 +236,6 @@ static int encode_read_range_ack(
         memcpy(application_data + application_length, record_buffer, record_length);
         application_length += record_length;
         ack.ItemCount++;
-        if (i + 1u < record_count &&
-            application_length > sizeof(application_data) - 128u) {
-            bitstring_set_bit(&ack.ResultFlags, RESULT_FLAG_MORE_ITEMS, true);
-            break;
-        }
     }
     if (ack.ItemCount < record_count) {
         bitstring_set_bit(&ack.ResultFlags, RESULT_FLAG_MORE_ITEMS, true);
@@ -284,7 +280,6 @@ int avic_bacnet_server_read_range_dispatch(
     json_t **rpc_response)
 {
     BACNET_READ_RANGE_DATA decoded = { 0 };
-    uint8_t service_buffer[MAX_APDU];
     int decoded_length;
     json_t *payload = NULL;
     json_t *outcome;
@@ -297,11 +292,17 @@ int avic_bacnet_server_read_range_dispatch(
     *rpc_response = NULL;
     decoded_length = rr_decode_service_request(service_request, service_length, &decoded);
     if (decoded_length == BACNET_STATUS_REJECT) {
-        *rpc_response = json_pack("{s:s,s:i}", "outcome", "reject", "reason", missing_required_parameter);
+        *rpc_response = json_pack("{s:s,s:i}", "outcome", "reject", "reason", 4);
         return *rpc_response ? 1 : 0;
     }
     if (decoded_length < 0) {
         *rpc_response = json_pack("{s:s,s:i}", "outcome", "abort", "reason", 0);
+        return *rpc_response ? 1 : 0;
+    }
+    if (decoded.object_type == AVIC_BACNET_TREND_LOG_MULTIPLE_OBJECT) {
+        /* TrendLogMultiple uses LogMultipleRecord's reference/value sequence,
+         * not the single LogRecord datum encoded by this path. */
+        *rpc_response = read_range_decode_error(5, 0);
         return *rpc_response ? 1 : 0;
     }
     if (decoded.object_type != AVIC_BACNET_TREND_LOG_OBJECT) {
@@ -337,6 +338,5 @@ int avic_bacnet_server_read_range_dispatch(
         }
         return 2;
     }
-    (void)service_buffer;
     return 1;
 }
