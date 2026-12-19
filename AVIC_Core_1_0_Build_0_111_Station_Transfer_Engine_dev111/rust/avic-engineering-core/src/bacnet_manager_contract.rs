@@ -80,6 +80,18 @@ pub enum BacnetManagerOperation {
     ExportObjects,
     CreateExportObject,
     DeleteExportObject,
+    CreateExportFolder,
+    DeleteExportFolder,
+    CreateFileExport,
+    DeleteFileExport,
+    CreateHistoryExport,
+    DeleteHistoryExport,
+    CreateScheduleExport,
+    DeleteScheduleExport,
+    CreateCalendarExport,
+    CreateNotificationClassExport,
+    CreateEventEnrollmentExport,
+    CreateTrendLogExport,
     ReadExportProperty,
     WriteExportProperty,
     SubscribeCov,
@@ -165,7 +177,11 @@ const SCHEDULE_IMPORT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverSchedules,
     BacnetManagerOperation::ImportSchedules,
 ];
-const SCHEDULE_EXPORT_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportSchedules];
+const SCHEDULE_EXPORT_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::ExportSchedules,
+    BacnetManagerOperation::CreateScheduleExport,
+    BacnetManagerOperation::DeleteScheduleExport,
+];
 const HISTORY_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverTrendLogs,
     BacnetManagerOperation::ImportHistory,
@@ -178,12 +194,26 @@ const FDT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::ReadFdt,
     BacnetManagerOperation::WriteFdt,
 ];
-const LOG_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportLogs];
-const FILE_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportFiles];
+const LOG_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::ExportLogs,
+    BacnetManagerOperation::CreateHistoryExport,
+    BacnetManagerOperation::DeleteHistoryExport,
+    BacnetManagerOperation::CreateTrendLogExport,
+];
+const FILE_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::ExportFiles,
+    BacnetManagerOperation::CreateFileExport,
+    BacnetManagerOperation::DeleteFileExport,
+];
 const EXPORT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::ExportObjects,
     BacnetManagerOperation::CreateExportObject,
     BacnetManagerOperation::DeleteExportObject,
+    BacnetManagerOperation::CreateExportFolder,
+    BacnetManagerOperation::DeleteExportFolder,
+    BacnetManagerOperation::CreateCalendarExport,
+    BacnetManagerOperation::CreateNotificationClassExport,
+    BacnetManagerOperation::CreateEventEnrollmentExport,
     BacnetManagerOperation::ReadExportProperty,
     BacnetManagerOperation::WriteExportProperty,
     BacnetManagerOperation::SubscribeCov,
@@ -1382,6 +1412,52 @@ impl BacnetDeviceDiscoveryFilter {
         network_matches && instance_matches
     }
 }
+
+    #[test]
+    fn niagara_server_export_managers_expose_separate_descriptor_lifecycle_contracts() {
+        let find = |id: BacnetManagerId| {
+            BACNET_MANAGER_CATALOG.iter().find(|manager| manager.id == id).unwrap()
+        };
+        let export = find(BacnetManagerId::Export);
+        assert!(export.supports(BacnetManagerOperation::CreateExportFolder));
+        assert!(export.supports(BacnetManagerOperation::DeleteExportFolder));
+        assert!(export.supports(BacnetManagerOperation::CreateCalendarExport));
+        assert!(export.supports(BacnetManagerOperation::CreateNotificationClassExport));
+        assert!(export.supports(BacnetManagerOperation::CreateEventEnrollmentExport));
+
+        let files = find(BacnetManagerId::FileExport);
+        assert!(files.supports(BacnetManagerOperation::CreateFileExport));
+        assert!(files.supports(BacnetManagerOperation::DeleteFileExport));
+
+        let logs = find(BacnetManagerId::NiagaraLogExport);
+        assert!(logs.supports(BacnetManagerOperation::CreateHistoryExport));
+        assert!(logs.supports(BacnetManagerOperation::DeleteHistoryExport));
+        assert!(logs.supports(BacnetManagerOperation::CreateTrendLogExport));
+
+        let schedules = find(BacnetManagerId::ScheduleExport);
+        assert!(schedules.supports(BacnetManagerOperation::CreateScheduleExport));
+        assert!(schedules.supports(BacnetManagerOperation::DeleteScheduleExport));
+    }
+
+    #[test]
+    fn server_export_lifecycle_contracts_do_not_dispatch_directly_to_c_worker() {
+        for operation in [
+            BacnetManagerOperation::CreateExportFolder,
+            BacnetManagerOperation::DeleteExportFolder,
+            BacnetManagerOperation::CreateFileExport,
+            BacnetManagerOperation::DeleteFileExport,
+            BacnetManagerOperation::CreateHistoryExport,
+            BacnetManagerOperation::DeleteHistoryExport,
+            BacnetManagerOperation::CreateScheduleExport,
+            BacnetManagerOperation::DeleteScheduleExport,
+            BacnetManagerOperation::CreateCalendarExport,
+            BacnetManagerOperation::CreateNotificationClassExport,
+            BacnetManagerOperation::CreateEventEnrollmentExport,
+            BacnetManagerOperation::CreateTrendLogExport,
+        ] {
+            assert_eq!(worker_ipc_kind_for_operation(operation), None);
+        }
+    }
 
 #[cfg(test)]
 mod tests {
