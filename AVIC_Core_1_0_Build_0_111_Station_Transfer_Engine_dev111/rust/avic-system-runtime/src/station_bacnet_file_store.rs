@@ -975,6 +975,51 @@ mod tests {
     }
 
     #[test]
+    fn descriptor_write_rejects_audit_values_that_do_not_match_candidate() {
+        let (descriptor, snapshot, object, root) = fixture();
+        let store = StationBacnetFileStore::open(&root).unwrap();
+        store.create(descriptor.clone(), snapshot.clone()).unwrap();
+        let principal = BacnetWritePrincipal {
+            principal_id: "engineer-1".into(),
+            station_id: "station-atomic".into(),
+            expected_station_generation: 9,
+            lease_epoch: 17,
+        };
+        let mut candidate_descriptor = descriptor.clone();
+        candidate_descriptor.archive = true;
+        let event = BacnetFileWriteAuditEvent {
+            principal_id: principal.principal_id.clone(),
+            station_id: principal.station_id.clone(),
+            station_generation: principal.expected_station_generation,
+            lease_epoch: principal.lease_epoch,
+            object,
+            file_id: snapshot.binding.file_id.clone(),
+            property_id: 13,
+            previous_value: BacnetServerValue::Boolean(false),
+            requested_value: BacnetServerValue::Boolean(false),
+            resulting_content_revision: 1,
+        };
+        assert!(matches!(
+            store.commit_descriptor_write(
+                &principal,
+                object,
+                1,
+                BacnetFileDescriptorWriteCommit {
+                    descriptor: candidate_descriptor,
+                    snapshot: snapshot.clone(),
+                },
+                event,
+            ),
+            Err(StationBacnetFileStoreError::InvalidCommit)
+        ));
+        let loaded = store.load(&snapshot.binding).unwrap();
+        assert!(!loaded.descriptor.archive);
+        assert_eq!(loaded.snapshot, snapshot);
+        assert!(store.audit_history(&snapshot.binding).unwrap().is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn file_size_zero_descriptor_write_truncates_bytes_in_same_transaction() {
         let (descriptor, snapshot, object, root) = fixture();
         let store = StationBacnetFileStore::open(&root).unwrap();
