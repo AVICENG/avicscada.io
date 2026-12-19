@@ -41,11 +41,11 @@ not copied Java.
 | Server Layer / BACnet network | Rust lifecycle and C protocol worker | Contract work started; protocol listener not yet wired |
 | Export Folder / Export Table | Rust Station engineering model | Initial model implemented in `bacnet_server_contract.rs` |
 | Object Handler | C APDU decode + Rust property/command authority | Not yet wired |
-| Object Creator / Deletor | Rust engineering commands and durable Station transaction | Not yet wired |
+| Object Creator / Deletor | Rust engineering commands and durable Station transaction | Point-object registry and auxiliary-object registry contracts implemented; commands not wired |
 | Writable Slots Editor | Rust export-object configuration and manager UI | Priority arbitration core implemented; UI not wired |
 | COV Worker | C transport delivery, Rust value revision/subscription authority | Revision token present; subscriptions/delivery not wired |
-| Notification Class / Event Enrollment | Rust alarm/event model; C BACnet encoding | Not yet wired |
-| Trend Log Creator / Deletor | Rust history model; C protocol encoding | Not yet wired |
+| Notification Class / Event Enrollment | Rust alarm/event model; C BACnet encoding | Stable component-bound registry contracts implemented; property services and lifecycle commands not wired |
+| Trend Log Creator / Deletor | Rust history model; C protocol encoding | Trend Log / Trend Log Multiple registry contracts implemented; history property encoding not wired |
 
 ## AVIC Rust model now present
 
@@ -57,6 +57,9 @@ provides:
 - Stable Station point binding (Station ID, point ID and generation).
 - Export table uniqueness for Object Identifier and Object Name.
 - BACnet Device Object metadata and deterministic Object_List generation (Device Object first, exported objects in numeric type/instance order).
+- A separate auxiliary-object registry for Calendar, Schedule, Trend Log, Trend Log Multiple, Notification Class and Event Enrollment, each with a stable Station component binding and generation.
+- Cross-table Object Identifier and Object Name uniqueness, including collision checks against the Device Object.
+- Backward-compatible deserialization of earlier Device Object records without the auxiliary-object table.
 - Datatype validation for Real, Boolean and Unsigned present values.
 - Commandability limited to Output and Value object types.
 - A 16-entry Priority_Array, with BACnet's 1-based priorities represented
