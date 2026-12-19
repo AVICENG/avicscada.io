@@ -243,3 +243,12 @@ The Niagara archive inventory contains separate `BBacnetNotificationClassDescrip
 - These are engineering descriptor/lifecycle contracts only. Event state evaluation, EventNotification APDUs, acknowledgement processing, recipient scheduling and actual network delivery remain unimplemented.
 
 The ZIP extraction inventory establishes the class families and creator/deletor split; where the archive inventory does not expose a concrete algorithm, AVIC does not claim exact Niagara implementation equivalence.
+
+
+### Device Object integration for Notification Class / Event Enrollment
+
+The typed Notification Class and Event Enrollment tables are now owned by `BacnetServerDevice`, not left as detached registries. Device validation checks their internal schema and references, validates Export Folder membership, and enforces Object_Name/Object_Identifier uniqueness across point exports, auxiliary objects, files, Notification Classes and Event Enrollment objects. Both object families are included in the synthesized Device Object `Object_List` and sorted with the other exported object identifiers. The Device Object itself remains first.
+
+The manager catalog now exposes distinct create and delete operations for Calendar, Notification Class, Event Enrollment and Trend Log resources, matching the ZIP's separate creator/deletor component inventory. These remain Rust engineering operations; none is mapped to a direct C Worker command. Notification Class deletion is guarded while Event Enrollment descriptors still reference it.
+
+Current boundary: the descriptors and lifecycle contracts do not yet implement BACnet CreateObject/DeleteObject APDUs, EventNotification services, event-state algorithms, acknowledgement tracking, recipient time-window dispatch or a manager UI.
