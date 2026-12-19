@@ -139,6 +139,95 @@ static int json_weekly_schedule(
     return 1;
 }
 
+static int json_schedule_exception_encode(
+    const json_t *value, uint8_t *buffer, size_t capacity)
+{
+    json_t *dates = json_object_get((json_t *)value, "dates");
+    json_t *daily = json_object_get((json_t *)value, "daily_program");
+    json_t *entries = json_object_get(daily, "entries");
+    json_t *priority_value = json_object_get((json_t *)value, "event_priority");
+    json_int_t priority;
+    size_t date_index, used = 0;
+    if (!json_is_object(value) || !json_is_array(dates) ||
+        json_array_size(dates) == 0 || !json_is_array(entries) ||
+        json_array_size(entries) > BACNET_DAILY_SCHEDULE_TIME_VALUES_SIZE ||
+        !json_is_integer(priority_value)) return -1;
+    priority = json_integer_value(priority_value);
+    if (priority < 1 || priority > 16) return -1;
+    for (date_index = 0; date_index < json_array_size(dates); ++date_index) {
+        json_t *date = json_array_get(dates, date_index);
+        const char *date_kind = json_string_value(
+            json_object_get(date, "kind"));
+        BACNET_SPECIAL_EVENT special = { 0 };
+        BACNET_APPLICATION_DATA_VALUE app = { 0 };
+        uint8_t encoded[MAX_APDU];
+        size_t entry_index;
+        int length;
+        if (!date_kind) return -1;
+        if (strcmp(date_kind, "calendar_entry") == 0) {
+            if (!json_calendar_entry(json_object_get(date, "entry"),
+                    &special.period.calendarEntry)) return -1;
+            special.periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY;
+        } else if (strcmp(date_kind, "calendar_reference") == 0) {
+            json_t *instance = json_object_get(date, "instance");
+            if (!json_is_integer(instance) || json_integer_value(instance) < 0 ||
+                json_integer_value(instance) > 4194303) return -1;
+            special.periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE;
+            special.period.calendarReference.type = OBJECT_CALENDAR;
+            special.period.calendarReference.instance =
+                (uint32_t)json_integer_value(instance);
+        } else {
+            return -1;
+        }
+        special.timeValues.TV_Count = (uint16_t)json_array_size(entries);
+        for (entry_index = 0; entry_index < json_array_size(entries); ++entry_index) {
+            if (!json_schedule_time_value(
+                    json_array_get(entries, entry_index),
+                    &special.timeValues.Time_Values[entry_index])) return -1;
+        }
+        special.priority = (uint8_t)priority;
+        app.tag = BACNET_APPLICATION_TAG_SPECIAL_EVENT;
+        app.type.Special_Event = special;
+        length = bacapp_encode_application_data(encoded, &app);
+        if (length <= 0 || (size_t)length > capacity - used ||
+            (size_t)length > sizeof(encoded)) return -1;
+        memcpy(buffer + used, encoded, (size_t)length);
+        used += (size_t)length;
+    }
+    return used <= (size_t)INT_MAX ? (int)used : -1;
+}
+
+static int json_schedule_object_property_reference(
+    const json_t *value, BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *reference)
+{
+    json_t *object_type = json_object_get((json_t *)value, "object_type");
+    json_t *instance = json_object_get((json_t *)value, "object_instance");
+    json_t *property = json_object_get((json_t *)value, "property_id");
+    json_t *array_index = json_object_get((json_t *)value, "array_index");
+    if (!json_is_object(value) || !json_is_integer(object_type) ||
+        !json_is_integer(instance) || !json_is_integer(property) ||
+        json_integer_value(object_type) < 0 || json_integer_value(object_type) > 1023 ||
+        json_integer_value(instance) < 0 || json_integer_value(instance) > 4194303 ||
+        json_integer_value(property) < 0 || json_integer_value(property) > UINT32_MAX)
+        return 0;
+    reference->objectIdentifier.type = (BACNET_OBJECT_TYPE)json_integer_value(object_type);
+    reference->objectIdentifier.instance = (uint32_t)json_integer_value(instance);
+    reference->propertyIdentifier = (BACNET_PROPERTY_ID)json_integer_value(property);
+    reference->arrayIndex = BACNET_ARRAY_ALL;
+    if (json_is_integer(array_index)) {
+        if (json_integer_value(array_index) < 0 ||
+            (uint64_t)json_integer_value(array_index) > UINT32_MAX) return 0;
+        reference->arrayIndex = (BACNET_UNSIGNED_INTEGER)json_integer_value(array_index);
+    } else if (!json_is_null(array_index)) {
+        return 0;
+    }
+    /* The schedule target is local to this Device; a non-Device sentinel
+     * suppresses the optional device-identifier field on the wire. */
+    reference->deviceIdentifier.type = OBJECT_ANALOG_INPUT;
+    reference->deviceIdentifier.instance = 0;
+    return 1;
+}
+
 static int json_calendar_entry(
     const json_t *value, BACNET_CALENDAR_ENTRY *entry)
 {
@@ -298,6 +387,13 @@ int avic_bacnet_server_encode_read_value(
         encoded_length = bacnet_time_value_encode(buffer, &time_value);
         return encoded_length > 0 && (size_t)encoded_length <= capacity
             ? encoded_length : -1;
+    } else if (strcmp(kind, "schedule_exception") == 0 && json_is_object(payload)) {
+        return json_schedule_exception_encode(payload, buffer, capacity);
+    } else if (strcmp(kind, "schedule_object_property_reference") == 0 &&
+        json_is_object(payload)) {
+        if (!json_schedule_object_property_reference(
+                payload, &app.type.Device_Object_Property_Reference)) return -1;
+        app.tag = BACNET_APPLICATION_TAG_DEVICE_OBJECT_PROPERTY_REFERENCE;
     } else if (strcmp(kind, "schedule_value") == 0) {
         BACNET_PRIMITIVE_DATA_VALUE primitive = { 0 };
         if (!json_schedule_primitive(value, &primitive)) return -1;
