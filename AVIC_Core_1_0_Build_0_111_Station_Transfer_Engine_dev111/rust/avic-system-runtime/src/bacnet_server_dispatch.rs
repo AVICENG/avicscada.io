@@ -350,7 +350,10 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 }),
                 Err(
                     BacnetHistoryError::InvalidReadRange | BacnetHistoryError::InvalidTimestamp,
-                ) => response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+                ) => response(BacnetServerRpcOutcome::Error {
+                    error_class: 5,
+                    error_code: 0,
+                }),
                 Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
             };
         }
