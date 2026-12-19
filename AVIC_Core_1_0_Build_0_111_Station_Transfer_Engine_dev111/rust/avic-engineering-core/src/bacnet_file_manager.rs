@@ -289,5 +289,4 @@ mod tests {
             .unwrap();
         assert_eq!(next_file_object_instance(&device, 10), Ok(1));
     }
-
 }
