@@ -695,9 +695,7 @@ fn map_file_descriptor_write_error(
         | WriteError::Server(_)
         | WriteError::TooManyProperties
         | WriteError::UnsupportedProperty
-        | WriteError::WriteMultipleItemFailed { .. } => {
-            BacnetServerRpcOutcome::Abort { reason: 0 }
-        }
+        | WriteError::WriteMultipleItemFailed { .. } => BacnetServerRpcOutcome::Abort { reason: 0 },
     }
 }
 
