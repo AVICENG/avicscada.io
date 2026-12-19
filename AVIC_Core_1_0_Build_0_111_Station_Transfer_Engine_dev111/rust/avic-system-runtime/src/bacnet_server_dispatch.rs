@@ -487,7 +487,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                             && snapshot.binding.generation == runtime.generation() =>
                     {
                         snapshot
-                    },
+                    }
                     _ => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
                 };
                 let Some(clock) = self.file_modification_clock.as_mut() else {
