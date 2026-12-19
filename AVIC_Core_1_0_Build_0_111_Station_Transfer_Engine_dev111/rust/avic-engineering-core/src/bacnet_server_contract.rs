@@ -881,6 +881,27 @@ pub struct BacnetServerDevice {
 }
 
 impl BacnetServerDevice {
+    pub fn remove_event_enrollment(
+        &mut self,
+        instance: u32,
+    ) -> Result<crate::bacnet_server_events::BacnetEventEnrollmentDescriptor, BacnetServerError> {
+        self.event_enrollments
+            .remove(instance)
+            .map_err(|_| BacnetServerError::UnknownEventEnrollment)
+    }
+
+    pub fn remove_notification_class(
+        &mut self,
+        instance: u32,
+    ) -> Result<crate::bacnet_server_events::BacnetNotificationClassDescriptor, BacnetServerError> {
+        self.event_enrollments
+            .ensure_notification_class_unused(instance)
+            .map_err(|_| BacnetServerError::NotificationClassInUse)?;
+        self.notification_classes
+            .remove(instance)
+            .map_err(|_| BacnetServerError::UnknownNotificationClass)
+    }
+
     pub fn remove_export_folder(
         &mut self,
         folder_id: &str,
@@ -1095,6 +1116,9 @@ pub enum BacnetServerError {
     FolderNotEmpty,
     InvalidNotificationClass,
     InvalidEventEnrollment,
+    NotificationClassInUse,
+    UnknownNotificationClass,
+    UnknownEventEnrollment,
 }
 
 fn object_key(id: BacnetObjectId) -> String {
