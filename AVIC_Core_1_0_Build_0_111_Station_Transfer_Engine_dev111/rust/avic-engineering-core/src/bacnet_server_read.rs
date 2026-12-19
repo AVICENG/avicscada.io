@@ -241,6 +241,7 @@ pub struct BacnetReadPropertyMultipleAck {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetReadPropertyMultipleError {
+    InvalidDeviceObject,
     EmptySpecification,
     EmptyPropertyList,
     TooManyObjects,
