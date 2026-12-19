@@ -3,6 +3,7 @@
 #include <float.h>
 #include <limits.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "bacnet/bacapp.h"
@@ -305,9 +306,12 @@ int avic_bacnet_server_encode_read_value(
         if (json_array_size(payload) == BACNET_WEEKLY_SCHEDULE_SIZE) {
             BACNET_WEEKLY_SCHEDULE weekly = { 0 };
             int weekly_status = json_weekly_schedule(payload, &weekly);
-            if (weekly_status < 0) return -1;
+            if (weekly_status < 0) { fprintf(stderr, "weekly parse failed\\n"); return -1; }
             if (weekly_status > 0) {
                 int weekly_length = bacnet_weeklyschedule_encode(buffer, &weekly);
+                fprintf(stderr, "weekly encode status=%d count0=%u tag0=%u\\n",
+                    weekly_length, (unsigned)weekly.weeklySchedule[0].TV_Count,
+                    (unsigned)weekly.weeklySchedule[0].Time_Values[0].Value.tag);
                 return weekly_length > 0 && (size_t)weekly_length <= capacity
                     ? weekly_length : -1;
             } else {
