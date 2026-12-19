@@ -69,9 +69,7 @@ pub enum BacnetReadPropertyValue {
     ScheduleTimeValue(crate::bacnet_server_schedule::ScheduleTimeValue),
     ScheduleException(crate::bacnet_server_schedule::ScheduleException),
     ScheduleDateRange(crate::bacnet_server_schedule::ScheduleDateRange),
-    ScheduleObjectPropertyReference(
-        crate::bacnet_server_schedule::ScheduleObjectPropertyReference,
-    ),
+    ScheduleObjectPropertyReference(crate::bacnet_server_schedule::ScheduleObjectPropertyReference),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -327,10 +325,12 @@ fn read_file_property(
         PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
             file.description.clone(),
         )),
-        PROP_FILE_ACCESS_METHOD => Ok(BacnetReadPropertyValue::Enumerated(match file.access_method {
-            crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream => 0,
-            crate::bacnet_server_contract::BacnetServerFileAccessMethod::Record => 1,
-        })),
+        PROP_FILE_ACCESS_METHOD => Ok(BacnetReadPropertyValue::Enumerated(
+            match file.access_method {
+                crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream => 0,
+                crate::bacnet_server_contract::BacnetServerFileAccessMethod::Record => 1,
+            },
+        )), 
         PROP_FILE_SIZE => Ok(BacnetReadPropertyValue::Unsigned(
             u32::try_from(file.file_size).map_err(|_| BacnetReadPropertyError::ValueOutOfRange)?,
         )),
@@ -355,9 +355,7 @@ fn read_schedule_property(
         return Err(BacnetReadPropertyError::UnknownProperty);
     };
     match request.property_id {
-        PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(
-            request.object,
-        )),
+        PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(request.object)),
         PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(
             descriptor.object_name.clone(),
         )),
@@ -1103,8 +1101,7 @@ mod tests {
                     file_id: "backup.station".into(),
                     generation: 1,
                 },
-                access_method:
-                    crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream,
+                access_method: crate::bacnet_server_contract::BacnetServerFileAccessMethod::Stream,
                 read_only: true,
                 file_size: 4096,
                 content_revision: 3,
@@ -1150,8 +1147,12 @@ mod tests {
             ),
             Err(BacnetReadPropertyError::InvalidArrayIndex)
         );
-        device.file_descriptors.objects.get_mut("10:5").unwrap().file_size =
-            u64::from(u32::MAX) + 1;
+        device
+            .file_descriptors
+            .objects
+            .get_mut("10:5")
+            .unwrap()
+            .file_size = u64::from(u32::MAX) + 1;
         assert_eq!(
             read_property(
                 &device,
@@ -1183,9 +1184,7 @@ mod tests {
                 },
             },
             weekly_schedule: std::array::from_fn(|_| {
-                crate::bacnet_server_schedule::ScheduleDailyProgram {
-                    entries: vec![],
-                }
+                crate::bacnet_server_schedule::ScheduleDailyProgram { entries: vec![] }
             }),
             exception_schedule: vec![],
             schedule_default: crate::bacnet_server_schedule::ScheduleValue::Boolean(false),
@@ -1200,19 +1199,17 @@ mod tests {
             priority_for_writing: 8,
             calendar_reference: None,
         };
-        program.weekly_schedule[0].entries.push(
-            crate::bacnet_server_schedule::ScheduleTimeValue {
+        program.weekly_schedule[0]
+            .entries
+            .push(crate::bacnet_server_schedule::ScheduleTimeValue {
                 minute_of_day: 360,
                 value: crate::bacnet_server_schedule::ScheduleValue::Boolean(true),
-            },
-        );
-        let descriptor =
-            crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
+            });
+        let descriptor = crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
                 object_instance: 11,
                 object_name: "AHU-Weekly".into(),
                 description: "AHU weekly schedule".into(),
-                source_mode:
-                    crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
+                source_mode: crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
                 data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
                 binding: crate::bacnet_server_resources::BacnetScheduleBinding {
                     station_id: "station-1".into(),
@@ -1254,14 +1251,15 @@ mod tests {
             read(PROP_EFFECTIVE_PERIOD, None),
             BacnetReadPropertyValue::ScheduleDateRange(program.effective_period.clone())
         );
-        assert_eq!(read(PROP_WEEKLY_SCHEDULE, Some(0)), BacnetReadPropertyValue::Unsigned(7));
+        assert_eq!(
+            read(PROP_WEEKLY_SCHEDULE, Some(0)),
+            BacnetReadPropertyValue::Unsigned(7)
+        );
         assert_eq!(
             read(PROP_WEEKLY_SCHEDULE, Some(1)),
-            BacnetReadPropertyValue::Array(vec![
-                BacnetReadPropertyValue::ScheduleTimeValue(
-                    program.weekly_schedule[0].entries[0].clone()
-                )
-            ])
+            BacnetReadPropertyValue::Array(vec![BacnetReadPropertyValue::ScheduleTimeValue(
+                program.weekly_schedule[0].entries[0].clone()
+            )])
         );
         assert_eq!(
             read(PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES, Some(0)),
