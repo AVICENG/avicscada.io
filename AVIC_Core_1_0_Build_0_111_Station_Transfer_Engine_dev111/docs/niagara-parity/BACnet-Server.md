@@ -308,3 +308,14 @@ The Log Export manager operation catalog now exposes both Create and Delete for 
 A service-level Rust contract now resolves ReadRange requests by BACnet Object Type and instance for TrendLog (20) and TrendLogMultiple (27), then dispatches the selected reference form (buffer position, sequence number or timestamp window) to the runtime buffer. The ACK model returns the exact object identity, records, item count, buffer revision and the first sequence number actually present in the returned records. Empty results carry no fabricated first-sequence cursor. Unknown object families/instances and invalid ranges fail explicitly.
 
 This is the Rust service contract immediately above the protocol boundary. It is not yet wired to the BACnet C stack's inbound ReadRange request callback or APDU encoding/segmentation; those remain the next protocol integration stage.
+
+
+### ReadProperty resolution contract
+
+The Niagara archive includes the BACnet server object-handler family (`BObjectHandler`) alongside the Device/point export descriptors and creator/deletor managers. AVIC now has a Rust-owned property resolver for the Device Object and exported point objects. It returns typed property values and echoes the exact Object_Identifier, Property_Identifier and optional Array_Index in the response contract.
+
+Device Object properties currently resolved include Object_Identifier, Object_Name, Object_Type, Object_List, Vendor_Identifier, Vendor_Name, Model_Name, Firmware_Revision, Application_Software_Version, Protocol_Revision, Max_APDU_Length_Accepted and Segmentation_Supported. Object_List supports BACnet array semantics: index zero returns the element count and positive indices are one-based.
+
+Exported point objects currently resolve Object_Identifier, Object_Name, Object_Type, Description, Present_Value, Out_Of_Service, Status_Flags, configured Units, Priority_Array and Relinquish_Default. Priority_Array supports whole-array, length and one-based slot reads. Properties without an authoritative value in the engineering model are reported unsupported rather than fabricated.
+
+This is the Rust resolution layer, not an APDU server: inbound confirmed ReadProperty dispatch, BACnet Error encoding, response segmentation and the C Worker callback remain to be integrated and tested against a BACnet client.
