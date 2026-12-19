@@ -1,0 +1,137 @@
+# BACnet Server — Niagara 4.7 extraction and AVIC port plan
+
+## Source boundary
+
+Source archive: supplied Niagara 4.7 module ZIP, module version 4.7.110.26 for
+`bacnet-rt` and 4.7.110.26/4.7.110.32 for the related Workbench/UX modules
+as recorded in the archive inventory.
+
+The extraction inventory identifies the following runtime types:
+
+| Niagara type | Runtime role indicated by type/package |
+|---|---|
+| `BBacnetServerLayer` | BACnet server protocol layer |
+| `BBacnetExportFolder` | Station-side export container |
+| `BBacnetExportTable` | Export object registry/table |
+| `BIBacnetExportFolder` | Export-folder contract |
+| `BObjectHandler` | Server-side BACnet object/property handling |
+| `BBacnetObjectCreator` / `BBacnetObjectDeletor` | Dynamic object lifecycle |
+| `BNotificationClassCreator` / `BNotificationClassDeletor` | Notification-class lifecycle |
+| `BEventEnrollmentCreator` / `BEventEnrollmentDeletor` | Event-enrollment lifecycle |
+| `BTrendLogCreator` / `BTrendLogDeletor` | Trend-log object lifecycle |
+| `BBacnetCovWorker` | COV worker support |
+| `BWritableSlotsEditor` | Workbench editor for writable exported slots |
+| `BBacnetExportManager` | Workbench export manager |
+
+Related BACnet configuration object types in the same archive include
+Analog/Binary/Multi-state Input, Output and Value, Device, Calendar,
+Notification Class, Event Enrollment, Schedule, Trend Log and Trend Log Multiple.
+
+**Evidence qualification:** the supplied archive inventory establishes the
+module/type/class names and package boundaries. A class name alone does not
+prove the full bytecode algorithm or every property default. Exact behavior
+must be confirmed from the archived class metadata/bytecode and Niagara
+runtime observations before claiming parity. AVIC implements native contracts,
+not copied Java.
+
+## Niagara-to-AVIC responsibility map
+
+| Niagara surface | AVIC owner | Port status |
+|---|---|---|
+| Server Layer / BACnet network | Rust lifecycle and C protocol worker | Contract work started; protocol listener not yet wired |
+| Export Folder / Export Table | Rust Station engineering model | Initial model implemented in `bacnet_server_contract.rs` |
+| Object Handler | C APDU decode + Rust property/command authority | Not yet wired |
+| Object Creator / Deletor | Rust engineering commands and durable Station transaction | Not yet wired |
+| Writable Slots Editor | Rust export-object configuration and manager UI | Priority arbitration core implemented; UI not wired |
+| COV Worker | C transport delivery, Rust value revision/subscription authority | Revision token present; subscriptions/delivery not wired |
+| Notification Class / Event Enrollment | Rust alarm/event model; C BACnet encoding | Not yet wired |
+| Trend Log Creator / Deletor | Rust history model; C protocol encoding | Not yet wired |
+
+## AVIC Rust model now present
+
+The initial transfer in `rust/avic-engineering-core/src/bacnet_server_contract.rs`
+provides:
+
+- BACnet object identity with object-instance range validation.
+- Analog, Binary and Multi-state Input/Output/Value object families.
+- Stable Station point binding (Station ID, point ID and generation).
+- Export table uniqueness for Object Identifier and Object Name.
+- Datatype validation for Real, Boolean and Unsigned present values.
+- Commandability limited to Output and Value object types.
+- A 16-entry Priority_Array, with BACnet's 1-based priorities represented
+  internally as a zero-based fixed array.
+- Highest active priority wins (lowest priority number); Null relinquishes the
+  selected slot; Relinquish_Default is used when all slots are Null.
+- Value revision changes only when the effective Present_Value changes, with
+  overflow rejected rather than silently wrapping.
+
+The module contains unit tests for the above behaviors. These tests are not
+evidence of BACnet wire interoperability.
+
+## Required protocol implementation sequence
+
+1. **Server lifecycle and network binding**
+   - Server instance configuration, Device Object identity, vendor/model data,
+     network/port lifecycle and clean shutdown.
+   - Server bind must use the existing BACnet Network port/worker supervision;
+     it must not create a second Station driver or bypass worker lease/fencing.
+2. **Object database and required read services**
+   - Device Object and Object_List publication.
+   - ReadProperty and ReadPropertyMultiple with correct array-index behavior,
+     property-not-supported and unknown-object errors.
+   - Property metadata: datatype, mutability, array-ness, optionality and
+     object-type-specific support.
+3. **WriteProperty**
+   - Decode and validate the complete request before mutation.
+   - Enforce object/property mutability, datatype, array index and priority.
+   - Commandable Present_Value uses Priority_Array arbitration and
+     Relinquish_Default; Null relinquishes only the addressed priority.
+   - Non-commandable Input objects reject writes.
+   - Route accepted writes through Rust authorization, OWN/Authority/Lease,
+     Station command validation and audit. C must not write Station storage.
+   - Return protocol ACK/Error/Reject/Abort according to the actual failure.
+4. **COV**
+   - SubscribeCOV and SubscribeCOVProperty, confirmed/unconfirmed delivery,
+     lifetime expiry, cancellation, process restart behavior and subscription
+     limits.
+   - Publish only effective value/property changes; use monotonic revisions
+     to suppress duplicates and stale generations.
+5. **Dynamic object management**
+   - Create/Delete Object, instance allocation, name/ID uniqueness, object
+     type capabilities and transactional persistence.
+   - Niagara-specific Calendar, Schedule, Notification Class, Event Enrollment
+     and Trend Log creators/deletors are separate object families, not generic
+     point aliases.
+6. **Events and history**
+   - Notification Class recipient/process configuration, Event Enrollment,
+     EventNotification state transitions and alarm correlation.
+   - Trend Log / Trend Log Multiple data-source mapping and record semantics.
+7. **Workbench/HTML managers**
+   - BACnet Export Manager attached at the Niagara-equivalent Export Folder.
+   - Export table rows, Writable Slots editor, object lifecycle actions,
+     validation errors, permissions and audit history.
+   - No UI action is enabled until its Rust command and C protocol path exist.
+
+## Interoperability acceptance
+
+- BACnet/IP server is discoverable by an independent client (Who-Is/I-Am).
+- Device Object and Object_List can be read; every advertised object can be read.
+- ReadPropertyMultiple works with mixed supported/unsupported properties.
+- WriteProperty checks object type, property, datatype, array index and priority.
+- Priority 8 write is overridden by priority 4; relinquishing priority 4 restores
+  priority 8; relinquishing the final active slot restores Relinquish_Default.
+- Input object writes are rejected and do not mutate Station points.
+- Unauthorized writes are rejected without changing the export table or Station.
+- COV subscriptions deliver effective changes, respect lifetime and do not
+  publish stale point generations.
+- Create/Delete Object and restart persistence are tested.
+- Linux and Windows CI, strict C warnings, Rust fmt/test/clippy, simulator tests
+  and at least one independent BACnet client interoperability test pass.
+
+## Current status
+
+The Rust engineering/export model is the first implementation slice only.
+The BACnet C Worker still does not expose a complete BACnet Server APDU service
+surface. Full BACnet Server readiness must remain below complete until the
+protocol services, Rust authorization bridge, COV, object lifecycle and
+simulator interoperability acceptance above are implemented and verified.
