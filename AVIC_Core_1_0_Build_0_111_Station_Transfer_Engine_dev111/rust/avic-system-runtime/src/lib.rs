@@ -51,6 +51,7 @@ pub mod session_auth;
 pub mod session_handshake;
 pub mod startup_grace;
 pub mod station_artifact_resolver;
+pub mod station_bacnet_file_store;
 pub mod station_control_handshake;
 #[cfg(windows)]
 pub mod station_control_named_pipe;
@@ -67,7 +68,6 @@ pub mod station_deployment_journal;
 pub mod station_ingress;
 pub mod station_manifest_set;
 pub mod station_runtime;
-pub mod station_bacnet_file_store;
 pub mod station_runtime_node;
 #[cfg(target_os = "linux")]
 pub mod station_runtime_owner_linux;

@@ -6,11 +6,12 @@
 //! durable transaction callback. The live model is swapped only after that
 //! callback confirms the combined model + audit commit.
 
-use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
 use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
+use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
 use avic_engineering_core::bacnet_server_file::{
-    commit_write_file, prepare_write_file, read_file, BacnetFileContentSnapshot, BacnetFileReadRequest,
-    BacnetFileTransferError, BacnetFileWriteCommit, BacnetFileWritePlan, BacnetFileWriteRequest,
+    commit_write_file, prepare_write_file, read_file, BacnetFileContentSnapshot,
+    BacnetFileReadRequest, BacnetFileTransferError, BacnetFileWriteCommit, BacnetFileWritePlan,
+    BacnetFileWriteRequest,
 };
 use avic_engineering_core::bacnet_server_service::{
     dispatch_server_service, BacnetServerServiceError, BacnetServerServiceRequest,
@@ -25,9 +26,9 @@ use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
     BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
 };
+use crate::station_bacnet_file_store::StationBacnetFileStore;
 use crate::station_control_service::BacnetServerRpcDispatcher;
 use crate::station_runtime::StationRuntime;
-use crate::station_bacnet_file_store::StationBacnetFileStore;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 
 type PrincipalResolver = Box<
@@ -43,7 +44,8 @@ type WriteAuthorizer =
     Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>;
 type DurableModelAuditCommit =
     Box<dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send>;
-type FileWriteAuthorizer = Box<dyn FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send>;
+type FileWriteAuthorizer =
+    Box<dyn FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send>;
 type FileSnapshotResolver =
     Box<dyn FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String> + Send>;
 /// Station adapter: re-authorizes, atomically persists file bytes + descriptor
@@ -158,32 +160,48 @@ impl BacnetServerRuntimeDispatcher {
         mut clock: Clock,
     ) -> Self
     where
-        Authorize: FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send + 'static,
+        Authorize:
+            FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send + 'static,
         Clock: FnMut() -> (BacnetCalendarDate, BacnetTime) + Send + 'static,
     {
         self.authorize_file_write = Some(Box::new(authorize));
         let snapshot_store = store.clone();
         let snapshot_device = self.device.clone();
         self.file_snapshot = Some(Box::new(move |object| {
-            let descriptor = snapshot_device.file_descriptors.objects.values()
+            let descriptor = snapshot_device
+                .file_descriptors
+                .objects
+                .values()
                 .find(|descriptor| descriptor.id == object)
                 .ok_or_else(|| "BACnet File descriptor not found".to_owned())?;
-            snapshot_store.load(&descriptor.file)
+            snapshot_store
+                .load(&descriptor.file)
                 .map(|committed| committed.snapshot)
                 .map_err(|error| format!("Station FileStore load failed: {:?}", error))
         }));
         self.file_write_commit = Some(Box::new(move |device, principal, snapshot, plan| {
             let binding = match &plan {
-                BacnetFileWritePlan::Stream { binding, .. } | BacnetFileWritePlan::Record { binding, .. } => binding,
+                BacnetFileWritePlan::Stream { binding, .. }
+                | BacnetFileWritePlan::Record { binding, .. } => binding,
             };
-            let descriptor = device.file_descriptors.objects.values()
+            let descriptor = device
+                .file_descriptors
+                .objects
+                .values()
                 .find(|descriptor| descriptor.file == *binding)
                 .ok_or_else(|| "Station BACnet File descriptor binding not found".to_owned())?;
             let object = descriptor.id;
             let (date, time) = clock();
             let candidate = commit_write_file(descriptor, &snapshot, plan.clone(), date, time)
                 .map_err(|error| format!("Station BACnet File transition rejected: {:?}", error))?;
-            store.commit_atomic_write(principal, object, snapshot.content_revision, &plan, candidate)
+            store
+                .commit_atomic_write(
+                    principal,
+                    object,
+                    snapshot.content_revision,
+                    &plan,
+                    candidate,
+                )
                 .map_err(|error| format!("Station BACnet File transaction failed: {:?}", error))
         }));
         self
@@ -340,7 +358,10 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 };
                 if authorize_file_write(&principal, object).is_err() {
-                    return response(BacnetServerRpcOutcome::Error { error_class: 2, error_code: 40 });
+                    return response(BacnetServerRpcOutcome::Error {
+                        error_class: 2,
+                        error_code: 40,
+                    });
                 }
                 let start_position = match &plan {
                     BacnetFileWritePlan::Stream { start_position, .. } => *start_position,
@@ -534,14 +555,12 @@ mod tests {
 
     #[test]
     fn atomic_write_apdu_payload_uses_station_revision_not_client_revision() {
-        let parsed = serde_json::from_value::<AtomicWriteFileApduRequest>(
-            serde_json::json!({
-                "access": "stream",
-                "object": { "object_type": 10, "instance": 5 },
-                "start_position": 3,
-                "file_data": [1, 2, 3]
-            }),
-        )
+        let parsed = serde_json::from_value::<AtomicWriteFileApduRequest>(serde_json::json!({
+            "access": "stream",
+            "object": { "object_type": 10, "instance": 5 },
+            "start_position": 3,
+            "file_data": [1, 2, 3]
+        }))
         .expect("valid stream request");
         assert!(matches!(
             parsed,
@@ -555,39 +574,35 @@ mod tests {
 
     #[test]
     fn atomic_write_apdu_rejects_worker_or_client_revision_and_unknown_fields() {
-        let with_revision = serde_json::from_value::<AtomicWriteFileApduRequest>(
-            serde_json::json!({
+        let with_revision =
+            serde_json::from_value::<AtomicWriteFileApduRequest>(serde_json::json!({
                 "access": "stream",
                 "object": { "object_type": 10, "instance": 5 },
                 "start_position": 0,
                 "file_data": [1],
                 "expected_content_revision": 9
-            }),
-        );
+            }));
         assert!(with_revision.is_err());
 
-        let with_unknown = serde_json::from_value::<AtomicWriteFileApduRequest>(
-            serde_json::json!({
+        let with_unknown =
+            serde_json::from_value::<AtomicWriteFileApduRequest>(serde_json::json!({
                 "access": "stream",
                 "object": { "object_type": 10, "instance": 5 },
                 "start_position": 0,
                 "file_data": [1],
                 "path": "/tmp/attacker-controlled"
-            }),
-        );
+            }));
         assert!(with_unknown.is_err());
     }
 
     #[test]
     fn atomic_write_record_access_decodes_but_remains_unsupported_like_niagara() {
-        let parsed = serde_json::from_value::<AtomicWriteFileApduRequest>(
-            serde_json::json!({
-                "access": "record",
-                "object": { "object_type": 10, "instance": 5 },
-                "start_record": 0,
-                "file_record_data": [[1, 2], [3, 4]]
-            }),
-        );
+        let parsed = serde_json::from_value::<AtomicWriteFileApduRequest>(serde_json::json!({
+            "access": "record",
+            "object": { "object_type": 10, "instance": 5 },
+            "start_record": 0,
+            "file_record_data": [[1, 2], [3, 4]]
+        }));
         assert!(matches!(
             parsed,
             Ok(AtomicWriteFileApduRequest::Record {

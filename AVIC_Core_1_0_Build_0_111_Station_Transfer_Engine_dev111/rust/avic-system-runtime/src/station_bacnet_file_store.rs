@@ -6,7 +6,8 @@
 //! compare-and-swap and fsyncs the temporary file before atomic replacement.
 
 use avic_engineering_core::bacnet_server_contract::{
-    BacnetObjectId, BacnetServerFileAccessMethod, BacnetServerFileBinding, BacnetServerFileDescriptor,
+    BacnetObjectId, BacnetServerFileAccessMethod, BacnetServerFileBinding,
+    BacnetServerFileDescriptor,
 };
 use avic_engineering_core::bacnet_server_file::{
     BacnetFileContentSnapshot, BacnetFileWriteCommit, BacnetFileWritePlan,
@@ -105,7 +106,9 @@ impl StationBacnetFileStore {
         Ok(Self { root })
     }
 
-    fn key(binding: &avic_engineering_core::bacnet_server_contract::BacnetServerFileBinding) -> String {
+    fn key(
+        binding: &avic_engineering_core::bacnet_server_contract::BacnetServerFileBinding,
+    ) -> String {
         let mut key = String::new();
         for byte in format!("{}\0{}", binding.station_id, binding.file_id).as_bytes() {
             use std::fmt::Write as _;
@@ -114,7 +117,10 @@ impl StationBacnetFileStore {
         key
     }
 
-    fn path(&self, binding: &avic_engineering_core::bacnet_server_contract::BacnetServerFileBinding) -> PathBuf {
+    fn path(
+        &self,
+        binding: &avic_engineering_core::bacnet_server_contract::BacnetServerFileBinding,
+    ) -> PathBuf {
         self.root.join(format!("{}.json", Self::key(binding)))
     }
 
@@ -169,13 +175,22 @@ impl StationBacnetFileStore {
         snapshot: BacnetFileContentSnapshot,
     ) -> Result<(), StationBacnetFileStoreError> {
         let content_size_matches = match descriptor.access_method {
-            BacnetServerFileAccessMethod::Stream => snapshot.stream_data.as_ref()
-                .and_then(|bytes| u64::try_from(bytes.len()).ok()) == Some(descriptor.file_size)
-                && snapshot.records.is_none(),
-            BacnetServerFileAccessMethod::Record => snapshot.records.as_ref()
-                .and_then(|records| records.iter().try_fold(0u64, |sum, row| sum.checked_add(row.len() as u64)))
-                == Some(descriptor.file_size)
-                && snapshot.stream_data.is_none(),
+            BacnetServerFileAccessMethod::Stream => {
+                snapshot
+                    .stream_data
+                    .as_ref()
+                    .and_then(|bytes| u64::try_from(bytes.len()).ok())
+                    == Some(descriptor.file_size)
+                    && snapshot.records.is_none()
+            }
+            BacnetServerFileAccessMethod::Record => {
+                snapshot.records.as_ref().and_then(|records| {
+                    records
+                        .iter()
+                        .try_fold(0u64, |sum, row| sum.checked_add(row.len() as u64))
+                }) == Some(descriptor.file_size)
+                    && snapshot.stream_data.is_none()
+            }
         };
         if descriptor.file != snapshot.binding
             || descriptor.content_revision != snapshot.content_revision
@@ -249,7 +264,9 @@ impl StationBacnetFileStore {
                 file_data,
                 expected_content_revision: plan_revision,
                 ..
-            } if *plan_revision == expected_content_revision => (*start_position, file_data.as_slice()),
+            } if *plan_revision == expected_content_revision => {
+                (*start_position, file_data.as_slice())
+            }
             _ => return Err(StationBacnetFileStoreError::InvalidCommit),
         };
 
@@ -267,14 +284,23 @@ impl StationBacnetFileStore {
         let next_revision = expected_content_revision
             .checked_add(1)
             .ok_or(StationBacnetFileStoreError::RevisionExhausted)?;
-        let current_bytes = current.snapshot.stream_data.as_ref().ok_or(StationBacnetFileStoreError::InvalidCommit)?;
-        let start = usize::try_from(start_position).map_err(|_| StationBacnetFileStoreError::InvalidCommit)?;
+        let current_bytes = current
+            .snapshot
+            .stream_data
+            .as_ref()
+            .ok_or(StationBacnetFileStoreError::InvalidCommit)?;
+        let start = usize::try_from(start_position)
+            .map_err(|_| StationBacnetFileStoreError::InvalidCommit)?;
         if start > current_bytes.len() {
             return Err(StationBacnetFileStoreError::InvalidCommit);
         }
-        let end = start.checked_add(payload.len()).ok_or(StationBacnetFileStoreError::InvalidCommit)?;
+        let end = start
+            .checked_add(payload.len())
+            .ok_or(StationBacnetFileStoreError::InvalidCommit)?;
         let mut expected_bytes = current_bytes.clone();
-        if end > expected_bytes.len() { expected_bytes.resize(end, 0); }
+        if end > expected_bytes.len() {
+            expected_bytes.resize(end, 0);
+        }
         expected_bytes[start..end].copy_from_slice(payload);
         if candidate.snapshot.binding != *binding
             || candidate.descriptor.file != *binding
@@ -298,7 +324,10 @@ impl StationBacnetFileStore {
             .unwrap_or_else(|| "0".repeat(64));
         let payload_sha256 = hex_digest(payload);
         let sequence = current.audit.last().map_or(Ok(1), |entry| {
-            entry.sequence.checked_add(1).ok_or(StationBacnetFileStoreError::RevisionExhausted)
+            entry
+                .sequence
+                .checked_add(1)
+                .ok_or(StationBacnetFileStoreError::RevisionExhausted)
         })?;
         let mut audit = StationBacnetFileAuditEntry {
             sequence,
@@ -345,7 +374,9 @@ impl StationBacnetFileStore {
     }
 }
 
-fn audit_digest(entry: &StationBacnetFileAuditEntry) -> Result<String, StationBacnetFileStoreError> {
+fn audit_digest(
+    entry: &StationBacnetFileAuditEntry,
+) -> Result<String, StationBacnetFileStoreError> {
     let mut canonical = entry.clone();
     canonical.entry_sha256.clear();
     let bytes = serde_json::to_vec(&canonical)
@@ -368,18 +399,26 @@ fn io_error(error: std::io::Error) -> StationBacnetFileStoreError {
 }
 
 fn atomic_replace(target: &Path, bytes: &[u8]) -> Result<(), StationBacnetFileStoreError> {
-    let parent = target.parent().ok_or_else(|| {
-        StationBacnetFileStoreError::Io("target has no parent directory".into())
-    })?;
-    let name = target.file_name().ok_or_else(|| {
-        StationBacnetFileStoreError::Io("target has no file name".into())
-    })?.to_string_lossy();
+    let parent = target
+        .parent()
+        .ok_or_else(|| StationBacnetFileStoreError::Io("target has no parent directory".into()))?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| StationBacnetFileStoreError::Io("target has no file name".into()))?
+        .to_string_lossy();
     let mut allocated = None;
     for _ in 0..32 {
         let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let candidate = parent.join(format!(".{name}.{}.{}.tmp", std::process::id(), sequence));
-        match OpenOptions::new().write(true).create_new(true).open(&candidate) {
-            Ok(file) => { allocated = Some((candidate, file)); break; }
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                allocated = Some((candidate, file));
+                break;
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(io_error(error)),
         }
@@ -395,7 +434,9 @@ fn atomic_replace(target: &Path, bytes: &[u8]) -> Result<(), StationBacnetFileSt
         sync_directory(parent)?;
         Ok(())
     })();
-    if result.is_err() { let _ = fs::remove_file(&temp_path); }
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
     result
 }
 
@@ -410,25 +451,43 @@ fn replace_file(source: &Path, target: &Path) -> Result<(), StationBacnetFileSto
     const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
     const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
     #[link(name = "kernel32")]
-    extern "system" { fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32; }
+    extern "system" {
+        fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
+    }
     let source_w: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
     let target_w: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
-    let ok = unsafe { MoveFileExW(source_w.as_ptr(), target_w.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) };
-    if ok == 0 { Err(io_error(std::io::Error::last_os_error())) } else { Ok(()) }
+    let ok = unsafe {
+        MoveFileExW(
+            source_w.as_ptr(),
+            target_w.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if ok == 0 {
+        Err(io_error(std::io::Error::last_os_error()))
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(not(any(unix, windows)))]
 fn replace_file(_source: &Path, _target: &Path) -> Result<(), StationBacnetFileStoreError> {
-    Err(StationBacnetFileStoreError::Io("atomic replacement unsupported on this platform".into()))
+    Err(StationBacnetFileStoreError::Io(
+        "atomic replacement unsupported on this platform".into(),
+    ))
 }
 
 #[cfg(unix)]
 fn sync_directory(path: &Path) -> Result<(), StationBacnetFileStoreError> {
-    File::open(path).and_then(|directory| directory.sync_all()).map_err(io_error)
+    File::open(path)
+        .and_then(|directory| directory.sync_all())
+        .map_err(io_error)
 }
 
 #[cfg(windows)]
-fn sync_directory(_path: &Path) -> Result<(), StationBacnetFileStoreError> { Ok(()) }
+fn sync_directory(_path: &Path) -> Result<(), StationBacnetFileStoreError> {
+    Ok(())
+}
 
 #[cfg(not(any(unix, windows)))]
 fn sync_directory(_path: &Path) -> Result<(), StationBacnetFileStoreError> { Ok(()) }
@@ -440,13 +499,21 @@ mod tests {
     use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn fixture() -> (BacnetServerFileDescriptor, BacnetFileContentSnapshot, BacnetObjectId, PathBuf) {
+    fn fixture() -> (
+        BacnetServerFileDescriptor,
+        BacnetFileContentSnapshot,
+        BacnetObjectId,
+        PathBuf,
+    ) {
         let binding = BacnetServerFileBinding {
             station_id: "station-atomic".into(),
             file_id: "backup/main".into(),
             generation: 9,
         };
-        let object = BacnetObjectId { object_type: 10, instance: 42 };
+        let object = BacnetObjectId {
+            object_type: 10,
+            instance: 42,
+        };
         let snapshot = BacnetFileContentSnapshot {
             binding: binding.clone(),
             content_revision: 1,
@@ -459,8 +526,18 @@ mod tests {
             description: "Station backup".into(),
             file_type: "application/octet-stream".into(),
             archive: false,
-            modification_date: BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
-            modification_time: BacnetTime { hour: 10, minute: 0, second: 0, hundredths: 0 },
+            modification_date: BacnetCalendarDate {
+                year: 126,
+                month: 12,
+                day: 19,
+                weekday: 6,
+            },
+            modification_time: BacnetTime {
+                hour: 10,
+                minute: 0,
+                second: 0,
+                hundredths: 0,
+            },
             file: binding,
             access_method: BacnetServerFileAccessMethod::Stream,
             read_only: false,
@@ -468,8 +545,14 @@ mod tests {
             content_revision: 1,
             folder_id: None,
         };
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("avic-bacnet-filestore-{}-{nonce}", std::process::id()));
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "avic-bacnet-filestore-{}-{nonce}",
+            std::process::id()
+        ));
         (descriptor, snapshot, object, root)
     }
 
@@ -503,7 +586,9 @@ mod tests {
                 records: None,
             },
         };
-        store.commit_atomic_write(&principal, object, 1, &plan, candidate).unwrap();
+        store
+            .commit_atomic_write(&principal, object, 1, &plan, candidate)
+            .unwrap();
         let loaded = store.load(&snapshot.binding).unwrap();
         assert_eq!(loaded.snapshot.stream_data.as_deref(), Some(&b"abXYZf"[..]));
         assert_eq!(loaded.descriptor.file_size, 6);
@@ -534,7 +619,10 @@ mod tests {
             file_data: b"Q".to_vec(),
             expected_content_revision: 0,
         };
-        let candidate = BacnetFileWriteCommit { descriptor, snapshot: snapshot.clone() };
+        let candidate = BacnetFileWriteCommit {
+            descriptor,
+            snapshot: snapshot.clone(),
+        };
         assert!(matches!(
             store.commit_atomic_write(&principal, object, 0, &plan, candidate),
             Err(StationBacnetFileStoreError::StaleContentRevision { .. })
@@ -564,13 +652,26 @@ mod tests {
             expected_content_revision: 1,
         };
         assert!(matches!(
-            store.commit_atomic_write(&principal, object, 1, &plan, BacnetFileWriteCommit {
-                descriptor,
-                snapshot: snapshot.clone(),
-            }),
+            store.commit_atomic_write(
+                &principal,
+                object,
+                1,
+                &plan,
+                BacnetFileWriteCommit {
+                    descriptor,
+                    snapshot: snapshot.clone(),
+                }
+            ),
             Err(StationBacnetFileStoreError::StaleGeneration)
         ));
-        assert_eq!(store.load(&snapshot.binding).unwrap().snapshot.content_revision, 1);
+        assert_eq!(
+            store
+                .load(&snapshot.binding)
+                .unwrap()
+                .snapshot
+                .content_revision,
+            1
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }
