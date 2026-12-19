@@ -926,13 +926,9 @@ pub struct WorkerUdsEndpointManager {
 /// The registry must be pre-registered by the Station Runtime owner; this
 /// adapter never receives or mutates WorkerIngressHub directly.
 type WorkerUdsPump = (Arc<AtomicBool>, JoinHandle<()>);
-type WorkerUdsPumpRegistry =
-    Arc<Mutex<std::collections::BTreeMap<String, WorkerUdsPump>>>;
+type WorkerUdsPumpRegistry = Arc<Mutex<std::collections::BTreeMap<String, WorkerUdsPump>>>;
 
-fn stop_receive_pump(
-    pumps: &WorkerUdsPumpRegistry,
-    worker_id: &str,
-) -> Result<(), &'static str> {
+fn stop_receive_pump(pumps: &WorkerUdsPumpRegistry, worker_id: &str) -> Result<(), &'static str> {
     let pump = pumps
         .lock()
         .map_err(|_| "uds_receive_pump_registry_poisoned")?

@@ -744,8 +744,7 @@ pub struct WorkerNamedPipeEndpointManager {
 /// Host Control adapter over the single-owner Named Pipe endpoint registry.
 /// The registry must be pre-registered by the Station Runtime owner.
 type WorkerNamedPipePump = (Arc<AtomicBool>, JoinHandle<()>);
-type WorkerNamedPipePumpRegistry =
-    Arc<Mutex<BTreeMap<String, WorkerNamedPipePump>>>;
+type WorkerNamedPipePumpRegistry = Arc<Mutex<BTreeMap<String, WorkerNamedPipePump>>>;
 
 fn stop_named_pipe_pump(
     pumps: &WorkerNamedPipePumpRegistry,
