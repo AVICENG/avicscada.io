@@ -209,11 +209,9 @@ impl BacnetHistoryBuffer {
             return Err(BacnetHistoryError::LoggingDisabled);
         }
         record.validate(self.expected_values)?;
-        if self
-            .records
-            .back()
-            .is_some_and(|last| !bacnet_sequence_after(record.sequence_number, last.sequence_number))
-        {
+        if self.records.back().is_some_and(|last| {
+            !bacnet_sequence_after(record.sequence_number, last.sequence_number)
+        }) {
             return Err(BacnetHistoryError::SequenceNotIncreasing);
         }
         /* Niagara Total_Record_Count is the 32-bit sequence counter; it wraps
@@ -420,11 +418,9 @@ impl BacnetHistoryBuffer {
                 .cloned()
                 .collect())
         } else {
-            let Some(end) = self
-                .records
-                .iter()
-                .rposition(|record| bacnet_sequence_at_or_before(record.sequence_number, reference))
-            else {
+            let Some(end) = self.records.iter().rposition(|record| {
+                bacnet_sequence_at_or_before(record.sequence_number, reference)
+            }) else {
                 return Ok(Vec::new());
             };
             let begin = end
