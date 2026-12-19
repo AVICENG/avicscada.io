@@ -15,6 +15,7 @@
 #include "bacnet/npdu.h"
 #include "bacnet/reject.h"
 #include "bacnet/wp.h"
+#include "bacnet/wpm.h"
 #include "bacnet/bacapp.h"
 #include "bacnet/bacstr.h"
 
@@ -851,12 +852,173 @@ wp_send:
             response_apdu, (size_t)response_length);
 }
 
+
+static int append_wpm_write(json_t *writes, const BACNET_WRITE_PROPERTY_DATA *request)
+{
+    BACNET_APPLICATION_DATA_VALUE application_value = { 0 };
+    json_t *write = NULL, *object = NULL, *value = NULL;
+    int decoded_length;
+    int status = 0;
+    if (!writes || !request || request->application_data_len <= 0 ||
+        request->application_data_len > (int)sizeof(request->application_data))
+        return 0;
+    decoded_length = bacapp_decode_application_data(
+        request->application_data, (uint32_t)request->application_data_len,
+        &application_value);
+    if (decoded_length <= 0 || decoded_length != request->application_data_len)
+        return 0;
+    object = json_pack("{s:i,s:I}", "object_type", (int)request->object_type,
+        "instance", (json_int_t)request->object_instance);
+    value = write_value_json(&application_value);
+    write = json_object();
+    if (!object || !value || !write) goto done;
+    if (json_object_set_new(write, "object", object) != 0) {
+        object = NULL;
+        goto done;
+    }
+    object = NULL;
+    if (json_object_set_new(write, "property_id",
+            json_integer((json_int_t)request->object_property)) != 0)
+        goto done;
+    if (request->array_index != BACNET_ARRAY_ALL &&
+        json_object_set_new(write, "array_index",
+            json_integer((json_int_t)request->array_index)) != 0)
+        goto done;
+    if (json_object_set_new(write, "value", value) != 0) {
+        value = NULL;
+        goto done;
+    }
+    value = NULL;
+    if (json_object_set_new(write, "priority",
+            json_integer((json_int_t)request->priority)) != 0)
+        goto done;
+    status = json_array_append_new(writes, write) == 0;
+    write = NULL;
+done:
+    json_decref(object);
+    json_decref(value);
+    json_decref(write);
+    return status;
+}
+
+static void handler_write_property_multiple_rust(
+    uint8_t *service_request, uint16_t service_length,
+    BACNET_ADDRESS *source, BACNET_CONFIRMED_SERVICE_DATA *service_data)
+{
+    char source_ip[16];
+    uint16_t source_port = 0;
+    uint16_t offset = 0;
+    size_t write_count = 0;
+    json_t *decoded = NULL, *writes = NULL, *response = NULL;
+    json_t *outcome, *error_class, *error_code;
+    uint8_t response_apdu[32];
+    int response_length = 0;
+    if (!service_data || !source_endpoint(source, source_ip, &source_port))
+        return;
+    if (!active_publisher || !service_request || service_length == 0 ||
+        service_data->segmented_message) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_SEGMENTATION_NOT_SUPPORTED, true);
+        goto wpm_send;
+    }
+    decoded = json_object();
+    writes = json_array();
+    if (!decoded || !writes) goto wpm_internal_error;
+
+    while (offset < service_length) {
+        BACNET_WRITE_PROPERTY_DATA item = { 0 };
+        int length = wpm_decode_object_id(
+            service_request + offset, (uint16_t)(service_length - offset), &item);
+        size_t object_write_count = 0;
+        if (length <= 0) goto wpm_bad_request;
+        offset = (uint16_t)(offset + length);
+        for (;;) {
+            int closing_length = 0;
+            if (bacnet_is_closing_tag_number(service_request + offset,
+                    (unsigned)(service_length - offset), 1, &closing_length)) {
+                offset = (uint16_t)(offset + closing_length);
+                break;
+            }
+            length = wpm_decode_object_property(
+                service_request + offset, (uint16_t)(service_length - offset), &item);
+            if (length <= 0 || write_count >= 1024u)
+                goto wpm_bad_request;
+            offset = (uint16_t)(offset + length);
+            if (!append_wpm_write(writes, &item))
+                goto wpm_bad_request;
+            ++write_count;
+            ++object_write_count;
+        }
+        if (object_write_count == 0)
+            goto wpm_bad_request;
+    }
+    if (write_count == 0 ||
+        json_object_set_new(decoded, "writes", writes) != 0)
+        goto wpm_internal_error;
+    writes = NULL;
+
+    if (avic_bacnet_server_rpc_call(active_publisher, service_data->invoke_id,
+            source_ip, source_port, "write_property_multiple", decoded, &response) != 1 ||
+        !json_is_object(response))
+        goto wpm_internal_error;
+
+    outcome = json_object_get(response, "outcome");
+    if (json_is_string(outcome) && strcmp(json_string_value(outcome), "ack") == 0) {
+        /* The Rust station dispatcher commits the complete WPM candidate and
+         * durable audit batch before this SimpleACK is emitted. */
+        response_apdu[0] = PDU_TYPE_SIMPLE_ACK;
+        response_apdu[1] = service_data->invoke_id;
+        response_apdu[2] = SERVICE_CONFIRMED_WRITE_PROP_MULTIPLE;
+        response_length = 3;
+    } else if (json_is_string(outcome) && strcmp(json_string_value(outcome), "error") == 0) {
+        error_class = json_object_get(response, "error_class");
+        error_code = json_object_get(response, "error_code");
+        response_length = json_is_integer(error_class) && json_is_integer(error_code)
+            ? bacerror_encode_apdu(response_apdu, service_data->invoke_id,
+                SERVICE_CONFIRMED_WRITE_PROP_MULTIPLE,
+                (BACNET_ERROR_CLASS)json_integer_value(error_class),
+                (BACNET_ERROR_CODE)json_integer_value(error_code))
+            : abort_encode_apdu(response_apdu, service_data->invoke_id,
+                ABORT_REASON_OTHER, true);
+    } else if (json_is_string(outcome) && strcmp(json_string_value(outcome), "reject") == 0) {
+        json_t *reason = json_object_get(response, "reason");
+        response_length = reject_encode_apdu(response_apdu, service_data->invoke_id,
+            json_is_integer(reason) ? (uint8_t)json_integer_value(reason)
+                                    : REJECT_REASON_OTHER);
+    } else {
+        json_t *reason = json_object_get(response, "reason");
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            json_is_integer(reason) ? (uint8_t)json_integer_value(reason)
+                                    : ABORT_REASON_OTHER, true);
+    }
+    goto wpm_cleanup;
+
+wpm_bad_request:
+    response_length = reject_encode_apdu(response_apdu, service_data->invoke_id,
+        REJECT_REASON_INVALID_PARAMETER_DATA_TYPE);
+    goto wpm_cleanup;
+wpm_internal_error:
+    response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+        ABORT_REASON_OTHER, true);
+wpm_cleanup:
+    json_decref(decoded);
+    json_decref(writes);
+    json_decref(response);
+wpm_send:
+    if (response_length > 0)
+        (void)send_response(source, service_data,
+            SERVICE_CONFIRMED_WRITE_PROP_MULTIPLE,
+            response_apdu, (size_t)response_length);
+}
+
 void avic_bacnet_server_file_service_register(void)
 {
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_READ_PROPERTY, handler_read_property_rust);
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_WRITE_PROPERTY, handler_write_property_rust);
+    apdu_set_confirmed_handler(
+        SERVICE_CONFIRMED_WRITE_PROP_MULTIPLE, handler_write_property_multiple_rust);
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_READ_PROP_MULTIPLE, handler_read_property_multiple_rust);
     apdu_set_confirmed_handler(
