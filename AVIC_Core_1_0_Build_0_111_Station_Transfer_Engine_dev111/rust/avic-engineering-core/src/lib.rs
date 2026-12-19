@@ -11,10 +11,10 @@ pub mod ai_assistant;
 pub mod bacnet_manager_contract;
 /// BACnet/IP and MS/TP link ports under one shared BACnet network.
 pub mod bacnet_port_contract;
-/// Niagara-derived BACnet Server object export and writable-slot arbitration.
-pub mod bacnet_server_contract;
 /// Niagara-derived BACnet Calendar descriptors and CalendarEntry semantics.
 pub mod bacnet_server_calendar;
+/// Niagara-derived BACnet Server object export and writable-slot arbitration.
+pub mod bacnet_server_contract;
 /// Rust-owned BACnet COV subscription lifecycle and generation fencing.
 pub mod bacnet_server_cov;
 /// Rust-owned BACnet COV change evaluation and delivery acknowledgement.

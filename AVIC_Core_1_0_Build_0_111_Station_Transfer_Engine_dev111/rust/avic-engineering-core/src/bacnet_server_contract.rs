@@ -891,21 +891,33 @@ pub struct BacnetServerDevice {
 
 impl BacnetServerDevice {
     pub fn remove_calendar(
-        &mut self, instance: u32,
+        &mut self,
+        instance: u32,
     ) -> Result<crate::bacnet_server_calendar::BacnetCalendarDescriptor, BacnetServerError> {
-        self.calendars.remove(instance).map_err(|_| BacnetServerError::UnknownCalendar)
+        self.calendars
+            .remove(instance)
+            .map_err(|_| BacnetServerError::UnknownCalendar)
     }
 
     pub fn remove_schedule_export(
-        &mut self, instance: u32,
-    ) -> Result<crate::bacnet_server_resources::BacnetScheduleExportDescriptor, BacnetServerError> {
-        self.schedule_exports.remove(instance).map_err(|_| BacnetServerError::UnknownScheduleExport)
+        &mut self,
+        instance: u32,
+    ) -> Result<crate::bacnet_server_resources::BacnetScheduleExportDescriptor, BacnetServerError>
+    {
+        self.schedule_exports
+            .remove(instance)
+            .map_err(|_| BacnetServerError::UnknownScheduleExport)
     }
 
     pub fn remove_history_export(
-        &mut self, kind: crate::bacnet_server_resources::BacnetTrendLogKind, instance: u32,
-    ) -> Result<crate::bacnet_server_resources::BacnetHistoryExportDescriptor, BacnetServerError> {
-        self.history_exports.remove(kind, instance).map_err(|_| BacnetServerError::UnknownHistoryExport)
+        &mut self,
+        kind: crate::bacnet_server_resources::BacnetTrendLogKind,
+        instance: u32,
+    ) -> Result<crate::bacnet_server_resources::BacnetHistoryExportDescriptor, BacnetServerError>
+    {
+        self.history_exports
+            .remove(kind, instance)
+            .map_err(|_| BacnetServerError::UnknownHistoryExport)
     }
 
     pub fn remove_event_enrollment(
@@ -960,9 +972,21 @@ impl BacnetServerDevice {
                 .descriptors
                 .values()
                 .any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
-            || self.calendars.descriptors.values().any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
-            || self.schedule_exports.descriptors.values().any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
-            || self.history_exports.descriptors.values().any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
+            || self
+                .calendars
+                .descriptors
+                .values()
+                .any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
+            || self
+                .schedule_exports
+                .descriptors
+                .values()
+                .any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
+            || self
+                .history_exports
+                .descriptors
+                .values()
+                .any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
         {
             return Err(BacnetServerError::FolderNotEmpty);
         }
@@ -991,9 +1015,15 @@ impl BacnetServerDevice {
         self.event_enrollments
             .validate(&self.notification_classes)
             .map_err(|_| BacnetServerError::InvalidEventEnrollment)?;
-        self.calendars.validate().map_err(|_| BacnetServerError::InvalidCalendar)?;
-        self.schedule_exports.validate().map_err(|_| BacnetServerError::InvalidScheduleExports)?;
-        self.history_exports.validate().map_err(|_| BacnetServerError::InvalidHistoryExports)?;
+        self.calendars
+            .validate()
+            .map_err(|_| BacnetServerError::InvalidCalendar)?;
+        self.schedule_exports
+            .validate()
+            .map_err(|_| BacnetServerError::InvalidScheduleExports)?;
+        self.history_exports
+            .validate()
+            .map_err(|_| BacnetServerError::InvalidHistoryExports)?;
         let mut names = BTreeSet::new();
         names.insert(self.object_name.as_str());
         for object in self.export_table.objects.values() {
@@ -1079,19 +1109,55 @@ impl BacnetServerDevice {
             }
         }
         for descriptor in self.calendars.descriptors.values() {
-            if descriptor.folder_id.as_ref().is_some_and(|id| !self.export_folders.folders.contains_key(id)) { return Err(BacnetServerError::UnknownFolder); }
-            if !names.insert(descriptor.object_name.as_str()) { return Err(BacnetServerError::DuplicateObjectName); }
-            if !ids.insert(descriptor.id) { return Err(BacnetServerError::DuplicateObjectId); }
+            if descriptor
+                .folder_id
+                .as_ref()
+                .is_some_and(|id| !self.export_folders.folders.contains_key(id))
+            {
+                return Err(BacnetServerError::UnknownFolder);
+            }
+            if !names.insert(descriptor.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+            if !ids.insert(descriptor.id) {
+                return Err(BacnetServerError::DuplicateObjectId);
+            }
         }
         for descriptor in self.schedule_exports.descriptors.values() {
-            if descriptor.folder_id.as_ref().is_some_and(|id| !self.export_folders.folders.contains_key(id)) { return Err(BacnetServerError::UnknownFolder); }
-            if !names.insert(descriptor.object_name.as_str()) { return Err(BacnetServerError::DuplicateObjectName); }
-            if !ids.insert(BacnetObjectId { object_type: 17, instance: descriptor.object_instance }) { return Err(BacnetServerError::DuplicateObjectId); }
+            if descriptor
+                .folder_id
+                .as_ref()
+                .is_some_and(|id| !self.export_folders.folders.contains_key(id))
+            {
+                return Err(BacnetServerError::UnknownFolder);
+            }
+            if !names.insert(descriptor.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+            if !ids.insert(BacnetObjectId {
+                object_type: 17,
+                instance: descriptor.object_instance,
+            }) {
+                return Err(BacnetServerError::DuplicateObjectId);
+            }
         }
         for descriptor in self.history_exports.descriptors.values() {
-            if descriptor.folder_id.as_ref().is_some_and(|id| !self.export_folders.folders.contains_key(id)) { return Err(BacnetServerError::UnknownFolder); }
-            if !names.insert(descriptor.object_name.as_str()) { return Err(BacnetServerError::DuplicateObjectName); }
-            if !ids.insert(BacnetObjectId { object_type: descriptor.log_kind.object_type_id(), instance: descriptor.object_instance }) { return Err(BacnetServerError::DuplicateObjectId); }
+            if descriptor
+                .folder_id
+                .as_ref()
+                .is_some_and(|id| !self.export_folders.folders.contains_key(id))
+            {
+                return Err(BacnetServerError::UnknownFolder);
+            }
+            if !names.insert(descriptor.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+            if !ids.insert(BacnetObjectId {
+                object_type: descriptor.log_kind.object_type_id(),
+                instance: descriptor.object_instance,
+            }) {
+                return Err(BacnetServerError::DuplicateObjectId);
+            }
         }
         Ok(())
     }
@@ -1128,9 +1194,30 @@ impl BacnetServerDevice {
                     .values()
                     .map(|descriptor| descriptor.id),
             )
-            .chain(self.calendars.descriptors.values().map(|descriptor| descriptor.id))
-            .chain(self.schedule_exports.descriptors.values().map(|descriptor| BacnetObjectId { object_type: 17, instance: descriptor.object_instance }))
-            .chain(self.history_exports.descriptors.values().map(|descriptor| BacnetObjectId { object_type: descriptor.log_kind.object_type_id(), instance: descriptor.object_instance }))
+            .chain(
+                self.calendars
+                    .descriptors
+                    .values()
+                    .map(|descriptor| descriptor.id),
+            )
+            .chain(
+                self.schedule_exports
+                    .descriptors
+                    .values()
+                    .map(|descriptor| BacnetObjectId {
+                        object_type: 17,
+                        instance: descriptor.object_instance,
+                    }),
+            )
+            .chain(
+                self.history_exports
+                    .descriptors
+                    .values()
+                    .map(|descriptor| BacnetObjectId {
+                        object_type: descriptor.log_kind.object_type_id(),
+                        instance: descriptor.object_instance,
+                    }),
+            )
             .collect::<Vec<_>>();
         objects.sort_unstable();
         let mut result = Vec::with_capacity(objects.len() + 1);
@@ -1225,60 +1312,132 @@ mod tests {
     #[test]
     fn calendar_is_a_distinct_device_object_list_member_and_deletes_by_instance() {
         let mut device = BacnetServerDevice {
-            device_instance: 1234, object_name: "AVIC-Station".into(), vendor_identifier: 999,
-            vendor_name: "AVIC".into(), model_name: "AVIC Core".into(), firmware_revision: "1".into(),
-            application_software_version: "1".into(), protocol_revision: 24, max_apdu_length_accepted: 1476,
-            segmentation_supported: BacnetSegmentationSupport::Both, export_table: BacnetExportTable::default(),
-            auxiliary_objects: BacnetServerAuxObjectTable::default(), export_folders: BacnetServerExportFolderTable::default(),
+            device_instance: 1234,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: BacnetSegmentationSupport::Both,
+            export_table: BacnetExportTable::default(),
+            auxiliary_objects: BacnetServerAuxObjectTable::default(),
+            export_folders: BacnetServerExportFolderTable::default(),
             file_descriptors: BacnetServerFileDescriptorTable::default(),
-            notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            notification_classes:
+                crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
             calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
             schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
             history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
         };
-        device.calendars.insert(crate::bacnet_server_calendar::BacnetCalendarDescriptor {
-            id: BacnetObjectId { object_type: 6, instance: 9 }, object_name: "PublicHolidays".into(), description: String::new(),
-            component: BacnetServerComponentBinding { station_id: "station-1".into(), component_id: "calendar.public".into(), generation: 1 },
-            date_list: vec![crate::bacnet_server_calendar::BacnetCalendarEntry::Date { date: crate::bacnet_server_calendar::BacnetCalendarDate { year: 255, month: 12, day: 25, weekday: 255 } }],
-            folder_id: None, revision: 1,
-        }).unwrap();
-        device.schedule_exports.insert(crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
-            object_instance: 11,
-            object_name: "AHU-Weekly".into(),
-            description: String::new(),
-            source_mode: crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
-            data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
-            binding: crate::bacnet_server_resources::BacnetScheduleBinding {
-                station_id: "station-1".into(), schedule_id: "ahu.weekly".into(), generation: 1,
-            },
-            folder_id: None,
-            property_revision: 1,
-            program: None,
-        }).unwrap();
-        device.history_exports.insert(crate::bacnet_server_resources::BacnetHistoryExportDescriptor {
-            object_instance: 12,
-            object_name: "AHU-Temperature-Log".into(),
-            description: String::new(),
-            log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
-            record_mode: crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
-            histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
-                station_id: "station-1".into(), history_id: "ahu.supply.temp".into(), generation: 1,
-            }],
-            buffer_size: 1000,
-            stop_when_full: false,
-            enable: true,
-            folder_id: None,
-            property_revision: 1,
-        }).unwrap();
+        device
+            .calendars
+            .insert(crate::bacnet_server_calendar::BacnetCalendarDescriptor {
+                id: BacnetObjectId {
+                    object_type: 6,
+                    instance: 9,
+                },
+                object_name: "PublicHolidays".into(),
+                description: String::new(),
+                component: BacnetServerComponentBinding {
+                    station_id: "station-1".into(),
+                    component_id: "calendar.public".into(),
+                    generation: 1,
+                },
+                date_list: vec![crate::bacnet_server_calendar::BacnetCalendarEntry::Date {
+                    date: crate::bacnet_server_calendar::BacnetCalendarDate {
+                        year: 255,
+                        month: 12,
+                        day: 25,
+                        weekday: 255,
+                    },
+                }],
+                folder_id: None,
+                revision: 1,
+            })
+            .unwrap();
+        device
+            .schedule_exports
+            .insert(
+                crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
+                    object_instance: 11,
+                    object_name: "AHU-Weekly".into(),
+                    description: String::new(),
+                    source_mode:
+                        crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
+                    data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
+                    binding: crate::bacnet_server_resources::BacnetScheduleBinding {
+                        station_id: "station-1".into(),
+                        schedule_id: "ahu.weekly".into(),
+                        generation: 1,
+                    },
+                    folder_id: None,
+                    property_revision: 1,
+                    program: None,
+                },
+            )
+            .unwrap();
+        device
+            .history_exports
+            .insert(
+                crate::bacnet_server_resources::BacnetHistoryExportDescriptor {
+                    object_instance: 12,
+                    object_name: "AHU-Temperature-Log".into(),
+                    description: String::new(),
+                    log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
+                    record_mode:
+                        crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
+                    histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
+                        station_id: "station-1".into(),
+                        history_id: "ahu.supply.temp".into(),
+                        generation: 1,
+                    }],
+                    buffer_size: 1000,
+                    stop_when_full: false,
+                    enable: true,
+                    folder_id: None,
+                    property_revision: 1,
+                },
+            )
+            .unwrap();
         device.validate().unwrap();
-        assert!(device.object_list().contains(&BacnetObjectId { object_type: 6, instance: 9 }));
-        assert!(device.object_list().contains(&BacnetObjectId { object_type: 17, instance: 11 }));
-        assert!(device.object_list().contains(&BacnetObjectId { object_type: 20, instance: 12 }));
-        assert_eq!(device.remove_schedule_export(11).unwrap().object_name, "AHU-Weekly");
-        assert_eq!(device.remove_history_export(crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog, 12).unwrap().object_name, "AHU-Temperature-Log");
-        assert_eq!(device.remove_calendar(9).unwrap().object_name, "PublicHolidays");
-        assert!(!device.object_list().contains(&BacnetObjectId { object_type: 6, instance: 9 }));
+        assert!(device.object_list().contains(&BacnetObjectId {
+            object_type: 6,
+            instance: 9
+        }));
+        assert!(device.object_list().contains(&BacnetObjectId {
+            object_type: 17,
+            instance: 11
+        }));
+        assert!(device.object_list().contains(&BacnetObjectId {
+            object_type: 20,
+            instance: 12
+        }));
+        assert_eq!(
+            device.remove_schedule_export(11).unwrap().object_name,
+            "AHU-Weekly"
+        );
+        assert_eq!(
+            device
+                .remove_history_export(
+                    crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
+                    12
+                )
+                .unwrap()
+                .object_name,
+            "AHU-Temperature-Log"
+        );
+        assert_eq!(
+            device.remove_calendar(9).unwrap().object_name,
+            "PublicHolidays"
+        );
+        assert!(!device.object_list().contains(&BacnetObjectId {
+            object_type: 6,
+            instance: 9
+        }));
     }
 
     #[test]

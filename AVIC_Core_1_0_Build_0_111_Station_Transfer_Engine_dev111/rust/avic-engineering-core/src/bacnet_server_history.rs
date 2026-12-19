@@ -7,7 +7,10 @@
 //! feed records here after validating binding generation and access policy.
 //! This module does not implement APDU ReadRange or C Worker transport.
 
-use crate::bacnet_server_resources::{BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryExportTable, BacnetTrendLogKind};
+use crate::bacnet_server_resources::{
+    BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryExportTable,
+    BacnetTrendLogKind,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -151,7 +154,9 @@ impl BacnetHistoryBuffer {
     pub fn from_descriptor(
         descriptor: &BacnetHistoryExportDescriptor,
     ) -> Result<Self, BacnetHistoryError> {
-        descriptor.validate().map_err(|_| BacnetHistoryError::InvalidDescriptor)?;
+        descriptor
+            .validate()
+            .map_err(|_| BacnetHistoryError::InvalidDescriptor)?;
         Ok(Self {
             object_type: descriptor.log_kind.object_type_id(),
             object_instance: descriptor.object_instance,
@@ -172,12 +177,20 @@ impl BacnetHistoryBuffer {
             return Err(BacnetHistoryError::LoggingDisabled);
         }
         record.validate(self.expected_values)?;
-        if self.records.back().is_some_and(|last| record.sequence_number <= last.sequence_number) {
+        if self
+            .records
+            .back()
+            .is_some_and(|last| record.sequence_number <= last.sequence_number)
+        {
             return Err(BacnetHistoryError::SequenceNotIncreasing);
         }
-        let next_total = self.total_record_count.checked_add(1)
+        let next_total = self
+            .total_record_count
+            .checked_add(1)
             .ok_or(BacnetHistoryError::CounterOverflow)?;
-        let next_revision = self.revision.checked_add(1)
+        let next_revision = self
+            .revision
+            .checked_add(1)
             .ok_or(BacnetHistoryError::CounterOverflow)?;
 
         if self.records.len() >= self.buffer_size as usize {
@@ -218,11 +231,18 @@ impl BacnetHistoryBuffer {
             sample.value.validate()?;
             values.push(sample.value.clone());
         }
-        self.append(BacnetLogRecord { sequence_number, timestamp, values, status_flags })
+        self.append(BacnetLogRecord {
+            sequence_number,
+            timestamp,
+            values,
+            status_flags,
+        })
     }
 
     pub fn set_enabled(&mut self, enabled: bool) -> Result<(), BacnetHistoryError> {
-        let next_revision = self.revision.checked_add(1)
+        let next_revision = self
+            .revision
+            .checked_add(1)
             .ok_or(BacnetHistoryError::CounterOverflow)?;
         self.enabled = enabled;
         self.revision = next_revision;
@@ -230,7 +250,9 @@ impl BacnetHistoryBuffer {
     }
 
     pub fn clear(&mut self) -> Result<(), BacnetHistoryError> {
-        let next_revision = self.revision.checked_add(1)
+        let next_revision = self
+            .revision
+            .checked_add(1)
             .ok_or(BacnetHistoryError::CounterOverflow)?;
         self.records.clear();
         self.stopped = false;
@@ -265,13 +287,22 @@ impl BacnetHistoryBuffer {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
         let len = self.records.len() as i64;
-        let start_index = if start < 0 { len + i64::from(start) } else { i64::from(start) };
+        let start_index = if start < 0 {
+            len + i64::from(start)
+        } else {
+            i64::from(start)
+        };
         if start_index < 0 || start_index > len {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
         let end = (start_index + i64::from(count)).min(len);
-        Ok(self.records.iter().skip(start_index as usize)
-            .take((end - start_index) as usize).cloned().collect())
+        Ok(self
+            .records
+            .iter()
+            .skip(start_index as usize)
+            .take((end - start_index) as usize)
+            .cloned()
+            .collect())
     }
 
     pub fn read_range_by_time(
@@ -285,7 +316,9 @@ impl BacnetHistoryBuffer {
         if start > end || count == 0 || count > self.buffer_size {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
-        Ok(self.records.iter()
+        Ok(self
+            .records
+            .iter()
             .filter(|record| record.timestamp >= start && record.timestamp <= end)
             .take(count as usize)
             .cloned()
@@ -300,7 +333,9 @@ impl BacnetHistoryBuffer {
         if count == 0 || count > self.buffer_size {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
-        let matching = self.records.iter()
+        let matching = self
+            .records
+            .iter()
             .filter(|record| record.sequence_number >= reference)
             .take(count as usize)
             .cloned()
@@ -312,9 +347,16 @@ impl BacnetHistoryBuffer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BacnetHistoryRangeReference {
-    ByPosition { reference_index: i32 },
-    BySequence { reference_sequence_number: u64 },
-    ByTime { start: BacnetLogTimestamp, end: BacnetLogTimestamp },
+    ByPosition {
+        reference_index: i32,
+    },
+    BySequence {
+        reference_sequence_number: u64,
+    },
+    ByTime {
+        start: BacnetLogTimestamp,
+        end: BacnetLogTimestamp,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,7 +390,11 @@ impl BacnetHistoryRuntimeTable {
         &mut self,
         descriptor: &BacnetHistoryExportDescriptor,
     ) -> Result<(), BacnetHistoryError> {
-        let key = format!("{}:{}", descriptor.log_kind.object_type_id(), descriptor.object_instance);
+        let key = format!(
+            "{}:{}",
+            descriptor.log_kind.object_type_id(),
+            descriptor.object_instance
+        );
         if self.buffers.contains_key(&key) {
             return Err(BacnetHistoryError::DuplicateBuffer);
         }
@@ -364,14 +410,21 @@ impl BacnetHistoryRuntimeTable {
         &mut self,
         exports: &BacnetHistoryExportTable,
     ) -> Result<(), BacnetHistoryError> {
-        exports.validate().map_err(|_| BacnetHistoryError::InvalidDescriptor)?;
+        exports
+            .validate()
+            .map_err(|_| BacnetHistoryError::InvalidDescriptor)?;
         let mut next = self.clone();
         for descriptor in exports.descriptors.values() {
-            let key = format!("{}:{}", descriptor.log_kind.object_type_id(), descriptor.object_instance);
+            let key = format!(
+                "{}:{}",
+                descriptor.log_kind.object_type_id(),
+                descriptor.object_instance
+            );
             if next.buffers.contains_key(&key) {
                 return Err(BacnetHistoryError::DuplicateBuffer);
             }
-            next.buffers.insert(key, BacnetHistoryBuffer::from_descriptor(descriptor)?);
+            next.buffers
+                .insert(key, BacnetHistoryBuffer::from_descriptor(descriptor)?);
         }
         *self = next;
         Ok(())
@@ -382,7 +435,8 @@ impl BacnetHistoryRuntimeTable {
         kind: BacnetTrendLogKind,
         instance: u32,
     ) -> Result<BacnetHistoryBuffer, BacnetHistoryError> {
-        self.buffers.remove(&format!("{}:{instance}", kind.object_type_id()))
+        self.buffers
+            .remove(&format!("{}:{instance}", kind.object_type_id()))
             .ok_or(BacnetHistoryError::UnknownBuffer)
     }
 
@@ -398,15 +452,19 @@ impl BacnetHistoryRuntimeTable {
             27 => BacnetTrendLogKind::TrendLogMultiple,
             _ => return Err(BacnetHistoryError::UnknownBuffer),
         };
-        let buffer = self.get(kind, request.object_instance)
+        let buffer = self
+            .get(kind, request.object_instance)
             .ok_or(BacnetHistoryError::UnknownBuffer)?;
         let records = match request.reference {
-            BacnetHistoryRangeReference::ByPosition { reference_index } =>
-                buffer.read_range_by_position(reference_index, request.count)?,
-            BacnetHistoryRangeReference::BySequence { reference_sequence_number } =>
-                buffer.read_range_by_sequence(reference_sequence_number, request.count)?,
-            BacnetHistoryRangeReference::ByTime { start, end } =>
-                buffer.read_range_by_time(start, end, request.count)?,
+            BacnetHistoryRangeReference::ByPosition { reference_index } => {
+                buffer.read_range_by_position(reference_index, request.count)?
+            }
+            BacnetHistoryRangeReference::BySequence {
+                reference_sequence_number,
+            } => buffer.read_range_by_sequence(reference_sequence_number, request.count)?,
+            BacnetHistoryRangeReference::ByTime { start, end } => {
+                buffer.read_range_by_time(start, end, request.count)?
+            }
         };
         Ok(BacnetHistoryReadRangeAck {
             object_type: request.object_type,
@@ -419,11 +477,17 @@ impl BacnetHistoryRuntimeTable {
     }
 
     pub fn get(&self, kind: BacnetTrendLogKind, instance: u32) -> Option<&BacnetHistoryBuffer> {
-        self.buffers.get(&format!("{}:{instance}", kind.object_type_id()))
+        self.buffers
+            .get(&format!("{}:{instance}", kind.object_type_id()))
     }
 
-    pub fn get_mut(&mut self, kind: BacnetTrendLogKind, instance: u32) -> Option<&mut BacnetHistoryBuffer> {
-        self.buffers.get_mut(&format!("{}:{instance}", kind.object_type_id()))
+    pub fn get_mut(
+        &mut self,
+        kind: BacnetTrendLogKind,
+        instance: u32,
+    ) -> Option<&mut BacnetHistoryBuffer> {
+        self.buffers
+            .get_mut(&format!("{}:{instance}", kind.object_type_id()))
     }
 }
 
@@ -476,8 +540,14 @@ mod tests {
         BacnetLogRecord {
             sequence_number,
             timestamp: BacnetLogTimestamp {
-                year: 2026, month: 12, day: 19, weekday: 6,
-                hour: 10, minute: 30, second: 0, hundredth: 0,
+                year: 2026,
+                month: 12,
+                day: 19,
+                weekday: 6,
+                hour: 10,
+                minute: 30,
+                second: 0,
+                hundredth: 0,
             },
             values: vec![BacnetLogValue::Real(value)],
             status_flags: 0,
@@ -502,11 +572,17 @@ mod tests {
     fn stop_when_full_stops_without_overwriting_existing_records() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(true, 1)).unwrap();
         b.append(record(1, 20.0)).unwrap();
-        assert_eq!(b.append(record(2, 21.0)), Err(BacnetHistoryError::BufferFull));
+        assert_eq!(
+            b.append(record(2, 21.0)),
+            Err(BacnetHistoryError::BufferFull)
+        );
         assert!(b.status().stopped);
         assert_eq!(b.records().front().unwrap().sequence_number, 1);
         assert_eq!(b.status().total_record_count, 1);
-        assert_eq!(b.append(record(3, 22.0)), Err(BacnetHistoryError::LoggingDisabled));
+        assert_eq!(
+            b.append(record(3, 22.0)),
+            Err(BacnetHistoryError::LoggingDisabled)
+        );
         assert_eq!(b.status().revision, 3);
     }
 
@@ -514,7 +590,10 @@ mod tests {
     fn disable_and_reenable_are_explicit_and_versioned() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 2)).unwrap();
         b.set_enabled(false).unwrap();
-        assert_eq!(b.append(record(1, 20.0)), Err(BacnetHistoryError::LoggingDisabled));
+        assert_eq!(
+            b.append(record(1, 20.0)),
+            Err(BacnetHistoryError::LoggingDisabled)
+        );
         b.set_enabled(true).unwrap();
         b.append(record(2, 21.0)).unwrap();
         assert_eq!(b.status().record_count, 1);
@@ -545,10 +624,29 @@ mod tests {
     #[test]
     fn read_range_supports_position_and_sequence_windows() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
-        for n in 1..=3 { b.append(record(n, n as f64)).unwrap(); }
-        assert_eq!(b.read_range_by_position(1, 2).unwrap().iter().map(|r| r.sequence_number).collect::<Vec<_>>(), vec![2, 3]);
-        assert_eq!(b.read_range_by_position(-2, 2).unwrap().iter().map(|r| r.sequence_number).collect::<Vec<_>>(), vec![2, 3]);
-        assert_eq!(b.read_range_by_sequence(2, 1).unwrap()[0].sequence_number, 2);
+        for n in 1..=3 {
+            b.append(record(n, n as f64)).unwrap();
+        }
+        assert_eq!(
+            b.read_range_by_position(1, 2)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert_eq!(
+            b.read_range_by_position(-2, 2)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+        assert_eq!(
+            b.read_range_by_sequence(2, 1).unwrap()[0].sequence_number,
+            2
+        );
     }
 
     #[test]
@@ -557,8 +655,14 @@ mod tests {
         let first = record(1, 20.0);
         let timestamp = first.timestamp;
         b.append(first).unwrap();
-        assert_eq!(b.append(record(1, 21.0)), Err(BacnetHistoryError::SequenceNotIncreasing));
-        assert_eq!(b.read_range_by_time(timestamp, timestamp, 1).unwrap().len(), 1);
+        assert_eq!(
+            b.append(record(1, 21.0)),
+            Err(BacnetHistoryError::SequenceNotIncreasing)
+        );
+        assert_eq!(
+            b.read_range_by_time(timestamp, timestamp, 1).unwrap().len(),
+            1
+        );
         assert_eq!(b.status().total_record_count, 1);
     }
 
@@ -566,9 +670,15 @@ mod tests {
     fn invalid_records_do_not_mutate_buffer_or_counters() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 2)).unwrap();
         let mut invalid = record(1, f64::NAN);
-        assert_eq!(b.append(invalid.clone()), Err(BacnetHistoryError::NonFiniteValue));
+        assert_eq!(
+            b.append(invalid.clone()),
+            Err(BacnetHistoryError::NonFiniteValue)
+        );
         invalid.status_flags = 0x80;
-        assert_eq!(b.append(invalid), Err(BacnetHistoryError::InvalidStatusFlags));
+        assert_eq!(
+            b.append(invalid),
+            Err(BacnetHistoryError::InvalidStatusFlags)
+        );
         assert_eq!(b.status().record_count, 0);
         assert_eq!(b.status().total_record_count, 0);
     }
@@ -579,10 +689,15 @@ mod tests {
         d.log_kind = BacnetTrendLogKind::TrendLogMultiple;
         d.record_mode = BacnetHistoryRecordMode::TimestampedMultiValue;
         d.histories.push(BacnetHistoryBinding {
-            station_id: "station".into(), history_id: "zone.humidity".into(), generation: 1,
+            station_id: "station".into(),
+            history_id: "zone.humidity".into(),
+            generation: 1,
         });
         let mut b = BacnetHistoryBuffer::from_descriptor(&d).unwrap();
-        assert_eq!(b.append(record(1, 20.0)), Err(BacnetHistoryError::RecordShapeMismatch));
+        assert_eq!(
+            b.append(record(1, 20.0)),
+            Err(BacnetHistoryError::RecordShapeMismatch)
+        );
         let multi = BacnetLogRecord {
             sequence_number: 1,
             timestamp: record(1, 20.0).timestamp,
@@ -606,7 +721,9 @@ mod tests {
         existing_runtime_descriptor.object_instance = 10;
         existing_runtime_descriptor.object_name = "existing-runtime".into();
         let mut runtime = BacnetHistoryRuntimeTable::default();
-        runtime.insert_descriptor(&existing_runtime_descriptor).unwrap();
+        runtime
+            .insert_descriptor(&existing_runtime_descriptor)
+            .unwrap();
 
         let mut second_export = descriptor(false, 2);
         second_export.object_instance = 10;
@@ -615,11 +732,17 @@ mod tests {
 
         // Instance 9 would be inserted into the temporary copy before 10
         // collides. The original runtime table must remain unchanged.
-        assert_eq!(runtime.insert_export_table(&exports), Err(BacnetHistoryError::DuplicateBuffer));
+        assert_eq!(
+            runtime.insert_export_table(&exports),
+            Err(BacnetHistoryError::DuplicateBuffer)
+        );
         assert_eq!(runtime.buffers.len(), 1);
         assert!(runtime.get(BacnetTrendLogKind::TrendLog, 9).is_none());
         assert!(runtime.remove(BacnetTrendLogKind::TrendLog, 10).is_ok());
-        assert_eq!(runtime.remove(BacnetTrendLogKind::TrendLog, 10), Err(BacnetHistoryError::UnknownBuffer));
+        assert_eq!(
+            runtime.remove(BacnetTrendLogKind::TrendLog, 10),
+            Err(BacnetHistoryError::UnknownBuffer)
+        );
     }
 
     #[test]
@@ -630,30 +753,41 @@ mod tests {
         buffer.append(record(41, 20.0)).unwrap();
         buffer.append(record(42, 21.0)).unwrap();
 
-        let ack = runtime.read_range(BacnetHistoryReadRangeRequest {
-            object_type: 20,
-            object_instance: 9,
-            reference: BacnetHistoryRangeReference::BySequence { reference_sequence_number: 42 },
-            count: 10,
-        }).unwrap();
+        let ack = runtime
+            .read_range(BacnetHistoryReadRangeRequest {
+                object_type: 20,
+                object_instance: 9,
+                reference: BacnetHistoryRangeReference::BySequence {
+                    reference_sequence_number: 42,
+                },
+                count: 10,
+            })
+            .unwrap();
         assert_eq!(ack.first_sequence_number, Some(42));
         assert_eq!(ack.item_count, 1);
         assert_eq!(ack.records[0].sequence_number, 42);
 
-        let empty = runtime.read_range(BacnetHistoryReadRangeRequest {
-            object_type: 20,
-            object_instance: 9,
-            reference: BacnetHistoryRangeReference::BySequence { reference_sequence_number: 99 },
-            count: 10,
-        }).unwrap();
+        let empty = runtime
+            .read_range(BacnetHistoryReadRangeRequest {
+                object_type: 20,
+                object_instance: 9,
+                reference: BacnetHistoryRangeReference::BySequence {
+                    reference_sequence_number: 99,
+                },
+                count: 10,
+            })
+            .unwrap();
         assert_eq!(empty.first_sequence_number, None);
         assert_eq!(empty.item_count, 0);
-        assert_eq!(runtime.read_range(BacnetHistoryReadRangeRequest {
-            object_type: 27,
-            object_instance: 9,
-            reference: BacnetHistoryRangeReference::ByPosition { reference_index: 0 },
-            count: 1,
-        }), Err(BacnetHistoryError::UnknownBuffer));
+        assert_eq!(
+            runtime.read_range(BacnetHistoryReadRangeRequest {
+                object_type: 27,
+                object_instance: 9,
+                reference: BacnetHistoryRangeReference::ByPosition { reference_index: 0 },
+                count: 1,
+            }),
+            Err(BacnetHistoryError::UnknownBuffer)
+        );
     }
 
     #[test]
@@ -661,6 +795,9 @@ mod tests {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 2)).unwrap();
         b.append(record(1, 20.0)).unwrap();
         let encoded = serde_json::to_string(&b).unwrap();
-        assert_eq!(serde_json::from_str::<BacnetHistoryBuffer>(&encoded).unwrap(), b);
+        assert_eq!(
+            serde_json::from_str::<BacnetHistoryBuffer>(&encoded).unwrap(),
+            b
+        );
     }
 }
