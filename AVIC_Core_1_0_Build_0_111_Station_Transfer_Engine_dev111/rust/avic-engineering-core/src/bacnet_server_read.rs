@@ -585,7 +585,9 @@ fn read_property_validated(
         } else if request.object.object_type
             == crate::bacnet_server_calendar::BACNET_CALENDAR_OBJECT_TYPE
         {
-            if request.array_index.is_some() && request.property_id != PROP_DATE_LIST {
+            if request.array_index.is_some()
+                && !matches!(request.property_id, PROP_DATE_LIST | PROP_PROPERTY_LIST)
+            {
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
             }
             read_calendar_property(device, request)?
@@ -603,6 +605,7 @@ fn read_property_validated(
                     PROP_WEEKLY_SCHEDULE
                         | PROP_EXCEPTION_SCHEDULE
                         | PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES
+                        | PROP_PROPERTY_LIST
                 )
             {
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
