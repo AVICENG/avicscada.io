@@ -324,9 +324,9 @@ int avic_bacnet_server_read_range_dispatch(
         return *rpc_response ? 1 : 0;
     }
     if (decoded.object_type == AVIC_BACNET_TREND_LOG_MULTIPLE_OBJECT) {
-        /* TrendLogMultiple uses LogMultipleRecord's reference/value sequence,
-         * not the single LogRecord datum encoded by this path. */
-        *rpc_response = read_range_decode_error(5, 0);
+        /* Niagara's local Log Export manager publishes single TrendLog
+         * descriptors only; TrendLogMultiple is a remote-import model. */
+        *rpc_response = read_range_decode_error(1, 31);
         return *rpc_response ? 1 : 0;
     }
     if (decoded.object_type != AVIC_BACNET_TREND_LOG_OBJECT) {

@@ -260,6 +260,36 @@ static void test_text_log_datum_and_status_flags_are_encoded(void)
     rpc_fixture = rpc_fixture_default;
 }
 
+static void test_trendlog_multiple_is_not_a_niagara_server_export(void)
+{
+    BACNET_READ_RANGE_DATA request = { 0 };
+    uint8_t encoded_request[128] = { 0 };
+    uint8_t ack[MAX_PDU] = { 0 };
+    size_t request_length;
+    size_t ack_length = 0;
+    json_t *response = NULL;
+
+    request.object_type = (BACNET_OBJECT_TYPE)27;
+    request.object_instance = 7;
+    request.object_property = (BACNET_PROPERTY_ID)131;
+    request.array_index = BACNET_ARRAY_ALL;
+    request.RequestType = RR_BY_POSITION;
+    request.Range.RefIndex = 1;
+    request.Count = 1;
+    request_length = encode_request(&request, encoded_request, sizeof(encoded_request));
+    assert(request_length > 0);
+    assert(avic_bacnet_server_read_range_dispatch(
+        (avic_bacnet_telemetry_publisher *)1, 41, "192.0.2.10", 47808,
+        encoded_request, (uint16_t)request_length, ack, sizeof(ack),
+        &ack_length, &response) == 1);
+    assert(strcmp(json_string_value(json_object_get(response, "outcome")),
+        "error") == 0);
+    assert(json_integer_value(json_object_get(response, "error_class")) == 1);
+    assert(json_integer_value(json_object_get(response, "error_code")) == 31);
+    assert(captured_request == NULL);
+    json_decref(response);
+}
+
 static void test_invalid_object_is_protocol_error_without_rpc(void)
 {
     BACNET_READ_RANGE_DATA request = { 0 };
@@ -299,6 +329,7 @@ int main(void)
     test_by_time_request_and_ack_round_trip();
     test_text_log_datum_and_status_flags_are_encoded();
     test_small_response_limit_sets_more_items();
+    test_trendlog_multiple_is_not_a_niagara_server_export();
     test_invalid_object_is_protocol_error_without_rpc();
     puts("BACnet server ReadRange APDU/RPC tests passed");
     return 0;

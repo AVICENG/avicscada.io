@@ -90,6 +90,7 @@ pub struct PointValue {
 pub enum StationHistoryError {
     InvalidRuntimeState(StationRuntimeState),
     InvalidStationBinding,
+    UnsupportedLogKind,
     Resource(avic_engineering_core::bacnet_server_resources::BacnetResourceError),
     History(BacnetHistoryError),
 }
@@ -1420,6 +1421,11 @@ impl StationRuntime {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
         exports.validate().map_err(StationHistoryError::Resource)?;
+        if exports.descriptors.values().any(|descriptor| {
+            descriptor.log_kind == BacnetTrendLogKind::TrendLogMultiple
+        }) {
+            return Err(StationHistoryError::UnsupportedLogKind);
+        }
         if exports.descriptors.values().any(|descriptor| {
             descriptor.histories.iter().any(|binding| {
                 binding.station_id != self.station_id || binding.generation != self.generation

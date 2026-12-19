@@ -631,3 +631,8 @@ as one durable unit.
 - When the client limit cannot fit the next complete LogRecord, the server returns the records that fit, sets `MORE_ITEMS`, and does not falsely set FIRST_ITEM/LAST_ITEM when zero records fit.
 - C regression tests now cover BySequence, ByTime (including wildcard weekday), and bounded-response truncation in addition to ByPosition and Text LogDatum.
 - Niagara's ByPosition index zero resolves to the first buffered record; Rust now preserves that edge behavior for positive and negative counts.
+
+## Niagara TrendLog export scope
+
+- The extracted `BBacnetNiagaraLogExportManager` builds local `BBacnetTrendLogDescriptor` objects for Niagara histories (object type 20). The separate `BBacnetTrendLogMultipleImport` and `BBacnetTrendLogMultiple` configuration are remote-import surfaces, not local Log Export objects.
+- AVIC Station therefore rejects TrendLogMultiple descriptors in the Niagara-compatible export table. A ReadRange request for object type 27 returns OBJECT/31 (unknown object), not a fabricated LogRecord or a generic service failure.
