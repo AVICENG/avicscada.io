@@ -14,8 +14,9 @@ use avic_engineering_core::bacnet_server_file::{
     BacnetFileWriteRequest,
 };
 use avic_engineering_core::bacnet_server_history::{
-    BacnetHistoryError, BacnetHistoryReadRangeRequest, BacnetHistoryRuntimeTable,
+    BacnetHistoryError, BacnetHistoryReadRangeRequest,
 };
+use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_server_service::{
     dispatch_server_service, BacnetServerServiceError, BacnetServerServiceRequest,
 };
@@ -108,7 +109,6 @@ pub struct BacnetServerRuntimeDispatcher {
     file_write_commit: Option<AtomicFileWriteCommitter>,
     file_descriptor_write_commit: Option<FileDescriptorWriteCommitter>,
     file_modification_clock: Option<FileModificationClock>,
-    history_runtime: Option<BacnetHistoryRuntimeTable>,
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -148,7 +148,6 @@ impl BacnetServerRuntimeDispatcher {
             file_write_commit: None,
             file_descriptor_write_commit: None,
             file_modification_clock: None,
-            history_runtime: None,
         }
     }
 
@@ -258,14 +257,6 @@ impl BacnetServerRuntimeDispatcher {
         }));
         self
     }
-    /// Attach the Station-owned TrendLog runtime buffers used by ReadRange.
-    /// The caller must materialize them from the validated Niagara Log Export
-    /// table and feed them only from generation-checked Station history commits.
-    pub fn with_history_runtime(mut self, history: BacnetHistoryRuntimeTable) -> Self {
-        self.history_runtime = Some(history);
-        self
-    }
-
     pub fn with_atomic_file_write_committer<Commit>(mut self, commit: Commit) -> Self
     where
         Commit: FnMut(
@@ -334,23 +325,20 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 Ok(value) => value,
                 Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
             };
-            let Some(history) = self.history_runtime.as_ref() else {
-                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
-            };
-            return match history.read_range(read_request) {
+            return match runtime.read_bacnet_history_range(read_request) {
                 Ok(ack) => match serde_json::to_value(ack) {
                     Ok(value) => response(BacnetServerRpcOutcome::Ack {
                         encoded_value: value,
                     }),
                     Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
                 },
-                Err(BacnetHistoryError::UnknownBuffer) => response(BacnetServerRpcOutcome::Error {
+                Err(StationHistoryError::History(BacnetHistoryError::UnknownBuffer)) => response(BacnetServerRpcOutcome::Error {
                     error_class: 1,
                     error_code: 31,
                 }),
-                Err(
+                Err(StationHistoryError::History(
                     BacnetHistoryError::InvalidReadRange | BacnetHistoryError::InvalidTimestamp,
-                ) => response(BacnetServerRpcOutcome::Error {
+                )) => response(BacnetServerRpcOutcome::Error {
                     error_class: 5,
                     error_code: 0,
                 }),

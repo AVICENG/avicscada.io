@@ -603,3 +603,10 @@ as one durable unit.
 - C encodes TrendLog (object type 20) LogRecord values using the BACnet LogRecord wire structure: context DateTime [0], LogDatum [1], optional StatusFlags [2]. The supported primitive Datum variants are Null, Boolean, Real, Enumerated, Unsigned and Signed.
 - This bridge deliberately fails closed for TrendLogMultiple (27) and unsupported/text Datum values: their distinct BACnet LogMultipleRecord/reference structure is not approximated by a TrendLog LogRecord. TrendLogMultiple returns a Services/Other error until its reference/value sequence is implemented.
 - ReadRange by-sequence 32-bit wrap-around parity, production Station history ingestion, and an independent BACnet/IP client round trip remain to be verified.
+
+## Station ownership of ReadRange history
+
+- ReadRange now resolves from `StationRuntime` itself; the dispatcher no longer owns a detached copy of history buffers.
+- Station accepts the validated Niagara Log Export table only while Prepared and rejects any history binding whose Station ID or Generation differs from the active deployment.
+- The Station history sampler appends records through `append_bacnet_history_record`; each sample is checked against the exact configured history identity and Generation before the buffer changes.
+- A Generation transition discards the old in-memory TrendLog buffers. This is deliberately separate from the durable History Archive: persistent archive recovery/retention and production sampler scheduling still need integration.

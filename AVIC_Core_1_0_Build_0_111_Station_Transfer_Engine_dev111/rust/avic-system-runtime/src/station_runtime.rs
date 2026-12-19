@@ -36,6 +36,13 @@ use crate::worker_ingress::TrustedWorkerIngressBinding;
 use avic_engineering_core::bacnet_manager_contract::{
     NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
 };
+use avic_engineering_core::bacnet_server_history::{
+    BacnetHistoryError, BacnetHistoryReadRangeAck, BacnetHistoryReadRangeRequest,
+    BacnetHistoryRuntimeTable, BacnetHistorySample, BacnetLogTimestamp,
+};
+use avic_engineering_core::bacnet_server_resources::{
+    BacnetHistoryExportTable, BacnetTrendLogKind,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -77,6 +84,14 @@ pub struct PointValue {
     pub sequence: u64,
     pub status_flags: u32,
     pub schema_version: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationHistoryError {
+    InvalidRuntimeState(StationRuntimeState),
+    InvalidStationBinding,
+    Resource(avic_engineering_core::bacnet_server_resources::BacnetResourceError),
+    History(BacnetHistoryError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -240,6 +255,8 @@ pub struct StationRuntime {
     fbd_scheduler: Option<FbdScanScheduler>,
     /// Niagara-compatible BACnet PollList queues; the Station Runtime is the single owner.
     bacnet_poll_scheduler: NiagaraPollScheduler,
+    /// Station-owned bounded TrendLog buffers, configured from the validated Niagara Log Export table.
+    bacnet_history: BacnetHistoryRuntimeTable,
     fbd_output_bindings: BTreeMap<String, (String, String)>,
     /// Artifact-declared Worker Point → FBD external input bindings.
     fbd_input_bindings: BTreeMap<String, String>,
@@ -290,6 +307,7 @@ impl StationRuntime {
             fbd_engine: None,
             fbd_scheduler: None,
             bacnet_poll_scheduler: NiagaraPollScheduler::default(),
+            bacnet_history: BacnetHistoryRuntimeTable::default(),
             fbd_output_bindings: BTreeMap::new(),
             fbd_input_bindings: BTreeMap::new(),
             control_session_keys: BTreeMap::new(),
@@ -761,6 +779,7 @@ impl StationRuntime {
         self.fbd_engine = None;
         self.fbd_scheduler = None;
         self.bacnet_poll_scheduler = NiagaraPollScheduler::default();
+        self.bacnet_history = BacnetHistoryRuntimeTable::default();
         self.fbd_output_bindings.clear();
         // A new Artifact Generation must load its own signed dependency policy.
         self.startup_readiness = None;
@@ -1389,6 +1408,78 @@ impl StationRuntime {
         readiness
             .command_admission(dependency_ids)
             .map_err(StartupReadinessError::Policy)
+    }
+
+    /// Configure Niagara Log Export descriptors before Station activation.
+    /// Every source binding is fenced to this exact Station and Generation.
+    pub fn configure_bacnet_history_exports(
+        &mut self,
+        exports: &BacnetHistoryExportTable,
+    ) -> Result<(), StationHistoryError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        exports
+            .validate()
+            .map_err(StationHistoryError::Resource)?;
+        if exports.descriptors.values().any(|descriptor| {
+            descriptor.histories.iter().any(|binding| {
+                binding.station_id != self.station_id || binding.generation != self.generation
+            })
+        }) {
+            return Err(StationHistoryError::InvalidStationBinding);
+        }
+        let mut next = BacnetHistoryRuntimeTable::default();
+        next.insert_export_table(exports)
+            .map_err(StationHistoryError::History)?;
+        self.bacnet_history = next;
+        Ok(())
+    }
+
+    /// Append one Station-approved history sample set to its Niagara Log Export
+    /// object. The caller is the Station history sampler, not the BACnet Worker.
+    pub fn append_bacnet_history_record(
+        &mut self,
+        object_type: u16,
+        object_instance: u32,
+        timestamp: BacnetLogTimestamp,
+        samples: &[BacnetHistorySample],
+        status_flags: u8,
+        sequence_number: u64,
+    ) -> Result<(), StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        if samples.iter().any(|sample| {
+            sample.station_id != self.station_id || sample.generation != self.generation
+        }) {
+            return Err(StationHistoryError::InvalidStationBinding);
+        }
+        let kind = match object_type {
+            20 => BacnetTrendLogKind::TrendLog,
+            27 => BacnetTrendLogKind::TrendLogMultiple,
+            _ => return Err(StationHistoryError::History(BacnetHistoryError::UnknownBuffer)),
+        };
+        let buffer = self
+            .bacnet_history
+            .get_mut(kind, object_instance)
+            .ok_or(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))?;
+        buffer
+            .append_from_station(timestamp, samples, status_flags, sequence_number)
+            .map_err(StationHistoryError::History)
+    }
+
+    /// ReadRange resolves only against the live Station-owned history buffers.
+    pub fn read_bacnet_history_range(
+        &self,
+        request: BacnetHistoryReadRangeRequest,
+    ) -> Result<BacnetHistoryReadRangeAck, StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_history
+            .read_range(request)
+            .map_err(StationHistoryError::History)
     }
 
     pub fn point_snapshot(&self, point_id: &str) -> Option<PointValue> {
