@@ -103,6 +103,14 @@ impl BacnetServerRpcRequest {
 pub enum BacnetServerRpcOutcome {
     Ack { encoded_value: Value },
     Error { error_class: u8, error_code: u16 },
+    WritePropertyMultipleError {
+        error_class: u8,
+        error_code: u16,
+        object_type: u16,
+        object_instance: u32,
+        property_id: u32,
+        array_index: Option<u32>,
+    },
     Reject { reason: u8 },
     Abort { reason: u8 },
 }
