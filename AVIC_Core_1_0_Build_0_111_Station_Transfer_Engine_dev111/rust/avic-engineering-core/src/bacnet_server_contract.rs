@@ -993,7 +993,11 @@ impl BacnetServerDevice {
             }
         }
         for descriptor in self.notification_classes.descriptors.values() {
-            if descriptor.folder_id.as_ref().is_some_and(|id| !self.export_folders.folders.contains_key(id)) {
+            if descriptor
+                .folder_id
+                .as_ref()
+                .is_some_and(|id| !self.export_folders.folders.contains_key(id))
+            {
                 return Err(BacnetServerError::UnknownFolder);
             }
             if !names.insert(descriptor.object_name.as_str()) {
@@ -1037,8 +1041,18 @@ impl BacnetServerDevice {
                     .values()
                     .map(|descriptor| descriptor.id),
             )
-            .chain(self.notification_classes.descriptors.values().map(|descriptor| descriptor.id))
-            .chain(self.event_enrollments.descriptors.values().map(|descriptor| descriptor.id))
+            .chain(
+                self.notification_classes
+                    .descriptors
+                    .values()
+                    .map(|descriptor| descriptor.id),
+            )
+            .chain(
+                self.event_enrollments
+                    .descriptors
+                    .values()
+                    .map(|descriptor| descriptor.id),
+            )
             .collect::<Vec<_>>();
         objects.sort_unstable();
         let mut result = Vec::with_capacity(objects.len() + 1);

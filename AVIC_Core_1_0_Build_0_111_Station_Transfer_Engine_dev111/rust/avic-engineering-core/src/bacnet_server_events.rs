@@ -154,10 +154,22 @@ pub enum BacnetNotifyType {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BacnetEventParameters {
     None,
-    ChangeOfValue { increment: f64 },
-    ChangeOfState { monitored_states: Vec<u32> },
-    OutOfRange { low_limit: f64, high_limit: f64, deadband: f64 },
-    FloatingLimit { reference: f64, setpoint: f64, error_limit: f64 },
+    ChangeOfValue {
+        increment: f64,
+    }
+    ChangeOfState {
+        monitored_states: Vec<u32>,
+    }
+    OutOfRange {
+        low_limit: f64,
+        high_limit: f64,
+        deadband: f64,
+    }
+    FloatingLimit {
+        reference: f64,
+        setpoint: f64,
+        error_limit: f64,
+    }
 }
 
 impl BacnetEventParameters {
@@ -169,7 +181,11 @@ impl BacnetEventParameters {
             (BacnetEventType::ChangeOfState, Self::ChangeOfState { monitored_states }) => {
                 !monitored_states.is_empty()
                     && monitored_states.len() <= MAX_STATE_VALUES
-                    && monitored_states.iter().copied().collect::<BTreeSet<_>>().len()
+                    && monitored_states
+                        .iter()
+                        .copied()
+                        .collect::<BTreeSet<_>>()
+                        .len()
                         == monitored_states.len()
             }
             (
@@ -177,7 +193,11 @@ impl BacnetEventParameters {
                 | BacnetEventType::DoubleOutOfRange
                 | BacnetEventType::SignedOutOfRange
                 | BacnetEventType::UnsignedOutOfRange,
-                Self::OutOfRange { low_limit, high_limit, deadband },
+                Self::OutOfRange {
+                    low_limit,
+                    high_limit,
+                    deadband,
+                },
             ) => {
                 low_limit.is_finite()
                     && high_limit.is_finite()
@@ -187,7 +207,11 @@ impl BacnetEventParameters {
             }
             (
                 BacnetEventType::FloatingLimit,
-                Self::FloatingLimit { reference, setpoint, error_limit },
+                Self::FloatingLimit {
+                    reference,
+                    setpoint,
+                    error_limit,
+                },
             ) => {
                 reference.is_finite()
                     && setpoint.is_finite()
@@ -287,25 +311,40 @@ pub struct BacnetNotificationClassTable {
 
 impl Default for BacnetNotificationClassTable {
     fn default() -> Self {
-        Self { schema_version: BACNET_EVENT_SCHEMA_VERSION, descriptors: BTreeMap::new() }
+        Self {
+            schema_version: BACNET_EVENT_SCHEMA_VERSION,
+            descriptors: BTreeMap::new(),
+        }
     }
 }
 
 impl BacnetNotificationClassTable {
-    pub fn insert(&mut self, descriptor: BacnetNotificationClassDescriptor) -> Result<(), BacnetEventError> {
+    pub fn insert(
+        &mut self,
+        descriptor: BacnetNotificationClassDescriptor,
+    ) -> Result<(), BacnetEventError> {
         descriptor.validate()?;
         if self.descriptors.contains_key(&descriptor.id.instance) {
             return Err(BacnetEventError::DuplicateObject);
         }
-        if self.descriptors.values().any(|item| item.object_name == descriptor.object_name) {
+        if self
+            .descriptors
+            .values()
+            .any(|item| item.object_name == descriptor.object_name)
+        {
             return Err(BacnetEventError::DuplicateObjectName);
         }
         self.descriptors.insert(descriptor.id.instance, descriptor);
         Ok(())
     }
 
-    pub fn remove(&mut self, instance: u32) -> Result<BacnetNotificationClassDescriptor, BacnetEventError> {
-        self.descriptors.remove(&instance).ok_or(BacnetEventError::UnknownObject)
+    pub fn remove(
+        &mut self,
+        instance: u32,
+    ) -> Result<BacnetNotificationClassDescriptor, BacnetEventError> {
+        self.descriptors
+            .remove(&instance)
+            .ok_or(BacnetEventError::UnknownObject)
     }
 
     pub fn validate(&self) -> Result<(), BacnetEventError> {
@@ -315,7 +354,8 @@ impl BacnetNotificationClassTable {
         let mut names = BTreeSet::new();
         for (instance, descriptor) in &self.descriptors {
             descriptor.validate()?;
-            if *instance != descriptor.id.instance || !names.insert(descriptor.object_name.as_str()) {
+            if *instance != descriptor.id.instance || !names.insert(descriptor.object_name.as_str())
+            {
                 return Err(BacnetEventError::ObjectKeyOrNameMismatch);
             }
         }
@@ -332,7 +372,10 @@ pub struct BacnetEventEnrollmentTable {
 
 impl Default for BacnetEventEnrollmentTable {
     fn default() -> Self {
-        Self { schema_version: BACNET_EVENT_SCHEMA_VERSION, descriptors: BTreeMap::new() }
+        Self {
+            schema_version: BACNET_EVENT_SCHEMA_VERSION,
+            descriptors: BTreeMap::new(),
+        }
     }
 }
 
@@ -343,7 +386,10 @@ impl BacnetEventEnrollmentTable {
         notification_classes: &BacnetNotificationClassTable,
     ) -> Result<(), BacnetEventError> {
         descriptor.validate()?;
-        if !notification_classes.descriptors.contains_key(&descriptor.notification_class.instance) {
+        if !notification_classes
+            .descriptors
+            .contains_key(&descriptor.notification_class.instance)
+        {
             return Err(BacnetEventError::MissingNotificationClass);
         }
         if self.descriptors.contains_key(&descriptor.id.instance) {
@@ -356,21 +402,31 @@ impl BacnetEventEnrollmentTable {
         Ok(())
     }
 
-    pub fn remove(&mut self, instance: u32) -> Result<BacnetEventEnrollmentDescriptor, BacnetEventError> {
+    pub fn remove(
+        &mut self,
+        instance: u32,
+    ) -> Result<BacnetEventEnrollmentDescriptor, BacnetEventError> {
         self.descriptors.remove(&instance).ok_or(BacnetEventError::UnknownObject)
     }
 
-    pub fn validate(&self, notification_classes: &BacnetNotificationClassTable) -> Result<(), BacnetEventError> {
+    pub fn validate(
+        &self,
+        notification_classes: &BacnetNotificationClassTable,
+    ) -> Result<(), BacnetEventError> {
         if self.schema_version != BACNET_EVENT_SCHEMA_VERSION {
             return Err(BacnetEventError::UnsupportedSchemaVersion);
         }
         let mut names = BTreeSet::new();
         for (instance, descriptor) in &self.descriptors {
             descriptor.validate()?;
-            if *instance != descriptor.id.instance || !names.insert(descriptor.object_name.as_str()) {
+            if *instance != descriptor.id.instance || !names.insert(descriptor.object_name.as_str())
+            {
                 return Err(BacnetEventError::ObjectKeyOrNameMismatch);
             }
-            if !notification_classes.descriptors.contains_key(&descriptor.notification_class.instance) {
+            if !notification_classes
+                .descriptors
+                .contains_key(&descriptor.notification_class.instance)
+            {
                 return Err(BacnetEventError::MissingNotificationClass);
             }
         }
@@ -379,7 +435,11 @@ impl BacnetEventEnrollmentTable {
 
     /// Notification classes cannot be deleted while Event Enrollment objects refer to them.
     pub fn ensure_notification_class_unused(&self, instance: u32) -> Result<(), BacnetEventError> {
-        if self.descriptors.values().any(|item| item.notification_class.instance == instance) {
+        if self
+            .descriptors
+            .values()
+            .any(|item| item.notification_class.instance == instance)
+        {
             return Err(BacnetEventError::NotificationClassInUse);
         }
         Ok(())
@@ -419,7 +479,10 @@ mod tests {
 
     fn notification_class(instance: u32) -> BacnetNotificationClassDescriptor {
         BacnetNotificationClassDescriptor {
-            id: BacnetObjectId { object_type: 15, instance },
+            id: BacnetObjectId {
+                object_type: 15,
+                instance,
+            },
             object_name: format!("class-{instance}"),
             description: String::new(),
             component: binding("notify"),
@@ -441,18 +504,27 @@ mod tests {
 
     fn enrollment(instance: u32, class_instance: u32) -> BacnetEventEnrollmentDescriptor {
         BacnetEventEnrollmentDescriptor {
-            id: BacnetObjectId { object_type: 9, instance },
+            id: BacnetObjectId {
+                object_type: 9,
+                instance,
+            },
             object_name: format!("event-{instance}"),
             description: String::new(),
             component: binding("event"),
-            monitored_object: BacnetObjectId { object_type: 0, instance: 12 },
+            monitored_object: BacnetObjectId {
+                object_type: 0,
+                instance: 12,
+            },
             monitored_property: BacnetEventPropertyReference {
                 property_identifier: 85,
                 array_index: None,
             },
             event_type: BacnetEventType::ChangeOfValue,
             event_parameters: BacnetEventParameters::ChangeOfValue { increment: 0.5 },
-            notification_class: BacnetObjectId { object_type: 15, instance: class_instance },
+            notification_class: BacnetObjectId {
+                object_type: 15,
+                instance: class_instance,
+            },
             notify_type: BacnetNotifyType::Alarm,
             event_enable_mask: 0x07,
             folder_id: None,
@@ -473,10 +545,16 @@ mod tests {
     fn notification_class_rejects_duplicate_or_invalid_recipients() {
         let mut descriptor = notification_class(1);
         descriptor.recipients.push(descriptor.recipients[0].clone());
-        assert_eq!(descriptor.validate(), Err(BacnetEventError::DuplicateRecipient));
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetEventError::DuplicateRecipient)
+        );
         descriptor.recipients.pop();
         descriptor.recipients[0].valid_days_mask = 0x80;
-        assert_eq!(descriptor.validate(), Err(BacnetEventError::InvalidRecipient));
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetEventError::InvalidRecipient)
+        );
     }
 
     #[test]
@@ -515,7 +593,10 @@ mod tests {
             high_limit: 100.0,
             deadband: 1.0,
         };
-        assert_eq!(descriptor.validate(), Err(BacnetEventError::EventParameterMismatch));
+        assert_eq!(
+            descriptor.validate(),
+            Err(BacnetEventError::EventParameterMismatch)
+        );
         descriptor.event_type = BacnetEventType::OutOfRange;
         assert_eq!(descriptor.validate(), Ok(()));
     }
