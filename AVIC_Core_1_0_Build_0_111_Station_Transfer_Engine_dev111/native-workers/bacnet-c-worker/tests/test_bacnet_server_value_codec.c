@@ -94,6 +94,7 @@ static int test_schedule_date_range_and_time_value(void)
     uint8_t buffer[MAX_APDU];
     BACNET_DATE_RANGE date_range = { 0 };
     BACNET_TIME_VALUE time_value = { 0 };
+    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
     int length = encode_json(
         "{\"kind\":\"schedule_date_range\",\"value\":{"
         "\"start\":{\"year\":2026,\"month\":12,\"day\":19},"
