@@ -1,0 +1,214 @@
+# Niagara BACnet Device Manager — extracted behavior contract
+
+Source archive: `niagara.zip` (Tridium Niagara 4.7).
+Inspected archives: `bacnet-wb.jar`, `bacnet-ux.jar`, `bacnet-rt.jar`, `bacnetUtil-rt.jar`.
+This is a semantic porting reference. It records behavior from the shipped HTML5 UX JavaScript, Workbench class signatures, and BACnet runtime bytecode. Do not copy Niagara Java into AVIC.
+
+## 1. Device Manager structure and lifecycle
+
+HTML5 entry point:
+- `bacnet-ux.jar!/rc/wb/mgr/BacnetDeviceUxManager.js`
+- Extends the generic Driver `DeviceMgr`, with BACnet folder type and subscription depth 1.
+- Mixes in the common manager Learn support.
+- Uses a BACnet-specific manager template so the job bar is outside the discovery pane and can also display non-discovery jobs.
+- Listens for `BacnetDiscoverDevicesJob` completion and refreshes the Learn/discovery table.
+- Subscribes to the BACnet network/folder and separately subscribes to each device plus its Device Object. It deliberately avoids subscribing to all descendants at the same relative depth.
+- When a new BACnet device is added to the component source, it loads/subscribes that device and its Device Object.
+- Ignores frequent `localTime` changes when refreshing the table.
+- On destroy, detaches selection and device-added handlers.
+
+The Workbench manager has the same conceptual structure:
+- `bacnet-wb.jar`: `com.tridium.bacnet.ui.device.BBacnetDeviceManager`
+- `BacnetDeviceModel`, `BacnetDeviceLearn`, `BacnetDeviceController`.
+
+## 2. Device Manager table columns
+
+Source: `bacnet-ux.jar!/rc/wb/mgr/model/BacnetDeviceMgrModel.js`.
+
+The model defines the following columns (icon is separate):
+1. Name — editable.
+2. Device extensions.
+3. Device ID.
+4. Status — read-only.
+5. Network number — editable.
+6. MAC address — editable.
+7. Maximum APDU length — hidden by default.
+8. Segmentation supported — hidden by default.
+9. Vendor name — read-only.
+10. Model name — read-only.
+11. Firmware revision — read-only.
+12. Application software version — read-only.
+13. Character set — hidden by default.
+14. Enabled — editable, hidden by default.
+15. Health — hidden by default.
+16. Use COV — editable, hidden by default.
+17. Maximum COV subscriptions — editable, hidden by default.
+18. Current COV subscriptions — hidden by default.
+
+This distinction matters: Niagara's Device Manager has operational configuration fields in addition to the basic device identity columns. Hidden columns are still part of the manager model and should not be discarded from AVIC's engineering model.
+
+## 3. Device discovery Learn table
+
+Source: `bacnet-ux.jar!/rc/wb/mgr/model/BacnetDeviceLearnModel.js`.
+
+The discovery Learn table defines:
+1. Device icon.
+2. Device name.
+3. Device object identifier.
+4. Network number.
+5. Link-layer address (rendered according to address type).
+6. Vendor name.
+7. Model name.
+8. Maximum APDU length (hidden).
+9. Segmentation support (hidden).
+10. Vendor ID (hidden).
+11. Object-list size.
+12. Character-set encoding (hidden).
+13. Firmware revision (hidden).
+14. Application software version (hidden).
+15. Duplicate flag (hidden).
+
+The table is built from `DiscoveryDevice` structs returned by the discovery job. Device discovery rows are leaves; they do not have children.
+
+## 4. Discovery configuration and network selection
+
+Sources:
+- `BacnetDeviceUxManager.js`: `makeDiscoveryNetworks()`, `showDiscoveryConfigDialog()`, `doDiscover()`.
+- `bacnet-rt.jar`: `BDeviceDiscoveryConfig`, `BDiscoveryNetworks`, `BBacnetDiscoverDevicesJob`.
+
+The HTML5 manager:
+1. Resolves the BACnet network's router table at `bacnetComm/network/routerTable`.
+2. Reads the router-table entries and their DNET values.
+3. Builds a `DiscoveryNetworks` selection model.
+4. Shows a property-sheet dialog for `DeviceDiscoveryConfig`.
+5. Submits the configuration as a device-manager job and attaches the returned job to the manager's job bar.
+
+The configuration supports:
+- all networks or selected routed networks;
+- optional inclusive low/high device-instance range;
+- response wait time.
+
+The runtime sends Who-Is:
+- unbounded Who-Is when the default/all-device range is selected;
+- ranged Who-Is when low/high device instance limits are selected;
+- for the local network and each selected remote DNET when the network selection is not “all networks”.
+
+The job then waits for I-Am responses for the configured response interval, processes collected responses, and stops if the job is cancelled. It does not treat the first response as completion.
+
+## 5. I-Am collection, duplicate detection, and link-layer identity
+
+Source: `bacnet-rt.jar`, `com.tridium.bacnet.job.BBacnetDiscoverDevicesJob`.
+
+Observed behavior:
+- I-Am responses are filtered by the configured device-instance range and selected network range.
+- The received address is annotated with the actual link-layer type of the corresponding network port: BACnet/IP, Ethernet, or MS/TP.
+- Responses are accumulated under synchronization while the discovery job is waiting.
+- Duplicate detection is based on device object instance number. A second I-Am for the same device instance is retained as a duplicate discovery row rather than silently discarded.
+- The HTML5 Learn completion handler reads all `DiscoveryDevice` properties from the completed job, leases the job briefly when mounted, and reloads the discovery table.
+- A duplicate row is marked with fault styling in the HTML5 table.
+
+For AVIC, duplicate identity must remain explicit and diagnosable. Do not silently overwrite an existing device or collapse duplicate responses into one record.
+
+## 6. Device metadata acquired after I-Am
+
+Source: `BBacnetDiscoverDevicesJob.discoverDevice()` bytecode and `BDiscoveryDevice`.
+
+The initial I-Am supplies device object identifier, maximum APDU, segmentation support, vendor ID, and source address. Niagara then reads Device Object properties to enrich the discovery row:
+
+| BACnet property | ID | Purpose |
+|---|---:|---|
+| Object_Name | 77 | Display name; also used to obtain character-set encoding |
+| Object_List | 76, array index 0 | Object-list count/size |
+| Protocol_Services_Supported | 97 | Service capability bit string; used to infer COV support |
+| Vendor_Name | 121 | Vendor label |
+| Model_Name | 70 | Model |
+| Firmware_Revision | 44 | Firmware |
+| Application_Software_Version | 12 | Application version |
+
+Important details:
+- Missing metadata remains “unknown”; it is not fabricated from the I-Am packet.
+- The name is validated before use as a component name. An invalid name is replaced by an empty name so the normal add flow can choose a safe name.
+- Object-list size is obtained by reading array index 0, not by reading the whole Object_List array.
+- The discovery result preserves the full address, network number, link-layer type, services-supported bits, and duplicate state.
+
+## 7. Adding a discovered device to the station
+
+Source: `BacnetDeviceUxManager.js`.
+
+- The only discovery-created component type is `BacnetDevice`.
+- Proposed component name comes from the discovered device name.
+- Proposed values include device object ID, MAC/link-layer address, network number, max APDU, segmentation, vendor/model/firmware/application version, character set, and COV capability.
+- COV support is inferred from bit index 5 of the I-Am `servicesSupported` bit string.
+- Existing-device matching compares the discovered device object identifier with the configured Device Object identifier in the station.
+- The manager's generic Add flow handles the actual creation; discovery itself does not directly mutate the station tree.
+
+AVIC equivalent: discovery observation and engineering acceptance must remain separate steps. Discovery should not silently commit a device into the canonical Station.
+
+## 8. Device Manager commands
+
+Sources:
+- `BacnetDeviceUxManager.js`
+- `ChangeIdCommand.js`
+- `TimeSynchCommand.js`
+- `WhoHasCommand.js`
+- Workbench: `BacnetDeviceController`.
+
+The manager adds three BACnet commands to the generic Driver Device Manager commands:
+
+### Change Device ID
+- Enabled only when exactly one BACnet device is selected in the HTML5 manager.
+- Uses a batch editor for device name and Device Object identifier.
+- The editor does not directly commit modified IDs into local components.
+- It builds a `ChangeDeviceIdConfig` and submits a network job.
+- The runtime job is a distinct `BChangeDeviceIdJob`; the change is a network operation, not a local property edit.
+
+### Time Synchronization
+- Requires explicit user confirmation.
+- Presents time mode (local or UTC) and address scope (local or global).
+- Submits a `TimeSynchJob`.
+- Completion is reported from the job state and failure cause.
+- The protocol uses BACnet TimeSynchronization or UTCTimeSynchronization service; it is not an implicit side effect of discovery.
+
+### Who-Has
+- Reuses the selected/all routed network configuration.
+- Prompts for `WhoHasConfig`, submits a network job, and displays the returned I-Have responses.
+- It is a separate search operation and not a replacement for device discovery.
+
+## 9. AVIC implementation mapping
+
+The Niagara evidence implies these AVIC contracts:
+
+1. **Discovery configuration:** explicit all/selected DNETs, inclusive device instance range, response interval, cancellation.
+2. **Discovery lifecycle:** collect I-Am responses for the full response window; preserve per-response source address and link type.
+3. **Duplicate handling:** preserve duplicate device-instance observations and surface them as conflicts; never silently overwrite an existing Station device.
+4. **Metadata enrichment:** read Device Object metadata as independent, fault-tolerant reads. Preserve unknown/missing values and per-property errors.
+5. **Object-list count:** use Object_List array index 0; do not download the full object list merely to display its count.
+6. **Learn UI:** preserve the Device Manager table and Learn table separately, including hidden-but-real columns.
+7. **Add semantics:** discovery produces candidates; a separately authorized engineering acceptance creates the Station device.
+8. **Commands:** Change Device ID, Time Synchronization, and Who-Has are explicit jobs with user confirmation where appropriate, correlated completion, cancellation, and failure cause.
+9. **Subscriptions:** avoid broad recursive subscriptions; subscribe to device records and their Device Object data needed by the table.
+10. **Architecture:** BACnet protocol exchanges stay in the C Worker; Rust owns discovery orchestration, manager models, canonical Station acceptance, authorization, audit, and command lifecycle.
+
+## 10. AVIC status and non-claims
+
+At the inspected AVIC base branch, the Host Control contract already has BACnet discovery, selected-point reads, point Learn, point facets, priority-array checks, and related BACnet operations. This document does not establish that every Niagara Device Manager behavior is implemented in AVIC.
+
+No claim is made here that Change Device ID, Time Synchronization, Who-Has, full Device Manager columns, or full discovery metadata parity are complete. Each requires a traced AVIC command/worker path and tests before being marked implemented.
+
+## Source inventory inspected
+
+- `bacnet-ux.jar!/rc/wb/mgr/BacnetDeviceUxManager.js`
+- `bacnet-ux.jar!/rc/wb/mgr/model/BacnetDeviceMgrModel.js`
+- `bacnet-ux.jar!/rc/wb/mgr/model/BacnetDeviceLearnModel.js`
+- `bacnet-ux.jar!/rc/wb/mgr/commands/ChangeIdCommand.js`
+- `bacnet-ux.jar!/rc/wb/mgr/commands/TimeSynchCommand.js`
+- `bacnet-ux.jar!/rc/wb/mgr/commands/WhoHasCommand.js`
+- `bacnet-wb.jar: com.tridium.bacnet.ui.device.BBacnetDeviceManager`
+- `bacnet-wb.jar: com.tridium.bacnet.ui.device.BacnetDeviceLearn`
+- `bacnet-wb.jar: com.tridium.bacnet.ui.device.BacnetDeviceController`
+- `bacnet-rt.jar: com.tridium.bacnet.job.BBacnetDiscoverDevicesJob`
+- `bacnet-rt.jar: com.tridium.bacnet.job.BDiscoveryDevice`
+- `bacnet-rt.jar: com.tridium.bacnet.job.BChangeDeviceIdJob`
+- `bacnet-rt.jar: com.tridium.bacnet.job.BTimeSynchJob`
+- `bacnet-rt.jar: com.tridium.bacnet.job.BWhoHasJob`
+- `bacnet-rt.jar: com.tridium.bacnet.datatypes.BDeviceDiscoveryConfig`
