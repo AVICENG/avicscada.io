@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 
 pub const PROP_DESCRIPTION: u32 = 28;
 pub const PROP_DATE_LIST: u32 = 23;
+pub const PROP_EFFECTIVE_PERIOD: u32 = 32;
+pub const PROP_EXCEPTION_SCHEDULE: u32 = 38;
+pub const PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES: u32 = 54;
 pub const PROP_FIRMWARE_REVISION: u32 = 44;
 pub const PROP_MAX_APDU_LENGTH_ACCEPTED: u32 = 62;
 pub const PROP_MODEL_NAME: u32 = 70;
@@ -32,6 +35,9 @@ pub const PROP_UNITS: u32 = 117;
 pub const PROP_VENDOR_IDENTIFIER: u32 = 120;
 pub const PROP_VENDOR_NAME: u32 = 121;
 pub const PROP_PROTOCOL_REVISION: u32 = 139;
+pub const PROP_PRIORITY_FOR_WRITING: u32 = 88;
+pub const PROP_WEEKLY_SCHEDULE: u32 = 123;
+pub const PROP_SCHEDULE_DEFAULT: u32 = 174;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +63,13 @@ pub enum BacnetReadPropertyValue {
     Array(Vec<BacnetReadPropertyValue>),
     /// Typed BACnet CalendarEntry CHOICE for the APDU value codec.
     CalendarEntry(BacnetCalendarEntry),
+    ScheduleValue(crate::bacnet_server_schedule::ScheduleValue),
+    ScheduleTimeValue(crate::bacnet_server_schedule::ScheduleTimeValue),
+    ScheduleException(crate::bacnet_server_schedule::ScheduleException),
+    ScheduleDateRange(crate::bacnet_server_schedule::ScheduleDateRange),
+    ScheduleObjectPropertyReference(
+        crate::bacnet_server_schedule::ScheduleObjectPropertyReference,
+    ),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -290,6 +303,82 @@ fn read_export_property(
     }
 }
 
+fn read_schedule_property(
+    device: &BacnetServerDevice,
+    request: BacnetReadPropertyRequest,
+) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
+    let descriptor = device
+        .schedule_exports
+        .descriptors
+        .values()
+        .find(|schedule| {
+            schedule.object_type_id() == request.object.object_type
+                && schedule.object_instance == request.object.instance
+        })
+        .ok_or(BacnetReadPropertyError::UnknownObject)?;
+    let Some(program) = descriptor.program.as_ref() else {
+        return Err(BacnetReadPropertyError::UnknownProperty);
+    };
+    match request.property_id {
+        PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(
+            request.object,
+        )),
+        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(
+            descriptor.object_name.clone(),
+        )),
+        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(u32::from(
+            request.object.object_type,
+        ))),
+        PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
+            descriptor.description.clone(),
+        )),
+        PROP_EFFECTIVE_PERIOD => Ok(BacnetReadPropertyValue::ScheduleDateRange(
+            program.effective_period.clone(),
+        )),
+        PROP_WEEKLY_SCHEDULE => array_element(
+            program
+                .weekly_schedule
+                .iter()
+                .map(|day| {
+                    BacnetReadPropertyValue::Array(
+                        day.entries
+                            .iter()
+                            .cloned()
+                            .map(BacnetReadPropertyValue::ScheduleTimeValue)
+                            .collect(),
+                    )
+                })
+                .collect(),
+            request.array_index,
+        ),
+        PROP_EXCEPTION_SCHEDULE => array_element(
+            program
+                .exception_schedule
+                .iter()
+                .cloned()
+                .map(BacnetReadPropertyValue::ScheduleException)
+                .collect(),
+            request.array_index,
+        ),
+        PROP_SCHEDULE_DEFAULT => Ok(BacnetReadPropertyValue::ScheduleValue(
+            program.schedule_default.clone(),
+        )),
+        PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES => array_element(
+            program
+                .list_of_object_property_references
+                .iter()
+                .copied()
+                .map(BacnetReadPropertyValue::ScheduleObjectPropertyReference)
+                .collect(),
+            request.array_index,
+        ),
+        PROP_PRIORITY_FOR_WRITING => Ok(BacnetReadPropertyValue::Unsigned(u32::from(
+            program.priority_for_writing,
+        ))),
+        _ => Err(BacnetReadPropertyError::UnknownProperty),
+    }
+}
+
 fn read_calendar_property(
     device: &BacnetServerDevice,
     request: BacnetReadPropertyRequest,
@@ -346,6 +435,20 @@ fn read_property_validated(
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
             }
             read_calendar_property(device, request)?
+        } else if request.object.object_type
+            == crate::bacnet_server_schedule::BACNET_SCHEDULE_OBJECT_TYPE
+        {
+            if request.array_index.is_some()
+                && !matches!(
+                    request.property_id,
+                    PROP_WEEKLY_SCHEDULE
+                        | PROP_EXCEPTION_SCHEDULE
+                        | PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES
+                )
+            {
+                return Err(BacnetReadPropertyError::InvalidArrayIndex);
+            }
+            read_schedule_property(device, request)?
         } else if let Ok(object) = device.export_table.get(request.object) {
             if request.array_index.is_some() && request.property_id != PROP_PRIORITY_ARRAY {
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
@@ -943,6 +1046,131 @@ mod tests {
             Err(BacnetReadPropertyError::InvalidArrayIndex)
         );
     }
+    #[test]
+    fn reads_schedule_program_properties_with_bacnet_array_semantics() {
+        let mut device = device();
+        let mut program = crate::bacnet_server_schedule::BacnetScheduleProgram {
+            value_type: crate::bacnet_server_schedule::ScheduleValueType::Boolean,
+            effective_period: crate::bacnet_server_schedule::ScheduleDateRange {
+                start: crate::bacnet_server_schedule::ScheduleDate {
+                    year: 2026,
+                    month: 1,
+                    day: 1,
+                },
+                end: crate::bacnet_server_schedule::ScheduleDate {
+                    year: 2026,
+                    month: 12,
+                    day: 31,
+                },
+            },
+            weekly_schedule: std::array::from_fn(|_| {
+                crate::bacnet_server_schedule::ScheduleDailyProgram {
+                    entries: vec![],
+                }
+            }),
+            exception_schedule: vec![],
+            schedule_default: crate::bacnet_server_schedule::ScheduleValue::Boolean(false),
+            list_of_object_property_references: vec![
+                crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
+                    object_type: 2,
+                    object_instance: 10,
+                    property_id: PROP_PRESENT_VALUE,
+                    array_index: None,
+                },
+            ],
+            priority_for_writing: 8,
+            calendar_reference: None,
+        };
+        program.weekly_schedule[0].entries.push(
+            crate::bacnet_server_schedule::ScheduleTimeValue {
+                minute_of_day: 360,
+                value: crate::bacnet_server_schedule::ScheduleValue::Boolean(true),
+            },
+        );
+        let descriptor =
+            crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
+                object_instance: 11,
+                object_name: "AHU-Weekly".into(),
+                description: "AHU weekly schedule".into(),
+                source_mode:
+                    crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
+                data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
+                binding: crate::bacnet_server_resources::BacnetScheduleBinding {
+                    station_id: "station-1".into(),
+                    schedule_id: "ahu.weekly".into(),
+                    generation: 1,
+                },
+                folder_id: None,
+                property_revision: 1,
+                program: Some(program.clone()),
+            };
+        device.schedule_exports.insert(descriptor).unwrap();
+        let id = BacnetObjectId {
+            object_type: 17,
+            instance: 11,
+        };
+        let read = |property_id, array_index| {
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id,
+                    array_index,
+                },
+            )
+            .unwrap()
+            .value
+        };
+        assert_eq!(
+            read(PROP_SCHEDULE_DEFAULT, None),
+            BacnetReadPropertyValue::ScheduleValue(
+                crate::bacnet_server_schedule::ScheduleValue::Boolean(false)
+            )
+        );
+        assert_eq!(
+            read(PROP_PRIORITY_FOR_WRITING, None),
+            BacnetReadPropertyValue::Unsigned(8)
+        );
+        assert_eq!(
+            read(PROP_EFFECTIVE_PERIOD, None),
+            BacnetReadPropertyValue::ScheduleDateRange(program.effective_period.clone())
+        );
+        assert_eq!(read(PROP_WEEKLY_SCHEDULE, Some(0)), BacnetReadPropertyValue::Unsigned(7));
+        assert_eq!(
+            read(PROP_WEEKLY_SCHEDULE, Some(1)),
+            BacnetReadPropertyValue::Array(vec![
+                BacnetReadPropertyValue::ScheduleTimeValue(
+                    program.weekly_schedule[0].entries[0].clone()
+                )
+            ])
+        );
+        assert_eq!(
+            read(PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES, Some(0)),
+            BacnetReadPropertyValue::Unsigned(1)
+        );
+        assert_eq!(
+            read(PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES, Some(1)),
+            BacnetReadPropertyValue::ScheduleObjectPropertyReference(
+                program.list_of_object_property_references[0]
+            )
+        );
+        assert_eq!(
+            read(PROP_EXCEPTION_SCHEDULE, Some(0)),
+            BacnetReadPropertyValue::Unsigned(0)
+        );
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object: id,
+                    property_id: PROP_SCHEDULE_DEFAULT,
+                    array_index: Some(1),
+                },
+            ),
+            Err(BacnetReadPropertyError::InvalidArrayIndex)
+        );
+    }
+
     #[test]
     fn reads_calendar_date_list_with_bacnet_array_semantics_and_choice_types() {
         let mut device = device();

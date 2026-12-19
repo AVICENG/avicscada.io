@@ -377,3 +377,11 @@ The shared Worker Data Plane v1 currently defines HELLO, READY, TELEMETRY_BATCH,
 ### Calendar Date_List ReadProperty projection
 
 The Niagara ZIP inventory contains the dedicated Calendar descriptor and Calendar creator/deletor family. The Rust ReadProperty projection now resolves Calendar object identity plus the typed Date_List property (BACnet property 23). Each list element preserves the BACnet CalendarEntry CHOICE—date, dateRange or weekNDay—instead of flattening the choice into an ambiguous string. Whole-array, index-zero length and one-based element reads follow the same array semantics as Device.Object_List. Non-array properties reject an array index. This remains a typed Rust response projection; the C APDU value codec and inbound server callback are still not wired.
+
+
+## Schedule ReadProperty projection
+
+- Added Rust ReadProperty projections for the Niagara/BACnet Schedule properties backed by the typed Schedule program: Effective_Period (32), Exception_Schedule (38), List_of_Object_Property_References (54), Priority_for_Writing (88), Weekly_Schedule (123) and Schedule_Default (174).
+- Weekly_Schedule is exposed as seven indexed daily arrays of typed Time_Value entries; Exception_Schedule preserves typed exception/date CHOICE data; target references retain object/property/array-index fields. Array index zero returns the count, positive indexes are one-based, and array indexes on scalar properties are rejected.
+- Descriptor-only Schedule imports without an AVIC-owned program continue to expose identity properties only; no fabricated weekly/exception values or current Present_Value are returned. Present_Value requires a trusted Station-local clock and schedule execution binding and remains outstanding.
+- This is a Rust property projection, not an inbound ReadProperty APDU handler or a complete BACnet application-tag encoder. C Worker dispatch, ACK/Error wire encoding, segmentation and simulator interoperability remain open.
