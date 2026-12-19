@@ -311,6 +311,39 @@ mod tests {
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
+    fn niagara_atomic_file_read_errors_keep_protocol_error_mapping() {
+        assert_eq!(
+            map_file_read_error(BacnetFileTransferError::UnknownFile),
+            BacnetServerRpcOutcome::Error {
+                error_class: 1,
+                error_code: 31,
+            }
+        );
+        assert_eq!(
+            map_file_read_error(BacnetFileTransferError::AccessMethodMismatch),
+            BacnetServerRpcOutcome::Error {
+                error_class: 5,
+                error_code: 10,
+            }
+        );
+        assert_eq!(
+            map_file_read_error(BacnetFileTransferError::InvalidRange),
+            BacnetServerRpcOutcome::Error {
+                error_class: 5,
+                error_code: 11,
+            }
+        );
+        assert_eq!(
+            map_file_read_error(BacnetFileTransferError::TransferTooLarge),
+            BacnetServerRpcOutcome::Reject { reason: 6 }
+        );
+        assert_eq!(
+            map_file_read_error(BacnetFileTransferError::StaleContentRevision),
+            BacnetServerRpcOutcome::Abort { reason: 0 }
+        );
+    }
+
+    #[test]
     fn internal_store_failures_never_become_protocol_success() {
         let mapped = map_service_error(BacnetServerServiceError::WriteProperty(
             BacnetServerWriteError::AuditUnavailable("store offline".into()),
