@@ -392,3 +392,15 @@ The Niagara ZIP inventory contains the dedicated Calendar descriptor and Calenda
 - Added ReadProperty support for Niagara File Export descriptors: File_Access_Method (41) and File_Size (42), alongside Object_Identifier/Name/Type/Description.
 - Stream and Record map to BACnet enumerated values 0 and 1. The AVIC 64-bit stored size is range-checked before encoding as BACnet Unsigned; overflow returns an explicit value-range error rather than truncating.
 - The descriptor's local read-only policy is deliberately not exposed as a fabricated BACnet property. File payload access, ReadFile/WriteFile APDU handlers, stream/record transfer windows, and Station file-generation revalidation at transfer time remain outstanding. No file bytes are read by this metadata projection.
+
+
+## File ReadFile / WriteFile transfer contract
+
+Niagara's BACnet runtime inventory includes the dedicated ReadFileConfig and WriteFileConfig datatypes, while each exported BACnet File descriptor binds a Station file and declares Stream or Record access. AVIC now has a Rust transfer contract for both modes:
+
+- Stream ReadFile preserves byte offsets, bounded octet windows, EOF indication and content revision.
+- Record ReadFile preserves record boundaries and bounded record windows; it does not flatten records into a byte stream.
+- Every transfer resolves the File Object Identifier and checks the exact Station/file binding, generation and content revision in the immutable Station snapshot. Access-method mismatches, negative offsets (not yet implemented), zero-length windows, oversized windows and out-of-range starts fail closed.
+- WriteFile validates the descriptor's read-only policy and expected content revision, then produces a typed Station-store commit plan. The caller must authorize the principal and atomically apply the plan while rechecking binding generation and content revision. C Worker cannot write a local file or bypass the Station file service.
+
+This is the Rust transfer/authority boundary, not the complete network service: BACnet ReadFile/WriteFile APDU decode/encode, transfer segmentation, authenticated IPC, Station file-store adapter, audit integration and live BACnet-client interoperability remain outstanding. Negative offsets are explicitly rejected rather than assigned undocumented semantics.
