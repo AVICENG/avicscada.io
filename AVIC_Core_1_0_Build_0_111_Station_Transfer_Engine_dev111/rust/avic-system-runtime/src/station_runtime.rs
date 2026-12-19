@@ -1419,9 +1419,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Prepared {
             return Err(StationHistoryError::InvalidRuntimeState(self.state));
         }
-        exports
-            .validate()
-            .map_err(StationHistoryError::Resource)?;
+        exports.validate().map_err(StationHistoryError::Resource)?;
         if exports.descriptors.values().any(|descriptor| {
             descriptor.histories.iter().any(|binding| {
                 binding.station_id != self.station_id || binding.generation != self.generation
@@ -1458,12 +1456,15 @@ impl StationRuntime {
         let kind = match object_type {
             20 => BacnetTrendLogKind::TrendLog,
             27 => BacnetTrendLogKind::TrendLogMultiple,
-            _ => return Err(StationHistoryError::History(BacnetHistoryError::UnknownBuffer)),
+            _ => {
+                return Err(StationHistoryError::History(
+                    BacnetHistoryError::UnknownBuffer,
+                ))
+            }
         };
-        let buffer = self
-            .bacnet_history
-            .get_mut(kind, object_instance)
-            .ok_or(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))?;
+        let buffer = self.bacnet_history.get_mut(kind, object_instance).ok_or(
+            StationHistoryError::History(BacnetHistoryError::UnknownBuffer),
+        )?;
         buffer
             .append_from_station(timestamp, samples, status_flags, sequence_number)
             .map_err(StationHistoryError::History)
@@ -1651,7 +1652,9 @@ mod tests {
         station.start().unwrap();
         assert_eq!(
             station.read_bacnet_history_range(request),
-            Err(StationHistoryError::History(BacnetHistoryError::UnknownBuffer))
+            Err(StationHistoryError::History(
+                BacnetHistoryError::UnknownBuffer
+            ))
         );
     }
 

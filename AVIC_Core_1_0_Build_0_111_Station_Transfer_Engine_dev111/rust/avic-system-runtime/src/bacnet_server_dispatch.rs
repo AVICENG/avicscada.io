@@ -6,6 +6,7 @@
 //! durable transaction callback. The live model is swapped only after that
 //! callback confirms the combined model + audit commit.
 
+use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
 use avic_engineering_core::bacnet_server_file::{
@@ -16,7 +17,6 @@ use avic_engineering_core::bacnet_server_file::{
 use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryError, BacnetHistoryReadRangeRequest,
 };
-use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_server_service::{
     dispatch_server_service, BacnetServerServiceError, BacnetServerServiceRequest,
 };
@@ -332,10 +332,12 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     }),
                     Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
                 },
-                Err(StationHistoryError::History(BacnetHistoryError::UnknownBuffer)) => response(BacnetServerRpcOutcome::Error {
-                    error_class: 1,
-                    error_code: 31,
-                }),
+                Err(StationHistoryError::History(BacnetHistoryError::UnknownBuffer)) => {
+                    response(BacnetServerRpcOutcome::Error {
+                        error_class: 1,
+                        error_code: 31,
+                    })
+                }
                 Err(StationHistoryError::History(
                     BacnetHistoryError::InvalidReadRange | BacnetHistoryError::InvalidTimestamp,
                 )) => response(BacnetServerRpcOutcome::Error {
