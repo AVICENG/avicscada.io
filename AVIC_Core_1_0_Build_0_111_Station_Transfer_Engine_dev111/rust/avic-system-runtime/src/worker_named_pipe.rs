@@ -369,7 +369,8 @@ impl WorkerNamedPipeEndpoint {
                     io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
                 })?;
 
-            let binding = match client.active_ingress_binding(&self.config.worker_id, owner_timeout) {
+            let binding = match client.active_ingress_binding(&self.config.worker_id, owner_timeout)
+            {
                 Ok(Some(binding)) => binding,
                 _ => {
                     write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
@@ -438,7 +439,9 @@ impl WorkerNamedPipeEndpoint {
                     .lock()
                     .map_err(|_| io::Error::other("Worker session guard poisoned"))?
                     .commit_with_payload(&parsed, payload)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+                    .map_err(|error| {
+                        io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                    })?;
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
                 return Ok((actual_pid, parsed, acceptance, count));
             }
@@ -497,7 +500,8 @@ impl WorkerNamedPipeEndpoint {
             validate_worker_frame(&reply).map_err(|error| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
             })?;
-            self.session_guard.lock()
+            self.session_guard
+                .lock()
                 .map_err(|_| io::Error::other("Worker session guard poisoned"))?
                 .commit_with_payload(&parsed, payload)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
@@ -876,7 +880,9 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
                 return Err("named_pipe_endpoint_descriptor_unavailable");
             }
         };
-        let endpoint = manager.endpoints.get(&prepared.spec.id)
+        let endpoint = manager
+            .endpoints
+            .get(&prepared.spec.id)
             .map(|active| active.endpoint.clone())
             .ok_or("named_pipe_listener_unavailable")?;
         drop(manager);
@@ -896,20 +902,28 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
                         let now_ns = std::time::SystemTime::now()
                             .duration_since(std::time::UNIX_EPOCH)
                             .unwrap_or_default()
-                            .as_nanos().min(u64::MAX as u128) as u64;
+                            .as_nanos()
+                            .min(u64::MAX as u128) as u64;
                         match endpoint.receive_and_dispatch(
-                            &client, &pump_identity, now_ns, now_ns, Duration::from_secs(5),
+                            &client,
+                            &pump_identity,
+                            now_ns,
+                            now_ns,
+                            Duration::from_secs(5),
                         ) {
                             Ok(_) => {}
-                            Err(error) if error.kind() == io::ErrorKind::TimedOut
-                                || error.kind() == io::ErrorKind::WouldBlock => {}
+                            Err(error)
+                                if error.kind() == io::ErrorKind::TimedOut
+                                    || error.kind() == io::ErrorKind::WouldBlock => {}
                             Err(_) => std::thread::sleep(Duration::from_millis(10)),
                         }
                     }
                 }) {
                 Ok(thread) => thread,
                 Err(_) => {
-                    let _ = self.manager.lock()
+                    let _ = self
+                        .manager
+                        .lock()
                         .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
                         .revoke(&prepared.spec.id, &identity);
                     return Err("named_pipe_receive_pump_start_failed");
