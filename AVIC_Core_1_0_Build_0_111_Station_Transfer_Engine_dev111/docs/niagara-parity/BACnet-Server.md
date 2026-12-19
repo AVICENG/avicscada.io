@@ -338,3 +338,20 @@ The Rust ReadRange projection accepts the three BACnet reference forms used by t
 The buffer rejects zero counts, invalid timestamps/ranges, stale Station binding generations, non-increasing sequence numbers, invalid record shape/status flags, and non-finite numeric values. Rolling buffers evict oldest records only when configured not to stop when full; stop-when-full preserves existing records and stops logging.
 
 **Boundary:** this is the Rust ReadRange selection/ACK data contract only. The confirmed-service APDU decoder/dispatcher, BACnet ReadRange ACK wire encoder, segmentation, and C Worker transport callback are still outstanding. C must receive only the Rust-resolved record batch and encode/send it; it does not own history, sequence allocation, or retention policy.
+
+
+## WriteProperty / WritePropertyMultiple — Rust command gate
+
+The Niagara BACnet runtime inventory includes the confirmed WriteProperty and WritePropertyMultiple service families. The BACnet Server object model also contains commandable object types and a 16-slot Priority_Array; a Null write relinquishes the selected slot, the lowest numbered active priority wins, and Relinquish_Default is used when no slot remains active.
+
+AVIC implements the engineering-side Present_Value write path in `bacnet_server_write.rs`:
+- Only Present_Value (property 85) is currently accepted; indexed writes and other properties are rejected explicitly rather than silently ignored.
+- An omitted BACnet priority defaults to 16. Explicit priorities are validated by the 1..16 contract.
+- Input objects remain non-commandable. Value type and finite-number checks are delegated to the canonical exported-object arbitration contract.
+- A request carries principal, Station ID, expected Station generation and lease epoch. The Rust authority callback must validate RBAC, object/point scope, live Station generation and current lease epoch; request fields are fencing inputs, not an authorization grant.
+- The Rust audit service receives a batch of immutable events containing principal, object/point binding, generation/lease, priority, requested and previous/effective values, and resulting value revision.
+- WritePropertyMultiple validates and authorizes every entry against a cloned export table, validates the completed model, appends the audit batch, and only then swaps the export table. A failed authorization, model validation, or audit append leaves the published export table unchanged. Request order is preserved.
+
+The batch transaction is an AVIC safety policy; it is not a claim that Niagara's internal implementation uses the same database transaction mechanism.
+
+**Boundary:** this is not yet a network service implementation. The C Worker still needs confirmed-service APDU decode/dispatch, BACnet SimpleACK/Error encoding, segmentation/retry handling, and a narrow IPC callback carrying the decoded request to Rust. The Worker must not make authorization decisions, persist audit records, mutate Station points, or own the priority array.
