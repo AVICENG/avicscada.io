@@ -373,7 +373,6 @@ impl StationBacnetFileStore {
     }
 }
 
-
 fn validate_envelope(
     envelope: &StationBacnetFileEnvelope,
     binding: &BacnetServerFileBinding,
@@ -389,7 +388,10 @@ fn validate_envelope(
 
     let content_size_matches = match envelope.descriptor.access_method {
         BacnetServerFileAccessMethod::Stream => {
-            envelope.snapshot.stream_data.as_ref()
+            envelope
+                .snapshot
+                .stream_data
+                .as_ref()
                 .and_then(|bytes| u64::try_from(bytes.len()).ok())
                 == Some(envelope.descriptor.file_size)
                 && envelope.snapshot.records.is_none()
@@ -428,7 +430,10 @@ fn validate_envelope(
             || entry.resulting_content_revision != expected_revision
             || previous_revision.is_some_and(|revision| revision != entry.previous_content_revision)
             || entry.payload_sha256.len() != 64
-            || !entry.payload_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !entry
+                .payload_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
             || audit_digest(entry).ok().as_deref() != Some(entry.entry_sha256.as_str())
         {
             return false;
@@ -622,7 +627,6 @@ mod tests {
         (descriptor, snapshot, object, root)
     }
 
-
     #[test]
     fn load_rejects_audit_chain_with_a_rewritten_genesis_link() {
         let (descriptor, snapshot, object, root) = fixture();
@@ -653,7 +657,9 @@ mod tests {
                 records: None,
             },
         };
-        store.commit_atomic_write(&principal, object, 1, &plan, candidate).unwrap();
+        store
+            .commit_atomic_write(&principal, object, 1, &plan, candidate)
+            .unwrap();
 
         let path = store.path(&snapshot.binding);
         let mut envelope: StationBacnetFileEnvelope =
