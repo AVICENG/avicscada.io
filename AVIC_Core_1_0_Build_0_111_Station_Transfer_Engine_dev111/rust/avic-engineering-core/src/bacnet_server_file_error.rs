@@ -125,7 +125,10 @@ pub fn map_file_write_property_error(
         | E::AuthorizationDenied(_)
         | E::AuditUnavailable(_)
         | E::FileTransfer(_)
-        | E::Server(_) => return BacnetAtomicFileFailure::StationCommitRequired,
+        | E::Server(_)
+        | E::WriteMultipleItemFailed { .. } => {
+            return BacnetAtomicFileFailure::StationCommitRequired;
+        }
     };
     SimpleError(pair)
 }
