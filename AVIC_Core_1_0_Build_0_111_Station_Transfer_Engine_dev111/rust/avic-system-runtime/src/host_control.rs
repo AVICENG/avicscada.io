@@ -392,13 +392,14 @@ impl HostPlatformEndpointAdapter {
     #[cfg(target_os = "linux")]
     pub fn unix_uds(
         manager: Arc<std::sync::Mutex<crate::worker_uds::WorkerUdsEndpointManager>>,
-        clock: StationMonotonicClock,
+        runtime_client: &crate::station_control_service::HostStationRuntimeControlAdapter,
     ) -> Self {
-        Self::new(
+        Self::with_runtime_client(
             Box::new(crate::worker_uds::WorkerUdsDataPlaneEndpointAdapter::new(
                 manager,
+                runtime_client.station_control_client(),
             )),
-            clock,
+            runtime_client,
         )
     }
 
@@ -413,6 +414,21 @@ impl HostPlatformEndpointAdapter {
                 crate::worker_named_pipe::WorkerNamedPipeDataPlaneEndpointAdapter::new(manager),
             ),
             clock,
+        )
+    }
+
+    #[cfg(windows)]
+    pub fn windows_named_pipe_with_runtime_client(
+        manager: Arc<std::sync::Mutex<crate::worker_named_pipe::WorkerNamedPipeEndpointManager>>,
+        runtime_client: &crate::station_control_service::HostStationRuntimeControlAdapter,
+    ) -> Self {
+        Self::with_runtime_client(
+            Box::new(
+                crate::worker_named_pipe::WorkerNamedPipeDataPlaneEndpointAdapter::new_with_station_client(
+                    manager, runtime_client.station_control_client(),
+                ),
+            ),
+            runtime_client,
         )
     }
 

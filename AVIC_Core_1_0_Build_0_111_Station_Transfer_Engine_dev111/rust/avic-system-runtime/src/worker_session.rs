@@ -102,7 +102,11 @@ impl WorkerSessionGuard {
         frame: &WorkerFrameHeader,
         payload_hash: Option<[u8; 32]>,
     ) -> Result<SequenceAcceptance, WorkerSessionError> {
-        if frame.kind != crate::worker_contract::WorkerFrameKind::TelemetryBatch {
+        if !matches!(
+            frame.kind,
+            crate::worker_contract::WorkerFrameKind::TelemetryBatch
+                | crate::worker_contract::WorkerFrameKind::BacnetServerRequest
+        ) {
             return Err(WorkerSessionError::UnsupportedFrameKind);
         }
         if frame.worker_id != self.worker_id {

@@ -33,9 +33,35 @@ impl LinuxStationRuntimeOwner {
         config: StationControlUdsConfig,
         shutdown: Arc<AtomicBool>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        Self::start_inner(runtime, clock, config, shutdown, None)
+    }
+
+    /// Start the single Station owner with its BACnet Server dispatcher attached.
+    pub fn start_with_bacnet_server_dispatcher(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher))
+    }
+
+    fn start_inner(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        dispatcher: Option<Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>>,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
         let request_timeout = config.request_timeout;
         let server = StationControlUdsServer::bind(config)?;
-        let service = StationRuntimeControlService::start(runtime, clock)?;
+        let service = match dispatcher {
+            Some(dispatcher) => StationRuntimeControlService::start_with_bacnet_server_dispatcher(
+                runtime, clock, dispatcher,
+            )?,
+            None => StationRuntimeControlService::start(runtime, clock)?,
+        };
         let adapter = HostStationRuntimeControlAdapter::new(service.client(), request_timeout)
             .map_err(|_| {
                 io::Error::new(

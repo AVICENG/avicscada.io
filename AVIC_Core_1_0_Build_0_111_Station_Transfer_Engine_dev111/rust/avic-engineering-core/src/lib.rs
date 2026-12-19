@@ -8,9 +8,36 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod ai_assistant;
+/// Niagara BACnet File Export Manager row projection over trusted Station file metadata.
+pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
 /// BACnet/IP and MS/TP link ports under one shared BACnet network.
 pub mod bacnet_port_contract;
+/// Niagara-derived BACnet Calendar descriptors and CalendarEntry semantics.
+pub mod bacnet_server_calendar;
+/// Niagara-derived BACnet Server object export and writable-slot arbitration.
+pub mod bacnet_server_contract;
+/// Rust-owned BACnet COV subscription lifecycle and generation fencing.
+pub mod bacnet_server_cov;
+/// Rust-owned BACnet COV change evaluation and delivery acknowledgement.
+pub mod bacnet_server_cov_publish;
+/// Niagara-derived BACnet Notification Class and Event Enrollment resources.
+pub mod bacnet_server_events;
+/// Rust-owned BACnet ReadFile/WriteFile transfer validation and commit plans.
+pub mod bacnet_server_file;
+/// Niagara-derived Atomic File SimpleError/Reject mapping.
+pub mod bacnet_server_file_error;
+/// Rust-owned BACnet TrendLog/TrendLogMultiple bounded log buffers.
+pub mod bacnet_server_history;
+/// Typed Niagara-aligned BACnet Schedule and History export descriptors.
+pub mod bacnet_server_read;
+pub mod bacnet_server_resources;
+/// Typed BACnet Schedule weekly/exception programs and target bindings.
+pub mod bacnet_server_schedule;
+/// Rust-owned BACnet confirmed-service dispatcher for RP/RPM/WP/WPM.
+pub mod bacnet_server_service;
+/// Rust-owned BACnet WriteProperty and WritePropertyMultiple authorization gate.
+pub mod bacnet_server_write;
 pub mod durable_project_store;
 pub mod engineering_tree_service;
 pub mod interface_contracts;

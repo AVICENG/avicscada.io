@@ -1,0 +1,914 @@
+//! Concrete Station-owner BACnet confirmed-service dispatcher.
+//!
+//! The dispatcher owns a private working copy of the Niagara-derived BACnet
+//! Server model. Writes are applied to a candidate copy, authorized against
+//! trusted Rust principal state, and passed with their audit events to one
+//! durable transaction callback. The live model is swapped only after that
+//! callback confirms the combined model + audit commit.
+
+use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
+use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
+use avic_engineering_core::bacnet_server_file::{
+    commit_write_file, prepare_write_file, read_file, BacnetFileContentSnapshot,
+    BacnetFileReadRequest, BacnetFileTransferError, BacnetFileWriteCommit, BacnetFileWritePlan,
+    BacnetFileWriteRequest,
+};
+use avic_engineering_core::bacnet_server_service::{
+    dispatch_server_service, BacnetServerServiceError, BacnetServerServiceRequest,
+};
+use avic_engineering_core::bacnet_server_write::{
+    write_file_descriptor_property, BacnetFileDescriptorWriteCommit,
+    BacnetFileDescriptorWriteRequest, BacnetFileWriteAuditEvent, BacnetWriteAuditEvent,
+    BacnetWriteAuthorizationRequest, BacnetWritePrincipal,
+};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::bacnet_server_rpc::{
+    BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
+    BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
+};
+use crate::station_bacnet_file_store::StationBacnetFileStore;
+use crate::station_control_service::BacnetServerRpcDispatcher;
+use crate::station_runtime::StationRuntime;
+use crate::worker_ingress::TrustedWorkerIngressBinding;
+
+type PrincipalResolver = Box<
+    dyn FnMut(
+            &BacnetServerRpcRequest,
+            &TrustedWorkerIngressBinding,
+        ) -> Result<BacnetWritePrincipal, String>
+        + Send,
+>;
+type PeerAuthorizer =
+    Box<dyn FnMut(&BacnetWritePrincipal, &BacnetServerRpcRequest) -> Result<(), String> + Send>;
+type WriteAuthorizer =
+    Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>;
+type DurableModelAuditCommit =
+    Box<dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send>;
+type FileWriteAuthorizer =
+    Box<dyn FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send>;
+type FileSnapshotResolver =
+    Box<dyn FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String> + Send>;
+type FileModificationClock =
+    Box<dyn FnMut() -> Result<(BacnetCalendarDate, BacnetTime), String> + Send>;
+/// Station adapter: re-authorizes, atomically persists file bytes + descriptor
+/// + audit, and returns only after durable commit.
+type AtomicFileWriteCommitter = Box<
+    dyn FnMut(
+            &BacnetServerDevice,
+            &BacnetWritePrincipal,
+            BacnetFileContentSnapshot,
+            BacnetFileWritePlan,
+        ) -> Result<BacnetFileWriteCommit, String>
+        + Send,
+>;
+type FileDescriptorWriteCommitter = Box<
+    dyn FnMut(
+            &BacnetWritePrincipal,
+            u64,
+            BacnetFileDescriptorWriteCommit,
+            BacnetFileWriteAuditEvent,
+        ) -> Result<BacnetFileDescriptorWriteCommit, String>
+        + Send,
+>;
+
+/// Wire-level AtomicWriteFile payload. The content revision is deliberately
+/// absent: it is a Station-side compare-and-swap token, never supplied by a
+/// BACnet client or trusted from the C Worker.
+#[derive(Deserialize)]
+#[serde(tag = "access", rename_all = "snake_case", deny_unknown_fields)]
+enum AtomicWriteFileApduRequest {
+    Stream {
+        object: BacnetObjectId,
+        start_position: i32,
+        file_data: Vec<u8>,
+    },
+    Record {
+        object: BacnetObjectId,
+        start_record: i32,
+        file_record_data: Vec<Vec<u8>>,
+    },
+}
+
+/// Server-side callbacks. Implementations must consult the live security
+/// authority and durable Station store; none of these callbacks are fed by
+/// principal or role data from the BACnet APDU.
+pub struct BacnetServerRuntimeDispatcher {
+    device: BacnetServerDevice,
+    resolve_principal: PrincipalResolver,
+    authorize_peer: PeerAuthorizer,
+    authorize_write: WriteAuthorizer,
+    durable_commit: DurableModelAuditCommit,
+    file_snapshot: Option<FileSnapshotResolver>,
+    authorize_file_write: Option<FileWriteAuthorizer>,
+    file_write_commit: Option<AtomicFileWriteCommitter>,
+    file_descriptor_write_commit: Option<FileDescriptorWriteCommitter>,
+    file_modification_clock: Option<FileModificationClock>,
+}
+
+impl BacnetServerRuntimeDispatcher {
+    /// durable_commit must atomically persist the candidate Server model and
+    /// the complete audit batch before this dispatcher returns a Write ACK.
+    pub fn new<Resolve, PeerAuthorize, WriteAuthorize, Commit>(
+        device: BacnetServerDevice,
+        resolve_principal: Resolve,
+        authorize_peer: PeerAuthorize,
+        authorize_write: WriteAuthorize,
+        durable_commit: Commit,
+    ) -> Self
+    where
+        Resolve: FnMut(
+                &BacnetServerRpcRequest,
+                &TrustedWorkerIngressBinding,
+            ) -> Result<BacnetWritePrincipal, String>
+            + Send
+            + 'static,
+        PeerAuthorize: FnMut(&BacnetWritePrincipal, &BacnetServerRpcRequest) -> Result<(), String>
+            + Send
+            + 'static,
+        WriteAuthorize:
+            FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send + 'static,
+        Commit: FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        Self {
+            device,
+            resolve_principal: Box::new(resolve_principal),
+            authorize_peer: Box::new(authorize_peer),
+            authorize_write: Box::new(authorize_write),
+            durable_commit: Box::new(durable_commit),
+            file_snapshot: None,
+            authorize_file_write: None,
+            file_write_commit: None,
+            file_descriptor_write_commit: None,
+            file_modification_clock: None,
+        }
+    }
+
+    pub fn device(&self) -> &BacnetServerDevice {
+        &self.device
+    }
+
+    /// Attach the Station-owned FileStore snapshot resolver. The callback must
+    /// resolve the canonical file Ord and return a revision-fenced immutable
+    /// snapshot; it must not accept a Worker-supplied path.
+    pub fn with_file_snapshot_resolver<Resolve>(mut self, resolve: Resolve) -> Self
+    where
+        Resolve:
+            FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String> + Send + 'static,
+    {
+        self.file_snapshot = Some(Box::new(resolve));
+        self
+    }
+
+    /// The callback must recheck the live Authority/Lease and file revision,
+    /// persist the new content, descriptor and audit record atomically, and
+    /// return only after durable success. It must resolve the canonical
+    /// Station file binding, never a Worker-supplied path.
+    /// Bind the concrete Station FileStore. The authorization callback must
+    /// re-check the live Authority and lease for this File object; the clock
+    /// callback supplies the Station-local BACnet Modification_Date.
+    pub fn with_station_file_store<Authorize, Clock>(
+        mut self,
+        store: StationBacnetFileStore,
+        authorize: Authorize,
+        clock: Clock,
+    ) -> Self
+    where
+        Authorize:
+            FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send + 'static,
+        Clock: FnMut() -> (BacnetCalendarDate, BacnetTime) + Send + 'static,
+    {
+        self.authorize_file_write = Some(Box::new(authorize));
+        let modification_clock = std::sync::Arc::new(std::sync::Mutex::new(clock));
+        let snapshot_store = store.clone();
+        let snapshot_device = self.device.clone();
+        self.file_snapshot = Some(Box::new(move |object| {
+            let descriptor = snapshot_device
+                .file_descriptors
+                .objects
+                .values()
+                .find(|descriptor| descriptor.id == object)
+                .ok_or_else(|| "BACnet File descriptor not found".to_owned())?;
+            snapshot_store
+                .load(&descriptor.file)
+                .map(|committed| committed.snapshot)
+                .map_err(|error| format!("Station FileStore load failed: {:?}", error))
+        }));
+        let atomic_clock = modification_clock.clone();
+        let atomic_store = store.clone();
+        self.file_write_commit = Some(Box::new(move |device, principal, snapshot, plan| {
+            let binding = match &plan {
+                BacnetFileWritePlan::Stream { binding, .. }
+                | BacnetFileWritePlan::Record { binding, .. } => binding,
+            };
+            let descriptor = device
+                .file_descriptors
+                .objects
+                .values()
+                .find(|descriptor| descriptor.file == *binding)
+                .ok_or_else(|| "Station BACnet File descriptor binding not found".to_owned())?;
+            let object = descriptor.id;
+            let (date, time) = {
+                let mut clock = atomic_clock
+                    .lock()
+                    .map_err(|_| "Station BACnet clock lock poisoned".to_owned())?;
+                clock()
+            };
+            let candidate = commit_write_file(descriptor, &snapshot, plan.clone(), date, time)
+                .map_err(|error| format!("Station BACnet File transition rejected: {:?}", error))?;
+            atomic_store
+                .commit_atomic_write(
+                    principal,
+                    object,
+                    snapshot.content_revision,
+                    &plan,
+                    candidate,
+                )
+                .map_err(|error| format!("Station BACnet File transaction failed: {:?}", error))
+        }));
+        let descriptor_store = store.clone();
+        self.file_descriptor_write_commit = Some(Box::new(
+            move |principal, expected_revision, candidate, event| {
+                descriptor_store
+                    .commit_descriptor_write(
+                        principal,
+                        event.object,
+                        expected_revision,
+                        candidate,
+                        event,
+                    )
+                    .map_err(|error| {
+                        format!("Station BACnet descriptor transaction failed: {:?}", error)
+                    })
+            },
+        ));
+        self.file_modification_clock = Some(Box::new(move || {
+            modification_clock
+                .lock()
+                .map(|mut clock| (*clock)())
+                .map_err(|_| "Station BACnet clock lock poisoned".to_owned())
+        }));
+        self
+    }
+    pub fn with_atomic_file_write_committer<Commit>(mut self, commit: Commit) -> Self
+    where
+        Commit: FnMut(
+                &BacnetServerDevice,
+                &BacnetWritePrincipal,
+                BacnetFileContentSnapshot,
+                BacnetFileWritePlan,
+            ) -> Result<BacnetFileWriteCommit, String>
+            + Send
+            + 'static,
+    {
+        self.file_write_commit = Some(Box::new(commit));
+        self
+    }
+}
+
+impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
+    fn dispatch(
+        &mut self,
+        runtime: &mut StationRuntime,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+    ) -> BacnetServerRpcResponse {
+        let response = |outcome| BacnetServerRpcResponse {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: request.rpc_id.clone(),
+            invoke_id: request.invoke_id,
+            service: request.service,
+            station_generation: request.station_generation,
+            worker_epoch: request.worker_epoch,
+            outcome,
+        };
+
+        if request.validate().is_err()
+            || runtime.state() != crate::station_runtime::StationRuntimeState::Running
+            || request.station_generation != runtime.generation()
+            || request.station_generation != binding.generation()
+            || request.worker_epoch != binding.epoch()
+        {
+            return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+        }
+
+        // Resolve a BACnet/IP source endpoint to a configured Station principal.
+        // The resolver must check the current peer map and Supervisor lease.
+        let principal = match (self.resolve_principal)(request, binding) {
+            Ok(principal)
+                if principal.station_id == runtime.station_id()
+                    && principal.expected_station_generation == runtime.generation()
+                    && principal.lease_epoch == binding.epoch() =>
+            {
+                principal
+            }
+            _ => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+        };
+        if (self.authorize_peer)(&principal, request).is_err() {
+            return response(BacnetServerRpcOutcome::Error {
+                error_class: 2,
+                error_code: 40,
+            });
+        }
+
+        let service_name = match request.service {
+            BacnetServerRpcService::ReadProperty => "read_property",
+            BacnetServerRpcService::ReadPropertyMultiple => "read_property_multiple",
+            BacnetServerRpcService::WriteProperty => "write_property",
+            BacnetServerRpcService::WritePropertyMultiple => "write_property_multiple",
+            BacnetServerRpcService::AtomicReadFile => {
+                let file_request = match serde_json::from_value::<BacnetFileReadRequest>(
+                    request.decoded_request.clone(),
+                ) {
+                    Ok(value) => value,
+                    Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+                };
+                let object = match file_request {
+                    BacnetFileReadRequest::Stream { object, .. }
+                    | BacnetFileReadRequest::Record { object, .. } => object,
+                };
+                let Some(resolve_snapshot) = self.file_snapshot.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let snapshot = match resolve_snapshot(object) {
+                    Ok(snapshot) => snapshot,
+                    Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+                return match read_file(&self.device, &snapshot, file_request) {
+                    Ok(ack) => match serde_json::to_value(ack) {
+                        Ok(value) => response(BacnetServerRpcOutcome::Ack {
+                            encoded_value: value,
+                        }),
+                        Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                    },
+                    Err(error) => response(map_file_read_error(error)),
+                };
+            }
+            BacnetServerRpcService::AtomicWriteFile => {
+                let apdu_request = match serde_json::from_value::<AtomicWriteFileApduRequest>(
+                    request.decoded_request.clone(),
+                ) {
+                    Ok(value) => value,
+                    Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+                };
+                let object = match &apdu_request {
+                    AtomicWriteFileApduRequest::Stream { object, .. }
+                    | AtomicWriteFileApduRequest::Record { object, .. } => *object,
+                };
+                let Some(resolve_snapshot) = self.file_snapshot.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let snapshot = match resolve_snapshot(object) {
+                    Ok(snapshot) => snapshot,
+                    Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+                if snapshot.binding.station_id != runtime.station_id()
+                    || snapshot.binding.generation != runtime.generation()
+                {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+                let file_request = match apdu_request {
+                    AtomicWriteFileApduRequest::Stream {
+                        object,
+                        start_position,
+                        file_data,
+                    } => BacnetFileWriteRequest::Stream {
+                        object,
+                        start_position,
+                        file_data,
+                        expected_content_revision: snapshot.content_revision,
+                    },
+                    AtomicWriteFileApduRequest::Record {
+                        start_record,
+                        file_record_data,
+                        ..
+                    } => {
+                        // Consume the decoded record fields explicitly: the
+                        // Niagara FileHandler rejects Record Access before
+                        // touching the file, but malformed record payloads
+                        // must still be fully decoded and bounded by serde.
+                        let _record_request = (start_record, file_record_data);
+                        return response(BacnetServerRpcOutcome::Error {
+                            error_class: 5,
+                            error_code: 10,
+                        });
+                    }
+                };
+                let plan = match prepare_write_file(&self.device, &snapshot, file_request) {
+                    Ok(plan) => plan,
+                    Err(error) => return response(map_file_write_error(error)),
+                };
+                let Some(authorize_file_write) = self.authorize_file_write.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                if authorize_file_write(&principal, object).is_err() {
+                    return response(BacnetServerRpcOutcome::Error {
+                        error_class: 2,
+                        error_code: 40,
+                    });
+                }
+                let start_position = match &plan {
+                    BacnetFileWritePlan::Stream { start_position, .. } => *start_position,
+                    BacnetFileWritePlan::Record { .. } => {
+                        return response(BacnetServerRpcOutcome::Error {
+                            error_class: 5,
+                            error_code: 10,
+                        });
+                    }
+                };
+                // No network ACK until the Station adapter has committed the
+                // content, descriptor revision and audit record durably.
+                let Some(commit_file) = self.file_write_commit.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let committed = match commit_file(&self.device, &principal, snapshot, plan) {
+                    Ok(committed) => committed,
+                    Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+                if committed.snapshot.binding.station_id != runtime.station_id()
+                    || committed.snapshot.binding.generation != runtime.generation()
+                    || committed.descriptor.file != committed.snapshot.binding
+                    || committed.descriptor.content_revision != committed.snapshot.content_revision
+                {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+                let Some((_, current)) = self
+                    .device
+                    .file_descriptors
+                    .objects
+                    .iter_mut()
+                    .find(|(_, descriptor)| descriptor.id == object)
+                else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                *current = committed.descriptor.clone();
+                let ack = serde_json::json!({
+                    "object": object,
+                    "file_start_position": start_position,
+                    "content_revision": committed.snapshot.content_revision,
+                });
+                return response(BacnetServerRpcOutcome::Ack { encoded_value: ack });
+            }
+        };
+        let mut decoded = request.decoded_request.clone();
+        let Some(fields) = decoded.as_object_mut() else {
+            return response(BacnetServerRpcOutcome::Reject { reason: 4 });
+        };
+        fields.insert("service".to_owned(), Value::String(service_name.to_owned()));
+        let service_request = match serde_json::from_value::<BacnetServerServiceRequest>(decoded) {
+            Ok(service_request) if service_request.validate_bounds().is_ok() => service_request,
+            _ => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+        };
+
+        if let BacnetServerServiceRequest::WriteProperty {
+            object,
+            property_id,
+            array_index,
+            value,
+            ..
+        } = service_request.clone()
+        {
+            if self
+                .device
+                .file_descriptors
+                .objects
+                .values()
+                .any(|file| file.id == object)
+            {
+                let Some(resolve_snapshot) = self.file_snapshot.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let snapshot = match resolve_snapshot(object) {
+                    Ok(snapshot)
+                        if snapshot.binding.station_id == runtime.station_id()
+                            && snapshot.binding.generation == runtime.generation() =>
+                    {
+                        snapshot
+                    }
+                    _ => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+                let Some(clock) = self.file_modification_clock.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let modification = match clock() {
+                    Ok(modification) => modification,
+                    Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+                let Some(authorize_file_write) = self.authorize_file_write.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let mut audit_event = None;
+                let candidate = match write_file_descriptor_property(
+                    &self.device,
+                    &snapshot,
+                    &principal,
+                    BacnetFileDescriptorWriteRequest {
+                        object,
+                        property_id,
+                        array_index,
+                        value,
+                    },
+                    modification,
+                    |authorization| authorize_file_write(&principal, authorization.object),
+                    |event| {
+                        audit_event = Some(event.clone());
+                        Ok(())
+                    },
+                ) {
+                    Ok(candidate) => candidate,
+                    Err(error) => return response(map_file_descriptor_write_error(error)),
+                };
+                let Some(event) = audit_event else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let Some(commit_descriptor) = self.file_descriptor_write_commit.as_mut() else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                let committed = match commit_descriptor(
+                    &principal,
+                    snapshot.content_revision,
+                    candidate,
+                    event,
+                ) {
+                    Ok(committed) => committed,
+                    Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+                if committed.snapshot.binding.station_id != runtime.station_id()
+                    || committed.snapshot.binding.generation != runtime.generation()
+                    || committed.descriptor.file != committed.snapshot.binding
+                    || committed.descriptor.content_revision != committed.snapshot.content_revision
+                {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+                let Some((_, current)) = self
+                    .device
+                    .file_descriptors
+                    .objects
+                    .iter_mut()
+                    .find(|(_, descriptor)| descriptor.id == object)
+                else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
+                *current = committed.descriptor.clone();
+                return response(BacnetServerRpcOutcome::Ack {
+                    encoded_value: serde_json::json!({
+                        "service_ack": "file_descriptor_write_property",
+                        "object": object,
+                        "property_id": property_id,
+                        "content_revision": committed.snapshot.content_revision,
+                    }),
+                });
+            }
+        }
+
+        // File descriptor WriteProperty has a dedicated Station FileStore
+        // transaction above. WPM currently commits only the point export table;
+        // never let a File item fall through that path and ACK without persisting
+        // its descriptor/content/audit envelope atomically.
+        if let BacnetServerServiceRequest::WritePropertyMultiple { writes } = &service_request {
+            if writes.iter().any(|write| {
+                self.device
+                    .file_descriptors
+                    .objects
+                    .values()
+                    .any(|descriptor| descriptor.id == write.object)
+            }) {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            }
+        }
+
+        let is_write = matches!(
+            service_request,
+            BacnetServerServiceRequest::WriteProperty { .. }
+                | BacnetServerServiceRequest::WritePropertyMultiple { .. }
+        );
+        let mut candidate = self.device.clone();
+        let mut audit_events = Vec::new();
+        let dispatch_result = dispatch_server_service(
+            &mut candidate,
+            &principal,
+            service_request,
+            |authorization| (self.authorize_write)(authorization),
+            |events| {
+                audit_events = events.to_vec();
+                Ok(())
+            },
+        );
+        let ack = match dispatch_result {
+            Ok(ack) => ack,
+            Err(error) => return response(map_service_error(error)),
+        };
+
+        if is_write {
+            if audit_events.is_empty() || (self.durable_commit)(&candidate, &audit_events).is_err()
+            {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            }
+            self.device = candidate;
+        }
+        match serde_json::to_value(ack) {
+            Ok(value) => response(BacnetServerRpcOutcome::Ack {
+                encoded_value: value,
+            }),
+            Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+        }
+    }
+}
+
+fn map_file_descriptor_write_error(
+    error: avic_engineering_core::bacnet_server_write::BacnetServerWriteError,
+) -> BacnetServerRpcOutcome {
+    use avic_engineering_core::bacnet_server_write::BacnetServerWriteError as WriteError;
+    match error {
+        WriteError::UnknownFileObject => BacnetServerRpcOutcome::Error {
+            error_class: 1,
+            error_code: 1000,
+        },
+        WriteError::ArrayIndexNotSupported => BacnetServerRpcOutcome::Error {
+            error_class: 2,
+            error_code: 50,
+        },
+        WriteError::FileReadOnly | WriteError::FilePropertyNotWritable => {
+            BacnetServerRpcOutcome::Error {
+                error_class: 2,
+                error_code: 40,
+            }
+        }
+        WriteError::InvalidFileValue => BacnetServerRpcOutcome::Error {
+            error_class: 2,
+            error_code: 37,
+        },
+        WriteError::UnknownFileProperty => BacnetServerRpcOutcome::Error {
+            error_class: 2,
+            error_code: 32,
+        },
+        WriteError::FileStoreIo => BacnetServerRpcOutcome::Error {
+            error_class: 0,
+            error_code: 25,
+        },
+        WriteError::AuthorizationDenied(_) => BacnetServerRpcOutcome::Error {
+            error_class: 2,
+            error_code: 40,
+        },
+        WriteError::FileTransfer(_)
+        | WriteError::InvalidStationFence
+        | WriteError::InvalidPrincipal
+        | WriteError::AuditUnavailable(_)
+        | WriteError::Server(_)
+        | WriteError::TooManyProperties
+        | WriteError::UnsupportedProperty => BacnetServerRpcOutcome::Abort { reason: 0 },
+    }
+}
+
+fn map_file_write_error(error: BacnetFileTransferError) -> BacnetServerRpcOutcome {
+    match error {
+        BacnetFileTransferError::UnknownFile => BacnetServerRpcOutcome::Error {
+            error_class: 1,
+            error_code: 31,
+        },
+        BacnetFileTransferError::AccessMethodMismatch => BacnetServerRpcOutcome::Error {
+            error_class: 5,
+            error_code: 10,
+        },
+        BacnetFileTransferError::NegativeOffsetUnsupported
+        | BacnetFileTransferError::InvalidRange => BacnetServerRpcOutcome::Error {
+            error_class: 5,
+            error_code: 11,
+        },
+        // Niagara FileHandler forwards the descriptor's device/file I/O error.
+        BacnetFileTransferError::ReadOnly => BacnetServerRpcOutcome::Error {
+            error_class: 5,
+            error_code: 5,
+        },
+        BacnetFileTransferError::TransferTooLarge => BacnetServerRpcOutcome::Reject { reason: 6 },
+        BacnetFileTransferError::InvalidDescriptor
+        | BacnetFileTransferError::StaleBinding
+        | BacnetFileTransferError::StaleContentRevision
+        | BacnetFileTransferError::InvalidSnapshot
+        | BacnetFileTransferError::RevisionExhausted => BacnetServerRpcOutcome::Abort { reason: 0 },
+    }
+}
+
+fn map_file_read_error(error: BacnetFileTransferError) -> BacnetServerRpcOutcome {
+    match error {
+        BacnetFileTransferError::UnknownFile => BacnetServerRpcOutcome::Error {
+            error_class: 1,
+            error_code: 31,
+        },
+        BacnetFileTransferError::AccessMethodMismatch => BacnetServerRpcOutcome::Error {
+            error_class: 5,
+            error_code: 10,
+        },
+        BacnetFileTransferError::NegativeOffsetUnsupported
+        | BacnetFileTransferError::InvalidRange => BacnetServerRpcOutcome::Error {
+            error_class: 5,
+            error_code: 11,
+        },
+        BacnetFileTransferError::TransferTooLarge => BacnetServerRpcOutcome::Reject { reason: 6 },
+        BacnetFileTransferError::InvalidDescriptor
+        | BacnetFileTransferError::StaleBinding
+        | BacnetFileTransferError::StaleContentRevision
+        | BacnetFileTransferError::ReadOnly
+        | BacnetFileTransferError::InvalidSnapshot
+        | BacnetFileTransferError::RevisionExhausted => BacnetServerRpcOutcome::Abort { reason: 0 },
+    }
+}
+
+fn map_service_error(error: BacnetServerServiceError) -> BacnetServerRpcOutcome {
+    use avic_engineering_core::bacnet_server_read::BacnetReadPropertyError as ReadError;
+    use avic_engineering_core::bacnet_server_write::BacnetServerWriteError as WriteError;
+
+    let pair = match error {
+        BacnetServerServiceError::ReadProperty(ReadError::InvalidDeviceObject)
+        | BacnetServerServiceError::ReadProperty(ReadError::UnknownObject) => Some((1, 31)),
+        BacnetServerServiceError::ReadProperty(ReadError::UnknownProperty) => Some((2, 32)),
+        BacnetServerServiceError::ReadProperty(ReadError::InvalidArrayIndex) => Some((2, 42)),
+        BacnetServerServiceError::ReadProperty(ReadError::NonFiniteValue)
+        | BacnetServerServiceError::ReadProperty(ReadError::ValueOutOfRange) => Some((2, 37)),
+        BacnetServerServiceError::WriteProperty(WriteError::UnsupportedProperty) => Some((2, 40)),
+        BacnetServerServiceError::WriteProperty(WriteError::ArrayIndexNotSupported) => {
+            Some((2, 50))
+        }
+        BacnetServerServiceError::WriteProperty(WriteError::AuthorizationDenied(_)) => {
+            Some((2, 40))
+        }
+        BacnetServerServiceError::WriteProperty(WriteError::Server(
+            avic_engineering_core::bacnet_server_contract::BacnetServerError::UnknownObject,
+        )) => Some((1, 31)),
+        BacnetServerServiceError::WriteProperty(WriteError::Server(
+            avic_engineering_core::bacnet_server_contract::BacnetServerError::PropertyNotWritable,
+        )) => Some((2, 40)),
+        BacnetServerServiceError::WriteProperty(WriteError::Server(
+            avic_engineering_core::bacnet_server_contract::BacnetServerError::InvalidPriority
+            | avic_engineering_core::bacnet_server_contract::BacnetServerError::ValueTypeMismatch
+            | avic_engineering_core::bacnet_server_contract::BacnetServerError::NonFiniteReal,
+        )) => Some((2, 37)),
+        _ => None,
+    };
+    match pair {
+        Some((error_class, error_code)) => BacnetServerRpcOutcome::Error {
+            error_class,
+            error_code,
+        },
+        None => BacnetServerRpcOutcome::Abort { reason: 0 },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
+
+    #[test]
+    fn atomic_write_apdu_payload_uses_station_revision_not_client_revision() {
+        let parsed = serde_json::from_value::<AtomicWriteFileApduRequest>(serde_json::json!({
+            "access": "stream",
+            "object": { "object_type": 10, "instance": 5 },
+            "start_position": 3,
+            "file_data": [1, 2, 3]
+        }))
+        .expect("valid stream request");
+        assert!(matches!(
+            parsed,
+            AtomicWriteFileApduRequest::Stream {
+                start_position: 3,
+                file_data,
+                ..
+            } if file_data == vec![1, 2, 3]
+        ));
+    }
+
+    #[test]
+    fn atomic_write_apdu_rejects_worker_or_client_revision_and_unknown_fields() {
+        let with_revision =
+            serde_json::from_value::<AtomicWriteFileApduRequest>(serde_json::json!({
+                "access": "stream",
+                "object": { "object_type": 10, "instance": 5 },
+                "start_position": 0,
+                "file_data": [1],
+                "expected_content_revision": 9
+            }));
+        assert!(with_revision.is_err());
+
+        let with_unknown =
+            serde_json::from_value::<AtomicWriteFileApduRequest>(serde_json::json!({
+                "access": "stream",
+                "object": { "object_type": 10, "instance": 5 },
+                "start_position": 0,
+                "file_data": [1],
+                "path": "/tmp/attacker-controlled"
+            }));
+        assert!(with_unknown.is_err());
+    }
+
+    #[test]
+    fn atomic_write_record_access_decodes_but_remains_unsupported_like_niagara() {
+        let parsed = serde_json::from_value::<AtomicWriteFileApduRequest>(serde_json::json!({
+            "access": "record",
+            "object": { "object_type": 10, "instance": 5 },
+            "start_record": 0,
+            "file_record_data": [[1, 2], [3, 4]]
+        }));
+        assert!(matches!(
+            parsed,
+            Ok(AtomicWriteFileApduRequest::Record {
+                start_record: 0,
+                file_record_data,
+                ..
+            }) if file_record_data.len() == 2
+        ));
+    }
+
+    #[test]
+    fn niagara_atomic_file_read_errors_keep_protocol_error_mapping() {
+        assert_eq!(
+            map_file_read_error(BacnetFileTransferError::UnknownFile),
+            BacnetServerRpcOutcome::Error {
+                error_class: 1,
+                error_code: 31,
+            }
+        );
+        assert_eq!(
+            map_file_read_error(BacnetFileTransferError::AccessMethodMismatch),
+            BacnetServerRpcOutcome::Error {
+                error_class: 5,
+                error_code: 10,
+            }
+        );
+        assert_eq!(
+            map_file_read_error(BacnetFileTransferError::InvalidRange),
+            BacnetServerRpcOutcome::Error {
+                error_class: 5,
+                error_code: 11,
+            }
+        );
+        assert_eq!(
+            map_file_read_error(BacnetFileTransferError::TransferTooLarge),
+            BacnetServerRpcOutcome::Reject { reason: 6 }
+        );
+        assert_eq!(
+            map_file_read_error(BacnetFileTransferError::StaleContentRevision),
+            BacnetServerRpcOutcome::Abort { reason: 0 }
+        );
+    }
+
+    #[test]
+    fn niagara_atomic_file_write_errors_keep_protocol_error_mapping() {
+        assert_eq!(
+            map_file_write_error(BacnetFileTransferError::UnknownFile),
+            BacnetServerRpcOutcome::Error {
+                error_class: 1,
+                error_code: 31,
+            }
+        );
+        assert_eq!(
+            map_file_write_error(BacnetFileTransferError::AccessMethodMismatch),
+            BacnetServerRpcOutcome::Error {
+                error_class: 5,
+                error_code: 10,
+            }
+        );
+        assert_eq!(
+            map_file_write_error(BacnetFileTransferError::InvalidRange),
+            BacnetServerRpcOutcome::Error {
+                error_class: 5,
+                error_code: 11,
+            }
+        );
+        assert_eq!(
+            map_file_write_error(BacnetFileTransferError::ReadOnly),
+            BacnetServerRpcOutcome::Error {
+                error_class: 5,
+                error_code: 5,
+            }
+        );
+        assert_eq!(
+            map_file_write_error(BacnetFileTransferError::TransferTooLarge),
+            BacnetServerRpcOutcome::Reject { reason: 6 }
+        );
+        assert_eq!(
+            map_file_write_error(BacnetFileTransferError::StaleBinding),
+            BacnetServerRpcOutcome::Abort { reason: 0 }
+        );
+    }
+
+    #[test]
+    fn internal_store_failures_never_become_protocol_success() {
+        let mapped = map_service_error(BacnetServerServiceError::WriteProperty(
+            BacnetServerWriteError::AuditUnavailable("store offline".into()),
+        ));
+        assert_eq!(mapped, BacnetServerRpcOutcome::Abort { reason: 0 });
+        assert_eq!(
+            map_service_error(BacnetServerServiceError::ReadProperty(
+                avic_engineering_core::bacnet_server_read::BacnetReadPropertyError::UnknownProperty,
+            )),
+            BacnetServerRpcOutcome::Error {
+                error_class: 2,
+                error_code: 32,
+            }
+        );
+    }
+}

@@ -6,6 +6,10 @@
 //! or accepts physical command payloads. Platform endpoint threads must submit
 //! bounded decoded telemetry events through this owner's client.
 
+use crate::bacnet_server_rpc::{
+    BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
+    BACNET_SERVER_RPC_SCHEMA_VERSION,
+};
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_PROTOCOL_VERSION, MAX_CONTROL_FRAME_BYTES,
@@ -153,6 +157,11 @@ enum Command {
         list: NiagaraPollList,
         response: SyncSender<Result<(), crate::station_runtime::StationFbdError>>,
     },
+    BacnetServerRpc {
+        request: BacnetServerRpcRequest,
+        binding: TrustedWorkerIngressBinding,
+        response: SyncSender<Result<BacnetServerRpcResponse, StationDataPlaneError>>,
+    },
     RuntimeIdentity {
         response: SyncSender<StationRuntimeIdentitySnapshot>,
     },
@@ -246,6 +255,11 @@ impl HostStationRuntimeControlAdapter {
     pub fn monotonic_clock(&self) -> StationMonotonicClock {
         self.client.monotonic_clock()
     }
+
+    /// Clone the bounded Station owner handle for the shared Worker receive pump.
+    pub fn station_control_client(&self) -> StationRuntimeControlClient {
+        self.client.clone()
+    }
 }
 
 impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeControlAdapter {
@@ -334,6 +348,19 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
     }
 }
 
+/// Runs only on the Station Runtime owner thread. Implementations must
+/// read/write the canonical Station BACnet model, authorize with trusted
+/// Station security context, and durably commit write + audit before returning
+/// an ACK outcome. A Worker packet never supplies the principal or lease.
+pub trait BacnetServerRpcDispatcher: Send {
+    fn dispatch(
+        &mut self,
+        runtime: &mut StationRuntime,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+    ) -> BacnetServerRpcResponse;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StationDataPlaneError {
     InvalidRequest,
@@ -372,6 +399,32 @@ impl From<RuntimeControlError> for StationControlServiceError {
 }
 
 impl StationRuntimeControlClient {
+    /// Submit one authenticated BACnet server APDU to the single Station owner.
+    /// The caller cannot supply a principal; the owner rechecks the live binding.
+    pub fn dispatch_bacnet_server_rpc(
+        &self,
+        request: BacnetServerRpcRequest,
+        binding: TrustedWorkerIngressBinding,
+        timeout: Duration,
+    ) -> Result<BacnetServerRpcResponse, StationDataPlaneError> {
+        if timeout.is_zero()
+            || request.validate().is_err()
+            || request.station_generation != binding.generation()
+            || request.worker_epoch != binding.epoch()
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::BacnetServerRpc {
+            request,
+            binding,
+            response: response_tx,
+        })?;
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
+    }
+
     /// Niagara forceRead/pollNow entry point. The Station owner validates and
     /// queues the complete device-scoped PollList on its priority DIBS stack.
     pub fn queue_bacnet_poll_now(
@@ -986,6 +1039,24 @@ impl StationRuntimeControlService {
     /// Transfer exclusive mutable ownership of a started StationRuntime and
     /// its bounded WorkerIngressHub to one dedicated owner thread.
     pub fn start(runtime: StationRuntime, clock: StationMonotonicClock) -> io::Result<Self> {
+        Self::start_inner(runtime, clock, None)
+    }
+
+    /// Start with a Station-owned BACnet server dispatcher. The dispatcher is
+    /// moved into the owner thread and is never called from a C Worker thread.
+    pub fn start_with_bacnet_server_dispatcher(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        dispatcher: Box<dyn BacnetServerRpcDispatcher>,
+    ) -> io::Result<Self> {
+        Self::start_inner(runtime, clock, Some(dispatcher))
+    }
+
+    fn start_inner(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
+    ) -> io::Result<Self> {
         if runtime.state() != StationRuntimeState::Running {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -1009,6 +1080,7 @@ impl StationRuntimeControlService {
                     receiver,
                     thread_clock,
                     thread_pending_bacnet_polls,
+                    dispatcher,
                 )
             })?;
         Ok(Self {
@@ -1098,6 +1170,7 @@ fn run_owner(
     receiver: Receiver<Command>,
     clock: StationMonotonicClock,
     pending_bacnet_polls: PendingBacnetPollQueue,
+    mut bacnet_server_dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
 ) {
     loop {
         let wait = runtime
@@ -1338,6 +1411,49 @@ fn run_owner(
                     deployment_identity: runtime.deployment_identity().cloned(),
                     points,
                 });
+            }
+            Command::BacnetServerRpc {
+                request,
+                binding,
+                response,
+            } => {
+                let active =
+                    runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
+                let binding_is_current = active.as_ref().is_some_and(|current| {
+                    current.worker_id() == binding.worker_id()
+                        && current.generation() == binding.generation()
+                        && current.epoch() == binding.epoch()
+                        && current.process_identity() == binding.process_identity()
+                        && current.endpoint_identity() == binding.endpoint_identity()
+                });
+                let result = if runtime.state() != StationRuntimeState::Running
+                    || request.station_generation != runtime.generation()
+                    || request.station_generation != binding.generation()
+                    || request.worker_epoch != binding.epoch()
+                    || !binding_is_current
+                    || request.validate().is_err()
+                {
+                    Err(StationDataPlaneError::NoActiveBinding)
+                } else {
+                    let decision = match bacnet_server_dispatcher.as_mut() {
+                        Some(dispatcher) => dispatcher.dispatch(&mut runtime, &request, &binding),
+                        None => BacnetServerRpcResponse {
+                            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+                            rpc_id: request.rpc_id.clone(),
+                            invoke_id: request.invoke_id,
+                            service: request.service,
+                            station_generation: request.station_generation,
+                            worker_epoch: request.worker_epoch,
+                            outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
+                        },
+                    };
+                    if decision.validate_for(&request).is_ok() {
+                        Ok(decision)
+                    } else {
+                        Err(StationDataPlaneError::InvalidRequest)
+                    }
+                };
+                let _ = response.send(result);
             }
             Command::RuntimeIdentity { response } => {
                 let snapshot = StationRuntimeIdentitySnapshot {
