@@ -355,3 +355,20 @@ AVIC implements the engineering-side Present_Value write path in `bacnet_server_
 The batch transaction is an AVIC safety policy; it is not a claim that Niagara's internal implementation uses the same database transaction mechanism.
 
 **Boundary:** this is not yet a network service implementation. The C Worker still needs confirmed-service APDU decode/dispatch, BACnet SimpleACK/Error encoding, segmentation/retry handling, and a narrow IPC callback carrying the decoded request to Rust. The Worker must not make authorization decisions, persist audit records, mutate Station points, or own the priority array.
+
+
+## Rust confirmed-service dispatch boundary
+
+A typed Rust service router now composes the existing Device/Object property resolver and command gate. Its decoded request envelope covers ReadProperty, ReadPropertyMultiple, WriteProperty and WritePropertyMultiple. It enforces bounded RPM object/property fan-out and bounded WPM item count before dispatch, preserves per-property RPM outcomes, and returns typed Rust ACK models for the C protocol layer to encode.
+
+The envelope deliberately contains no principal ID, Station ID, generation, lease epoch, authorization boolean, or audit payload. Those values are supplied by the trusted Rust Runtime from the active Worker/Station session. Write dispatch still passes through the Rust authority callback and audit-before-commit transaction; C-decoded packet fields cannot manufacture command authority. Regression tests cover envelope round-trip, unknown authority fields, empty and oversized RPM/WPM requests.
+
+### Confirmed C Worker integration gap — inspected, not assumed
+
+At the current BACnet Worker source, startup registers client-side confirmed-ACK callbacks for outbound ReadProperty, ReadPropertyMultiple and ReadRange requests. It does not register inbound confirmed-service request handlers for ReadProperty, RPM, WriteProperty, WPM, SubscribeCOV or ReadRange. The existing Worker therefore remains a BACnet client/engineering discovery transport, not a BACnet Server APDU endpoint.
+
+The pinned upstream BACnet stack exposes server handlers, but its stock ReadProperty and WritePropertyMultiple implementations call the stack's Device_Read_Property / Device_Write_Property functions directly. AVIC must not wire those stock callbacks as-is: that would put object resolution or command mutation inside the C stack and bypass the Rust-owned Station model, authorization, priority arbitration and audit gate. The correct integration is a BACnet-only server callback/IPC adapter: decode the confirmed request in C, submit a bounded typed request to Rust with trusted session context bound outside the APDU, receive a typed result/error, then encode the corresponding BACnet ACK/Error in C. No C-side fallback may serve a local duplicate object database.
+
+The shared Worker Data Plane v1 currently defines HELLO, READY, TELEMETRY_BATCH, ACK and NACK frame kinds; its Rust ingress hub is a bounded telemetry admission path, not a general request/response command RPC. The new service router is therefore a Rust service boundary, not a claim that the existing telemetry transport already carries BACnet server requests. A separate, explicitly versioned BACnet server IPC contract and authenticated request/response transport are still required before enabling APDU handlers.
+
+**Current status:** Rust service dispatch boundary implemented; C inbound APDU registration and authenticated C↔Rust service IPC not implemented. BACnet server is not yet complete or interoperable. No other protocol implementation is changed by this slice.
