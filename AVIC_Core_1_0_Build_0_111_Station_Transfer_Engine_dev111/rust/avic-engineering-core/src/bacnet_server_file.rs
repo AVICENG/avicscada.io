@@ -6,8 +6,8 @@
 //! file bytes; WriteFile returns a revision-fenced Station-store plan.
 
 use crate::bacnet_server_contract::{
-    BacnetObjectId, BacnetServerDevice, BacnetServerFileAccessMethod,
-    BacnetServerFileBinding, BacnetServerFileDescriptor,
+    BacnetObjectId, BacnetServerDevice, BacnetServerFileAccessMethod, BacnetServerFileBinding,
+    BacnetServerFileDescriptor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,8 +25,16 @@ pub struct BacnetFileContentSnapshot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "access", rename_all = "snake_case")]
 pub enum BacnetFileReadRequest {
-    Stream { object: BacnetObjectId, start_position: i32, requested_octet_count: u32 },
-    Record { object: BacnetObjectId, start_record: i32, requested_record_count: u32 },
+    Stream {
+        object: BacnetObjectId,
+        start_position: i32,
+        requested_octet_count: u32,
+    },
+    Record {
+        object: BacnetObjectId,
+        start_record: i32,
+        requested_record_count: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,7 +110,10 @@ fn file_descriptor(
     device: &BacnetServerDevice,
     object: BacnetObjectId,
 ) -> Result<&BacnetServerFileDescriptor, BacnetFileTransferError> {
-    device.file_descriptors.objects.values()
+    device
+        .file_descriptors
+        .objects
+        .values()
         .find(|file| file.id == object)
         .ok_or(BacnetFileTransferError::UnknownFile)
 }
@@ -111,7 +122,8 @@ fn validate_snapshot(
     file: &BacnetServerFileDescriptor,
     snapshot: &BacnetFileContentSnapshot,
 ) -> Result<(), BacnetFileTransferError> {
-    file.validate().map_err(|_| BacnetFileTransferError::InvalidDescriptor)?;
+    file.validate()
+        .map_err(|_| BacnetFileTransferError::InvalidDescriptor)?;
     if file.file != snapshot.binding {
         return Err(BacnetFileTransferError::StaleBinding);
     }
@@ -130,7 +142,10 @@ fn validate_snapshot(
             Err(BacnetFileTransferError::InvalidSnapshot)
         }
         BacnetServerFileAccessMethod::Record
-            if snapshot.records.as_ref().is_some_and(|records| records.iter().any(Vec::is_empty)) =>
+            if snapshot
+                .records
+                .as_ref()
+                .is_some_and(|records| records.iter().any(Vec::is_empty)) =>
         {
             Err(BacnetFileTransferError::InvalidSnapshot)
         }
@@ -164,12 +179,19 @@ pub fn read_file(
     let file = file_descriptor(device, object)?;
     validate_snapshot(file, snapshot)?;
     match request {
-        BacnetFileReadRequest::Stream { start_position, requested_octet_count, .. } => {
+        BacnetFileReadRequest::Stream {
+            start_position,
+            requested_octet_count,
+            ..
+        } => {
             if file.access_method != BacnetServerFileAccessMethod::Stream {
                 return Err(BacnetFileTransferError::AccessMethodMismatch);
             }
             let (start, count) = checked_window(start_position, requested_octet_count)?;
-            let bytes = snapshot.stream_data.as_ref().ok_or(BacnetFileTransferError::InvalidSnapshot)?;
+            let bytes = snapshot
+                .stream_data
+                .as_ref()
+                .ok_or(BacnetFileTransferError::InvalidSnapshot)?;
             if start > bytes.len() {
                 return Err(BacnetFileTransferError::InvalidRange);
             }
@@ -182,12 +204,19 @@ pub fn read_file(
                 content_revision: snapshot.content_revision,
             })
         }
-        BacnetFileReadRequest::Record { start_record, requested_record_count, .. } => {
+        BacnetFileReadRequest::Record {
+            start_record,
+            requested_record_count,
+            ..
+        } => {
             if file.access_method != BacnetServerFileAccessMethod::Record {
                 return Err(BacnetFileTransferError::AccessMethodMismatch);
             }
             let (start, count) = checked_window(start_record, requested_record_count)?;
-            let records = snapshot.records.as_ref().ok_or(BacnetFileTransferError::InvalidSnapshot)?;
+            let records = snapshot
+                .records
+                .as_ref()
+                .ok_or(BacnetFileTransferError::InvalidSnapshot)?;
             if start > records.len() {
                 return Err(BacnetFileTransferError::InvalidRange);
             }
@@ -221,7 +250,10 @@ pub fn prepare_write_file(
     }
     match request {
         BacnetFileWriteRequest::Stream {
-            start_position, file_data, expected_content_revision, ..
+            start_position,
+            file_data,
+            expected_content_revision,
+            ..
         } => {
             if file.access_method != BacnetServerFileAccessMethod::Stream {
                 return Err(BacnetFileTransferError::AccessMethodMismatch);
@@ -236,7 +268,10 @@ pub fn prepare_write_file(
                 return Err(BacnetFileTransferError::NegativeOffsetUnsupported);
             }
             let start = start_position as usize;
-            let current = snapshot.stream_data.as_ref().ok_or(BacnetFileTransferError::InvalidSnapshot)?;
+            let current = snapshot
+                .stream_data
+                .as_ref()
+                .ok_or(BacnetFileTransferError::InvalidSnapshot)?;
             if start > current.len() {
                 return Err(BacnetFileTransferError::InvalidRange);
             }
@@ -251,7 +286,10 @@ pub fn prepare_write_file(
             })
         }
         BacnetFileWriteRequest::Record {
-            start_record, file_record_data, expected_content_revision, ..
+            start_record,
+            file_record_data,
+            expected_content_revision,
+            ..
         } => {
             if file.access_method != BacnetServerFileAccessMethod::Record {
                 return Err(BacnetFileTransferError::AccessMethodMismatch);
@@ -268,7 +306,10 @@ pub fn prepare_write_file(
                 return Err(BacnetFileTransferError::NegativeOffsetUnsupported);
             }
             let start = start_record as usize;
-            let current = snapshot.records.as_ref().ok_or(BacnetFileTransferError::InvalidSnapshot)?;
+            let current = snapshot
+                .records
+                .as_ref()
+                .ok_or(BacnetFileTransferError::InvalidSnapshot)?;
             if start > current.len() {
                 return Err(BacnetFileTransferError::InvalidRange);
             }
@@ -296,18 +337,31 @@ mod tests {
     fn fixture(
         access_method: BacnetServerFileAccessMethod,
         read_only: bool,
-    ) -> (BacnetServerDevice, BacnetFileContentSnapshot, BacnetObjectId) {
+    ) -> (
+        BacnetServerDevice,
+        BacnetFileContentSnapshot,
+        BacnetObjectId,
+    ) {
         let binding = BacnetServerFileBinding {
             station_id: "station-1".into(),
             file_id: "backup.station".into(),
             generation: 7,
         };
-        let stream_data = (access_method == BacnetServerFileAccessMethod::Stream)
-            .then(|| b"abcdefghij".to_vec());
+        let stream_data =
+            (access_method == BacnetServerFileAccessMethod::Stream).then(|| b"abcdefghij".to_vec());
         let records = (access_method == BacnetServerFileAccessMethod::Record)
             .then(|| vec![b"one".to_vec(), b"two".to_vec(), b"three".to_vec()]);
-        let file_size = stream_data.as_ref().map(|bytes| bytes.len() as u64)
-            .unwrap_or_else(|| records.as_ref().unwrap().iter().map(|r| r.len() as u64).sum());
+        let file_size = stream_data
+            .as_ref()
+            .map(|bytes| bytes.len() as u64)
+            .unwrap_or_else(|| {
+                records
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .map(|record| record.len() as u64)
+                    .sum()
+            });
         let mut device = BacnetServerDevice {
             device_instance: 100,
             object_name: "AVIC-BACnet-Server".into(),
@@ -329,18 +383,24 @@ mod tests {
             schedule_exports: Default::default(),
             history_exports: Default::default(),
         };
-        let object = BacnetObjectId { object_type: 10, instance: 5 };
-        device.file_descriptors.insert(BacnetServerFileDescriptor {
-            id: object,
-            object_name: "StationBackup".into(),
-            description: "Station backup".into(),
-            file: binding.clone(),
-            access_method,
-            read_only,
-            file_size,
-            content_revision: 3,
-            folder_id: None,
-        }).unwrap();
+        let object = BacnetObjectId {
+            object_type: 10,
+            instance: 5,
+        };
+        device
+            .file_descriptors
+            .insert(BacnetServerFileDescriptor {
+                id: object,
+                object_name: "StationBackup".into(),
+                description: "Station backup".into(),
+                file: binding.clone(),
+                access_method,
+                read_only,
+                file_size,
+                content_revision: 3,
+                folder_id: None,
+            })
+            .unwrap();
         (
             device,
             BacnetFileContentSnapshot {
@@ -355,74 +415,179 @@ mod tests {
 
     #[test]
     fn reads_stream_window_and_reports_eof() {
-        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, true);
-        let ack = read_file(&device, &snapshot, BacnetFileReadRequest::Stream {
-            object, start_position: 3, requested_octet_count: 4,
-        }).unwrap();
-        assert_eq!(ack, BacnetFileReadAck::Stream {
-            object, file_start_position: 3, file_data: b"defg".to_vec(),
-            end_of_file: false, content_revision: 3,
-        });
-        let eof = read_file(&device, &snapshot, BacnetFileReadRequest::Stream {
-            object, start_position: 8, requested_octet_count: 8,
-        }).unwrap();
-        assert!(matches!(eof, BacnetFileReadAck::Stream { file_data, end_of_file: true, .. } if file_data == b"ij"));
+        let (device, snapshot, object) =
+            fixture(BacnetServerFileAccessMethod::Stream, true);
+        let ack = read_file(
+            &device,
+            &snapshot,
+            BacnetFileReadRequest::Stream {
+                object,
+                start_position: 3,
+                requested_octet_count: 4,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            ack,
+            BacnetFileReadAck::Stream {
+                object,
+                file_start_position: 3,
+                file_data: b"defg".to_vec(),
+                end_of_file: false,
+                content_revision: 3,
+            }
+        );
+        let eof = read_file(
+            &device,
+            &snapshot,
+            BacnetFileReadRequest::Stream {
+                object,
+                start_position: 8,
+                requested_octet_count: 8,
+            },
+        )
+        .unwrap();
+        assert!(
+            matches!(eof, BacnetFileReadAck::Stream { file_data, end_of_file: true, .. } if file_data == b"ij")
+        );
     }
 
     #[test]
     fn reads_records_without_flattening_record_boundaries() {
-        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Record, true);
-        let ack = read_file(&device, &snapshot, BacnetFileReadRequest::Record {
-            object, start_record: 1, requested_record_count: 2,
-        }).unwrap();
-        assert_eq!(ack, BacnetFileReadAck::Record {
-            object, file_start_record: 1,
-            file_record_data: vec![b"two".to_vec(), b"three".to_vec()],
-            end_of_file: true, content_revision: 3,
-        });
+        let (device, snapshot, object) =
+            fixture(BacnetServerFileAccessMethod::Record, true);
+        let ack = read_file(
+            &device,
+            &snapshot,
+            BacnetFileReadRequest::Record {
+                object,
+                start_record: 1,
+                requested_record_count: 2,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            ack,
+            BacnetFileReadAck::Record {
+                object,
+                file_start_record: 1,
+                file_record_data: vec![b"two".to_vec(), b"three".to_vec()],
+                end_of_file: true,
+                content_revision: 3,
+            }
+        );
     }
 
     #[test]
     fn rejects_stale_binding_wrong_access_and_invalid_windows() {
-        let (device, mut snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, true);
+        let (device, mut snapshot, object) =
+            fixture(BacnetServerFileAccessMethod::Stream, true);
         snapshot.binding.generation = 6;
-        assert_eq!(read_file(&device, &snapshot, BacnetFileReadRequest::Stream {
-            object, start_position: 0, requested_octet_count: 1,
-        }), Err(BacnetFileTransferError::StaleBinding));
-        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, true);
-        assert_eq!(read_file(&device, &snapshot, BacnetFileReadRequest::Record {
-            object, start_record: 0, requested_record_count: 1,
-        }), Err(BacnetFileTransferError::AccessMethodMismatch));
-        assert_eq!(read_file(&device, &snapshot, BacnetFileReadRequest::Stream {
-            object, start_position: -1, requested_octet_count: 1,
-        }), Err(BacnetFileTransferError::NegativeOffsetUnsupported));
-        assert_eq!(read_file(&device, &snapshot, BacnetFileReadRequest::Stream {
-            object, start_position: 0, requested_octet_count: 0,
-        }), Err(BacnetFileTransferError::ZeroLengthTransfer));
+        assert_eq!(
+            read_file(
+                &device,
+                &snapshot,
+                BacnetFileReadRequest::Stream {
+                    object,
+                    start_position: 0,
+                    requested_octet_count: 1,
+                }
+            ),
+            Err(BacnetFileTransferError::StaleBinding)
+        );
+        let (device, snapshot, object) =
+            fixture(BacnetServerFileAccessMethod::Stream, true);
+        assert_eq!(
+            read_file(
+                &device,
+                &snapshot,
+                BacnetFileReadRequest::Record {
+                    object,
+                    start_record: 0,
+                    requested_record_count: 1,
+                }
+            ),
+            Err(BacnetFileTransferError::AccessMethodMismatch)
+        );
+        assert_eq!(
+            read_file(
+                &device,
+                &snapshot,
+                BacnetFileReadRequest::Stream {
+                    object,
+                    start_position: -1,
+                    requested_octet_count: 1,
+                }
+            ),
+            Err(BacnetFileTransferError::NegativeOffsetUnsupported)
+        );
+        assert_eq!(
+            read_file(
+                &device,
+                &snapshot,
+                BacnetFileReadRequest::Stream {
+                    object,
+                    start_position: 0,
+                    requested_octet_count: 0,
+                }
+            ),
+            Err(BacnetFileTransferError::ZeroLengthTransfer)
+        );
     }
 
     #[test]
     fn write_file_returns_revision_fenced_station_plan() {
-        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, false);
-        assert_eq!(prepare_write_file(&device, &snapshot, BacnetFileWriteRequest::Stream {
-            object, start_position: 4, file_data: b"XY".to_vec(),
-            expected_content_revision: 3,
-        }), Ok(BacnetFileWritePlan::Stream {
-            binding: snapshot.binding.clone(), start_position: 4,
-            file_data: b"XY".to_vec(), expected_content_revision: 3,
-        }));
-        assert_eq!(prepare_write_file(&device, &snapshot, BacnetFileWriteRequest::Stream {
-            object, start_position: 4, file_data: b"XY".to_vec(),
-            expected_content_revision: 2,
-        }), Err(BacnetFileTransferError::StaleContentRevision));
+        let (device, snapshot, object) =
+            fixture(BacnetServerFileAccessMethod::Stream, false);
+        assert_eq!(
+            prepare_write_file(
+                &device,
+                &snapshot,
+                BacnetFileWriteRequest::Stream {
+                    object,
+                    start_position: 4,
+                    file_data: b"XY".to_vec(),
+                    expected_content_revision: 3,
+                }
+            ),
+            Ok(BacnetFileWritePlan::Stream {
+                binding: snapshot.binding.clone(),
+                start_position: 4,
+                file_data: b"XY".to_vec(),
+                expected_content_revision: 3,
+            })
+        );
+        assert_eq!(
+            prepare_write_file(
+                &device,
+                &snapshot,
+                BacnetFileWriteRequest::Stream {
+                    object,
+                    start_position: 4,
+                    file_data: b"XY".to_vec(),
+                    expected_content_revision: 2,
+                }
+            ),
+            Err(BacnetFileTransferError::StaleContentRevision)
+        );
     }
 
     #[test]
     fn read_only_export_never_produces_write_plan() {
-        let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, true);
-        assert_eq!(prepare_write_file(&device, &snapshot, BacnetFileWriteRequest::Stream {
-            object, start_position: 0, file_data: b"x".to_vec(),
-            expected_content_revision: 3,
-        }), Err(BacnetFileTransferError::ReadOnly));
+        let (device, snapshot, object) =
+            fixture(BacnetServerFileAccessMethod::Stream, true);
+        assert_eq!(
+            prepare_write_file(
+                &device,
+                &snapshot,
+                BacnetFileWriteRequest::Stream {
+                    object,
+                    start_position: 0,
+                    file_data: b"x".to_vec(),
+                    expected_content_revision: 3,
+                }
+            ),
+            Err(BacnetFileTransferError::ReadOnly)
+        );
     }
 }
