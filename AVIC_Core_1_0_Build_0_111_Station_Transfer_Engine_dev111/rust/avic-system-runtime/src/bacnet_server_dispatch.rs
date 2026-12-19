@@ -756,25 +756,24 @@ fn map_service_error(error: BacnetServerServiceError) -> BacnetServerRpcOutcome 
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError as WriteError;
     if let BacnetServerServiceError::WriteProperty(
         WriteError::WriteMultipleItemFailed {
-            object, property_id, array_index, error, ..
+            object, property_id, array_index, error: inner, ..
         }
-    ) = error {
-        let mapped = map_service_error(BacnetServerServiceError::WriteProperty(*error));
+    ) = &error {
+        let mapped = map_service_error(BacnetServerServiceError::WriteProperty(*inner.clone()));
         if let BacnetServerRpcOutcome::Error { error_class, error_code } = mapped {
             return BacnetServerRpcOutcome::WritePropertyMultipleError {
                 error_class,
                 error_code,
                 object_type: object.object_type,
                 object_instance: object.instance,
-                property_id,
-                array_index,
+                property_id: *property_id,
+                array_index: *array_index,
             };
         }
         return BacnetServerRpcOutcome::Abort { reason: 0 };
     }
 
     use avic_engineering_core::bacnet_server_read::BacnetReadPropertyError as ReadError;
-    use avic_engineering_core::bacnet_server_write::BacnetServerWriteError as WriteError;
 
     let pair = match error {
         BacnetServerServiceError::ReadProperty(ReadError::InvalidDeviceObject)
