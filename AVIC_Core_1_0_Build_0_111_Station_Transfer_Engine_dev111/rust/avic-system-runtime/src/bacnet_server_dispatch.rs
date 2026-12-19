@@ -549,6 +549,22 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             }
         }
 
+        // File descriptor WriteProperty has a dedicated Station FileStore
+        // transaction above. WPM currently commits only the point export table;
+        // never let a File item fall through that path and ACK without persisting
+        // its descriptor/content/audit envelope atomically.
+        if let BacnetServerServiceRequest::WritePropertyMultiple { writes } = &service_request {
+            if writes.iter().any(|write| {
+                self.device
+                    .file_descriptors
+                    .objects
+                    .values()
+                    .any(|descriptor| descriptor.id == write.object)
+            }) {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            }
+        }
+
         let is_write = matches!(
             service_request,
             BacnetServerServiceRequest::WriteProperty { .. }
