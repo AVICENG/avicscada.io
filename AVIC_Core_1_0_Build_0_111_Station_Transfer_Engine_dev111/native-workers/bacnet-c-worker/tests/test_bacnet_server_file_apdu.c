@@ -172,7 +172,7 @@ static void test_read_ack_encoding_round_trips_rust_response(void)
         .end_of_file = 1
     };
     BACNET_ATOMIC_READ_FILE_DATA decoded = { 0 };
-    uint8_t apdu[MAX_MPDU] = { 0 };
+    uint8_t apdu[MAX_NPDU] = { 0 };
     uint8_t invoke_id = 0;
     size_t encoded_length = 0;
 
@@ -202,7 +202,7 @@ static void test_write_ack_encoding_round_trips_rust_response(void)
         .start_position = 17
     };
     BACNET_ATOMIC_WRITE_FILE_DATA decoded = { 0 };
-    uint8_t apdu[MAX_MPDU] = { 0 };
+    uint8_t apdu[MAX_NPDU] = { 0 };
     uint8_t invoke_id = 0;
     size_t encoded_length = 0;
 

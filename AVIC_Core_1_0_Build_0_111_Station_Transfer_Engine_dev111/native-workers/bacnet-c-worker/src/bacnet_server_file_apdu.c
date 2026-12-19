@@ -109,7 +109,7 @@ avic_bacnet_file_encode_status_t avic_bacnet_encode_atomic_read_file_ack(
     size_t *encoded_length)
 {
     BACNET_ATOMIC_READ_FILE_DATA data;
-    uint8_t encoded[MAX_MPDU];
+    uint8_t encoded[MAX_NPDU];
     int length;
 
     if (!apdu || !ack || !encoded_length ||
@@ -122,7 +122,7 @@ avic_bacnet_file_encode_status_t avic_bacnet_encode_atomic_read_file_ack(
     }
     memset(&data, 0, sizeof(data));
     if (ack->file_data_length > (size_t)octetstring_capacity(&data.fileData[0]) ||
-        ack->file_data_length > (size_t)MAX_MPDU - 32u) {
+        ack->file_data_length > (size_t)MAX_NPDU - 32u) {
         return AVIC_BACNET_FILE_ENCODE_TRANSFER_TOO_LARGE;
     }
     data.object_type = (BACNET_OBJECT_TYPE)ack->object_type;
@@ -157,7 +157,7 @@ avic_bacnet_file_encode_status_t avic_bacnet_encode_atomic_write_file_ack(
     size_t *encoded_length)
 {
     BACNET_ATOMIC_WRITE_FILE_DATA data;
-    uint8_t encoded[MAX_MPDU];
+    uint8_t encoded[MAX_NPDU];
     int length;
 
     if (!apdu || !ack || !encoded_length) {
