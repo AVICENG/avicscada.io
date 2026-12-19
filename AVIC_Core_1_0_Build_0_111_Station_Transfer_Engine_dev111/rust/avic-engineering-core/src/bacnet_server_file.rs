@@ -5,6 +5,7 @@
 //! immutable Station file snapshot. It never opens local paths or commits
 //! file bytes; WriteFile returns a revision-fenced Station-store plan.
 
+use crate::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 use crate::bacnet_server_contract::{
     BacnetObjectId, BacnetServerDevice, BacnetServerFileAccessMethod, BacnetServerFileBinding,
     BacnetServerFileDescriptor,
@@ -104,6 +105,7 @@ pub enum BacnetFileTransferError {
     TransferTooLarge,
     InvalidRange,
     InvalidSnapshot,
+    RevisionExhausted,
 }
 
 fn file_descriptor(
@@ -215,6 +217,108 @@ pub fn read_file(
             })
         }
         BacnetFileReadRequest::Record { .. } => Err(BacnetFileTransferError::AccessMethodMismatch),
+    }
+}
+
+/// Result of applying a validated stream write to an immutable Station snapshot.
+/// The Station persistence layer must durably commit both values together before
+/// the BACnet C Worker is allowed to send the AtomicWriteFile ACK.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetFileWriteCommit {
+    pub descriptor: BacnetServerFileDescriptor,
+    pub snapshot: BacnetFileContentSnapshot,
+}
+
+/// Apply a prepared stream write without touching disk. This is the pure
+/// compare-and-swap step used inside the Station store's per-file transaction:
+/// it rejects a stale generation/revision and returns the complete next state.
+/// The caller must persist descriptor + bytes atomically before acknowledging.
+pub fn commit_write_file(
+    descriptor: &BacnetServerFileDescriptor,
+    snapshot: &BacnetFileContentSnapshot,
+    plan: BacnetFileWritePlan,
+    modification_date: BacnetCalendarDate,
+    modification_time: BacnetTime,
+) -> Result<BacnetFileWriteCommit, BacnetFileTransferError> {
+    descriptor
+        .validate()
+        .map_err(|_| BacnetFileTransferError::InvalidDescriptor)?;
+    modification_date
+        .validate()
+        .map_err(|_| BacnetFileTransferError::InvalidDescriptor)?;
+    modification_time
+        .validate()
+        .map_err(|_| BacnetFileTransferError::InvalidDescriptor)?;
+    match plan {
+        BacnetFileWritePlan::Stream {
+            binding,
+            start_position,
+            file_data,
+            expected_content_revision,
+        } => {
+            if descriptor.access_method != BacnetServerFileAccessMethod::Stream {
+                return Err(BacnetFileTransferError::AccessMethodMismatch);
+            }
+            if descriptor.read_only {
+                return Err(BacnetFileTransferError::ReadOnly);
+            }
+            if descriptor.file != binding || snapshot.binding != binding {
+                return Err(BacnetFileTransferError::StaleBinding);
+            }
+            if descriptor.content_revision != expected_content_revision
+                || snapshot.content_revision != expected_content_revision
+            {
+                return Err(BacnetFileTransferError::StaleContentRevision);
+            }
+            validate_snapshot(descriptor, snapshot)?;
+            if file_data.len() > BACNET_FILE_MAX_TRANSFER_OCTETS {
+                return Err(BacnetFileTransferError::TransferTooLarge);
+            }
+            let start = usize::try_from(start_position)
+                .map_err(|_| BacnetFileTransferError::InvalidRange)?;
+            let current = snapshot
+                .stream_data
+                .as_ref()
+                .ok_or(BacnetFileTransferError::InvalidSnapshot)?;
+            if start > current.len() {
+                return Err(BacnetFileTransferError::InvalidRange);
+            }
+            let end = start
+                .checked_add(file_data.len())
+                .ok_or(BacnetFileTransferError::TransferTooLarge)?;
+            let next_len = current.len().max(end);
+            let mut next_bytes = current.clone();
+            if end > next_bytes.len() {
+                next_bytes.resize(end, 0);
+            }
+            next_bytes[start..end].copy_from_slice(&file_data);
+            let next_revision = expected_content_revision
+                .checked_add(1)
+                .ok_or(BacnetFileTransferError::RevisionExhausted)?;
+            let mut next_descriptor = descriptor.clone();
+            next_descriptor.file_size = u64::try_from(next_len)
+                .map_err(|_| BacnetFileTransferError::TransferTooLarge)?;
+            next_descriptor.content_revision = next_revision;
+            next_descriptor.modification_date = modification_date;
+            next_descriptor.modification_time = modification_time;
+            let next_snapshot = BacnetFileContentSnapshot {
+                binding,
+                content_revision: next_revision,
+                stream_data: Some(next_bytes),
+                records: None,
+            };
+            next_descriptor
+                .validate()
+                .map_err(|_| BacnetFileTransferError::InvalidDescriptor)?;
+            Ok(BacnetFileWriteCommit {
+                descriptor: next_descriptor,
+                snapshot: next_snapshot,
+            })
+        }
+        BacnetFileWritePlan::Record { .. } => {
+            Err(BacnetFileTransferError::AccessMethodMismatch)
+        }
     }
 }
 
@@ -485,6 +589,102 @@ mod tests {
         .unwrap();
         assert!(
             matches!(zero, BacnetFileReadAck::Stream { file_data, end_of_file: false, .. } if file_data.is_empty())
+        );
+    }
+
+    #[test]
+    fn commit_write_overwrites_and_appends_with_one_revision_step() {
+        let (device, snapshot, object) =
+            fixture(BacnetServerFileAccessMethod::Stream, false);
+        let descriptor = file_descriptor(&device, object).unwrap().clone();
+        let plan = prepare_write_file(
+            &device,
+            &snapshot,
+            BacnetFileWriteRequest::Stream {
+                object,
+                start_position: 3,
+                file_data: b"XYZ123".to_vec(),
+                expected_content_revision: 3,
+            },
+        )
+        .unwrap();
+        let committed = commit_write_file(
+            &descriptor,
+            &snapshot,
+            plan,
+            BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
+            BacnetTime { hour: 14, minute: 30, second: 0, hundredths: 0 },
+        )
+        .unwrap();
+        assert_eq!(
+            committed.snapshot.stream_data.as_deref(),
+            Some(&b"abcXYZ1230"[..])
+        );
+        assert_eq!(committed.descriptor.file_size, 10);
+        assert_eq!(committed.descriptor.content_revision, 4);
+        assert_eq!(committed.snapshot.content_revision, 4);
+        assert_eq!(committed.descriptor.modification_time.minute, 30);
+
+        let append = BacnetFileWritePlan::Stream {
+            binding: committed.snapshot.binding.clone(),
+            start_position: 10,
+            file_data: b"END".to_vec(),
+            expected_content_revision: 4,
+        };
+        let appended = commit_write_file(
+            &committed.descriptor,
+            &committed.snapshot,
+            append,
+            BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
+            BacnetTime { hour: 14, minute: 31, second: 0, hundredths: 0 },
+        )
+        .unwrap();
+        assert_eq!(
+            appended.snapshot.stream_data.as_deref(),
+            Some(&b"abcXYZ1230END"[..])
+        );
+        assert_eq!(appended.descriptor.file_size, 13);
+        assert_eq!(appended.descriptor.content_revision, 5);
+    }
+
+    #[test]
+    fn commit_write_rejects_stale_revision_and_binding_without_mutation() {
+        let (device, snapshot, object) =
+            fixture(BacnetServerFileAccessMethod::Stream, false);
+        let descriptor = file_descriptor(&device, object).unwrap().clone();
+        let plan = BacnetFileWritePlan::Stream {
+            binding: snapshot.binding.clone(),
+            start_position: 0,
+            file_data: b"new".to_vec(),
+            expected_content_revision: 2,
+        };
+        assert_eq!(
+            commit_write_file(
+                &descriptor,
+                &snapshot,
+                plan,
+                BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
+                BacnetTime { hour: 14, minute: 30, second: 0, hundredths: 0 },
+            ),
+            Err(BacnetFileTransferError::StaleContentRevision)
+        );
+        let mut stale = snapshot.clone();
+        stale.binding.generation += 1;
+        let plan = BacnetFileWritePlan::Stream {
+            binding: snapshot.binding.clone(),
+            start_position: 0,
+            file_data: b"new".to_vec(),
+            expected_content_revision: 3,
+        };
+        assert_eq!(
+            commit_write_file(
+                &descriptor,
+                &stale,
+                plan,
+                BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
+                BacnetTime { hour: 14, minute: 30, second: 0, hundredths: 0 },
+            ),
+            Err(BacnetFileTransferError::StaleBinding)
         );
     }
 
