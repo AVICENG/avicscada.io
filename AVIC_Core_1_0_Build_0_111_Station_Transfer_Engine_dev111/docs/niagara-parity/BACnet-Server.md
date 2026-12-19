@@ -301,3 +301,10 @@ The runtime buffer table can now atomically materialize the complete validated N
 ### Niagara Log Export manager lifecycle correction
 
 The Log Export manager operation catalog now exposes both Create and Delete for TrendLog exports, alongside the existing Create/Delete History Export operations. The parity test asserts both lifecycle commands are attached to the Niagara Log Export manager. These remain Rust engineering-manager operations and intentionally do not dispatch directly to the C protocol worker.
+
+
+### Rust ReadRange request/ACK contract for TrendLog objects
+
+A service-level Rust contract now resolves ReadRange requests by BACnet Object Type and instance for TrendLog (20) and TrendLogMultiple (27), then dispatches the selected reference form (buffer position, sequence number or timestamp window) to the runtime buffer. The ACK model returns the exact object identity, records, item count, buffer revision and the first sequence number actually present in the returned records. Empty results carry no fabricated first-sequence cursor. Unknown object families/instances and invalid ranges fail explicitly.
+
+This is the Rust service contract immediately above the protocol boundary. It is not yet wired to the BACnet C stack's inbound ReadRange request callback or APDU encoding/segmentation; those remain the next protocol integration stage.
