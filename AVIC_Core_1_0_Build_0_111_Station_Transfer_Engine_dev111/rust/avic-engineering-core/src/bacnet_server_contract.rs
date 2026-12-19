@@ -287,7 +287,7 @@ pub struct BacnetWriteOutcome {
 #[serde(deny_unknown_fields)]
 pub struct BacnetExportTable {
     pub schema_version: u16,
-    pub objects: BTreeMap<BacnetObjectId, BacnetExportObject>,
+    pub objects: BTreeMap<String, BacnetExportObject>,
 }
 
 impl Default for BacnetExportTable {
@@ -302,26 +302,27 @@ impl Default for BacnetExportTable {
 impl BacnetExportTable {
     pub fn insert(&mut self, object: BacnetExportObject) -> Result<(), BacnetServerError> {
         object.validate()?;
-        if self.objects.contains_key(&object.id) {
+        let key = object_key(object.id);
+        if self.objects.contains_key(&key) {
             return Err(BacnetServerError::DuplicateObjectId);
         }
         if self.objects.values().any(|existing| existing.object_name == object.object_name) {
             return Err(BacnetServerError::DuplicateObjectName);
         }
-        self.objects.insert(object.id, object);
+        self.objects.insert(key, object);
         Ok(())
     }
 
     pub fn remove(&mut self, id: BacnetObjectId) -> Result<BacnetExportObject, BacnetServerError> {
-        self.objects.remove(&id).ok_or(BacnetServerError::UnknownObject)
+        self.objects.remove(&object_key(id)).ok_or(BacnetServerError::UnknownObject)
     }
 
     pub fn get(&self, id: BacnetObjectId) -> Result<&BacnetExportObject, BacnetServerError> {
-        self.objects.get(&id).ok_or(BacnetServerError::UnknownObject)
+        self.objects.get(&object_key(id)).ok_or(BacnetServerError::UnknownObject)
     }
 
     pub fn get_mut(&mut self, id: BacnetObjectId) -> Result<&mut BacnetExportObject, BacnetServerError> {
-        self.objects.get_mut(&id).ok_or(BacnetServerError::UnknownObject)
+        self.objects.get_mut(&object_key(id)).ok_or(BacnetServerError::UnknownObject)
     }
 
     pub fn validate(&self) -> Result<(), BacnetServerError> {
@@ -329,9 +330,9 @@ impl BacnetExportTable {
             return Err(BacnetServerError::UnsupportedSchemaVersion);
         }
         let mut names = BTreeSet::new();
-        for (id, object) in &self.objects {
+        for (key, object) in &self.objects {
             object.validate()?;
-            if id != &object.id {
+            if key != &object_key(object.id) {
                 return Err(BacnetServerError::ObjectKeyMismatch);
             }
             if !names.insert(object.object_name.as_str()) {
@@ -360,6 +361,10 @@ pub enum BacnetServerError {
     UnknownObject,
     ObjectKeyMismatch,
     UnsupportedSchemaVersion,
+}
+
+fn object_key(id: BacnetObjectId) -> String {
+    format!("{}:{}", id.object_type, id.instance)
 }
 
 fn valid_id(value: &str) -> bool {
