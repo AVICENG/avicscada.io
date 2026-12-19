@@ -120,12 +120,11 @@ avic_bacnet_file_encode_status_t avic_bacnet_encode_atomic_read_file_ack(
     if (ack->start_position > (uint32_t)INT32_MAX) {
         return AVIC_BACNET_FILE_ENCODE_INVALID_POSITION;
     }
+    memset(&data, 0, sizeof(data));
     if (ack->file_data_length > (size_t)octetstring_capacity(&data.fileData[0]) ||
         ack->file_data_length > (size_t)MAX_MPDU - 32u) {
         return AVIC_BACNET_FILE_ENCODE_TRANSFER_TOO_LARGE;
     }
-
-    memset(&data, 0, sizeof(data));
     data.object_type = (BACNET_OBJECT_TYPE)ack->object_type;
     data.object_instance = ack->object_instance;
     data.access = FILE_STREAM_ACCESS;
