@@ -690,6 +690,20 @@ pub struct BacnetServerDevice {
 }
 
 impl BacnetServerDevice {
+    pub fn remove_export_folder(
+        &mut self,
+        folder_id: &str,
+    ) -> Result<BacnetServerExportFolder, BacnetServerError> {
+        if self.export_table.objects.values().any(|object| {
+            object.folder_id.as_deref() == Some(folder_id)
+        }) || self.auxiliary_objects.objects.values().any(|object| {
+            object.folder_id.as_deref() == Some(folder_id)
+        }) {
+            return Err(BacnetServerError::FolderNotEmpty);
+        }
+        self.export_folders.remove(folder_id)
+    }
+
     pub fn validate(&self) -> Result<(), BacnetServerError> {
         if self.device_instance > BACNET_MAX_OBJECT_INSTANCE {
             return Err(BacnetServerError::ObjectInstanceOutOfRange);
@@ -1148,7 +1162,11 @@ mod tests {
         point.folder_id = Some("ahu".into());
         device.export_table.insert(point).unwrap();
         device.validate().unwrap();
-        device.export_folders.remove("ahu").unwrap_err();
+        assert_eq!(
+            device.remove_export_folder("ahu"),
+            Err(BacnetServerError::FolderNotEmpty)
+        );
+        assert_eq!(device.export_folders.folders.len(), 1);
     }
 
     #[test]
