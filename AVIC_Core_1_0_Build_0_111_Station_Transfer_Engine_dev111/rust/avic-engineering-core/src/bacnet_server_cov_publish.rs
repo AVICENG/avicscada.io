@@ -242,8 +242,14 @@ mod tests {
     fn subscription(increment: Option<f64>, confirmed: bool) -> BacnetCovSubscription {
         BacnetCovSubscription::new(
             BacnetCovSubscribeRequest {
-                subscriber: BacnetCovSubscriber { device_instance: 10, process_id: 7 },
-                monitored_object: BacnetObjectId { object_type: 2, instance: 5 },
+                subscriber: BacnetCovSubscriber {
+                    device_instance: 10,
+                    process_id: 7,
+                },
+                monitored_object: BacnetObjectId {
+                    object_type: 2,
+                    instance: 5,
+                },
                 monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
                 confirmed_notifications: confirmed,
                 lifetime_seconds: 120,
@@ -251,12 +257,16 @@ mod tests {
             },
             1_000,
             4,
-        ).unwrap()
+        )
+        .unwrap()
     }
 
     fn source(revision: u64, value: BacnetServerValue) -> BacnetCovSourceSnapshot {
         BacnetCovSourceSnapshot {
-            object: BacnetObjectId { object_type: 2, instance: 5 },
+            object: BacnetObjectId {
+                object_type: 2,
+                instance: 5,
+            },
             property: BacnetCovPropertyReference::PRESENT_VALUE,
             value,
             source_revision: revision,
@@ -275,7 +285,13 @@ mod tests {
         let candidates = evaluate_cov_change(&subscriptions, &state, &snapshot, 4, 2_000).unwrap();
         assert_eq!(candidates.len(), 1);
         assert!(candidates[0].confirmed_notifications);
-        assert_eq!(subscriptions.get(&key).unwrap().last_delivered_source_revision, None);
+        assert_eq!(
+            subscriptions
+                .get(&key)
+                .unwrap()
+                .last_delivered_source_revision,
+            None
+        );
         assert!(state.states.is_empty());
     }
 
@@ -287,19 +303,39 @@ mod tests {
         subscriptions.insert(item).unwrap();
         let mut state = BacnetCovPublisherStateTable::default();
         let first = source(1, BacnetServerValue::Real(20.0));
-        let candidate = evaluate_cov_change(&subscriptions, &state, &first, 4, 2_000).unwrap().remove(0);
+        let candidate = evaluate_cov_change(&subscriptions, &state, &first, 4, 2_000)
+            .unwrap()
+            .remove(0);
         acknowledge_cov_delivery(&mut subscriptions, &mut state, &candidate, 4).unwrap();
 
         assert!(evaluate_cov_change(
-            &subscriptions, &state, &source(2, BacnetServerValue::Real(20.25)), 4, 2_001
-        ).unwrap().is_empty());
+            &subscriptions,
+            &state,
+            &source(2, BacnetServerValue::Real(20.25)),
+            4,
+            2_001
+        )
+        .unwrap()
+        .is_empty());
         assert_eq!(
             evaluate_cov_change(
-                &subscriptions, &state, &source(3, BacnetServerValue::Real(20.5)), 4, 2_002
-            ).unwrap().len(),
+                &subscriptions,
+                &state,
+                &source(3, BacnetServerValue::Real(20.5)),
+                4,
+                2_002
+            )
+            .unwrap()
+            .len(),
             1
         );
-        assert_eq!(subscriptions.get(&key).unwrap().last_delivered_source_revision, Some(1));
+        assert_eq!(
+            subscriptions
+                .get(&key)
+                .unwrap()
+                .last_delivered_source_revision,
+            Some(1)
+        );
     }
 
     #[test]
@@ -309,15 +345,33 @@ mod tests {
         subscriptions.insert(item).unwrap();
         let mut state = BacnetCovPublisherStateTable::default();
         let candidate = evaluate_cov_change(
-            &subscriptions, &state, &source(1, BacnetServerValue::Boolean(true)), 4, 2_000
-        ).unwrap().remove(0);
+            &subscriptions,
+            &state,
+            &source(1, BacnetServerValue::Boolean(true)),
+            4,
+            2_000,
+        )
+        .unwrap()
+        .remove(0);
         acknowledge_cov_delivery(&mut subscriptions, &mut state, &candidate, 4).unwrap();
         assert!(evaluate_cov_change(
-            &subscriptions, &state, &source(1, BacnetServerValue::Boolean(false)), 4, 2_001
-        ).unwrap().is_empty());
+            &subscriptions,
+            &state,
+            &source(1, BacnetServerValue::Boolean(false)),
+            4,
+            2_001
+        )
+        .unwrap()
+        .is_empty());
         assert!(evaluate_cov_change(
-            &subscriptions, &state, &source(2, BacnetServerValue::Boolean(true)), 4, 2_002
-        ).unwrap().is_empty());
+            &subscriptions,
+            &state,
+            &source(2, BacnetServerValue::Boolean(true)),
+            4,
+            2_002
+        )
+        .unwrap()
+        .is_empty());
         state.validate().unwrap();
     }
 
@@ -328,8 +382,14 @@ mod tests {
         subscriptions.insert(item.clone()).unwrap();
         let mut state = BacnetCovPublisherStateTable::default();
         let candidate = evaluate_cov_change(
-            &subscriptions, &state, &source(1, BacnetServerValue::Real(1.0)), 4, 2_000
-        ).unwrap().remove(0);
+            &subscriptions,
+            &state,
+            &source(1, BacnetServerValue::Real(1.0)),
+            4,
+            2_000,
+        )
+        .unwrap()
+        .remove(0);
         let renewed = subscriptions.get_mut(&item.key()).unwrap();
         renewed.renew(1, 2_001, 120, 4).unwrap();
         assert_eq!(
@@ -345,7 +405,13 @@ mod tests {
         subscriptions.insert(subscription(None, false)).unwrap();
         let state = BacnetCovPublisherStateTable::default();
         assert!(evaluate_cov_change(
-            &subscriptions, &state, &source(1, BacnetServerValue::Real(1.0)), 5, 2_000
-        ).unwrap().is_empty());
+            &subscriptions,
+            &state,
+            &source(1, BacnetServerValue::Real(1.0)),
+            5,
+            2_000
+        )
+        .unwrap()
+        .is_empty());
     }
 }
