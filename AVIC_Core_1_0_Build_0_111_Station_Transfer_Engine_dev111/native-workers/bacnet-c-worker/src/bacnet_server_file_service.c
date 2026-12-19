@@ -321,7 +321,7 @@ static int encode_read_property_value(
         } else if (strcmp(kind, "character_string") == 0 && json_is_string(payload)) {
             const char *text = json_string_value(payload);
             size_t text_length = json_string_length(payload);
-            if (text_length > 4096u || memchr(text, '\\0', text_length) != NULL ||
+            if (text_length > 4096u || memchr(text, '\0', text_length) != NULL ||
                 !characterstring_init(&app.type.Character_String,
                     CHARACTER_UTF8, text, text_length)) return -1;
             app.tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
