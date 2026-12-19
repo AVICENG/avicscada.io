@@ -6,9 +6,7 @@
 //! plus trusted Station file metadata. It does not infer unavailable metadata
 //! and does not claim to reproduce the unextracted Java manager controller.
 
-use crate::bacnet_server_contract::{
-    BacnetObjectId, BacnetServerDevice, BacnetServerFileBinding,
-};
+use crate::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice, BacnetServerFileBinding};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,7 +71,10 @@ pub fn file_export_rows(
     let mut by_binding = std::collections::BTreeMap::new();
     for item in metadata {
         item.validate()?;
-        let key = (item.binding.station_id.as_str(), item.binding.file_id.as_str());
+        let key = (
+            item.binding.station_id.as_str(),
+            item.binding.file_id.as_str(),
+        );
         if by_binding.insert(key, item).is_some() {
             return Err(BacnetFileManagerError::DuplicateMetadata);
         }
@@ -84,9 +85,12 @@ pub fn file_export_rows(
 
     let mut rows = Vec::with_capacity(descriptors.len());
     for (index, file) in descriptors.into_iter().enumerate() {
-        file.validate().map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
+        file.validate()
+            .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
         let key = (file.file.station_id.as_str(), file.file.file_id.as_str());
-        let item = by_binding.get(&key).ok_or(BacnetFileManagerError::MissingMetadata)?;
+        let item = by_binding
+            .get(&key)
+            .ok_or(BacnetFileManagerError::MissingMetadata)?;
         if item.binding.generation != file.file.generation {
             return Err(BacnetFileManagerError::StaleMetadata);
         }
@@ -109,8 +113,8 @@ pub fn file_export_rows(
 mod tests {
     use super::*;
     use crate::bacnet_server_contract::{
-        BacnetServerDevice, BacnetServerFileAccessMethod, BacnetServerFileDescriptor,
-        BacnetServerFileBinding,
+        BacnetServerDevice, BacnetServerFileAccessMethod, BacnetServerFileBinding,
+        BacnetServerFileDescriptor,
     };
 
     fn device() -> BacnetServerDevice {
@@ -136,21 +140,27 @@ mod tests {
             history_exports: Default::default(),
         };
         for (instance, name, size) in [(12, "backup-b", 200), (2, "backup-a", 100)] {
-            device.file_descriptors.insert(BacnetServerFileDescriptor {
-                id: BacnetObjectId { object_type: 10, instance },
-                object_name: format!("Export_{instance}"),
-                description: String::new(),
-                file: BacnetServerFileBinding {
-                    station_id: "station-1".into(),
-                    file_id: name.into(),
-                    generation: 7,
-                },
-                access_method: BacnetServerFileAccessMethod::Stream,
-                read_only: true,
-                file_size: size,
-                content_revision: 1,
-                folder_id: None,
-            }).unwrap();
+            device
+                .file_descriptors
+                .insert(BacnetServerFileDescriptor {
+                    id: BacnetObjectId {
+                        object_type: 10,
+                        instance,
+                    },
+                    object_name: format!("Export_{instance}"),
+                    description: String::new(),
+                    file: BacnetServerFileBinding {
+                        station_id: "station-1".into(),
+                        file_id: name.into(),
+                        generation: 7,
+                    },
+                    access_method: BacnetServerFileAccessMethod::Stream,
+                    read_only: true,
+                    file_size: size,
+                    content_revision: 1,
+                    folder_id: None,
+                })
+                .unwrap();
         }
         device
     }
@@ -172,8 +182,12 @@ mod tests {
     fn projects_all_niagara_inventory_columns_without_conflating_names() {
         let rows = file_export_rows(
             &device(),
-            &[metadata("backup-b", "backup-2026.bin"), metadata("backup-a", "backup-2025.bin")],
-        ).unwrap();
+            &[
+                metadata("backup-b", "backup-2026.bin"),
+                metadata("backup-a", "backup-2025.bin"),
+            ],
+        )
+        .unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].object.instance, 2);
         assert_eq!(rows[0].file_export_ord, 0);
