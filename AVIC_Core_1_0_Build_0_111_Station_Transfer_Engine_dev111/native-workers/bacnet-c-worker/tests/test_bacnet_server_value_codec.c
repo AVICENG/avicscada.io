@@ -30,23 +30,22 @@ static int encode_json(const char *json, uint8_t *buffer, size_t capacity)
 static int test_date_time_round_trip(void)
 {
     uint8_t buffer[MAX_APDU];
-    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    BACNET_DATE_TIME decoded = { 0 };
     const char *json =
         "{\"kind\":\"date_time\",\"value\":{"
         "\"date\":{\"year\":126,\"month\":12,\"day\":19,\"weekday\":6},"
         "\"time\":{\"hour\":14,\"minute\":35,\"second\":42,\"hundredths\":25}}}";
     int length = encode_json(json, buffer, sizeof(buffer));
     CHECK(length > 0);
-    CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
-    CHECK(decoded.tag == BACNET_APPLICATION_TAG_DATETIME);
-    CHECK(decoded.type.Date_Time.date.year == 2026);
-    CHECK(decoded.type.Date_Time.date.month == 12);
-    CHECK(decoded.type.Date_Time.date.day == 19);
-    CHECK(decoded.type.Date_Time.date.wday == 6);
-    CHECK(decoded.type.Date_Time.time.hour == 14);
-    CHECK(decoded.type.Date_Time.time.min == 35);
-    CHECK(decoded.type.Date_Time.time.sec == 42);
-    CHECK(decoded.type.Date_Time.time.hundredths == 25);
+    CHECK(bacnet_datetime_decode(buffer, (uint32_t)length, &decoded) == length);
+    CHECK(decoded.date.year == 2026);
+    CHECK(decoded.date.month == 12);
+    CHECK(decoded.date.day == 19);
+    CHECK(decoded.date.wday == 6);
+    CHECK(decoded.time.hour == 14);
+    CHECK(decoded.time.min == 35);
+    CHECK(decoded.time.sec == 42);
+    CHECK(decoded.time.hundredths == 25);
     return 1;
 }
 
@@ -69,23 +68,22 @@ static int test_calendar_entry_choices(void)
     size_t i;
     for (i = 0; i < sizeof(values) / sizeof(values[0]); ++i) {
         uint8_t buffer[MAX_APDU];
-        BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+        BACNET_CALENDAR_ENTRY decoded = { 0 };
         int length = encode_json(values[i], buffer, sizeof(buffer));
         CHECK(length > 0);
-        CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
-        CHECK(decoded.tag == BACNET_APPLICATION_TAG_CALENDAR_ENTRY);
-        CHECK(decoded.type.Calendar_Entry.tag == expected_tags[i]);
+        CHECK(bacnet_calendar_entry_decode(buffer, (uint32_t)length, &decoded) == length);
+        CHECK(decoded.tag == expected_tags[i]);
         if (i == 0) {
-            CHECK(decoded.type.Calendar_Entry.type.Date.year == 2026);
-            CHECK(decoded.type.Calendar_Entry.type.Date.month == 12);
-            CHECK(decoded.type.Calendar_Entry.type.Date.day == 19);
+            CHECK(decoded.type.Date.year == 2026);
+            CHECK(decoded.type.Date.month == 12);
+            CHECK(decoded.type.Date.day == 19);
         } else if (i == 1) {
-            CHECK(decoded.type.Calendar_Entry.type.DateRange.startdate.day == 19);
-            CHECK(decoded.type.Calendar_Entry.type.DateRange.enddate.day == 25);
+            CHECK(decoded.type.DateRange.startdate.day == 19);
+            CHECK(decoded.type.DateRange.enddate.day == 25);
         } else {
-            CHECK(decoded.type.Calendar_Entry.type.WeekNDay.month == 12);
-            CHECK(decoded.type.Calendar_Entry.type.WeekNDay.weekofmonth == 3);
-            CHECK(decoded.type.Calendar_Entry.type.WeekNDay.dayofweek == 5);
+            CHECK(decoded.type.WeekNDay.month == 12);
+            CHECK(decoded.type.WeekNDay.weekofmonth == 3);
+            CHECK(decoded.type.WeekNDay.dayofweek == 5);
         }
     }
     return 1;
@@ -94,7 +92,7 @@ static int test_calendar_entry_choices(void)
 static int test_schedule_date_range_and_time_value(void)
 {
     uint8_t buffer[MAX_APDU];
-    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    BACNET_DATE_RANGE date_range = { 0 };
     BACNET_TIME_VALUE time_value = { 0 };
     int length = encode_json(
         "{\"kind\":\"schedule_date_range\",\"value\":{"
@@ -102,11 +100,10 @@ static int test_schedule_date_range_and_time_value(void)
         "\"end\":{\"year\":2026,\"month\":12,\"day\":25}}}",
         buffer, sizeof(buffer));
     CHECK(length > 0);
-    CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
-    CHECK(decoded.tag == BACNET_APPLICATION_TAG_DATERANGE);
-    CHECK(decoded.type.Date_Range.startdate.year == 2026);
-    CHECK(decoded.type.Date_Range.startdate.day == 19);
-    CHECK(decoded.type.Date_Range.enddate.day == 25);
+    CHECK(bacnet_daterange_decode(buffer, (uint32_t)length, &date_range) == length);
+    CHECK(date_range.startdate.year == 2026);
+    CHECK(date_range.startdate.day == 19);
+    CHECK(date_range.enddate.day == 25);
 
     length = encode_json(
         "{\"kind\":\"schedule_time_value\",\"value\":{"
@@ -134,7 +131,7 @@ static int test_schedule_date_range_and_time_value(void)
 static int test_weekly_schedule_encoding(void)
 {
     uint8_t buffer[MAX_APDU];
-    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    BACNET_WEEKLY_SCHEDULE decoded = { 0 };
     int length = encode_json(
         "{\"kind\":\"array\",\"value\":["
         "[{\"kind\":\"schedule_time_value\",\"value\":{"
@@ -142,21 +139,19 @@ static int test_weekly_schedule_encoding(void)
         "\"value\":20.5}}}],[],[],[],[],[],[]]}",
         buffer, sizeof(buffer));
     CHECK(length > 0);
-    CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
-    CHECK(decoded.tag == BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE);
-    CHECK(decoded.type.Weekly_Schedule.weeklySchedule[0].TV_Count == 1);
-    CHECK(decoded.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hour == 6);
-    CHECK(decoded.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.tag ==
+    CHECK(bacnet_weeklyschedule_decode(buffer, (uint32_t)length, &decoded) == length);
+    CHECK(decoded.weeklySchedule[0].TV_Count == 1);
+    CHECK(decoded.weeklySchedule[0].Time_Values[0].Time.hour == 6);
+    CHECK(decoded.weeklySchedule[0].Time_Values[0].Value.tag ==
         BACNET_APPLICATION_TAG_REAL);
-    CHECK(decoded.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.type.Real ==
-        20.5f);
+    CHECK(decoded.weeklySchedule[0].Time_Values[0].Value.type.Real == 20.5f);
     return 1;
 }
 
 static int test_schedule_exception_and_target_reference(void)
 {
     uint8_t buffer[MAX_APDU];
-    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    BACNET_SPECIAL_EVENT decoded = { 0 };
     const char *exception =
         "{\"kind\":\"schedule_exception\",\"value\":{"
         "\"dates\":["
@@ -169,40 +164,36 @@ static int test_schedule_exception_and_target_reference(void)
     int length = encode_json(exception, buffer, sizeof(buffer));
     int first_length;
     CHECK(length > 0);
-    first_length = bacapp_decode_application_data(buffer, (uint32_t)length, &decoded);
+    first_length = bacnet_special_event_decode(buffer, (uint32_t)length, &decoded);
     CHECK(first_length > 0);
-    CHECK(decoded.tag == BACNET_APPLICATION_TAG_SPECIAL_EVENT);
-    CHECK(decoded.type.Special_Event.periodTag ==
-        BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY);
-    CHECK(decoded.type.Special_Event.priority == 2);
-    CHECK(decoded.type.Special_Event.timeValues.TV_Count == 1);
-    CHECK(decoded.type.Special_Event.timeValues.Time_Values[0].Time.hour == 7);
-    CHECK(decoded.type.Special_Event.timeValues.Time_Values[0].Time.min == 30);
+    CHECK(decoded.periodTag == BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY);
+    CHECK(decoded.priority == 2);
+    CHECK(decoded.timeValues.TV_Count == 1);
+    CHECK(decoded.timeValues.Time_Values[0].Time.hour == 7);
+    CHECK(decoded.timeValues.Time_Values[0].Time.min == 30);
 
     memset(&decoded, 0, sizeof(decoded));
-    CHECK(bacapp_decode_application_data(
+    CHECK(bacnet_special_event_decode(
         buffer + first_length, (uint32_t)(length - first_length), &decoded) ==
         length - first_length);
-    CHECK(decoded.tag == BACNET_APPLICATION_TAG_SPECIAL_EVENT);
-    CHECK(decoded.type.Special_Event.periodTag ==
-        BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE);
-    CHECK(decoded.type.Special_Event.period.calendarReference.type == OBJECT_CALENDAR);
-    CHECK(decoded.type.Special_Event.period.calendarReference.instance == 4);
+    CHECK(decoded.periodTag == BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE);
+    CHECK(decoded.period.calendarReference.type == OBJECT_CALENDAR);
+    CHECK(decoded.period.calendarReference.instance == 4);
 
+    BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE reference = { 0 };
     length = encode_json(
         "{\"kind\":\"schedule_object_property_reference\",\"value\":{"
         "\"object_type\":0,\"object_instance\":3,\"property_id\":85,"
         "\"array_index\":null}}",
         buffer, sizeof(buffer));
     CHECK(length > 0);
-    memset(&decoded, 0, sizeof(decoded));
-    CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
-    CHECK(decoded.tag == BACNET_APPLICATION_TAG_DEVICE_OBJECT_PROPERTY_REFERENCE);
-    CHECK(decoded.type.Device_Object_Property_Reference.objectIdentifier.type ==
-        OBJECT_ANALOG_INPUT);
-    CHECK(decoded.type.Device_Object_Property_Reference.objectIdentifier.instance == 3);
-    CHECK(decoded.type.Device_Object_Property_Reference.propertyIdentifier == 85);
-    CHECK(decoded.type.Device_Object_Property_Reference.arrayIndex == BACNET_ARRAY_ALL);
+    memset(&reference, 0, sizeof(reference));
+    CHECK(bacnet_device_object_property_reference_decode(
+        buffer, (uint32_t)length, &reference) == length);
+    CHECK(reference.objectIdentifier.type == OBJECT_ANALOG_INPUT);
+    CHECK(reference.objectIdentifier.instance == 3);
+    CHECK(reference.propertyIdentifier == 85);
+    CHECK(reference.arrayIndex == BACNET_ARRAY_ALL);
     return 1;
 }
 
