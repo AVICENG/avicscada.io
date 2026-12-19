@@ -503,7 +503,7 @@ impl WorkerNamedPipeEndpoint {
             self.session_guard
                 .lock()
                 .map_err(|_| io::Error::other("Worker session guard poisoned"))?
-                 .commit_with_payload(&parsed, payload)
+                .commit_with_payload(&parsed, payload)
                 .map_err(|error| {
                     io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
                 })?;
