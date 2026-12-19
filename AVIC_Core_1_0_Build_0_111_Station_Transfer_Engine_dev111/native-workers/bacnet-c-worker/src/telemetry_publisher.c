@@ -40,6 +40,7 @@ struct avic_bacnet_telemetry_publisher {
 #endif
     char worker_id[AVIC_WORKER_ID_CAPACITY];
     uint64_t generation;
+    uint64_t worker_epoch;
     uint64_t next_sequence;
     point_binding *bindings;
     size_t binding_count;
@@ -131,6 +132,7 @@ int avic_bacnet_telemetry_publisher_configure(
     const char *endpoint;
     uint32_t server_pid, connect_timeout, io_timeout;
     uint64_t descriptor_generation;
+    uint64_t descriptor_epoch;
     const char *descriptor_worker_id;
     avic_bacnet_telemetry_publisher *publisher;
     if (!publisher_out || !json_is_object(worker_config) || !valid_text(worker_id, 36)
@@ -167,6 +169,7 @@ int avic_bacnet_telemetry_publisher_configure(
             || !valid_text(session_id, 128))
             return -1;
         descriptor_generation = (uint64_t)json_integer_value(generation_value);
+        descriptor_epoch = (uint64_t)json_integer_value(epoch_value);
         if (descriptor_generation != generation) return -1;
     }
 #ifndef _WIN32
@@ -180,6 +183,7 @@ int avic_bacnet_telemetry_publisher_configure(
     memcpy(publisher->endpoint, endpoint, strlen(endpoint) + 1u);
     memcpy(publisher->worker_id, worker_id, strlen(worker_id) + 1u);
     publisher->generation = generation;
+    publisher->worker_epoch = descriptor_epoch;
     publisher->next_sequence = 1;
     publisher->transport.socket_path = publisher->endpoint;
     publisher->transport.expected_server_pid = (avic_worker_pid_t)server_pid;
@@ -368,6 +372,86 @@ fail:
     free(reply);
     free(payload);
     return -1;
+}
+
+
+static int valid_rpc_source(const char *source)
+{
+    if (!source || !*source || strlen(source) > 96u) return 0;
+    for (const unsigned char *p = (const unsigned char *)source; *p; ++p) {
+        if (*p < 0x20u || *p == 0x7fu) return 0;
+    }
+    return 1;
+}
+
+static int valid_rpc_service(const char *service)
+{
+    static const char *const services[] = {
+        "read_property", "read_property_multiple",
+        "write_property", "write_property_multiple",
+        "atomic_read_file", "atomic_write_file"
+    };
+    if (!service) return 0;
+    for (size_t i = 0; i < sizeof(services) / sizeof(services[0]); ++i) {
+        if (strcmp(service, services[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+/* rpc_id is an idempotency/correlation key, not an authentication secret.
+ * The generation, process epoch and monotonic frame sequence make it unique
+ * for one Worker session without depending on a platform RNG in APDU context. */
+static void make_rpc_id(
+    const avic_bacnet_telemetry_publisher *publisher,
+    char output[37])
+{
+    uint64_t sequence = publisher->next_sequence;
+    uint64_t epoch = publisher->worker_epoch;
+    uint64_t generation = publisher->generation;
+    uint32_t a = (uint32_t)(generation ^ (epoch >> 32) ^ sequence);
+    uint16_t b = (uint16_t)(epoch ^ (sequence >> 32));
+    uint16_t c = (uint16_t)((sequence & 0x0fffu) | 0x4000u);
+    uint16_t d = (uint16_t)(((epoch ^ generation) & 0x3fffu) | 0x8000u);
+    uint64_t e = ((epoch << 24) ^ (generation << 8) ^ sequence) & 0xffffffffffffULL;
+    (void)snprintf(output, 37, "%08x-%04x-%04x-%04x-%012llx",
+        a, b, c, d, (unsigned long long)e);
+}
+
+int avic_bacnet_server_rpc_call(
+    avic_bacnet_telemetry_publisher *publisher,
+    uint8_t invoke_id,
+    const char *source,
+    uint16_t source_port,
+    const char *service,
+    const json_t *decoded_request,
+    json_t **response_out)
+{
+    if (!publisher || !response_out || !valid_rpc_source(source)
+        || source_port == 0 || !valid_rpc_service(service)
+        || !json_is_object((json_t *)decoded_request)
+        || publisher->worker_epoch == 0
+        || publisher->next_sequence == 0
+        || publisher->next_sequence > (uint64_t)INT64_MAX)
+        return -1;
+    *response_out = NULL;
+    char rpc_id[37];
+    make_rpc_id(publisher, rpc_id);
+    json_t *request = json_pack("{s:i,s:s,s:i,s:s,s:s,s:i,s:I,s:I,s:i,s:s,s:o}",
+        "schema_version", 1,
+        "rpc_id", rpc_id,
+        "invoke_id", (int)invoke_id,
+        "transport", "bacnet_ip",
+        "source", source,
+        "source_port", (int)source_port,
+        "station_generation", (json_int_t)publisher->generation,
+        "worker_epoch", (json_int_t)publisher->worker_epoch,
+        "deadline_budget_ms", (int)publisher->transport.io_timeout_ms,
+        "service", service,
+        "decoded_request", json_deep_copy((json_t *)decoded_request));
+    if (!request) return -1;
+    int status = avic_bacnet_server_rpc_exchange(publisher, request, response_out);
+    json_decref(request);
+    return status;
 }
 
 void avic_bacnet_telemetry_publisher_destroy(

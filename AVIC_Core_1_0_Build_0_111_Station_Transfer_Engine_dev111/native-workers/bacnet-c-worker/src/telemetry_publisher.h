@@ -35,6 +35,17 @@ int avic_bacnet_server_rpc_exchange(
     const json_t *request,
     json_t **response);
 
+/* Build a trusted-shape RPC envelope from decoded BACnet APDU fields.
+ * source is transport metadata only; it is never interpreted as a principal. */
+int avic_bacnet_server_rpc_call(
+    avic_bacnet_telemetry_publisher *publisher,
+    uint8_t invoke_id,
+    const char *source,
+    uint16_t source_port,
+    const char *service,
+    const json_t *decoded_request,
+    json_t **response);
+
 void avic_bacnet_telemetry_publisher_destroy(
     avic_bacnet_telemetry_publisher *publisher);
 
