@@ -1,0 +1,351 @@
+//! Rust-owned BACnet COV change evaluation and delivery acknowledgement.
+//!
+//! Niagara archive inventory identifies BIBacnetCovSource and BBacnetCovWorker
+//! as distinct export-source and server-worker surfaces. The archive inventory
+//! does not expose their exact algorithms; this module implements AVIC-native
+//! publication semantics over the transferred subscription contract.
+//!
+//! Candidate creation is pure: it never advances a delivered revision. The
+//! caller may advance publisher state only after the C Worker reports successful
+//! unconfirmed transmission or a confirmed-notification acknowledgement.
+//! The C Worker remains an encoder/transport and cannot authorize publication.
+
+use crate::bacnet_server_contract::{BacnetObjectId, BacnetServerValue};
+use crate::bacnet_server_cov::{
+    BacnetCovPropertyReference, BacnetCovSubscriber, BacnetCovSubscriptionTable,
+    BACNET_COV_SCHEMA_VERSION,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCovSourceSnapshot {
+    pub object: BacnetObjectId,
+    pub property: BacnetCovPropertyReference,
+    pub value: BacnetServerValue,
+    pub source_revision: u64,
+    pub station_generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCovDeliveryCandidate {
+    pub subscription_key: String,
+    pub subscription_revision: u64,
+    pub station_generation: u64,
+    pub subscriber: BacnetCovSubscriber,
+    pub monitored_object: BacnetObjectId,
+    pub monitored_property: BacnetCovPropertyReference,
+    pub confirmed_notifications: bool,
+    pub source_revision: u64,
+    pub value: BacnetServerValue,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCovPublisherState {
+    pub subscription_revision: u64,
+    pub station_generation: u64,
+    pub last_source_revision: u64,
+    pub last_value: BacnetServerValue,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCovPublisherStateTable {
+    pub schema_version: u16,
+    pub states: BTreeMap<String, BacnetCovPublisherState>,
+}
+
+impl Default for BacnetCovPublisherStateTable {
+    fn default() -> Self {
+        Self {
+            schema_version: BACNET_COV_SCHEMA_VERSION,
+            states: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetCovPublishError {
+    InvalidSourceRevision,
+    InvalidStationGeneration,
+    NonFiniteSourceValue,
+    InvalidCovIncrementType,
+    UnknownOrStaleSubscription,
+    StaleSourceRevision,
+    UnsupportedSchemaVersion,
+}
+
+fn numeric_value(value: &BacnetServerValue) -> Option<f64> {
+    match value {
+        BacnetServerValue::Real(value) => Some(*value),
+        BacnetServerValue::Unsigned(value) => Some(f64::from(*value)),
+        BacnetServerValue::Signed(value) => Some(f64::from(*value)),
+        _ => None,
+    }
+}
+
+fn value_is_finite(value: &BacnetServerValue) -> bool {
+    !matches!(value, BacnetServerValue::Real(number) if !number.is_finite())
+}
+
+/// Build notification candidates for one committed source snapshot.
+/// No subscription or publisher state is mutated by this function.
+pub fn evaluate_cov_change(
+    subscriptions: &BacnetCovSubscriptionTable,
+    publisher_state: &BacnetCovPublisherStateTable,
+    source: &BacnetCovSourceSnapshot,
+    active_station_generation: u64,
+    now_monotonic_ms: u64,
+) -> Result<Vec<BacnetCovDeliveryCandidate>, BacnetCovPublishError> {
+    if source.source_revision == 0 {
+        return Err(BacnetCovPublishError::InvalidSourceRevision);
+    }
+    if source.station_generation == 0 || active_station_generation == 0 {
+        return Err(BacnetCovPublishError::InvalidStationGeneration);
+    }
+    if source.station_generation != active_station_generation {
+        return Ok(Vec::new());
+    }
+    if !value_is_finite(&source.value) {
+        return Err(BacnetCovPublishError::NonFiniteSourceValue);
+    }
+    if publisher_state.schema_version != BACNET_COV_SCHEMA_VERSION {
+        return Err(BacnetCovPublishError::UnsupportedSchemaVersion);
+    }
+
+    let mut candidates = Vec::new();
+    for (key, subscription) in &subscriptions.subscriptions {
+        if subscription.monitored_object != source.object
+            || subscription.monitored_property != source.property
+            || subscription.station_generation != active_station_generation
+            || subscription.is_expired_at(now_monotonic_ms)
+            || subscription
+                .last_delivered_source_revision
+                .is_some_and(|revision| source.source_revision <= revision)
+        {
+            continue;
+        }
+
+        let previous = publisher_state.states.get(key).filter(|state| {
+            state.subscription_revision == subscription.revision
+                && state.station_generation == active_station_generation
+        });
+
+        let changed = match previous {
+            None => true,
+            Some(previous) if previous.last_value == source.value => false,
+            Some(previous) => match subscription.cov_increment {
+                None => true,
+                Some(increment) => {
+                    let before = numeric_value(&previous.last_value)
+                        .ok_or(BacnetCovPublishError::InvalidCovIncrementType)?;
+                    let after = numeric_value(&source.value)
+                        .ok_or(BacnetCovPublishError::InvalidCovIncrementType)?;
+                    let delta = (after - before).abs();
+                    delta > 0.0 && delta >= increment
+                }
+            },
+        };
+
+        if changed {
+            candidates.push(BacnetCovDeliveryCandidate {
+                subscription_key: key.clone(),
+                subscription_revision: subscription.revision,
+                station_generation: subscription.station_generation,
+                subscriber: subscription.subscriber,
+                monitored_object: subscription.monitored_object,
+                monitored_property: subscription.monitored_property,
+                confirmed_notifications: subscription.confirmed_notifications,
+                source_revision: source.source_revision,
+                value: source.value.clone(),
+            });
+        }
+    }
+    Ok(candidates)
+}
+
+/// Commit delivery state only after transport success; for confirmed COV this
+/// means after the matching BACnet SimpleACK has been received.
+pub fn acknowledge_cov_delivery(
+    subscriptions: &mut BacnetCovSubscriptionTable,
+    publisher_state: &mut BacnetCovPublisherStateTable,
+    candidate: &BacnetCovDeliveryCandidate,
+    active_station_generation: u64,
+) -> Result<(), BacnetCovPublishError> {
+    if candidate.station_generation == 0
+        || candidate.station_generation != active_station_generation
+    {
+        return Err(BacnetCovPublishError::UnknownOrStaleSubscription);
+    }
+    let subscription = subscriptions
+        .get_mut(&candidate.subscription_key)
+        .ok_or(BacnetCovPublishError::UnknownOrStaleSubscription)?;
+    if subscription.revision != candidate.subscription_revision
+        || subscription.station_generation != candidate.station_generation
+        || subscription.subscriber != candidate.subscriber
+        || subscription.monitored_object != candidate.monitored_object
+        || subscription.monitored_property != candidate.monitored_property
+    {
+        return Err(BacnetCovPublishError::UnknownOrStaleSubscription);
+    }
+    if subscription
+        .last_delivered_source_revision
+        .is_some_and(|revision| candidate.source_revision <= revision)
+    {
+        return Err(BacnetCovPublishError::StaleSourceRevision);
+    }
+    if !value_is_finite(&candidate.value) {
+        return Err(BacnetCovPublishError::NonFiniteSourceValue);
+    }
+
+    subscription.last_delivered_source_revision = Some(candidate.source_revision);
+    publisher_state.states.insert(
+        candidate.subscription_key.clone(),
+        BacnetCovPublisherState {
+            subscription_revision: candidate.subscription_revision,
+            station_generation: candidate.station_generation,
+            last_source_revision: candidate.source_revision,
+            last_value: candidate.value.clone(),
+        },
+    );
+    Ok(())
+}
+
+impl BacnetCovPublisherStateTable {
+    pub fn validate(&self) -> Result<(), BacnetCovPublishError> {
+        if self.schema_version != BACNET_COV_SCHEMA_VERSION {
+            return Err(BacnetCovPublishError::UnsupportedSchemaVersion);
+        }
+        if self.states.values().any(|state| {
+            state.subscription_revision == 0
+                || state.station_generation == 0
+                || state.last_source_revision == 0
+                || !value_is_finite(&state.last_value)
+        }) {
+            return Err(BacnetCovPublishError::InvalidSourceRevision);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bacnet_server_cov::{
+        BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
+        BacnetCovSubscription,
+    };
+
+    fn subscription(increment: Option<f64>, confirmed: bool) -> BacnetCovSubscription {
+        BacnetCovSubscription::new(
+            BacnetCovSubscribeRequest {
+                subscriber: BacnetCovSubscriber { device_instance: 10, process_id: 7 },
+                monitored_object: BacnetObjectId { object_type: 2, instance: 5 },
+                monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
+                confirmed_notifications: confirmed,
+                lifetime_seconds: 120,
+                cov_increment: increment,
+            },
+            1_000,
+            4,
+        ).unwrap()
+    }
+
+    fn source(revision: u64, value: BacnetServerValue) -> BacnetCovSourceSnapshot {
+        BacnetCovSourceSnapshot {
+            object: BacnetObjectId { object_type: 2, instance: 5 },
+            property: BacnetCovPropertyReference::PRESENT_VALUE,
+            value,
+            source_revision: revision,
+            station_generation: 4,
+        }
+    }
+
+    #[test]
+    fn first_snapshot_creates_candidate_without_advancing_delivery_state() {
+        let mut subscriptions = BacnetCovSubscriptionTable::default();
+        let item = subscription(None, true);
+        let key = item.key();
+        subscriptions.insert(item).unwrap();
+        let state = BacnetCovPublisherStateTable::default();
+        let snapshot = source(1, BacnetServerValue::Real(20.0));
+        let candidates = evaluate_cov_change(&subscriptions, &state, &snapshot, 4, 2_000).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert!(candidates[0].confirmed_notifications);
+        assert_eq!(subscriptions.get(&key).unwrap().last_delivered_source_revision, None);
+        assert!(state.states.is_empty());
+    }
+
+    #[test]
+    fn increment_suppresses_small_changes_and_emits_at_threshold() {
+        let mut subscriptions = BacnetCovSubscriptionTable::default();
+        let item = subscription(Some(0.5), false);
+        let key = item.key();
+        subscriptions.insert(item).unwrap();
+        let mut state = BacnetCovPublisherStateTable::default();
+        let first = source(1, BacnetServerValue::Real(20.0));
+        let candidate = evaluate_cov_change(&subscriptions, &state, &first, 4, 2_000).unwrap().remove(0);
+        acknowledge_cov_delivery(&mut subscriptions, &mut state, &candidate, 4).unwrap();
+
+        assert!(evaluate_cov_change(
+            &subscriptions, &state, &source(2, BacnetServerValue::Real(20.25)), 4, 2_001
+        ).unwrap().is_empty());
+        assert_eq!(
+            evaluate_cov_change(
+                &subscriptions, &state, &source(3, BacnetServerValue::Real(20.5)), 4, 2_002
+            ).unwrap().len(),
+            1
+        );
+        assert_eq!(subscriptions.get(&key).unwrap().last_delivered_source_revision, Some(1));
+    }
+
+    #[test]
+    fn acknowledged_candidate_advances_baseline_and_duplicate_revision_is_suppressed() {
+        let mut subscriptions = BacnetCovSubscriptionTable::default();
+        let item = subscription(None, false);
+        subscriptions.insert(item).unwrap();
+        let mut state = BacnetCovPublisherStateTable::default();
+        let candidate = evaluate_cov_change(
+            &subscriptions, &state, &source(1, BacnetServerValue::Boolean(true)), 4, 2_000
+        ).unwrap().remove(0);
+        acknowledge_cov_delivery(&mut subscriptions, &mut state, &candidate, 4).unwrap();
+        assert!(evaluate_cov_change(
+            &subscriptions, &state, &source(1, BacnetServerValue::Boolean(false)), 4, 2_001
+        ).unwrap().is_empty());
+        assert!(evaluate_cov_change(
+            &subscriptions, &state, &source(2, BacnetServerValue::Boolean(true)), 4, 2_002
+        ).unwrap().is_empty());
+        state.validate().unwrap();
+    }
+
+    #[test]
+    fn stale_candidate_cannot_advance_a_renewed_subscription() {
+        let mut subscriptions = BacnetCovSubscriptionTable::default();
+        let item = subscription(None, true);
+        subscriptions.insert(item.clone()).unwrap();
+        let mut state = BacnetCovPublisherStateTable::default();
+        let candidate = evaluate_cov_change(
+            &subscriptions, &state, &source(1, BacnetServerValue::Real(1.0)), 4, 2_000
+        ).unwrap().remove(0);
+        let renewed = subscriptions.get_mut(&item.key()).unwrap();
+        renewed.renew(1, 2_001, 120, 4).unwrap();
+        assert_eq!(
+            acknowledge_cov_delivery(&mut subscriptions, &mut state, &candidate, 4),
+            Err(BacnetCovPublishError::UnknownOrStaleSubscription)
+        );
+        assert!(state.states.is_empty());
+    }
+
+    #[test]
+    fn stale_station_generation_never_produces_or_accepts_candidates() {
+        let mut subscriptions = BacnetCovSubscriptionTable::default();
+        subscriptions.insert(subscription(None, false)).unwrap();
+        let state = BacnetCovPublisherStateTable::default();
+        assert!(evaluate_cov_change(
+            &subscriptions, &state, &source(1, BacnetServerValue::Real(1.0)), 5, 2_000
+        ).unwrap().is_empty());
+    }
+}

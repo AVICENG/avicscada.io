@@ -15,6 +15,8 @@ pub mod bacnet_port_contract;
 pub mod bacnet_server_contract;
 /// Rust-owned BACnet COV subscription lifecycle and generation fencing.
 pub mod bacnet_server_cov;
+/// Rust-owned BACnet COV change evaluation and delivery acknowledgement.
+pub mod bacnet_server_cov_publish;
 /// Typed Niagara-aligned BACnet Schedule and History export descriptors.
 pub mod bacnet_server_resources;
 pub mod durable_project_store;
