@@ -188,6 +188,10 @@ pub enum WorkerUdsError {
     RuntimeOwnerRejected,
     EndpointArm(EndpointArmError),
     BacnetServerRpc(String),
+    /// A previously committed BACnet RPC sequence was replayed. The request is
+    /// rejected rather than executing a Station write a second time; response
+    /// replay caching is a separate future enhancement.
+    DuplicateBacnetServerRequest,
 }
 
 impl From<io::Error> for WorkerUdsError {
@@ -455,10 +459,17 @@ impl WorkerUdsEndpoint {
             .receive_lock
             .lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
-        let (mut stream, peer, header, _sequence, frame) = self.receive_one_unlocked()?;
+        let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
         if header.kind != WorkerFrameKind::BacnetServerRequest {
             self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 4)?;
             return Err(WorkerUdsError::UnsupportedFrameKind);
+        }
+        // Unlike telemetry, a BACnet request can mutate Station state. A
+        // duplicate frame must never be dispatched again: if its earlier
+        // response was lost, fail closed until a bounded response cache exists.
+        if sequence.duplicate {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
+            return Err(WorkerUdsError::DuplicateBacnetServerRequest);
         }
         let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
             Ok(Some(binding)) => binding,
