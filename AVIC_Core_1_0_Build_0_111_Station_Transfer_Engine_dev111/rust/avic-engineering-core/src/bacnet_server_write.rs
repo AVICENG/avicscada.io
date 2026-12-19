@@ -307,7 +307,7 @@ where
     validate_file_snapshot(current, snapshot)
         .map_err(BacnetServerWriteError::FileTransfer)?;
 
-    let (previous_value, requested_value, mut next_descriptor, mut next_snapshot) = (match request
+    let (previous_value, requested_value, mut next_descriptor, next_snapshot) = (match request
         .property_id
     {
             13 => {
