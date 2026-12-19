@@ -1,0 +1,471 @@
+//! Niagara-derived BACnet Server export model.
+//!
+//! Reference surface extracted from Niagara 4.7 bacnet-rt/bacnet-wb:
+//! BBacnetServerLayer, BBacnetExportFolder, BBacnetExportTable,
+//! BBacnetObjectHandler, BBacnetObjectCreator/Deletor,
+//! BBacnetCovWorker and BWritableSlotsEditor.
+//!
+//! This is an AVIC-native Rust engineering contract, not copied Niagara Java.
+//! Rust owns export identity, point binding, authorization and command audit.
+//! The BACnet C Worker owns APDU encoding/decoding and network I/O only.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const BACNET_MAX_OBJECT_INSTANCE: u32 = 4_194_302;
+pub const BACNET_PRIORITY_LEVELS: usize = 16;
+pub const BACNET_SERVER_SCHEMA_VERSION: u16 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetObjectId {
+    pub object_type: u16,
+    pub instance: u32,
+}
+
+impl BacnetObjectId {
+    pub fn validate(self) -> Result<(), BacnetServerError> {
+        if self.instance > BACNET_MAX_OBJECT_INSTANCE {
+            return Err(BacnetServerError::ObjectInstanceOutOfRange);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetExportObjectType {
+    AnalogInput,
+    AnalogOutput,
+    AnalogValue,
+    BinaryInput,
+    BinaryOutput,
+    BinaryValue,
+    MultiStateInput,
+    MultiStateOutput,
+    MultiStateValue,
+}
+
+impl BacnetExportObjectType {
+    /// BACnet protocol object type enumeration values (ASHRAE 135).
+    pub const fn protocol_id(self) -> u16 {
+        match self {
+            Self::AnalogInput => 0,
+            Self::AnalogOutput => 1,
+            Self::AnalogValue => 2,
+            Self::BinaryInput => 3,
+            Self::BinaryOutput => 4,
+            Self::BinaryValue => 5,
+            Self::MultiStateInput => 13,
+            Self::MultiStateOutput => 14,
+            Self::MultiStateValue => 19,
+        }
+    }
+
+    pub const fn is_commandable(self) -> bool {
+        matches!(
+            self,
+            Self::AnalogOutput
+                | Self::AnalogValue
+                | Self::BinaryOutput
+                | Self::BinaryValue
+                | Self::MultiStateOutput
+                | Self::MultiStateValue
+        )
+    }
+
+    const fn value_kind(self) -> BacnetValueKind {
+        match self {
+            Self::AnalogInput | Self::AnalogOutput | Self::AnalogValue => BacnetValueKind::Real,
+            Self::BinaryInput | Self::BinaryOutput | Self::BinaryValue => BacnetValueKind::Boolean,
+            Self::MultiStateInput | Self::MultiStateOutput | Self::MultiStateValue => {
+                BacnetValueKind::Unsigned
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BacnetValueKind {
+    Real,
+    Boolean,
+    Unsigned,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum BacnetServerValue {
+    Null,
+    Real(f64),
+    Boolean(bool),
+    Unsigned(u32),
+}
+
+impl BacnetServerValue {
+    fn kind(&self) -> Option<BacnetValueKind> {
+        match self {
+            Self::Null => None,
+            Self::Real(_) => Some(BacnetValueKind::Real),
+            Self::Boolean(_) => Some(BacnetValueKind::Boolean),
+            Self::Unsigned(_) => Some(BacnetValueKind::Unsigned),
+        }
+    }
+
+    fn validate_finite(&self) -> Result<(), BacnetServerError> {
+        if matches!(self, Self::Real(value) if !value.is_finite()) {
+            return Err(BacnetServerError::NonFiniteReal);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetPriority(pub u8);
+
+impl BacnetPriority {
+    pub fn validate(self) -> Result<(), BacnetServerError> {
+        if !(1..=BACNET_PRIORITY_LEVELS as u8).contains(&self.0) {
+            return Err(BacnetServerError::InvalidPriority);
+        }
+        Ok(())
+    }
+}
+
+/// A point binding is stable across display-name changes and tree moves.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetPointBinding {
+    pub station_id: String,
+    pub point_id: String,
+    pub generation: u64,
+}
+
+impl BacnetPointBinding {
+    fn validate(&self) -> Result<(), BacnetServerError> {
+        if !valid_id(&self.station_id) || !valid_id(&self.point_id) || self.generation == 0 {
+            return Err(BacnetServerError::InvalidPointBinding);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetExportObject {
+    pub id: BacnetObjectId,
+    pub object_type: BacnetExportObjectType,
+    pub object_name: String,
+    pub description: String,
+    pub point: BacnetPointBinding,
+    pub units: Option<u16>,
+    pub relinquish_default: BacnetServerValue,
+    /// BACnet Priority_Array is 1-based on the wire; the model is zero-based.
+    pub priority_array: [BacnetServerValue; BACNET_PRIORITY_LEVELS],
+    pub out_of_service: bool,
+    pub present_value: BacnetServerValue,
+    /// Monotonic revision used by the COV publisher to detect value changes.
+    pub value_revision: u64,
+}
+
+impl BacnetExportObject {
+    pub fn new(
+        id: BacnetObjectId,
+        object_type: BacnetExportObjectType,
+        object_name: String,
+        point: BacnetPointBinding,
+        initial_value: BacnetServerValue,
+    ) -> Result<Self, BacnetServerError> {
+        let object = Self {
+            id,
+            object_type,
+            object_name,
+            description: String::new(),
+            point,
+            units: None,
+            relinquish_default: initial_value.clone(),
+            priority_array: std::array::from_fn(|_| BacnetServerValue::Null),
+            out_of_service: false,
+            present_value: initial_value,
+            value_revision: 1,
+        };
+        object.validate()?;
+        Ok(object)
+    }
+
+    pub fn validate(&self) -> Result<(), BacnetServerError> {
+        self.id.validate()?;
+        self.point.validate()?;
+        if self.id.object_type != self.object_type.protocol_id() {
+            return Err(BacnetServerError::ObjectTypeMismatch);
+        }
+        if self.object_name.trim().is_empty() || self.object_name.len() > 255 {
+            return Err(BacnetServerError::InvalidObjectName);
+        }
+        self.relinquish_default.validate_finite()?;
+        self.present_value.validate_finite()?;
+        if self.relinquish_default.kind() != Some(self.object_type.value_kind())
+            || self.present_value.kind() != Some(self.object_type.value_kind())
+        {
+            return Err(BacnetServerError::ValueTypeMismatch);
+        }
+        if self.object_type.is_commandable() {
+            for value in &self.priority_array {
+                value.validate_finite()?;
+                if value.kind().is_some_and(|kind| kind != self.object_type.value_kind()) {
+                    return Err(BacnetServerError::ValueTypeMismatch);
+                }
+            }
+        } else if self.priority_array.iter().any(|value| !matches!(value, BacnetServerValue::Null)) {
+            return Err(BacnetServerError::PriorityArrayNotSupported);
+        }
+        if self.value_revision == 0 {
+            return Err(BacnetServerError::InvalidRevision);
+        }
+        Ok(())
+    }
+
+    /// Apply a WriteProperty Present_Value operation. Null relinquishes the
+    /// selected priority; the highest active priority (lowest slot number)
+    /// wins, falling back to Relinquish_Default.
+    pub fn write_present_value(
+        &mut self,
+        value: BacnetServerValue,
+        priority: BacnetPriority,
+    ) -> Result<BacnetWriteOutcome, BacnetServerError> {
+        if !self.object_type.is_commandable() {
+            return Err(BacnetServerError::PropertyNotWritable);
+        }
+        priority.validate()?;
+        value.validate_finite()?;
+        if value.kind().is_some_and(|kind| kind != self.object_type.value_kind()) {
+            return Err(BacnetServerError::ValueTypeMismatch);
+        }
+
+        let slot = usize::from(priority.0 - 1);
+        let previous = self.present_value.clone();
+        self.priority_array[slot] = value;
+        let resolved = self
+            .priority_array
+            .iter()
+            .find(|candidate| !matches!(candidate, BacnetServerValue::Null))
+            .cloned()
+            .unwrap_or_else(|| self.relinquish_default.clone());
+        let changed = resolved != previous;
+        if changed {
+            self.present_value = resolved;
+            self.value_revision = self.value_revision.saturating_add(1);
+        }
+        Ok(BacnetWriteOutcome {
+            changed,
+            present_value: self.present_value.clone(),
+            value_revision: self.value_revision,
+            active_priority: self.active_priority(),
+        })
+    }
+
+    pub fn active_priority(&self) -> Option<BacnetPriority> {
+        self.priority_array
+            .iter()
+            .position(|value| !matches!(value, BacnetServerValue::Null))
+            .map(|index| BacnetPriority((index + 1) as u8))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetWriteOutcome {
+    pub changed: bool,
+    pub present_value: BacnetServerValue,
+    pub value_revision: u64,
+    pub active_priority: Option<BacnetPriority>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetExportTable {
+    pub schema_version: u16,
+    pub objects: BTreeMap<BacnetObjectId, BacnetExportObject>,
+}
+
+impl Default for BacnetExportTable {
+    fn default() -> Self {
+        Self {
+            schema_version: BACNET_SERVER_SCHEMA_VERSION,
+            objects: BTreeMap::new(),
+        }
+    }
+}
+
+impl BacnetExportTable {
+    pub fn insert(&mut self, object: BacnetExportObject) -> Result<(), BacnetServerError> {
+        object.validate()?;
+        if self.objects.contains_key(&object.id) {
+            return Err(BacnetServerError::DuplicateObjectId);
+        }
+        if self.objects.values().any(|existing| existing.object_name == object.object_name) {
+            return Err(BacnetServerError::DuplicateObjectName);
+        }
+        self.objects.insert(object.id, object);
+        Ok(())
+    }
+
+    pub fn remove(&mut self, id: BacnetObjectId) -> Result<BacnetExportObject, BacnetServerError> {
+        self.objects.remove(&id).ok_or(BacnetServerError::UnknownObject)
+    }
+
+    pub fn get(&self, id: BacnetObjectId) -> Result<&BacnetExportObject, BacnetServerError> {
+        self.objects.get(&id).ok_or(BacnetServerError::UnknownObject)
+    }
+
+    pub fn get_mut(&mut self, id: BacnetObjectId) -> Result<&mut BacnetExportObject, BacnetServerError> {
+        self.objects.get_mut(&id).ok_or(BacnetServerError::UnknownObject)
+    }
+
+    pub fn validate(&self) -> Result<(), BacnetServerError> {
+        if self.schema_version != BACNET_SERVER_SCHEMA_VERSION {
+            return Err(BacnetServerError::UnsupportedSchemaVersion);
+        }
+        let mut names = BTreeSet::new();
+        for (id, object) in &self.objects {
+            object.validate()?;
+            if id != &object.id {
+                return Err(BacnetServerError::ObjectKeyMismatch);
+            }
+            if !names.insert(object.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetServerError {
+    ObjectInstanceOutOfRange,
+    ObjectTypeMismatch,
+    InvalidObjectName,
+    InvalidPointBinding,
+    NonFiniteReal,
+    ValueTypeMismatch,
+    InvalidPriority,
+    PropertyNotWritable,
+    PriorityArrayNotSupported,
+    InvalidRevision,
+    DuplicateObjectId,
+    DuplicateObjectName,
+    UnknownObject,
+    ObjectKeyMismatch,
+    UnsupportedSchemaVersion,
+}
+
+fn valid_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || b"._:-/".contains(&byte)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binding() -> BacnetPointBinding {
+        BacnetPointBinding {
+            station_id: "station-1".into(),
+            point_id: "ahu.supply.temp".into(),
+            generation: 1,
+        }
+    }
+
+    fn analog_output(instance: u32) -> BacnetExportObject {
+        BacnetExportObject::new(
+            BacnetObjectId { object_type: 1, instance },
+            BacnetExportObjectType::AnalogOutput,
+            format!("SupplyTemp{instance}"),
+            binding(),
+            BacnetServerValue::Real(18.0),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn export_table_enforces_unique_object_id_and_name() {
+        let mut table = BacnetExportTable::default();
+        table.insert(analog_output(1)).unwrap();
+        assert_eq!(table.insert(analog_output(1)), Err(BacnetServerError::DuplicateObjectId));
+        let mut duplicate_name = analog_output(2);
+        duplicate_name.object_name = "SupplyTemp1".into();
+        assert_eq!(table.insert(duplicate_name), Err(BacnetServerError::DuplicateObjectName));
+        table.validate().unwrap();
+    }
+
+    #[test]
+    fn priority_array_uses_lowest_number_and_null_relinquishes() {
+        let mut object = analog_output(1);
+        let p16 = object.write_present_value(
+            BacnetServerValue::Real(16.0), BacnetPriority(16),
+        ).unwrap();
+        assert_eq!(p16.present_value, BacnetServerValue::Real(16.0));
+        let p8 = object.write_present_value(
+            BacnetServerValue::Real(8.0), BacnetPriority(8),
+        ).unwrap();
+        assert_eq!(p8.present_value, BacnetServerValue::Real(8.0));
+        let p16_release = object.write_present_value(
+            BacnetServerValue::Null, BacnetPriority(16),
+        ).unwrap();
+        assert_eq!(p16_release.present_value, BacnetServerValue::Real(8.0));
+        let release_all = object.write_present_value(
+            BacnetServerValue::Null, BacnetPriority(8),
+        ).unwrap();
+        assert_eq!(release_all.present_value, BacnetServerValue::Real(18.0));
+        assert_eq!(release_all.active_priority, None);
+    }
+
+    #[test]
+    fn inputs_reject_present_value_writes() {
+        let object = BacnetExportObject::new(
+            BacnetObjectId { object_type: 0, instance: 1 },
+            BacnetExportObjectType::AnalogInput,
+            "OutsideAir".into(),
+            binding(),
+            BacnetServerValue::Real(4.0),
+        ).unwrap();
+        let mut object = object;
+        assert_eq!(
+            object.write_present_value(BacnetServerValue::Real(5.0), BacnetPriority(8)),
+            Err(BacnetServerError::PropertyNotWritable)
+        );
+    }
+
+    #[test]
+    fn rejects_wrong_datatype_nonfinite_and_bad_priority() {
+        let mut object = analog_output(1);
+        assert_eq!(
+            object.write_present_value(BacnetServerValue::Boolean(true), BacnetPriority(8)),
+            Err(BacnetServerError::ValueTypeMismatch)
+        );
+        assert_eq!(
+            object.write_present_value(BacnetServerValue::Real(f64::NAN), BacnetPriority(8)),
+            Err(BacnetServerError::NonFiniteReal)
+        );
+        assert_eq!(
+            object.write_present_value(BacnetServerValue::Real(1.0), BacnetPriority(0)),
+            Err(BacnetServerError::InvalidPriority)
+        );
+    }
+
+    #[test]
+    fn no_revision_change_when_higher_priority_still_controls() {
+        let mut object = analog_output(1);
+        object.write_present_value(BacnetServerValue::Real(10.0), BacnetPriority(4)).unwrap();
+        let revision = object.value_revision;
+        let result = object.write_present_value(
+            BacnetServerValue::Real(15.0), BacnetPriority(8),
+        ).unwrap();
+        assert!(!result.changed);
+        assert_eq!(result.value_revision, revision);
+        assert_eq!(result.present_value, BacnetServerValue::Real(10.0));
+    }
+}
