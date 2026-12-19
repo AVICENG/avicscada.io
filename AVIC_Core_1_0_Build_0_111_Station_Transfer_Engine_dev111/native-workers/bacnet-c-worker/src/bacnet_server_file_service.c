@@ -235,8 +235,194 @@ static void handler_read_range_rust(
     json_decref(rpc_response);
 }
 
+/* ReadProperty is resolved by the Rust Station export registry.  The C
+ * Worker only decodes/encodes BACnet wire values; it owns no point model. */
+#include "bacnet/bacapp.h"
+#include "bacnet/bacdcode.h"
+#include "bacnet/bacenum.h"
+#include "bacnet/rp.h"
+#include "bacnet/bacstr.h"
+
+static int encode_read_property_value(
+    const json_t *value, uint8_t *buffer, size_t capacity)
+{
+    BACNET_APPLICATION_DATA_VALUE app = { 0 };
+    const char *kind = NULL;
+    json_t *payload = NULL;
+    json_int_t integer;
+    if (json_is_string(value)) {
+        kind = json_string_value((json_t *)value);
+        if (strcmp(kind, "null") != 0) return -1;
+        app.tag = BACNET_APPLICATION_TAG_NULL;
+    } else if (json_is_object(value) && json_object_size(value) == 1u) {
+        void *iter = json_object_iter((json_t *)value);
+        if (!iter) return -1;
+        kind = json_object_iter_key(iter);
+        payload = json_object_iter_value(iter);
+        if (strcmp(kind, "boolean") == 0 && json_is_boolean(payload)) {
+            app.tag = BACNET_APPLICATION_TAG_BOOLEAN;
+            app.type.Boolean = json_is_true(payload);
+        } else if (strcmp(kind, "unsigned") == 0 && json_is_integer(payload)) {
+            integer = json_integer_value(payload);
+            if (integer < 0 || (uint64_t)integer > UINT32_MAX) return -1;
+            app.tag = BACNET_APPLICATION_TAG_UNSIGNED_INT;
+            app.type.Unsigned_Int = (BACNET_UNSIGNED_INTEGER)integer;
+        } else if (strcmp(kind, "signed") == 0 && json_is_integer(payload)) {
+            integer = json_integer_value(payload);
+            if (integer < INT32_MIN || integer > INT32_MAX) return -1;
+            app.tag = BACNET_APPLICATION_TAG_SIGNED_INT;
+            app.type.Signed_Int = (int32_t)integer;
+        } else if (strcmp(kind, "real") == 0 && json_is_number(payload)) {
+            double number = json_number_value(payload);
+            if (!isfinite(number) || number > FLT_MAX || number < -FLT_MAX) return -1;
+            app.tag = BACNET_APPLICATION_TAG_REAL;
+            app.type.Real = (float)number;
+        } else if (strcmp(kind, "enumerated") == 0 && json_is_integer(payload)) {
+            integer = json_integer_value(payload);
+            if (integer < 0 || (uint64_t)integer > UINT32_MAX) return -1;
+            app.tag = BACNET_APPLICATION_TAG_ENUMERATED;
+            app.type.Enumerated = (uint32_t)integer;
+        } else if (strcmp(kind, "character_string") == 0 && json_is_string(payload)) {
+            const char *text = json_string_value(payload);
+            size_t length = json_string_length(payload);
+            if (length > 4096u || memchr(text, '\\0', length) != NULL ||
+                !characterstring_init(&app.type.Character_String,
+                    CHARACTER_UTF8, text, length)) return -1;
+            app.tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
+        } else if (strcmp(kind, "object_identifier") == 0 && json_is_object(payload)) {
+            json_t *object_type = json_object_get(payload, "object_type");
+            json_t *instance = json_object_get(payload, "instance");
+            if (!json_is_integer(object_type) || !json_is_integer(instance) ||
+                json_integer_value(object_type) < 0 || json_integer_value(object_type) > 1023 ||
+                json_integer_value(instance) < 0 || json_integer_value(instance) > 4194303)
+                return -1;
+            app.tag = BACNET_APPLICATION_TAG_OBJECT_ID;
+            app.type.Object_Id.type = (BACNET_OBJECT_TYPE)json_integer_value(object_type);
+            app.type.Object_Id.instance = (uint32_t)json_integer_value(instance);
+        } else {
+            /* Compound/date/bit-string/array values are deliberately not
+             * coerced into strings or scalars; they need their native codecs. */
+            return -1;
+        }
+    } else {
+        return -1;
+    }
+    {
+        int length = bacapp_encode_application_data(buffer, &app);
+        return length > 0 && (size_t)length <= capacity ? length : -1;
+    }
+}
+
+static void handler_read_property_rust(
+    uint8_t *service_request, uint16_t service_length,
+    BACNET_ADDRESS *source, BACNET_CONFIRMED_SERVICE_DATA *service_data)
+{
+    BACNET_READ_PROPERTY_DATA request;
+    char source_ip[16];
+    uint16_t source_port = 0;
+    json_t *object = NULL, *decoded = NULL, *response = NULL;
+    json_t *outcome, *encoded, *value, *field;
+    uint8_t apdu[MAX_NPDU];
+    int apdu_length = 0, value_length = -1, status;
+    size_t apdu_capacity;
+    if (!service_data || !source_endpoint(source, source_ip, &source_port)) return;
+    if (!active_publisher || !service_request || !service_length ||
+        service_data->segmented_message) {
+        apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
+            ABORT_REASON_SEGMENTATION_NOT_SUPPORTED, true);
+        if (apdu_length > 0) (void)send_response(source, service_data,
+            SERVICE_CONFIRMED_READ_PROPERTY, apdu, (size_t)apdu_length);
+        return;
+    }
+    memset(&request, 0, sizeof(request));
+    if (rp_decode_service_request(service_request, service_length, &request) <= 0) {
+        apdu_length = reject_encode_apdu(apdu, service_data->invoke_id,
+            REJECT_REASON_INVALID_PARAMETER_DATA_TYPE);
+        if (apdu_length > 0) (void)send_response(source, service_data,
+            SERVICE_CONFIRMED_READ_PROPERTY, apdu, (size_t)apdu_length);
+        return;
+    }
+    object = json_pack("{s:i,s:I}", "object_type", (int)request.object_type,
+        "instance", (json_int_t)request.object_instance);
+    decoded = json_object();
+    if (!object || !decoded ||
+        json_object_set_new(decoded, "object", object) != 0 ||
+        json_object_set_new(decoded, "property_id",
+            json_integer((json_int_t)request.object_property)) != 0 ||
+        (request.array_index != BACNET_ARRAY_ALL &&
+         json_object_set_new(decoded, "array_index",
+            json_integer((json_int_t)request.array_index)) != 0)) {
+        json_decref(decoded);
+        apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        if (apdu_length > 0) (void)send_response(source, service_data,
+            SERVICE_CONFIRMED_READ_PROPERTY, apdu, (size_t)apdu_length);
+        return;
+    }
+    status = avic_bacnet_server_rpc_call(active_publisher, service_data->invoke_id,
+        source_ip, source_port, "read_property", decoded, &response);
+    json_decref(decoded);
+    if (status != 1 || !json_is_object(response)) {
+        apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+    } else {
+        outcome = json_object_get(response, "outcome");
+        if (json_is_string(outcome) && strcmp(json_string_value(outcome), "error") == 0) {
+            json_t *ec = json_object_get(response, "error_class");
+            json_t *ev = json_object_get(response, "error_code");
+            apdu_length = json_is_integer(ec) && json_is_integer(ev)
+                ? bacerror_encode_apdu(apdu, service_data->invoke_id,
+                    SERVICE_CONFIRMED_READ_PROPERTY,
+                    (BACNET_ERROR_CLASS)json_integer_value(ec),
+                    (BACNET_ERROR_CODE)json_integer_value(ev))
+                : abort_encode_apdu(apdu, service_data->invoke_id, ABORT_REASON_OTHER, true);
+        } else if (json_is_string(outcome) && strcmp(json_string_value(outcome), "reject") == 0) {
+            field = json_object_get(response, "reason");
+            apdu_length = reject_encode_apdu(apdu, service_data->invoke_id,
+                json_is_integer(field) ? (uint8_t)json_integer_value(field) : REJECT_REASON_OTHER);
+        } else if (json_is_string(outcome) && strcmp(json_string_value(outcome), "ack") == 0) {
+            encoded = json_object_get(response, "encoded_value");
+            value = encoded ? json_object_get(encoded, "value") : NULL;
+            apdu_length = rp_ack_encode_apdu_init(apdu, service_data->invoke_id, &request);
+            if (apdu_length > 0 && (size_t)apdu_length < sizeof(apdu)) {
+                request.application_data = apdu + apdu_length;
+                apdu_capacity = sizeof(apdu) - (size_t)apdu_length;
+                request.application_data_len = (int)apdu_capacity;
+                value_length = encode_read_property_value(value,
+                    request.application_data, apdu_capacity);
+                if (value_length > 0) {
+                    int end_length = rp_ack_encode_apdu_object_property_end(
+                        request.application_data + value_length);
+                    if (end_length > 0 && (size_t)apdu_length +
+                        (size_t)value_length + (size_t)end_length <= service_data->max_resp) {
+                        apdu_length += value_length + end_length;
+                    } else {
+                        apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
+                            ABORT_REASON_SEGMENTATION_NOT_SUPPORTED, true);
+                    }
+                } else {
+                    apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
+                        ABORT_REASON_OTHER, true);
+                }
+            } else {
+                apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
+                    ABORT_REASON_OTHER, true);
+            }
+        } else {
+            field = json_object_get(response, "reason");
+            apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
+                json_is_integer(field) ? (uint8_t)json_integer_value(field) : ABORT_REASON_OTHER, true);
+        }
+    }
+    if (apdu_length > 0) (void)send_response(source, service_data,
+        SERVICE_CONFIRMED_READ_PROPERTY, apdu, (size_t)apdu_length);
+    json_decref(response);
+}
+
 void avic_bacnet_server_file_service_register(void)
 {
+    apdu_set_confirmed_handler(
+        SERVICE_CONFIRMED_READ_PROPERTY, handler_read_property_rust);
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_ATOMIC_READ_FILE, handler_atomic_read_file_rust);
     apdu_set_confirmed_handler(
