@@ -1243,8 +1243,40 @@ mod tests {
             date_list: vec![crate::bacnet_server_calendar::BacnetCalendarEntry::Date { date: crate::bacnet_server_calendar::BacnetCalendarDate { year: 255, month: 12, day: 25, weekday: 255 } }],
             folder_id: None, revision: 1,
         }).unwrap();
+        device.schedule_exports.insert(crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
+            object_instance: 11,
+            object_name: "AHU-Weekly".into(),
+            description: String::new(),
+            source_mode: crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
+            data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
+            binding: crate::bacnet_server_resources::BacnetScheduleBinding {
+                station_id: "station-1".into(), schedule_id: "ahu.weekly".into(), generation: 1,
+            },
+            folder_id: None,
+            property_revision: 1,
+            program: None,
+        }).unwrap();
+        device.history_exports.insert(crate::bacnet_server_resources::BacnetHistoryExportDescriptor {
+            object_instance: 12,
+            object_name: "AHU-Temperature-Log".into(),
+            description: String::new(),
+            log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
+            record_mode: crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
+            histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
+                station_id: "station-1".into(), history_id: "ahu.supply.temp".into(), generation: 1,
+            }],
+            buffer_size: 1000,
+            stop_when_full: false,
+            enable: true,
+            folder_id: None,
+            property_revision: 1,
+        }).unwrap();
         device.validate().unwrap();
         assert!(device.object_list().contains(&BacnetObjectId { object_type: 6, instance: 9 }));
+        assert!(device.object_list().contains(&BacnetObjectId { object_type: 17, instance: 11 }));
+        assert!(device.object_list().contains(&BacnetObjectId { object_type: 20, instance: 12 }));
+        assert_eq!(device.remove_schedule_export(11).unwrap().object_name, "AHU-Weekly");
+        assert_eq!(device.remove_history_export(crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog, 12).unwrap().object_name, "AHU-Temperature-Log");
         assert_eq!(device.remove_calendar(9).unwrap().object_name, "PublicHolidays");
         assert!(!device.object_list().contains(&BacnetObjectId { object_type: 6, instance: 9 }));
     }
