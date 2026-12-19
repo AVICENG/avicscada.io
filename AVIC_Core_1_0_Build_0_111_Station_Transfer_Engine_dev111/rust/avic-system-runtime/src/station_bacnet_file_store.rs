@@ -6,7 +6,7 @@
 //! compare-and-swap and fsyncs the temporary file before atomic replacement.
 
 use avic_engineering_core::bacnet_server_contract::{
-    BacnetObjectId, BacnetServerFileDescriptor,
+    BacnetObjectId, BacnetServerFileAccessMethod, BacnetServerFileDescriptor,
 };
 use avic_engineering_core::bacnet_server_file::{
     BacnetFileContentSnapshot, BacnetFileWriteCommit, BacnetFileWritePlan,
@@ -149,6 +149,10 @@ impl StationBacnetFileStore {
             || envelope.audit.windows(2).any(|pair| {
                 pair[1].sequence != pair[0].sequence.saturating_add(1)
                     || pair[1].previous_entry_sha256 != pair[0].entry_sha256
+                    || audit_digest(&pair[0]).ok().as_deref() != Some(pair[0].entry_sha256.as_str())
+            })
+            || envelope.audit.last().is_some_and(|entry| {
+                audit_digest(entry).ok().as_deref() != Some(entry.entry_sha256.as_str())
             })
         {
             return Err(StationBacnetFileStoreError::CorruptStore(
@@ -253,14 +257,25 @@ impl StationBacnetFileStore {
         let next_revision = expected_content_revision
             .checked_add(1)
             .ok_or(StationBacnetFileStoreError::RevisionExhausted)?;
+        let current_bytes = current.snapshot.stream_data.as_ref().ok_or(StationBacnetFileStoreError::InvalidCommit)?;
+        let start = usize::try_from(start_position).map_err(|_| StationBacnetFileStoreError::InvalidCommit)?;
+        if start > current_bytes.len() {
+            return Err(StationBacnetFileStoreError::InvalidCommit);
+        }
+        let end = start.checked_add(payload.len()).ok_or(StationBacnetFileStoreError::InvalidCommit)?;
+        let mut expected_bytes = current_bytes.clone();
+        if end > expected_bytes.len() { expected_bytes.resize(end, 0); }
+        expected_bytes[start..end].copy_from_slice(payload);
         if candidate.snapshot.binding != *binding
             || candidate.descriptor.file != *binding
             || candidate.snapshot.content_revision != next_revision
             || candidate.descriptor.content_revision != next_revision
             || candidate.descriptor.id != object
             || candidate.descriptor.validate().is_err()
-            || candidate.snapshot.stream_data.as_ref().map(Vec::len)
-                != Some(candidate.descriptor.file_size as usize)
+            || candidate.descriptor.read_only
+            || candidate.descriptor.access_method != BacnetServerFileAccessMethod::Stream
+            || candidate.snapshot.stream_data.as_ref() != Some(&expected_bytes)
+            || u64::try_from(expected_bytes.len()).ok() != Some(candidate.descriptor.file_size)
             || candidate.snapshot.records.is_some()
         {
             return Err(StationBacnetFileStoreError::InvalidCommit);
