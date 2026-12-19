@@ -624,3 +624,10 @@ as one durable unit.
 - Regression coverage includes a buffer spanning `0xFFFFFFFE, 0xFFFFFFFF, 1, 2`, forward/backward BySequence reads, and ByPosition across the wrap.
 
 - Invalid sequence values 0 and values above `0xFFFFFFFF` are rejected before mutating a TrendLog buffer.
+
+## Niagara ReadRange response sizing and request variants
+
+- The extracted `BBacnetTrendLogDescriptor.readRange` bytecode reserves 17 bytes for ByPosition/ReadAll and 22 bytes for ByTime/BySequence before adding LogRecord bytes. The C Worker now uses those same bounds against the client's negotiated `max_resp`.
+- When the client limit cannot fit the next complete LogRecord, the server returns the records that fit, sets `MORE_ITEMS`, and does not falsely set FIRST_ITEM/LAST_ITEM when zero records fit.
+- C regression tests now cover BySequence, ByTime (including wildcard weekday), and bounded-response truncation in addition to ByPosition and Text LogDatum.
+- Niagara's ByPosition index zero resolves to the first buffered record; Rust now preserves that edge behavior for positive and negative counts.

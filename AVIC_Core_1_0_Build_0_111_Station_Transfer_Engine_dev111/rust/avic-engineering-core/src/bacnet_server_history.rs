@@ -320,8 +320,16 @@ impl BacnetHistoryBuffer {
         }
         let len = self.records.len() as u64;
         let reference = u64::from(reference_index);
-        if reference == 0 || reference > len {
+        if reference > len {
             return Ok(Vec::new());
+        }
+        if reference == 0 {
+            return Ok(self
+                .records
+                .iter()
+                .take(count.unsigned_abs() as usize)
+                .cloned()
+                .collect());
         }
         let (first, last) = if count > 0 {
             (
@@ -747,7 +755,22 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![2, 3]
         );
-        assert!(b.read_range_by_position(0, 2).unwrap().is_empty());
+        assert_eq!(
+            b.read_range_by_position(0, 2)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        assert_eq!(
+            b.read_range_by_position(0, -2)
+                .unwrap()
+                .iter()
+                .map(|r| r.sequence_number)
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
         assert!(b.read_range_by_position(99, 2).unwrap().is_empty());
         assert_eq!(
             b.read_range_by_sequence(2, 1).unwrap()[0].sequence_number,

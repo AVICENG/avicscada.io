@@ -200,10 +200,11 @@ static int encode_read_range_ack(
         json_object_get(value, "first_sequence_number") : NULL;
     json_t *first_item = value ? json_object_get(value, "first_item") : NULL;
     json_t *last_item = value ? json_object_get(value, "last_item") : NULL;
-    uint8_t application_data[MAX_APDU - 32] = { 0 };
+    uint8_t application_data[MAX_APDU - 17] = { 0 };
     size_t application_length = 0;
     size_t record_count;
     size_t application_capacity;
+    size_t application_overhead;
     size_t i;
     BACNET_READ_RANGE_DATA ack = { 0 };
     uint8_t encoded[MAX_PDU];
@@ -217,7 +218,13 @@ static int encode_read_range_ack(
         return 0;
     }
     record_count = json_array_size(records);
-    application_capacity = capacity > 32u ? capacity - 32u : 0u;
+    /* Niagara BBacnetTrendLogDescriptor.readRange reserves 17 bytes for
+     * ByPosition/ReadAll and another 5 for ByTime/BySequence. */
+    application_overhead =
+        (request->RequestType == RR_BY_TIME || request->RequestType == RR_BY_SEQUENCE)
+            ? 22u : 17u;
+    application_capacity = capacity > application_overhead
+        ? capacity - application_overhead : 0u;
     if (application_capacity > sizeof(application_data)) {
         application_capacity = sizeof(application_data);
     }
