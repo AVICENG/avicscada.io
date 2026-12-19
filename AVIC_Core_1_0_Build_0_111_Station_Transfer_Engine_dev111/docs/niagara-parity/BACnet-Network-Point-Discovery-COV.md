@@ -1,6 +1,6 @@
 # BACnet Network, Point Discovery and COV — Niagara ZIP extraction
 
-Behavioral extraction from the supplied Niagara archive, not Java code migration. Inspected BACnet runtime classes: BNetworkPort, BBacnetRouterTable, BBacnetRouterEntry, BBacnetDiscoverPointsJob, BBacnetDiscoverJob, BDiscoveryPoint, BBacnetCovWorker, BacnetCovSubscriber, BBacnetClientLayer, BBacnetNetworkLayer, BBacnetPointDeviceExt, BBacnetProxyExt, CovHandler, BBacnetNetwork and BBacnetDevice.
+Behavioral extraction from the supplied Niagara archive, not Java code migration. Inspected BACnet runtime classes: BNetworkPort, BBacnetRouterTable, BBacnetRouterEntry, BBacnetDiscoverPointsJob, BBacnetDiscoverJob, BDiscoveryPoint, BBacnetCovWorker, BacnetCovSubscriber, BBacnetClientLayer, BBacnetNetworkLayer, BBacnetPointDeviceExt, BBacnetProxyExt, BBacnetTuningPolicy, PollListEntry, PollList, BBacnetPoll, BBacnetMultiPoll, CovHandler, BBacnetNetwork and BBacnetDevice.
 
 ## Network port lifecycle
 
@@ -43,6 +43,25 @@ BBacnetPointDeviceExt maintains indexes of station points for fast BACnet object
 
 AVIC acceptance rules: preserve object/property/index identity; preserve partial success and property errors; keep array parents/elements distinct; prefer RPM only when advertised; use typed decoding where metadata exists and generic decoding otherwise; never infer writability from discovery; never auto-create Station points from discovery observations.
 
+## Polling fallback and scheduler
+
+BBacnetTuningPolicy keeps four separate point-level settings: poll frequency, use COV, use confirmed COV and COV subscription lifetime. It does not replace the device's COV capacity or the port's poll service.
+
+BBacnetPoll runs a poll scheduler with fast, normal and slow buckets plus a separate DIBS (do-it-because-I-said-so) queue for immediate/forced reads. The scheduler checks DIBS first, then processes the fast, normal and slow buckets, respecting each bucket's next-due tick and rotating through its poll-list queue. It tracks cycle and poll statistics and periodically checks bucket configuration/rebuilds statistics. A forced read is therefore not just a flag on the point; it enters the immediate-read scheduling path.
+
+PollList groups work by BACnet device/address. A list is associated with one device, tracks aggregate encoded data size, entries, polling/done state and failure count. PollListEntry carries object ID, property ID, array index, device, pollable, data-size estimate and execution context. Point proxy poll lists include Present_Value plus optional metadata reads such as Status_Flags (111), Event_State (36), Priority_Array (87) and Reliability (103) when the point facets/configuration require them. The scheduler can therefore read the point and its configured metadata together, rather than blindly polling only Present_Value.
+
+The poll service supports dynamic subscribe/unsubscribe and rebuild/redistribution of lists. It tracks device/point/object/virtual counts and fast/normal/slow cycle metrics. Failed poll lists maintain a failure count; this is part of scheduler health and should be observable in AVIC. The multi-poll variant adds configurable worker threads and maximum DIBS polling, while the basic poll service is a single worker.
+
+AVIC polling parity:
+- DIBS/force-read must be scheduled separately from ordinary cyclic polling.
+- Preserve fast/normal/slow frequency classes and rescheduling; do not make all points share one fixed interval.
+- Batch work by device/address and respect request payload/encoded-size constraints.
+- Preserve per-point property/index identity in each batch.
+- Poll metadata properties only when configured/faceted, not indiscriminately.
+- When COV is unavailable or rejected, the point must remain active in polling; on successful COV transition it leaves polling; cancellation/failure transitions it back without losing point state.
+- Surface queue delay, poll failures, retry state, and cycle statistics.
+
 ## COV client subscription lifecycle
 
 BBacnetProxyExt does not simply mark a point “COV enabled”. It uses an explicit subscription state machine:
@@ -80,12 +99,13 @@ BacnetCovSubscriber is yet another distinct server-side observer: it maps subscr
 | Device Discovery | local + selected remote DNET Who-Is, collect all I-Am during response window |
 | Point Discovery | RPM/fallback ReadProperty, typed decode, partial errors, array expansion |
 | Facet/Priority service | metadata facets plus live Priority_Array check |
+| Poll Scheduler | DIBS, fast/normal/slow buckets, per-device batches, metadata reads, retry/health |
 | COV Client Manager | explicit state machine, capacity, confirmed ACK, lifetime, renew, cancel, polling fallback |
 | COV Server | validate exported source, subscription timer, confirmed/unconfirmed notification, bounded per-recipient dispatch |
 | Station acceptance | explicit validation and commit; never auto-import observations |
 
 ## Remaining extraction and non-claims
 
-This document does not claim AVIC has implemented Network Port Manager, router aging, full RPM point discovery, array expansion or COV lifecycle. The extracted point proxy state machine and COV server behavior are semantic requirements only. The precise timer/renewal scheduling and all BACnet error mapping branches still need a focused pass through the remaining Niagara methods. BACnet WriteProperty and end-to-end Station writes remain separate work and must not be enabled by this extraction.
+This document does not claim AVIC has implemented Network Port Manager, router aging, full RPM point discovery, array expansion, Niagara-equivalent poll scheduling or COV lifecycle. The extracted point proxy state machine, scheduler and COV server behavior are semantic requirements only. The precise timer/renewal scheduling and all BACnet error mapping branches still need a focused pass through the remaining Niagara methods. BACnet WriteProperty and end-to-end Station writes remain separate work and must not be enabled by this extraction.
 
-Extracted classes: BNetworkPort, BBacnetRouterTable, BBacnetRouterEntry, BBacnetNetworkLayer, BBacnetDiscoverPointsJob, BBacnetDiscoverJob, BDiscoveryPoint, BDiscoveryPointTable, BBacnetCovWorker, BacnetCovSubscriber, BBacnetClientLayer, BBacnetPointDeviceExt, BBacnetProxyExt, CovHandler, BBacnetNetwork, BBacnetDevice.
+Extracted classes: BNetworkPort, BBacnetRouterTable, BBacnetRouterEntry, BBacnetNetworkLayer, BBacnetDiscoverPointsJob, BBacnetDiscoverJob, BDiscoveryPoint, BDiscoveryPointTable, BBacnetCovWorker, BacnetCovSubscriber, BBacnetClientLayer, BBacnetPointDeviceExt, BBacnetProxyExt, BBacnetTuningPolicy, PollListEntry, PollList, BBacnetPoll, BBacnetMultiPoll, CovHandler, BBacnetNetwork, BBacnetDevice.
