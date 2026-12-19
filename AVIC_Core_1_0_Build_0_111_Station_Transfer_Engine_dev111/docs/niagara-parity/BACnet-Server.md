@@ -509,6 +509,6 @@ The writable property set remains exactly Archive (13), Description (28), Object
 
 The property-index check follows Niagara's exception for Property_List (371): an index on any other property is rejected as PROPERTY / 50; Property_List itself remains non-writable and returns PROPERTY / 40. A missing File object is resolved before this array-index check.
 
-The mapping is implemented in `bacnet_server_file_error.rs` and exercised by exact class/code regression tests. Authorization denial, audit failure, stale generation/lease, and Station persistence failures are not converted into BACnet File errors and cannot produce a success response.
+The mapping is implemented in `bacnet_server_file_error.rs` and exercised by exact class/code regression tests. At this stage, `UnknownFileObject` covers an unresolved BACnet File descriptor; the Station `file:` Ord lookup that would detect a descriptor whose backing file has disappeared is not yet connected. Likewise, `FileStoreIo` defines the Niagara DEVICE / 25 translation, but the Station Store adapter that can produce this error is still outstanding. Authorization denial, audit failure, stale generation/lease, and Station persistence failures are not converted into BACnet File errors and cannot produce a success response.
 
 **Evidence boundary:** these codes are from the extracted Niagara 4.7 BACnet runtime bytecode. The C Worker still does not dispatch inbound WriteProperty APDUs to this Rust gate; C↔Rust authenticated request/response transport and Station Store durability are still outstanding.
