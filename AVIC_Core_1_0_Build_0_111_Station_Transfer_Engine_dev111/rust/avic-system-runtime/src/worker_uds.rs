@@ -925,30 +925,40 @@ pub struct WorkerUdsEndpointManager {
 /// Host Control adapter over the single-owner UDS endpoint registry.
 /// The registry must be pre-registered by the Station Runtime owner; this
 /// adapter never receives or mutates WorkerIngressHub directly.
+type WorkerUdsPump = (Arc<AtomicBool>, JoinHandle<()>);
+type WorkerUdsPumpRegistry =
+    Arc<Mutex<std::collections::BTreeMap<String, WorkerUdsPump>>>;
+
+fn stop_receive_pump(
+    pumps: &WorkerUdsPumpRegistry,
+    worker_id: &str,
+) -> Result<(), &'static str> {
+    let pump = pumps
+        .lock()
+        .map_err(|_| "uds_receive_pump_registry_poisoned")?
+        .remove(worker_id);
+    if let Some((stop, thread)) = pump {
+        stop.store(true, Ordering::Release);
+        thread
+            .join()
+            .map_err(|_| "uds_receive_pump_thread_panicked")?;
+    }
+    Ok(())
+}
+
 pub struct WorkerUdsDataPlaneEndpointAdapter {
     manager: Arc<Mutex<WorkerUdsEndpointManager>>,
     station_client: Option<StationRuntimeControlClient>,
     committed: Mutex<std::collections::BTreeMap<String, Box<dyn DataPlaneEndpointLease>>>,
+    pumps: WorkerUdsPumpRegistry,
 }
 
 struct WorkerUdsDataPlaneEndpointLease {
     manager: Arc<Mutex<WorkerUdsEndpointManager>>,
+    pumps: WorkerUdsPumpRegistry,
     worker_id: String,
     identity: EndpointBindingIdentity,
     descriptor: serde_json::Value,
-    pump_stop: Option<Arc<AtomicBool>>,
-    pump_thread: Option<JoinHandle<()>>,
-}
-
-impl Drop for WorkerUdsDataPlaneEndpointLease {
-    fn drop(&mut self) {
-        if let Some(stop) = self.pump_stop.take() {
-            stop.store(true, Ordering::Release);
-        }
-        if let Some(thread) = self.pump_thread.take() {
-            let _ = thread.join();
-        }
-    }
 }
 
 impl DataPlaneEndpointLease for WorkerUdsDataPlaneEndpointLease {
@@ -957,13 +967,15 @@ impl DataPlaneEndpointLease for WorkerUdsDataPlaneEndpointLease {
     }
 
     fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
-        let mut manager = self
+        let pump_result = stop_receive_pump(&self.pumps, &self.worker_id);
+        let revoke_result = self
             .manager
             .lock()
-            .map_err(|_| "uds_endpoint_manager_poisoned")?;
-        manager
+            .map_err(|_| "uds_endpoint_manager_poisoned")?
             .revoke(&self.worker_id, &self.identity)
-            .map_err(|_| "uds_endpoint_revoke_failed")?;
+            .map_err(|_| "uds_endpoint_revoke_failed");
+        pump_result?;
+        revoke_result?;
         Ok(())
     }
 }
@@ -979,6 +991,7 @@ impl WorkerUdsDataPlaneEndpointAdapter {
             manager,
             station_client: Some(station_client),
             committed: Mutex::new(std::collections::BTreeMap::new()),
+            pumps: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
         }
     }
 }
@@ -1027,6 +1040,11 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
             .lock()
             .map_err(|_| "uds_endpoint_lease_map_poisoned")?
             .contains_key(&prepared.spec.id)
+            || self
+                .pumps
+                .lock()
+                .map_err(|_| "uds_receive_pump_registry_poisoned")?
+                .contains_key(&prepared.spec.id)
         {
             return Err("uds_previous_endpoint_lease_not_released");
         }
@@ -1065,8 +1083,6 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
         drop(manager);
 
         let identity = binding.endpoint_identity();
-        let mut pump_stop = None;
-        let mut pump_thread = None;
         if let Some(client) = self.station_client.clone() {
             let stop = Arc::new(AtomicBool::new(false));
             let thread_stop = stop.clone();
@@ -1103,20 +1119,22 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
                     return Err("uds_receive_pump_start_failed");
                 }
             };
-            pump_stop = Some(stop);
-            pump_thread = Some(thread);
+            self.pumps
+                .lock()
+                .map_err(|_| "uds_receive_pump_registry_poisoned")?
+                .insert(prepared.spec.id.clone(), (stop, thread));
         }
         Ok(Box::new(WorkerUdsDataPlaneEndpointLease {
             manager: self.manager.clone(),
+            pumps: self.pumps.clone(),
             worker_id: prepared.spec.id.clone(),
             identity,
             descriptor,
-            pump_stop,
-            pump_thread,
         }))
     }
 
     fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
+        let pump_result = stop_receive_pump(&self.pumps, worker_id);
         self.manager
             .lock()
             .map_err(|_| "uds_endpoint_manager_poisoned")?
@@ -1125,7 +1143,7 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
             .lock()
             .map_err(|_| "uds_endpoint_lease_map_poisoned")?
             .remove(worker_id);
-        Ok(())
+        pump_result
     }
 
     fn revoke(
@@ -1133,15 +1151,19 @@ impl DataPlaneEndpointManager for WorkerUdsDataPlaneEndpointAdapter {
         worker_id: &str,
         identity: &EndpointBindingIdentity,
     ) -> Result<(), &'static str> {
-        self.manager
+        let pump_result = stop_receive_pump(&self.pumps, worker_id);
+        let revoke_result = self
+            .manager
             .lock()
             .map_err(|_| "uds_endpoint_manager_poisoned")?
             .revoke(worker_id, identity)
-            .map_err(|_| "uds_endpoint_revoke_failed")?;
+            .map_err(|_| "uds_endpoint_revoke_failed");
         self.committed
             .lock()
             .map_err(|_| "uds_endpoint_lease_map_poisoned")?
             .remove(worker_id);
+        pump_result?;
+        revoke_result?;
         Ok(())
     }
 
