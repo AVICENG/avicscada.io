@@ -135,7 +135,10 @@ fn validate_snapshot(
             if snapshot.stream_data.is_none() || snapshot.records.is_some() {
                 return Err(BacnetFileTransferError::InvalidSnapshot);
             }
-            if snapshot.stream_data.as_ref().map(|bytes| bytes.len() as u64)
+            if snapshot
+                .stream_data
+                .as_ref()
+                .map(|bytes| bytes.len() as u64)
                 != Some(file.file_size)
             {
                 return Err(BacnetFileTransferError::InvalidSnapshot);
@@ -148,9 +151,9 @@ fn validate_snapshot(
             if snapshot.stream_data.is_some() || records.iter().any(Vec::is_empty) {
                 return Err(BacnetFileTransferError::InvalidSnapshot);
             }
-            let byte_count = records.iter().try_fold(0u64, |total, record| {
-                total.checked_add(record.len() as u64)
-            });
+            let byte_count = records
+                .iter()
+                .try_fold(0u64, |total, record| total.checked_add(record.len() as u64));
             if byte_count != Some(file.file_size) {
                 return Err(BacnetFileTransferError::InvalidSnapshot);
             }
@@ -174,9 +177,10 @@ fn checked_window(start: i32, count: u32) -> Result<(usize, usize), BacnetFileTr
 }
 
 fn validate_record_window(records: &[Vec<u8>]) -> Result<(), BacnetFileTransferError> {
-    let total = records.iter().try_fold(0usize, |total, record| {
-        total.checked_add(record.len())
-    }).ok_or(BacnetFileTransferError::TransferTooLarge)?;
+    let total = records
+        .iter()
+        .try_fold(0usize, |total, record| total.checked_add(record.len()))
+        .ok_or(BacnetFileTransferError::TransferTooLarge)?;
     if total > BACNET_FILE_MAX_TRANSFER_OCTETS {
         return Err(BacnetFileTransferError::TransferTooLarge);
     }
