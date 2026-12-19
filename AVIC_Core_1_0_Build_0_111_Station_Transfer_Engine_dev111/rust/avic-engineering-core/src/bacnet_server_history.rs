@@ -1,0 +1,421 @@
+//! Rust-owned BACnet TrendLog/TrendLogMultiple runtime buffers.
+//!
+//! The Niagara archive identifies separate TrendLog and TrendLogMultiple
+//! objects and Log Export manager surfaces. This module implements the
+//! BACnet-side bounded log-buffer semantics. Station history remains the
+//! authoritative source of engineering history; a later Station bridge must
+//! feed records here after validating binding generation and access policy.
+//! This module does not implement APDU ReadRange or C Worker transport.
+
+use crate::bacnet_server_resources::{BacnetHistoryExportDescriptor, BacnetTrendLogKind};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, VecDeque};
+
+pub const BACNET_LOG_STATUS_IN_ALARM: u8 = 0x01;
+pub const BACNET_LOG_STATUS_FAULT: u8 = 0x02;
+pub const BACNET_LOG_STATUS_OVERRIDDEN: u8 = 0x04;
+pub const BACNET_LOG_STATUS_OUT_OF_SERVICE: u8 = 0x08;
+const BACNET_LOG_STATUS_MASK: u8 = 0x0f;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetLogTimestamp {
+    /// Full calendar year (1900..=2154); conversion to BACnet wire date is in the C codec.
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    /// BACnet weekday: Monday=1 .. Sunday=7.
+    pub weekday: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+    pub hundredth: u8,
+}
+
+impl BacnetLogTimestamp {
+    pub fn validate(self) -> Result<(), BacnetHistoryError> {
+        if !(1900..=2154).contains(&self.year)
+            || !(1..=12).contains(&self.month)
+            || self.day == 0
+            || self.day > days_in_month(self.year, self.month)
+            || !(1..=7).contains(&self.weekday)
+            || self.hour > 23
+            || self.minute > 59
+            || self.second > 59
+            || self.hundredth > 99
+        {
+            return Err(BacnetHistoryError::InvalidTimestamp);
+        }
+        Ok(())
+    }
+}
+
+fn days_in_month(year: u16, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if year % 400 == 0 || (year % 4 == 0 && year % 100 != 0) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum BacnetLogValue {
+    Null,
+    Boolean(bool),
+    Unsigned(u32),
+    Signed(i32),
+    Real(f64),
+    Enumerated(u32),
+    Text(String),
+}
+
+impl BacnetLogValue {
+    fn validate(&self) -> Result<(), BacnetHistoryError> {
+        match self {
+            Self::Real(value) if !value.is_finite() => Err(BacnetHistoryError::NonFiniteValue),
+            Self::Text(value) if value.len() > 1024 => Err(BacnetHistoryError::ValueTooLong),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetLogRecord {
+    pub sequence_number: u64,
+    pub timestamp: BacnetLogTimestamp,
+    pub values: Vec<BacnetLogValue>,
+    /// BACnet StatusFlags bit order: in-alarm, fault, overridden, out-of-service.
+    pub status_flags: u8,
+}
+
+impl BacnetLogRecord {
+    fn validate(&self, expected_values: usize) -> Result<(), BacnetHistoryError> {
+        self.timestamp.validate()?;
+        if self.values.len() != expected_values || self.values.is_empty() {
+            return Err(BacnetHistoryError::RecordShapeMismatch);
+        }
+        if self.status_flags & !BACNET_LOG_STATUS_MASK != 0 {
+            return Err(BacnetHistoryError::InvalidStatusFlags);
+        }
+        for value in &self.values {
+            value.validate()?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetHistoryBufferStatus {
+    pub enabled: bool,
+    pub stopped: bool,
+    pub buffer_full: bool,
+    pub buffer_size: u32,
+    pub record_count: u32,
+    pub total_record_count: u64,
+    pub first_sequence_number: Option<u64>,
+    pub last_sequence_number: Option<u64>,
+    pub revision: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetHistoryBuffer {
+    pub object_type: u16,
+    pub object_instance: u32,
+    pub stop_when_full: bool,
+    pub enabled: bool,
+    pub stopped: bool,
+    pub buffer_size: u32,
+    pub total_record_count: u64,
+    pub revision: u64,
+    records: VecDeque<BacnetLogRecord>,
+    expected_values: usize,
+}
+
+impl BacnetHistoryBuffer {
+    pub fn from_descriptor(
+        descriptor: &BacnetHistoryExportDescriptor,
+    ) -> Result<Self, BacnetHistoryError> {
+        descriptor.validate().map_err(|_| BacnetHistoryError::InvalidDescriptor)?;
+        Ok(Self {
+            object_type: descriptor.log_kind.object_type_id(),
+            object_instance: descriptor.object_instance,
+            stop_when_full: descriptor.stop_when_full,
+            enabled: descriptor.enable,
+            stopped: false,
+            buffer_size: descriptor.buffer_size,
+            total_record_count: 0,
+            revision: descriptor.property_revision,
+            records: VecDeque::with_capacity(descriptor.buffer_size.min(4096) as usize),
+            expected_values: descriptor.histories.len(),
+        })
+    }
+
+    pub fn append(&mut self, record: BacnetLogRecord) -> Result<(), BacnetHistoryError> {
+        if !self.enabled || self.stopped {
+            return Err(BacnetHistoryError::LoggingDisabled);
+        }
+        record.validate(self.expected_values)?;
+        let next_total = self.total_record_count.checked_add(1)
+            .ok_or(BacnetHistoryError::CounterOverflow)?;
+        let next_revision = self.revision.checked_add(1)
+            .ok_or(BacnetHistoryError::CounterOverflow)?;
+
+        if self.records.len() >= self.buffer_size as usize {
+            if self.stop_when_full {
+                self.stopped = true;
+                return Err(BacnetHistoryError::BufferFull);
+            }
+            self.records.pop_front();
+        }
+        self.records.push_back(record);
+        self.total_record_count = next_total;
+        self.revision = next_revision;
+        Ok(())
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) -> Result<(), BacnetHistoryError> {
+        let next_revision = self.revision.checked_add(1)
+            .ok_or(BacnetHistoryError::CounterOverflow)?;
+        self.enabled = enabled;
+        if enabled {
+            self.stopped = false;
+        }
+        self.revision = next_revision;
+        Ok(())
+    }
+
+    pub fn clear(&mut self) -> Result<(), BacnetHistoryError> {
+        let next_revision = self.revision.checked_add(1)
+            .ok_or(BacnetHistoryError::CounterOverflow)?;
+        self.records.clear();
+        self.stopped = false;
+        self.revision = next_revision;
+        Ok(())
+    }
+
+    pub fn status(&self) -> BacnetHistoryBufferStatus {
+        BacnetHistoryBufferStatus {
+            enabled: self.enabled,
+            stopped: self.stopped,
+            buffer_full: self.records.len() == self.buffer_size as usize,
+            buffer_size: self.buffer_size,
+            record_count: self.records.len() as u32,
+            total_record_count: self.total_record_count,
+            first_sequence_number: self.records.front().map(|record| record.sequence_number),
+            last_sequence_number: self.records.back().map(|record| record.sequence_number),
+            revision: self.revision,
+        }
+    }
+
+    pub fn records(&self) -> &VecDeque<BacnetLogRecord> {
+        &self.records
+    }
+
+    pub fn read_range_by_position(
+        &self,
+        start: i32,
+        count: u32,
+    ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
+        if count == 0 || count > self.buffer_size {
+            return Err(BacnetHistoryError::InvalidReadRange);
+        }
+        let len = self.records.len() as i64;
+        let start_index = if start < 0 { len + i64::from(start) } else { i64::from(start) };
+        if start_index < 0 || start_index > len {
+            return Err(BacnetHistoryError::InvalidReadRange);
+        }
+        let end = (start_index + i64::from(count)).min(len);
+        Ok(self.records.iter().skip(start_index as usize)
+            .take((end - start_index) as usize).cloned().collect())
+    }
+
+    pub fn read_range_by_sequence(
+        &self,
+        reference: u64,
+        count: u32,
+    ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
+        if count == 0 || count > self.buffer_size {
+            return Err(BacnetHistoryError::InvalidReadRange);
+        }
+        let matching = self.records.iter()
+            .filter(|record| record.sequence_number >= reference)
+            .take(count as usize)
+            .cloned()
+            .collect::<Vec<_>>();
+        Ok(matching)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetHistoryRuntimeTable {
+    pub buffers: BTreeMap<String, BacnetHistoryBuffer>,
+}
+
+impl BacnetHistoryRuntimeTable {
+    pub fn insert_descriptor(
+        &mut self,
+        descriptor: &BacnetHistoryExportDescriptor,
+    ) -> Result<(), BacnetHistoryError> {
+        let key = format!("{}:{}", descriptor.log_kind.object_type_id(), descriptor.object_instance);
+        if self.buffers.contains_key(&key) {
+            return Err(BacnetHistoryError::DuplicateBuffer);
+        }
+        let buffer = BacnetHistoryBuffer::from_descriptor(descriptor)?;
+        self.buffers.insert(key, buffer);
+        Ok(())
+    }
+
+    pub fn get(&self, kind: BacnetTrendLogKind, instance: u32) -> Option<&BacnetHistoryBuffer> {
+        self.buffers.get(&format!("{}:{instance}", kind.object_type_id()))
+    }
+
+    pub fn get_mut(&mut self, kind: BacnetTrendLogKind, instance: u32) -> Option<&mut BacnetHistoryBuffer> {
+        self.buffers.get_mut(&format!("{}:{instance}", kind.object_type_id()))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BacnetHistoryError {
+    InvalidDescriptor,
+    InvalidTimestamp,
+    InvalidStatusFlags,
+    NonFiniteValue,
+    ValueTooLong,
+    RecordShapeMismatch,
+    LoggingDisabled,
+    BufferFull,
+    CounterOverflow,
+    InvalidReadRange,
+    DuplicateBuffer,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bacnet_server_resources::{
+        BacnetHistoryBinding, BacnetHistoryRecordMode, BacnetTrendLogKind,
+    };
+
+    fn descriptor(stop_when_full: bool, capacity: u32) -> BacnetHistoryExportDescriptor {
+        BacnetHistoryExportDescriptor {
+            object_instance: 9,
+            object_name: "zone-temp".into(),
+            description: String::new(),
+            log_kind: BacnetTrendLogKind::TrendLog,
+            record_mode: BacnetHistoryRecordMode::TimestampedValue,
+            histories: vec![BacnetHistoryBinding {
+                station_id: "station".into(),
+                history_id: "zone.temp".into(),
+                generation: 1,
+            }],
+            buffer_size: capacity,
+            stop_when_full,
+            enable: true,
+            folder_id: None,
+            property_revision: 1,
+        }
+    }
+
+    fn record(sequence_number: u64, value: f64) -> BacnetLogRecord {
+        BacnetLogRecord {
+            sequence_number,
+            timestamp: BacnetLogTimestamp {
+                year: 2026, month: 12, day: 19, weekday: 6,
+                hour: 10, minute: 30, second: 0, hundredth: 0,
+            },
+            values: vec![BacnetLogValue::Real(value)],
+            status_flags: 0,
+        }
+    }
+
+    #[test]
+    fn rolling_buffer_evicts_oldest_and_preserves_cumulative_count() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 2)).unwrap();
+        b.append(record(1, 20.0)).unwrap();
+        b.append(record(2, 21.0)).unwrap();
+        b.append(record(3, 22.0)).unwrap();
+        assert_eq!(b.records().len(), 2);
+        assert_eq!(b.records().front().unwrap().sequence_number, 2);
+        assert_eq!(b.status().total_record_count, 3);
+        assert_eq!(b.status().first_sequence_number, Some(2));
+        assert_eq!(b.status().last_sequence_number, Some(3));
+        assert!(b.status().buffer_full);
+    }
+
+    #[test]
+    fn stop_when_full_stops_without_overwriting_existing_records() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(true, 1)).unwrap();
+        b.append(record(1, 20.0)).unwrap();
+        assert_eq!(b.append(record(2, 21.0)), Err(BacnetHistoryError::BufferFull));
+        assert!(b.status().stopped);
+        assert_eq!(b.records().front().unwrap().sequence_number, 1);
+        assert_eq!(b.status().total_record_count, 1);
+        assert_eq!(b.append(record(3, 22.0)), Err(BacnetHistoryError::LoggingDisabled));
+    }
+
+    #[test]
+    fn disable_and_reenable_are_explicit_and_versioned() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 2)).unwrap();
+        b.set_enabled(false).unwrap();
+        assert_eq!(b.append(record(1, 20.0)), Err(BacnetHistoryError::LoggingDisabled));
+        b.set_enabled(true).unwrap();
+        b.append(record(2, 21.0)).unwrap();
+        assert_eq!(b.status().record_count, 1);
+        assert_eq!(b.status().revision, 4);
+    }
+
+    #[test]
+    fn read_range_supports_position_and_sequence_windows() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
+        for n in 1..=3 { b.append(record(n, n as f64)).unwrap(); }
+        assert_eq!(b.read_range_by_position(1, 2).unwrap().iter().map(|r| r.sequence_number).collect::<Vec<_>>(), vec![2, 3]);
+        assert_eq!(b.read_range_by_position(-2, 2).unwrap().iter().map(|r| r.sequence_number).collect::<Vec<_>>(), vec![2, 3]);
+        assert_eq!(b.read_range_by_sequence(2, 1).unwrap()[0].sequence_number, 2);
+    }
+
+    #[test]
+    fn invalid_records_do_not_mutate_buffer_or_counters() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 2)).unwrap();
+        let mut invalid = record(1, f64::NAN);
+        assert_eq!(b.append(invalid.clone()), Err(BacnetHistoryError::NonFiniteValue));
+        invalid.status_flags = 0x80;
+        assert_eq!(b.append(invalid), Err(BacnetHistoryError::InvalidStatusFlags));
+        assert_eq!(b.status().record_count, 0);
+        assert_eq!(b.status().total_record_count, 0);
+    }
+
+    #[test]
+    fn multi_log_requires_exactly_bound_value_count() {
+        let mut d = descriptor(false, 2);
+        d.log_kind = BacnetTrendLogKind::TrendLogMultiple;
+        d.record_mode = BacnetHistoryRecordMode::TimestampedMultiValue;
+        d.histories.push(BacnetHistoryBinding {
+            station_id: "station".into(), history_id: "zone.humidity".into(), generation: 1,
+        });
+        let mut b = BacnetHistoryBuffer::from_descriptor(&d).unwrap();
+        assert_eq!(b.append(record(1, 20.0)), Err(BacnetHistoryError::RecordShapeMismatch));
+        let multi = BacnetLogRecord {
+            sequence_number: 1,
+            timestamp: record(1, 20.0).timestamp,
+            values: vec![BacnetLogValue::Real(20.0), BacnetLogValue::Real(45.0)],
+            status_flags: 0,
+        };
+        b.append(multi).unwrap();
+        assert_eq!(b.status().record_count, 1);
+    }
+
+    #[test]
+    fn json_round_trip_preserves_runtime_records() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 2)).unwrap();
+        b.append(record(1, 20.0)).unwrap();
+        let encoded = serde_json::to_string(&b).unwrap();
+        assert_eq!(serde_json::from_str::<BacnetHistoryBuffer>(&encoded).unwrap(), b);
+    }
+}

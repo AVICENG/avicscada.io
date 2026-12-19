@@ -21,6 +21,8 @@ pub mod bacnet_server_cov;
 pub mod bacnet_server_cov_publish;
 /// Niagara-derived BACnet Notification Class and Event Enrollment resources.
 pub mod bacnet_server_events;
+/// Rust-owned BACnet TrendLog/TrendLogMultiple bounded log buffers.
+pub mod bacnet_server_history;
 /// Typed Niagara-aligned BACnet Schedule and History export descriptors.
 pub mod bacnet_server_resources;
 /// Typed BACnet Schedule weekly/exception programs and target bindings.
