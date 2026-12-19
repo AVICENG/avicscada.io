@@ -2,7 +2,6 @@
 
 #include <float.h>
 #include <limits.h>
-#include <stdio.h>
 #include <math.h>
 #include <string.h>
 
@@ -130,7 +129,6 @@ static int encode_log_record(
     if (!iterator) return 0;
     datum_type = json_object_iter_key(iterator);
     datum_value = json_object_iter_value(iterator);
-    fprintf(stderr, "RR datum type=%s value_type=%d\\n", datum_type, json_typeof(datum_value));
     if (!datum_type || !datum_value) return 0;
 
     length += bacapp_encode_context_datetime(apdu + length, 0, &date_time);
@@ -173,7 +171,6 @@ static int encode_log_record(
         bitstring_set_octet(&status_bits, 0, (uint8_t)status_value);
         length += encode_context_bitstring(apdu + length, 2, &status_bits);
     }
-    fprintf(stderr, "RR encoded log record length=%d\\n", length);
     if (length <= 0 || (size_t)length > capacity) return 0;
     *encoded_length = (size_t)length;
     return 1;
@@ -200,7 +197,7 @@ static int encode_read_range_ack(
     size_t record_count;
     size_t i;
     BACNET_READ_RANGE_DATA ack = { 0 };
-    uint8_t encoded[MAX_NPDU];
+    uint8_t encoded[MAX_PDU];
     int length;
 
     if (!request || !json_is_object(value) || !json_is_array(records) ||
@@ -211,8 +208,6 @@ static int encode_read_range_ack(
         return 0;
     }
     record_count = json_array_size(records);
-    fprintf(stderr, "RR ACK record_count=%zu first=%d last=%d\\n", record_count,
-        json_is_true(first_item), json_is_true(last_item));
     ack.object_type = request->object_type;
     ack.object_instance = request->object_instance;
     ack.object_property = request->object_property;
@@ -232,7 +227,6 @@ static int encode_read_range_ack(
         size_t record_length = 0;
         if (!encode_log_record(record_buffer, sizeof(record_buffer),
                 json_array_get(records, i), &record_length)) {
-            fprintf(stderr, "RR encode_log_record failed\\n");
             return 0;
         }
         if (record_length > sizeof(application_data) - application_length) {
@@ -266,8 +260,6 @@ static int encode_read_range_ack(
         ack.FirstSequence = (uint32_t)sequence_value;
     }
     length = rr_ack_encode_apdu(encoded, invoke_id, &ack);
-    fprintf(stderr, "RR rr_ack_encode_apdu length=%d item_count=%u app_len=%d\\n",
-        length, ack.ItemCount, ack.application_data_len);
     if (length <= 0 || (size_t)length > sizeof(encoded)) return 0;
     if ((size_t)length > capacity) return 0;
     memcpy(apdu, encoded, (size_t)length);

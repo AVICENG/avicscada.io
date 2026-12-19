@@ -39,8 +39,6 @@ int avic_bacnet_server_rpc_call(
         "\"status_flags\":0,\"values\":[{\"real\":21.5}]"
         "}]}}",
         0, NULL);
-    fprintf(stderr, "RR fixture response=%s\\n",
-        *response ? json_dumps(*response, JSON_COMPACT) : "(null)");
     return captured_request && *response ? 1 : -1;
 }
 
@@ -55,7 +53,7 @@ static void test_by_position_rpc_and_ack_round_trip(void)
     BACNET_READ_RANGE_DATA request = { 0 };
     BACNET_READ_RANGE_DATA decoded_ack = { 0 };
     uint8_t encoded_request[128] = { 0 };
-    uint8_t ack[MAX_NPDU] = { 0 };
+    uint8_t ack[MAX_PDU] = { 0 };
     size_t request_length;
     size_t ack_length = 0;
     json_t *response = NULL;

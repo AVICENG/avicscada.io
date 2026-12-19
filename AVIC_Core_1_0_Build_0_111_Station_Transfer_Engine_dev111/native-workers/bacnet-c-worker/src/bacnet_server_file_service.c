@@ -162,7 +162,7 @@ static void handler_read_range_rust(
 {
     char source_ip[16];
     uint16_t source_port = 0;
-    uint8_t response_apdu[MAX_NPDU];
+    uint8_t response_apdu[MAX_PDU];
     size_t response_length = 0;
     json_t *rpc_response = NULL;
     json_t *outcome;
