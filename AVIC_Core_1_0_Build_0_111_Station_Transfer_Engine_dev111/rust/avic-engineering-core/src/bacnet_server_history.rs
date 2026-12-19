@@ -57,7 +57,7 @@ fn days_in_month(year: u16, month: u8) -> u8 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        2 if year % 400 == 0 || (year % 4 == 0 && year % 100 != 0) => 29,
+        2 if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) => 29,
         2 => 28,
         _ => 0,
     }
@@ -611,7 +611,7 @@ mod tests {
             value: BacnetLogValue::Real(20.0),
         };
         assert_eq!(
-            b.append_from_station(timestamp, &[sample.clone()], 0, 1),
+            b.append_from_station(timestamp, std::slice::from_ref(&sample), 0, 1),
             Err(BacnetHistoryError::StaleSourceGeneration)
         );
         assert_eq!(b.status().record_count, 0);

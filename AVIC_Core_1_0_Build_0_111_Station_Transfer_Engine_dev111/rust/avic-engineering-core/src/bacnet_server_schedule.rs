@@ -77,7 +77,7 @@ impl ScheduleDate {
         if !(1900..=2154).contains(&self.year) || !(1..=12).contains(&self.month) {
             return Err(ScheduleError::InvalidDate);
         }
-        let leap = self.year % 4 == 0 && (self.year % 100 != 0 || self.year % 400 == 0);
+        let leap = self.year.is_multiple_of(4) && (!self.year.is_multiple_of(100) || self.year.is_multiple_of(400));
         let days = match self.month {
             2 if leap => 29,
             2 => 28,
@@ -328,7 +328,7 @@ impl BacnetScheduleProgram {
             if matches
                 && selected
                     .as_ref()
-                    .map_or(true, |(priority, _)| exception.event_priority < *priority)
+                    .is_none_or(|(priority, _)| exception.event_priority < *priority)
             {
                 selected = Some((exception.event_priority, &exception.daily_program));
             }
