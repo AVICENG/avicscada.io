@@ -66,7 +66,7 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/bacnet_server_file_apdu.c src/telemetry_batch.c src/telemetry_publisher.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/bacnet_server_file_apdu.c src/bacnet_server_file_rpc.c src/telemetry_batch.c src/telemetry_publisher.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
