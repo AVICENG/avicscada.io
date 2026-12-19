@@ -761,8 +761,12 @@ impl BacnetServerFileDescriptor {
         if self.file_type.trim().is_empty() || self.file_type.len() > 255 {
             return Err(BacnetServerError::InvalidFileDescriptor);
         }
-        self.modification_date.validate().map_err(|_| BacnetServerError::InvalidFileDescriptor)?;
-        self.modification_time.validate().map_err(|_| BacnetServerError::InvalidFileDescriptor)?;
+        self.modification_date
+            .validate()
+            .map_err(|_| BacnetServerError::InvalidFileDescriptor)?;
+        self.modification_time
+            .validate()
+            .map_err(|_| BacnetServerError::InvalidFileDescriptor)?;
         if self.content_revision == 0 {
             return Err(BacnetServerError::InvalidRevision);
         }
@@ -1718,10 +1722,20 @@ mod tests {
             object_name: format!("Station-Config-{instance}"),
             description: "Exported station configuration file".into(),
             file_type: "application/octet-stream".into(),
-                archive: false,
-                modification_date: crate::bacnet_server_calendar::BacnetCalendarDate { year: 126, month: 12, day: 19, weekday: 6 },
-                modification_time: crate::bacnet_server_calendar::BacnetTime { hour: 12, minute: 0, second: 0, hundredths: 0 },
-                file: BacnetServerFileBinding {
+            archive: false,
+            modification_date: crate::bacnet_server_calendar::BacnetCalendarDate {
+                year: 126,
+                month: 12,
+                day: 19,
+                weekday: 6,
+            },
+            modification_time: crate::bacnet_server_calendar::BacnetTime {
+                hour: 12,
+                minute: 0,
+                second: 0,
+                hundredths: 0,
+            },
+            file: BacnetServerFileBinding {
                 station_id: "station-1".into(),
                 file_id: format!("files.config.{instance}"),
                 generation: 1,
