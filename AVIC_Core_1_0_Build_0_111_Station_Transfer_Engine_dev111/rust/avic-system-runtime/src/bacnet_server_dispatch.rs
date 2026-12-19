@@ -12,8 +12,7 @@ use avic_engineering_core::bacnet_server_service::{
     BacnetServerServiceRequest,
 };
 use avic_engineering_core::bacnet_server_write::{
-    BacnetServerWriteError, BacnetWriteAuditEvent, BacnetWriteAuthorizationRequest,
-    BacnetWritePrincipal,
+    BacnetWriteAuditEvent, BacnetWriteAuthorizationRequest, BacnetWritePrincipal,
 };
 use serde_json::Value;
 
@@ -229,6 +228,7 @@ fn map_service_error(error: BacnetServerServiceError) -> BacnetServerRpcOutcome 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
     fn internal_store_failures_never_become_protocol_success() {
