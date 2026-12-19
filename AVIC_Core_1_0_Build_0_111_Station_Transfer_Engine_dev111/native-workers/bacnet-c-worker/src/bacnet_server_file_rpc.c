@@ -1,6 +1,7 @@
 #include "bacnet_server_file_rpc.h"
 
 #include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bacnet/bacdef.h"
