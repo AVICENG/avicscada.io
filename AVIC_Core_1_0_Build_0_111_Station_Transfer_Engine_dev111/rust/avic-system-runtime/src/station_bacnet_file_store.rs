@@ -494,7 +494,6 @@ fn sync_directory(_path: &Path) -> Result<(), StationBacnetFileStoreError> {
     Ok(())
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
