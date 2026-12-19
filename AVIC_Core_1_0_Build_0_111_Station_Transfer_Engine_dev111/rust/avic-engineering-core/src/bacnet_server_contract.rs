@@ -382,6 +382,7 @@ impl BacnetExportTable {
 #[serde(rename_all = "snake_case")]
 pub enum BacnetServerAuxObjectType {
     Calendar,
+    File,
     EventEnrollment,
     NotificationClass,
     Schedule,
@@ -393,6 +394,7 @@ impl BacnetServerAuxObjectType {
     pub const fn protocol_id(self) -> u16 {
         match self {
             Self::Calendar => 6,
+            Self::File => 10,
             Self::EventEnrollment => 9,
             Self::NotificationClass => 15,
             Self::Schedule => 17,
@@ -434,6 +436,9 @@ pub struct BacnetServerAuxObject {
     pub object_name: String,
     pub description: String,
     pub component: BacnetServerComponentBinding,
+    /// Optional Niagara BacnetExportFolder stable ID.
+    #[serde(default)]
+    pub folder_id: Option<String>,
     pub property_revision: u64,
 }
 
@@ -441,6 +446,13 @@ impl BacnetServerAuxObject {
     pub fn validate(&self) -> Result<(), BacnetServerError> {
         self.id.validate()?;
         self.component.validate()?;
+        if self
+            .folder_id
+            .as_ref()
+            .is_some_and(|folder_id| !valid_id(folder_id))
+        {
+            return Err(BacnetServerError::InvalidFolderId);
+        }
         if self.id.object_type != self.object_type.protocol_id() {
             return Err(BacnetServerError::ObjectTypeMismatch);
         }
@@ -451,6 +463,95 @@ impl BacnetServerAuxObject {
             return Err(BacnetServerError::InvalidRevision);
         }
         Ok(())
+    }
+}
+
+/// Niagara BacnetExportFolder: a named grouping node for server descriptors.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetServerExportFolder {
+    pub folder_id: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub parent_folder_id: Option<String>,
+}
+
+impl BacnetServerExportFolder {
+    fn validate(&self) -> Result<(), BacnetServerError> {
+        if !valid_id(&self.folder_id)
+            || self.display_name.trim().is_empty()
+            || self.display_name.len() > 255
+            || self
+                .parent_folder_id
+                .as_ref()
+                .is_some_and(|parent| !valid_id(parent) || parent == &self.folder_id)
+        {
+            return Err(BacnetServerError::InvalidFolderId);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetServerExportFolderTable {
+    #[serde(default)]
+    pub folders: BTreeMap<String, BacnetServerExportFolder>,
+}
+
+impl BacnetServerExportFolderTable {
+    pub fn insert(&mut self, folder: BacnetServerExportFolder) -> Result<(), BacnetServerError> {
+        folder.validate()?;
+        if self.folders.contains_key(&folder.folder_id) {
+            return Err(BacnetServerError::DuplicateFolderId);
+        }
+        if self.folders.values().any(|existing| {
+            existing.parent_folder_id == folder.parent_folder_id
+                && existing.display_name == folder.display_name
+        }) {
+            return Err(BacnetServerError::DuplicateFolderName);
+        }
+        self.folders.insert(folder.folder_id.clone(), folder);
+        self.validate()
+    }
+
+    pub fn validate(&self) -> Result<(), BacnetServerError> {
+        for (key, folder) in &self.folders {
+            folder.validate()?;
+            if key != &folder.folder_id {
+                return Err(BacnetServerError::InvalidFolderId);
+            }
+            if let Some(parent) = &folder.parent_folder_id {
+                if !self.folders.contains_key(parent) {
+                    return Err(BacnetServerError::UnknownParentFolder);
+                }
+            }
+            let mut visited = BTreeSet::new();
+            let mut cursor = Some(folder.folder_id.as_str());
+            while let Some(folder_id) = cursor {
+                if !visited.insert(folder_id) {
+                    return Err(BacnetServerError::FolderCycle);
+                }
+                cursor = self
+                    .folders
+                    .get(folder_id)
+                    .and_then(|item| item.parent_folder_id.as_deref());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove(&mut self, folder_id: &str) -> Result<BacnetServerExportFolder, BacnetServerError> {
+        if self
+            .folders
+            .values()
+            .any(|folder| folder.parent_folder_id.as_deref() == Some(folder_id))
+        {
+            return Err(BacnetServerError::FolderNotEmpty);
+        }
+        self.folders
+            .remove(folder_id)
+            .ok_or(BacnetServerError::UnknownFolder)
     }
 }
 
@@ -569,6 +670,9 @@ pub struct BacnetServerDevice {
     /// Schedule, Calendar, Trend Log and event objects from Niagara server managers.
     #[serde(default)]
     pub auxiliary_objects: BacnetServerAuxObjectTable,
+    /// Niagara Export Table folder hierarchy, separate from BACnet object IDs.
+    #[serde(default)]
+    pub export_folders: BacnetServerExportFolderTable,
 }
 
 impl BacnetServerDevice {
@@ -586,6 +690,7 @@ impl BacnetServerDevice {
         }
         self.export_table.validate()?;
         self.auxiliary_objects.validate()?;
+        self.export_folders.validate()?;
         let mut names = BTreeSet::new();
         names.insert(self.object_name.as_str());
         for object in self.export_table.objects.values() {
@@ -604,6 +709,13 @@ impl BacnetServerDevice {
             }
         }
         for object in self.auxiliary_objects.objects.values() {
+            if object
+                .folder_id
+                .as_ref()
+                .is_some_and(|folder_id| !self.export_folders.folders.contains_key(folder_id))
+            {
+                return Err(BacnetServerError::UnknownFolder);
+            }
             if !names.insert(object.object_name.as_str()) {
                 return Err(BacnetServerError::DuplicateObjectName);
             }
@@ -660,6 +772,13 @@ pub enum BacnetServerError {
     UnsupportedSchemaVersion,
     InvalidDeviceObject,
     InvalidComponentBinding,
+    InvalidFolderId,
+    DuplicateFolderId,
+    DuplicateFolderName,
+    UnknownFolder,
+    UnknownParentFolder,
+    FolderCycle,
+    FolderNotEmpty,
 }
 
 fn object_key(id: BacnetObjectId) -> String {
@@ -751,6 +870,7 @@ mod tests {
             segmentation_supported: BacnetSegmentationSupport::Both,
             export_table: BacnetExportTable::default(),
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
+            export_folders: BacnetServerExportFolderTable::default(),
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device.export_table.insert(analog_output(2)).unwrap();
@@ -788,6 +908,7 @@ mod tests {
                 component_id: format!("schedules.ahu.{instance}"),
                 generation: 1,
             },
+            folder_id: None,
             property_revision: 1,
         }
     }
@@ -916,6 +1037,53 @@ mod tests {
         assert_eq!(
             device.validate(),
             Err(BacnetServerError::DuplicateObjectName)
+        );
+    }
+
+    #[test]
+    fn export_folders_preserve_hierarchy_and_reject_cycles() {
+        let mut folders = BacnetServerExportFolderTable::default();
+        folders.insert(BacnetServerExportFolder {
+            folder_id: "plant".into(),
+            display_name: "Plant".into(),
+            parent_folder_id: None,
+        }).unwrap();
+        folders.insert(BacnetServerExportFolder {
+            folder_id: "ahu".into(),
+            display_name: "AHU".into(),
+            parent_folder_id: Some("plant".into()),
+        }).unwrap();
+        assert_eq!(
+            folders.remove("plant"),
+            Err(BacnetServerError::FolderNotEmpty)
+        );
+        folders.folders.get_mut("plant").unwrap().parent_folder_id = Some("ahu".into());
+        assert_eq!(folders.validate(), Err(BacnetServerError::FolderCycle));
+    }
+
+    #[test]
+    fn export_folder_rejects_missing_parent_and_duplicate_sibling_name() {
+        let mut folders = BacnetServerExportFolderTable::default();
+        assert_eq!(
+            folders.insert(BacnetServerExportFolder {
+                folder_id: "orphan".into(),
+                display_name: "Orphan".into(),
+                parent_folder_id: Some("missing".into()),
+            }),
+            Err(BacnetServerError::UnknownParentFolder)
+        );
+        folders.insert(BacnetServerExportFolder {
+            folder_id: "one".into(),
+            display_name: "Plant".into(),
+            parent_folder_id: None,
+        }).unwrap();
+        assert_eq!(
+            folders.insert(BacnetServerExportFolder {
+                folder_id: "two".into(),
+                display_name: "Plant".into(),
+                parent_folder_id: None,
+            }),
+            Err(BacnetServerError::DuplicateFolderName)
         );
     }
 
