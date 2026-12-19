@@ -1572,6 +1572,26 @@ impl WorkerUdsEndpointManager {
         )
     }
 
+    /// Complete the UDS -> Station owner -> UDS response path using the
+    /// configured Station BACnet dispatcher. No caller-supplied principal is used.
+    pub fn receive_bacnet_server_rpc_via_station(
+        &mut self,
+        worker_id: &str,
+        client: &StationRuntimeControlClient,
+        owner_timeout: Duration,
+    ) -> Result<(PeerIdentity, WorkerFrameHeader), WorkerUdsError> {
+        self.receive_bacnet_server_rpc_and_respond(
+            worker_id,
+            client,
+            owner_timeout,
+            |request, binding| {
+                client
+                    .dispatch_bacnet_server_rpc(request.clone(), binding.clone(), owner_timeout)
+                    .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)
+            },
+        )
+    }
+
     /// Receive one authenticated batch without borrowing StationRuntime or
     /// WorkerIngressHub. The owner client performs the final lease and identity
     /// revalidation before this endpoint sends ACK.
