@@ -430,7 +430,6 @@ impl BacnetExportTable {
 #[serde(rename_all = "snake_case")]
 pub enum BacnetServerAuxObjectType {
     Calendar,
-    File,
     EventEnrollment,
     NotificationClass,
     Schedule,
@@ -442,7 +441,6 @@ impl BacnetServerAuxObjectType {
     pub const fn protocol_id(self) -> u16 {
         match self {
             Self::Calendar => 6,
-            Self::File => 10,
             Self::EventEnrollment => 9,
             Self::NotificationClass => 15,
             Self::Schedule => 17,
@@ -492,7 +490,6 @@ impl BacnetServerAuxObject {
     pub fn descriptor_slot_name(&self) -> String {
         let type_name = match self.object_type {
             BacnetServerAuxObjectType::Calendar => "calendar",
-            BacnetServerAuxObjectType::File => "file",
             BacnetServerAuxObjectType::EventEnrollment => "eventEnrollment",
             BacnetServerAuxObjectType::NotificationClass => "notificationClass",
             BacnetServerAuxObjectType::Schedule => "schedule",
@@ -680,6 +677,18 @@ impl BacnetServerAuxObjectTable {
         if self.schema_version != BACNET_SERVER_SCHEMA_VERSION {
             return Err(BacnetServerError::UnsupportedSchemaVersion);
         }
+        for descriptor in self.file_descriptors.objects.values() {
+            if descriptor
+                .folder_id
+                .as_ref()
+                .is_some_and(|folder_id| !self.export_folders.folders.contains_key(folder_id))
+            {
+                return Err(BacnetServerError::UnknownFolder);
+            }
+            if !names.insert(descriptor.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+        }
         let mut ids = BTreeSet::new();
         let mut names = BTreeSet::new();
         for (key, object) in &self.objects {
@@ -691,6 +700,146 @@ impl BacnetServerAuxObjectTable {
                 return Err(BacnetServerError::DuplicateObjectId);
             }
             if !names.insert(object.object_name.as_str()) {
+                return Err(BacnetServerError::DuplicateObjectName);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// File access mode from the BACnet File object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetServerFileAccessMethod {
+    Stream,
+    Record,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetServerFileBinding {
+    pub station_id: String,
+    pub file_id: String,
+    pub generation: u64,
+}
+
+impl BacnetServerFileBinding {
+    fn validate(&self) -> Result<(), BacnetServerError> {
+        if !valid_id(&self.station_id) || !valid_id(&self.file_id) || self.generation == 0 {
+            return Err(BacnetServerError::InvalidFileBinding);
+        }
+        Ok(())
+    }
+}
+
+/// Niagara BBacnetFileDescriptor: exports one Station file as BACnet File (10).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetServerFileDescriptor {
+    pub id: BacnetObjectId,
+    pub object_name: String,
+    pub description: String,
+    pub file: BacnetServerFileBinding,
+    pub access_method: BacnetServerFileAccessMethod,
+    pub read_only: bool,
+    pub file_size: u64,
+    pub content_revision: u64,
+    #[serde(default)]
+    pub folder_id: Option<String>,
+}
+
+impl BacnetServerFileDescriptor {
+    pub fn descriptor_slot_name(&self) -> String {
+        format!("file_{}", self.id.instance)
+    }
+
+    pub fn validate(&self) -> Result<(), BacnetServerError> {
+        self.id.validate()?;
+        self.file.validate()?;
+        if self.id.object_type != 10 {
+            return Err(BacnetServerError::ObjectTypeMismatch);
+        }
+        if self.object_name.trim().is_empty() || self.object_name.len() > 255 {
+            return Err(BacnetServerError::InvalidObjectName);
+        }
+        if self.content_revision == 0 {
+            return Err(BacnetServerError::InvalidRevision);
+        }
+        if self
+            .folder_id
+            .as_ref()
+            .is_some_and(|folder_id| !valid_id(folder_id))
+        {
+            return Err(BacnetServerError::InvalidFolderId);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetServerFileDescriptorTable {
+    pub schema_version: u16,
+    #[serde(default)]
+    pub objects: BTreeMap<String, BacnetServerFileDescriptor>,
+}
+
+impl Default for BacnetServerFileDescriptorTable {
+    fn default() -> Self {
+        Self {
+            schema_version: BACNET_SERVER_SCHEMA_VERSION,
+            objects: BTreeMap::new(),
+        }
+    }
+}
+
+impl BacnetServerFileDescriptorTable {
+    pub fn insert(&mut self, descriptor: BacnetServerFileDescriptor) -> Result<(), BacnetServerError> {
+        descriptor.validate()?;
+        let key = object_key(descriptor.id);
+        if self.objects.contains_key(&key) {
+            return Err(BacnetServerError::DuplicateObjectId);
+        }
+        if self
+            .objects
+            .values()
+            .any(|existing| existing.object_name == descriptor.object_name)
+        {
+            return Err(BacnetServerError::DuplicateObjectName);
+        }
+        self.objects.insert(key, descriptor);
+        Ok(())
+    }
+
+    pub fn remove(
+        &mut self,
+        id: BacnetObjectId,
+    ) -> Result<BacnetServerFileDescriptor, BacnetServerError> {
+        self.objects
+            .remove(&object_key(id))
+            .ok_or(BacnetServerError::UnknownObject)
+    }
+
+    pub fn get(
+        &self,
+        id: BacnetObjectId,
+    ) -> Result<&BacnetServerFileDescriptor, BacnetServerError> {
+        self.objects
+            .get(&object_key(id))
+            .ok_or(BacnetServerError::UnknownObject)
+    }
+
+    pub fn validate(&self) -> Result<(), BacnetServerError> {
+        if self.schema_version != BACNET_SERVER_SCHEMA_VERSION {
+            return Err(BacnetServerError::UnsupportedSchemaVersion);
+        }
+        let mut names = BTreeSet::new();
+        for (key, descriptor) in &self.objects {
+            descriptor.validate()?;
+            if key != &object_key(descriptor.id) {
+                return Err(BacnetServerError::ObjectKeyMismatch);
+            }
+            if !names.insert(descriptor.object_name.as_str()) {
                 return Err(BacnetServerError::DuplicateObjectName);
             }
         }
@@ -729,6 +878,9 @@ pub struct BacnetServerDevice {
     /// Niagara Export Table folder hierarchy, separate from BACnet object IDs.
     #[serde(default)]
     pub export_folders: BacnetServerExportFolderTable,
+    /// Separate from component/history descriptors, matching Niagara File Export Manager.
+    #[serde(default)]
+    pub file_descriptors: BacnetServerFileDescriptorTable,
 }
 
 impl BacnetServerDevice {
@@ -746,6 +898,11 @@ impl BacnetServerDevice {
                 .objects
                 .values()
                 .any(|object| object.folder_id.as_deref() == Some(folder_id))
+            || self
+                .file_descriptors
+                .objects
+                .values()
+                .any(|descriptor| descriptor.folder_id.as_deref() == Some(folder_id))
         {
             return Err(BacnetServerError::FolderNotEmpty);
         }
@@ -767,6 +924,7 @@ impl BacnetServerDevice {
         self.export_table.validate()?;
         self.auxiliary_objects.validate()?;
         self.export_folders.validate()?;
+        self.file_descriptors.validate()?;
         let mut names = BTreeSet::new();
         names.insert(self.object_name.as_str());
         for object in self.export_table.objects.values() {
@@ -823,6 +981,7 @@ impl BacnetServerDevice {
                     .values()
                     .map(|object| object.id),
             )
+            .chain(self.file_descriptors.objects.values().map(|descriptor| descriptor.id))
             .collect::<Vec<_>>();
         objects.sort_unstable();
         let mut result = Vec::with_capacity(objects.len() + 1);
@@ -855,6 +1014,7 @@ pub enum BacnetServerError {
     UnsupportedSchemaVersion,
     InvalidDeviceObject,
     InvalidComponentBinding,
+    InvalidFileBinding,
     InvalidFolderId,
     DuplicateFolderId,
     DuplicateFolderName,
@@ -954,6 +1114,7 @@ mod tests {
             export_table: BacnetExportTable::default(),
             auxiliary_objects: BacnetServerAuxObjectTable::default(),
             export_folders: BacnetServerExportFolderTable::default(),
+            file_descriptors: BacnetServerFileDescriptorTable::default(),
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device.export_table.insert(analog_output(2)).unwrap();
