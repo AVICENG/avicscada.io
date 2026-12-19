@@ -321,6 +321,42 @@ mod tests {
         p.schedule_default = ScheduleValue::Real(f64::NAN);
         assert_eq!(p.validate(), Err(ScheduleError::NonFiniteReal));
     }
+    #[test] fn evaluates_weekly_and_exception_programs_with_calendar_reference() {
+        let mut p = program();
+        p.weekly_schedule[0].entries.push(ScheduleTimeValue {
+            minute_of_day: 360, value: ScheduleValue::Boolean(true),
+        });
+        let date = ScheduleDate { year: 2026, month: 1, day: 5 };
+        let calendars = BacnetCalendarTable::default();
+        assert_eq!(p.evaluate_at(date, 1, 400, &calendars), Ok(ScheduleValue::Boolean(true)));
+        assert_eq!(p.evaluate_at(date, 1, 300, &calendars), Ok(ScheduleValue::Boolean(false)));
+
+        p.exception_schedule.push(ScheduleException {
+            dates: vec![ScheduleExceptionDate::CalendarReference { instance: 12 }],
+            daily_program: ScheduleDailyProgram { entries: vec![
+                ScheduleTimeValue { minute_of_day: 0, value: ScheduleValue::Boolean(false) },
+                ScheduleTimeValue { minute_of_day: 300, value: ScheduleValue::Boolean(true) },
+            ]},
+            event_priority: 1,
+        });
+        assert_eq!(p.evaluate_at(date, 1, 400, &calendars), Err(ScheduleError::UnknownCalendarReference));
+    }
+
+    #[test] fn exception_priority_selects_lowest_numeric_priority() {
+        let mut p = program();
+        let date = ScheduleDate { year: 2026, month: 1, day: 5 };
+        for (priority, value) in [(8, false), (2, true)] {
+            p.exception_schedule.push(ScheduleException {
+                dates: vec![ScheduleExceptionDate::Date { date }],
+                daily_program: ScheduleDailyProgram { entries: vec![
+                    ScheduleTimeValue { minute_of_day: 0, value: ScheduleValue::Boolean(value) },
+                ]},
+                event_priority: priority,
+            });
+        }
+        assert_eq!(p.evaluate_at(date, 1, 60, &BacnetCalendarTable::default()), Ok(ScheduleValue::Boolean(true)));
+    }
+
     #[test] fn rejects_bad_targets_and_round_trips_json() {
         let mut p = program();
         p.list_of_object_property_references[0].object_type = BACNET_SCHEDULE_OBJECT_TYPE;
