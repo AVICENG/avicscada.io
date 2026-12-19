@@ -1413,6 +1413,10 @@ impl BacnetDeviceDiscoveryFilter {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
     #[test]
     fn niagara_server_export_managers_expose_separate_descriptor_lifecycle_contracts() {
         let find = |id: BacnetManagerId| {
@@ -1459,9 +1463,6 @@ impl BacnetDeviceDiscoveryFilter {
         }
     }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn property_info_defaults_and_enum_control_match_niagara_constructor() {
