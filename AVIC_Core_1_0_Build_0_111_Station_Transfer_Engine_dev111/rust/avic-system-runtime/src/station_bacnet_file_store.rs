@@ -402,8 +402,15 @@ impl StationBacnetFileStore {
                 actual: current.snapshot.content_revision,
             });
         }
-        if candidate.snapshot.content_revision != expected_content_revision
-            || candidate.descriptor.content_revision != expected_content_revision
+        let truncates = event.property_id == 42;
+        let next_revision = expected_content_revision
+            .checked_add(1)
+            .ok_or(StationBacnetFileStoreError::RevisionExhausted)?;
+        let candidate_revision_valid = candidate.snapshot.content_revision
+            == candidate.descriptor.content_revision
+            && (candidate.snapshot.content_revision == expected_content_revision
+                || (truncates && candidate.snapshot.content_revision == next_revision));
+        if !candidate_revision_valid
             || candidate.descriptor.access_method != current.descriptor.access_method
             || candidate.descriptor.read_only != current.descriptor.read_only
             || candidate.descriptor.file_type != current.descriptor.file_type
@@ -411,8 +418,6 @@ impl StationBacnetFileStore {
         {
             return Err(StationBacnetFileStoreError::InvalidCommit);
         }
-
-        let truncates = event.property_id == 42;
         let content_unchanged = candidate.snapshot.stream_data == current.snapshot.stream_data
             && candidate.snapshot.records == current.snapshot.records;
         let content_truncated = match current.descriptor.access_method {
@@ -426,20 +431,23 @@ impl StationBacnetFileStore {
             }
         };
         let metadata_change_valid = match event.property_id {
-            13 => candidate.descriptor.archive != current.descriptor.archive
-                && candidate.descriptor.description == current.descriptor.description
+            13 => candidate.descriptor.description == current.descriptor.description
                 && candidate.descriptor.object_name == current.descriptor.object_name
                 && candidate.descriptor.file_size == current.descriptor.file_size
+                && candidate.descriptor.modification_date == current.descriptor.modification_date
+                && candidate.descriptor.modification_time == current.descriptor.modification_time
                 && content_unchanged,
-            28 => candidate.descriptor.description != current.descriptor.description
-                && candidate.descriptor.archive == current.descriptor.archive
+            28 => candidate.descriptor.archive == current.descriptor.archive
                 && candidate.descriptor.object_name == current.descriptor.object_name
                 && candidate.descriptor.file_size == current.descriptor.file_size
+                && candidate.descriptor.modification_date == current.descriptor.modification_date
+                && candidate.descriptor.modification_time == current.descriptor.modification_time
                 && content_unchanged,
-            77 => candidate.descriptor.object_name != current.descriptor.object_name
-                && candidate.descriptor.archive == current.descriptor.archive
+            77 => candidate.descriptor.archive == current.descriptor.archive
                 && candidate.descriptor.description == current.descriptor.description
                 && candidate.descriptor.file_size == current.descriptor.file_size
+                && candidate.descriptor.modification_date == current.descriptor.modification_date
+                && candidate.descriptor.modification_time == current.descriptor.modification_time
                 && content_unchanged,
             42 => !current.descriptor.read_only
                 && candidate.descriptor.file_size == 0
@@ -453,9 +461,6 @@ impl StationBacnetFileStore {
             return Err(StationBacnetFileStoreError::InvalidCommit);
         }
 
-        let next_revision = expected_content_revision
-            .checked_add(1)
-            .ok_or(StationBacnetFileStoreError::RevisionExhausted)?;
         candidate.descriptor.content_revision = next_revision;
         candidate.snapshot.content_revision = next_revision;
         event.resulting_content_revision = next_revision;
