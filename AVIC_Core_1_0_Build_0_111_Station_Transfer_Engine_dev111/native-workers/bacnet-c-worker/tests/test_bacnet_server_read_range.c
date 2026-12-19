@@ -28,23 +28,43 @@ int avic_bacnet_server_rpc_call(
     assert(source_port == 47808);
     assert(strcmp(service, "read_range") == 0);
     captured_request = json_deep_copy((json_t *)decoded_request);
-    *response = json_pack("{s:s,s:{s:i,s:i,s:I,s:b,s:b,s:I,s:[{s:I,s:{s:i,s:i,s:i,s:i,s:i,s:i,s:i,s:i},s:i,s:[{s:f}]}]}}",
-        "outcome", "ack",
-        "encoded_value",
-        "object_type", 20,
-        "object_instance", 7,
-        "first_sequence_number", (json_int_t)11,
-        "first_item", 1,
-        "last_item", 1,
-        "item_count", 1,
-        "records",
-        "sequence_number", (json_int_t)11,
-        "timestamp",
+    json_t *timestamp = json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:i,s:i}",
         "year", 2026, "month", 12, "day", 19, "weekday", 6,
-        "hour", 13, "minute", 0, "second", 0, "hundredth", 0,
-        "status_flags", 0,
-        "values", "Real", 21.5);
-    return *response ? 1 : -1;
+        "hour", 13, "minute", 0, "second", 0, "hundredth", 0);
+    json_t *datum = json_pack("{s:f}", "Real", 21.5);
+    json_t *values = json_array();
+    json_t *record = json_object();
+    json_t *records = json_array();
+    json_t *encoded_value = json_object();
+    *response = json_object();
+    if (!timestamp || !datum || !values || !record || !records ||
+        !encoded_value || !*response ||
+        json_array_append_new(values, datum) != 0 ||
+        json_object_set_new(record, "sequence_number", json_integer(11)) != 0 ||
+        json_object_set_new(record, "timestamp", timestamp) != 0 ||
+        json_object_set_new(record, "status_flags", json_integer(0)) != 0 ||
+        json_object_set_new(record, "values", values) != 0 ||
+        json_array_append_new(records, record) != 0 ||
+        json_object_set_new(encoded_value, "object_type", json_integer(20)) != 0 ||
+        json_object_set_new(encoded_value, "object_instance", json_integer(7)) != 0 ||
+        json_object_set_new(encoded_value, "first_sequence_number", json_integer(11)) != 0 ||
+        json_object_set_new(encoded_value, "first_item", json_true()) != 0 ||
+        json_object_set_new(encoded_value, "last_item", json_true()) != 0 ||
+        json_object_set_new(encoded_value, "item_count", json_integer(1)) != 0 ||
+        json_object_set_new(encoded_value, "records", records) != 0 ||
+        json_object_set_new(*response, "outcome", json_string("ack")) != 0 ||
+        json_object_set_new(*response, "encoded_value", encoded_value) != 0) {
+        json_decref(timestamp);
+        json_decref(datum);
+        json_decref(values);
+        json_decref(record);
+        json_decref(records);
+        json_decref(encoded_value);
+        json_decref(*response);
+        *response = NULL;
+        return -1;
+    }
+    return captured_request ? 1 : -1;
 }
 
 static size_t encode_request(
