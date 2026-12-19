@@ -806,6 +806,56 @@ mod tests {
     }
 
     #[test]
+    fn legacy_device_json_defaults_missing_auxiliary_registry() {
+        let mut device = BacnetServerDevice {
+            device_instance: 1234,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: BacnetSegmentationSupport::Both,
+            export_table: BacnetExportTable::default(),
+            auxiliary_objects: BacnetServerAuxObjectTable::default(),
+        };
+        device.export_table.insert(analog_output(7)).unwrap();
+        let mut legacy = serde_json::to_value(device).unwrap();
+        legacy.as_object_mut().unwrap().remove("auxiliary_objects");
+        let decoded: BacnetServerDevice = serde_json::from_value(legacy).unwrap();
+        decoded.validate().unwrap();
+        assert!(decoded.auxiliary_objects.objects.is_empty());
+    }
+
+    #[test]
+    fn device_validation_rejects_cross_table_object_name_collisions() {
+        let mut device = BacnetServerDevice {
+            device_instance: 1234,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: BacnetSegmentationSupport::Both,
+            export_table: BacnetExportTable::default(),
+            auxiliary_objects: BacnetServerAuxObjectTable::default(),
+        };
+        device.export_table.insert(analog_output(7)).unwrap();
+        let mut schedule = schedule_aux_object(1);
+        schedule.object_name = "SupplyTemp7".into();
+        device.auxiliary_objects.insert(schedule).unwrap();
+        assert_eq!(
+            device.validate(),
+            Err(BacnetServerError::DuplicateObjectName)
+        );
+    }
+
+    #[test]
     fn auxiliary_objects_reject_duplicate_names_and_stale_bindings() {
         let mut table = BacnetServerAuxObjectTable::default();
         table.insert(schedule_aux_object(1)).unwrap();
