@@ -8,8 +8,7 @@
 
 use avic_engineering_core::bacnet_server_contract::BacnetServerDevice;
 use avic_engineering_core::bacnet_server_service::{
-    dispatch_server_service, BacnetServerServiceError,
-    BacnetServerServiceRequest,
+    dispatch_server_service, BacnetServerServiceError, BacnetServerServiceRequest,
 };
 use avic_engineering_core::bacnet_server_write::{
     BacnetWriteAuditEvent, BacnetWriteAuthorizationRequest, BacnetWritePrincipal,
@@ -36,15 +35,12 @@ pub struct BacnetServerRuntimeDispatcher {
             ) -> Result<BacnetWritePrincipal, String>
             + Send,
     >,
-    authorize_peer: Box<
-        dyn FnMut(&BacnetWritePrincipal, &BacnetServerRpcRequest) -> Result<(), String> + Send,
-    >,
-    authorize_write: Box<
-        dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send,
-    >,
-    durable_commit: Box<
-        dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send,
-    >,
+    authorize_peer:
+        Box<dyn FnMut(&BacnetWritePrincipal, &BacnetServerRpcRequest) -> Result<(), String> + Send>,
+    authorize_write:
+        Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>,
+    durable_commit:
+        Box<dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send>,
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -67,9 +63,8 @@ impl BacnetServerRuntimeDispatcher {
         PeerAuthorize: FnMut(&BacnetWritePrincipal, &BacnetServerRpcRequest) -> Result<(), String>
             + Send
             + 'static,
-        WriteAuthorize: FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String>
-            + Send
-            + 'static,
+        WriteAuthorize:
+            FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send + 'static,
         Commit: FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String>
             + Send
             + 'static,
@@ -175,15 +170,15 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         };
 
         if is_write {
-            if audit_events.is_empty()
-                || (self.durable_commit)(&candidate, &audit_events).is_err()
-            {
+            if audit_events.is_empty() || (self.durable_commit)(&candidate, &audit_events).is_err() {
                 return response(BacnetServerRpcOutcome::Abort { reason: 0 });
             }
             self.device = candidate;
         }
         match serde_json::to_value(ack) {
-            Ok(value) => response(BacnetServerRpcOutcome::Ack { encoded_value: value }),
+            Ok(value) => response(BacnetServerRpcOutcome::Ack {
+                encoded_value: value,
+            }),
             Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
         }
     }
@@ -201,8 +196,12 @@ fn map_service_error(error: BacnetServerServiceError) -> BacnetServerRpcOutcome 
         BacnetServerServiceError::ReadProperty(ReadError::NonFiniteValue)
         | BacnetServerServiceError::ReadProperty(ReadError::ValueOutOfRange) => Some((2, 37)),
         BacnetServerServiceError::WriteProperty(WriteError::UnsupportedProperty) => Some((2, 40)),
-        BacnetServerServiceError::WriteProperty(WriteError::ArrayIndexNotSupported) => Some((2, 50)),
-        BacnetServerServiceError::WriteProperty(WriteError::AuthorizationDenied(_)) => Some((2, 40)),
+        BacnetServerServiceError::WriteProperty(WriteError::ArrayIndexNotSupported) => {
+            Some((2, 50))
+        }
+        BacnetServerServiceError::WriteProperty(WriteError::AuthorizationDenied(_)) => {
+            Some((2, 40))
+        }
         BacnetServerServiceError::WriteProperty(WriteError::Server(
             avic_engineering_core::bacnet_server_contract::BacnetServerError::UnknownObject,
         )) => Some((1, 31)),

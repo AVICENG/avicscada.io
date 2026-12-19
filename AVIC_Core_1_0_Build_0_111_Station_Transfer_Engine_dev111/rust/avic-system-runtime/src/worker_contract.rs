@@ -155,7 +155,13 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     if kind != WorkerFrameKind::Hello && station_generation == 0 {
         return Err(WorkerFrameError::InvalidGeneration);
     }
-    if matches!(kind, WorkerFrameKind::TelemetryBatch | WorkerFrameKind::BacnetServerRequest | WorkerFrameKind::BacnetServerResponse) && sequence == 0 {
+    if matches!(
+        kind,
+        WorkerFrameKind::TelemetryBatch
+            | WorkerFrameKind::BacnetServerRequest
+            | WorkerFrameKind::BacnetServerResponse
+    ) && sequence == 0
+    {
         return Err(WorkerFrameError::InvalidSequence);
     }
     if matches!(kind, WorkerFrameKind::Hello | WorkerFrameKind::Ready) && payload_len != 0 {
@@ -163,7 +169,11 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     }
     if matches!(
         kind,
-        WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Ack | WorkerFrameKind::Nack | WorkerFrameKind::BacnetServerRequest | WorkerFrameKind::BacnetServerResponse
+        WorkerFrameKind::TelemetryBatch
+            | WorkerFrameKind::Ack
+            | WorkerFrameKind::Nack
+            | WorkerFrameKind::BacnetServerRequest
+            | WorkerFrameKind::BacnetServerResponse
     ) && correlation_id == 0
     {
         return Err(WorkerFrameError::InvalidMessageShape);
@@ -298,9 +308,15 @@ mod tests {
     #[test]
     fn accepts_bacnet_server_request_and_response_frames() {
         let request = frame(WorkerFrameKind::BacnetServerRequest, b"{}", 7, 1, 901);
-        assert_eq!(validate_worker_frame(&request).unwrap().kind, WorkerFrameKind::BacnetServerRequest);
+        assert_eq!(
+            validate_worker_frame(&request).unwrap().kind,
+            WorkerFrameKind::BacnetServerRequest
+        );
         let response = frame(WorkerFrameKind::BacnetServerResponse, b"{}", 7, 1, 901);
-        assert_eq!(validate_worker_frame(&response).unwrap().kind, WorkerFrameKind::BacnetServerResponse);
+        assert_eq!(
+            validate_worker_frame(&response).unwrap().kind,
+            WorkerFrameKind::BacnetServerResponse
+        );
     }
 
     #[test]
