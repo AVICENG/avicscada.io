@@ -301,6 +301,75 @@ fail:
     return -1;
 }
 
+
+int avic_bacnet_server_rpc_exchange(
+    avic_bacnet_telemetry_publisher *publisher,
+    const json_t *request,
+    json_t **response_out)
+{
+    char *payload = NULL;
+    uint8_t *frame = NULL;
+    uint8_t *reply = NULL;
+    size_t payload_length, frame_length, written = 0, reply_length = 0;
+    uint64_t sequence;
+    avic_worker_frame_fields fields;
+    avic_worker_frame_view reply_view;
+    json_error_t json_error;
+    json_t *response = NULL;
+    avic_worker_uds_status status;
+
+    if (!publisher || !json_is_object((json_t *)request) || !response_out)
+        return publisher ? -1 : 0;
+    *response_out = NULL;
+    if (publisher->next_sequence == 0 || publisher->next_sequence > (uint64_t)INT64_MAX)
+        return -1;
+    sequence = publisher->next_sequence++;
+    payload = json_dumps((json_t *)request, JSON_COMPACT | JSON_ENSURE_ASCII);
+    if (!payload) goto fail;
+    payload_length = strlen(payload);
+    if (payload_length == 0 || payload_length > AVIC_WORKER_MAX_PAYLOAD_BYTES) goto fail;
+    frame_length = AVIC_WORKER_HEADER_SIZE + payload_length;
+    frame = (uint8_t *)malloc(frame_length);
+    reply = (uint8_t *)malloc(AVIC_WORKER_MAX_FRAME_BYTES);
+    if (!frame || !reply) goto fail;
+    memset(&fields, 0, sizeof(fields));
+    fields.message_kind = AVIC_WORKER_BACNET_SERVER_REQUEST;
+    fields.worker_id = publisher->worker_id;
+    fields.station_generation = publisher->generation;
+    fields.sequence = sequence;
+    fields.correlation_id = sequence;
+    if (avic_worker_frame_encode(frame, frame_length, &fields,
+            (const uint8_t *)payload, payload_length, &written) != AVIC_WORKER_FRAME_OK
+        || written != frame_length) goto fail;
+    status = avic_worker_uds_exchange_bacnet_server(
+        &publisher->transport, frame, frame_length, reply,
+        AVIC_WORKER_MAX_FRAME_BYTES, &reply_length);
+    if (status != AVIC_WORKER_UDS_OK
+        || avic_worker_frame_decode(reply, reply_length, &reply_view) != AVIC_WORKER_FRAME_OK)
+        goto fail;
+    response = json_loadb((const char *)reply_view.payload,
+                          reply_view.payload_length, JSON_REJECT_DUPLICATES, &json_error);
+    if (!json_is_object(response)
+        || !json_equal(json_object_get(response, "rpc_id"), json_object_get((json_t *)request, "rpc_id"))
+        || !json_equal(json_object_get(response, "invoke_id"), json_object_get((json_t *)request, "invoke_id"))
+        || !json_equal(json_object_get(response, "service"), json_object_get((json_t *)request, "service"))
+        || !json_equal(json_object_get(response, "station_generation"), json_object_get((json_t *)request, "station_generation"))
+        || !json_equal(json_object_get(response, "worker_epoch"), json_object_get((json_t *)request, "worker_epoch")))
+        goto fail;
+    free(frame);
+    free(reply);
+    free(payload);
+    *response_out = response;
+    return 1;
+
+fail:
+    if (response) json_decref(response);
+    free(frame);
+    free(reply);
+    free(payload);
+    return -1;
+}
+
 void avic_bacnet_telemetry_publisher_destroy(
     avic_bacnet_telemetry_publisher *publisher)
 {

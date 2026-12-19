@@ -27,6 +27,14 @@ int avic_bacnet_telemetry_publish_read(
     const json_t *typed_value,
     uint32_t status_flags);
 
+/* Send one decoded inbound BACnet APDU to the Rust Station RPC path.
+ * Request is a complete BacnetServerRpcRequest JSON object. No retry is
+ * performed because a timeout may follow a committed Station write. */
+int avic_bacnet_server_rpc_exchange(
+    avic_bacnet_telemetry_publisher *publisher,
+    const json_t *request,
+    json_t **response);
+
 void avic_bacnet_telemetry_publisher_destroy(
     avic_bacnet_telemetry_publisher *publisher);
 
