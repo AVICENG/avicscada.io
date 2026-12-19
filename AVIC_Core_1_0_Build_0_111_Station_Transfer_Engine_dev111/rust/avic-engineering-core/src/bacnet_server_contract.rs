@@ -253,8 +253,10 @@ impl BacnetExportObject {
             .unwrap_or_else(|| self.relinquish_default.clone());
         let changed = resolved != previous;
         if changed {
+            self.value_revision = self.value_revision
+                .checked_add(1)
+                .ok_or(BacnetServerError::RevisionExhausted)?;
             self.present_value = resolved;
-            self.value_revision = self.value_revision.saturating_add(1);
         }
         Ok(BacnetWriteOutcome {
             changed,
@@ -352,6 +354,7 @@ pub enum BacnetServerError {
     PropertyNotWritable,
     PriorityArrayNotSupported,
     InvalidRevision,
+    RevisionExhausted,
     DuplicateObjectId,
     DuplicateObjectName,
     UnknownObject,
