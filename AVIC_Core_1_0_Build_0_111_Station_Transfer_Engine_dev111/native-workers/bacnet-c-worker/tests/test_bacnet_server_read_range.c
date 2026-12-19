@@ -28,6 +28,7 @@ int avic_bacnet_server_rpc_call(
     assert(source_port == 47808);
     assert(strcmp(service, "read_range") == 0);
     captured_request = json_deep_copy((json_t *)decoded_request);
+    json_error_t parse_error;
     *response = json_loads(
         "{\"outcome\":\"ack\",\"encoded_value\":{"
         "\"object_type\":20,\"object_instance\":7,"
@@ -38,7 +39,11 @@ int avic_bacnet_server_rpc_call(
         "\"hour\":13,\"minute\":0,\"second\":0,\"hundredth\":0},"
         "\"status_flags\":0,\"values\":[{\"Real\":21.5}]"
         "}]}}",
-        0, NULL);
+        0, &parse_error);
+    if (!*response) {
+        fprintf(stderr, "ReadRange fixture JSON error: %s at %d:%d\\n",
+            parse_error.text, parse_error.line, parse_error.column);
+    }
     return captured_request && *response ? 1 : -1;
 }
 
