@@ -1193,6 +1193,66 @@ mod tests {
         };
         device.export_table.insert(analog_output(10)).unwrap();
         device.export_table.insert(analog_output(2)).unwrap();
+        device
+            .notification_classes
+            .insert(crate::bacnet_server_events::BacnetNotificationClassDescriptor {
+                id: BacnetObjectId {
+                    object_type: 15,
+                    instance: 1,
+                },
+                object_name: "AHU-Notification".into(),
+                description: String::new(),
+                component: crate::bacnet_server_contract::BacnetServerComponentBinding {
+                    station_id: "station-1".into(),
+                    component_id: "ahu.notification".into(),
+                    generation: 1,
+                },
+                priorities: [1, 2, 3],
+                ack_required_mask: 1,
+                recipients: Vec::new(),
+                folder_id: None,
+                revision: 1,
+            })
+            .unwrap();
+        device
+            .event_enrollments
+            .insert(
+                crate::bacnet_server_events::BacnetEventEnrollmentDescriptor {
+                    id: BacnetObjectId {
+                        object_type: 9,
+                        instance: 1,
+                    },
+                    object_name: "AHU-Event".into(),
+                    description: String::new(),
+                    component: crate::bacnet_server_contract::BacnetServerComponentBinding {
+                        station_id: "station-1".into(),
+                        component_id: "ahu.event".into(),
+                        generation: 1,
+                    },
+                    monitored_object: BacnetObjectId {
+                        object_type: 1,
+                        instance: 2,
+                    },
+                    monitored_property: crate::bacnet_server_events::BacnetEventPropertyReference {
+                        property_identifier: 85,
+                        array_index: None,
+                    },
+                    event_type: crate::bacnet_server_events::BacnetEventType::ChangeOfValue,
+                    event_parameters: crate::bacnet_server_events::BacnetEventParameters::ChangeOfValue {
+                        increment: 0.5,
+                    },
+                    notification_class: BacnetObjectId {
+                        object_type: 15,
+                        instance: 1,
+                    },
+                    notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
+                    event_enable_mask: 7,
+                    folder_id: None,
+                    revision: 1,
+                },
+                &device.notification_classes,
+            )
+            .unwrap();
         device.validate().unwrap();
         assert_eq!(
             device.object_list(),
@@ -1208,6 +1268,14 @@ mod tests {
                 BacnetObjectId {
                     object_type: 1,
                     instance: 10
+                },
+                BacnetObjectId {
+                    object_type: 9,
+                    instance: 1
+                },
+                BacnetObjectId {
+                    object_type: 15,
+                    instance: 1
                 },
             ]
         );
