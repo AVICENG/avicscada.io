@@ -7,7 +7,7 @@
 //! feed records here after validating binding generation and access policy.
 //! This module does not implement APDU ReadRange or C Worker transport.
 
-use crate::bacnet_server_resources::{BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetTrendLogKind};
+use crate::bacnet_server_resources::{BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryExportTable, BacnetTrendLogKind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -329,6 +329,35 @@ impl BacnetHistoryRuntimeTable {
         Ok(())
     }
 
+    /// Atomically materialize all configured Niagara Log Export descriptors
+    /// into Station runtime buffers. Existing runtime buffers are retained;
+    /// any duplicate or invalid descriptor aborts the complete insertion.
+    pub fn insert_export_table(
+        &mut self,
+        exports: &BacnetHistoryExportTable,
+    ) -> Result<(), BacnetHistoryError> {
+        exports.validate().map_err(|_| BacnetHistoryError::InvalidDescriptor)?;
+        let mut next = self.clone();
+        for descriptor in exports.descriptors.values() {
+            let key = format!("{}:{}", descriptor.log_kind.object_type_id(), descriptor.object_instance);
+            if next.buffers.contains_key(&key) {
+                return Err(BacnetHistoryError::DuplicateBuffer);
+            }
+            next.buffers.insert(key, BacnetHistoryBuffer::from_descriptor(descriptor)?);
+        }
+        *self = next;
+        Ok(())
+    }
+
+    pub fn remove(
+        &mut self,
+        kind: BacnetTrendLogKind,
+        instance: u32,
+    ) -> Result<BacnetHistoryBuffer, BacnetHistoryError> {
+        self.buffers.remove(&format!("{}:{instance}", kind.object_type_id()))
+            .ok_or(BacnetHistoryError::UnknownBuffer)
+    }
+
     pub fn get(&self, kind: BacnetTrendLogKind, instance: u32) -> Option<&BacnetHistoryBuffer> {
         self.buffers.get(&format!("{}:{instance}", kind.object_type_id()))
     }
@@ -352,6 +381,7 @@ pub enum BacnetHistoryError {
     SequenceNotIncreasing,
     InvalidReadRange,
     DuplicateBuffer,
+    UnknownBuffer,
     StaleSourceGeneration,
 }
 
@@ -501,6 +531,23 @@ mod tests {
         };
         b.append(multi).unwrap();
         assert_eq!(b.status().record_count, 1);
+    }
+
+    #[test]
+    fn export_table_materialization_is_atomic_and_removable_by_object_family() {
+        let mut exports = crate::bacnet_server_resources::BacnetHistoryExportTable::default();
+        exports.insert(descriptor(false, 2)).unwrap();
+        let mut runtime = BacnetHistoryRuntimeTable::default();
+        runtime.insert_export_table(&exports).unwrap();
+        assert!(runtime.get(BacnetTrendLogKind::TrendLog, 9).is_some());
+
+        let mut duplicate = descriptor(false, 2);
+        duplicate.object_name = "duplicate-runtime".into();
+        exports.insert(duplicate).unwrap();
+        assert_eq!(runtime.insert_export_table(&exports), Err(BacnetHistoryError::DuplicateBuffer));
+        assert_eq!(runtime.buffers.len(), 1);
+        assert!(runtime.remove(BacnetTrendLogKind::TrendLog, 9).is_ok());
+        assert_eq!(runtime.remove(BacnetTrendLogKind::TrendLog, 9), Err(BacnetHistoryError::UnknownBuffer));
     }
 
     #[test]
