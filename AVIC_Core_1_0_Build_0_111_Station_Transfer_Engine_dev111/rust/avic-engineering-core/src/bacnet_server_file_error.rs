@@ -38,9 +38,7 @@ pub enum BacnetAtomicFileFailure {
     StationCommitRequired,
 }
 
-pub const fn map_atomic_file_error(
-    error: BacnetFileTransferError,
-) -> BacnetAtomicFileFailure {
+pub const fn map_atomic_file_error(error: BacnetFileTransferError) -> BacnetAtomicFileFailure {
     use BacnetAtomicFileFailure::{Reject, SimpleError, StationCommitRequired};
     use BacnetFileTransferError as E;
 
@@ -181,7 +179,6 @@ mod tests {
         }
     }
 }
-
 
 /// Niagara BBacnetFileDescriptor WriteProperty error translation.
 ///
