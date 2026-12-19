@@ -26,7 +26,6 @@ pub enum BacnetManagerId {
     FileExport,
     Export,
     ForeignDevice,
-    Server,
 }
 
 /// The Niagara component/folder role to which a manager is attached.
@@ -85,7 +84,6 @@ pub enum BacnetManagerOperation {
     WriteExportProperty,
     SubscribeCov,
     UnsubscribeCov,
-    ServerStatus,
 }
 
 /// BACnet manager jobs whose protocol work is executed by the C Worker. Rust
@@ -191,7 +189,6 @@ const EXPORT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::SubscribeCov,
     BacnetManagerOperation::UnsubscribeCov,
 ];
-const SERVER_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ServerStatus];
 
 /// Registry derived from the verified Niagara module descriptors/class names.
 /// Owners and operation sets are explicit so the UI cannot invent menu paths.
@@ -267,12 +264,6 @@ pub const BACNET_MANAGER_CATALOG: &[BacnetManagerDescriptor] = &[
         niagara_reference_class: "BacnetExportManager",
         owners: EXPORT_OWNER,
         operations: EXPORT_OPS,
-    },
-    BacnetManagerDescriptor {
-        id: BacnetManagerId::Server,
-        niagara_reference_class: "BBacnetServerLayer",
-        owners: NETWORK,
-        operations: SERVER_OPS,
     },
     BacnetManagerDescriptor {
         id: BacnetManagerId::ForeignDevice,
