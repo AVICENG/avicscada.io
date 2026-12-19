@@ -258,14 +258,23 @@ static int encode_read_property_value(
     int length;
     size_t i, used = 0;
 
-    /* Rust's serde representation is externally tagged. BACnet arrays are
-     * encoded as consecutive application values (without a synthetic tag). */
-    if (json_is_object(value) && json_object_size(value) == 1u) {
-        void *iter = json_object_iter((json_t *)value);
-        if (!iter) return -1;
-        kind = json_object_iter_key(iter);
-        payload = json_object_iter_value(iter);
-        if (strcmp(kind, "array") == 0 && json_is_array(payload)) {
+    /* BacnetReadPropertyValue uses serde's internally tagged
+     * { "kind": "...", "value": ... } representation. Also accept the
+     * externally-tagged form used by legacy RPC fixtures. */
+    if (json_is_object(value)) {
+        kind = json_string_value(json_object_get((json_t *)value, "kind"));
+        if (kind) {
+            payload = json_object_get((json_t *)value, "value");
+        } else if (json_object_size((json_t *)value) == 1u) {
+            void *iter = json_object_iter((json_t *)value);
+            if (!iter) return -1;
+            kind = json_object_iter_key(iter);
+            payload = json_object_iter_value(iter);
+        }
+        if (!kind) return -1;
+        if (strcmp(kind, "null") == 0) {
+            app.tag = BACNET_APPLICATION_TAG_NULL;
+        } else if (strcmp(kind, "array") == 0 && json_is_array(payload)) {
             for (i = 0; i < json_array_size(payload); ++i) {
                 int item_length = encode_read_property_value(
                     json_array_get(payload, i), buffer + used, capacity - used);
@@ -274,8 +283,7 @@ static int encode_read_property_value(
                 used += (size_t)item_length;
             }
             return used <= (size_t)INT_MAX ? (int)used : -1;
-        }
-        if (strcmp(kind, "bit_string") == 0 && json_is_array(payload)) {
+        } else if (strcmp(kind, "bit_string") == 0 && json_is_array(payload)) {
             BACNET_BIT_STRING bits;
             if (json_array_size(payload) != 4u) return -1;
             bitstring_init(&bits);
@@ -330,9 +338,6 @@ static int encode_read_property_value(
         } else {
             return -1;
         }
-    } else if (json_is_string(value) &&
-        strcmp(json_string_value((json_t *)value), "null") == 0) {
-        app.tag = BACNET_APPLICATION_TAG_NULL;
     } else {
         return -1;
     }
