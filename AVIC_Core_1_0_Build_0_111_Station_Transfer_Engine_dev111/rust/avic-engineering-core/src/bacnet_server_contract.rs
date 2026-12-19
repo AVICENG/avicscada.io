@@ -212,11 +212,18 @@ impl BacnetExportObject {
         if self.object_type.is_commandable() {
             for value in &self.priority_array {
                 value.validate_finite()?;
-                if value.kind().is_some_and(|kind| kind != self.object_type.value_kind()) {
+                if value
+                    .kind()
+                    .is_some_and(|kind| kind != self.object_type.value_kind())
+                {
                     return Err(BacnetServerError::ValueTypeMismatch);
                 }
             }
-        } else if self.priority_array.iter().any(|value| !matches!(value, BacnetServerValue::Null)) {
+        } else if self
+            .priority_array
+            .iter()
+            .any(|value| !matches!(value, BacnetServerValue::Null))
+        {
             return Err(BacnetServerError::PriorityArrayNotSupported);
         }
         if self.value_revision == 0 {
@@ -238,7 +245,10 @@ impl BacnetExportObject {
         }
         priority.validate()?;
         value.validate_finite()?;
-        if value.kind().is_some_and(|kind| kind != self.object_type.value_kind()) {
+        if value
+            .kind()
+            .is_some_and(|kind| kind != self.object_type.value_kind())
+        {
             return Err(BacnetServerError::ValueTypeMismatch);
         }
 
@@ -325,15 +335,24 @@ impl BacnetExportTable {
     }
 
     pub fn remove(&mut self, id: BacnetObjectId) -> Result<BacnetExportObject, BacnetServerError> {
-        self.objects.remove(&object_key(id)).ok_or(BacnetServerError::UnknownObject)
+        self.objects
+            .remove(&object_key(id))
+            .ok_or(BacnetServerError::UnknownObject)
     }
 
     pub fn get(&self, id: BacnetObjectId) -> Result<&BacnetExportObject, BacnetServerError> {
-        self.objects.get(&object_key(id)).ok_or(BacnetServerError::UnknownObject)
+        self.objects
+            .get(&object_key(id))
+            .ok_or(BacnetServerError::UnknownObject)
     }
 
-    pub fn get_mut(&mut self, id: BacnetObjectId) -> Result<&mut BacnetExportObject, BacnetServerError> {
-        self.objects.get_mut(&object_key(id)).ok_or(BacnetServerError::UnknownObject)
+    pub fn get_mut(
+        &mut self,
+        id: BacnetObjectId,
+    ) -> Result<&mut BacnetExportObject, BacnetServerError> {
+        self.objects
+            .get_mut(&object_key(id))
+            .ok_or(BacnetServerError::UnknownObject)
     }
 
     pub fn validate(&self) -> Result<(), BacnetServerError> {
@@ -381,9 +400,9 @@ fn object_key(id: BacnetObjectId) -> String {
 fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || b"._:-/".contains(&byte)
-        })
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-/".contains(&byte))
 }
 
 #[cfg(test)]
@@ -400,7 +419,10 @@ mod tests {
 
     fn analog_output(instance: u32) -> BacnetExportObject {
         BacnetExportObject::new(
-            BacnetObjectId { object_type: 1, instance },
+            BacnetObjectId {
+                object_type: 1,
+                instance,
+            },
             BacnetExportObjectType::AnalogOutput,
             format!("SupplyTemp{instance}"),
             binding(),
@@ -413,10 +435,16 @@ mod tests {
     fn export_table_enforces_unique_object_id_and_name() {
         let mut table = BacnetExportTable::default();
         table.insert(analog_output(1)).unwrap();
-        assert_eq!(table.insert(analog_output(1)), Err(BacnetServerError::DuplicateObjectId));
+        assert_eq!(
+            table.insert(analog_output(1)),
+            Err(BacnetServerError::DuplicateObjectId)
+        );
         let mut duplicate_name = analog_output(2);
         duplicate_name.object_name = "SupplyTemp1".into();
-        assert_eq!(table.insert(duplicate_name), Err(BacnetServerError::DuplicateObjectName));
+        assert_eq!(
+            table.insert(duplicate_name),
+            Err(BacnetServerError::DuplicateObjectName)
+        );
         table.validate().unwrap();
     }
 
@@ -428,7 +456,13 @@ mod tests {
         let decoded: BacnetExportTable = serde_json::from_str(&encoded).unwrap();
         decoded.validate().unwrap();
         assert_eq!(
-            decoded.get(BacnetObjectId { object_type: 1, instance: 7 }).unwrap().object_name,
+            decoded
+                .get(BacnetObjectId {
+                    object_type: 1,
+                    instance: 7
+                })
+                .unwrap()
+                .object_name,
             "SupplyTemp7"
         );
     }
@@ -436,21 +470,21 @@ mod tests {
     #[test]
     fn priority_array_uses_lowest_number_and_null_relinquishes() {
         let mut object = analog_output(1);
-        let p16 = object.write_present_value(
-            BacnetServerValue::Real(16.0), BacnetPriority(16),
-        ).unwrap();
+        let p16 = object
+            .write_present_value(BacnetServerValue::Real(16.0), BacnetPriority(16))
+            .unwrap();
         assert_eq!(p16.present_value, BacnetServerValue::Real(16.0));
-        let p8 = object.write_present_value(
-            BacnetServerValue::Real(8.0), BacnetPriority(8),
-        ).unwrap();
+        let p8 = object
+            .write_present_value(BacnetServerValue::Real(8.0), BacnetPriority(8))
+            .unwrap();
         assert_eq!(p8.present_value, BacnetServerValue::Real(8.0));
-        let p16_release = object.write_present_value(
-            BacnetServerValue::Null, BacnetPriority(16),
-        ).unwrap();
+        let p16_release = object
+            .write_present_value(BacnetServerValue::Null, BacnetPriority(16))
+            .unwrap();
         assert_eq!(p16_release.present_value, BacnetServerValue::Real(8.0));
-        let release_all = object.write_present_value(
-            BacnetServerValue::Null, BacnetPriority(8),
-        ).unwrap();
+        let release_all = object
+            .write_present_value(BacnetServerValue::Null, BacnetPriority(8))
+            .unwrap();
         assert_eq!(release_all.present_value, BacnetServerValue::Real(18.0));
         assert_eq!(release_all.active_priority, None);
     }
@@ -458,12 +492,16 @@ mod tests {
     #[test]
     fn inputs_reject_present_value_writes() {
         let object = BacnetExportObject::new(
-            BacnetObjectId { object_type: 0, instance: 1 },
+            BacnetObjectId {
+                object_type: 0,
+                instance: 1,
+            },
             BacnetExportObjectType::AnalogInput,
             "OutsideAir".into(),
             binding(),
             BacnetServerValue::Real(4.0),
-        ).unwrap();
+        )
+        .unwrap();
         let mut object = object;
         assert_eq!(
             object.write_present_value(BacnetServerValue::Real(5.0), BacnetPriority(8)),
@@ -505,11 +543,13 @@ mod tests {
     #[test]
     fn no_revision_change_when_higher_priority_still_controls() {
         let mut object = analog_output(1);
-        object.write_present_value(BacnetServerValue::Real(10.0), BacnetPriority(4)).unwrap();
+        object
+            .write_present_value(BacnetServerValue::Real(10.0), BacnetPriority(4))
+            .unwrap();
         let revision = object.value_revision;
-        let result = object.write_present_value(
-            BacnetServerValue::Real(15.0), BacnetPriority(8),
-        ).unwrap();
+        let result = object
+            .write_present_value(BacnetServerValue::Real(15.0), BacnetPriority(8))
+            .unwrap();
         assert!(!result.changed);
         assert_eq!(result.value_revision, revision);
         assert_eq!(result.present_value, BacnetServerValue::Real(10.0));
