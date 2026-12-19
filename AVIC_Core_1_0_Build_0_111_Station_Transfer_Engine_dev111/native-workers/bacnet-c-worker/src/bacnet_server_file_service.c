@@ -252,16 +252,39 @@ static int encode_read_property_value(
     const char *kind = NULL;
     json_t *payload = NULL;
     json_int_t integer;
-    if (json_is_string(value)) {
-        kind = json_string_value((json_t *)value);
-        if (strcmp(kind, "null") != 0) return -1;
-        app.tag = BACNET_APPLICATION_TAG_NULL;
-    } else if (json_is_object(value) && json_object_size(value) == 1u) {
+    int length;
+    size_t i, used = 0;
+
+    /* Rust's serde representation is externally tagged. BACnet arrays are
+     * encoded as consecutive application values (without a synthetic tag). */
+    if (json_is_object(value) && json_object_size(value) == 1u) {
         void *iter = json_object_iter((json_t *)value);
         if (!iter) return -1;
         kind = json_object_iter_key(iter);
         payload = json_object_iter_value(iter);
-        if (strcmp(kind, "boolean") == 0 && json_is_boolean(payload)) {
+        if (strcmp(kind, "array") == 0 && json_is_array(payload)) {
+            for (i = 0; i < json_array_size(payload); ++i) {
+                int item_length = encode_read_property_value(
+                    json_array_get(payload, i), buffer + used, capacity - used);
+                if (item_length <= 0 || (size_t)item_length > capacity - used)
+                    return -1;
+                used += (size_t)item_length;
+            }
+            return used <= (size_t)INT_MAX ? (int)used : -1;
+        }
+        if (strcmp(kind, "bit_string") == 0 && json_is_array(payload)) {
+            BACNET_BIT_STRING bits;
+            if (json_array_size(payload) != 4u) return -1;
+            bitstring_init(&bits);
+            for (i = 0; i < 4u; ++i) {
+                json_t *bit = json_array_get(payload, i);
+                if (!json_is_boolean(bit)) return -1;
+                bitstring_set_bit(&bits, (uint8_t)i, json_is_true(bit));
+            }
+            if (!bitstring_bits_used_set(&bits, 4u)) return -1;
+            app.tag = BACNET_APPLICATION_TAG_BIT_STRING;
+            app.type.Bit_String = bits;
+        } else if (strcmp(kind, "boolean") == 0 && json_is_boolean(payload)) {
             app.tag = BACNET_APPLICATION_TAG_BOOLEAN;
             app.type.Boolean = json_is_true(payload);
         } else if (strcmp(kind, "unsigned") == 0 && json_is_integer(payload)) {
@@ -286,10 +309,10 @@ static int encode_read_property_value(
             app.type.Enumerated = (uint32_t)integer;
         } else if (strcmp(kind, "character_string") == 0 && json_is_string(payload)) {
             const char *text = json_string_value(payload);
-            size_t length = json_string_length(payload);
-            if (length > 4096u || memchr(text, '\\0', length) != NULL ||
+            size_t text_length = json_string_length(payload);
+            if (text_length > 4096u || memchr(text, '\\0', text_length) != NULL ||
                 !characterstring_init(&app.type.Character_String,
-                    CHARACTER_UTF8, text, length)) return -1;
+                    CHARACTER_UTF8, text, text_length)) return -1;
             app.tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
         } else if (strcmp(kind, "object_identifier") == 0 && json_is_object(payload)) {
             json_t *object_type = json_object_get(payload, "object_type");
@@ -302,17 +325,17 @@ static int encode_read_property_value(
             app.type.Object_Id.type = (BACNET_OBJECT_TYPE)json_integer_value(object_type);
             app.type.Object_Id.instance = (uint32_t)json_integer_value(instance);
         } else {
-            /* Compound/date/bit-string/array values are deliberately not
-             * coerced into strings or scalars; they need their native codecs. */
             return -1;
         }
+    } else if (json_is_string(value) &&
+        strcmp(json_string_value((json_t *)value), "null") == 0) {
+        app.tag = BACNET_APPLICATION_TAG_NULL;
     } else {
         return -1;
     }
-    {
-        int length = bacapp_encode_application_data(buffer, &app);
-        return length > 0 && (size_t)length <= capacity ? length : -1;
-    }
+
+    length = bacapp_encode_application_data(buffer, &app);
+    return length > 0 && (size_t)length <= capacity ? length : -1;
 }
 
 static void handler_read_property_rust(
