@@ -316,35 +316,21 @@ int avic_bacnet_server_encode_read_value(
     if (!kind) return -1;
     if (strcmp(kind, "null") == 0) {
         app.tag = BACNET_APPLICATION_TAG_NULL;
+    } else if (strcmp(kind, "weekly_schedule") == 0 && json_is_array(payload)) {
+        BACNET_WEEKLY_SCHEDULE weekly = { 0 };
+        int weekly_status = json_weekly_schedule(payload, &weekly);
+        if (weekly_status <= 0) return -1;
+        length = bacnet_weeklyschedule_encode(buffer, &weekly);
+        return length > 0 && (size_t)length <= capacity ? length : -1;
     } else if (strcmp(kind, "array") == 0 && json_is_array(payload)) {
-        if (json_array_size(payload) == BACNET_WEEKLY_SCHEDULE_SIZE) {
-            BACNET_WEEKLY_SCHEDULE weekly = { 0 };
-            int weekly_status = json_weekly_schedule(payload, &weekly);
-            if (weekly_status < 0) return -1;
-            if (weekly_status > 0) {
-                int weekly_length = bacnet_weeklyschedule_encode(buffer, &weekly);
-                return weekly_length > 0 && (size_t)weekly_length <= capacity
-                    ? weekly_length : -1;
-            } else {
-                for (i = 0; i < json_array_size(payload); ++i) {
-                    int item_length = avic_bacnet_server_encode_read_value(
-                        json_array_get(payload, i), buffer + used, capacity - used);
-                    if (item_length <= 0 || (size_t)item_length > capacity - used)
-                        return -1;
-                    used += (size_t)item_length;
-                }
-                return used <= (size_t)INT_MAX ? (int)used : -1;
-            }
-        } else {
-            for (i = 0; i < json_array_size(payload); ++i) {
-                int item_length = avic_bacnet_server_encode_read_value(
-                    json_array_get(payload, i), buffer + used, capacity - used);
-                if (item_length <= 0 || (size_t)item_length > capacity - used)
-                    return -1;
-                used += (size_t)item_length;
-            }
-            return used <= (size_t)INT_MAX ? (int)used : -1;
+        for (i = 0; i < json_array_size(payload); ++i) {
+            int item_length = avic_bacnet_server_encode_read_value(
+                json_array_get(payload, i), buffer + used, capacity - used);
+            if (item_length <= 0 || (size_t)item_length > capacity - used)
+                return -1;
+            used += (size_t)item_length;
         }
+        return used <= (size_t)INT_MAX ? (int)used : -1;
     } else if (strcmp(kind, "bit_string") == 0 && json_is_array(payload)) {
         BACNET_BIT_STRING bits;
         if (json_array_size(payload) != 4u) return -1;
