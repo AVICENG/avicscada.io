@@ -565,9 +565,18 @@ mod tests {
         assert_eq!(
             device.object_list(),
             vec![
-                BacnetObjectId { object_type: 8, instance: 1234 },
-                BacnetObjectId { object_type: 1, instance: 2 },
-                BacnetObjectId { object_type: 1, instance: 10 },
+                BacnetObjectId {
+                    object_type: 8,
+                    instance: 1234
+                },
+                BacnetObjectId {
+                    object_type: 1,
+                    instance: 2
+                },
+                BacnetObjectId {
+                    object_type: 1,
+                    instance: 10
+                },
             ]
         );
     }
