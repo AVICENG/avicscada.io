@@ -1,0 +1,310 @@
+//! Rust-owned BACnet ReadProperty projection for Niagara Server exports.
+//!
+//! Niagara's BACnet server object handler resolves a BACnet Object/Property
+//! against the server export table. AVIC keeps that resolution in Rust; the
+//! C Worker receives only a validated response value to encode as an APDU.
+//! This module intentionally exposes only properties backed by the current
+//! Station model. It never fabricates values for unsupported properties.
+
+use crate::bacnet_server_contract::{
+    BacnetExportObject, BacnetObjectId, BacnetServerDevice, BacnetServerValue,
+};
+use serde::{Deserialize, Serialize};
+
+pub const PROP_DESCRIPTION: u32 = 28;
+pub const PROP_FIRMWARE_REVISION: u32 = 44;
+pub const PROP_MAX_APDU_LENGTH_ACCEPTED: u32 = 62;
+pub const PROP_MODEL_NAME: u32 = 70;
+pub const PROP_OBJECT_IDENTIFIER: u32 = 75;
+pub const PROP_OBJECT_LIST: u32 = 76;
+pub const PROP_OBJECT_NAME: u32 = 77;
+pub const PROP_OBJECT_TYPE: u32 = 79;
+pub const PROP_OUT_OF_SERVICE: u32 = 81;
+pub const PROP_PRESENT_VALUE: u32 = 85;
+pub const PROP_PRIORITY_ARRAY: u32 = 87;
+pub const PROP_RELINQUISH_DEFAULT: u32 = 104;
+pub const PROP_SEGMENTATION_SUPPORTED: u32 = 107;
+pub const PROP_STATUS_FLAGS: u32 = 111;
+pub const PROP_APPLICATION_SOFTWARE_VERSION: u32 = 110;
+pub const PROP_UNITS: u32 = 117;
+pub const PROP_VENDOR_IDENTIFIER: u32 = 120;
+pub const PROP_VENDOR_NAME: u32 = 121;
+pub const PROP_PROTOCOL_REVISION: u32 = 139;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetReadPropertyRequest {
+    pub object: BacnetObjectId,
+    pub property_id: u32,
+    /// BACnet array index is one-based; index zero requests array length.
+    pub array_index: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum BacnetReadPropertyValue {
+    Null,
+    Boolean(bool),
+    Unsigned(u32),
+    Signed(i32),
+    Real(f64),
+    CharacterString(String),
+    Enumerated(u32),
+    ObjectIdentifier(BacnetObjectId),
+    BitString([bool; 4]),
+    Array(Vec<BacnetReadPropertyValue>),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetReadPropertyAck {
+    pub object: BacnetObjectId,
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub value: BacnetReadPropertyValue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetReadPropertyError {
+    InvalidDeviceObject,
+    UnknownObject,
+    UnknownProperty,
+    InvalidArrayIndex,
+    NonFiniteValue,
+}
+
+fn server_value(value: &BacnetServerValue) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
+    Ok(match value {
+        BacnetServerValue::Null => BacnetReadPropertyValue::Null,
+        BacnetServerValue::Boolean(value) => BacnetReadPropertyValue::Boolean(*value),
+        BacnetServerValue::Unsigned(value) => BacnetReadPropertyValue::Unsigned(*value),
+        BacnetServerValue::Signed(value) => BacnetReadPropertyValue::Signed(*value),
+        BacnetServerValue::Real(value) if value.is_finite() => BacnetReadPropertyValue::Real(*value),
+        BacnetServerValue::Real(_) => return Err(BacnetReadPropertyError::NonFiniteValue),
+        BacnetServerValue::Text(value) => BacnetReadPropertyValue::CharacterString(value.clone()),
+    })
+}
+
+fn array_element(
+    values: Vec<BacnetReadPropertyValue>,
+    array_index: Option<u32>,
+) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
+    let Some(index) = array_index else {
+        return Ok(BacnetReadPropertyValue::Array(values));
+    };
+    if index == 0 {
+        return Ok(BacnetReadPropertyValue::Unsigned(values.len() as u32));
+    }
+    values
+        .get((index - 1) as usize)
+        .cloned()
+        .ok_or(BacnetReadPropertyError::InvalidArrayIndex)
+}
+
+fn read_device_property(
+    device: &BacnetServerDevice,
+    request: BacnetReadPropertyRequest,
+) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
+    let object = BacnetObjectId { object_type: 8, instance: device.device_instance };
+    match request.property_id {
+        PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(object)),
+        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(device.object_name.clone())),
+        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(8)),
+        PROP_OBJECT_LIST => array_element(
+            device.object_list().into_iter()
+                .map(BacnetReadPropertyValue::ObjectIdentifier)
+                .collect(),
+            request.array_index,
+        ),
+        PROP_VENDOR_IDENTIFIER => Ok(BacnetReadPropertyValue::Unsigned(u32::from(device.vendor_identifier))),
+        PROP_VENDOR_NAME => Ok(BacnetReadPropertyValue::CharacterString(device.vendor_name.clone())),
+        PROP_MODEL_NAME => Ok(BacnetReadPropertyValue::CharacterString(device.model_name.clone())),
+        PROP_FIRMWARE_REVISION => Ok(BacnetReadPropertyValue::CharacterString(device.firmware_revision.clone())),
+        PROP_APPLICATION_SOFTWARE_VERSION => Ok(BacnetReadPropertyValue::CharacterString(device.application_software_version.clone())),
+        PROP_PROTOCOL_REVISION => Ok(BacnetReadPropertyValue::Unsigned(u32::from(device.protocol_revision))),
+        PROP_MAX_APDU_LENGTH_ACCEPTED => Ok(BacnetReadPropertyValue::Unsigned(u32::from(device.max_apdu_length_accepted))),
+        PROP_SEGMENTATION_SUPPORTED => {
+            let value = match device.segmentation_supported {
+                crate::bacnet_server_contract::BacnetSegmentationSupport::Both => 0,
+                crate::bacnet_server_contract::BacnetSegmentationSupport::Transmit => 1,
+                crate::bacnet_server_contract::BacnetSegmentationSupport::Receive => 2,
+                crate::bacnet_server_contract::BacnetSegmentationSupport::None => 3,
+            };
+            Ok(BacnetReadPropertyValue::Enumerated(value))
+        }
+        _ => Err(BacnetReadPropertyError::UnknownProperty),
+    }
+}
+
+fn read_export_property(
+    object: &BacnetExportObject,
+    request: BacnetReadPropertyRequest,
+) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
+    match request.property_id {
+        PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(object.id)),
+        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(object.object_name.clone())),
+        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(u32::from(object.id.object_type))),
+        PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(object.description.clone())),
+        PROP_PRESENT_VALUE => server_value(&object.present_value),
+        PROP_OUT_OF_SERVICE => Ok(BacnetReadPropertyValue::Boolean(object.out_of_service)),
+        PROP_STATUS_FLAGS => Ok(BacnetReadPropertyValue::BitString([
+            false, false, false, object.out_of_service,
+        ])),
+        PROP_UNITS => object.units
+            .map(|units| BacnetReadPropertyValue::Enumerated(u32::from(units)))
+            .ok_or(BacnetReadPropertyError::UnknownProperty),
+        PROP_PRIORITY_ARRAY if object.object_type.is_commandable() => array_element(
+            object.priority_array.iter().map(server_value).collect::<Result<Vec<_>, _>>()?,
+            request.array_index,
+        ),
+        PROP_RELINQUISH_DEFAULT if object.object_type.is_commandable() => {
+            server_value(&object.relinquish_default)
+        }
+        _ => Err(BacnetReadPropertyError::UnknownProperty),
+    }
+}
+
+/// Resolve a confirmed ReadProperty request against the immutable Device
+/// configuration snapshot. The APDU layer must map errors to BACnet Error
+/// class/code and encode the returned value; it must not read Station state.
+pub fn read_property(
+    device: &BacnetServerDevice,
+    request: BacnetReadPropertyRequest,
+) -> Result<BacnetReadPropertyAck, BacnetReadPropertyError> {
+    if device.validate().is_err() {
+        return Err(BacnetReadPropertyError::InvalidDeviceObject);
+    }
+    let value = if request.object.object_type == 8
+        && request.object.instance == device.device_instance
+    {
+        if request.array_index.is_some() && request.property_id != PROP_OBJECT_LIST {
+            return Err(BacnetReadPropertyError::InvalidArrayIndex);
+        }
+        read_device_property(device, request)?
+    } else {
+        let object = device.export_table.get(request.object)
+            .map_err(|_| BacnetReadPropertyError::UnknownObject)?;
+        if request.array_index.is_some() && request.property_id != PROP_PRIORITY_ARRAY {
+            return Err(BacnetReadPropertyError::InvalidArrayIndex);
+        }
+        read_export_property(object, request)?
+    };
+    Ok(BacnetReadPropertyAck {
+        object: request.object,
+        property_id: request.property_id,
+        array_index: request.array_index,
+        value,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bacnet_server_contract::{
+        BacnetExportObject, BacnetExportObjectType, BacnetExportTable, BacnetPointBinding,
+        BacnetSegmentationSupport, BacnetServerDevice, BacnetServerValue,
+    };
+
+    fn device() -> BacnetServerDevice {
+        let mut exports = BacnetExportTable::default();
+        let mut point = BacnetExportObject::new(
+            BacnetObjectId { object_type: 1, instance: 7 },
+            BacnetExportObjectType::AnalogOutput,
+            "SupplyTemp".into(),
+            BacnetPointBinding {
+                station_id: "station-1".into(),
+                point_id: "ahu.supply.temp".into(),
+                generation: 1,
+            },
+            BacnetServerValue::Real(18.5),
+        ).unwrap();
+        point.description = "Supply air temperature setpoint".into();
+        point.units = Some(62);
+        point.write_present_value(BacnetServerValue::Real(21.0),
+            crate::bacnet_server_contract::BacnetPriority(8)).unwrap();
+        exports.insert(point).unwrap();
+        BacnetServerDevice {
+            device_instance: 1234,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1.0".into(),
+            application_software_version: "1.0".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: BacnetSegmentationSupport::Both,
+            export_table: exports,
+            auxiliary_objects: Default::default(),
+            export_folders: Default::default(),
+            file_descriptors: Default::default(),
+            notification_classes: Default::default(),
+            event_enrollments: Default::default(),
+            calendars: Default::default(),
+            schedule_exports: Default::default(),
+            history_exports: Default::default(),
+        }
+    }
+
+    #[test]
+    fn reads_device_object_identity_and_object_list_with_bacnet_array_semantics() {
+        let device = device();
+        let object_list = read_property(&device, BacnetReadPropertyRequest {
+            object: BacnetObjectId { object_type: 8, instance: 1234 },
+            property_id: PROP_OBJECT_LIST,
+            array_index: None,
+        }).unwrap();
+        assert_eq!(object_list.value, BacnetReadPropertyValue::Array(vec![
+            BacnetReadPropertyValue::ObjectIdentifier(BacnetObjectId { object_type: 8, instance: 1234 }),
+            BacnetReadPropertyValue::ObjectIdentifier(BacnetObjectId { object_type: 1, instance: 7 }),
+        ]));
+        let count = read_property(&device, BacnetReadPropertyRequest {
+            object: BacnetObjectId { object_type: 8, instance: 1234 },
+            property_id: PROP_OBJECT_LIST,
+            array_index: Some(0),
+        }).unwrap();
+        assert_eq!(count.value, BacnetReadPropertyValue::Unsigned(2));
+        let first = read_property(&device, BacnetReadPropertyRequest {
+            object: BacnetObjectId { object_type: 8, instance: 1234 },
+            property_id: PROP_OBJECT_LIST,
+            array_index: Some(1),
+        }).unwrap();
+        assert_eq!(first.value, BacnetReadPropertyValue::ObjectIdentifier(
+            BacnetObjectId { object_type: 8, instance: 1234 }));
+    }
+
+    #[test]
+    fn reads_point_properties_and_command_priority_array() {
+        let device = device();
+        let id = BacnetObjectId { object_type: 1, instance: 7 };
+        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
+            object: id, property_id: PROP_PRESENT_VALUE, array_index: None,
+        }).unwrap().value, BacnetReadPropertyValue::Real(21.0));
+        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
+            object: id, property_id: PROP_PRIORITY_ARRAY, array_index: Some(8),
+        }).unwrap().value, BacnetReadPropertyValue::Real(21.0));
+        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
+            object: id, property_id: PROP_PRIORITY_ARRAY, array_index: Some(0),
+        }).unwrap().value, BacnetReadPropertyValue::Unsigned(16));
+        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
+            object: id, property_id: PROP_STATUS_FLAGS, array_index: None,
+        }).unwrap().value, BacnetReadPropertyValue::BitString([false, false, false, false]));
+    }
+
+    #[test]
+    fn rejects_unknown_objects_properties_and_invalid_array_indices() {
+        let device = device();
+        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
+            object: BacnetObjectId { object_type: 2, instance: 99 },
+            property_id: PROP_PRESENT_VALUE, array_index: None,
+        }), Err(BacnetReadPropertyError::UnknownObject));
+        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
+            object: BacnetObjectId { object_type: 1, instance: 7 },
+            property_id: 9999, array_index: None,
+        }), Err(BacnetReadPropertyError::UnknownProperty));
+        assert_eq!(read_property(&device, BacnetReadPropertyRequest {
+            object: BacnetObjectId { object_type: 1, instance: 7 },
+            property_id: PROP_PRIORITY_ARRAY, array_index: Some(17),
+        }), Err(BacnetReadPropertyError::InvalidArrayIndex));
+    }
+}

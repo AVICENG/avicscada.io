@@ -24,6 +24,7 @@ pub mod bacnet_server_events;
 /// Rust-owned BACnet TrendLog/TrendLogMultiple bounded log buffers.
 pub mod bacnet_server_history;
 /// Typed Niagara-aligned BACnet Schedule and History export descriptors.
+pub mod bacnet_server_read;
 pub mod bacnet_server_resources;
 /// Typed BACnet Schedule weekly/exception programs and target bindings.
 pub mod bacnet_server_schedule;
