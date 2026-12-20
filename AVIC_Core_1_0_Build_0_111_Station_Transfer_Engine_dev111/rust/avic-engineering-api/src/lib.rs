@@ -6160,7 +6160,7 @@ mod tests {
                                     serde_json::json!({
                                         "kind": "date",
                                         "value": {
-                                            "year": 2026,
+                                            "year": 126,
                                             "month": 12,
                                             "day": 24,
                                             "weekday": 4
@@ -6188,7 +6188,7 @@ mod tests {
                                 "period": {
                                     "kind": "date",
                                     "value": {
-                                        "year": 2026,
+                                        "year": 126,
                                         "month": 12,
                                         "day": 31,
                                         "weekday": 4
