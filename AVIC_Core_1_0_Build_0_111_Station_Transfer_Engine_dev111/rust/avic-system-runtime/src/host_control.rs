@@ -4,7 +4,10 @@
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
 use crate::control_sync::{BindingDescriptor, ProcessIdentity};
-use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
+use crate::command_channel::{
+    BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
+    COMMAND_CHANNEL_MAJOR, COMMAND_CHANNEL_MINOR,
+};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::HostGenerationLedger;
@@ -2125,6 +2128,155 @@ fn bacnet_learn_property_record_matches(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
+fn run_bacnet_point_write_command(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    point_id: &str,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    property_id: u64,
+    array_index: u64,
+    priority: u64,
+    value: Value,
+    timeout_ms: u64,
+) -> Result<Value, &'static str> {
+    let record = table
+        .get(installation_id, project_id, station_id, driver_instance_id)
+        .ok_or("driver_instance_not_registered")?;
+    if record.state != HostInstanceState::Active {
+        return Err("driver_instance_not_active");
+    }
+    let manifest = record
+        .provisioned_manifest
+        .as_ref()
+        .ok_or("driver_instance_manifest_not_provisioned")?;
+    if !manifest.point_ids.iter().any(|candidate| candidate == point_id) {
+        return Err("bacnet_write_point_not_in_station_artifact");
+    }
+    let active = record
+        .active_session
+        .as_ref()
+        .ok_or("driver_instance_active_session_missing")?;
+    let worker_id = record.prepared.spec.id.clone();
+    let worker_binding = supervisor
+        .runtime_binding(&worker_id)
+        .map_err(|_| "supervisor_runtime_binding_unavailable")?;
+    if worker_binding.generation != active.runtime_generation
+        || worker_binding.lifecycle_state != crate::WorkerLifecycleState::Running
+    {
+        return Err("bacnet_write_worker_generation_mismatch");
+    }
+
+    let kind = value
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or("bacnet_write_value_kind_missing")?;
+    let raw_value = value
+        .get("value")
+        .ok_or("bacnet_write_value_missing")?;
+    let protocol_value = match kind {
+        "real" => BacnetWriteValue::Real(
+            raw_value.as_f64().filter(|value| value.is_finite())
+                .ok_or("bacnet_write_real_invalid")?,
+        ),
+        "boolean" => BacnetWriteValue::Boolean(
+            raw_value.as_bool().ok_or("bacnet_write_boolean_invalid")?,
+        ),
+        "unsigned" => BacnetWriteValue::Unsigned(
+            raw_value.as_u64().filter(|value| *value > 0)
+                .ok_or("bacnet_write_unsigned_invalid")?,
+        ),
+        "enumerated" => BacnetWriteValue::Enumerated(
+            u32::try_from(raw_value.as_u64().ok_or("bacnet_write_enumerated_invalid")?)
+                .map_err(|_| "bacnet_write_enumerated_invalid")?,
+        ),
+        _ => return Err("bacnet_write_value_kind_unsupported"),
+    };
+
+    let now_ms = deps
+        .runtime_client
+        .monotonic_now_ms()
+        .map_err(|_| "station_runtime_clock_unavailable")?;
+    let now_ns = now_ms.saturating_mul(1_000_000);
+    let deadline_monotonic_ns = now_ns
+        .saturating_add(timeout_ms.saturating_add(5_000).saturating_mul(1_000_000));
+    let trusted_binding = TrustedCommandBinding {
+        worker_id: worker_id.clone(),
+        driver_instance_id: record.prepared.spec.driver_instance_id.clone(),
+        station_id: record.prepared.spec.expected_scope.station_id.clone(),
+        artifact_id: manifest.manifest_id.clone(),
+        lease_id: active.session_id.clone(),
+        generation: record.prepared.artifact_generation,
+        fencing_epoch: active.epoch,
+    };
+    let frame = CommandDispatchFrame {
+        protocol_major: COMMAND_CHANNEL_MAJOR,
+        protocol_minor: COMMAND_CHANNEL_MINOR,
+        command_id: request_id.to_owned(),
+        correlation_id: request_id.to_owned(),
+        worker_id: worker_id.clone(),
+        driver_instance_id: record.prepared.spec.driver_instance_id.clone(),
+        station_id: record.prepared.spec.expected_scope.station_id.clone(),
+        artifact_id: manifest.manifest_id.clone(),
+        lease_id: active.session_id.clone(),
+        point_id: point_id.to_owned(),
+        generation: record.prepared.artifact_generation,
+        fencing_epoch: active.epoch,
+        deadline_monotonic_ns,
+        operation: ProtocolWrite::BacnetWriteProperty {
+            device_instance: u32::try_from(device_instance)
+                .map_err(|_| "bacnet_write_device_invalid")?,
+            object_type: u16::try_from(object_type)
+                .map_err(|_| "bacnet_write_object_type_invalid")?,
+            object_instance: u32::try_from(object_instance)
+                .map_err(|_| "bacnet_write_object_instance_invalid")?,
+            property_id: u32::try_from(property_id)
+                .map_err(|_| "bacnet_write_property_invalid")?,
+            array_index: None,
+            priority: u8::try_from(priority)
+                .map_err(|_| "bacnet_write_priority_invalid")?,
+            value: protocol_value,
+        },
+    };
+    if property_id != 85 || array_index != u64::from(u32::MAX) {
+        return Err("bacnet_write_property_not_supported");
+    }
+    deps.runtime_client
+        .reserve_command_before_dispatch(frame, trusted_binding)
+        .map_err(|_| "station_runtime_command_reservation_failed")?;
+
+    run_bacnet_point_worker_command(
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        "write_point",
+        "write_result",
+        serde_json::json!({
+            "command_id": request_id,
+            "device_instance": device_instance,
+            "object_type": object_type,
+            "object_instance": object_instance,
+            "property_id": property_id,
+            "array_index": array_index,
+            "priority": priority,
+            "value": value,
+            "timeout_ms": timeout_ms
+        }),
+        Some((object_type, object_instance)),
+    )
+}
+
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -5430,27 +5582,33 @@ impl HostControlRequest {
                 }
             }
             HostControlOperation::WriteBacnetPoint {
-                installation_id, project_id, station_id, driver_instance_id,
+                installation_id, project_id, station_id, driver_instance_id, point_id,
                 device_instance, object_type, object_instance, property_id,
                 array_index, priority, value, timeout_ms,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
-                } else if let Some((table, _)) = instance_state.as_ref() {
-                    run_bacnet_point_worker_command(
-                        supervisor, table, &installation_id, &project_id,
-                        &station_id, &driver_instance_id, "write_point", "write_result",
-                        serde_json::json!({
-                            "device_instance": device_instance,
-                            "object_type": object_type,
-                            "object_instance": object_instance,
-                            "property_id": property_id,
-                            "array_index": array_index,
-                            "priority": priority,
-                            "value": value,
-                            "timeout_ms": timeout_ms
-                        }),
-                        Some((object_type, object_instance)),
+                } else if let (Some((table, _)), Some(deps)) =
+                    (instance_state.as_ref(), provisioning_deps)
+                {
+                    run_bacnet_point_write_command(
+                        supervisor,
+                        table,
+                        deps,
+                        &request_id,
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
+                        &point_id,
+                        device_instance,
+                        object_type,
+                        object_instance,
+                        property_id,
+                        array_index,
+                        priority,
+                        value,
+                        timeout_ms,
                     )
                 } else {
                     Err("durable_instance_state_unavailable")
