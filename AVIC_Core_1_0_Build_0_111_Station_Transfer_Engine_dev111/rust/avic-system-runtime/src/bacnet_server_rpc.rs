@@ -28,6 +28,8 @@ pub enum BacnetServerRpcService {
     ReadRange,
     AtomicReadFile,
     AtomicWriteFile,
+    SubscribeCov,
+    SubscribeCovProperty,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
