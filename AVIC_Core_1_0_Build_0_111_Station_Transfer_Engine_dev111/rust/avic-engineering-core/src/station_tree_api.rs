@@ -803,10 +803,10 @@ mod tests {
     use crate::{
         project_model::{ApplicationKind, ExecutionTarget},
         station_model::{
-            BacnetCalendar, BacnetSchedule, BacnetScheduleValueKind, Device, DiscoveryObservation, DriverInstance,
-            DriverManifest, IdentityEvidence, Network, NetworkKind, Point, PointAccess,
-            PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
-            TransportBinding, TransportKind, UnitDimension,
+            BacnetCalendar, BacnetSchedule, BacnetScheduleValueKind, Device, DiscoveryObservation,
+            DriverInstance, DriverManifest, IdentityEvidence, Network, NetworkKind, Point,
+            PointAccess, PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics,
+            ScalarType, TransportBinding, TransportKind, UnitDimension,
         },
         tree_api::{TreeQuery, DEFAULT_PAGE_SIZE},
         FbdGraph,
@@ -1066,11 +1066,16 @@ mod tests {
         );
         assert_eq!(schedule.parent_id.as_deref(), Some(manager_id));
         assert_eq!(schedule.object_revision, 2);
-        let calendar = children.nodes.iter()
+        let calendar = children
+            .nodes
+            .iter()
             .find(|node| node.kind == TreeNodeKind::Calendar)
             .expect("imported Calendar must appear under the same Niagara Schedule Manager");
         assert_eq!(calendar.display_name, "Holiday Calendar");
-        assert_eq!(calendar.node_id, "calendar/scada-a/station-a/calendar-holidays");
+        assert_eq!(
+            calendar.node_id,
+            "calendar/scada-a/station-a/calendar-holidays"
+        );
         assert_eq!(calendar.parent_id.as_deref(), Some(manager_id));
         assert_eq!(calendar.object_revision, 3);
 
