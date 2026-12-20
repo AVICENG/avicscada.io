@@ -169,12 +169,16 @@ static int test_generic_seven_item_array_is_not_weekly_schedule(void)
     size_t index;
     CHECK(length > 0);
     for (index = 0; index < 7u; ++index) {
-        BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
-        int consumed = bacapp_decode_application_data(
-            buffer + offset, (uint32_t)((size_t)length - offset), &decoded);
+        BACNET_APPLICATION_DATA_VALUE *decoded =
+            calloc(1u, sizeof(*decoded));
+        int consumed;
+        CHECK(decoded != NULL);
+        consumed = bacapp_decode_application_data(
+            buffer + offset, (uint32_t)((size_t)length - offset), decoded);
         CHECK(consumed > 0);
-        CHECK(decoded.tag == BACNET_APPLICATION_TAG_UNSIGNED_INT);
-        CHECK(decoded.type.Unsigned_Int == index + 1u);
+        CHECK(decoded->tag == BACNET_APPLICATION_TAG_UNSIGNED_INT);
+        CHECK(decoded->type.Unsigned_Int == index + 1u);
+        free(decoded);
         offset += (size_t)consumed;
     }
     CHECK(offset == (size_t)length);
@@ -208,7 +212,7 @@ static int test_schedule_exception_and_target_reference(void)
 
     memset(decoded, 0, sizeof(*decoded));
     CHECK(bacnet_special_event_decode(
-        buffer + first_length, (uint32_t)(length - first_length), &decoded) ==
+        buffer + first_length, (uint32_t)(length - first_length), decoded) ==
         length - first_length);
     CHECK(decoded->periodTag == BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE);
     CHECK(decoded->period.calendarReference.type == OBJECT_CALENDAR);
