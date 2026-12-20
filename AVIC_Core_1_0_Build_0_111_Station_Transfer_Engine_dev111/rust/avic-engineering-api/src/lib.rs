@@ -5330,6 +5330,80 @@ mod tests {
         assert_eq!(schedule.exception_events[1]["array_index"], 2);
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bacnet_schedule_import_reads_calendar_date_list_and_commits_both_atomically() {
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeBacnetScheduleImportHostClient {
+                    include_calendar_reference: true,
+                }),
+            )
+            .unwrap();
+        let (app, root) = fixture_router_with_protocol(supervisors, "bacnet");
+        let principal = EngineeringPrincipal::new_scoped(
+            "schedule-engineer",
+            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()],
+            ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())],
+        );
+        let body = serde_json::json!({
+            "transaction_id": "generation-calendar-2",
+            "device_id": "device-simulator",
+            "schedule_id": "bacnet.schedule.1234.7",
+            "schedule_name": "Occupied Schedule",
+            "device_instance": 1234,
+            "object_instance": 7,
+            "calendars": [{
+                "calendar_id": "bacnet.calendar.1234.4",
+                "calendar_name": "Holiday Calendar",
+                "object_instance": 4,
+                "description": "Site holidays"
+            }]
+        });
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/schedules/import")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response_body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let response_json: serde_json::Value = serde_json::from_slice(&response_body).unwrap();
+        assert_eq!(response_json["calendar_ids"], serde_json::json!(["bacnet.calendar.1234.4"]));
+
+        let registry = standard_logic_block_registry().unwrap();
+        let store = TransactionalEngineeringStore::open(root.path()).unwrap();
+        let (generation, snapshot, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-calendar-2");
+        assert_eq!(actor, "schedule-engineer");
+        let station = &snapshot.stations[0].stations[0];
+        assert_eq!(station.bacnet_calendars.len(), 1);
+        assert_eq!(station.bacnet_calendars[0].object_instance, 4);
+        assert_eq!(station.bacnet_calendars[0].entries[0]["value"]["value"]["day"], 25);
+        assert_eq!(station.bacnet_schedules.len(), 1);
+        assert_eq!(
+            station.bacnet_schedules[0].exception_events[0]["period"]["value"]["instance"],
+            4
+        );
+        assert_eq!(station.revision, 2);
+        assert_eq!(snapshot.stations[0].revision, 2);
+    }
+
     #[test]
     fn bacnet_schedule_exception_pages_must_be_complete_and_contiguous() {
         let first_page = vec![
