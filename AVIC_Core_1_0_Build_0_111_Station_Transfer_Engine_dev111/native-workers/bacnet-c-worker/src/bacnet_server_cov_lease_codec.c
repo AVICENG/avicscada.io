@@ -65,6 +65,10 @@ int avic_bacnet_cov_decode_lease(
     int *confirmed,
     uint64_t *delivery_id)
 {
+    if (!json_is_object(lease) || !destination || !notification
+        || !property_value || !confirmed || !delivery_id
+        || local_device_instance > BACNET_MAX_INSTANCE)
+        return 0;
     json_t *candidate = json_object_get(lease, "candidate");
     json_t *subscriber;
     json_t *object;
