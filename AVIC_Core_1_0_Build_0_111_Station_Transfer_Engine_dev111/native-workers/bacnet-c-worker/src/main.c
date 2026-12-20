@@ -2668,11 +2668,11 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
         w->telemetry, (uint32_t)device_value, (uint32_t)type_value,
         (uint32_t)instance_value, PROP_PRESENT_VALUE, (uint32_t)BACNET_ARRAY_ALL,
         readback, 0u);
-    if (delivery != 1) {
+    if (delivery < 0) {
         json_decref(readback);
         *kind = "write_error";
-        return error_payload("WRITE_READBACK_INGRESS_NOT_ADMITTED",
-            "WriteProperty was acknowledged, but Station Runtime did not admit the remote readback");
+        return error_payload("WRITE_READBACK_INGRESS_REJECTED",
+            "WriteProperty succeeded but Station Runtime rejected the readback value");
     }
 
     json_t *result = json_pack("{s:s,s:I,s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:s}",
