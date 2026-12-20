@@ -2233,7 +2233,8 @@ fn run_bacnet_point_write_command(
             .as_nanos(),
     )
     .unwrap_or(u64::MAX);
-    let deadline_monotonic_ns = now_ns.saturating_add(command_budget_ns);
+    let deadline_monotonic_ns =
+        now_ns.saturating_add(command_budget_ns).saturating_add(5_000_000_000);
     let trusted_binding = TrustedCommandBinding {
         worker_id: worker_id.clone(),
         driver_instance_id: record
