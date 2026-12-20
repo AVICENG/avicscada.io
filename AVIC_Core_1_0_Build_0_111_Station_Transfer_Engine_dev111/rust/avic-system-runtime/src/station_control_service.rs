@@ -323,6 +323,16 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map(|_| ())
             .map_err(|_| "station_runtime_binding_revoke_failed")
     }
+    fn reserve_command_before_dispatch(
+        &self,
+        frame: CommandDispatchFrame,
+        binding: TrustedCommandBinding,
+    ) -> Result<u64, &'static str> {
+        self.client
+            .reserve_command_before_dispatch(frame, binding, self.timeout)
+            .map_err(|_| "station_runtime_command_reservation_failed")
+    }
+
     fn prepare_binding(
         &self,
         descriptor: BindingDescriptor,
