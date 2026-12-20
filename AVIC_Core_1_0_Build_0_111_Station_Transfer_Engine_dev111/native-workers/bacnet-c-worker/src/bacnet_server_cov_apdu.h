@@ -40,6 +40,16 @@ typedef struct {
 
 /* Decode only the service-request portion, after the four-byte confirmed
  * request header. The caller owns source endpoint and invoke-ID correlation. */
+/* Encode a complete COV Notification APDU using the pinned BACnet Stack.
+ * confirmed selects ConfirmedCOVNotification (and requires a nonzero invoke ID);
+ * otherwise UnconfirmedCOVNotification is emitted. Returns encoded bytes or 0. */
+int avic_bacnet_cov_encode_notification(
+    uint8_t *apdu,
+    size_t apdu_capacity,
+    int confirmed,
+    uint8_t invoke_id,
+    const BACNET_COV_DATA *data);
+
 avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     avic_bacnet_cov_subscribe_kind_t kind,
     const uint8_t *service_request,
