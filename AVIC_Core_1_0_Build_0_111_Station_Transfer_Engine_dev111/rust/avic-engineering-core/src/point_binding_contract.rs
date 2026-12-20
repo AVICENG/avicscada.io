@@ -462,7 +462,7 @@ mod tests {
                         owner: PointOwner::Virtual,
                         quality_semantics: QualitySemantics::NotProvidedBySource,
                         bacnet_proxy: None,
-},
+                    },
                     Point {
                         id: "supply.temp".into(),
                         name: "Supply Temperature".into(),
@@ -481,10 +481,10 @@ mod tests {
                         },
                         quality_semantics: QualitySemantics::DerivedFromInputs,
                         bacnet_proxy: None,
-},
+                    },
                 ],
                 bacnet_schedules: vec![],
-}],
+            }],
             discovery_inbox: vec![],
         };
         (project, station_document, registry)
