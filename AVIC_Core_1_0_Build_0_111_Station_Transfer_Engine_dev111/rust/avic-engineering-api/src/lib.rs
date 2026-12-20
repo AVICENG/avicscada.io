@@ -5278,7 +5278,7 @@ mod tests {
                     station_id: "station-a".into(),
                 },
                 "host-a",
-                std::sync::Arc::new(FakeBacnetScheduleImportHostClient),
+                std::sync::Arc::new(FakeBacnetScheduleImportHostClient { include_calendar_reference: false }),
             )
             .unwrap();
         let (app, root) = fixture_router_with_protocol(supervisors, "bacnet");
@@ -5808,15 +5808,74 @@ mod tests {
     }
 
     #[cfg(unix)]
-    struct FakeBacnetScheduleImportHostClient;
+    struct FakeBacnetScheduleImportHostClient {
+        include_calendar_reference: bool,
+    }
 
     #[cfg(unix)]
     impl HostControlRequestClient for FakeBacnetScheduleImportHostClient {
         fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
             let request: serde_json::Value = serde_json::from_slice(&body)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-            if request.get("operation").and_then(serde_json::Value::as_str)
-                != Some("read_bacnet_schedule_details")
+            let operation = request.get("operation").and_then(serde_json::Value::as_str);
+            if operation == Some("read_bacnet_calendar_details") {
+                if request
+                    .pointer("/payload/device_instance")
+                    .and_then(serde_json::Value::as_u64) != Some(1234)
+                    || request
+                        .pointer("/payload/object_instance")
+                        .and_then(serde_json::Value::as_u64) != Some(4)
+                    || request.pointer("/payload/offset").and_then(serde_json::Value::as_u64)
+                        != Some(0)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "unexpected BACnet Calendar detail request",
+                    ));
+                }
+                let request_id = request
+                    .get("request_id")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidData, "missing request_id")
+                    })?;
+                return serde_json::to_vec(&serde_json::json!({
+                    "contract": HOST_CONTROL_CONTRACT,
+                    "version": HOST_CONTROL_MUTATION_VERSION,
+                    "request_id": request_id,
+                    "ok": true,
+                    "result": {
+                        "worker_id": "bacnet-schedule-worker",
+                        "runtime_generation": 41,
+                        "result": {
+                            "device_instance": 1234,
+                            "object_instance": 4,
+                            "entry_count": 1,
+                            "entry_offset": 0,
+                            "entry_next_offset": 1,
+                            "entry_complete": true,
+                            "entries": [{
+                                "array_index": 1,
+                                "status": "success",
+                                "typed_value": {
+                                    "value_type": "calendar_entry",
+                                    "value": {
+                                        "kind": "date",
+                                        "value": {
+                                            "year": 255,
+                                            "month": 12,
+                                            "day": 25,
+                                            "weekday": 255
+                                        }
+                                    }
+                                }
+                            }]
+                        }
+                    }
+                }))
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
+            }
+            if operation != Some("read_bacnet_schedule_details")
                 || request
                     .pointer("/payload/device_instance")
                     .and_then(serde_json::Value::as_u64)
@@ -5843,11 +5902,29 @@ mod tests {
                 })?;
             let (exception_events, exception_next_offset, exception_complete) = match offset {
                 0 => (
-                    vec![serde_json::json!({
-                        "array_index": 1,
-                        "status": "success",
-                        "typed_value": {"value_type": "date_time", "value": "2026-12-24T08:00:00"}
-                    })],
+                    vec![if self.include_calendar_reference {
+                        serde_json::json!({
+                            "array_index": 1,
+                            "status": "success",
+                            "period": {
+                                "kind": "calendar_reference",
+                                "value": {"object_type": 6, "instance": 4}
+                            },
+                            "typed_value": {
+                                "value_type": "date_time",
+                                "value": "2026-12-24T08:00:00"
+                            }
+                        })
+                    } else {
+                        serde_json::json!({
+                            "array_index": 1,
+                            "status": "success",
+                            "typed_value": {
+                                "value_type": "date_time",
+                                "value": "2026-12-24T08:00:00"
+                            }
+                        })
+                    }],
                     1,
                     false,
                 ),
