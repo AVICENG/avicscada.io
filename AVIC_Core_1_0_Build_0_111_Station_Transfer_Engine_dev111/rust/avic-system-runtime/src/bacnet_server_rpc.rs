@@ -85,7 +85,7 @@ impl BacnetCovDeliveryResponse {
         {
             return Err(BacnetCovDeliveryRpcError::CorrelationMismatch);
         }
-        if (request.action == BacnetCovDeliveryAction::Claim) != self.lease.is_some() {
+        if request.action != BacnetCovDeliveryAction::Claim && self.lease.is_some() {
             return Err(BacnetCovDeliveryRpcError::InvalidResponsePayload);
         }
         Ok(())
