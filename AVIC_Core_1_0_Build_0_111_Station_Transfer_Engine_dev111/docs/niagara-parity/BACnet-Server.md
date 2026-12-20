@@ -86,7 +86,7 @@ The bacnet-rt type inventory additionally names the server-side object family:
 | Object Handler | C APDU decode + Rust property/command authority | ReadProperty, ReadPropertyMultiple, WriteProperty and WritePropertyMultiple handlers are connected to the Rust server RPC path; typed value codecs and APDU error responses are implemented; independent client acceptance remains pending |
 | Object Creator / Deletor | Rust engineering commands and durable Station transaction | Point-object registry and auxiliary-object registry contracts implemented; commands not wired |
 | Writable Slots Editor | Rust export-object configuration and manager UI | Priority arbitration core implemented; UI not wired |
-| COV Worker | C transport delivery, Rust value revision/subscription authority | Revision token present; subscriptions/delivery not wired |
+| COV Worker | C transport delivery, Rust value revision/subscription authority | Rust subscription model, change evaluator and bounded per-recipient coalescing queue exist; Station lifecycle, APDU registration and network delivery remain open |
 | Notification Class / Event Enrollment | Rust alarm/event model; C BACnet encoding | Stable component-bound registry contracts implemented; property services and lifecycle commands not wired |
 | Trend Log Creator / Deletor | Rust history model; C protocol encoding | Trend Log / Trend Log Multiple registry contracts and ReadRange service path are present; complete record/property interoperability remains pending |
 
@@ -250,24 +250,38 @@ the live Rust Supervisor + C Worker path. COV notifications, dynamic object
 lifecycle and the remaining Niagara server services also remain outstanding.
 
 
-## COV subscription lifecycle — Niagara-derived AVIC transfer
+## COV subscription lifecycle — direct Niagara bytecode comparison
 
-The archive inventory identifies the `BIBacnetCovSource` export-source contract and `BBacnetCovWorker` server worker as separate types. The runtime package also contains the BACnet server COV package. These names establish that COV is a first-class server capability, but the inventory alone does not establish Niagara's exact retry, queue, or timeout algorithm.
+This section is based on the extracted Niagara 4.7 classes `CovHandler`, `BBacnetCovWorker`, `BBacnetCovWorker$WorkerThread`, `BBacnetCovSubscription` and the confirmed/unconfirmed COV notification request classes, not on class-name inference alone.
 
-AVIC now has `rust/avic-engineering-core/src/bacnet_server_cov.rs`:
+### SubscribeCOV (service choice 5)
 
-- A subscription is keyed by subscriber Device instance + process identifier + monitored BACnet object + property identifier + optional array index.
-- Confirmed/unconfirmed notification preference is preserved as subscription data; transport selection and actual notification delivery remain outside this registry.
-- BACnet lifetime zero is modeled as indefinite; finite lifetime uses only monotonic milliseconds, never wall-clock time.
-- Renew and cancel require the expected subscription revision and the active Station generation. A stale generation cannot extend or cancel a newer subscription.
-- Generation changes invalidate old subscriptions; expiry removes only entries whose monotonic deadline has elapsed.
-- Optional COV increment rejects negative and non-finite values.
-- The versioned table validates stable keys and supports JSON round-trip.
+- Niagara resolves the monitored Object_Identifier through the local BACnet export registry. Missing object returns Error OBJECT/31; an export whose backing object is absent returns DEVICE/1000; an object not implementing `BIBacnetCovSource` returns PROPERTY/45.
+- Lifetime above signed 32-bit maximum returns SERVICES/37. Zero is accepted as an infinite lifetime for a live subscription; a cancellation request removes a matching address + subscriber process + object subscription if present and still returns SimpleACK when it is absent.
+- Subscription identity uses the BACnet source address, Subscriber_Process_Identifier and monitored object. A renewal changes `issueConfirmedNotifications`, restarts the source timer and retains the subscription; a new subscription captures the current output value, starts its timer and registers with the COV source.
+- Niagara does not use the remote Device Object instance as the subscription key.
 
-The export object's `value_revision` is the source-side change token. AVIC now has `rust/avic-engineering-core/src/bacnet_server_cov_publish.rs` to evaluate committed source snapshots against active subscriptions and create delivery candidates. It matches object/property and Station generation, suppresses stale source revisions and duplicates, applies numeric COV Increment against the last successfully delivered value, and preserves confirmed/unconfirmed preference. Candidate creation is pure and does not advance delivery state. Rust advances the per-subscription delivered revision/value baseline only after the transport reports success; for confirmed notifications this means after the matching BACnet acknowledgement. A renewal changes the subscription revision and fences any previously created candidate.
+### SubscribeCOVProperty (service choice 28)
 
-Not implemented by this transfer: SubscribeCOV/SubscribeCOVProperty APDU handlers, COV notification APDUs, confirmed-notification retry/ack state, segmentation, delivery queue persistence, or live-device interoperability. No network write or notification path is enabled by merely creating a subscription record.
+- Niagara first resolves the exported object and checks that the requested property is in that object's Property_List. Missing object returns OBJECT/31; missing backing object returns DEVICE/1000; a property not in Property_List returns PROPERTY/32.
+- Object_Name (77), Object_Identifier (75), Object_Type (79), Description (28) and Property_List (371) are explicitly rejected with PROPERTY/44.
+- A valid property must still belong to an export implementing `BIBacnetCovSource`; otherwise Niagara returns PROPERTY/44.
+- Subscription identity includes source address, process ID, object, property ID and property array index. A new property subscription captures its current property value, starts its timer and registers it. Renewal updates confirmed-notification mode and restarts the timer; cancellation removes the matching record and returns SimpleACK even if it is already absent.
 
+### COV delivery worker
+
+- Niagara separates request handling/subscription ownership from outbound delivery. `BBacnetCovWorker` keeps independent queues per recipient address and runs a configurable worker pool.
+- The extracted defaults are `maxQueueSize=1000` and `numberOfThreads=2`. When a recipient queue is full, Niagara looks for an existing `ICoalesceable` item and coalesces the new value into that pending notification; if no matching item can be coalesced, the queue-full condition is reported.
+- Stale recipient queues are cleaned periodically (one-hour schedule) and can also be removed through the manager action. The worker starts/stops its thread pool with the component lifecycle.
+- Confirmed and unconfirmed notifications use distinct BACnet service choices. Confirmed delivery must be correlated with the notification acknowledgement; the subscription handler itself only returns the Subscribe SimpleACK.
+
+### AVIC implementation and remaining boundary
+
+- `bacnet_server_cov.rs` now models source endpoint + process ID + object + property identity, finite lifetime, renewal revision, cancellation, expiry and Station-generation fencing. The source endpoint is validated as an IP address and nonzero UDP port.
+- `bacnet_server_cov_publish.rs` evaluates committed value snapshots and COV Increment against the last successfully delivered value. It does not advance the delivery baseline when merely creating a candidate.
+- A Niagara-shaped bounded queue now partitions by recipient endpoint, defaults to 1000 pending items, coalesces only a pending item for the same subscription, rejects stale revisions, and fences queued work by Station generation. Regression tests cover capacity, endpoint isolation, coalescing and generation cleanup.
+- The remaining integration is substantial and explicit: StationRuntime must own and expire the subscription/queue state; C Worker must register confirmed SubscribeCOV and SubscribeCOVProperty handlers and decode the source endpoint/property reference; authenticated C↔Rust RPC must create/renew/cancel subscriptions; the Station point commit path must publish snapshots; C must encode and transmit Confirmed/Unconfirmed COV notifications; confirmed ACK/retry/timeout and segmentation behavior must be implemented; and an independent BACnet client must verify the full round trip.
+- Consequently, the Rust COV model and bounded queue are implemented, but AVIC server-side COV is not yet a network-complete Niagara replacement. No COV service is advertised as operational until the APDU/RPC/delivery path is connected and tested.
 
 ## Notification Class and Event Enrollment — Niagara descriptor transfer
 
