@@ -2379,7 +2379,7 @@ async fn read_bacnet_schedule_details(
                 "exception_offset": request.exception_offset,
                 "exception_limit": request.exception_limit
             }),
-            Duration::from_secs(240),
+            Duration::from_secs(20),
         )?;
         Ok::<_, ApiError>(serde_json::json!({
             "project_id": project_id,
@@ -2553,7 +2553,7 @@ async fn import_bacnet_schedule(
                     "exception_offset": offset,
                     "exception_limit": EXCEPTION_PAGE_SIZE
                 }),
-                Duration::from_secs(240),
+                Duration::from_secs(20),
             )?;
             Ok(response)
         };
@@ -2820,7 +2820,7 @@ async fn import_bacnet_schedule(
                         "offset": offset,
                         "limit": 16
                     }),
-                    Duration::from_secs(240),
+                    Duration::from_secs(20),
                 )?;
                 if envelope
                     .get("worker_id")
@@ -3032,7 +3032,7 @@ async fn import_bacnet_calendar(
                     "offset": offset,
                     "limit": 16
                 }),
-                Duration::from_secs(240),
+                Duration::from_secs(20),
             )?;
             let current_worker = envelope
                 .get("worker_id")
