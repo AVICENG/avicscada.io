@@ -97,6 +97,37 @@ static void test_subscribe_cov_property_round_trip(void)
     assert(output.cov_increment > 0.249f && output.cov_increment < 0.251f);
 }
 
+static void test_subscribe_cov_property_cancellation_round_trip(void)
+{
+    BACNET_SUBSCRIBE_COV_DATA input;
+    avic_bacnet_cov_subscribe_request_t output;
+    uint8_t apdu[128];
+    int length;
+
+    memset(&input, 0, sizeof(input));
+    input.subscriberProcessIdentifier = 0xabcdef01u;
+    input.monitoredObjectIdentifier.type = OBJECT_ANALOG_VALUE;
+    input.monitoredObjectIdentifier.instance = 9u;
+    input.covSubscribeToProperty = true;
+    input.cancellationRequest = true;
+    input.monitoredProperty.property_identifier = PROP_PRESENT_VALUE;
+    input.monitoredProperty.property_array_index = BACNET_ARRAY_ALL;
+
+    length = cov_subscribe_property_service_request_encode(
+        apdu, sizeof(apdu), &input);
+    assert(length > 0);
+    assert(avic_bacnet_cov_decode_subscribe(
+        AVIC_BACNET_COV_SUBSCRIBE_PROPERTY, apdu, (size_t)length, &output)
+        == AVIC_BACNET_COV_APDU_OK);
+    assert(output.cancellation == 1);
+    assert(output.subscriber_process_id == input.subscriberProcessIdentifier);
+    assert(output.object_type == OBJECT_ANALOG_VALUE);
+    assert(output.object_instance == 9u);
+    assert(output.property_id == PROP_PRESENT_VALUE);
+    assert(output.has_array_index == 0);
+    assert(output.lifetime_seconds == 0u);
+}
+
 static void test_cov_notification_apdu_encode_round_trip(void)
 {
     BACNET_COV_DATA input;
@@ -192,6 +223,7 @@ int main(void)
     test_subscribe_cov_round_trip();
     test_subscribe_cov_cancellation_round_trip();
     test_subscribe_cov_property_round_trip();
+    test_subscribe_cov_property_cancellation_round_trip();
     test_cov_notification_apdu_encode_round_trip();
     test_rejects_trailing_data_and_invalid_arguments();
     puts("BACnet COV APDU tests: PASS");
