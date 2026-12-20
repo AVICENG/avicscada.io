@@ -558,9 +558,13 @@ impl BacnetHistoryRuntimeTable {
             BacnetHistoryRangeReference::ByPosition { reference_index } => {
                 buffer.read_range_by_position(reference_index, request.count)?
             }
-            BacnetHistoryRangeReference::BySequence {
-                reference_sequence_number,
-            } => buffer.read_range_by_sequence(reference_sequence_number, request.count)?,
+            // The Niagara Log Export manager creates
+            // BBacnetNiagaraHistoryDescriptor, whose ReadRange handler
+            // rejects BySequence with Reject reason 6. The generic
+            // BBacnetTrendLogDescriptor path is not this local-history export.
+            BacnetHistoryRangeReference::BySequence { .. } => {
+                return Err(BacnetHistoryError::UnsupportedRangeType);
+            }
             BacnetHistoryRangeReference::ByTime { reference_time } => {
                 buffer.read_range_by_time(reference_time, request.count)?
             }
@@ -614,6 +618,7 @@ pub enum BacnetHistoryError {
     SequenceNotIncreasing,
     InvalidSequenceNumber,
     InvalidReadRange,
+    UnsupportedRangeType,
     DuplicateBuffer,
     UnknownBuffer,
     StaleSourceGeneration,
@@ -729,6 +734,23 @@ mod tests {
         current.generation = 1;
         b.append_from_station(timestamp, &[current], 0, 1).unwrap();
         assert_eq!(b.status().record_count, 1);
+    }
+
+    #[test]
+    fn niagara_history_export_rejects_read_range_by_sequence() {
+        let mut table = BacnetHistoryRuntimeTable::default();
+        table.insert_descriptor(&descriptor(false, 4)).unwrap();
+        assert_eq!(
+            table.read_range(BacnetHistoryReadRangeRequest {
+                object_type: 20,
+                object_instance: 9,
+                reference: BacnetHistoryRangeReference::BySequence {
+                    reference_sequence_number: 1,
+                },
+                count: 1,
+            }),
+            Err(BacnetHistoryError::UnsupportedRangeType),
+        );
     }
 
     #[test]
