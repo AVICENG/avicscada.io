@@ -371,7 +371,7 @@ The common identity projection is also available for the other object families i
 
 The Niagara archive separates BACnet runtime history/trend-log classes from Workbench Log Export manager classes. AVIC keeps the Station history store authoritative and materializes bounded TrendLog/TrendLogMultiple runtime buffers from validated Station history bindings; the BACnet-facing buffer is not an independent history source.
 
-The Rust ReadRange projection accepts the three BACnet reference forms used by the implementation: position, sequence number, and timestamp interval. A signed count is preserved: positive counts select forward from the reference, negative counts select backward; returned records remain in chronological order. Position references are resolved against the current retained buffer window, sequence references use actual stored sequence numbers, and time selection is inclusive at both interval boundaries. The ACK reports the first actual returned sequence number, item count, and buffer revision; an empty result has no fabricated cursor.
+The Rust local-history ReadRange projection supports BACnet ByPosition, ByTime and ReadAll. BySequence is decoded at the C boundary but rejected by the Niagara local-history descriptor with Reject reason 6. Positive and negative counts preserve forward/backward cursor direction while returned rows are emitted in ascending sequence order. ByPosition resolves its one-based index (with Niagara's zero alias for the oldest row) against the oldest retained sequence, including ring eviction and 32-bit wrap. ByTime selects one strict timestamp anchor and then delegates to the sequence scanner. The ACK reports the first actual returned sequence number, item count and buffer revision; an empty result has no fabricated cursor.
 
 The buffer rejects zero counts, invalid timestamps/ranges, stale Station binding generations, non-increasing sequence numbers, invalid record shape/status flags, and non-finite numeric values. Rolling buffers evict oldest records only when configured not to stop when full; stop-when-full preserves existing records and stops logging.
 
@@ -628,7 +628,7 @@ as one durable unit.
 ## ReadRange wire-semantics correction
 
 - Rechecked the Rust history query model against the pinned BACnet Stack ReadRange decoder and TrendLog handler used as the BACnet wire-semantics reference.
-- ByPosition is now one-based; a negative count ends at the reference position and returns the selected records in ascending order. Position zero or a reference beyond the current buffer returns an empty result.
+- ByPosition is one-based; a negative count ends at the reference position and returns selected rows in ascending sequence order. Position zero aliases the oldest retained row; a position beyond the current buffer returns an empty result.
 - The BACnet Stack decoder recognizes BySequence, but Niagara's `BBacnetNiagaraHistoryDescriptor.readRange()` rejects it with Reject reason 6. AVIC preserves the decoded request through the C↔Rust boundary and returns the same Reject; it does not expose a sequence-based query for this local-history export.
 - ByTime carries one reference DateTime plus signed count, not a start/end interval. Equal timestamps are excluded. Niagara first runs a time query to choose one anchor row (earliest strictly later row for positive count, latest strictly earlier row for negative count), then delegates to the sequence scanner. AVIC follows that two-stage behavior; it does not return a separately sorted timestamp window.
 - DateTime ordering compares calendar/time fields and does not sort by weekday. BACnet wildcard weekday is accepted for the request reference.
@@ -668,7 +668,7 @@ as one durable unit.
 - The extracted `BBacnetTrendLogDescriptor.readRange` bytecode reserves 17 bytes for ByPosition/ReadAll and 22 bytes for ByTime/BySequence before adding LogRecord bytes. The C Worker now uses those same bounds against the client's negotiated `max_resp`.
 - When the client limit cannot fit the next complete LogRecord, the server returns the records that fit, sets `MORE_ITEMS`, and does not falsely set FIRST_ITEM/LAST_ITEM when zero records fit.
 - C regression tests now cover BySequence, ByTime (including wildcard weekday), and bounded-response truncation in addition to ByPosition and Text LogDatum.
-- Niagara's ByPosition index zero resolves to the first buffered record; Rust now preserves that edge behavior for positive and negative counts.
+- Niagara's ByPosition index zero resolves to the first buffered record; Rust maps it to the oldest retained sequence and uses the same sequence scanner as positive and negative index references.
 
 ## Niagara TrendLog export scope
 
