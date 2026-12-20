@@ -4,6 +4,7 @@
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
 use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::HostGenerationLedger;
@@ -557,6 +558,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// The Station owner must serialize this with enqueue and publication.
     fn revoke_worker_binding(&self, _worker_id: &str) -> Result<(), &'static str> {
         Err("station_runtime_binding_revoke_not_implemented")
+    }
+
+    /// The Station owner durably reserves the exact command and current lease
+    /// before Host Control can write to a protocol Worker.
+    fn reserve_command_before_dispatch(
+        &self,
+        _frame: CommandDispatchFrame,
+        _binding: TrustedCommandBinding,
+    ) -> Result<u64, &'static str> {
+        Err("station_runtime_command_reservation_not_implemented")
     }
 }
 
