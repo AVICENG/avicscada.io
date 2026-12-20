@@ -25,6 +25,8 @@ pub enum WorkerFrameKind {
     Nack = 6,
     BacnetServerRequest = 7,
     BacnetServerResponse = 8,
+    BacnetCovDeliveryRequest = 9,
+    BacnetCovDeliveryResponse = 10,
 }
 
 impl TryFrom<u16> for WorkerFrameKind {
@@ -39,6 +41,8 @@ impl TryFrom<u16> for WorkerFrameKind {
             6 => Ok(Self::Nack),
             7 => Ok(Self::BacnetServerRequest),
             8 => Ok(Self::BacnetServerResponse),
+            9 => Ok(Self::BacnetCovDeliveryRequest),
+            10 => Ok(Self::BacnetCovDeliveryResponse),
             _ => Err(WorkerFrameError::UnknownKind(value)),
         }
     }
