@@ -14,6 +14,9 @@ use avic_engineering_core::bacnet_server_file::{
     BacnetFileReadRequest, BacnetFileTransferError, BacnetFileWriteCommit, BacnetFileWritePlan,
     BacnetFileWriteRequest,
 };
+use avic_engineering_core::bacnet_server_cov::{
+    BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
+};
 use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryError, BacnetHistoryReadRangeRequest,
 };
@@ -31,6 +34,8 @@ use avic_engineering_core::bacnet_server_write::{
     BacnetWriteAuthorizationRequest, BacnetWritePrincipal,
 };
 use serde::Deserialize;
+use std::sync::OnceLock;
+use std::time::Instant;
 use serde_json::Value;
 
 use crate::bacnet_server_rpc::{
@@ -98,6 +103,31 @@ enum AtomicWriteFileApduRequest {
         start_record: i32,
         file_record_data: Vec<Vec<u8>>,
     },
+}
+
+
+/// Wire-level SubscribeCOV and SubscribeCOVProperty payload. The subscriber
+/// address/port are always supplied by the datalink envelope, never this JSON.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CovSubscribeApduRequest {
+    subscriber_process_id: u32,
+    monitored_object: BacnetObjectId,
+    confirmed_notifications: bool,
+    lifetime_seconds: u32,
+    #[serde(default)]
+    cancellation: bool,
+    #[serde(default)]
+    property_id: Option<u32>,
+    #[serde(default)]
+    array_index: Option<u32>,
+    #[serde(default)]
+    cov_increment: Option<f64>,
+}
+
+fn cov_monotonic_now_ms() -> u64 {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    ORIGIN.get_or_init(Instant::now).elapsed().as_millis().min(u64::MAX as u128) as u64
 }
 
 /// Server-side callbacks. Implementations must consult the live security
@@ -323,6 +353,77 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             });
         }
 
+
+        if matches!(
+            request.service,
+            BacnetServerRpcService::SubscribeCov
+                | BacnetServerRpcService::SubscribeCovProperty
+        ) {
+            let subscribe = match serde_json::from_value::<CovSubscribeApduRequest>(
+                request.decoded_request.clone(),
+            ) {
+                Ok(value) => value,
+                Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+            };
+            let monitored_object = subscribe.monitored_object;
+            if self.device.export_table.get(monitored_object).is_err() {
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 1,
+                    error_code: 31,
+                });
+            }
+            let property = if request.service == BacnetServerRpcService::SubscribeCov {
+                BacnetCovPropertyReference::PRESENT_VALUE
+            } else {
+                let Some(property_id) = subscribe.property_id else {
+                    return response(BacnetServerRpcOutcome::Reject { reason: 4 });
+                };
+                BacnetCovPropertyReference {
+                    property_id,
+                    array_index: subscribe.array_index,
+                }
+            };
+            let subscriber = BacnetCovSubscriber {
+                address: request.source.clone(),
+                port: request.source_port,
+                process_id: subscribe.subscriber_process_id,
+            };
+            let now = cov_monotonic_now_ms();
+            if subscribe.cancellation {
+                return match runtime.cancel_bacnet_cov(
+                    subscriber,
+                    monitored_object,
+                    property,
+                    now,
+                ) {
+                    Ok(_) => response(BacnetServerRpcOutcome::Ack {
+                        encoded_value: serde_json::json!({}),
+                    }),
+                    Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+            }
+            let cov_request = BacnetCovSubscribeRequest {
+                subscriber,
+                monitored_object,
+                monitored_property: property,
+                confirmed_notifications: subscribe.confirmed_notifications,
+                lifetime_seconds: subscribe.lifetime_seconds,
+                cov_increment: subscribe.cov_increment,
+            };
+            return match runtime.subscribe_bacnet_cov(cov_request, now) {
+                Ok((key, revision)) => response(BacnetServerRpcOutcome::Ack {
+                    encoded_value: serde_json::json!({
+                        "subscription_key": key,
+                        "subscription_revision": revision,
+                    }),
+                }),
+                Err(_) => response(BacnetServerRpcOutcome::Error {
+                    error_class: 5,
+                    error_code: 0,
+                }),
+            };
+        }
+
         if request.service == BacnetServerRpcService::ReadRange {
             let read_request = match serde_json::from_value::<BacnetHistoryReadRangeRequest>(
                 request.decoded_request.clone(),
@@ -390,6 +491,8 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     Err(error) => response(map_file_read_error(error)),
                 };
             }
+            BacnetServerRpcService::SubscribeCov => unreachable!("handled above"),
+            BacnetServerRpcService::SubscribeCovProperty => unreachable!("handled above"),
             BacnetServerRpcService::AtomicWriteFile => {
                 let apdu_request = match serde_json::from_value::<AtomicWriteFileApduRequest>(
                     request.decoded_request.clone(),
