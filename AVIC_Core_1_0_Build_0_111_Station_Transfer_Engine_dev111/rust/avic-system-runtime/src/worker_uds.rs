@@ -2957,7 +2957,8 @@ mod tests {
 
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
-
+        let _ = fs::remove_file(executable);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
@@ -3372,6 +3373,4 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
-        let _ = fs::remove_file(executable);
-    }
 }
