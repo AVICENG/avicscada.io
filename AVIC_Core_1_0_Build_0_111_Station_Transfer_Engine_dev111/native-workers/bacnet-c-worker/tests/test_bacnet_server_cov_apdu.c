@@ -130,79 +130,82 @@ static void test_subscribe_cov_property_cancellation_round_trip(void)
 
 static void test_cov_notification_apdu_encode_round_trip(void)
 {
-    BACNET_COV_DATA input;
-    BACNET_PROPERTY_VALUE input_value;
-    BACNET_COV_DATA decoded;
-    BACNET_PROPERTY_VALUE decoded_value;
+    BACNET_COV_DATA *input = calloc(1u, sizeof(*input));
+    BACNET_PROPERTY_VALUE *input_value = calloc(1u, sizeof(*input_value));
+    BACNET_COV_DATA *decoded = calloc(1u, sizeof(*decoded));
+    BACNET_PROPERTY_VALUE *decoded_value = calloc(1u, sizeof(*decoded_value));
     uint8_t apdu[256];
     int length;
     int service_offset;
     int service_length;
 
-    memset(&input, 0, sizeof(input));
-    memset(&input_value, 0, sizeof(input_value));
-    input.subscriberProcessIdentifier = 0x10203040u;
-    input.initiatingDeviceIdentifier = 1234u;
-    input.monitoredObjectIdentifier.type = OBJECT_ANALOG_INPUT;
-    input.monitoredObjectIdentifier.instance = 17u;
-    input.timeRemaining = 45u;
-    input_value.propertyIdentifier = PROP_PRESENT_VALUE;
-    input_value.propertyArrayIndex = BACNET_ARRAY_ALL;
-    input_value.value.tag = BACNET_APPLICATION_TAG_REAL;
-    input_value.value.type.Real = 21.75f;
-    input_value.next = NULL;
-    input.listOfValues = &input_value;
+    assert(input && input_value && decoded && decoded_value);
+    input->subscriberProcessIdentifier = 0x10203040u;
+    input->initiatingDeviceIdentifier = 1234u;
+    input->monitoredObjectIdentifier.type = OBJECT_ANALOG_INPUT;
+    input->monitoredObjectIdentifier.instance = 17u;
+    input->timeRemaining = 45u;
+    input_value->propertyIdentifier = PROP_PRESENT_VALUE;
+    input_value->propertyArrayIndex = BACNET_ARRAY_ALL;
+    input_value->value.tag = BACNET_APPLICATION_TAG_REAL;
+    input_value->value.type.Real = 21.75f;
+    input_value->next = NULL;
+    input->listOfValues = input_value;
 
     length = avic_bacnet_cov_encode_notification(
-        apdu, sizeof(apdu), 0, 0, &input);
+        apdu, sizeof(apdu), 0, 0, input);
     assert(length > 2);
     assert(apdu[0] == PDU_TYPE_UNCONFIRMED_SERVICE_REQUEST);
     assert(apdu[1] == SERVICE_UNCONFIRMED_COV_NOTIFICATION);
     service_offset = 2;
 
-    memset(&decoded, 0, sizeof(decoded));
-    memset(&decoded_value, 0, sizeof(decoded_value));
-    decoded.listOfValues = &decoded_value;
+    memset(decoded, 0, sizeof(decoded));
+    memset(decoded_value, 0, sizeof(decoded_value));
+    decoded->listOfValues = decoded_value;
     service_length = cov_notify_decode_service_request(
-        apdu + service_offset, (unsigned)(length - service_offset), &decoded);
+        apdu + service_offset, (unsigned)(length - service_offset), decoded);
     assert(service_length == length - service_offset);
-    assert(decoded.subscriberProcessIdentifier == input.subscriberProcessIdentifier);
-    assert(decoded.initiatingDeviceIdentifier == input.initiatingDeviceIdentifier);
-    assert(decoded.monitoredObjectIdentifier.type == OBJECT_ANALOG_INPUT);
-    assert(decoded.monitoredObjectIdentifier.instance == 17u);
-    assert(decoded.timeRemaining == 45u);
-    assert(decoded_value.propertyIdentifier == PROP_PRESENT_VALUE);
-    assert(decoded_value.value.tag == BACNET_APPLICATION_TAG_REAL);
-    assert(decoded_value.value.type.Real > 21.74f
-        && decoded_value.value.type.Real < 21.76f);
+    assert(decoded->subscriberProcessIdentifier == input->subscriberProcessIdentifier);
+    assert(decoded->initiatingDeviceIdentifier == input->initiatingDeviceIdentifier);
+    assert(decoded->monitoredObjectIdentifier.type == OBJECT_ANALOG_INPUT);
+    assert(decoded->monitoredObjectIdentifier.instance == 17u);
+    assert(decoded->timeRemaining == 45u);
+    assert(decoded_value->propertyIdentifier == PROP_PRESENT_VALUE);
+    assert(decoded_value->value.tag == BACNET_APPLICATION_TAG_REAL);
+    assert(decoded_value->value.type.Real > 21.74f
+        && decoded_value->value.type.Real < 21.76f);
 
     length = avic_bacnet_cov_encode_notification(
-        apdu, sizeof(apdu), 1, 23u, &input);
+        apdu, sizeof(apdu), 1, 23u, input);
     assert(length > 4);
     assert(apdu[0] == PDU_TYPE_CONFIRMED_SERVICE_REQUEST);
     assert(apdu[2] == 23u);
     assert(apdu[3] == SERVICE_CONFIRMED_COV_NOTIFICATION);
-    memset(&decoded, 0, sizeof(decoded));
-    memset(&decoded_value, 0, sizeof(decoded_value));
-    decoded.listOfValues = &decoded_value;
+    memset(decoded, 0, sizeof(decoded));
+    memset(decoded_value, 0, sizeof(decoded_value));
+    decoded->listOfValues = decoded_value;
     service_length = cov_notify_decode_service_request(
-        apdu + 4, (unsigned)(length - 4), &decoded);
+        apdu + 4, (unsigned)(length - 4), decoded);
     assert(service_length == length - 4);
-    assert(decoded.subscriberProcessIdentifier == input.subscriberProcessIdentifier);
-    assert(decoded_value.propertyIdentifier == PROP_PRESENT_VALUE);
-    assert(decoded_value.value.tag == BACNET_APPLICATION_TAG_REAL);
-    assert(decoded_value.value.type.Real > 21.74f
-        && decoded_value.value.type.Real < 21.76f);
+    assert(decoded->subscriberProcessIdentifier == input->subscriberProcessIdentifier);
+    assert(decoded_value->propertyIdentifier == PROP_PRESENT_VALUE);
+    assert(decoded_value->value.tag == BACNET_APPLICATION_TAG_REAL);
+    assert(decoded_value->value.type.Real > 21.74f
+        && decoded_value->value.type.Real < 21.76f);
     assert(avic_bacnet_cov_encode_notification(
-        apdu, sizeof(apdu), 1, 0u, &input) == 0);
+        apdu, sizeof(apdu), 1, 0u, input) == 0);
     assert(avic_bacnet_cov_encode_notification(
-        apdu, 4u, 1, 23u, &input) == 0);
+        apdu, 4u, 1, 23u, input) == 0);
     assert(avic_bacnet_cov_encode_notification(
-        apdu, 2u, 0, 0u, &input) == 0);
+        apdu, 2u, 0, 0u, input) == 0);
     assert(avic_bacnet_cov_encode_notification(
-        apdu, 1u, 0, 0u, &input) == 0);
+        apdu, 1u, 0, 0u, input) == 0);
     assert(avic_bacnet_cov_encode_notification(
-        NULL, sizeof(apdu), 0, 0u, &input) == 0);
+        NULL, sizeof(apdu), 0, 0u, input) == 0);
+    free(decoded_value);
+    free(decoded);
+    free(input_value);
+    free(input);
 }
 
 static void test_rejects_trailing_data_and_invalid_arguments(void)
