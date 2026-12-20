@@ -2241,6 +2241,7 @@ mod tests {
 
         let mut runtime =
             StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime.start().unwrap();
         runtime
             .subscribe_bacnet_cov(
                 crate::station_runtime::BacnetCovSubscribeRequest {
@@ -2268,8 +2269,6 @@ mod tests {
                 1_001,
             )
             .unwrap();
-        runtime.start().unwrap();
-
         let service =
             StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let adapter =
@@ -2336,7 +2335,7 @@ mod tests {
         let lease = service
             .client()
             .claim_next_bacnet_cov_delivery(
-                stale_binding,
+                stale_binding.clone(),
                 15_000,
                 Duration::from_secs(2),
             )
