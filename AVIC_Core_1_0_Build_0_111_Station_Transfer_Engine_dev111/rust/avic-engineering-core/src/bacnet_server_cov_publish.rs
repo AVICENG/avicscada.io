@@ -230,11 +230,7 @@ impl BacnetCovDeliveryQueue {
     /// Claim the next eligible notification across all subscriber endpoints.
     /// Iteration is deterministic (endpoint key order, then queue order) and
     /// keeps the queue's existing retry and lease invariants.
-    pub fn claim_next_any(
-        &mut self,
-        now_ms: u64,
-        lease_ms: u64,
-    ) -> Option<BacnetCovDeliveryLease> {
+    pub fn claim_next_any(&mut self, now_ms: u64, lease_ms: u64) -> Option<BacnetCovDeliveryLease> {
         if lease_ms == 0 {
             return None;
         }
