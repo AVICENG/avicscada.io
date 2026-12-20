@@ -12,6 +12,10 @@ Status vocabulary:
 - **Not closed** — no complete implementation/evidence was found in the reviewed PR.
 - **Separate product surface** — Niagara has a distinct manager/module family; it must not be hidden inside another manager or treated as complete because its runtime data type exists.
 
+## Global integration architecture
+
+The subsystem dependency graph, ownership boundaries, current end-to-end connection audit and closure gates are consolidated in [BACnet-Server-Integration-Architecture.md](BACnet-Server-Integration-Architecture.md). Use that document together with this matrix: the architecture map describes how subsystems must connect; this matrix records Niagara evidence and per-subsystem parity status.
+
 ## Global subsystem matrix
 
 | Niagara subsystem / archive evidence | AVIC owner and reviewed implementation | Status and remaining closure |
