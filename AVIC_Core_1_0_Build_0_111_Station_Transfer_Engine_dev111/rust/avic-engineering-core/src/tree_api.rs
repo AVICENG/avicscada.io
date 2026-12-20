@@ -37,6 +37,7 @@ pub enum TreeNodeKind {
     PointsFolder,
     SchedulesFolder,
     Schedule,
+    Calendar,
     VirtualPointsFolder,
     DerivedPointsFolder,
     Point,
