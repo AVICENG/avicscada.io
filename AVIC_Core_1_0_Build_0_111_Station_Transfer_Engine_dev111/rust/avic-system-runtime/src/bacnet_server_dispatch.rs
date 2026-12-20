@@ -344,6 +344,9 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     })
                 }
                 Err(StationHistoryError::History(
+                    BacnetHistoryError::UnsupportedRangeType,
+                )) => response(BacnetServerRpcOutcome::Reject { reason: 6 }),
+                Err(StationHistoryError::History(
                     BacnetHistoryError::InvalidReadRange | BacnetHistoryError::InvalidTimestamp,
                 )) => response(BacnetServerRpcOutcome::Error {
                     error_class: 5,
