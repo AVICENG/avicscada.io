@@ -10,6 +10,7 @@ use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
     BACNET_SERVER_RPC_SCHEMA_VERSION,
 };
+use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_PROTOCOL_VERSION, MAX_CONTROL_FRAME_BYTES,
@@ -163,6 +164,11 @@ enum Command {
         request: BacnetServerRpcRequest,
         binding: TrustedWorkerIngressBinding,
         response: SyncSender<Result<BacnetServerRpcResponse, StationDataPlaneError>>,
+    },
+    ReserveCommand {
+        frame: CommandDispatchFrame,
+        binding: TrustedCommandBinding,
+        response: SyncSender<Result<u64, StationDataPlaneError>>,
     },
     ClaimBacnetCovDelivery {
         binding: TrustedWorkerIngressBinding,
@@ -391,6 +397,7 @@ pub enum StationDataPlaneError {
     BindingRevokeFailed,
     Ingress(WorkerIngressError),
     Binding(ControlSyncError),
+    CommandLedger(crate::station_runtime::RuntimeCommandLedgerError),
 }
 
 fn map_owner_timeout(error: RecvTimeoutError) -> StationDataPlaneError {
@@ -440,6 +447,28 @@ impl StationRuntimeControlClient {
         response_rx
             .recv_timeout(timeout)
             .map_err(map_owner_timeout)?
+    }
+
+    /// Persist the exact command reservation on the Station owner thread before
+    /// Host Control is permitted to send any command bytes to the Worker.
+    pub fn reserve_command_before_dispatch(
+        &self,
+        frame: CommandDispatchFrame,
+        binding: TrustedCommandBinding,
+        timeout: Duration,
+    ) -> Result<u64, StationDataPlaneError> {
+        if timeout.is_zero()
+            || frame.validate(&binding, self.clock.now_ns()).is_err()
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::ReserveCommand {
+            frame,
+            binding,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
     /// Claim one Station-owned COV notification for the authenticated Worker.
@@ -1499,6 +1528,34 @@ fn run_owner(
                     deployment_identity: runtime.deployment_identity().cloned(),
                     points,
                 });
+            }
+            Command::ReserveCommand {
+                frame,
+                binding,
+                response,
+            } => {
+                let active = runtime.active_worker_ingress_binding(
+                    &binding.worker_id,
+                    clock.now_ms(),
+                );
+                let binding_is_current = active.as_ref().is_some_and(|current| {
+                    current.worker_id() == binding.worker_id
+                        && current.session_id() == binding.lease_id
+                        && current.generation() == binding.generation
+                        && current.epoch() == binding.fencing_epoch
+                });
+                let result = if runtime.state() != StationRuntimeState::Running
+                    || frame.station_id != runtime.station_id()
+                    || frame.generation != runtime.generation()
+                    || !binding_is_current
+                {
+                    Err(StationDataPlaneError::NoActiveBinding)
+                } else {
+                    runtime
+                        .reserve_command_before_dispatch(&frame, &binding, clock.now_ns())
+                        .map_err(StationDataPlaneError::CommandLedger)
+                };
+                let _ = response.send(result);
             }
             Command::BacnetServerRpc {
                 request,
