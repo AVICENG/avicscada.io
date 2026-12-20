@@ -402,6 +402,22 @@ impl BacnetHistoryBuffer {
         Ok(matching)
     }
 
+    /// Niagara ReadAll queries the first history timestamp to obtain its
+    /// sequence cursor, then scans forward by sequence for the record count.
+    /// This is deliberately separate from BACnet ByPosition.
+    pub fn read_range_all(&self) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
+        let first = self.records.iter().min_by_key(|record| (
+            record.timestamp.year, record.timestamp.month, record.timestamp.day,
+            record.timestamp.hour, record.timestamp.minute, record.timestamp.second,
+            record.timestamp.hundredth,
+        ));
+        let Some(first) = first else {
+            return Ok(Vec::new());
+        };
+        let count = self.records.len().min(i32::MAX as usize) as i32;
+        self.read_range_by_sequence(first.sequence_number as u32, count)
+    }
+
     pub fn read_range_by_sequence(
         &self,
         reference: u32,
@@ -455,6 +471,8 @@ pub enum BacnetHistoryRangeReference {
     ByPosition { reference_index: u32 },
     BySequence { reference_sequence_number: u32 },
     ByTime { reference_time: BacnetLogTimestamp },
+    /// BACnet ReadAll (-1) is a distinct Niagara local-history operation.
+    ReadAll,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -572,6 +590,7 @@ impl BacnetHistoryRuntimeTable {
             BacnetHistoryRangeReference::ByTime { reference_time } => {
                 buffer.read_range_by_time(reference_time, request.count)?
             }
+            BacnetHistoryRangeReference::ReadAll => buffer.read_range_all()?,
         };
         // Niagara derives these flags from the history database's first
         // and last timestamps. Station samples may arrive out of timestamp
