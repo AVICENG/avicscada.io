@@ -27,7 +27,7 @@ use avic_engineering_core::{
         Point, PointOwner, PointValueType, QualitySemantics, ScalarType, UnitDimension,
     },
     transactional_engineering_store::{
-        BacnetScheduleAcceptance, BacnetScheduleCalendarAcceptanceBatch, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
+        BacnetScheduleCalendarAcceptanceBatch, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
         PhysicalPointAcceptanceBatch, PhysicalPointCandidate, TransactionalEngineeringStore,
     },
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
@@ -489,6 +489,19 @@ struct BacnetScheduleDetailsCommand {
 struct BacnetCalendarImportCandidateCommand {
     calendar_id: String,
     calendar_name: String,
+    object_instance: u32,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetCalendarImportCommand {
+    transaction_id: String,
+    device_id: String,
+    calendar_id: String,
+    calendar_name: String,
+    device_instance: u32,
     object_instance: u32,
     #[serde(default)]
     description: Option<String>,
@@ -960,6 +973,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/calendar-details",
                 post(read_bacnet_calendar_details),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/calendars/import",
+                post(import_bacnet_calendar),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/facets",
