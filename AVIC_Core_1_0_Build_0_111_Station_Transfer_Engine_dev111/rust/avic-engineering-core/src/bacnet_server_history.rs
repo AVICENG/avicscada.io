@@ -351,9 +351,9 @@ impl BacnetHistoryBuffer {
             .collect())
     }
 
-    /// BACnet ReadRange ByTime is relative to one reference DateTime, not a
-    /// closed start/end interval. Positive count selects records strictly
-    /// after the reference; negative count selects records strictly before it.
+    /// BACnet ReadRange ByTime uses the reference DateTime inclusively:
+    /// positive count starts at the first record at/after the reference;
+    /// negative count ends at the last record at/before the reference.
     pub fn read_range_by_time(
         &self,
         reference_time: BacnetLogTimestamp,
@@ -381,9 +381,9 @@ impl BacnetHistoryBuffer {
             .filter(|record| {
                 let timestamp = key(record.timestamp);
                 if count > 0 {
-                    timestamp > reference
+                    timestamp >= reference
                 } else {
-                    timestamp < reference
+                    timestamp <= reference
                 }
             })
             .cloned()
@@ -809,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn read_range_by_time_is_relative_to_reference_and_excludes_equal_timestamp() {
+    fn read_range_by_time_includes_the_reference_timestamp() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
         for n in 1..=3 {
             let mut item = record(n, n as f64);
@@ -819,20 +819,20 @@ mod tests {
         let mut reference = record(2, 0.0).timestamp;
         reference.minute = 32;
         assert_eq!(
-            b.read_range_by_time(reference, 1)
+            b.read_range_by_time(reference, 2)
                 .unwrap()
                 .iter()
                 .map(|r| r.sequence_number)
                 .collect::<Vec<_>>(),
-            vec![3]
+            vec![2, 3]
         );
         assert_eq!(
-            b.read_range_by_time(reference, -1)
+            b.read_range_by_time(reference, -2)
                 .unwrap()
                 .iter()
                 .map(|r| r.sequence_number)
                 .collect::<Vec<_>>(),
-            vec![1]
+            vec![1, 2]
         );
     }
 
