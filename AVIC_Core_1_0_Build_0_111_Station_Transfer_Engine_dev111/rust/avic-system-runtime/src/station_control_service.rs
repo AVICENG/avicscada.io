@@ -1590,7 +1590,7 @@ fn run_owner(
                     Err(StationDataPlaneError::NoActiveBinding)
                 } else {
                     runtime
-                        .complete_bacnet_cov_delivery(delivery_id)
+                        .complete_bacnet_cov_delivery(delivery_id, clock.now_ms())
                         .map_err(|_| StationDataPlaneError::InvalidRequest)
                 };
                 let _ = response.send(result);
