@@ -46,8 +46,12 @@ fn number(value: &Value, key: &str) -> Option<u64> {
 }
 
 fn valid_date(value: &Value) -> bool {
-    let get = |key: &str| value.get(key).and_then(Value::as_u64)
-        .and_then(|number| u8::try_from(number).ok());
+    let get = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_u64)
+            .and_then(|number| u8::try_from(number).ok())
+    };
     let (Some(year), Some(month), Some(day), Some(weekday)) =
         (get("year"), get("month"), get("day"), get("weekday"))
     else {
@@ -63,19 +67,33 @@ pub fn valid_bacnet_calendar_entry(value: &Value) -> bool {
     if value.get("value_type").and_then(Value::as_str) != Some("calendar_entry") {
         return false;
     }
-    let Some(choice) = value.get("value") else { return false; };
-    let Some(kind) = choice.get("kind").and_then(Value::as_str) else { return false; };
-    let Some(payload) = choice.get("value") else { return false; };
+    let Some(choice) = value.get("value") else {
+        return false;
+    };
+    let Some(kind) = choice.get("kind").and_then(Value::as_str) else {
+        return false;
+    };
+    let Some(payload) = choice.get("value") else {
+        return false;
+    };
     match kind {
         "date" => valid_date(payload),
-        "date_range" => payload.get("start").is_some_and(valid_date)
-            && payload.get("end").is_some_and(valid_date),
+        "date_range" => {
+            payload.get("start").is_some_and(valid_date)
+                && payload.get("end").is_some_and(valid_date)
+        }
         "week_n_day" => {
-            let get = |key: &str| payload.get(key).and_then(Value::as_u64)
-                .and_then(|number| u8::try_from(number).ok());
+            let get = |key: &str| {
+                payload
+                    .get(key)
+                    .and_then(Value::as_u64)
+                    .and_then(|number| u8::try_from(number).ok())
+            };
             let (Some(month), Some(week), Some(day)) =
                 (get("month"), get("week_of_month"), get("day_of_week"))
-            else { return false; };
+            else {
+                return false;
+            };
             ((1..=14).contains(&month) || month == 255)
                 && ((1..=6).contains(&week) || week == 255)
                 && ((1..=7).contains(&day) || day == 255)
@@ -146,9 +164,13 @@ impl BacnetCalendarImportAccumulator {
         let next = number(payload, "entry_next_offset")
             .and_then(|value| usize::try_from(value).ok())
             .ok_or(BacnetCalendarImportError::MissingField)?;
-        let complete = payload.get("entry_complete").and_then(Value::as_bool)
+        let complete = payload
+            .get("entry_complete")
+            .and_then(Value::as_bool)
             .ok_or(BacnetCalendarImportError::MissingField)?;
-        let rows = payload.get("entries").and_then(Value::as_array)
+        let rows = payload
+            .get("entries")
+            .and_then(Value::as_array)
             .ok_or(BacnetCalendarImportError::MissingField)?;
         if self.entry_count.is_some_and(|known| known != count) {
             return Err(BacnetCalendarImportError::InvalidPage);
@@ -171,7 +193,9 @@ impl BacnetCalendarImportAccumulator {
             if row.get("status").and_then(Value::as_str) != Some("success") {
                 return Err(BacnetCalendarImportError::PageReadFailed);
             }
-            let typed = row.get("typed_value").ok_or(BacnetCalendarImportError::MissingField)?;
+            let typed = row
+                .get("typed_value")
+                .ok_or(BacnetCalendarImportError::MissingField)?;
             if !valid_bacnet_calendar_entry(typed) {
                 return Err(BacnetCalendarImportError::InvalidDateChoice);
             }
@@ -183,7 +207,9 @@ impl BacnetCalendarImportAccumulator {
     }
 
     pub fn finish(self) -> Result<BacnetCalendar, BacnetCalendarImportError> {
-        let count = self.entry_count.ok_or(BacnetCalendarImportError::Incomplete)?;
+        let count = self
+            .entry_count
+            .ok_or(BacnetCalendarImportError::Incomplete)?;
         if count != self.entries.len() || self.next_offset != count {
             return Err(BacnetCalendarImportError::Incomplete);
         }
@@ -228,21 +254,29 @@ mod tests {
     #[test]
     fn imports_contiguous_date_list_pages_as_one_calendar() {
         let mut import = BacnetCalendarImportAccumulator::new(
-            binding(), "calendar-holidays".into(), "Holiday Calendar".into(), 1,
+            binding(),
+            "calendar-holidays".into(),
+            "Holiday Calendar".into(),
+            1,
             Some("Site holidays".into()),
-        ).unwrap();
-        assert!(!import.push_worker_page(&json!({
-            "device_instance":1001,"object_instance":4,"entry_count":2,
-            "entry_offset":0,"entry_next_offset":1,"entry_complete":false,
-            "entries":[row(1,date(255,12,25,255))]
-        })).unwrap());
-        assert!(import.push_worker_page(&json!({
-            "device_instance":1001,"object_instance":4,"entry_count":2,
-            "entry_offset":1,"entry_next_offset":2,"entry_complete":true,
-            "entries":[row(2,json!({"value_type":"calendar_entry","value":{
-                "kind":"week_n_day","value":{"month":3,"week_of_month":2,"day_of_week":1}
-            }}))]
-        })).unwrap());
+        )
+        .unwrap();
+        assert!(!import
+            .push_worker_page(&json!({
+                "device_instance":1001,"object_instance":4,"entry_count":2,
+                "entry_offset":0,"entry_next_offset":1,"entry_complete":false,
+                "entries":[row(1,date(255,12,25,255))]
+            }))
+            .unwrap());
+        assert!(import
+            .push_worker_page(&json!({
+                "device_instance":1001,"object_instance":4,"entry_count":2,
+                "entry_offset":1,"entry_next_offset":2,"entry_complete":true,
+                "entries":[row(2,json!({"value_type":"calendar_entry","value":{
+                    "kind":"week_n_day","value":{"month":3,"week_of_month":2,"day_of_week":1}
+                }}))]
+            }))
+            .unwrap());
         let calendar = import.finish().unwrap();
         assert_eq!(calendar.device_instance, 1001);
         assert_eq!(calendar.object_instance, 4);
@@ -252,34 +286,63 @@ mod tests {
     #[test]
     fn rejects_gaps_failed_rows_wrong_device_and_incomplete_imports() {
         let mut gap = BacnetCalendarImportAccumulator::new(
-            binding(), "calendar-a".into(), "Calendar A".into(), 1, None,
-        ).unwrap();
-        assert_eq!(gap.push_worker_page(&json!({
-            "device_instance":1001,"object_instance":4,"entry_count":2,
-            "entry_offset":1,"entry_next_offset":2,"entry_complete":true,
-            "entries":[row(2,date(255,1,1,255))]
-        })), Err(BacnetCalendarImportError::PageGap));
+            binding(),
+            "calendar-a".into(),
+            "Calendar A".into(),
+            1,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            gap.push_worker_page(&json!({
+                "device_instance":1001,"object_instance":4,"entry_count":2,
+                "entry_offset":1,"entry_next_offset":2,"entry_complete":true,
+                "entries":[row(2,date(255,1,1,255))]
+            })),
+            Err(BacnetCalendarImportError::PageGap)
+        );
 
         let mut failed = BacnetCalendarImportAccumulator::new(
-            binding(), "calendar-b".into(), "Calendar B".into(), 1, None,
-        ).unwrap();
-        assert_eq!(failed.push_worker_page(&json!({
-            "device_instance":1001,"object_instance":4,"entry_count":1,
-            "entry_offset":0,"entry_next_offset":1,"entry_complete":true,
-            "entries":[{"array_index":1,"status":"read_error"}]
-        })), Err(BacnetCalendarImportError::PageReadFailed));
+            binding(),
+            "calendar-b".into(),
+            "Calendar B".into(),
+            1,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            failed.push_worker_page(&json!({
+                "device_instance":1001,"object_instance":4,"entry_count":1,
+                "entry_offset":0,"entry_next_offset":1,"entry_complete":true,
+                "entries":[{"array_index":1,"status":"read_error"}]
+            })),
+            Err(BacnetCalendarImportError::PageReadFailed)
+        );
 
         let mut wrong_device = BacnetCalendarImportAccumulator::new(
-            binding(), "calendar-c".into(), "Calendar C".into(), 1, None,
-        ).unwrap();
-        assert_eq!(wrong_device.push_worker_page(&json!({
-            "device_instance":1002,"object_instance":4,"entry_count":0,
-            "entry_offset":0,"entry_next_offset":0,"entry_complete":true,"entries":[]
-        })), Err(BacnetCalendarImportError::WrongDevice));
+            binding(),
+            "calendar-c".into(),
+            "Calendar C".into(),
+            1,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            wrong_device.push_worker_page(&json!({
+                "device_instance":1002,"object_instance":4,"entry_count":0,
+                "entry_offset":0,"entry_next_offset":0,"entry_complete":true,"entries":[]
+            })),
+            Err(BacnetCalendarImportError::WrongDevice)
+        );
 
         let mut partial = BacnetCalendarImportAccumulator::new(
-            binding(), "calendar-d".into(), "Calendar D".into(), 1, None,
-        ).unwrap();
+            binding(),
+            "calendar-d".into(),
+            "Calendar D".into(),
+            1,
+            None,
+        )
+        .unwrap();
         partial.push_worker_page(&json!({
             "device_instance":1001,"object_instance":4,"entry_count":2,
             "entry_offset":0,"entry_next_offset":1,"entry_complete":false,
