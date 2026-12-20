@@ -1971,49 +1971,84 @@ mod tests {
     #[test]
     fn reads_niagara_history_export_properties_and_rpm_selectors() {
         let mut device = device();
-        device.history_exports.insert(
-            crate::bacnet_server_resources::BacnetHistoryExportDescriptor {
-                object_instance: 17,
-                object_name: "AHU-Supply-Temperature".into(),
-                description: "Supply air temperature history".into(),
-                log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
-                record_mode: crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
-                histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
-                    station_id: "station-1".into(),
-                    history_id: "ahu.supply.temperature".into(),
-                    generation: 1,
-                }],
-                buffer_size: 512,
-                stop_when_full: false,
-                enable: true,
-                folder_id: None,
-                property_revision: 1,
-            },
-        ).unwrap();
+        device
+            .history_exports
+            .insert(
+                crate::bacnet_server_resources::BacnetHistoryExportDescriptor {
+                    object_instance: 17,
+                    object_name: "AHU-Supply-Temperature".into(),
+                    description: "Supply air temperature history".into(),
+                    log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
+                    record_mode:
+                        crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
+                    histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
+                        station_id: "station-1".into(),
+                        history_id: "ahu.supply.temperature".into(),
+                        generation: 1,
+                    }],
+                    buffer_size: 512,
+                    stop_when_full: false,
+                    enable: true,
+                    folder_id: None,
+                    property_revision: 1,
+                },
+            )
+            .unwrap();
 
-        let object = BacnetObjectId { object_type: 20, instance: 17 };
+        let object = BacnetObjectId {
+            object_type: 20,
+            instance: 17,
+        };
         let read = |property_id| {
             read_property(
                 &device,
-                BacnetReadPropertyRequest { object, property_id, array_index: None },
-            ).unwrap().value
+                BacnetReadPropertyRequest {
+                    object,
+                    property_id,
+                    array_index: None,
+                },
+            )
+            .unwrap()
+            .value
         };
-        assert_eq!(read(PROP_STOP_WHEN_FULL), BacnetReadPropertyValue::Boolean(false));
-        assert_eq!(read(PROP_BUFFER_SIZE), BacnetReadPropertyValue::Unsigned(512));
-        assert_eq!(read(PROP_EVENT_STATE), BacnetReadPropertyValue::Enumerated(0));
-        assert_eq!(read(PROP_LOG_INTERVAL), BacnetReadPropertyValue::Unsigned(0));
+        assert_eq!(
+            read(PROP_STOP_WHEN_FULL),
+            BacnetReadPropertyValue::Boolean(false)
+        );
+        assert_eq!(
+            read(PROP_BUFFER_SIZE),
+            BacnetReadPropertyValue::Unsigned(512)
+        );
+        assert_eq!(
+            read(PROP_EVENT_STATE),
+            BacnetReadPropertyValue::Enumerated(0)
+        );
+        assert_eq!(
+            read(PROP_LOG_INTERVAL),
+            BacnetReadPropertyValue::Unsigned(0)
+        );
         assert_eq!(
             read_property(
                 &device,
-                BacnetReadPropertyRequest { object, property_id: PROP_ENABLE, array_index: None },
-            ).unwrap_err(),
+                BacnetReadPropertyRequest {
+                    object,
+                    property_id: PROP_ENABLE,
+                    array_index: None
+                },
+            )
+            .unwrap_err(),
             BacnetReadPropertyError::PropertyNotSupported,
         );
         assert_eq!(
             read_property(
                 &device,
-                BacnetReadPropertyRequest { object, property_id: PROP_LOG_BUFFER, array_index: None },
-            ).unwrap_err(),
+                BacnetReadPropertyRequest {
+                    object,
+                    property_id: PROP_LOG_BUFFER,
+                    array_index: None
+                },
+            )
+            .unwrap_err(),
             BacnetReadPropertyError::PropertyNotSupported,
         );
 
@@ -2049,7 +2084,9 @@ mod tests {
                     property_id: PROP_PROPERTY_LIST,
                     array_index: Some(0),
                 },
-            ).unwrap().value,
+            )
+            .unwrap()
+            .value,
             BacnetReadPropertyValue::Unsigned(property_ids.len() as u32),
         );
 
@@ -2062,7 +2099,8 @@ mod tests {
                     array_index: None,
                 }],
             }],
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(required.results.len(), 10);
         assert!(required.results.iter().any(|result| matches!(
             result,
@@ -2102,7 +2140,8 @@ mod tests {
                     array_index: None,
                 }],
             }],
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(all.results.len(), 12);
         assert!(all.results.iter().any(|result| matches!(
             result,
@@ -2122,7 +2161,8 @@ mod tests {
                     array_index: None,
                 }],
             }],
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(optional.results.len(), 2);
         assert!(optional.results.iter().any(|result| matches!(
             result,
