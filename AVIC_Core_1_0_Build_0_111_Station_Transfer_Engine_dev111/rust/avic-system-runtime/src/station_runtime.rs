@@ -1956,7 +1956,9 @@ mod tests {
                 &BacnetCovSourceSnapshot {
                     object,
                     property,
-                    value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(22.0),
+                    value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(
+                        22.0,
+                    ),
                     source_revision: 7,
                     station_generation: 3,
                 },
