@@ -123,7 +123,6 @@ static int expect_weekly_schedule_decode(void)
     /* WeeklySchedule is a large fixed-size union; keep fixtures off the stack. */
     BACNET_APPLICATION_DATA_VALUE *source = calloc(1u, sizeof(*source));
     uint8_t raw[4096] = { 0 };
-    fprintf(stderr, "weekly-debug-1\\n");
     if (!source) return 0;
     source->tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
     source->type.Weekly_Schedule.weeklySchedule[0].TV_Count = 1u;
@@ -144,19 +143,15 @@ static int expect_weekly_schedule_decode(void)
         daily->Time_Values[0].Time.hundredths = 0u;
         daily->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_NULL;
     }
-    fprintf(stderr, "weekly-debug-2\\n");
     int encoded = bacapp_encode_known_property(
         raw, source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
-    fprintf(stderr, "weekly-debug-3\\n");
     free(source);
     if (encoded <= 0) {
         fprintf(stderr, "weekly-schedule: unable to encode property fixture\\n");
         return 0;
     }
-    fprintf(stderr, "weekly-debug-4\\n");
     json_t *result = avic_bacnet_decode_weekly_schedule_property(
         raw, (size_t)encoded);
-    fprintf(stderr, "weekly-debug-5\\n");
     json_t *type = result ? json_object_get(result, "value_type") : NULL;
     json_t *week = result ? json_object_get(result, "value") : NULL;
     json_t *monday = json_is_array(week) ? json_array_get(week, 0u) : NULL;
@@ -323,53 +318,29 @@ int main(void)
     const uint8_t object_id[] = { 0xc4, 0x00, 0x00, 0x00, 0x2a };
     const uint8_t unsigned_array[] = { 0x21, 0x01, 0x21, 0x02 };
 
-    fprintf(stderr, "codec-progress-1\\n");
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
-    fprintf(stderr, "codec-progress-2\\n");
     failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
-    fprintf(stderr, "codec-progress-3\\n");
     failures += !expect_boolean("boolean-value", boolean_true, sizeof(boolean_true), 1);
-    fprintf(stderr, "codec-progress-4\\n");
     failures += !expect_number("unsigned", unsigned_42, sizeof(unsigned_42), "unsigned", 42.0);
-    fprintf(stderr, "codec-progress-5\\n");
     failures += !expect_number("signed", signed_minus_one, sizeof(signed_minus_one), "signed", -1.0);
-    fprintf(stderr, "codec-progress-6\\n");
     failures += !expect_number("real", real_23_5, sizeof(real_23_5), "real", 23.5);
-    fprintf(stderr, "codec-progress-7\\n");
     failures += !expect_number("double", double_1_25, sizeof(double_1_25), "double", 1.25);
-    fprintf(stderr, "codec-progress-8\\n");
     failures += !expect_type("enumerated", enumerated_7, sizeof(enumerated_7), "enumerated");
-    fprintf(stderr, "codec-progress-9\\n");
     failures += !expect_type("character-string", character_ok, sizeof(character_ok), "character_string");
-    fprintf(stderr, "codec-progress-10\\n");
     failures += !expect_large_character_string();
-    fprintf(stderr, "codec-progress-11\\n");
     failures += !expect_text("character-string-content", character_ok, sizeof(character_ok), "OK");
-    fprintf(stderr, "codec-progress-12\\n");
     failures += !expect_character_set(character_ok, sizeof(character_ok), 0);
-    fprintf(stderr, "codec-progress-13\\n");
     failures += !expect_type("octet-string", octets, sizeof(octets), "octet_string");
-    fprintf(stderr, "codec-progress-14\\n");
     failures += !expect_text("octet-string-hex", octets, sizeof(octets), "aabb");
-    fprintf(stderr, "codec-progress-15\\n");
     failures += !expect_type("bit-string", bit_string, sizeof(bit_string), "bit_string");
-    fprintf(stderr, "codec-progress-16\\n");
     failures += !expect_invalid("truncated-real", truncated_real, sizeof(truncated_real));
-    fprintf(stderr, "codec-progress-17\\n");
     failures += !expect_invalid("trailing-data", trailing_data, sizeof(trailing_data));
-    fprintf(stderr, "codec-progress-18\\n");
     failures += !expect_date(date_value, sizeof(date_value));
-    fprintf(stderr, "codec-progress-19\\n");
     failures += !expect_time(time_value, sizeof(time_value));
-    fprintf(stderr, "codec-progress-20\\n");
     failures += !expect_object_id(object_id, sizeof(object_id));
-    fprintf(stderr, "codec-progress-21\\n");
     failures += !expect_unsigned_sequence();
-    fprintf(stderr, "codec-progress-22\\n");
     failures += !expect_weekly_schedule_decode();
-    fprintf(stderr, "codec-progress-23\\n");
     failures += !expect_weekly_schedule_character_string_decode();
-    fprintf(stderr, "codec-progress-24\\n");
     failures += !expect_invalid("array-as-scalar", unsigned_array, sizeof(unsigned_array));
 
     if (failures) {
