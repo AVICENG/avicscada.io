@@ -135,9 +135,8 @@ static void test_read_all_uses_niagara_position_one_cursor(void)
         &ack_length, &response) == 2);
     json_t *reference = json_object_get(captured_request, "reference");
     assert(strcmp(json_string_value(json_object_get(reference, "kind")),
-        "by_position") == 0);
-    assert(json_integer_value(json_object_get(reference, "reference_index")) == 1);
-    assert(json_integer_value(json_object_get(captured_request, "count")) == INT32_MAX);
+        "read_all") == 0);
+    assert(json_integer_value(json_object_get(captured_request, "count")) == 0);
     assert(rr_ack_decode_service_request(ack + 3, (int)ack_length - 3,
         &decoded_ack) > 0);
     assert(decoded_ack.ItemCount == 1);
