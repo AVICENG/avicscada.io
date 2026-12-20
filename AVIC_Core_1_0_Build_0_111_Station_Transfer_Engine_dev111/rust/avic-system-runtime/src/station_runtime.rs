@@ -16,9 +16,7 @@ pub mod ingress_journal_store;
 #[path = "bacnet_cov_delivery_store.rs"]
 pub mod bacnet_cov_delivery_store;
 
-use self::bacnet_cov_delivery_store::{
-    BacnetCovDeliveryJournalStore, BacnetCovDeliverySnapshot,
-};
+use self::bacnet_cov_delivery_store::{BacnetCovDeliveryJournalStore, BacnetCovDeliverySnapshot};
 
 use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
 use crate::command_ledger::{CommandLedgerError, CommandLedgerRecovery, CommandLedgerStore};
@@ -727,15 +725,14 @@ impl StationRuntime {
         path: impl AsRef<std::path::Path>,
         now_monotonic_ms: u64,
     ) -> Result<usize, StationCovError> {
-        if self.state != StationRuntimeState::Prepared || self.bacnet_cov_delivery_store.is_some() {
+        if self.state != StationRuntimeState::Prepared
+            || self.bacnet_cov_delivery_store.is_some()
+        {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        let (mut store, recovered) = BacnetCovDeliveryJournalStore::open(
-            path,
-            &self.station_id,
-            now_monotonic_ms,
-        )
-        .map_err(|error| StationCovError::Persistence(format!("{error:?}")))?;
+        let (mut store, recovered) =
+            BacnetCovDeliveryJournalStore::open(path, &self.station_id, now_monotonic_ms)
+                .map_err(|error| StationCovError::Persistence(format!("{error:?}")))?;
         self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         let recovered_count = if let Some(snapshot) = recovered {
             self.restore_bacnet_cov_delivery_snapshot(snapshot, now_monotonic_ms)?
@@ -2001,7 +1998,10 @@ mod tests {
                     &BacnetCovSourceSnapshot {
                         object,
                         property,
-                        value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(23.0),
+                        value:
+                            avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(
+                                23.0,
+                            ),
                         source_revision: 1,
                         station_generation: 1,
                     },
