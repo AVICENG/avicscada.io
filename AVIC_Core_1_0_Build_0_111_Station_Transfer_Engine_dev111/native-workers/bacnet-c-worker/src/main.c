@@ -27,6 +27,7 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet_object_type_metadata.h"
 #include "telemetry_publisher.h"
 #include "bacnet_server_file_service.h"
+#include "bacnet_server_cov_service.h"
 #include "bacnet/rp.h"
 #include "bacnet/rpm.h"
 #include "bacnet/readrange.h"
@@ -661,7 +662,9 @@ static int start_stack(worker_t *w) {
 #endif
     Device_Set_Object_Instance_Number(w->device_instance); Device_Init(NULL); address_init();
     avic_bacnet_server_file_service_set_publisher(w->telemetry);
+    avic_bacnet_server_cov_service_set_publisher(w->telemetry);
     avic_bacnet_server_file_service_register();
+    avic_bacnet_server_cov_service_register();
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,discovery_i_am_handler);
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_WHO_IS,handler_who_is);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
@@ -682,6 +685,7 @@ static int start_stack(worker_t *w) {
 }
 static void stop_stack(worker_t *w) {
     avic_bacnet_server_file_service_set_publisher(NULL);
+    avic_bacnet_server_cov_service_set_publisher(NULL);
     (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0;
 }
 static int valid_bacnet_discover_keys(json_t *payload) {
