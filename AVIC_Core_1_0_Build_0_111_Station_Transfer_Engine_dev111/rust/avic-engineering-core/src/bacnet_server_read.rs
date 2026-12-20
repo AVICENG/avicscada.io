@@ -201,27 +201,10 @@ fn read_device_property(
             };
             Ok(BacnetReadPropertyValue::Enumerated(value))
         }
-        PROP_PROPERTY_LIST => array_element(
-            [
-                PROP_OBJECT_IDENTIFIER,
-                PROP_OBJECT_NAME,
-                PROP_OBJECT_TYPE,
-                PROP_OBJECT_LIST,
-                PROP_VENDOR_IDENTIFIER,
-                PROP_VENDOR_NAME,
-                PROP_MODEL_NAME,
-                PROP_FIRMWARE_REVISION,
-                PROP_APPLICATION_SOFTWARE_VERSION,
-                PROP_PROTOCOL_REVISION,
-                PROP_MAX_APDU_LENGTH_ACCEPTED,
-                PROP_SEGMENTATION_SUPPORTED,
-                PROP_PROPERTY_LIST,
-            ]
-            .into_iter()
-            .map(BacnetReadPropertyValue::Unsigned)
-            .collect(),
-            request.array_index,
-        ),
+        // Device Object identity, Object_List and protocol capability
+        // fields are required properties, not optional Property_List entries.
+        // This model currently exposes no additional optional Device fields.
+        PROP_PROPERTY_LIST => array_element(Vec::new(), request.array_index),
         _ => Err(BacnetReadPropertyError::UnknownProperty),
     }
 }
@@ -304,14 +287,15 @@ fn read_descriptor_identity(
         PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
             identity.1.to_owned(),
         )),
+        // The three BACnet identity properties are mandatory and must not
+        // be repeated in Property_List. Description is optional and is listed
+        // only when the descriptor actually publishes it.
         PROP_PROPERTY_LIST => array_element(
-            [
-                PROP_OBJECT_IDENTIFIER,
-                PROP_OBJECT_NAME,
-                PROP_OBJECT_TYPE,
-                PROP_DESCRIPTION,
-                PROP_PROPERTY_LIST,
-            ]
+            if identity.1.is_empty() {
+                Vec::new()
+            } else {
+                vec![PROP_DESCRIPTION]
+            }
             .into_iter()
             .map(BacnetReadPropertyValue::Unsigned)
             .collect(),
@@ -359,32 +343,17 @@ fn read_export_property(
         PROP_RELINQUISH_DEFAULT if object.object_type.is_commandable() => {
             server_value(&object.relinquish_default)
         }
-        PROP_PROPERTY_LIST => {
-            let mut properties = vec![
-                PROP_OBJECT_IDENTIFIER,
-                PROP_OBJECT_NAME,
-                PROP_OBJECT_TYPE,
-                PROP_DESCRIPTION,
-                PROP_PRESENT_VALUE,
-                PROP_OUT_OF_SERVICE,
-                PROP_STATUS_FLAGS,
-            ];
-            if object.units.is_some() {
-                properties.push(PROP_UNITS);
+        PROP_PROPERTY_LIST => array_element(
+            if object.description.is_empty() {
+                Vec::new()
+            } else {
+                vec![PROP_DESCRIPTION]
             }
-            if object.object_type.is_commandable() {
-                properties.push(PROP_PRIORITY_ARRAY);
-                properties.push(PROP_RELINQUISH_DEFAULT);
-            }
-            properties.push(PROP_PROPERTY_LIST);
-            array_element(
-                properties
-                    .into_iter()
-                    .map(BacnetReadPropertyValue::Unsigned)
-                    .collect(),
-                request.array_index,
-            )
-        }
+            .into_iter()
+            .map(BacnetReadPropertyValue::Unsigned)
+            .collect(),
+            request.array_index,
+        )
         _ => Err(BacnetReadPropertyError::UnknownProperty),
     }
 }
@@ -429,22 +398,13 @@ fn read_file_property(
         )),
         PROP_READ_ONLY => Ok(BacnetReadPropertyValue::Boolean(file.read_only)),
         PROP_PROPERTY_LIST => array_element(
-            [
-                PROP_OBJECT_IDENTIFIER,
-                PROP_OBJECT_NAME,
-                PROP_OBJECT_TYPE,
-                PROP_FILE_TYPE,
-                PROP_FILE_SIZE,
-                PROP_MODIFICATION_DATE,
-                PROP_ARCHIVE,
-                PROP_READ_ONLY,
-                PROP_FILE_ACCESS_METHOD,
-                PROP_DESCRIPTION,
-                PROP_PROPERTY_LIST,
-            ]
-            .into_iter()
-            .map(BacnetReadPropertyValue::Unsigned)
-            .collect(),
+            [PROP_READ_ONLY, PROP_DESCRIPTION]
+                .into_iter()
+                .filter(|property| {
+                    (*property != PROP_DESCRIPTION || !file.description.is_empty())
+                })
+                .map(BacnetReadPropertyValue::Unsigned)
+                .collect(),
             request.array_index,
         ),
         _ => Err(BacnetReadPropertyError::UnknownProperty),
@@ -488,19 +448,12 @@ fn read_schedule_property(
             if descriptor.program.is_some() {
                 // Niagara REQUIRED_PROPS + OPTIONAL_PROPS with the three
                 // mandatory identity properties omitted from Property_List.
-                properties.extend_from_slice(&[
-                    PROP_PRESENT_VALUE,
-                    PROP_EFFECTIVE_PERIOD,
-                    PROP_SCHEDULE_DEFAULT,
-                    PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
-                    PROP_PRIORITY_FOR_WRITING,
-                    PROP_STATUS_FLAGS,
-                    PROP_RELIABILITY,
-                    PROP_OUT_OF_SERVICE,
-                    PROP_DESCRIPTION,
-                    PROP_WEEKLY_SCHEDULE,
-                    PROP_EXCEPTION_SCHEDULE,
-                ]);
+                // Schedule's operational fields are required by the
+                // object type. Only the optional Description is exposed in
+                // Property_List by this AVIC descriptor model.
+                if !descriptor.description.is_empty() {
+                    properties.push(PROP_DESCRIPTION);
+                }
             }
             return array_element(
                 properties
@@ -599,12 +552,11 @@ fn read_calendar_property(
             calendar.description.clone(),
         )),
         PROP_PROPERTY_LIST => array_element(
-            [
-                // Niagara Property_List omits Object_Identifier/Name/Type.
-                PROP_PRESENT_VALUE,
-                PROP_DATE_LIST,
-                PROP_DESCRIPTION,
-            ]
+            if calendar.description.is_empty() {
+                Vec::new()
+            } else {
+                vec![PROP_DESCRIPTION]
+            }
             .into_iter()
             .map(BacnetReadPropertyValue::Unsigned)
             .collect(),
@@ -663,21 +615,14 @@ fn read_history_property(
         PROP_LOG_INTERVAL => Ok(BacnetReadPropertyValue::Unsigned(0)),
         PROP_PROPERTY_LIST => array_element(
             [
-                // Property_List omits the three BACnet mandatory properties
-                // (Object_Identifier, Object_Name, Object_Type), as Niagara's
-                // BacnetPropertyList.readAll() does.
-                PROP_ENABLE,
-                PROP_STOP_WHEN_FULL,
-                PROP_BUFFER_SIZE,
-                PROP_LOG_BUFFER,
-                PROP_RECORD_COUNT,
-                PROP_TOTAL_RECORD_COUNT,
-                PROP_EVENT_STATE,
-                // Niagara getOptionalProps() baseline.
-                PROP_DESCRIPTION,
-                PROP_LOG_INTERVAL,
+                // Enable, Stop_When_Full, Buffer_Size, Log_Buffer, counters
+                // and Event_State are required Trend Log properties. Only
+                // optional fields actually modelled here are advertised.
+                (!descriptor.description.is_empty()).then_some(PROP_DESCRIPTION),
+                Some(PROP_LOG_INTERVAL),
             ]
             .into_iter()
+            .flatten()
             .map(BacnetReadPropertyValue::Unsigned)
             .collect(),
             request.array_index,
