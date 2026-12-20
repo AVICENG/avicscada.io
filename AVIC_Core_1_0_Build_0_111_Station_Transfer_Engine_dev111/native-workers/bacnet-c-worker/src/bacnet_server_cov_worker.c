@@ -19,7 +19,7 @@
 #include "bacnet/cov.h"
 #include "bacnet_server_cov_transport.h"
 
-#define COV_WORKER_LEASE_MS 5000u
+#define COV_WORKER_LEASE_MS 15000u
 #define COV_WORKER_POLL_INTERVAL_MS 50u
 
 static uint64_t last_claim_ms;
