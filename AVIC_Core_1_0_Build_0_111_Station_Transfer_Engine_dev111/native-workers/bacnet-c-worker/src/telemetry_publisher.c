@@ -363,11 +363,16 @@ static int worker_rpc_exchange(
                           reply_view.payload_length, JSON_REJECT_DUPLICATES, &json_error);
     if (!json_is_object(response)
         || !json_equal(json_object_get(response, "rpc_id"), json_object_get((json_t *)request, "rpc_id"))
-        || !json_equal(json_object_get(response, "invoke_id"), json_object_get((json_t *)request, "invoke_id"))
-        || !json_equal(json_object_get(response, "service"), json_object_get((json_t *)request, "service"))
         || !json_equal(json_object_get(response, "station_generation"), json_object_get((json_t *)request, "station_generation"))
         || !json_equal(json_object_get(response, "worker_epoch"), json_object_get((json_t *)request, "worker_epoch")))
         goto fail;
+    if (request_kind == AVIC_WORKER_BACNET_SERVER_REQUEST) {
+        if (!json_equal(json_object_get(response, "invoke_id"), json_object_get((json_t *)request, "invoke_id"))
+            || !json_equal(json_object_get(response, "service"), json_object_get((json_t *)request, "service")))
+            goto fail;
+    } else if (!json_equal(json_object_get(response, "action"), json_object_get((json_t *)request, "action"))) {
+        goto fail;
+    }
     free(frame);
     free(reply);
     free(payload);
@@ -528,8 +533,8 @@ int avic_bacnet_cov_delivery_rpc(
         || (uint64_t)json_integer_value(generation) != publisher->generation
         || !json_is_integer(epoch)
         || (uint64_t)json_integer_value(epoch) != publisher->worker_epoch
-        || (is_claim && !json_is_object(lease))
-        || (!is_claim && !json_is_null(lease))) {
+        || (!is_claim && !json_is_null(lease))
+        || (is_claim && !json_is_null(lease) && !json_is_object(lease))) {
         json_decref(*response_out);
         *response_out = NULL;
         return -1;
