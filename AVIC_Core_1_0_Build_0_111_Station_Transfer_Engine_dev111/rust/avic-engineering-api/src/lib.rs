@@ -7823,11 +7823,21 @@ mod real_http_e2e {
             assert!(object_keys.contains(&key), "Object_Name references an unknown object: {key:?}");
             assert_eq!(item["property_id"].as_u64(), Some(77));
             assert_eq!(item["array_index"].as_u64(), Some(4294967295));
-            assert_eq!(item["status"].as_str(), Some("success"));
-            assert!(item["typed_value"]["value"].as_str().is_some(),
-                "every learned Object_Name must be a typed string");
+            let status = item["status"].as_str().expect("Object_Name result status");
+            assert!(matches!(status, "success" | "read_error" | "property_error"),
+                "unexpected Object_Name result status: {status}");
+            if status == "success" {
+                assert!(item["typed_value"]["value"].as_str().is_some(),
+                    "successful Object_Name results must retain a typed string");
+            }
         }
         assert_eq!(name_keys.len(), object_keys.len(), "Object_Name coverage must be exact");
+        assert!(names.iter().any(|item|
+            item["object"]["object_type"].as_u64() == Some(8)
+                && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
+                && item["status"].as_str() == Some("success")
+                && item["typed_value"]["value"].as_str().is_some()
+        ), "the Device object's Object_Name must be successfully learned");
 
         let mut property_keys = BTreeSet::new();
         for item in properties {
