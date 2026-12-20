@@ -227,26 +227,14 @@ static int expect_weekly_schedule_character_string_decode(void)
 static int expect_calendar_entry_roundtrip(
     const BACNET_CALENDAR_ENTRY *entry, const char *expected_kind)
 {
-    BACNET_APPLICATION_DATA_VALUE *source = calloc(1u, sizeof(*source));
     uint8_t raw[256] = { 0 };
-    if (!source) return 0;
-    source->tag = BACNET_APPLICATION_TAG_CALENDAR_ENTRY;
-    source->type.Calendar_Entry = *entry;
-    int encoded = bacapp_encode_application_data(raw, source);
-    free(source);
-    if (encoded <= 0) {
-        fprintf(stderr, "calendar-entry-encode-failed:%s\\n", expected_kind);
-        return 0;
-    }
-    json_t *result = avic_bacnet_decode_application_value(raw, (size_t)encoded);
+    int encoded = bacnet_calendar_entry_encode(raw, entry);
+    if (encoded <= 0) return 0;
+    json_t *result = avic_bacnet_decode_calendar_entry_value(raw, (size_t)encoded);
     json_t *typed_value = result ? json_object_get(result, "value") : NULL;
     json_t *kind = typed_value ? json_object_get(typed_value, "kind") : NULL;
     int ok = json_is_string(kind)
         && strcmp(json_string_value(kind), expected_kind) == 0;
-    if (!ok) {
-        fprintf(stderr, "calendar-entry-decode-failed:%s result=%s\\n",
-            expected_kind, result ? json_dumps(result, JSON_COMPACT) : "null");
-    }
     if (result) json_decref(result);
     return ok;
 }
@@ -280,6 +268,7 @@ static int expect_calendar_entry_values(void)
     entry.type.WeekNDay.dayofweek = 1u;
     return expect_calendar_entry_roundtrip(&entry, "week_n_day");
 }
+
 
 static int expect_invalid(const char *name, const uint8_t *bytes, size_t length)
 {
