@@ -54,7 +54,11 @@ impl StationRuntimeNode {
     ) -> io::Result<Self> {
         runtime
             .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
-            .map_err(|error| io::Error::other(format!("Station COV journal initialization failed: {error:?}")))?;
+            .map_err(|error| {
+                io::Error::other(format!(
+                    "Station COV journal initialization failed: {error:?}"
+                ))
+            })?;
         Self::start_named_pipe(runtime, clock, config)
     }
 
