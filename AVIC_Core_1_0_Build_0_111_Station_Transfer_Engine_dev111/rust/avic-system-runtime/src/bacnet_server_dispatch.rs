@@ -19,7 +19,7 @@ use avic_engineering_core::bacnet_server_history::{
 };
 use avic_engineering_core::bacnet_server_read::{
     BacnetReadPropertyAck, BacnetReadPropertyResult, BacnetReadPropertyValue,
-    PROP_BUFFER_SIZE, PROP_ENABLE, PROP_RECORD_COUNT, PROP_TOTAL_RECORD_COUNT,
+    PROP_BUFFER_SIZE, PROP_RECORD_COUNT, PROP_TOTAL_RECORD_COUNT,
 };
 use avic_engineering_core::bacnet_server_service::{
     dispatch_server_service, BacnetServerServiceAck, BacnetServerServiceError,
@@ -695,7 +695,6 @@ fn live_trend_log_property_value(
     status: &avic_engineering_core::bacnet_server_history::BacnetHistoryBufferStatus,
 ) -> Option<BacnetReadPropertyValue> {
     match property_id {
-        PROP_ENABLE => Some(BacnetReadPropertyValue::Boolean(status.enabled)),
         PROP_BUFFER_SIZE => Some(BacnetReadPropertyValue::Unsigned(status.buffer_size)),
         PROP_RECORD_COUNT => Some(BacnetReadPropertyValue::Unsigned(status.record_count)),
         PROP_TOTAL_RECORD_COUNT => {
