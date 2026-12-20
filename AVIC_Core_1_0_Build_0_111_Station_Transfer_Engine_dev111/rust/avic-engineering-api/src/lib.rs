@@ -29,8 +29,8 @@ use avic_engineering_core::{
     station_model::{
         bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetProxyExt,
         BacnetSchedule, BacnetScheduleValueKind, DiscoveryObservation, DriverInstance,
-        DriverManifest, NetworkKind, Point, PointAccess, PointOwner, PointValueType, QualitySemantics,
-        ScalarType, UnitDimension,
+        DriverManifest, NetworkKind, Point, PointAccess, PointOwner, PointValueType,
+        QualitySemantics, ScalarType, UnitDimension,
     },
     transactional_engineering_store::{
         BacnetScheduleCalendarAcceptanceBatch, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
@@ -1661,7 +1661,9 @@ async fn import_bacnet_points(
                 },
                 source_binding,
                 quality_semantics: QualitySemantics::ReportedBySource,
-                access: if writable_objects.contains(&(candidate.object_type, candidate.object_instance)) {
+                access: if writable_objects
+                    .contains(&(candidate.object_type, candidate.object_instance))
+                {
                     PointAccess::ReadWrite
                 } else {
                     PointAccess::ReadOnly
@@ -4277,22 +4279,36 @@ async fn write_bacnet_point(
         || !matches!(request.object_type, 1 | 2 | 4 | 5 | 14 | 19)
         || request.priority != 16
     {
-        return Err(ApiError::BadRequest("Invalid BACnet command target or priority"));
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet command target or priority",
+        ));
     }
-    let kind = request.value.get("kind").and_then(serde_json::Value::as_str);
-    let value = request.value.get("value").ok_or(ApiError::BadRequest(
-        "BACnet write value is missing",
-    ))?;
+    let kind = request
+        .value
+        .get("kind")
+        .and_then(serde_json::Value::as_str);
+    let value = request
+        .value
+        .get("value")
+        .ok_or(ApiError::BadRequest("BACnet write value is missing"))?;
     let valid_value = match request.object_type {
-        1 | 2 => kind == Some("real")
-            && value.as_f64().is_some_and(f64::is_finite),
+        1 | 2 => kind == Some("real") && value.as_f64().is_some_and(f64::is_finite),
         4 | 5 => kind == Some("boolean") && value.is_boolean(),
-        14 | 19 => matches!(kind, Some("unsigned" | "enumerated"))
-            && value.as_u64().is_some_and(|number| number > 0),
+        14 | 19 => {
+            matches!(kind, Some("unsigned" | "enumerated"))
+                && value.as_u64().is_some_and(|number| number > 0)
+        }
         _ => false,
     };
-    if request.value.as_object().is_none_or(|fields| fields.len() != 2) || !valid_value {
-        return Err(ApiError::BadRequest("BACnet write value does not match the remote object type"));
+    if request
+        .value
+        .as_object()
+        .is_none_or(|fields| fields.len() != 2)
+        || !valid_value
+    {
+        return Err(ApiError::BadRequest(
+            "BACnet write value does not match the remote object type",
+        ));
     }
 
     let key = SupervisorStationKey {
@@ -4351,7 +4367,10 @@ async fn write_bacnet_point(
     match time::timeout(Duration::from_secs(25), task).await {
         Ok(Ok(Ok(result))) => {
             let payload = result.get("result").ok_or(ApiError::Unavailable)?;
-            if payload.get("acknowledged").and_then(serde_json::Value::as_bool) != Some(true)
+            if payload
+                .get("acknowledged")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
                 || payload.get("readback").is_none()
             {
                 return Err(ApiError::Unavailable);
