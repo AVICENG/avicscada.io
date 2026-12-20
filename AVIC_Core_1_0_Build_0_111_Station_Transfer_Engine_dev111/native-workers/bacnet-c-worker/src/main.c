@@ -332,7 +332,7 @@ static int valid_bacnet_read_keys(json_t *payload) {
 static int valid_bacnet_write_keys(json_t *payload) {
     static const char *const allowed[] = {
         "device_instance", "object_type", "object_instance", "property_id",
-        "array_index", "priority", "value", "timeout_ms"
+        "array_index", "priority", "value", "timeout_ms", "command_id"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -2521,6 +2521,8 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
         !intval(payload, "timeout_ms", &timeout_value) ||
         timeout_value < 100 || timeout_value > 30000 ||
         (unsigned)timeout_value != w->timeout_ms ||
+        !strval(payload, "command_id") ||
+        strlen(strval(payload, "command_id")) > 128u ||
         !valid_bacnet_point_write_value((uint32_t)type_value, value)) {
         *kind = "write_error";
         return error_payload("INVALID_WRITE",
@@ -2670,7 +2672,8 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             "WriteProperty succeeded but Station Runtime rejected the readback value");
     }
 
-    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:s}",
+    json_t *result = json_pack("{s:s,s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:s}",
+        "command_id", strval(payload, "command_id"),
         "device_instance", (int)device_value,
         "object_type", (int)type_value,
         "object_instance", (int)instance_value,
