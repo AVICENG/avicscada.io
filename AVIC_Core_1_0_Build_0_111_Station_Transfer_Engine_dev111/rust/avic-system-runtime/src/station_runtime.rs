@@ -1732,18 +1732,28 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        while let Some(lease) = self
+        while let Some(mut lease) = self
             .bacnet_cov_delivery_queue
             .claim_next_any(now_monotonic_ms, lease_ms)
         {
             let current = self
                 .bacnet_cov_subscriptions
                 .get(&lease.candidate.subscription_key);
-            if current.is_some_and(|subscription| {
+            if let Some(subscription) = current.filter(|subscription| {
                 subscription.revision == lease.candidate.subscription_revision
                     && subscription.station_generation == self.generation
                     && !subscription.is_expired_at(now_monotonic_ms)
             }) {
+                lease.candidate.time_remaining_seconds = subscription
+                    .expires_at_monotonic_ms
+                    .map(|deadline| {
+                        deadline
+                            .saturating_sub(now_monotonic_ms)
+                            .saturating_add(999)
+                            / 1_000
+                    })
+                    .unwrap_or(0)
+                    .min(u32::MAX as u64) as u32;
                 return Ok(Some(lease));
             }
             let _ = self.bacnet_cov_delivery_queue.complete(lease.delivery_id);
