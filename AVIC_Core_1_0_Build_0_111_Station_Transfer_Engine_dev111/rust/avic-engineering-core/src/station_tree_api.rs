@@ -2041,9 +2041,9 @@ mod tests {
                             origin: crate::station_model::DeviceOrigin::Unknown,
                             verified_identity: None,
                             port_id: None,
-}],
+                        }],
                         bacnet_ports: vec![],
-}],
+                    }],
                 }],
                 points: vec![
                     Point {
@@ -2065,7 +2065,7 @@ mod tests {
                         },
                         quality_semantics: QualitySemantics::ReportedBySource,
                         bacnet_proxy: None,
-},
+                    },
                     Point {
                         id: "virtual-mode".into(),
                         name: "Occupied Mode".into(),
@@ -2080,7 +2080,7 @@ mod tests {
                         owner: PointOwner::Virtual,
                         quality_semantics: QualitySemantics::NotProvidedBySource,
                         bacnet_proxy: None,
-},
+                    },
                     Point {
                         id: "derived-setpoint".into(),
                         name: "Supply Air Setpoint".into(),
@@ -2099,10 +2099,10 @@ mod tests {
                         },
                         quality_semantics: QualitySemantics::DerivedFromInputs,
                         bacnet_proxy: None,
-},
+                    },
                 ],
                 bacnet_schedules: vec![],
-}],
+            }],
             discovery_inbox: vec![DiscoveryObservation {
                 id: "observation-a".into(),
                 source_driver_id: "driver-a".into(),
@@ -2118,7 +2118,7 @@ mod tests {
                     source: "bacnet-i-am".into(),
                 }],
                 port_id: None,
-}],
+            }],
         }
     }
 
