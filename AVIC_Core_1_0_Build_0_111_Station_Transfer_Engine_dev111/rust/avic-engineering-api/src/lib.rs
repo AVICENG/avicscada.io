@@ -5412,6 +5412,68 @@ mod tests {
         assert_eq!(snapshot.stations[0].revision, 2);
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bacnet_calendar_import_persists_only_after_complete_date_list_read() {
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors
+            .register(
+                SupervisorStationKey {
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
+                    station_id: "station-a".into(),
+                },
+                "host-a",
+                std::sync::Arc::new(FakeBacnetScheduleImportHostClient {
+                    include_calendar_reference: false,
+                }),
+            )
+            .unwrap();
+        let (app, root) = fixture_router_with_protocol(supervisors, "bacnet");
+        let principal = EngineeringPrincipal::new_scoped(
+            "calendar-engineer",
+            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()],
+            ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())],
+        );
+        let body = serde_json::json!({
+            "transaction_id": "generation-calendar-only",
+            "device_id": "device-simulator",
+            "calendar_id": "bacnet.calendar.1234.4",
+            "calendar_name": "Holiday Calendar",
+            "device_instance": 1234,
+            "object_instance": 4,
+            "description": "Site holidays"
+        });
+        let response = app
+            .layer(Extension(principal))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/schedules/calendars/import")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response_body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let response_json: serde_json::Value = serde_json::from_slice(&response_body).unwrap();
+        assert_eq!(response_json["calendar_id"], "bacnet.calendar.1234.4");
+
+        let registry = standard_logic_block_registry().unwrap();
+        let store = TransactionalEngineeringStore::open(root.path()).unwrap();
+        let (generation, snapshot, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-calendar-only");
+        let station = &snapshot.stations[0].stations[0];
+        assert_eq!(station.bacnet_calendars.len(), 1);
+        assert!(station.bacnet_schedules.is_empty());
+        assert_eq!(station.bacnet_calendars[0].entries.len(), 1);
+        assert_eq!(station.revision, 2);
+    }
+
     #[test]
     fn bacnet_schedule_exception_pages_must_be_complete_and_contiguous() {
         let first_page = vec![
