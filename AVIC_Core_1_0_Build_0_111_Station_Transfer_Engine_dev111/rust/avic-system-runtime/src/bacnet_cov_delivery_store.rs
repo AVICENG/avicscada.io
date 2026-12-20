@@ -435,11 +435,24 @@ impl BacnetCovDeliveryJournalStore {
             // this operation; release the compatibility inode lock only for
             // the atomic replacement, then reacquire it on the new journal.
             #[cfg(windows)]
-            FileExt::unlock(&temp).map_err(|error| ioerr("unlock_compaction_temp", error))?;
+            {
+                FileExt::unlock(&temp)
+                    .map_err(|error| ioerr("unlock_compaction_temp", error))?;
+                // Windows refuses replacement while the current journal inode
+                // is byte-range locked. Keep the stable sidecar lock throughout,
+                // release only the compatibility inode lock, then reacquire it
+                // on the replacement handle before exposing the new state.
+                FileExt::unlock(&self.file)
+                    .map_err(|error| ioerr("unlock_current_journal", error))?;
+                if let Err(error) = atomic_replace(&temp_path, &self.path) {
+                    let _ = FileExt::try_lock_exclusive(&self.file);
+                    return Err(error);
+                }
+                FileExt::try_lock_exclusive(&temp)
+                    .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
+            }
+            #[cfg(not(windows))]
             atomic_replace(&temp_path, &self.path)?;
-            #[cfg(windows)]
-            FileExt::try_lock_exclusive(&temp)
-                .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
             // The file cursor is already at EOF after write_all. Swap the
             // locked handle immediately after replacement, before directory
             // sync can fail; future operations must never append to the now
