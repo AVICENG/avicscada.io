@@ -674,3 +674,12 @@ as one durable unit.
 
 - The extracted `BBacnetNiagaraLogExportManager` builds local `BBacnetTrendLogDescriptor` objects for Niagara histories (object type 20). The separate `BBacnetTrendLogMultipleImport` and `BBacnetTrendLogMultiple` configuration are remote-import surfaces, not local Log Export objects.
 - AVIC Station therefore rejects TrendLogMultiple descriptors in the Niagara-compatible export table. A ReadRange request for object type 27 returns OBJECT/31 (unknown object), not a fabricated LogRecord or a generic service failure.
+
+
+## Trend Log ReadProperty configuration projection
+
+- Trend Log (20) and Trend Log Multiple (27) now resolve their own descriptor-backed ReadProperty values in Rust rather than falling through to the generic auxiliary-object identity handler.
+- Implemented properties are explicitly limited to Object_Identifier, Object_Name, Object_Type, Description, Enable, Stop_When_Full, Buffer_Size and Property_List. The values come from the versioned Niagara Log Export descriptor; no runtime record counters or timestamps are fabricated.
+- RPM ALL/REQUIRED/OPTIONAL expansion now classifies Enable and Buffer_Size as required for these two object families, while Description and Stop_When_Full remain optional. Unsupported Trend Log properties remain explicit UnknownProperty responses.
+- Regression coverage verifies scalar values, Property_List array length, required/optional selector membership and no synthetic description promotion.
+- ReadRange Log_Buffer is a separate service and still uses the Station History runtime buffer path; this property projection does not replace ReadRange or claim TrendLogMultiple wire support.
