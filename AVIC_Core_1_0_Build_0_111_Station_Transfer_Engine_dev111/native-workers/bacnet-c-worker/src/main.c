@@ -3890,6 +3890,7 @@ static int process(worker_t *w,json_t *r) {
 static int supervisor_input_ready(int timeout_ms)
 {
 #ifdef _WIN32
+    (void)timeout_ms;
     DWORD available = 0;
     if (PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), NULL, 0, NULL,
             &available, NULL))
