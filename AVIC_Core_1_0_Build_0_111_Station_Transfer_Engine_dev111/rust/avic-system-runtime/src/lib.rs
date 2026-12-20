@@ -2628,9 +2628,11 @@ impl WorkerSupervisor {
         payload: serde_json::Value,
         timeout: Duration,
     ) -> Result<Vec<u8>, SupervisorError> {
-        let invalid = || SupervisorError::Ipc(
-            "BACnet WriteProperty authorization, reservation or target is invalid".to_owned()
-        );
+        let invalid = || {
+            SupervisorError::Ipc(
+                "BACnet WriteProperty authorization, reservation or target is invalid".to_owned(),
+            )
+        };
         if reservation_sequence == 0
             || frame.command_id != frame.correlation_id
             || frame.validate(binding, 0).is_err()
@@ -2640,8 +2642,15 @@ impl WorkerSupervisor {
         {
             return Err(invalid());
         }
-        let (device_instance, object_type, object_instance, property_id, array_index, priority, value) =
-            match &frame.operation {
+        let (
+            device_instance,
+            object_type,
+            object_instance,
+            property_id,
+            array_index,
+            priority,
+            value,
+        ) = match &frame.operation {
                 ProtocolWrite::BacnetWriteProperty {
                     device_instance,
                     object_type,
