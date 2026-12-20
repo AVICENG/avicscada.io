@@ -1783,6 +1783,7 @@ pub enum HostControlOperation {
         project_id: String,
         station_id: String,
         driver_instance_id: String,
+        point_id: String,
         device_instance: u64,
         object_type: u64,
         object_instance: u64,
@@ -3572,12 +3573,13 @@ impl HostControlRequest {
             }
             "write_bacnet_point"
                 if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 12
+                    && payload.len() == 13
                     && [
                         "installation_id",
                         "project_id",
                         "station_id",
                         "driver_instance_id",
+                        "point_id",
                         "device_instance",
                         "object_type",
                         "object_instance",
@@ -3650,6 +3652,7 @@ impl HostControlRequest {
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
                     driver_instance_id: identifier("driver_instance_id")?,
+                    point_id: identifier("point_id")?,
                     device_instance,
                     object_type,
                     object_instance,
@@ -4426,6 +4429,7 @@ mod tests {
                 "project_id": "project-1",
                 "station_id": "station-1",
                 "driver_instance_id": "bacnet-ip-main",
+                "point_id": "plant.ao-1000",
                 "device_instance": 123,
                 "timeout_ms": 10000,
                 "offset": 40,
