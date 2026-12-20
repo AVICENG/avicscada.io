@@ -34,6 +34,16 @@ impl StationRuntimeNode {
         config: crate::station_control_uds::StationControlUdsConfig,
         journal_path: impl AsRef<std::path::Path>,
     ) -> io::Result<Self> {
+        let command_ledger_path = journal_path
+            .as_ref()
+            .with_file_name("command-ledger.log");
+        runtime
+            .attach_command_ledger(&command_ledger_path)
+            .map_err(|error| {
+                io::Error::other(format!(
+                    "Station command ledger initialization failed: {error:?}"
+                ))
+            })?;
         runtime
             .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
             .map_err(|error| {
@@ -52,6 +62,16 @@ impl StationRuntimeNode {
         config: crate::station_control_named_pipe::StationControlNamedPipeConfig,
         journal_path: impl AsRef<std::path::Path>,
     ) -> io::Result<Self> {
+        let command_ledger_path = journal_path
+            .as_ref()
+            .with_file_name("command-ledger.log");
+        runtime
+            .attach_command_ledger(&command_ledger_path)
+            .map_err(|error| {
+                io::Error::other(format!(
+                    "Station command ledger initialization failed: {error:?}"
+                ))
+            })?;
         runtime
             .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
             .map_err(|error| {
