@@ -15,7 +15,9 @@
 
 #include "bacnet/bacdef.h"
 #include "bacnet/apdu.h"
+#include "bacnet/abort.h"
 #include "bacnet/bacerror.h"
+#include "bacnet/reject.h"
 #include "bacnet/basic/npdu/h_npdu.h"
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/tsm/tsm.h"
@@ -245,6 +247,22 @@ static void test_confirmed_simple_ack_udp_round_trip(void)
     assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
 }
 
+static void test_confirmed_timeout_uses_real_tsm_timer(void)
+{
+    uint16_t previous_timeout = apdu_timeout();
+    uint8_t previous_retries = apdu_retries();
+    apdu_timeout_set(1u);
+    apdu_retries_set(0u);
+
+    uint8_t invoke_id = send_notification(1, 7006u);
+    tsm_timer_milliseconds(1u);
+    avic_bacnet_cov_transport_tick();
+    assert_failure_event(7006u, invoke_id, 0xffu);
+
+    apdu_timeout_set(previous_timeout);
+    apdu_retries_set(previous_retries);
+}
+
 static void test_confirmed_error_reject_abort_udp_round_trips(void)
 {
     uint8_t apdu[16];
@@ -280,6 +298,7 @@ int main(void)
     test_unconfirmed_udp_delivery();
     test_confirmed_simple_ack_udp_round_trip();
     test_confirmed_error_reject_abort_udp_round_trips();
+    test_confirmed_timeout_uses_real_tsm_timer();
     avic_bacnet_cov_transport_reset();
     datalink_cleanup();
     close(receiver_socket);
