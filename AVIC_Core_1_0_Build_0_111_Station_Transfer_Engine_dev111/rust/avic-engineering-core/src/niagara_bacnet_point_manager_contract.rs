@@ -54,6 +54,13 @@ fn append_string(out: &mut Vec<BacnetPointCandidate>, writable: bool) {
     append_kind(out, BacnetPointKind::String, writable);
 }
 
+fn append_read_only_string(out: &mut Vec<BacnetPointCandidate>) {
+    out.push(BacnetPointCandidate {
+        kind: BacnetPointKind::String,
+        access: BacnetPointAccess::ReadOnly,
+    });
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BacnetPointLearnEvidence {
     pub object_type: u16,
@@ -117,7 +124,14 @@ pub fn bacnet_point_learn_types(e: BacnetPointLearnEvidence) -> Vec<BacnetPointC
         // ASN -4/-5/-6 and unknown values reach the Java switch default.
         _ => {}
     }
-    append_string(&mut out, false);
+    if e.asn_type == Some(-2) {
+        // Niagara array-element Learn offers the writable/read-only String pair.
+        append_string(&mut out, false);
+    } else {
+        // Scalar fallback is read-only; never offer a writable String proxy
+        // for an unsupported or read-only BACnet property.
+        append_read_only_string(&mut out);
+    }
     out
 }
 
@@ -255,10 +269,10 @@ mod tests {
             bacnet_point_learn_types(evidence(99, 0))[0].kind,
             BacnetPointKind::String
         );
-        assert_eq!(
-            bacnet_point_learn_types(evidence(99, 0))[1].access,
-            BacnetPointAccess::Writable
-        );
+        let fallback = bacnet_point_learn_types(evidence(99, 0));
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].kind, BacnetPointKind::String);
+        assert_eq!(fallback[0].access, BacnetPointAccess::ReadOnly);
     }
 
     #[test]
