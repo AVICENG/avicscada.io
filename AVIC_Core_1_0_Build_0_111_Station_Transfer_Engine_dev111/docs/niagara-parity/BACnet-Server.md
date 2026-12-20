@@ -768,3 +768,6 @@ AVIC now implements the corrected ByPosition row-index behavior, chronological B
 ## Global Niagara BACnet audit
 
 The full cross-subsystem review is maintained in [BACnet-Niagara-Global-Parity-Matrix.md](BACnet-Niagara-Global-Parity-Matrix.md). It covers runtime, network/routing, BBMD/BDT/FDT, Device/Point/Config Managers, discovery, object/property services, COV, file, calendar, schedule, history, alarms/events, virtual objects, overrides, diagnostics and Workbench/UX. Its status labels distinguish Rust models from protocol-wired and independently verified behavior; it is the controlling checklist for global BACnet closure.
+
+
+Global integration map: [BACnet-Server-Integration-Architecture.md](BACnet-Server-Integration-Architecture.md).
