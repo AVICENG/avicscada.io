@@ -1,6 +1,8 @@
 #include "bacnet_server_cov_worker.h"
 
+#include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <string.h>
 
 #include <jansson.h>
