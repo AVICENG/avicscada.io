@@ -241,8 +241,13 @@ avic_worker_uds_status avic_worker_uds_exchange_bacnet_server(
         || config->connect_timeout_ms > 60000 || config->io_timeout_ms == 0
         || config->io_timeout_ms > 60000
         || avic_worker_frame_decode(request_frame, request_length, &request) != AVIC_WORKER_FRAME_OK
-        || request.message_kind != AVIC_WORKER_BACNET_SERVER_REQUEST)
+        || (request.message_kind != AVIC_WORKER_BACNET_SERVER_REQUEST
+            && request.message_kind != AVIC_WORKER_BACNET_COV_DELIVERY_REQUEST))
         return AVIC_WORKER_UDS_INVALID_ARGUMENT;
+    uint16_t expected_response_kind =
+        request.message_kind == AVIC_WORKER_BACNET_COV_DELIVERY_REQUEST
+            ? AVIC_WORKER_BACNET_COV_DELIVERY_RESPONSE
+            : AVIC_WORKER_BACNET_SERVER_RESPONSE;
     avic_worker_uds_status status = open_trusted_pipe(config, &pipe);
     if (status != AVIC_WORKER_UDS_OK) return status;
     io = transfer_all(pipe, (uint8_t *)(uintptr_t)request_frame, request_length,
@@ -266,7 +271,7 @@ avic_worker_uds_status avic_worker_uds_exchange_bacnet_server(
     CloseHandle(pipe);
     size_t length = AVIC_WORKER_HEADER_SIZE + (size_t)payload_length;
     if (avic_worker_frame_decode(response_frame, length, &response) != AVIC_WORKER_FRAME_OK
-        || response.message_kind != AVIC_WORKER_BACNET_SERVER_RESPONSE
+        || response.message_kind != expected_response_kind
         || strcmp(response.worker_id, request.worker_id) != 0
         || response.station_generation != request.station_generation
         || response.sequence != request.sequence
