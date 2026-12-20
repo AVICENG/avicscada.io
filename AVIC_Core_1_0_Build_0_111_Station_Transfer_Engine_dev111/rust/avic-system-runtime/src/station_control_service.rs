@@ -27,6 +27,7 @@ use crate::worker_ingress::{
     WorkerIngressStats, WorkerPoint, WorkerPublishOutcome,
 };
 use avic_engineering_core::bacnet_manager_contract::{NiagaraPollFrequency, NiagaraPollList};
+use avic_engineering_core::bacnet_server_cov_publish::BacnetCovDeliveryLease;
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
@@ -162,6 +163,21 @@ enum Command {
         request: BacnetServerRpcRequest,
         binding: TrustedWorkerIngressBinding,
         response: SyncSender<Result<BacnetServerRpcResponse, StationDataPlaneError>>,
+    },
+    ClaimBacnetCovDelivery {
+        binding: TrustedWorkerIngressBinding,
+        lease_ms: u64,
+        response: SyncSender<Result<Option<BacnetCovDeliveryLease>, StationDataPlaneError>>,
+    },
+    CompleteBacnetCovDelivery {
+        binding: TrustedWorkerIngressBinding,
+        delivery_id: u64,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
+    FailBacnetCovDelivery {
+        binding: TrustedWorkerIngressBinding,
+        delivery_id: u64,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
     },
     RuntimeIdentity {
         response: SyncSender<StationRuntimeIdentitySnapshot>,
@@ -424,6 +440,70 @@ impl StationRuntimeControlClient {
         response_rx
             .recv_timeout(timeout)
             .map_err(map_owner_timeout)?
+    }
+
+    /// Claim one Station-owned COV notification for the authenticated Worker.
+    /// The destination is taken from the subscription; it is never supplied by
+    /// the Worker as an authority-bearing field.
+    pub fn claim_next_bacnet_cov_delivery(
+        &self,
+        binding: TrustedWorkerIngressBinding,
+        lease_ms: u64,
+        timeout: Duration,
+    ) -> Result<Option<BacnetCovDeliveryLease>, StationDataPlaneError> {
+        if timeout.is_zero()
+            || lease_ms == 0
+            || lease_ms > 60_000
+            || binding.generation() == 0
+            || binding.epoch() == 0
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::ClaimBacnetCovDelivery {
+            binding,
+            lease_ms,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    /// Complete a Station-issued COV lease after transport success/confirmed ACK.
+    pub fn complete_bacnet_cov_delivery(
+        &self,
+        binding: TrustedWorkerIngressBinding,
+        delivery_id: u64,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() || delivery_id == 0 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::CompleteBacnetCovDelivery {
+            binding,
+            delivery_id,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    /// Return a failed COV lease to Station's bounded retry/backoff queue.
+    pub fn fail_bacnet_cov_delivery(
+        &self,
+        binding: TrustedWorkerIngressBinding,
+        delivery_id: u64,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() || delivery_id == 0 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::FailBacnetCovDelivery {
+            binding,
+            delivery_id,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
     /// Niagara forceRead/pollNow entry point. The Station owner validates and
@@ -1454,6 +1534,81 @@ fn run_owner(
                     } else {
                         Err(StationDataPlaneError::InvalidRequest)
                     }
+                };
+                let _ = response.send(result);
+            }
+            Command::ClaimBacnetCovDelivery {
+                binding,
+                lease_ms,
+                response,
+            } => {
+                let active = runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
+                let binding_is_current = active.as_ref().is_some_and(|current| {
+                    current.worker_id() == binding.worker_id()
+                        && current.generation() == binding.generation()
+                        && current.epoch() == binding.epoch()
+                        && current.process_identity() == binding.process_identity()
+                        && current.endpoint_identity() == binding.endpoint_identity()
+                });
+                let result = if runtime.state() != StationRuntimeState::Running
+                    || binding.generation() != runtime.generation()
+                    || !binding_is_current
+                {
+                    Err(StationDataPlaneError::NoActiveBinding)
+                } else {
+                    runtime
+                        .claim_next_bacnet_cov_delivery_any(clock.now_ms(), lease_ms)
+                        .map_err(|_| StationDataPlaneError::InvalidRequest)
+                };
+                let _ = response.send(result);
+            }
+            Command::CompleteBacnetCovDelivery {
+                binding,
+                delivery_id,
+                response,
+            } => {
+                let active = runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
+                let binding_is_current = active.as_ref().is_some_and(|current| {
+                    current.worker_id() == binding.worker_id()
+                        && current.generation() == binding.generation()
+                        && current.epoch() == binding.epoch()
+                        && current.process_identity() == binding.process_identity()
+                        && current.endpoint_identity() == binding.endpoint_identity()
+                });
+                let result = if runtime.state() != StationRuntimeState::Running
+                    || binding.generation() != runtime.generation()
+                    || !binding_is_current
+                {
+                    Err(StationDataPlaneError::NoActiveBinding)
+                } else {
+                    runtime
+                        .complete_bacnet_cov_delivery(delivery_id)
+                        .map_err(|_| StationDataPlaneError::InvalidRequest)
+                };
+                let _ = response.send(result);
+            }
+            Command::FailBacnetCovDelivery {
+                binding,
+                delivery_id,
+                response,
+            } => {
+                let active = runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
+                let binding_is_current = active.as_ref().is_some_and(|current| {
+                    current.worker_id() == binding.worker_id()
+                        && current.generation() == binding.generation()
+                        && current.epoch() == binding.epoch()
+                        && current.process_identity() == binding.process_identity()
+                        && current.endpoint_identity() == binding.endpoint_identity()
+                });
+                let result = if runtime.state() != StationRuntimeState::Running
+                    || binding.generation() != runtime.generation()
+                    || !binding_is_current
+                {
+                    Err(StationDataPlaneError::NoActiveBinding)
+                } else {
+                    runtime
+                        .fail_bacnet_cov_delivery(delivery_id, clock.now_ms())
+                        .map_err(|_| StationDataPlaneError::InvalidRequest)
                 };
                 let _ = response.send(result);
             }
