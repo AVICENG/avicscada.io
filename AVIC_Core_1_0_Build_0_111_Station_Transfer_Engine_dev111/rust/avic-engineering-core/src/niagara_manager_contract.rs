@@ -164,25 +164,58 @@ const KNX_DEVICE_FACETS: &[ManagerFacet] = &[
 const BACNET_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
-    ManagerColumnSpec { field_key: "device_extensions" },
-    ManagerColumnSpec { field_key: "device_id" },
-    ManagerColumnSpec { field_key: "status" },
-    ManagerColumnSpec { field_key: "network_number" },
-    ManagerColumnSpec { field_key: "mac_address" },
-    ManagerColumnSpec { field_key: "max_apdu" },
-    ManagerColumnSpec { field_key: "segmentation" },
-    ManagerColumnSpec { field_key: "vendor_name" },
-    ManagerColumnSpec { field_key: "model_name" },
-    ManagerColumnSpec { field_key: "firmware_revision" },
-    ManagerColumnSpec { field_key: "application_software_version" },
-    ManagerColumnSpec { field_key: "character_set" },
-    ManagerColumnSpec { field_key: "health" },
-    ManagerColumnSpec { field_key: "enabled" },
-    ManagerColumnSpec { field_key: "use_cov" },
-    ManagerColumnSpec { field_key: "max_cov_subscriptions" },
-    ManagerColumnSpec { field_key: "cov_subscriptions" },
+    ManagerColumnSpec {
+        field_key: "device_extensions",
+    },
+    ManagerColumnSpec {
+        field_key: "device_id",
+    },
+    ManagerColumnSpec {
+        field_key: "status",
+    },
+    ManagerColumnSpec {
+        field_key: "network_number",
+    },
+    ManagerColumnSpec {
+        field_key: "mac_address",
+    },
+    ManagerColumnSpec {
+        field_key: "max_apdu",
+    },
+    ManagerColumnSpec {
+        field_key: "segmentation",
+    },
+    ManagerColumnSpec {
+        field_key: "vendor_name",
+    },
+    ManagerColumnSpec {
+        field_key: "model_name",
+    },
+    ManagerColumnSpec {
+        field_key: "firmware_revision",
+    },
+    ManagerColumnSpec {
+        field_key: "application_software_version",
+    },
+    ManagerColumnSpec {
+        field_key: "character_set",
+    },
+    ManagerColumnSpec {
+        field_key: "health",
+    },
+    ManagerColumnSpec {
+        field_key: "enabled",
+    },
+    ManagerColumnSpec {
+        field_key: "use_cov",
+    },
+    ManagerColumnSpec {
+        field_key: "max_cov_subscriptions",
+    },
+    ManagerColumnSpec {
+        field_key: "cov_subscriptions",
+    },
 ];
-
 /// Niagara bacnet-ux.jar Device Manager column behavior. Hidden columns are
 /// still part of the manager contract and must remain available to the model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -335,22 +368,47 @@ const BACNET_POINT_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
     ManagerColumnSpec { field_key: "out" },
-    ManagerColumnSpec { field_key: "enabled" },
-    ManagerColumnSpec { field_key: "object_id" },
-    ManagerColumnSpec { field_key: "property" },
+    ManagerColumnSpec {
+        field_key: "enabled",
+    },
+    ManagerColumnSpec {
+        field_key: "object_id",
+    },
+    ManagerColumnSpec {
+        field_key: "property",
+    },
     ManagerColumnSpec { field_key: "index" },
-    ManagerColumnSpec { field_key: "tuning_policy" },
-    ManagerColumnSpec { field_key: "data_type" },
-    ManagerColumnSpec { field_key: "read_status" },
-    ManagerColumnSpec { field_key: "write_status" },
-    ManagerColumnSpec { field_key: "device_facets" },
-    ManagerColumnSpec { field_key: "facets" },
-    ManagerColumnSpec { field_key: "conversion" },
-    ManagerColumnSpec { field_key: "read_value" },
-    ManagerColumnSpec { field_key: "write_value" },
-    ManagerColumnSpec { field_key: "fault_cause" },
+    ManagerColumnSpec {
+        field_key: "tuning_policy",
+    },
+    ManagerColumnSpec {
+        field_key: "data_type",
+    },
+    ManagerColumnSpec {
+        field_key: "read_status",
+    },
+    ManagerColumnSpec {
+        field_key: "write_status",
+    },
+    ManagerColumnSpec {
+        field_key: "device_facets",
+    },
+    ManagerColumnSpec {
+        field_key: "facets",
+    },
+    ManagerColumnSpec {
+        field_key: "conversion",
+    },
+    ManagerColumnSpec {
+        field_key: "read_value",
+    },
+    ManagerColumnSpec {
+        field_key: "write_value",
+    },
+    ManagerColumnSpec {
+        field_key: "fault_cause",
+    },
 ];
-
 const MODBUS_POINT_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "path" },
     ManagerColumnSpec { field_key: "name" },
