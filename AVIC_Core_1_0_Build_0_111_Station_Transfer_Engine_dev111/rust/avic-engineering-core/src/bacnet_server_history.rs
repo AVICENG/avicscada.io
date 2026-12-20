@@ -919,7 +919,7 @@ mod tests {
     }
 
     #[test]
-    fn read_range_by_time_orders_out_of_order_source_timestamps() {
+    fn read_range_by_time_uses_timestamp_anchor_then_sequence_scan() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
         let mut late = record(1, 1.0);
         late.timestamp.minute = 35;
@@ -939,7 +939,7 @@ mod tests {
                 .iter()
                 .map(|record| record.sequence_number)
                 .collect::<Vec<_>>(),
-            vec![2, 3, 1]
+            vec![2, 3]
         );
     }
 
@@ -978,10 +978,10 @@ mod tests {
                 .iter()
                 .map(|record| record.sequence_number)
                 .collect::<Vec<_>>(),
-            vec![2, 3, 1]
+            vec![2, 3]
         );
         assert!(ack.first_item);
-        assert!(ack.last_item);
+        assert!(!ack.last_item);
 
         let backward = table
             .read_range(BacnetHistoryReadRangeRequest {
@@ -1003,7 +1003,7 @@ mod tests {
                 .iter()
                 .map(|record| record.sequence_number)
                 .collect::<Vec<_>>(),
-            vec![3, 1]
+            vec![1]
         );
         assert!(!backward.first_item);
         assert!(backward.last_item);
@@ -1055,6 +1055,24 @@ mod tests {
                 .map(|r| r.sequence_number)
                 .collect::<Vec<_>>(),
             vec![u32::MAX as u64, 1]
+        );
+    }
+
+    #[test]
+    fn by_position_uses_oldest_retained_sequence_after_ring_eviction() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 2)).unwrap();
+        for sequence in 1..=4 {
+            b.append(record(sequence, sequence as f64)).unwrap();
+        }
+        assert_eq!(
+            b.read_range_by_position(1, 2).unwrap()
+                .iter().map(|record| record.sequence_number).collect::<Vec<_>>(),
+            vec![3, 4]
+        );
+        assert_eq!(
+            b.read_range_by_position(2, -2).unwrap()
+                .iter().map(|record| record.sequence_number).collect::<Vec<_>>(),
+            vec![3, 4]
         );
     }
 
