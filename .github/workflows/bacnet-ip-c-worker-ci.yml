@@ -301,7 +301,7 @@ jobs:
           AVIC_BACNET_C_WORKER_PATH="$GITHUB_WORKSPACE/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker" \
           AVIC_BACNET_SIMULATOR_PATH="$simulator" \
           AVIC_BACNET_INTERFACE="$interface_name" \
-            cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --lib worker_uds::tests::real_bacnet_ip_readproperty_updates_station_point_runtime -- --exact --nocapture
+            cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --lib worker_uds::tests::real_bacnet_ip_readproperty_updates_station_point_runtime -- --ignored --exact --nocapture
 
       - name: Set up Node.js for BACnet simulator harness
         if: runner.os == 'Linux'
