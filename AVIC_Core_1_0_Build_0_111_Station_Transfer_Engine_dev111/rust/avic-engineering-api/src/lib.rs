@@ -1583,7 +1583,7 @@ async fn import_bacnet_points(
             {
                 continue;
             }
-            let check = request_supervisor_bacnet_point_command(
+            if let Ok(check) = request_supervisor_bacnet_point_command(
                 supervisor_client.clone(),
                 installation_id.clone(),
                 project_id.clone(),
@@ -1597,15 +1597,16 @@ async fn import_bacnet_points(
                     "object_instance": candidate.object_instance,
                     "timeout_ms": 10000
                 }),
-            )?;
-            if check
-                .get("result")
-                .and_then(serde_json::Value::as_object)
-                .and_then(|result| result.get("supported"))
-                .and_then(serde_json::Value::as_bool)
-                == Some(true)
-            {
-                writable_objects.insert(key);
+            ) {
+                if check
+                    .get("result")
+                    .and_then(serde_json::Value::as_object)
+                    .and_then(|result| result.get("supported"))
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+                {
+                    writable_objects.insert(key);
+                }
             }
         }
 
