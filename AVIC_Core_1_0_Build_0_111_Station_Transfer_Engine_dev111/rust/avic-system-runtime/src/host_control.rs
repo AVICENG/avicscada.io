@@ -2281,7 +2281,7 @@ fn run_bacnet_point_write_command(
     }
     let reservation_sequence = deps
         .runtime_client
-        .reserve_command_before_dispatch(frame, trusted_binding)
+        .reserve_command_before_dispatch(frame.clone(), trusted_binding.clone())
         .map_err(|_| "station_runtime_command_reservation_failed")?;
 
     run_bacnet_point_worker_write_command(
