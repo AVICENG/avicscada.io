@@ -4932,7 +4932,7 @@ mod tests {
                 SupervisorStationKey {
                     project_id: "site-a".into(),
                     application_id: "scada-app".into(),
-                    station_id: "station-a".into(),
+                        station_id: "station-a".into(),,
                 },
                 "host-a",
                 std::sync::Arc::new(FakeBacnetScheduleImportHostClient),
@@ -4944,7 +4944,7 @@ mod tests {
             [DRIVER_CONFIGURE_SCOPE.to_owned()],
             ["host-a".to_owned()],
             ["site-a".to_owned()],
-            [("site-a".to_owned(), "station-a".to_owned())],
+            [("site-a".to_owned(), "station-a".to_owned())],,
         );
         let body = serde_json::json!({
             "transaction_id": "generation-2",
@@ -7674,9 +7674,14 @@ mod real_http_e2e {
         let prepared = registry.prepare_instance(&descriptor).unwrap();
         let worker_id = prepared.spec.id.clone();
         let mut supervisor = WorkerSupervisor::new();
-        supervisor.start(prepared.spec).expect("start real C Worker");
+        supervisor
+            .start(prepared.spec)
+            .expect("start real C Worker");
         wait_until_running(&mut supervisor, &worker_id);
-        let state_dir = PrivateStateDir { _dir: state_dir, worker_root };
+        let state_dir = PrivateStateDir {
+            _dir: state_dir,
+            worker_root,
+        };
         (supervisor, worker_id, simulator, state_dir)
     }
 
@@ -7750,11 +7755,16 @@ mod real_http_e2e {
         ).expect("BACnet Device Manager discovery");
         let discovery = IpcEnvelope::parse(&discover_frame).unwrap();
         assert_eq!(discovery.kind, "discover_result");
-        let devices = discovery.payload["devices"].as_array().expect("Device Manager records");
-        let device = devices.iter().find(|entry| entry["device_instance"] == DEVICE_INSTANCE)
+        let devices = discovery.payload["devices"]
+            .as_array()
+            .expect("Device Manager records");
+        let device = devices
+            .iter()
+            .find(|entry| entry["device_instance"] == DEVICE_INSTANCE)
             .expect("Discover must return the requested device instance");
         let expected_count = device["properties"]["object_list_count"]["value"]
-            .as_u64().expect("Object_List count from Device Manager");
+            .as_u64()
+            .expect("Object_List count from Device Manager");
 
         let client = Arc::new(RealWorkerHostClient {
             supervisor: Mutex::new(supervisor),
@@ -7762,18 +7772,23 @@ mod real_http_e2e {
             requests: Mutex::new(Vec::new()),
         });
         let supervisors = SupervisorWorkerRegistry::new();
-        supervisors.register(
+        supervisors
+            .register(
             SupervisorStationKey {
-                project_id: "site-a".into(), application_id: "scada-app".into(),
+                    project_id: "site-a".into(),
+                    application_id: "scada-app".into(),
                 station_id: "station-a".into()
-            },
-            "host-a",
-            client.clone()
-        ).unwrap();
+                },
+                "host-a",
+                client.clone(),
+            )
+            .unwrap();
         let (app, _root) = fixture_router_with_protocol_for_e2e(supervisors, "bacnet");
         let principal = EngineeringPrincipal::new_scoped(
-            "learn-engineer", [DRIVER_CONFIGURE_SCOPE.to_owned()],
-            ["host-a".to_owned()], ["site-a".to_owned()],
+            "learn-engineer",
+            [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()],
+            ["site-a".to_owned()],
             [("site-a".to_owned(), "station-a".to_owned())]
         );
         let response = app.layer(Extension(principal)).oneshot(
@@ -7785,21 +7800,44 @@ mod real_http_e2e {
                 .unwrap()
         ).await.unwrap();
         let status = response.status();
-        let body = to_bytes(response.into_body(), 2 * 1024 * 1024).await.unwrap();
-        assert_eq!(status, StatusCode::OK, "HTTP Learn response: {}", String::from_utf8_lossy(&body));
+        let body = to_bytes(response.into_body(), 2 * 1024 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "HTTP Learn response: {}",
+            String::from_utf8_lossy(&body)
+        );
         let learned: Value = serde_json::from_slice(&body).unwrap();
         let result = &learned["worker"]["result"];
         let objects = result["objects"].as_array().expect("complete Object_List");
-        let names = result["object_names"].as_array().expect("Object_Name phase");
-        let properties = result["object_properties"].as_array().expect("Learn properties");
-        assert_eq!(objects.len() as u64, expected_count, "no Object_List omissions");
-        assert_eq!(names.len(), objects.len(), "one Object_Name result per object");
+        let names = result["object_names"]
+            .as_array()
+            .expect("Object_Name phase");
+        let properties = result["object_properties"]
+            .as_array()
+            .expect("Learn properties");
+        assert_eq!(
+            objects.len() as u64,
+            expected_count,
+            "no Object_List omissions"
+        );
+        assert_eq!(
+            names.len(),
+            objects.len(),
+            "one Object_Name result per object"
+        );
         assert_eq!(result["object_count"].as_u64(), Some(expected_count));
         assert_eq!(objects.len() as u64, expected_count);
-        assert!(objects.iter().any(|object|
+        assert!(
+            objects
+                .iter()
+                .any(|object|
             object["object_type"].as_u64() == Some(8)
-                && object["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
-        ), "the discovered Device object must remain in Object_List");
+                    && object["object_instance"].as_u64() == Some(DEVICE_INSTANCE)),
+            "the discovered Device object must remain in Object_List"
+        );
         for (index, object) in objects.iter().enumerate() {
             assert_eq!(
                 object["array_index"].as_u64(),
@@ -7812,72 +7850,128 @@ mod real_http_e2e {
 
         let mut object_keys = BTreeSet::new();
         for object in objects {
-            let key = (object["object_type"].as_u64().unwrap(), object["object_instance"].as_u64().unwrap());
-            assert!(object_keys.insert(key), "duplicate BACnet object identifier: {key:?}");
+            let key = (
+                object["object_type"].as_u64().unwrap(),
+                object["object_instance"].as_u64().unwrap(),
+            );
+            assert!(
+                object_keys.insert(key),
+                "duplicate BACnet object identifier: {key:?}"
+            );
         }
         let mut name_keys = BTreeSet::new();
         for item in names {
             let object = &item["object"];
             let key = (object["object_type"].as_u64().unwrap(), object["object_instance"].as_u64().unwrap());
-            assert!(name_keys.insert(key), "duplicate Object_Name result: {key:?}");
-            assert!(object_keys.contains(&key), "Object_Name references an unknown object: {key:?}");
+            assert!(
+                name_keys.insert(key),
+                "duplicate Object_Name result: {key:?}"
+            );
+            assert!(
+                object_keys.contains(&key),
+                "Object_Name references an unknown object: {key:?}"
+            );
             assert_eq!(item["property_id"].as_u64(), Some(77));
             assert_eq!(item["array_index"].as_u64(), Some(4294967295));
             let status = item["status"].as_str().expect("Object_Name result status");
-            assert!(matches!(status, "success" | "read_error" | "property_error"),
-                "unexpected Object_Name result status: {status}");
+            assert!(
+                matches!(status, "success" | "read_error" | "property_error"),
+                "unexpected Object_Name result status: {status}"
+            );
             if status == "success" {
-                assert!(item["typed_value"]["value"].as_str().is_some(),
-                    "successful Object_Name results must retain a typed string");
+                assert!(
+                    item["typed_value"]["value"].as_str().is_some(),
+                    "successful Object_Name results must retain a typed string"
+                );
             }
         }
-        assert_eq!(name_keys.len(), object_keys.len(), "Object_Name coverage must be exact");
-        assert!(names.iter().any(|item|
+        assert_eq!(
+            name_keys.len(),
+            object_keys.len(),
+            "Object_Name coverage must be exact"
+        );
+        assert!(
+            names
+                .iter()
+                .any(|item|
             item["object"]["object_type"].as_u64() == Some(8)
                 && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
                 && item["status"].as_str() == Some("success")
-                && item["typed_value"]["value"].as_str().is_some()
-        ), "the Device object's Object_Name must be successfully learned");
+                    && item["typed_value"]["value"].as_str().is_some()),
+            "the Device object's Object_Name must be successfully learned"
+        );
 
         let mut property_keys = BTreeSet::new();
         for item in properties {
             let object = &item["object"];
             let key = (
-                object["object_type"].as_u64().expect("property object type"),
-                object["object_instance"].as_u64().expect("property object instance"),
+                object["object_type"]
+                    .as_u64()
+                    .expect("property object type"),
+                object["object_instance"]
+                    .as_u64()
+                    .expect("property object instance"),
             );
-            assert!(object_keys.contains(&key),
-                "discovery property references an unknown object: {key:?}");
+            assert!(
+                object_keys.contains(&key),
+                "discovery property references an unknown object: {key:?}"
+            );
             let property_id = item["property_id"].as_u64().expect("discovery property id");
-            let array_index = item["array_index"].as_u64().expect("discovery property array index");
-            assert!(property_keys.insert((key.0, key.1, property_id, array_index)),
-                "duplicate discovery property row: {key:?}, property {property_id}");
+            let array_index = item["array_index"]
+                .as_u64()
+                .expect("discovery property array index");
+            assert!(
+                property_keys.insert((key.0, key.1, property_id, array_index)),
+                "duplicate discovery property row: {key:?}, property {property_id}"
+            );
         }
-        assert!(properties.iter().any(|item|
+        assert!(
+            properties
+                .iter()
+                .any(|item|
             item["object"]["object_type"].as_u64() == Some(8)
                 && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
                 && item["property_id"].as_u64() == Some(28)
-                && item["status"].as_str() == Some("success")
-        ), "Device Description must be present in the Niagara discovery-property phase");
+                    && item["status"].as_str() == Some("success")),
+            "Device Description must be present in the Niagara discovery-property phase"
+        );
 
         let requests = client.requests.lock().unwrap().clone();
-        assert!(!requests.is_empty(), "HTTP Learn must reach the real C Worker");
-        assert!(requests.iter().all(|(_, limit, _)| (1..=40).contains(limit)),
-            "all page sizes must remain bounded to 1..=40: {requests:?}");
+        assert!(
+            !requests.is_empty(),
+            "HTTP Learn must reach the real C Worker"
+        );
+        assert!(
+            requests
+                .iter()
+                .all(|(_, limit, _)| (1..=40).contains(limit)),
+            "all page sizes must remain bounded to 1..=40: {requests:?}"
+        );
         for window in requests.windows(2) {
             let (previous_offset, previous_limit, _) = window[0];
             let (offset, limit, _) = window[1];
             if offset == previous_offset {
-                assert!(limit < previous_limit,
-                    "same-cursor retry must strictly reduce page size: {requests:?}");
+                assert!(
+                    limit < previous_limit,
+                    "same-cursor retry must strictly reduce page size: {requests:?}"
+                );
             } else {
-                assert_eq!(offset, previous_offset + previous_limit,
-                    "successful pages must advance contiguously: {requests:?}");
+                assert_eq!(
+                    offset,
+                    previous_offset + previous_limit,
+                    "successful pages must advance contiguously: {requests:?}"
+                );
             }
         }
-        assert!(requests.iter().any(|(_, _, bytes)| *bytes > MAX_HOST_CONTROL_RESPONSE_BYTES),
-            "fixture must exercise the real Host Control 64 KiB replacement path");
-        assert!(requests.iter().any(|(_, limit, _)| *limit < 40),
-            "fixture must exercise adaptive Learn page backoff");
+        assert!(
+            requests
+                .iter()
+                .any(|(_, _, bytes)| *bytes > MAX_HOST_CONTROL_RESPONSE_BYTES),
+            "fixture must exercise the real Host Control 64 KiB replacement path"
+        );
+        assert!(
+            requests.iter().any(|(_, limit, _)| *limit < 40),
+            "fixture must exercise adaptive Learn page backoff"
+        );
     }
 }
