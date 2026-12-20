@@ -26,10 +26,20 @@ pub enum BacnetCovDeliveryStoreError {
     CorruptRecord,
     JournalFull,
     QueueInvalid,
+    ClockUnavailable,
+    ClockOverflow,
 }
 
 fn ioerr(op: &'static str, error: std::io::Error) -> BacnetCovDeliveryStoreError {
     BacnetCovDeliveryStoreError::Io(op, error)
+}
+
+fn wall_clock_unix_ms() -> Result<u64, BacnetCovDeliveryStoreError> {
+    let duration = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| BacnetCovDeliveryStoreError::ClockUnavailable)?;
+    u64::try_from(duration.as_millis())
+        .map_err(|_| BacnetCovDeliveryStoreError::ClockOverflow)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -38,6 +48,7 @@ struct SnapshotRecord {
     schema_version: u16,
     station_id: String,
     saved_monotonic_ms: u64,
+    saved_wall_unix_ms: u64,
     queue: BacnetCovDeliveryQueue,
     subscriptions: BacnetCovSubscriptionTable,
     publisher_state: BacnetCovPublisherStateTable,
@@ -121,6 +132,7 @@ impl BacnetCovDeliveryJournalStore {
             bytes.truncate(valid_end);
         }
 
+        let now_wall_unix_ms = wall_clock_unix_ms()?;
         let mut recovered = None;
         for line in bytes
             .split(|byte| *byte == b'\n')
@@ -138,6 +150,7 @@ impl BacnetCovDeliveryJournalStore {
             }
             let payload = serde_json::to_vec(&(
                 record.saved_monotonic_ms,
+                record.saved_wall_unix_ms,
                 &record.queue,
                 &record.subscriptions,
                 &record.publisher_state,
@@ -154,12 +167,18 @@ impl BacnetCovDeliveryJournalStore {
             for (key, subscription) in subscriptions.subscriptions.iter_mut() {
                 subscription.renewed_at_monotonic_ms = now_monotonic_ms;
                 if let Some(deadline) = subscription.expires_at_monotonic_ms {
-                    let remaining = deadline.saturating_sub(record.saved_monotonic_ms);
+                    let saved_remaining =
+                        deadline.saturating_sub(record.saved_monotonic_ms);
+                    let downtime = now_wall_unix_ms.saturating_sub(record.saved_wall_unix_ms);
+                    let remaining = saved_remaining.saturating_sub(downtime);
                     if remaining == 0 {
                         expired_keys.push(key.clone());
                     } else {
-                        subscription.expires_at_monotonic_ms =
-                            now_monotonic_ms.checked_add(remaining);
+                        subscription.expires_at_monotonic_ms = Some(
+                            now_monotonic_ms
+                                .checked_add(remaining)
+                                .ok_or(BacnetCovDeliveryStoreError::ClockOverflow)?,
+                        );
                     }
                 }
             }
@@ -198,14 +217,21 @@ impl BacnetCovDeliveryJournalStore {
         if queue.validate().is_err() {
             return Err(BacnetCovDeliveryStoreError::QueueInvalid);
         }
-        let payload =
-            serde_json::to_vec(&(now_monotonic_ms, queue, subscriptions, publisher_state))
-                .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
+        let saved_wall_unix_ms = wall_clock_unix_ms()?;
+        let payload = serde_json::to_vec(&(
+            now_monotonic_ms,
+            saved_wall_unix_ms,
+            queue,
+            subscriptions,
+            publisher_state,
+        ))
+        .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
         let digest: [u8; 32] = Sha256::digest(&payload).into();
         let record = SnapshotRecord {
             schema_version: SCHEMA_VERSION,
             station_id: self.station_id.clone(),
             saved_monotonic_ms: now_monotonic_ms,
+            saved_wall_unix_ms,
             queue: queue.clone(),
             subscriptions: subscriptions.clone(),
             publisher_state: publisher_state.clone(),
