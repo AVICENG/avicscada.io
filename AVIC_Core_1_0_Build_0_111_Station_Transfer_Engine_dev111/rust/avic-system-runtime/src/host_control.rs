@@ -2228,8 +2228,12 @@ fn run_bacnet_point_write_command(
         .monotonic_now_ms()
         .map_err(|_| "station_runtime_clock_unavailable")?;
     let now_ns = now_ms.saturating_mul(1_000_000);
-    let deadline_monotonic_ns =
-        now_ns.saturating_add(timeout_ms.saturating_add(5_000).saturating_mul(1_000_000));
+    let command_budget_ns = u64::try_from(
+        bacnet_worker_command_timeout("write_point", &serde_json::json!({"timeout_ms": timeout_ms}))
+            .as_nanos(),
+    )
+    .unwrap_or(u64::MAX);
+    let deadline_monotonic_ns = now_ns.saturating_add(command_budget_ns);
     let trusted_binding = TrustedCommandBinding {
         worker_id: worker_id.clone(),
         driver_instance_id: record
@@ -2283,6 +2287,11 @@ fn run_bacnet_point_write_command(
         .runtime_client
         .reserve_command_before_dispatch(frame.clone(), trusted_binding.clone())
         .map_err(|_| "station_runtime_command_reservation_failed")?;
+    let dispatch_now_ms = deps
+        .runtime_client
+        .monotonic_now_ms()
+        .map_err(|_| "station_runtime_clock_unavailable")?;
+    let dispatch_now_ns = dispatch_now_ms.saturating_mul(1_000_000);
 
     run_bacnet_point_worker_write_command(
         supervisor,
@@ -2290,6 +2299,7 @@ fn run_bacnet_point_write_command(
         &frame,
         &trusted_binding,
         reservation_sequence,
+        dispatch_now_ns,
         serde_json::json!({
             "command_id": request_id,
             "reservation_sequence": reservation_sequence,
@@ -2312,6 +2322,7 @@ fn run_bacnet_point_worker_write_command(
     frame: &CommandDispatchFrame,
     trusted_binding: &TrustedCommandBinding,
     reservation_sequence: u64,
+    now_monotonic_ns: u64,
     worker_payload: Value,
     expected_object: (u64, u64),
 ) -> Result<Value, &'static str> {
@@ -2330,6 +2341,7 @@ fn run_bacnet_point_worker_write_command(
             frame,
             trusted_binding,
             reservation_sequence,
+            now_monotonic_ns,
             worker_payload.clone(),
             command_timeout,
         )
