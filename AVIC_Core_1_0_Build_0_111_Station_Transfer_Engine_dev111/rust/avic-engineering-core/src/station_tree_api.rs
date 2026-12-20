@@ -932,7 +932,7 @@ impl TreeIndex {
                 self.add(table_node);
             }
 
-            let mut trap_node = make_node(
+            let trap_node = make_node(
                 format!("{profile_id}/trap"),
                 Some(profile_id.clone()),
                 TreeNodeKind::SnmpTrapProfile,
