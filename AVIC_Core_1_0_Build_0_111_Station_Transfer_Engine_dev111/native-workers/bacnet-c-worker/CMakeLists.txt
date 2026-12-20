@@ -66,7 +66,7 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_server_cov_apdu.c src/bacnet_server_cov_transport.c src/bacnet_server_cov_worker.c src/bacnet_server_cov_value_codec.c src/bacnet_server_cov_service.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/bacnet_server_file_apdu.c src/bacnet_server_file_rpc.c src/bacnet_server_file_service.c src/bacnet_server_value_codec.c src/bacnet_server_read_range.c src/telemetry_batch.c src/telemetry_publisher.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_server_cov_apdu.c src/bacnet_server_cov_transport.c src/bacnet_server_cov_worker.c src/bacnet_server_cov_value_codec.c src/bacnet_server_cov_lease_codec.c src/bacnet_server_cov_service.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/bacnet_server_file_apdu.c src/bacnet_server_file_rpc.c src/bacnet_server_file_service.c src/bacnet_server_value_codec.c src/bacnet_server_read_range.c src/telemetry_batch.c src/telemetry_publisher.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
@@ -242,6 +242,32 @@ if(BUILD_TESTING)
       -fsanitize=address,undefined)
   endif()
   add_test(NAME bacnet-telemetry-publisher COMMAND avic-bacnet-telemetry-publisher-tests)
+
+  add_executable(avic-bacnet-server-cov-lease-codec-tests
+    tests/test_bacnet_server_cov_lease_codec.c
+    src/bacnet_server_cov_lease_codec.c
+    src/bacnet_server_cov_value_codec.c)
+  target_include_directories(avic-bacnet-server-cov-lease-codec-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-server-cov-lease-codec-tests PRIVATE
+    bacnet-stack ${JANSSON_TARGET})
+  if(WIN32)
+    target_link_libraries(avic-bacnet-server-cov-lease-codec-tests PRIVATE Ws2_32)
+  endif()
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-cov-lease-codec-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-cov-lease-codec-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-cov-lease-codec-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-cov-lease-codec-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-cov-lease-codec
+    COMMAND avic-bacnet-server-cov-lease-codec-tests)
 
   add_executable(avic-bacnet-server-cov-value-codec-tests
     tests/test_bacnet_server_cov_value_codec.c
