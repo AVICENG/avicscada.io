@@ -131,18 +131,30 @@ impl BacnetCovDeliveryJournalStore {
                 return Err(BacnetCovDeliveryStoreError::CorruptRecord);
             }
             let mut subscriptions = record.subscriptions;
-            for subscription in subscriptions.subscriptions.values_mut() {
+            let mut queue = record.queue;
+            let mut publisher_state = record.publisher_state;
+            let mut expired_keys = Vec::new();
+            for (key, subscription) in subscriptions.subscriptions.iter_mut() {
                 subscription.renewed_at_monotonic_ms = now_monotonic_ms;
-                subscription.expires_at_monotonic_ms = subscription
-                    .expires_at_monotonic_ms
-                    .map(|deadline| deadline.saturating_sub(record.saved_monotonic_ms))
-                    .filter(|remaining| *remaining > 0)
-                    .and_then(|remaining| now_monotonic_ms.checked_add(remaining));
+                if let Some(deadline) = subscription.expires_at_monotonic_ms {
+                    let remaining = deadline.saturating_sub(record.saved_monotonic_ms);
+                    if remaining == 0 {
+                        expired_keys.push(key.clone());
+                    } else {
+                        subscription.expires_at_monotonic_ms =
+                            now_monotonic_ms.checked_add(remaining);
+                    }
+                }
+            }
+            for key in expired_keys {
+                subscriptions.subscriptions.remove(&key);
+                publisher_state.states.remove(&key);
+                queue.remove_subscription(&key);
             }
             recovered = Some(BacnetCovDeliverySnapshot {
-                queue: record.queue,
+                queue,
                 subscriptions,
-                publisher_state: record.publisher_state,
+                publisher_state,
             });
         }
 
