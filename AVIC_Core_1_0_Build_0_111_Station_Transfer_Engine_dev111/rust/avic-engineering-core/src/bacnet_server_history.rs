@@ -923,6 +923,25 @@ mod tests {
         );
         assert!(ack.first_item);
         assert!(ack.last_item);
+
+        let backward = table.read_range(BacnetHistoryReadRangeRequest {
+            object_type: 20,
+            object_instance: 9,
+            reference: BacnetHistoryRangeReference::ByTime {
+                reference_time: {
+                    let mut reference = record(4, 0.0).timestamp;
+                    reference.minute = 36;
+                    reference
+                },
+            },
+            count: -2,
+        }).unwrap();
+        assert_eq!(
+            backward.records.iter().map(|record| record.sequence_number).collect::<Vec<_>>(),
+            vec![3, 1]
+        );
+        assert!(!backward.first_item);
+        assert!(backward.last_item);
     }
 
     #[test]
