@@ -407,7 +407,7 @@ pub enum StationDataPlaneError {
     BindingRevokeFailed,
     Ingress(WorkerIngressError),
     Binding(ControlSyncError),
-    CommandLedger(crate::station_runtime::RuntimeCommandLedgerError),
+    CommandLedger(String),
 }
 
 fn map_owner_timeout(error: RecvTimeoutError) -> StationDataPlaneError {
@@ -1563,7 +1563,7 @@ fn run_owner(
                 } else {
                     runtime
                         .reserve_command_before_dispatch(&frame, &binding, clock.now_ns())
-                        .map_err(StationDataPlaneError::CommandLedger)
+                        .map_err(|error| StationDataPlaneError::CommandLedger(format!("{error:?}")))
                 };
                 let _ = response.send(result);
             }
