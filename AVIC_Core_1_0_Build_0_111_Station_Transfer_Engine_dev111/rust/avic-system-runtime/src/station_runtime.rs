@@ -1753,14 +1753,22 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        let candidate = self.bacnet_cov_delivery_queue.complete(delivery_id)
+        let candidate = self
+            .bacnet_cov_delivery_queue
+            .candidate_for_delivery(delivery_id)
+            .cloned()
             .ok_or(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))?;
+        // Commit the publisher baseline first. If validation fails, retain the
+        // lease so timeout recovery can make the delivery visible again.
         acknowledge_cov_delivery(
             &mut self.bacnet_cov_subscriptions,
             &mut self.bacnet_cov_publisher_state,
             &candidate,
             self.generation,
         )?;
+        self.bacnet_cov_delivery_queue
+            .complete(delivery_id)
+            .ok_or(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))?;
         Ok(())
     }
 
