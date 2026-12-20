@@ -356,6 +356,37 @@ mod tests {
     }
 
     #[test]
+    fn accepts_station_cov_delivery_rpc_with_monotonic_sequence_and_rejects_replay() {
+        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        let mut first = frame("bacnet-a", 7, 1);
+        first.kind = WorkerFrameKind::BacnetCovDeliveryRequest;
+        assert_eq!(
+            guard.accept(&first),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false,
+            })
+        );
+        let mut second = frame("bacnet-a", 7, 2);
+        second.kind = WorkerFrameKind::BacnetCovDeliveryRequest;
+        assert_eq!(
+            guard.accept(&second),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false,
+            })
+        );
+        assert_eq!(
+            guard.accept(&first),
+            Err(WorkerSessionError::ReplayOrOutOfOrder {
+                last_accepted: 2,
+                received: 1,
+            })
+        );
+        assert_eq!(guard.last_sequence(), 2);
+    }
+
+    #[test]
     fn rejects_non_telemetry_frames_before_sequence_mutation() {
         let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
         let mut ready = frame("bacnet-a", 7, 1);
