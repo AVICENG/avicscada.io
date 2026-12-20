@@ -1186,7 +1186,7 @@ fn run_owner(
                 drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
                 run_due_fbd_scan(&mut runtime);
                 pump_due_bacnet_polls(&mut runtime, &pending_bacnet_polls, clock.now_ms());
-        expire_due_bacnet_cov_subscriptions(&mut runtime, clock.now_ms());
+                expire_due_bacnet_cov_subscriptions(&mut runtime, clock.now_ms());
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -1544,10 +1544,7 @@ fn pump_due_bacnet_polls(
     }
 }
 
-fn expire_due_bacnet_cov_subscriptions(
-    runtime: &mut StationRuntime,
-    now_monotonic_ms: u64,
-) {
+fn expire_due_bacnet_cov_subscriptions(runtime: &mut StationRuntime, now_monotonic_ms: u64) {
     match runtime.expire_bacnet_cov_subscriptions(now_monotonic_ms) {
         Ok(_) | Err(StationCovError::InvalidRuntimeState(_)) => {}
         Err(error) => {
