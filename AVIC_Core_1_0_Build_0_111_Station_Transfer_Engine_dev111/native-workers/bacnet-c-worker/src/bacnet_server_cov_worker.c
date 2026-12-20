@@ -222,7 +222,9 @@ int avic_bacnet_cov_worker_pump(
         publisher, "claim", COV_WORKER_LEASE_MS, 0u, &response);
     if (status != 1 || !response) {
         if (response) json_decref(response);
-        return status == 0;
+        /* A transient Station-channel failure must not terminate the BACnet
+         * protocol Worker. The Station lease expires and becomes retryable. */
+        return 1;
     }
     json_t *lease = json_object_get(response, "lease");
     if (json_is_null(lease)) {
