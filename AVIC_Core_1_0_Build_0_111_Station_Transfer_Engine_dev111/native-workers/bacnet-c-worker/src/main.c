@@ -3914,19 +3914,19 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
 {
     uint64_t now_ms = 0;
     if (!w || !previous_ms || !maintenance_ms) return 0;
+    if (!monotonic_milliseconds(&now_ms) || now_ms < *previous_ms) return 0;
+    uint64_t delta_ms = now_ms - *previous_ms;
     if (w->started) {
         BACNET_ADDRESS source = {0};
         uint8_t rx[MAX_MPDU] = {0};
         uint16_t received = datalink_receive(&source, rx, MAX_MPDU, 0);
         if (received > 0) npdu_handler(&source, rx, received);
-    }
-    if (!monotonic_milliseconds(&now_ms) || now_ms < *previous_ms) return 0;
-    uint64_t delta_ms = now_ms - *previous_ms;
-    tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
-    *maintenance_ms += delta_ms;
-    while (*maintenance_ms >= 1000u) {
-        datalink_maintenance_timer(1u);
-        *maintenance_ms -= 1000u;
+        tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        *maintenance_ms += delta_ms;
+        while (*maintenance_ms >= 1000u) {
+            datalink_maintenance_timer(1u);
+            *maintenance_ms -= 1000u;
+        }
     }
     *previous_ms = now_ms;
     return 1;
