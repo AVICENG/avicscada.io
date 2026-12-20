@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <jansson.h>
 #include <stdint.h>
+#include <errno.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -15,6 +16,8 @@
 #include <rpc.h>
 #else
 #include <uuid/uuid.h>
+#include <poll.h>
+#include <unistd.h>
 #endif
 
 #include "bacnet/bacdef.h"
@@ -3878,14 +3881,98 @@ static int process(worker_t *w,json_t *r) {
     }
     return ok;
 }
+/*
+ * The Supervisor IPC stream is the command plane; BACnet/IP is an independent
+ * continuously serviced data plane. Do not block forever in read_frame(): an
+ * idle Worker must still receive confirmed server requests (including COV
+ * subscriptions) and run the BACnet TSM/maintenance timers.
+ */
+static int supervisor_input_ready(int timeout_ms)
+{
+#ifdef _WIN32
+    DWORD available = 0;
+    if (PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), NULL, 0, NULL,
+            &available, NULL))
+        return available > 0;
+    return GetLastError() == ERROR_BROKEN_PIPE ? 1 : -1;
+#else
+    struct pollfd descriptor = { STDIN_FILENO, POLLIN, 0 };
+    int result;
+    do {
+        result = poll(&descriptor, 1, timeout_ms);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0) return -1;
+    if (result == 0) return 0;
+    if (descriptor.revents & (POLLIN | POLLHUP)) return 1;
+    if (descriptor.revents & (POLLERR | POLLNVAL)) return -1;
+    return 0;
+#endif
+}
+
+static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
+                                    uint64_t *maintenance_ms)
+{
+    uint64_t now_ms = 0;
+    if (!w || !previous_ms || !maintenance_ms) return 0;
+    if (w->started) {
+        BACNET_ADDRESS source = {0};
+        uint8_t rx[MAX_MPDU] = {0};
+        uint16_t received = datalink_receive(&source, rx, MAX_MPDU, 0);
+        if (received > 0) npdu_handler(&source, rx, received);
+    }
+    if (!monotonic_milliseconds(&now_ms) || now_ms < *previous_ms) return 0;
+    uint64_t delta_ms = now_ms - *previous_ms;
+    tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+    *maintenance_ms += delta_ms;
+    while (*maintenance_ms >= 1000u) {
+        datalink_maintenance_timer(1u);
+        *maintenance_ms -= 1000u;
+    }
+    *previous_ms = now_ms;
+    return 1;
+}
+
 int main(int argc,char **argv) {
     (void)argv;if(argc!=1)return 64;
 #ifdef _WIN32
     if(_setmode(_fileno(stdin),_O_BINARY)==-1||_setmode(_fileno(stdout),_O_BINARY)==-1)return 4;
 #endif
     worker_t w;memset(&w,0,sizeof(w));
-    for(;;){json_t *r=NULL;int rc=read_frame(&r);if(rc==0)break;if(rc<0){if(w.started)stop_stack(&w);return 2;}
-        int ok=process(&w,r);json_decref(r);if(!ok){if(w.started)stop_stack(&w);return 3;}}
+    uint64_t previous_ms = 0, maintenance_ms = 0;
+    if (!monotonic_milliseconds(&previous_ms)) return 5;
+    for (;;) {
+        int ready = supervisor_input_ready(10);
+        if (ready < 0) {
+            if (w.started) stop_stack(&w);
+            return 2;
+        }
+        if (ready > 0) {
+            json_t *r = NULL;
+            int rc = read_frame(&r);
+            if (rc == 0) break;
+            if (rc < 0) {
+                if (w.started) stop_stack(&w);
+                return 2;
+            }
+            int ok = process(&w, r);
+            json_decref(r);
+            if (!ok) {
+                if (w.started) stop_stack(&w);
+                return 3;
+            }
+            /* A synchronous command may have spent time in its own receive
+             * loop. Rebase the idle timer before returning to multiplexing. */
+            if (!monotonic_milliseconds(&previous_ms)) {
+                if (w.started) stop_stack(&w);
+                return 5;
+            }
+            maintenance_ms = 0;
+        }
+        if (!bacnet_idle_receive_tick(&w, &previous_ms, &maintenance_ms)) {
+            if (w.started) stop_stack(&w);
+            return 5;
+        }
+    }
     if (w.started) stop_stack(&w);
     return 0;
 }
