@@ -84,12 +84,18 @@ test("Schedule import refuses unresolved or incomplete CalendarReference discove
 });
 
 test("Schedule import rejects malformed CalendarReference object identifiers", () => {
-  assert.throws(
-    () => bacnetScheduleCalendarCandidates(context, {
-      exception_events: [
-        { period: { kind: "calendar_reference", value: { object_type: 17, instance: 4 } } },
-      ],
-    }, { complete: true, payload: { objects: [calendar] } }),
-    /invalid CalendarReference/,
-  );
+  for (const value of [
+    { object_type: 17, instance: 4 },
+    { object_type: 6, instance: null },
+    { object_type: 6, instance: 4_194_303 },
+  ]) {
+    assert.throws(
+      () => bacnetScheduleCalendarCandidates(context, {
+        exception_events: [
+          { period: { kind: "calendar_reference", value } },
+        ],
+      }, { complete: true, payload: { objects: [calendar] } }),
+      /invalid CalendarReference/,
+    );
+  }
 });
