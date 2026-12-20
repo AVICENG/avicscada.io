@@ -1728,6 +1728,8 @@ static json_t *read_schedule_discovery_property(
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_WEEKLY_SCHEDULE) {
         decoded = avic_bacnet_decode_weekly_schedule_property(raw, raw_length);
+    } else if (object_type == OBJECT_CALENDAR && property_id == PROP_DATE_LIST) {
+        decoded = avic_bacnet_decode_calendar_entry_value(raw, raw_length);
     } else {
         decoded = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
     }
