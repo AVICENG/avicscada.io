@@ -356,7 +356,6 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             });
         }
 
-
         if matches!(
             request.service,
             BacnetServerRpcService::SubscribeCov | BacnetServerRpcService::SubscribeCovProperty
