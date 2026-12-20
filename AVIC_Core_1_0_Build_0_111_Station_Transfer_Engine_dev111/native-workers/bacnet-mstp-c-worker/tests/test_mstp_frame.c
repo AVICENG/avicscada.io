@@ -60,6 +60,7 @@ int main(void)
     }
 
     frame.type = AVIC_MSTP_FRAME_TOKEN;
+    frame.destination = 20u;
     frame.data = NULL;
     frame.data_length = 0u;
     if (!expect_status("encode_token",
@@ -75,6 +76,21 @@ int main(void)
         fprintf(stderr, "token_round_trip: invalid decoded token\n");
         return 1;
     }
+
+    frame.destination = 0xFFu;
+    if (!expect_status("reject_broadcast_token_encode",
+            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
+            AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
+    frame.destination = 20u;
+    if (!expect_status("encode_token_for_broadcast_decode",
+            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
+            AVIC_MSTP_FRAME_OK)) return 1;
+    wire[3] = 0xFFu;
+    wire[7] = test_header_crc(wire + 2u, 5u);
+    if (!expect_status("reject_broadcast_token_decode",
+            avic_mstp_frame_decode(wire, wire_length, &decoded,
+                                   decoded_data, sizeof(decoded_data)),
+            AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
 
     frame.type = AVIC_MSTP_FRAME_DATA_EXPECTING_REPLY;
     frame.data = apdu;
@@ -115,14 +131,20 @@ int main(void)
             AVIC_MSTP_FRAME_OK)) return 1;
     wire[3] = 254u;
     wire[7] = test_header_crc(wire + 2u, 5u);
-    if (!expect_status("decode_rejects_reserved_destination",
+    if (!expect_status("decode_accepts_slave_destination_254",
             avic_mstp_frame_decode(wire, wire_length, &decoded,
                                    decoded_data, sizeof(decoded_data)),
-            AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
+            AVIC_MSTP_FRAME_OK)) return 1;
     wire[3] = 10u;
     wire[4] = 128u;
     wire[7] = test_header_crc(wire + 2u, 5u);
-    if (!expect_status("decode_rejects_reserved_source",
+    if (!expect_status("decode_accepts_slave_source_128",
+            avic_mstp_frame_decode(wire, wire_length, &decoded,
+                                   decoded_data, sizeof(decoded_data)),
+            AVIC_MSTP_FRAME_OK)) return 1;
+    wire[4] = 0xFFu;
+    wire[7] = test_header_crc(wire + 2u, 5u);
+    if (!expect_status("decode_rejects_broadcast_source",
             avic_mstp_frame_decode(wire, wire_length, &decoded,
                                    decoded_data, sizeof(decoded_data)),
             AVIC_MSTP_FRAME_INVALID_SOURCE)) return 1;
@@ -137,19 +159,20 @@ int main(void)
             avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
             AVIC_MSTP_FRAME_INVALID_SOURCE)) return 1;
     frame.source = 128u;
-    if (!expect_status("reject_reserved_source_address",
+    frame.destination = 254u;
+    if (!expect_status("encode_slave_to_slave_unicast",
+            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
+            AVIC_MSTP_FRAME_OK)) return 1;
+    frame.source = 0xFFu;
+    if (!expect_status("reject_broadcast_source_address",
             avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
             AVIC_MSTP_FRAME_INVALID_SOURCE)) return 1;
     frame.source = 10u;
-    frame.destination = 254u;
-    if (!expect_status("reject_reserved_destination_address",
-            avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
-            AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
     frame.destination = 0xFFu;
     frame.type = AVIC_MSTP_FRAME_TOKEN;
-    if (!expect_status("reject_token_payload",
+    if (!expect_status("reject_token_broadcast_destination",
             avic_mstp_frame_encode(&frame, wire, sizeof(wire), &wire_length),
-            AVIC_MSTP_FRAME_INVALID_LENGTH)) return 1;
+            AVIC_MSTP_FRAME_INVALID_DESTINATION)) return 1;
     frame.type = AVIC_MSTP_FRAME_DATA_NOT_EXPECTING_REPLY;
     frame.data_length = 0u;
     frame.data = NULL;

@@ -34,7 +34,7 @@ int main(void) {
                 out.outbound_frame_type==AVIC_MSTP_FSM_DATA_EXPECTING_REPLY &&
                 out.next_state==AVIC_MSTP_MAC_WAIT_FOR_REPLY)) return 1;
     }
-    i=blank(); i.received_valid_frame=true; i.destination_address=5; i.frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
+    i=blank(); i.received_valid_frame=true; i.source_address=12u; i.destination_address=5; i.frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
     if (!ck("reply_received",step(&f,&i,AVIC_MSTP_FSM_ACTION_DELIVER_FRAME,AVIC_MSTP_MAC_DONE_WITH_TOKEN))) return 1;
     i=blank();
     if (!ck("remaining_quota_returns_to_use_token",
@@ -163,20 +163,23 @@ int main(void) {
                 memcmp(&f,&before,sizeof(f))==0 &&
                 memcmp(&out,&out_before,sizeof(out))==0)) return 1;
 
-        i=blank(); i.received_valid_frame=true; i.source_address=128u;
+        i=blank(); i.received_valid_frame=true; i.source_address=255u;
         i.destination_address=5u; i.frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
-        if (!ck("source_out_of_range_rejected",
+        if (!ck("broadcast_source_rejected",
                 !avic_mstp_fsm_step(&f,&i,&out) &&
                 memcmp(&f,&before,sizeof(f))==0 &&
                 memcmp(&out,&out_before,sizeof(out))==0)) return 1;
 
-        i=blank(); i.received_valid_frame=true; i.source_address=1u;
-        i.destination_address=254u; i.frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
-        if (!ck("destination_reserved_address_rejected",
-                !avic_mstp_fsm_step(&f,&i,&out) &&
-                memcmp(&f,&before,sizeof(f))==0 &&
-                memcmp(&out,&out_before,sizeof(out))==0)) return 1;
+        i=blank(); i.received_valid_frame=true; i.source_address=200u;
+        i.destination_address=5u; i.frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
+        if (!ck("slave_station_source_accepted",
+                avic_mstp_fsm_step(&f,&i,&out) &&
+                out.action==AVIC_MSTP_FSM_ACTION_DELIVER_FRAME &&
+                out.next_state==AVIC_MSTP_MAC_IDLE)) return 1;
 
+        before=f;
+        memset(&out, 0xA5, sizeof(out));
+        out_before=out;
         i=blank(); i.received_valid_frame=true; i.source_address=1u;
         i.destination_address=5u; i.frame_type=(avic_mstp_fsm_frame_type)8;
         if (!ck("unknown_frame_enum_rejected",
@@ -197,15 +200,26 @@ int main(void) {
                 memcmp(&f,&before,sizeof(f))==0 &&
                 memcmp(&out,&out_before,sizeof(out))==0)) return 1;
     }
-    i=blank(); i.queued_frame_available=true; i.queued_destination_address=254u; i.queued_frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
+    i=blank(); i.queued_frame_available=true; i.queued_destination_address=255u; i.queued_frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
     {
         avic_mstp_fsm before=f;
         avic_mstp_fsm_output out, out_before;
         memset(&out,0x5A,sizeof(out)); out_before=out;
-        if (!ck("invalid_queued_destination_rejected_atomically",
+        if (!ck("broadcast_flag_mismatch_rejected_atomically",
                 !avic_mstp_fsm_step(&f,&i,&out) &&
                 memcmp(&f,&before,sizeof(f))==0 &&
                 memcmp(&out,&out_before,sizeof(out))==0)) return 1;
+    }
+    f.state=AVIC_MSTP_MAC_USE_TOKEN;
+    i=blank(); i.queued_frame_available=true; i.queued_destination_address=254u;
+    i.queued_frame_type=AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY;
+    {
+        avic_mstp_fsm_output out;
+        if (!ck("queued_unicast_to_slave_mac_254",
+                avic_mstp_fsm_step(&f,&i,&out) &&
+                out.action==AVIC_MSTP_FSM_ACTION_SEND_QUEUED_FRAME &&
+                out.destination_address==254u &&
+                out.outbound_frame_type==AVIC_MSTP_FSM_DATA_NOT_EXPECTING_REPLY)) return 1;
     }
     puts("bacnet_mstp_fsm_tests=passed");
     return 0;

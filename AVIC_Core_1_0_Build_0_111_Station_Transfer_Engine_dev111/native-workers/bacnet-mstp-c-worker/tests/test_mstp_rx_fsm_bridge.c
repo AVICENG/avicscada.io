@@ -10,9 +10,6 @@ typedef struct capture {
     avic_mstp_mac_state next_state;
     uint8_t source;
     uint8_t destination;
-    uint8_t tx_source;
-    uint8_t tx_destination;
-    avic_mstp_fsm_frame_type tx_type;
 } capture;
 
 static void on_transition(const avic_mstp_frame *frame,
@@ -25,9 +22,6 @@ static void on_transition(const avic_mstp_frame *frame,
     result->next_state = output->next_state;
     result->source = frame->source;
     result->destination = frame->destination;
-    result->tx_source = output->source_address;
-    result->tx_destination = output->destination_address;
-    result->tx_type = output->outbound_frame_type;
 }
 
 static int check(const char *name, int condition)
@@ -93,6 +87,41 @@ int main(void)
             fragmented_result.count == 1u &&
             fragmented_result.next_state == AVIC_MSTP_MAC_USE_TOKEN &&
             fragmented_bridge.transitions_ok == 1u)) return 1;
+    }
+
+    if (!check("poll_bridge_init",
+        avic_mstp_rx_fsm_bridge_init(&poll_bridge, 5u, 127u, 4u, 35u) ==
+        AVIC_MSTP_MAC_OK)) return 1;
+    {
+        capture poll_result;
+        avic_mstp_fsm_input poll_context = context;
+        avic_mstp_frame tx_decoded;
+        uint8_t tx_storage[AVIC_MSTP_MAX_DATA_LENGTH];
+        size_t tx_length = 0u;
+        memset(&poll_result, 0, sizeof(poll_result));
+        length = encode(wire, AVIC_MSTP_FRAME_POLL_FOR_MASTER, 5u, 9u);
+        if (!check("poll_fixture", length > 0u &&
+            avic_mstp_rx_fsm_bridge_feed(&poll_bridge, wire, length,
+                &poll_context, on_transition, &poll_result) == 1u &&
+            poll_result.count == 1u &&
+            poll_result.action == AVIC_MSTP_FSM_ACTION_SEND_REPLY_TO_POLL &&
+            poll_bridge.fsm.state == AVIC_MSTP_MAC_IDLE)) return 1;
+        {
+            avic_mstp_fsm_output tx_action;
+            memset(&tx_action, 0, sizeof(tx_action));
+            tx_action.action = poll_result.action;
+            tx_action.outbound_frame_type = AVIC_MSTP_FSM_REPLY_TO_POLL;
+            tx_action.source_address = 5u;
+            tx_action.destination_address = poll_result.source;
+            if (!check("fsm_poll_reply_encoded",
+                avic_mstp_tx_encode_action(&tx_action, NULL, 0u, wire,
+                    sizeof(wire), &tx_length) == AVIC_MSTP_TX_OK &&
+                avic_mstp_frame_decode(wire, tx_length, &tx_decoded,
+                    tx_storage, sizeof(tx_storage)) == AVIC_MSTP_FRAME_OK &&
+                tx_decoded.type == AVIC_MSTP_FRAME_REPLY_TO_POLL_FOR_MASTER &&
+                tx_decoded.source == 5u && tx_decoded.destination == 9u))
+                return 1;
+        }
     }
 
     /* A CRC-invalid frame is counted by the parser and must not reach/mutate FSM. */
