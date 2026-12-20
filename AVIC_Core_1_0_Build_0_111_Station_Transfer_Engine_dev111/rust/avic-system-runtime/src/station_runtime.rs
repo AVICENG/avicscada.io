@@ -1922,6 +1922,72 @@ mod tests {
     }
 
     #[test]
+    fn failed_cov_ack_validation_keeps_delivery_lease_recoverable() {
+        let mut runtime = StationRuntime::new("station-cov-lease", 3).unwrap();
+        runtime.start().unwrap();
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.31".into(),
+            port: 47_808,
+            process_id: 12,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 31,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+        let (key, _) = runtime
+            .subscribe_bacnet_cov(
+                BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: object,
+                    monitored_property: property,
+                    confirmed_notifications: true,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                1_000,
+            )
+            .unwrap();
+        runtime
+            .publish_bacnet_cov_source(
+                &BacnetCovSourceSnapshot {
+                    object,
+                    property,
+                    value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(22.0),
+                    source_revision: 7,
+                    station_generation: 3,
+                },
+                1_001,
+            )
+            .unwrap();
+        let lease = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 1_002, 50)
+            .unwrap()
+            .unwrap();
+        assert_eq!(lease.delivery_id, 1);
+        assert_eq!(runtime.bacnet_cov_delivery_queue.in_flight_len(), 1);
+
+        // Simulate a competing/stale baseline update: ACK validation must fail
+        // without dropping the only Station-owned copy of this delivery.
+        runtime
+            .bacnet_cov_subscriptions
+            .get_mut(&key)
+            .unwrap()
+            .last_delivered_source_revision = Some(7);
+        assert_eq!(
+            runtime.complete_bacnet_cov_delivery(lease.delivery_id),
+            Err(StationCovError::Publish(
+                avic_engineering_core::bacnet_server_cov_publish::BacnetCovPublishError::StaleSourceRevision
+            ))
+        );
+        assert_eq!(runtime.bacnet_cov_delivery_queue.in_flight_len(), 1);
+        assert_eq!(runtime.recover_expired_bacnet_cov_deliveries(1_052), Ok(1));
+        assert_eq!(runtime.bacnet_cov_delivery_queue.in_flight_len(), 0);
+        assert_eq!(runtime.bacnet_cov_delivery_queue.queued_for(&subscriber), 1);
+    }
+
+    #[test]
     fn station_runtime_owns_niagara_bacnet_poll_queues_and_dibs_priority() {
         let mut runtime = StationRuntime::new("station-a", 3).unwrap();
         runtime
