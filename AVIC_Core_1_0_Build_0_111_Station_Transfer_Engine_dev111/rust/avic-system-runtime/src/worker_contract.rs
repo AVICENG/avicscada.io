@@ -164,6 +164,8 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
         WorkerFrameKind::TelemetryBatch
             | WorkerFrameKind::BacnetServerRequest
             | WorkerFrameKind::BacnetServerResponse
+            | WorkerFrameKind::BacnetCovDeliveryRequest
+            | WorkerFrameKind::BacnetCovDeliveryResponse
     ) && sequence == 0
     {
         return Err(WorkerFrameError::InvalidSequence);
@@ -178,6 +180,8 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
             | WorkerFrameKind::Nack
             | WorkerFrameKind::BacnetServerRequest
             | WorkerFrameKind::BacnetServerResponse
+            | WorkerFrameKind::BacnetCovDeliveryRequest
+            | WorkerFrameKind::BacnetCovDeliveryResponse
     ) && correlation_id == 0
     {
         return Err(WorkerFrameError::InvalidMessageShape);
