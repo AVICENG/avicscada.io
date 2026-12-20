@@ -90,8 +90,7 @@ fn compaction_temp_path(path: &Path) -> PathBuf {
 fn atomic_replace(source: &Path, destination: &Path) -> Result<(), BacnetCovDeliveryStoreError> {
     #[cfg(unix)]
     {
-        fs::rename(source, destination)
-            .map_err(|error| ioerr("atomic_replace", error))?;
+        fs::rename(source, destination).map_err(|error| ioerr("atomic_replace", error))?;
     }
     #[cfg(windows)]
     {
@@ -533,7 +532,11 @@ mod tests {
                 BacnetCovDeliveryJournalStore::open(&path, "station-a", 9),
                 Err(BacnetCovDeliveryStoreError::LockUnavailable)
             ));
-            let legacy_reader = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+            let legacy_reader = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap();
             assert!(FileExt::try_lock_exclusive(&legacy_reader).is_err());
             drop(legacy_reader);
 
@@ -559,9 +562,7 @@ mod tests {
 
     #[test]
     fn journal_restart_requeues_in_flight_cov_delivery_for_worker_redelivery() {
-        use avic_engineering_core::bacnet_server_contract::{
-            BacnetObjectId, BacnetServerValue,
-        };
+        use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerValue};
         use avic_engineering_core::bacnet_server_cov::{
             BacnetCovPropertyReference, BacnetCovSubscriber,
         };
