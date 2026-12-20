@@ -2221,6 +2221,201 @@ mod tests {
     }
 
     #[test]
+    fn stale_bacnet_worker_binding_cannot_settle_cov_lease_after_rebind() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{create_runtime_proof, verify_runtime_proof};
+
+        let context = context();
+        let capability_digest = [0x55; 32];
+        let subscriber = crate::station_runtime::BacnetCovSubscriber {
+            address: "192.0.2.90".into(),
+            port: 47_808,
+            process_id: 90,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 90,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime
+            .subscribe_bacnet_cov(
+                crate::station_runtime::BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: object,
+                    monitored_property: property,
+                    confirmed_notifications: true,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                1_000,
+            )
+            .unwrap();
+        runtime
+            .publish_bacnet_cov_source(
+                &crate::station_runtime::BacnetCovSourceSnapshot {
+                    object,
+                    property,
+                    value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(
+                        23.0,
+                    ),
+                    source_revision: 1,
+                    station_generation: context.generation,
+                },
+                1_001,
+            )
+            .unwrap();
+        runtime.start().unwrap();
+
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let adapter =
+            HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
+                .unwrap();
+
+        let descriptor = |ctx: &crate::session_auth::SessionContext| BindingDescriptor {
+            station_id: ctx.station_id.clone(),
+            worker_id: ctx.worker_id.clone(),
+            driver_instance_id: ctx.driver_instance_id.clone(),
+            artifact_id: ctx.artifact_id.clone(),
+            capability_digest,
+            generation: ctx.generation,
+            epoch: ctx.epoch,
+            session_id: ctx.session_id.clone(),
+            control_revision: ctx.control_revision,
+            protocol_version: ctx.protocol_version,
+            lease_duration_ms: 30_000,
+        };
+        let verified_proof = |ctx: &crate::session_auth::SessionContext| {
+            let proof = create_runtime_proof(
+                "service-test-key-v1",
+                &[0x6a; 32],
+                ctx,
+                &[0x11; 32],
+                &[0x22; 32],
+            )
+            .unwrap();
+            verify_runtime_proof(
+                "service-test-key-v1",
+                &[0x6a; 32],
+                ctx,
+                &[0x11; 32],
+                &[0x22; 32],
+                &proof,
+            )
+            .unwrap()
+        };
+
+        crate::host_control::StationRuntimeControlClient::prepare_binding(
+            &adapter,
+            descriptor(&context),
+            verified_proof(&context),
+        )
+        .unwrap();
+        let first_identity = ProcessIdentity {
+            pid: 7_001,
+            start_token: 101,
+            executable_sha256: "a".repeat(64),
+        };
+        crate::host_control::StationRuntimeControlClient::worker_ready(
+            &adapter,
+            &context.session_id,
+            first_identity.clone(),
+        )
+        .unwrap();
+        let stale_binding =
+            crate::host_control::StationRuntimeControlClient::activate_binding(
+                &adapter,
+                &context.session_id,
+            )
+            .unwrap();
+
+        let lease = service
+            .client()
+            .claim_next_bacnet_cov_delivery(
+                stale_binding,
+                15_000,
+                Duration::from_secs(2),
+            )
+            .unwrap()
+            .expect("first authenticated Worker claims the Station COV lease");
+
+        crate::host_control::StationRuntimeControlClient::revoke_binding(
+            &adapter,
+            &context.session_id,
+        )
+        .unwrap();
+        crate::host_control::StationRuntimeControlClient::confirm_process_reaped(
+            &adapter,
+            &context.session_id,
+            first_identity,
+        )
+        .unwrap();
+
+        let mut next_context = context.clone();
+        next_context.epoch += 1;
+        next_context.control_revision += 1;
+        next_context.session_id = "session-service-test-cov-restart".into();
+        crate::host_control::StationRuntimeControlClient::prepare_binding(
+            &adapter,
+            descriptor(&next_context),
+            verified_proof(&next_context),
+        )
+        .unwrap();
+        let next_identity = ProcessIdentity {
+            pid: 7_002,
+            start_token: 102,
+            executable_sha256: "b".repeat(64),
+        };
+        crate::host_control::StationRuntimeControlClient::worker_ready(
+            &adapter,
+            &next_context.session_id,
+            next_identity.clone(),
+        )
+        .unwrap();
+        let current_binding =
+            crate::host_control::StationRuntimeControlClient::activate_binding(
+                &adapter,
+                &next_context.session_id,
+            )
+            .unwrap();
+
+        assert_eq!(
+            service.client().complete_bacnet_cov_delivery(
+                stale_binding,
+                lease.delivery_id,
+                Duration::from_secs(2),
+            ),
+            Err(StationDataPlaneError::NoActiveBinding),
+            "a revoked process/epoch must not settle a lease claimed before restart"
+        );
+        service
+            .client()
+            .complete_bacnet_cov_delivery(
+                current_binding,
+                lease.delivery_id,
+                Duration::from_secs(2),
+            )
+            .expect("the replacement authenticated Worker may settle the recovered lease");
+
+        crate::host_control::StationRuntimeControlClient::revoke_binding(
+            &adapter,
+            &next_context.session_id,
+        )
+        .unwrap();
+        crate::host_control::StationRuntimeControlClient::confirm_process_reaped(
+            &adapter,
+            &next_context.session_id,
+            next_identity,
+        )
+        .unwrap();
+        service.shutdown().unwrap();
+    }
+
+    #[test]
     fn shutdown_closes_admission_for_previously_cloned_clients() {
         let context = context();
         let key = key(&context);
