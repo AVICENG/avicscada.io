@@ -220,47 +220,21 @@ const BACNET_POINT_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "path" },
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
-    ManagerColumnSpec { field_key: "value" },
-    ManagerColumnSpec {
-        field_key: "object_id",
-    },
-    ManagerColumnSpec {
-        field_key: "property",
-    },
+    ManagerColumnSpec { field_key: "out" },
+    ManagerColumnSpec { field_key: "enabled" },
+    ManagerColumnSpec { field_key: "object_id" },
+    ManagerColumnSpec { field_key: "property" },
     ManagerColumnSpec { field_key: "index" },
-    ManagerColumnSpec {
-        field_key: "tuning_policy",
-    },
-    ManagerColumnSpec {
-        field_key: "asn_type",
-    },
-    ManagerColumnSpec {
-        field_key: "read_status",
-    },
-    ManagerColumnSpec {
-        field_key: "write_status",
-    },
-    ManagerColumnSpec {
-        field_key: "device_facets",
-    },
-    ManagerColumnSpec {
-        field_key: "facets",
-    },
-    ManagerColumnSpec {
-        field_key: "conversion",
-    },
-    ManagerColumnSpec {
-        field_key: "enabled",
-    },
-    ManagerColumnSpec {
-        field_key: "read_value",
-    },
-    ManagerColumnSpec {
-        field_key: "write_value",
-    },
-    ManagerColumnSpec {
-        field_key: "fault_cause",
-    },
+    ManagerColumnSpec { field_key: "tuning_policy" },
+    ManagerColumnSpec { field_key: "data_type" },
+    ManagerColumnSpec { field_key: "read_status" },
+    ManagerColumnSpec { field_key: "write_status" },
+    ManagerColumnSpec { field_key: "device_facets" },
+    ManagerColumnSpec { field_key: "facets" },
+    ManagerColumnSpec { field_key: "conversion" },
+    ManagerColumnSpec { field_key: "read_value" },
+    ManagerColumnSpec { field_key: "write_value" },
+    ManagerColumnSpec { field_key: "fault_cause" },
 ];
 
 const MODBUS_POINT_COLUMNS: &[ManagerColumnSpec] = &[
@@ -1161,6 +1135,43 @@ mod tests {
             .unwrap();
         assert!(manager.facets.contains(&ManagerFacet::Model));
         assert!(manager.facets.contains(&ManagerFacet::Controller));
+    }
+
+    #[test]
+    fn bacnet_point_manager_column_order_matches_niagara_workbench() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        let manager = registry
+            .managers_for_target("bacnet:BacnetPointFolder")
+            .pop()
+            .unwrap();
+        let keys = manager
+            .columns
+            .iter()
+            .map(|column| column.field_key)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            keys,
+            [
+                "path",
+                "name",
+                "type",
+                "out",
+                "enabled",
+                "object_id",
+                "property",
+                "index",
+                "tuning_policy",
+                "data_type",
+                "read_status",
+                "write_status",
+                "device_facets",
+                "facets",
+                "conversion",
+                "read_value",
+                "write_value",
+                "fault_cause",
+            ]
+        );
     }
 
     #[test]
