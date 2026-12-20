@@ -2,7 +2,10 @@
 //!
 //! Each record is a complete validated queue snapshot. A torn final record is
 //! truncated during recovery; corruption in a complete record fails closed.
-use avic_engineering_core::bacnet_server_cov_publish::BacnetCovDeliveryQueue;
+use avic_engineering_core::bacnet_server_cov::BacnetCovSubscriptionTable;
+use avic_engineering_core::bacnet_server_cov_publish::{
+    BacnetCovDeliveryQueue, BacnetCovPublisherStateTable,
+};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -34,8 +37,18 @@ fn ioerr(op: &'static str, error: std::io::Error) -> BacnetCovDeliveryStoreError
 struct SnapshotRecord {
     schema_version: u16,
     station_id: String,
+    saved_monotonic_ms: u64,
     queue: BacnetCovDeliveryQueue,
+    subscriptions: BacnetCovSubscriptionTable,
+    publisher_state: BacnetCovPublisherStateTable,
     digest: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BacnetCovDeliverySnapshot {
+    pub queue: BacnetCovDeliveryQueue,
+    pub subscriptions: BacnetCovSubscriptionTable,
+    pub publisher_state: BacnetCovPublisherStateTable,
 }
 
 pub struct BacnetCovDeliveryJournalStore {
@@ -48,7 +61,8 @@ impl BacnetCovDeliveryJournalStore {
     pub fn open(
         path: impl AsRef<Path>,
         station_id: &str,
-    ) -> Result<(Self, Option<BacnetCovDeliveryQueue>), BacnetCovDeliveryStoreError> {
+        now_monotonic_ms: u64,
+    ) -> Result<(Self, Option<BacnetCovDeliverySnapshot>), BacnetCovDeliveryStoreError> {
         let path = path.as_ref().to_path_buf();
         if !path.is_absolute()
             || station_id.is_empty()
@@ -105,13 +119,31 @@ impl BacnetCovDeliveryJournalStore {
             if record.station_id != station_id {
                 return Err(BacnetCovDeliveryStoreError::WrongStation);
             }
-            let payload = serde_json::to_vec(&record.queue)
-                .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
+            let payload = serde_json::to_vec(&(
+                record.saved_monotonic_ms,
+                &record.queue,
+                &record.subscriptions,
+                &record.publisher_state,
+            ))
+            .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
             let digest: [u8; 32] = Sha256::digest(&payload).into();
             if digest != record.digest || record.queue.validate().is_err() {
                 return Err(BacnetCovDeliveryStoreError::CorruptRecord);
             }
-            recovered = Some(record.queue);
+            let mut subscriptions = record.subscriptions;
+            for subscription in subscriptions.subscriptions.values_mut() {
+                subscription.renewed_at_monotonic_ms = now_monotonic_ms;
+                subscription.expires_at_monotonic_ms = subscription
+                    .expires_at_monotonic_ms
+                    .map(|deadline| deadline.saturating_sub(record.saved_monotonic_ms))
+                    .filter(|remaining| *remaining > 0)
+                    .and_then(|remaining| now_monotonic_ms.checked_add(remaining));
+            }
+            recovered = Some(BacnetCovDeliverySnapshot {
+                queue: record.queue,
+                subscriptions,
+                publisher_state: record.publisher_state,
+            });
         }
 
         file.seek(SeekFrom::End(0))
@@ -123,17 +155,28 @@ impl BacnetCovDeliveryJournalStore {
     pub fn persist(
         &mut self,
         queue: &BacnetCovDeliveryQueue,
+        subscriptions: &BacnetCovSubscriptionTable,
+        publisher_state: &BacnetCovPublisherStateTable,
+        now_monotonic_ms: u64,
     ) -> Result<(), BacnetCovDeliveryStoreError> {
         if queue.validate().is_err() {
             return Err(BacnetCovDeliveryStoreError::QueueInvalid);
         }
-        let payload = serde_json::to_vec(queue)
-            .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
+        let payload = serde_json::to_vec(&(
+            now_monotonic_ms,
+            queue,
+            subscriptions,
+            publisher_state,
+        ))
+        .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
         let digest: [u8; 32] = Sha256::digest(&payload).into();
         let record = SnapshotRecord {
             schema_version: SCHEMA_VERSION,
             station_id: self.station_id.clone(),
+            saved_monotonic_ms: now_monotonic_ms,
             queue: queue.clone(),
+            subscriptions: subscriptions.clone(),
+            publisher_state: publisher_state.clone(),
             digest,
         };
         let mut encoded = serde_json::to_vec(&record)
@@ -173,9 +216,14 @@ mod tests {
         let path = test_path();
         let queue = BacnetCovDeliveryQueue::default();
         {
-            let (mut store, recovered) = BacnetCovDeliveryJournalStore::open(&path, "station-a").unwrap();
+            let (mut store, recovered) = BacnetCovDeliveryJournalStore::open(&path, "station-a", 0).unwrap();
             assert!(recovered.is_none());
-            store.persist(&queue).unwrap();
+            store.persist(
+                &queue,
+                &BacnetCovSubscriptionTable::default(),
+                &BacnetCovPublisherStateTable::default(),
+                0,
+            ).unwrap();
         }
         {
             let mut file = OpenOptions::new().append(true).open(&path).unwrap();
@@ -183,8 +231,10 @@ mod tests {
             file.sync_all().unwrap();
         }
         {
-            let (_store, recovered) = BacnetCovDeliveryJournalStore::open(&path, "station-a").unwrap();
-            assert_eq!(recovered, Some(queue));
+            let (_store, recovered) = BacnetCovDeliveryJournalStore::open(&path, "station-a", 100).unwrap();
+            let recovered = recovered.unwrap();
+            assert_eq!(recovered.queue, queue);
+            assert!(recovered.subscriptions.subscriptions.is_empty());
         }
         let _ = fs::remove_file(path);
     }
@@ -193,11 +243,16 @@ mod tests {
     fn snapshot_rejects_another_station_identity() {
         let path = test_path();
         {
-            let (mut store, _) = BacnetCovDeliveryJournalStore::open(&path, "station-a").unwrap();
-            store.persist(&BacnetCovDeliveryQueue::default()).unwrap();
+            let (mut store, _) = BacnetCovDeliveryJournalStore::open(&path, "station-a", 0).unwrap();
+            store.persist(
+                &BacnetCovDeliveryQueue::default(),
+                &BacnetCovSubscriptionTable::default(),
+                &BacnetCovPublisherStateTable::default(),
+                0,
+            ).unwrap();
         }
         assert!(matches!(
-            BacnetCovDeliveryJournalStore::open(&path, "station-b"),
+            BacnetCovDeliveryJournalStore::open(&path, "station-b", 0),
             Err(BacnetCovDeliveryStoreError::WrongStation)
         ));
         let _ = fs::remove_file(path);
