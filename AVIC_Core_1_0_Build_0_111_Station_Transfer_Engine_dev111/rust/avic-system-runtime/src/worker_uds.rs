@@ -2957,6 +2957,420 @@ mod tests {
 
         drop(endpoint);
         fs::remove_dir_all(dir).unwrap();
+
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn real_bacnet_ip_readproperty_updates_station_point_runtime() {
+        use crate::control_sync::BindingDescriptor;
+        use crate::driver_admission::{
+            test_complete_evidence, DriverAdmissionGate, DriverProtocol,
+        };
+        use crate::ipc::WorkerScope;
+        use crate::lifecycle::WorkerIdentity;
+        use crate::session_auth::{create_runtime_proof, verify_runtime_proof, SessionContext};
+        use crate::station_control_service::{
+            StationMonotonicClock, StationRuntimeControlService,
+        };
+        use crate::station_runtime::{PointQuality, StationRuntime};
+        use crate::{RestartPolicy, WorkerSpec, WorkerState, WorkerSupervisor};
+        use serde_json::json;
+        use sha2::{Digest, Sha256};
+        use std::net::UdpSocket;
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Child, Command, Stdio};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{mpsc, Arc};
+        use std::thread;
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+        struct ChildGuard(Child);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let (Some(worker_path), Some(simulator_path), Some(interface_name)) = (
+            std::env::var_os("AVIC_BACNET_C_WORKER_PATH"),
+            std::env::var_os("AVIC_BACNET_SIMULATOR_PATH"),
+            std::env::var_os("AVIC_BACNET_INTERFACE"),
+        ) else {
+            panic!("BACnet telemetry E2E requires C Worker, pinned simulator and interface");
+        };
+        let worker_path = PathBuf::from(worker_path);
+        let simulator_path = PathBuf::from(simulator_path);
+        let interface_name = interface_name.to_string_lossy().into_owned();
+        assert!(worker_path.is_absolute() && worker_path.is_file());
+        assert!(simulator_path.is_absolute() && simulator_path.is_file());
+        assert!(!interface_name.trim().is_empty());
+
+        let mut simulator = ChildGuard(
+            Command::new(&simulator_path)
+                .arg("123")
+                .env("BACNET_IFACE", &interface_name)
+                .env("BACNET_IP_PORT", "47808")
+                .env("BACNET_IP_BROADCAST_PORT", "47808")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("start pinned BACnet/IP device simulator"),
+        );
+        thread::sleep(Duration::from_secs(1));
+        assert!(
+            simulator.0.try_wait().unwrap().is_none(),
+            "BACnet/IP simulator exited during startup"
+        );
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "avbr-{}-{nonce}",
+            std::process::id()
+        ));
+        let workers = root.join("workers");
+        fs::create_dir_all(&workers).expect("create protected Worker registry directory");
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        let trusted_executable = workers.join("avic-bacnet-c-worker");
+        fs::copy(&worker_path, &trusted_executable).expect("copy C Worker into trusted registry");
+        fs::set_permissions(&trusted_executable, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::set_permissions(&workers, fs::Permissions::from_mode(0o500)).unwrap();
+        let executable_sha256 = format!(
+            "{:x}",
+            Sha256::digest(fs::read(&trusted_executable).expect("read pinned C Worker"))
+        );
+
+        let route_probe = UdpSocket::bind(("0.0.0.0", 0)).expect("bind BACnet route probe");
+        route_probe.connect(("192.0.2.1", 9)).unwrap();
+        let local_ip = route_probe.local_addr().unwrap().ip();
+        assert!(local_ip.is_ipv4() && !local_ip.is_loopback());
+        let local_port = UdpSocket::bind((local_ip, 0))
+            .expect("reserve BACnet/IP client port")
+            .local_addr()
+            .unwrap()
+            .port();
+
+        let worker_id = "b1111111-b222-4333-8444-555555555555";
+        let station_id = "station-bacnet-read-e2e";
+        let driver_id = "driver-bacnet-read-e2e";
+        let generation = 1u64;
+        let endpoint_path = root.join("telemetry.sock");
+        let clock = StationMonotonicClock::new();
+        let mut runtime = StationRuntime::new(station_id, generation).unwrap();
+        runtime.start().unwrap();
+        let service = StationRuntimeControlService::start(runtime, clock.clone()).unwrap();
+        let client = service.client();
+
+        let approval = DriverAdmissionGate::evaluate(
+            worker_id,
+            DriverProtocol::BacnetIp,
+            test_complete_evidence(),
+        )
+        .unwrap();
+        client
+            .register_worker_lane(
+                approval,
+                "trusted:bacnet-read-e2e",
+                vec!["bacnet.device.object_name".to_owned()],
+                Duration::from_secs(3),
+            )
+            .unwrap();
+
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = WorkerSpec {
+            id: worker_id.to_owned(),
+            executable: trusted_executable.clone(),
+            expected_executable_sha256: executable_sha256.clone(),
+            expected_scope: WorkerScope {
+                installation_id: "install-bacnet-read-e2e".into(),
+                project_id: "project-bacnet-read-e2e".into(),
+                station_id: station_id.into(),
+                driver_instance_id: driver_id.into(),
+                worker_id: worker_id.into(),
+            },
+            expected_identity: WorkerIdentity {
+                worker_id: worker_id.into(),
+                driver_id: "bacnet-ip".into(),
+                package_version: "0.1.0".into(),
+                package_sha256: "a".repeat(64),
+                executable_sha256: executable_sha256.clone(),
+                ipc_contract_version: "1.0".into(),
+                capabilities: [
+                    "point.read",
+                    "point.poll_batch",
+                    "history.read",
+                    "schedule.discover",
+                    "schedule.details.read",
+                    "schedule.calendar.read",
+                    "diagnostics.read",
+                ]
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
+            },
+            args: Vec::new(),
+            initial_config: Some(json!({})),
+            restart: RestartPolicy {
+                max_restarts: 0,
+                initial_backoff: Duration::from_millis(20),
+                maximum_backoff: Duration::from_millis(40),
+            },
+        };
+        supervisor
+            .start_deferred(spec)
+            .expect("spawn real BACnet C Worker at READY");
+        let ready_deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            supervisor.watchdog_tick();
+            if supervisor.status(worker_id).unwrap().state == WorkerState::Ready {
+                break;
+            }
+            assert!(
+                Instant::now() < ready_deadline,
+                "BACnet C Worker did not reach READY"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        let process_identity = supervisor.ready_process_identity(worker_id).unwrap();
+        let epoch = supervisor.generation(worker_id).unwrap();
+        let context = SessionContext {
+            station_id: station_id.into(),
+            worker_id: worker_id.into(),
+            driver_instance_id: driver_id.into(),
+            artifact_id: "artifact-bacnet-read-e2e".into(),
+            generation,
+            epoch,
+            session_id: format!("session-bacnet-read-{nonce}"),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let descriptor = BindingDescriptor {
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            capability_digest: [0x6d; 32],
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            control_revision: context.control_revision,
+            protocol_version: context.protocol_version,
+            lease_duration_ms: 30_000,
+        };
+        let proof = create_runtime_proof(
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap();
+        let verified = verify_runtime_proof(
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+            &proof,
+        )
+        .unwrap();
+        client
+            .prepare_binding(descriptor, verified, Duration::from_secs(3))
+            .unwrap();
+        client
+            .worker_ready(
+                context.session_id.clone(),
+                process_identity.clone(),
+                Duration::from_secs(3),
+            )
+            .unwrap();
+        let binding = client
+            .activate_binding(context.session_id.clone(), Duration::from_secs(3))
+            .unwrap();
+        let endpoint_identity = binding.endpoint_identity();
+
+        let peer = PeerIdentity {
+            pid: process_identity.pid,
+            uid: unsafe { libc::geteuid() },
+            gid: unsafe { libc::getegid() },
+        };
+        let endpoint = WorkerUdsEndpoint::bind(
+            &endpoint_path,
+            worker_id,
+            "trusted:bacnet-read-e2e",
+            peer,
+            generation,
+            Duration::from_millis(150),
+        )
+        .unwrap();
+        let stop_endpoint = Arc::new(AtomicBool::new(false));
+        let thread_stop = stop_endpoint.clone();
+        let endpoint_client = client.clone();
+        let thread_clock = clock.clone();
+        let (accepted_tx, accepted_rx) = mpsc::sync_channel::<Result<usize, String>>(1);
+        let endpoint_thread = thread::spawn(move || {
+            while !thread_stop.load(Ordering::Acquire) {
+                let now_ns = thread_clock.now_ns();
+                match endpoint.receive_and_dispatch(
+                    &endpoint_client,
+                    &endpoint_identity,
+                    now_ns,
+                    now_ns,
+                    Duration::from_secs(3),
+                ) {
+                    Ok((_, header, count)) if header.kind == WorkerFrameKind::TelemetryBatch => {
+                        let _ = accepted_tx.send(Ok(count));
+                        break;
+                    }
+                    Ok((_, header, _)) => {
+                        eprintln!("BACnet telemetry E2E ignored frame kind {:?}", header.kind);
+                    }
+                    Err(WorkerUdsError::AcceptTimeout) => {}
+                    Err(error) => {
+                        let _ = accepted_tx.send(Err(format!("{error:?}")));
+                        break;
+                    }
+                }
+            }
+        });
+
+        let config = json!({
+            "protocol": "bacnet-ip",
+            "host": "127.0.0.1",
+            "port": 47808,
+            "local_port": local_port,
+            "device_instance": 1234,
+            "timeout_ms": 5000,
+            "data_plane": {
+                "endpoint": endpoint_path.to_string_lossy(),
+                "expected_server_pid": std::process::id(),
+                "connect_timeout_ms": 3000,
+                "io_timeout_ms": 3000,
+                "worker_id": worker_id,
+                "generation": generation,
+                "runtime_generation": epoch,
+                "epoch": epoch,
+                "session_id": context.session_id,
+                "expected_server_uid": unsafe { libc::geteuid() },
+                "expected_server_gid": unsafe { libc::getegid() }
+            },
+            "point_bindings": [{
+                "device_instance": 123,
+                "object_type": 8,
+                "object_instance": 123,
+                "property_id": 77,
+                "point_id": "bacnet.device.object_name"
+            }]
+        });
+        supervisor
+            .inject_config_before_configure(worker_id, config)
+            .expect("inject Host-owned Data Plane descriptor and point manifest");
+        supervisor.resume_startup(worker_id).unwrap();
+        let running_deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            supervisor.watchdog_tick();
+            if supervisor.status(worker_id).unwrap().state == WorkerState::Running {
+                break;
+            }
+            let status = supervisor.status(worker_id).unwrap();
+            assert!(
+                Instant::now() < running_deadline,
+                "BACnet C Worker failed CONFIGURE/START: {status:?}"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+
+        let discover = supervisor
+            .request_worker_command(
+                worker_id,
+                "discover",
+                json!({
+                    "low_device_instance": 123,
+                    "high_device_instance": 123,
+                    "timeout_ms": 5000,
+                    "max_devices": 16
+                }),
+                Duration::from_secs(12),
+            )
+            .expect("BACnet/IP Who-Is/I-Am discovery");
+        let discover = crate::ipc::IpcEnvelope::parse(&discover).unwrap();
+        assert_eq!(discover.kind, "discover_result", "Discovery response: {discover:?}");
+
+        let read = supervisor
+            .request_worker_command(
+                worker_id,
+                "read",
+                json!({
+                    "device_instance": 123,
+                    "object_type": 8,
+                    "object_instance": 123,
+                    "property_id": 77,
+                    "timeout_ms": 5000
+                }),
+                Duration::from_secs(12),
+            )
+            .expect("BACnet ReadProperty and Data Plane ACK");
+        let read = crate::ipc::IpcEnvelope::parse(&read).unwrap();
+        assert_eq!(read.kind, "read_result", "ReadProperty response: {read:?}");
+        assert_eq!(
+            read.payload["telemetry_delivery"],
+            "ingress_admitted",
+            "mapped ReadProperty must receive the Rust ingress ACK"
+        );
+
+        let accepted = accepted_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("receive C Worker TELEMETRY_BATCH")
+            .expect("Station Runtime endpoint must admit telemetry");
+        assert_eq!(accepted, 1, "one mapped BACnet property must publish one point");
+
+        let snapshot_deadline = Instant::now() + Duration::from_secs(5);
+        let snapshot = loop {
+            if let Some(point) = client
+                .point_snapshot("bacnet.device.object_name", Duration::from_secs(2))
+                .unwrap()
+            {
+                break point;
+            }
+            assert!(
+                Instant::now() < snapshot_deadline,
+                "Station Runtime did not publish the BACnet ReadProperty value"
+            );
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(snapshot.generation, generation);
+        assert_eq!(snapshot.quality, PointQuality::Good);
+        assert_eq!(snapshot.source_id, "trusted:bacnet-read-e2e");
+        assert!(
+            snapshot.value.as_str().is_some_and(|value| !value.trim().is_empty()),
+            "Device.Object_Name must arrive as a typed BACnet string: {:?}",
+            snapshot.value
+        );
+
+        supervisor.stop(worker_id).expect("STOP and reap BACnet C Worker");
+        stop_endpoint.store(true, Ordering::Release);
+        endpoint_thread.join().unwrap();
+        client
+            .revoke_binding(context.session_id.clone(), Duration::from_secs(3))
+            .unwrap();
+        client
+            .confirm_process_reaped(
+                context.session_id,
+                process_identity,
+                Duration::from_secs(3),
+            )
+            .unwrap();
+        service.shutdown().unwrap();
+
+        fs::set_permissions(&trusted_executable, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&workers, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
         let _ = fs::remove_file(executable);
     }
 }
