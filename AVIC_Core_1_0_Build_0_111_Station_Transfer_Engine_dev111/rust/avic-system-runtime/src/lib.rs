@@ -942,6 +942,19 @@ impl ManagedWorker {
                 self.last_exit,
             ));
         }
+        // Backoff is a Supervisor-owned recovery state. The old child may
+        // still be observable as exited until watchdog_start_if_due replaces
+        // it; a read-only status query must never transition Backoff -> Exited
+        // or consume the recovery window.
+        if self.lifecycle_state == WorkerLifecycleState::Backoff {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::Backoff,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
         match self.child.try_wait().map_err(SupervisorError::Wait)? {
             None => {
                 let state = match self.lifecycle_state {
