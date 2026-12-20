@@ -219,8 +219,7 @@ impl BacnetCovDeliveryJournalStore {
                 .map_err(|error| ioerr("secure_lock", error))?;
         }
 
-        let mut file =
-            open_journal_file(&path).map_err(|error| ioerr("open", error))?;
+        let mut file = open_journal_file(&path).map_err(|error| ioerr("open", error))?;
         if !file
             .metadata()
             .map_err(|error| ioerr("metadata", error))?
