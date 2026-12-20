@@ -584,7 +584,10 @@ pub fn read_bacnet_config_property(
     if envelope.worker_id != worker_id
         || !matches!(envelope.kind.as_str(), "read_result" | "read_error")
         || (envelope.kind == "read_result"
-            && envelope.payload.get("telemetry_delivery").and_then(Value::as_str)
+            && envelope
+                .payload
+                .get("telemetry_delivery")
+                .and_then(Value::as_str)
                 != Some("not_applicable"))
     {
         return Err(ProtocolManagerError::InvalidWorkerResponse);
