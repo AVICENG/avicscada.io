@@ -665,7 +665,6 @@ fn read_history_property(
                 PROP_DESCRIPTION,
                 PROP_LOG_INTERVAL,
                 PROP_TRIGGER,
-                PROP_PROPERTY_LIST,
             ]
             .into_iter()
             .map(BacnetReadPropertyValue::Unsigned)
@@ -2019,6 +2018,7 @@ mod tests {
         assert_eq!(PROP_BUFFER_SIZE, 126);
         assert_eq!(PROP_STOP_WHEN_FULL, 144);
         assert_eq!(PROP_LOG_BUFFER, 131);
+        assert!(!property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_PROPERTY_LIST)));
         assert_eq!(
             read_property(
                 &device,
