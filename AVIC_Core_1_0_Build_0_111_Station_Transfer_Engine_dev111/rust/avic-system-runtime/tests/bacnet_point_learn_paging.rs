@@ -516,6 +516,59 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         Some(expected_count)
     );
 
+    // Exercise the real WriteProperty wire path through Rust Supervisor,
+    // the C Worker and the remote BACnet/IP simulator after discovery/Learn.
+    // This isolated test has no Station Data Plane binding; production API
+    // success additionally requires telemetry_delivery=ingress_admitted.
+    let (write, write_frame_size) = worker_command(
+        &mut supervisor,
+        &worker_id,
+        "write_point",
+        json!({
+            "command_id": "bacnet-supervisor-write-ao-1000",
+            "reservation_sequence": 1,
+            "device_instance": DEVICE_INSTANCE,
+            "object_type": 1,
+            "object_instance": 1000,
+            "property_id": 85,
+            "array_index": u32::MAX,
+            "priority": 16,
+            "value": { "kind": "real", "value": 27.5 },
+            "timeout_ms": 10000
+        }),
+        Duration::from_secs(12),
+    );
+    assert!(write_frame_size <= MAX_IPC_FRAME_BYTES);
+    assert_eq!(write.kind, "write_result");
+    assert_eq!(
+        write.payload.get("command_id").and_then(Value::as_str),
+        Some("bacnet-supervisor-write-ao-1000")
+    );
+    assert_eq!(
+        write.payload.get("reservation_sequence").and_then(Value::as_u64),
+        Some(1)
+    );
+    assert_eq!(
+        write.payload.get("acknowledged").and_then(Value::as_bool),
+        Some(true)
+    );
+    let write_readback = write
+        .payload
+        .get("readback")
+        .expect("remote Present_Value readback after WriteProperty ACK");
+    assert_eq!(
+        write_readback.get("value_type").and_then(Value::as_str),
+        Some("real")
+    );
+    let readback_value = write_readback
+        .get("value")
+        .and_then(Value::as_f64)
+        .expect("typed remote analog readback");
+    assert!(
+        (readback_value - 27.5).abs() < 0.001,
+        "remote controller readback mismatch: {readback_value}"
+    );
+
     let unpaged_response = json!({
         "contract": HOST_CONTROL_CONTRACT,
         "version": HOST_CONTROL_MUTATION_VERSION,
