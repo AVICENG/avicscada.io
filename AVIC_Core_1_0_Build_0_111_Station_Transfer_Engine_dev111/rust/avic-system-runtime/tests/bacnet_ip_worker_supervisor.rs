@@ -515,6 +515,28 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     )
     .unwrap();
     let endpoint_identity = binding.endpoint_identity();
+    let preflight_lease = service
+        .client()
+        .claim_next_bacnet_cov_delivery(
+            binding.clone(),
+            15_000,
+            Duration::from_secs(2),
+        )
+        .unwrap()
+        .expect("Station must expose the queued COV candidate to its authenticated Worker binding");
+    eprintln!(
+        "Station COV preflight lease: {}",
+        serde_json::to_string(&preflight_lease).unwrap()
+    );
+    service
+        .client()
+        .fail_bacnet_cov_delivery(
+            binding.clone(),
+            preflight_lease.delivery_id,
+            Duration::from_secs(2),
+        )
+        .unwrap();
+    thread::sleep(Duration::from_millis(40));
 
     let uid = unsafe { libc::geteuid() };
     let gid = unsafe { libc::getegid() };
