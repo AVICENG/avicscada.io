@@ -2636,6 +2636,8 @@ impl WorkerSupervisor {
         if reservation_sequence == 0
             || frame.command_id != frame.correlation_id
             || frame.validate(binding, now_monotonic_ns).is_err()
+            || timeout.as_nanos()
+                > u128::from(frame.deadline_monotonic_ns.saturating_sub(now_monotonic_ns))
             || frame.worker_id != id
             || timeout.is_zero()
             || timeout > Duration::from_secs(30)
