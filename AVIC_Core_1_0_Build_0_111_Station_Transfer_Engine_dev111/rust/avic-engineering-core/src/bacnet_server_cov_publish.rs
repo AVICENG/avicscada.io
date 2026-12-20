@@ -322,6 +322,29 @@ impl BacnetCovDeliveryQueue {
         returned
     }
 
+    /// Reconcile a serialized queue after Station process restart.
+    ///
+    /// Monotonic timestamps belong to the previous process clock origin and
+    /// must never be compared with the new Station clock. Pending retry
+    /// deadlines are therefore rebased to `now_ms`; every in-flight lease is
+    /// returned to the queue through the normal retry path. Delivery remains
+    /// at-least-once: a notification sent before the crash but not durably
+    /// completed may be sent again.
+    pub fn recover_after_restart(&mut self, now_ms: u64) -> usize {
+        for retry in self.retry_state.values_mut() {
+            retry.not_before_ms = now_ms;
+        }
+
+        let in_flight_ids: Vec<u64> = self.in_flight.keys().copied().collect();
+        let mut recovered = 0usize;
+        for delivery_id in in_flight_ids {
+            if self.return_failed(delivery_id, now_ms).is_some() {
+                recovered += 1;
+            }
+        }
+        recovered
+    }
+
     pub fn in_flight_len(&self) -> usize {
         self.in_flight.len()
     }
@@ -885,6 +908,36 @@ mod tests {
         assert_eq!(recovered.expire_generation(5), 1);
         assert!(recovered.retry_state.is_empty());
         recovered.validate().unwrap();
+    }
+
+    #[test]
+    fn serialized_in_flight_delivery_is_recovered_against_new_monotonic_origin() {
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.80".into(),
+            port: 47_808,
+            process_id: 12,
+        };
+        let mut queue = BacnetCovDeliveryQueue::with_capacity(2).unwrap();
+        queue
+            .enqueue(queued_candidate("sub-restart", subscriber.clone(), 9))
+            .unwrap();
+        let first = queue.claim_next(&subscriber, 10_000, 30_000).unwrap();
+        assert_eq!(first.attempt, 1);
+
+        let encoded = serde_json::to_vec(&queue).unwrap();
+        let mut recovered: BacnetCovDeliveryQueue = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(recovered.in_flight_len(), 1);
+        assert_eq!(recovered.recover_after_restart(7), 1);
+        assert_eq!(recovered.in_flight_len(), 0);
+        assert_eq!(recovered.queued_for(&subscriber), 1);
+        recovered.validate().unwrap();
+
+        // The retry delay is measured from the new process clock, not the
+        // stale pre-crash monotonic deadline (10_000 + 30_000).
+        assert!(recovered.claim_next(&subscriber, 31, 100).is_none());
+        let retry = recovered.claim_next(&subscriber, 32, 100).unwrap();
+        assert_eq!(retry.attempt, 2);
+        assert_eq!(retry.candidate.source_revision, first.candidate.source_revision);
     }
 
     #[test]
