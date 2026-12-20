@@ -202,6 +202,22 @@ static void test_bacnet_server_rpc_frame_kinds(void) {
           == AVIC_WORKER_FRAME_OK);
     CHECK(avic_worker_frame_decode(frame, written, &view) == AVIC_WORKER_FRAME_OK);
     CHECK(view.message_kind == AVIC_WORKER_BACNET_SERVER_RESPONSE);
+
+    fields.message_kind = AVIC_WORKER_BACNET_COV_DELIVERY_REQUEST;
+    fields.sequence = 2;
+    fields.correlation_id = 902;
+    CHECK(avic_worker_frame_encode(frame, sizeof(frame), &fields,
+                                   payload, sizeof(payload), &written)
+          == AVIC_WORKER_FRAME_OK);
+    CHECK(avic_worker_frame_decode(frame, written, &view) == AVIC_WORKER_FRAME_OK);
+    CHECK(view.message_kind == AVIC_WORKER_BACNET_COV_DELIVERY_REQUEST);
+
+    fields.message_kind = AVIC_WORKER_BACNET_COV_DELIVERY_RESPONSE;
+    CHECK(avic_worker_frame_encode(frame, sizeof(frame), &fields,
+                                   payload, sizeof(payload), &written)
+          == AVIC_WORKER_FRAME_OK);
+    CHECK(avic_worker_frame_decode(frame, written, &view) == AVIC_WORKER_FRAME_OK);
+    CHECK(view.message_kind == AVIC_WORKER_BACNET_COV_DELIVERY_RESPONSE);
 }
  
 static void test_maximum_payload_and_empty_control_frame(void) {
