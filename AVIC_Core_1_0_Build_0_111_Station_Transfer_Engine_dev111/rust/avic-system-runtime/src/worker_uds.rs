@@ -676,12 +676,7 @@ impl WorkerUdsEndpoint {
                 let payload = serde_json::to_vec(&response)
                     .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
                 if payload.len() > WORKER_MAX_PAYLOAD_BYTES {
-                    self.write_delivery_reply(
-                        &mut stream,
-                        &header,
-                        WorkerFrameKind::Nack,
-                        2,
-                    )?;
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
                     return Err(WorkerUdsError::BacnetServerRpc(
                         "COV delivery response exceeds Worker frame limit".into(),
                     ));
@@ -755,12 +750,7 @@ impl WorkerUdsEndpoint {
                 let payload = serde_json::to_vec(&response)
                     .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
                 if payload.len() > WORKER_MAX_PAYLOAD_BYTES {
-                    self.write_delivery_reply(
-                        &mut stream,
-                        &header,
-                        WorkerFrameKind::Nack,
-                        2,
-                    )?;
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
                     return Err(WorkerUdsError::BacnetServerRpc(
                         "response payload exceeds Worker frame limit".into(),
                     ));
