@@ -1949,6 +1949,91 @@ mod tests {
     }
 
     #[test]
+    fn station_cov_journal_recovers_subscription_baseline_and_in_flight_delivery() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "avic-station-cov-{}-{nonce}.wal",
+            std::process::id()
+        ));
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.90".into(),
+            port: 47_808,
+            process_id: 90,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 90,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+
+        {
+            let mut runtime = StationRuntime::new("station-cov-durable", 1).unwrap();
+            assert_eq!(
+                runtime.attach_bacnet_cov_delivery_journal(&path, 1_000),
+                Ok(0)
+            );
+            runtime.start().unwrap();
+            runtime
+                .subscribe_bacnet_cov(
+                    BacnetCovSubscribeRequest {
+                        subscriber: subscriber.clone(),
+                        monitored_object: object,
+                        monitored_property: property,
+                        confirmed_notifications: true,
+                        lifetime_seconds: 120,
+                        cov_increment: None,
+                    },
+                    1_000,
+                )
+                .unwrap();
+            runtime
+                .publish_bacnet_cov_source(
+                    &BacnetCovSourceSnapshot {
+                        object,
+                        property,
+                        value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(23.0),
+                        source_revision: 1,
+                        station_generation: 1,
+                    },
+                    1_001,
+                )
+                .unwrap();
+            let lease = runtime
+                .claim_next_bacnet_cov_delivery(&subscriber, 1_002, 50)
+                .unwrap()
+                .unwrap();
+            assert_eq!(lease.attempt, 1);
+        }
+
+        {
+            let mut recovered = StationRuntime::new("station-cov-durable", 1).unwrap();
+            assert_eq!(
+                recovered.attach_bacnet_cov_delivery_journal(&path, 5_000),
+                Ok(1)
+            );
+            recovered.start().unwrap();
+            assert_eq!(recovered.bacnet_cov_subscriptions.subscriptions.len(), 1);
+            assert!(recovered
+                .claim_next_bacnet_cov_delivery(&subscriber, 5_024, 50)
+                .unwrap()
+                .is_none());
+            let retry = recovered
+                .claim_next_bacnet_cov_delivery(&subscriber, 5_025, 50)
+                .unwrap()
+                .unwrap();
+            assert_eq!(retry.attempt, 2);
+            assert_eq!(retry.candidate.source_revision, 1);
+            assert!(retry.candidate.confirmed_notifications);
+        }
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn station_runtime_owns_cov_subscription_renewal_expiry_and_delivery_commit() {
         let mut runtime = StationRuntime::new("station-cov", 1).unwrap();
         runtime.start().unwrap();
