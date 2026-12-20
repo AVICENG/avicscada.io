@@ -422,9 +422,7 @@ impl BacnetHistoryBuffer {
             let Some(start) = self
                 .records
                 .iter()
-                .position(|record| {
-                    bacnet_sequence_at_or_after(record.sequence_number, reference)
-                })
+                .position(|record| bacnet_sequence_at_or_after(record.sequence_number, reference))
             else {
                 return Ok(Vec::new());
             };
@@ -447,9 +445,7 @@ impl BacnetHistoryBuffer {
             let Some(start) = self
                 .records
                 .iter()
-                .position(|record| {
-                    bacnet_sequence_at_or_after(record.sequence_number, target)
-                })
+                .position(|record| bacnet_sequence_at_or_after(record.sequence_number, target))
             else {
                 return Ok(Vec::new());
             };
