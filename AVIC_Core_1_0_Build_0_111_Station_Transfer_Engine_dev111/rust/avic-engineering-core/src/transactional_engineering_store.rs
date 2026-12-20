@@ -1947,7 +1947,8 @@ mod tests {
                 port_id: "OUT".into(),
             },
             quality_semantics: QualitySemantics::NotProvidedBySource,
-        };
+            bacnet_proxy: None,
+};
         let station = StationDomainDocument {
             schema_version: STATION_MODEL_SCHEMA_VERSION,
             project_id: "p".into(),
@@ -2040,7 +2041,8 @@ mod tests {
                     origin: crate::station_model::DeviceOrigin::Unknown,
                     verified_identity: None,
                 }],
-            }],
+                bacnet_ports: vec![],
+}],
         });
     }
 
@@ -2251,7 +2253,8 @@ mod tests {
                 observed_at_unix_ms: 1_800_000_000_000,
                 confidence_basis_points: 10_000,
                 identity_evidence: vec![],
-            }],
+                port_id: None,
+}],
         };
         store
             .record_discovery_observations("generation-2", &batch, "engineer", &registry)
@@ -2266,7 +2269,8 @@ mod tests {
             observed_at_unix_ms: 1_800_000_001_000,
             confidence_basis_points: 9_500,
             identity_evidence: vec![],
-        };
+            port_id: None,
+};
         let repeated_batch = DiscoveryInboxBatch {
             project_id: "p".into(),
             application_id: "a".into(),
@@ -2348,7 +2352,8 @@ mod tests {
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 9_500,
             identity_evidence: vec![],
-        };
+            port_id: None,
+};
         let inbox = DiscoveryInboxBatch {
             project_id: "p".into(),
             application_id: "a".into(),
@@ -2469,7 +2474,8 @@ mod tests {
                 observed_at_unix_ms: 1_800_000_000_000,
                 confidence_basis_points: 9_500,
                 identity_evidence: vec![],
-            }],
+                port_id: None,
+}],
         };
         store
             .record_discovery_observations("generation-2", &inbox, "engineer", &registry)
@@ -2544,7 +2550,8 @@ mod tests {
                     value: "device:1234".into(),
                     source: "bacnet.i_am".into(),
                 }],
-            }],
+                port_id: None,
+}],
         };
         store
             .record_discovery_observations("generation-2", &batch, "engineer", &registry)
@@ -2611,7 +2618,8 @@ mod tests {
                     value: "aabbccddeeff".into(),
                     source: "knxnetip.device_info_dib".into(),
                 }],
-            }],
+                port_id: None,
+}],
         };
         store
             .record_discovery_observations("generation-2", &batch, "engineer", &registry)
@@ -2662,7 +2670,8 @@ mod tests {
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 10_000,
             identity_evidence: vec![],
-        };
+            port_id: None,
+};
         let make_batch = |driver_id: &str, protocol: &str, generation: &str| DiscoveryInboxBatch {
             project_id: "p".into(),
             application_id: "a".into(),
@@ -3105,7 +3114,8 @@ mod tests {
             access: PointAccess::ReadWrite,
             owner: PointOwner::Virtual,
             quality_semantics: QualitySemantics::NotProvidedBySource,
-        });
+            bacnet_proxy: None,
+});
     }
 
     #[test]
