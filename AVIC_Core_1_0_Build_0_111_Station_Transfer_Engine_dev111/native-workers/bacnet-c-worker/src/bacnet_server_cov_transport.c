@@ -206,6 +206,38 @@ int avic_bacnet_cov_transport_take_event(
     return 1;
 }
 
+
+#ifdef AVIC_BACNET_COV_TRANSPORT_TESTING
+int avic_bacnet_cov_transport_test_track(
+    const BACNET_ADDRESS *destination, uint8_t invoke_id, uint64_t delivery_id)
+{
+    if (!destination || invoke_id == 0u || delivery_id == 0u ||
+        event_count + pending_count() >= COV_TRANSPORT_MAX_TRACKED) {
+        return 0;
+    }
+    for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
+        if (!pending[i].active) {
+            pending[i].active = 1;
+            pending[i].invoke_id = invoke_id;
+            pending[i].delivery_id = delivery_id;
+            pending[i].destination = *destination;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int avic_bacnet_cov_transport_test_push_event(uint64_t delivery_id)
+{
+    return push_event(delivery_id, 0u, AVIC_BACNET_COV_TRANSPORT_COMPLETE, 0u);
+}
+
+size_t avic_bacnet_cov_transport_test_pending_count(void)
+{
+    return pending_count();
+}
+#endif
+
 void avic_bacnet_cov_transport_reset(void)
 {
     for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
