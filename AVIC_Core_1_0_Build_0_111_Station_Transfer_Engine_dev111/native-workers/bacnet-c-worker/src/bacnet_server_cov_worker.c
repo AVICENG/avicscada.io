@@ -25,6 +25,8 @@
 
 static uint64_t last_claim_ms;
 static int claim_clock_started;
+static avic_bacnet_cov_transport_event_t pending_settlement;
+static int has_pending_settlement;
 
 static int json_u32(json_t *object, const char *key, uint32_t *out)
 {
@@ -91,6 +93,7 @@ static int lease_to_notification(
 
     if (!json_u64(lease, "delivery_id", &id)
         || !candidate || !json_is_object(candidate)) return 0;
+    *delivery_id = id;
     subscriber = json_object_get(candidate, "subscriber");
     object = json_object_get(candidate, "monitored_object");
     property = json_object_get(candidate, "monitored_property");
@@ -140,16 +143,27 @@ static int lease_to_notification(
 
 static void settle_events(avic_bacnet_telemetry_publisher *publisher)
 {
-    avic_bacnet_cov_transport_event_t event;
-    while (avic_bacnet_cov_transport_take_event(&event)) {
+    while (publisher) {
+        if (!has_pending_settlement) {
+            if (!avic_bacnet_cov_transport_take_event(&pending_settlement))
+                return;
+            has_pending_settlement = 1;
+        }
+
         json_t *response = NULL;
         const char *action =
-            event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE ? "complete" : "fail";
-        if (avic_bacnet_cov_delivery_rpc(
-                publisher, action, 0u, event.delivery_id, &response) == 1
-            && response) {
-            json_decref(response);
+            pending_settlement.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE
+                ? "complete" : "fail";
+        int status = avic_bacnet_cov_delivery_rpc(
+            publisher, action, 0u, pending_settlement.delivery_id, &response);
+        if (response) json_decref(response);
+        if (status != 1) {
+            /* Keep the completion event until Station confirms the RPC. If
+             * the Worker channel is down, lease expiry remains the fallback. */
+            return;
         }
+        memset(&pending_settlement, 0, sizeof(pending_settlement));
+        has_pending_settlement = 0;
     }
 }
 
@@ -208,4 +222,6 @@ void avic_bacnet_cov_worker_reset(void)
 {
     last_claim_ms = 0u;
     claim_clock_started = 0;
+    memset(&pending_settlement, 0, sizeof(pending_settlement));
+    has_pending_settlement = 0;
 }
