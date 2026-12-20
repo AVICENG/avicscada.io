@@ -313,8 +313,15 @@ static void test_partial_batch_sets_more_items_and_preserves_boundary_flags(void
     request.object_instance = 7;
     request.object_property = (BACNET_PROPERTY_ID)131;
     request.array_index = BACNET_ARRAY_ALL;
-    request.RequestType = RR_BY_POSITION;
-    request.Range.RefIndex = 1;
+    request.RequestType = RR_BY_TIME;
+    request.Range.RefTime.date.year = 2026;
+    request.Range.RefTime.date.month = 12;
+    request.Range.RefTime.date.day = 19;
+    request.Range.RefTime.date.wday = 6;
+    request.Range.RefTime.time.hour = 13;
+    request.Range.RefTime.time.min = 0;
+    request.Range.RefTime.time.sec = 0;
+    request.Range.RefTime.time.hundredths = 0;
     request.Count = 2;
     request_length = encode_request(&request, encoded_request, sizeof(encoded_request));
     assert(request_length > 0);
@@ -326,6 +333,7 @@ static void test_partial_batch_sets_more_items_and_preserves_boundary_flags(void
     assert(rr_ack_decode_service_request(ack + 3, (int)ack_length - 3,
         &decoded_ack) > 0);
     assert(decoded_ack.ItemCount == 1);
+    assert(decoded_ack.FirstSequence == 21);
     assert(bitstring_bit(&decoded_ack.ResultFlags, RESULT_FLAG_MORE_ITEMS));
     assert(bitstring_bit(&decoded_ack.ResultFlags, RESULT_FLAG_FIRST_ITEM));
     assert(!bitstring_bit(&decoded_ack.ResultFlags, RESULT_FLAG_LAST_ITEM));
