@@ -486,6 +486,43 @@ mod tests {
     }
 
     #[test]
+    fn compaction_keeps_latest_snapshot_and_stable_single_writer_lock() {
+        let path = test_path();
+        let queue = BacnetCovDeliveryQueue::default();
+        let subscriptions = BacnetCovSubscriptionTable::default();
+        let publisher_state = BacnetCovPublisherStateTable::default();
+        {
+            let (mut store, _) =
+                BacnetCovDeliveryJournalStore::open(&path, "station-a", 0).unwrap();
+            for now in 0..8 {
+                store
+                    .persist(&queue, &subscriptions, &publisher_state, now)
+                    .unwrap();
+            }
+            let before = fs::metadata(&path).unwrap().len();
+            assert!(matches!(
+                BacnetCovDeliveryJournalStore::open(&path, "station-a", 9),
+                Err(BacnetCovDeliveryStoreError::LockUnavailable)
+            ));
+            store.compact().unwrap();
+            let after = fs::metadata(&path).unwrap().len();
+            assert!(after < before);
+            // The sidecar lock remains held even though the journal inode changed.
+            assert!(matches!(
+                BacnetCovDeliveryJournalStore::open(&path, "station-a", 10),
+                Err(BacnetCovDeliveryStoreError::LockUnavailable)
+            ));
+        }
+        {
+            let (_store, recovered) =
+                BacnetCovDeliveryJournalStore::open(&path, "station-a", 11).unwrap();
+            assert_eq!(recovered.unwrap().queue, queue);
+        }
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(lock_path(&path));
+    }
+
+    #[test]
     fn snapshot_rejects_another_station_identity() {
         let path = test_path();
         {
