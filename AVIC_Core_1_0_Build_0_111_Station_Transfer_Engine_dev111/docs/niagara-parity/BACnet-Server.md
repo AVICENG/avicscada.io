@@ -703,7 +703,7 @@ Its baseline `getOptionalProps()` contains Description (28) and Log_Interval (13
 
 The bytecode confirms ReadProperty semantics: Enable (133) and Log_Buffer (131) return Property Not Supported (2/27); Stop_When_Full (144) reads the history FullPolicy; Buffer_Size (126) reads configured history capacity (record-count capacity, storage capacity, or UINT32_MAX when unbounded); Record_Count (141) reads the History Database count; Total_Record_Count (145) returns Last_Seq_Num; Event_State (36) is Normal without an alarm extension and maps the alarm state when one exists. Log_Interval (134) returns 0 for irregular collection or the configured interval in hundredths of a second.
 
-The class's ReadRange implementation supports ByPosition, ByTime and ReadAll. BySequence is explicitly rejected with Reject reason 6. The AVIC server implementation now follows the local-history manager's semantics rather than borrowing the behavior of the separate generic `BBacnetTrendLogDescriptor`.
+The class's ReadRange implementation supports ByPosition, ByTime and ReadAll. BySequence is explicitly rejected with Reject reason 6. AVIC's ByTime selection now includes the reference timestamp: positive counts begin at the first record at/after the reference, negative counts include the last record at/before it. The AVIC server implementation follows the local-history manager's semantics rather than borrowing the behavior of the separate generic `BBacnetTrendLogDescriptor`.
 
 ## Live TrendLog counters in ReadProperty/RPM
 
