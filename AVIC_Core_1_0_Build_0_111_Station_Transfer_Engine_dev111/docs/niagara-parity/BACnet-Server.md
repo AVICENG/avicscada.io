@@ -629,10 +629,10 @@ as one durable unit.
 
 - Rechecked the Rust history query model against the pinned BACnet Stack ReadRange decoder and TrendLog handler used as the BACnet wire-semantics reference.
 - ByPosition is now one-based; a negative count ends at the reference position and returns the selected records in ascending order. Position zero or a reference beyond the current buffer returns an empty result.
-- BySequence uses the BACnet unsigned 32-bit reference number and signed count. Internal record counters remain 64-bit; sequence wrap-around parity is still a separate boundary.
+- The BACnet Stack decoder recognizes BySequence, but Niagara's `BBacnetNiagaraHistoryDescriptor.readRange()` rejects it with Reject reason 6. AVIC preserves the decoded request through the C↔Rust boundary and returns the same Reject; it does not expose a sequence-based query for this local-history export.
 - ByTime now carries one reference DateTime plus signed count, not a start/end interval. Positive count returns records strictly later than the reference; negative count returns records strictly earlier than it, in chronological order. Equal timestamps are excluded, matching the pinned TrendLog implementation.
 - DateTime ordering compares calendar/time fields and does not sort by weekday. BACnet wildcard weekday is accepted for the request reference.
-- Regression tests now cover one-based position, backward position, out-of-range empty results, strict ByTime comparison and zero-count rejection.
+- Regression tests cover one-based position, backward position, out-of-range empty results, strict ByTime comparison, zero-count rejection, and the Niagara BySequence Reject reason 6.
 
 ## ReadRange APDU/RPC bridge
 
@@ -718,4 +718,4 @@ The `FileHandler` bytecode confirms the network server accepts Stream Access onl
 This verifies the current AVIC File service boundary against `FileHandler.processAtomicReadFileRequest`, `processAtomicWriteFileRequest`, and `BBacnetFileDescriptor.readFile/writeFile`. Record Access remains explicitly unsupported rather than being silently treated as Stream Access.
 
 
-The RPM selector path also follows the extracted Niagara property-list rule: Property_List omits Object_Identifier, Object_Name and Object_Type, while ALL expands the union of the object's REQUIRED properties and Property_List. AVIC now builds that union required-first, without duplicates. TrendLog Property_List therefore contains 12 entries (9 non-mandatory required plus 3 baseline optional), REQUIRED returns 12 entries, OPTIONAL returns 3, and ALL returns 15 including the three mandatory properties. Regression tests lock all three cardinalities and verify mandatory-property exclusion from Property_List.
+The RPM selector path also follows the extracted Niagara property-list rule: Property_List omits Object_Identifier, Object_Name and Object_Type, while ALL expands the union of the object's REQUIRED properties and Property_List. AVIC now builds that union required-first, without duplicates. Niagara local-history TrendLog Property_List contains 9 entries (7 non-mandatory required plus 2 baseline optional), REQUIRED returns 10 entries, OPTIONAL returns 2, and ALL returns 12 including the three mandatory properties. Regression tests lock all three cardinalities and verify mandatory-property exclusion from Property_List.
