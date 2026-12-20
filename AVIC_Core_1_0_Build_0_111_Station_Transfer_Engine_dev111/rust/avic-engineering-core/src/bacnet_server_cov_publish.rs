@@ -38,6 +38,10 @@ pub struct BacnetCovDeliveryCandidate {
     pub monitored_object: BacnetObjectId,
     pub monitored_property: BacnetCovPropertyReference,
     pub confirmed_notifications: bool,
+    /// Remaining subscription lifetime carried into BACnet COV Notification.
+    /// Zero represents an indefinite subscription.
+    #[serde(default)]
+    pub time_remaining_seconds: u32,
     pub source_revision: u64,
     pub value: BacnetServerValue,
 }
@@ -519,6 +523,11 @@ pub fn evaluate_cov_change(
                 monitored_object: subscription.monitored_object,
                 monitored_property: subscription.monitored_property,
                 confirmed_notifications: subscription.confirmed_notifications,
+                time_remaining_seconds: subscription
+                    .expires_at_monotonic_ms
+                    .map(|deadline| deadline.saturating_sub(now_monotonic_ms).div_ceil(1_000))
+                    .unwrap_or(0)
+                    .min(u32::MAX as u64) as u32,
                 source_revision: source.source_revision,
                 value: source.value.clone(),
             });
