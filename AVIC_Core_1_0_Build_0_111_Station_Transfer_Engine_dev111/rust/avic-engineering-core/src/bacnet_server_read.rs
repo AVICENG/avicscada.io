@@ -48,9 +48,16 @@ pub const PROP_PROTOCOL_REVISION: u32 = 139;
 pub const PROP_PRIORITY_FOR_WRITING: u32 = 88;
 pub const PROP_WEEKLY_SCHEDULE: u32 = 123;
 pub const PROP_SCHEDULE_DEFAULT: u32 = 174;
+pub const PROP_EVENT_STATE: u32 = 36;
+pub const PROP_LOG_BUFFER: u32 = 131;
 pub const PROP_ENABLE: u32 = 133;
-pub const PROP_STOP_WHEN_FULL: u32 = 134;
-pub const PROP_BUFFER_SIZE: u32 = 135;
+pub const PROP_LOG_INTERVAL: u32 = 134;
+pub const PROP_STOP_WHEN_FULL: u32 = 144;
+pub const PROP_BUFFER_SIZE: u32 = 126;
+pub const PROP_RECORD_COUNT: u32 = 141;
+pub const PROP_TOTAL_RECORD_COUNT: u32 = 145;
+pub const PROP_LOGGING_TYPE: u32 = 197;
+pub const PROP_TRIGGER: u32 = 205;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -640,13 +647,24 @@ fn read_history_property(
         PROP_BUFFER_SIZE => Ok(BacnetReadPropertyValue::Unsigned(descriptor.buffer_size)),
         PROP_PROPERTY_LIST => array_element(
             [
+                // Exact REQUIRED_PROPS extracted from Niagara
+                // BBacnetTrendLogDescriptor.getPropertyList().
                 PROP_OBJECT_IDENTIFIER,
                 PROP_OBJECT_NAME,
                 PROP_OBJECT_TYPE,
-                PROP_DESCRIPTION,
                 PROP_ENABLE,
                 PROP_STOP_WHEN_FULL,
                 PROP_BUFFER_SIZE,
+                PROP_LOG_BUFFER,
+                PROP_RECORD_COUNT,
+                PROP_TOTAL_RECORD_COUNT,
+                PROP_EVENT_STATE,
+                PROP_LOGGING_TYPE,
+                PROP_STATUS_FLAGS,
+                // Niagara getOptionalProps() baseline.
+                PROP_DESCRIPTION,
+                PROP_LOG_INTERVAL,
+                PROP_TRIGGER,
                 PROP_PROPERTY_LIST,
             ]
             .into_iter()
@@ -899,7 +917,14 @@ pub fn read_property_multiple(
                                 PROP_OBJECT_NAME,
                                 PROP_OBJECT_TYPE,
                                 PROP_ENABLE,
+                                PROP_STOP_WHEN_FULL,
                                 PROP_BUFFER_SIZE,
+                                PROP_LOG_BUFFER,
+                                PROP_RECORD_COUNT,
+                                PROP_TOTAL_RECORD_COUNT,
+                                PROP_EVENT_STATE,
+                                PROP_LOGGING_TYPE,
+                                PROP_STATUS_FLAGS,
                             ],
                             _ => &[
                                 PROP_OBJECT_IDENTIFIER,
@@ -1972,9 +1997,28 @@ mod tests {
         let BacnetReadPropertyValue::Array(property_ids) = read(PROP_PROPERTY_LIST) else {
             panic!("TrendLog Property_List must be an array");
         };
-        for property in [PROP_ENABLE, PROP_STOP_WHEN_FULL, PROP_BUFFER_SIZE] {
+        for property in [
+            PROP_OBJECT_IDENTIFIER,
+            PROP_OBJECT_NAME,
+            PROP_OBJECT_TYPE,
+            PROP_ENABLE,
+            PROP_STOP_WHEN_FULL,
+            PROP_BUFFER_SIZE,
+            PROP_LOG_BUFFER,
+            PROP_RECORD_COUNT,
+            PROP_TOTAL_RECORD_COUNT,
+            PROP_EVENT_STATE,
+            PROP_LOGGING_TYPE,
+            PROP_STATUS_FLAGS,
+            PROP_DESCRIPTION,
+            PROP_LOG_INTERVAL,
+            PROP_TRIGGER,
+        ] {
             assert!(property_ids.contains(&BacnetReadPropertyValue::Unsigned(property)));
         }
+        assert_eq!(PROP_BUFFER_SIZE, 126);
+        assert_eq!(PROP_STOP_WHEN_FULL, 144);
+        assert_eq!(PROP_LOG_BUFFER, 131);
         assert_eq!(
             read_property(
                 &device,
