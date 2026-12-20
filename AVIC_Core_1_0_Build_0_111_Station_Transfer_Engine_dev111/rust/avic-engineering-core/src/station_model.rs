@@ -410,6 +410,8 @@ pub enum IdentityField {
     Firmware,
     HardwareAddress,
     ObjectIdentifier,
+    SerialNumber,
+    DeviceName,
     VendorIdentifier,
     ProductIdentifier,
     ObjectName,
