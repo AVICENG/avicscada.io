@@ -2611,8 +2611,17 @@ fn run_bacnet_point_worker_command(
             );
             let present_valid =
                 property_record_valid("present_value", 85, &["success", "read_error"]);
-            let weekly_valid =
-                property_record_valid("weekly_schedule", 123, &["success", "read_error"]);
+            let weekly_valid = payload.get("weekly_schedule").is_some_and(|detail| {
+                detail.get("property_id").and_then(Value::as_u64) == Some(123)
+                    && matches!(
+                        detail.get("status").and_then(Value::as_str),
+                        Some("success" | "read_error")
+                    )
+                    && (detail.get("status").and_then(Value::as_str) != Some("success")
+                        || detail.get("typed_value").is_some_and(|typed| {
+                            BacnetWeeklySchedule::from_worker_typed_value(typed).is_ok()
+                        }))
+            });
             let references_valid =
                 property_record_valid("reference_list", 54, &["success", "read_error"]);
             let exception_count = payload.get("exception_count").and_then(Value::as_u64);
@@ -2636,7 +2645,9 @@ fn run_bacnet_point_worker_command(
                                 Some("success" | "read_error")
                             )
                             && (row.get("status").and_then(Value::as_str) != Some("success")
-                                || row.get("typed_value").is_some_and(Value::is_object))
+                                || row.get("typed_value").is_some_and(|typed| {
+                                    BacnetSpecialEvent::from_worker_typed_value(typed).is_ok()
+                                }))
                     })
             });
             if payload.get("device_instance").and_then(Value::as_u64) != device_instance
@@ -2685,7 +2696,9 @@ fn run_bacnet_point_worker_command(
                                 Some("success" | "read_error")
                             )
                             && (row.get("status").and_then(Value::as_str) != Some("success")
-                                || row.get("typed_value").is_some_and(Value::is_object))
+                                || row.get("typed_value").is_some_and(|typed| {
+                                    BacnetCalendarEntry::from_worker_typed_value(typed).is_ok()
+                                }))
                     })
             });
             if payload.get("device_instance").and_then(Value::as_u64) != device_instance
