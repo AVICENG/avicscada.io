@@ -51,6 +51,7 @@ pub struct BacnetCovDeliverySnapshot {
     pub publisher_state: BacnetCovPublisherStateTable,
 }
 
+#[derive(Debug)]
 pub struct BacnetCovDeliveryJournalStore {
     path: PathBuf,
     station_id: String,
