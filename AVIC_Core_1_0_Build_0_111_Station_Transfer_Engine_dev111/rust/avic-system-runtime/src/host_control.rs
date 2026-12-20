@@ -2545,7 +2545,7 @@ fn run_bacnet_point_worker_command(
                 let reference_asn_types = reference_value
                     .map(bacnet_schedule_reference_property_asn_types)
                     .unwrap_or_default();
-                let references_present = reference_value.is_some();
+                let references_present = !reference_asn_types.is_empty();
                 let inferred = infer_bacnet_schedule_value_kind_with_references(
                     property_value(174),
                     property_value(85),
