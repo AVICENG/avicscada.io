@@ -2190,7 +2190,7 @@ fn run_bacnet_point_write_command(
         .runtime_binding(&worker_id)
         .map_err(|_| "supervisor_runtime_binding_unavailable")?;
     if worker_binding.generation != active.runtime_generation
-        || worker_binding.lifecycle_state != crate::WorkerLifecycleState::Running
+        || worker_binding.lifecycle_state != crate::WorkerLifecycleState::Ready
     {
         return Err("bacnet_write_worker_generation_mismatch");
     }
@@ -2230,7 +2230,7 @@ fn run_bacnet_point_write_command(
         .saturating_add(timeout_ms.saturating_add(5_000).saturating_mul(1_000_000));
     let trusted_binding = TrustedCommandBinding {
         worker_id: worker_id.clone(),
-        driver_instance_id: record.prepared.spec.driver_instance_id.clone(),
+        driver_instance_id: record.prepared.spec.expected_scope.driver_instance_id.clone(),
         station_id: record.prepared.spec.expected_scope.station_id.clone(),
         artifact_id: manifest.manifest_id.clone(),
         lease_id: active.session_id.clone(),
@@ -2243,7 +2243,7 @@ fn run_bacnet_point_write_command(
         command_id: request_id.to_owned(),
         correlation_id: request_id.to_owned(),
         worker_id: worker_id.clone(),
-        driver_instance_id: record.prepared.spec.driver_instance_id.clone(),
+        driver_instance_id: record.prepared.spec.expected_scope.driver_instance_id.clone(),
         station_id: record.prepared.spec.expected_scope.station_id.clone(),
         artifact_id: manifest.manifest_id.clone(),
         lease_id: active.session_id.clone(),
