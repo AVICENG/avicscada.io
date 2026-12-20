@@ -1,6 +1,7 @@
 #include "bacnet_server_value_codec.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bacnet/bacapp.h"
