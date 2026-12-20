@@ -5,7 +5,69 @@
 #include <string.h>
 
 #include "bacnet/bacdef.h"
+#include "bacnet/bacdcode.h"
 #include "bacnet/bacdevobjpropref.h"
+
+static avic_bacnet_cov_apdu_status_t validate_cov_integer_widths(
+    const uint8_t *apdu,
+    size_t apdu_size,
+    avic_bacnet_cov_subscribe_kind_t kind)
+{
+    size_t offset = 0;
+    int length;
+    BACNET_UNSIGNED_INTEGER unsigned_value = 0;
+    BACNET_OBJECT_TYPE object_type = OBJECT_NONE;
+    uint32_t object_instance = 0;
+    bool confirmed = false;
+    float increment = 0.0f;
+    struct BACnetPropertyReference property = { 0 };
+
+    length = bacnet_unsigned_context_decode(
+        apdu + offset, (uint32_t)(apdu_size - offset), 0, &unsigned_value);
+    if (length <= 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
+    if ((uint64_t)unsigned_value > UINT32_MAX)
+        return AVIC_BACNET_COV_APDU_INVALID_PROCESS_ID;
+    offset += (size_t)length;
+
+    length = bacnet_object_id_context_decode(
+        apdu + offset, (uint32_t)(apdu_size - offset), 1,
+        &object_type, &object_instance);
+    if (length <= 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
+    offset += (size_t)length;
+
+    length = bacnet_boolean_context_decode(
+        apdu + offset, (uint32_t)(apdu_size - offset), 2, &confirmed);
+    if (length < 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
+    if (length > 0) offset += (size_t)length;
+
+    length = bacnet_unsigned_context_decode(
+        apdu + offset, (uint32_t)(apdu_size - offset), 3, &unsigned_value);
+    if (length < 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
+    if (length > 0) {
+        if ((uint64_t)unsigned_value > UINT32_MAX)
+            return AVIC_BACNET_COV_APDU_INVALID_LIFETIME;
+        offset += (size_t)length;
+    }
+
+    if (kind == AVIC_BACNET_COV_SUBSCRIBE_PROPERTY) {
+        length = bacnet_property_reference_context_decode(
+            apdu + offset, (uint32_t)(apdu_size - offset), 4, &property);
+        if (length <= 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
+        offset += (size_t)length;
+        length = bacnet_real_context_decode(
+            apdu + offset, (uint32_t)(apdu_size - offset), 5, &increment);
+        if (length < 0) return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
+        if (length > 0) offset += (size_t)length;
+    }
+    (void)object_type;
+    (void)object_instance;
+    (void)confirmed;
+    (void)property;
+    (void)increment;
+    return offset == apdu_size
+        ? AVIC_BACNET_COV_APDU_OK
+        : AVIC_BACNET_COV_APDU_TRAILING_DATA;
+}
 
 avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     avic_bacnet_cov_subscribe_kind_t kind,
@@ -27,6 +89,12 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
 
     memset(&decoded, 0, sizeof(decoded));
     memset(request, 0, sizeof(*request));
+
+    {
+        avic_bacnet_cov_apdu_status_t width_status =
+            validate_cov_integer_widths(service_request, service_length, kind);
+        if (width_status != AVIC_BACNET_COV_APDU_OK) return width_status;
+    }
 
     if (kind == AVIC_BACNET_COV_SUBSCRIBE_OBJECT) {
         consumed = cov_subscribe_decode_service_request(
