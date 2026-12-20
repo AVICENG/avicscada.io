@@ -798,6 +798,7 @@ mod tests {
             confirmed_notifications: false,
             source_revision,
             value: BacnetServerValue::Real(source_revision as f64),
+            time_remaining_seconds: 0,
         }
     }
 
