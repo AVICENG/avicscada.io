@@ -111,7 +111,7 @@ static void test_by_position_rpc_and_ack_round_trip(void)
     captured_request = NULL;
 }
 
-static void test_read_all_uses_niagara_position_one_cursor(void)
+static void test_read_all_uses_niagara_history_cursor(void)
 {
     BACNET_READ_RANGE_DATA request = { 0 };
     BACNET_READ_RANGE_DATA decoded_ack = { 0 };
