@@ -728,7 +728,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Prepared || self.bacnet_cov_delivery_store.is_some() {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        let (mut store, recovered) =
+        let (store, recovered) =
             BacnetCovDeliveryJournalStore::open(path, &self.station_id, now_monotonic_ms)
                 .map_err(|error| StationCovError::Persistence(format!("{error:?}")))?;
         self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
