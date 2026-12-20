@@ -1,5 +1,9 @@
 #include "bacnet_server_cov_apdu.h"
 
+/* Keep regression assertions active in Release/NDEBUG CI builds. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
