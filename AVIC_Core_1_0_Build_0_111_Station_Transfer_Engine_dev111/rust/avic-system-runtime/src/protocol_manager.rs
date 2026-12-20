@@ -340,6 +340,7 @@ impl DiscoveryReply {
                     source_driver_id: observation.source_driver_id,
                     protocol: ProtocolId(observation.protocol),
                     protocol_address: observation.protocol_address,
+                    // Worker payload cannot assert link provenance; trusted HostControl stamps it.
                     port_id: None,
                     origin: DeviceOrigin::Unknown,
                     observed_at_unix_ms: observation.observed_at_unix_ms,
