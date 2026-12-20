@@ -69,6 +69,15 @@ static int test_rejects_non_tty_descriptor(void)
 }
 #endif
 
+static int test_write_reports_zero_before_handle_validation(void)
+{
+    const uint8_t byte = 0x55u;
+    size_t written = (size_t)-1;
+    mstp_uart_status_t status = mstp_uart_write_all(
+        NULL, &byte, 1u, 10u, &written);
+    return status == MSTP_UART_INVALID_HANDLE && written == 0u ? 0 : 1;
+}
+
 int main(void)
 {
 #ifdef _WIN32
@@ -76,6 +85,7 @@ int main(void)
 #else
     int rc = test_rejects_non_tty_descriptor();
 #endif
+    if (rc == 0) rc = test_write_reports_zero_before_handle_validation();
     if (rc != 0) {
         fprintf(stderr, "mstp_uart_hal_tests failed: %d\n", rc);
         return rc;
