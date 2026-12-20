@@ -21,8 +21,9 @@ use avic_engineering_core::{
         BacnetScheduleValueKind as InferredBacnetScheduleValueKind,
     },
     bacnet_schedule_import::{
-        BacnetScheduleComponentKind, BacnetScheduleDetailsAccumulator,
-        BacnetScheduleImportBinding,
+        schedule_value_matches_component, BacnetScheduleComponentKind,
+        BacnetScheduleDetailsAccumulator, BacnetScheduleImportBinding,
+        BacnetSchedulePrimitiveValue,
     },
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
