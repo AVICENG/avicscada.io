@@ -29,6 +29,15 @@ FetchContent_Declare(
   GIT_SHALLOW FALSE
 )
 FetchContent_MakeAvailable(bacnet_stack)
+
+# Niagara-compatible segmented ComplexACK reassembly and extended string capacity.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetSegmentedAckPatch.cmake)
+if(BUILD_TESTING AND TARGET bacnet-stack)
+  target_compile_definitions(bacnet-stack PRIVATE AVIC_SEGMENTED_ACK_TESTING=1)
+endif()
+if(TARGET bacnet-stack)
+  target_compile_definitions(bacnet-stack PUBLIC MAX_CHARACTER_STRING_BYTES=4096)
+endif()
 if(UNIX AND NOT APPLE AND TARGET bacnet-stack)
   # Steve Karg's Linux port uses timezone and tm_gmtoff from glibc misc APIs.
   target_compile_definitions(bacnet-stack PRIVATE _DEFAULT_SOURCE)
@@ -50,7 +59,7 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/telemetry_batch.c src/telemetry_publisher.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_rpm_plan.c src/telemetry_batch.c src/telemetry_publisher.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
@@ -112,6 +121,36 @@ if(BUILD_TESTING)
       -fsanitize=address,undefined)
   endif()
   add_test(NAME bacnet-value-codec COMMAND avic-bacnet-value-codec-tests)
+
+  add_executable(avic-bacnet-rpm-plan-tests
+    tests/test_bacnet_rpm_plan.c
+    src/bacnet_rpm_plan.c)
+  target_include_directories(avic-bacnet-rpm-plan-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-rpm-plan-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-rpm-plan-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-rpm-plan COMMAND avic-bacnet-rpm-plan-tests)
+
+  add_executable(avic-bacnet-object-type-metadata-tests tests/test_object_type_metadata.c)
+  target_include_directories(avic-bacnet-object-type-metadata-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-object-type-metadata-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-object-type-metadata-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-object-type-metadata COMMAND avic-bacnet-object-type-metadata-tests)
+
+  add_executable(avic-bacnet-segmented-ack-tests tests/test_bacnet_segmented_ack.c)
+  target_include_directories(avic-bacnet-segmented-ack-tests PRIVATE ${bacnet_stack_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-segmented-ack-tests PRIVATE bacnet-stack)
+  if(MSVC)
+    target_compile_options(avic-bacnet-segmented-ack-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-segmented-ack-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-segmented-ack COMMAND avic-bacnet-segmented-ack-tests)
 
   add_executable(avic-bacnet-telemetry-batch-tests
     tests/test_telemetry_batch.c
