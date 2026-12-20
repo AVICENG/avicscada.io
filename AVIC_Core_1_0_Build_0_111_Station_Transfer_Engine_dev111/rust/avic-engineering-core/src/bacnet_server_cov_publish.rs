@@ -367,9 +367,10 @@ impl BacnetCovDeliveryQueue {
                 .queues
                 .values()
                 .any(|queue| queue.is_empty() || queue.len() > self.max_queue_size_per_endpoint)
-            || self.retry_state.iter().any(|(key, retry)| {
-                retry.attempts == 0 || !active_retry_keys.contains(key)
-            })
+            || self
+                .retry_state
+                .iter()
+                .any(|(key, retry)| retry.attempts == 0 || !active_retry_keys.contains(key))
         {
             return Err(BacnetCovQueueError::InvalidCapacity);
         }
