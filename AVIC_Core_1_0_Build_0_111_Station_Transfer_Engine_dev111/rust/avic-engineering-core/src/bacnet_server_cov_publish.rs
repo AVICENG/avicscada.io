@@ -392,7 +392,7 @@ mod tests {
         .unwrap()
         .remove(0);
         let renewed = subscriptions.get_mut(&item.key()).unwrap();
-        renewed.renew(1, 2_001, 120, 4).unwrap();
+        renewed.renew(1, 2_001, 120, false, None, 4).unwrap();
         assert_eq!(
             acknowledge_cov_delivery(&mut subscriptions, &mut state, &candidate, 4),
             Err(BacnetCovPublishError::UnknownOrStaleSubscription)
