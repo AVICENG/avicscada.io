@@ -857,7 +857,10 @@ pub fn validate_station_document(
         // Calendar on the same BACnet Device; name-based matching is forbidden.
         for schedule in &station.bacnet_schedules {
             for event in &schedule.exception_events {
-                let Some(period) = event.get("period") else {
+                let Some(period) = event
+                    .get("period")
+                    .or_else(|| event.pointer("/typed_value/value/period"))
+                else {
                     continue;
                 };
                 if period.get("kind").and_then(serde_json::Value::as_str)
