@@ -2049,6 +2049,10 @@ mod tests {
             result,
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_BUFFER_SIZE
         )));
+        assert!(required.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_STOP_WHEN_FULL
+        )));
         assert!(!required.results.iter().any(|result| matches!(
             result,
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_DESCRIPTION
@@ -2068,7 +2072,7 @@ mod tests {
             result,
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_DESCRIPTION
         )));
-        assert!(optional.results.iter().any(|result| matches!(
+        assert!(!optional.results.iter().any(|result| matches!(
             result,
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_STOP_WHEN_FULL
         )));
