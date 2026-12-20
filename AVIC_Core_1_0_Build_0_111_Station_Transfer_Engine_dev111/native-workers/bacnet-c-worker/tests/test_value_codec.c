@@ -1,6 +1,7 @@
 #include "value_codec.h"
 
 #include "bacnet/bacapp.h"
+#include "bacnet/calendar_entry.h"
 
 #include <stdbool.h>
 #include <stdio.h>
