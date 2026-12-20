@@ -574,6 +574,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
             &write_frame,
             &write_binding,
             1,
+            1,
             write_payload,
             Duration::from_secs(12),
         )
