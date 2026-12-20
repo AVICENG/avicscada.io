@@ -1728,8 +1728,6 @@ static json_t *read_schedule_discovery_property(
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_WEEKLY_SCHEDULE) {
         decoded = avic_bacnet_decode_weekly_schedule_property(raw, raw_length);
-    } else if (object_type == OBJECT_CALENDAR && property_id == PROP_DATE_LIST) {
-        decoded = avic_bacnet_decode_calendar_entry_value(raw, raw_length);
     } else {
         decoded = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
     }
@@ -2256,7 +2254,7 @@ static json_t *do_read_calendar_details(
                 (uint32_t)object_value, PROP_DATE_LIST,
                 (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
                 raw, sizeof(raw), &raw_length)) {
-            typed = avic_bacnet_decode_application_value(raw, raw_length);
+            typed = avic_bacnet_decode_calendar_entry_value(raw, raw_length);
             if (typed && json_is_object(typed)) json_object_del(typed, "raw_hex");
         }
         json_t *record = json_pack("{s:i,s:s}",
