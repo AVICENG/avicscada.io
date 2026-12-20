@@ -35,9 +35,7 @@ pub enum BacnetConfigContractError {
 
 /// Niagara reads the device extension's semicolon-delimited configTypes,
 /// resolves each BTypeSpec, and excludes BacnetDeviceObject. Preserve order.
-pub fn bacnet_config_new_types(
-    type_specs: &str,
-) -> Result<Vec<String>, BacnetConfigContractError> {
+pub fn bacnet_config_new_types(type_specs: &str) -> Result<Vec<String>, BacnetConfigContractError> {
     if type_specs.len() > MAX_CONFIG_TYPE_SPECS_BYTES {
         return Err(BacnetConfigContractError::TypeSpecsTooLarge);
     }
@@ -58,8 +56,12 @@ pub fn bacnet_config_new_types(
         if parts.next().is_some()
             || module.is_empty()
             || type_name.is_empty()
-            || !module.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            || !type_name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || !module
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            || !type_name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
         {
             return Err(BacnetConfigContractError::InvalidTypeSpec);
         }
