@@ -7530,6 +7530,21 @@ mod real_http_e2e {
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
     }
 
+    struct PrivateStateDir {
+        _dir: TempDir,
+        worker_root: PathBuf,
+    }
+
+    impl Drop for PrivateStateDir {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(
+                &self.worker_root,
+                fs::Permissions::from_mode(0o700),
+            );
+        }
+    }
+
     fn wait_until_running(supervisor: &mut WorkerSupervisor, worker_id: &str) {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -7562,7 +7577,7 @@ mod real_http_e2e {
         worker_path: PathBuf,
         simulator_path: PathBuf,
         interface_name: &str,
-    ) -> (WorkerSupervisor, String, ChildGuard, TempDir) {
+    ) -> (WorkerSupervisor, String, ChildGuard, PrivateStateDir) {
         let simulator = ChildGuard(
             Command::new(simulator_path)
                 .arg(DEVICE_INSTANCE.to_string())
@@ -7661,6 +7676,7 @@ mod real_http_e2e {
         let mut supervisor = WorkerSupervisor::new();
         supervisor.start(prepared.spec).expect("start real C Worker");
         wait_until_running(&mut supervisor, &worker_id);
+        let state_dir = PrivateStateDir { _dir: state_dir, worker_root };
         (supervisor, worker_id, simulator, state_dir)
     }
 
@@ -7779,6 +7795,18 @@ mod real_http_e2e {
         assert_eq!(objects.len() as u64, expected_count, "no Object_List omissions");
         assert_eq!(names.len(), objects.len(), "one Object_Name result per object");
         assert_eq!(result["object_count"].as_u64(), Some(expected_count));
+        assert_eq!(objects.len() as u64, expected_count);
+        assert!(objects.iter().any(|object|
+            object["object_type"].as_u64() == Some(8)
+                && object["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
+        ), "the discovered Device object must remain in Object_List");
+        for (index, object) in objects.iter().enumerate() {
+            assert_eq!(
+                object["array_index"].as_u64(),
+                Some(index as u64 + 1),
+                "Object_List array indexes must be contiguous and ordered"
+            );
+        }
         assert_eq!(result["complete"].as_bool(), Some(true));
         assert!(result["pages_collected"].as_u64().unwrap_or(0) >= 1);
 
@@ -7795,9 +7823,32 @@ mod real_http_e2e {
             assert!(object_keys.contains(&key), "Object_Name references an unknown object: {key:?}");
             assert_eq!(item["property_id"].as_u64(), Some(77));
             assert_eq!(item["array_index"].as_u64(), Some(4294967295));
+            assert_eq!(item["status"].as_str(), Some("success"));
+            assert!(item["typed_value"]["value"].as_str().is_some(),
+                "every learned Object_Name must be a typed string");
         }
         assert_eq!(name_keys.len(), object_keys.len(), "Object_Name coverage must be exact");
-        assert!(!properties.is_empty(), "normal Learn must return discovery properties");
+
+        let mut property_keys = BTreeSet::new();
+        for item in properties {
+            let object = &item["object"];
+            let key = (
+                object["object_type"].as_u64().expect("property object type"),
+                object["object_instance"].as_u64().expect("property object instance"),
+            );
+            assert!(object_keys.contains(&key),
+                "discovery property references an unknown object: {key:?}");
+            let property_id = item["property_id"].as_u64().expect("discovery property id");
+            let array_index = item["array_index"].as_u64().expect("discovery property array index");
+            assert!(property_keys.insert((key.0, key.1, property_id, array_index)),
+                "duplicate discovery property row: {key:?}, property {property_id}");
+        }
+        assert!(properties.iter().any(|item|
+            item["object"]["object_type"].as_u64() == Some(8)
+                && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
+                && item["property_id"].as_u64() == Some(28)
+                && item["status"].as_str() == Some("success")
+        ), "Device Description must be present in the Niagara discovery-property phase");
 
         let requests = client.requests.lock().unwrap().clone();
         assert!(!requests.is_empty(), "HTTP Learn must reach the real C Worker");
