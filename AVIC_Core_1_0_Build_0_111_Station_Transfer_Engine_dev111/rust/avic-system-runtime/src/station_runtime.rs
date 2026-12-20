@@ -1753,7 +1753,8 @@ impl StationRuntime {
                             / 1_000
                     })
                     .unwrap_or(0)
-                    .min(u32::MAX as u64) as u32;
+                    .min(u32::MAX as u64)
+                    as u32;
                 return Ok(Some(lease));
             }
             let _ = self.bacnet_cov_delivery_queue.complete(lease.delivery_id);
@@ -2112,7 +2113,9 @@ mod tests {
         assert_eq!(lease.candidate.subscriber, subscriber);
         assert!(!lease.candidate.confirmed_notifications);
         assert_eq!(lease.attempt, 1);
-        runtime.complete_bacnet_cov_delivery(lease.delivery_id).unwrap();
+        runtime
+            .complete_bacnet_cov_delivery(lease.delivery_id)
+            .unwrap();
     }
 
     #[test]
