@@ -42,7 +42,6 @@ fn bacnet_sequence_at_or_after(candidate: u64, reference: u64) -> bool {
     candidate == reference || bacnet_sequence_after(candidate, reference)
 }
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetLogTimestamp {
@@ -420,9 +419,11 @@ impl BacnetHistoryBuffer {
         }
         let reference = u64::from(reference);
         if count > 0 {
-            let Some(start) = self.records.iter().position(|record| {
-                bacnet_sequence_at_or_after(record.sequence_number, reference)
-            }) else {
+            let Some(start) = self
+                .records
+                .iter()
+                .position(|record| bacnet_sequence_at_or_after(record.sequence_number, reference))
+            else {
                 return Ok(Vec::new());
             };
             Ok(self
@@ -441,9 +442,11 @@ impl BacnetHistoryBuffer {
                 - (offset % BACNET_MAX_SEQUENCE_NUMBER))
                 % BACNET_MAX_SEQUENCE_NUMBER)
                 + 1;
-            let Some(start) = self.records.iter().position(|record| {
-                bacnet_sequence_at_or_after(record.sequence_number, target)
-            }) else {
+            let Some(start) = self
+                .records
+                .iter()
+                .position(|record| bacnet_sequence_at_or_after(record.sequence_number, target))
+            else {
                 return Ok(Vec::new());
             };
             Ok(self
@@ -460,9 +463,15 @@ impl BacnetHistoryBuffer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BacnetHistoryRangeReference {
-    ByPosition { reference_index: u32 },
-    BySequence { reference_sequence_number: u32 },
-    ByTime { reference_time: BacnetLogTimestamp },
+    ByPosition {
+        reference_index: u32,
+    },
+    BySequence {
+        reference_sequence_number: u32,
+    },
+    ByTime {
+        reference_time: BacnetLogTimestamp,
+    },
     /// BACnet ReadAll (-1) is a distinct Niagara local-history operation.
     ReadAll,
 }
@@ -635,14 +644,10 @@ impl BacnetHistoryRuntimeTable {
             ),
             _ => (
                 records.iter().any(|record| {
-                    oldest_timestamp.is_some_and(|oldest| {
-                        timestamp_key(record.timestamp) == oldest
-                    })
+                    oldest_timestamp.is_some_and(|oldest| timestamp_key(record.timestamp) == oldest)
                 }),
                 records.iter().any(|record| {
-                    newest_timestamp.is_some_and(|newest| {
-                        timestamp_key(record.timestamp) == newest
-                    })
+                    newest_timestamp.is_some_and(|newest| timestamp_key(record.timestamp) == newest)
                 }),
             ),
         };
@@ -814,7 +819,9 @@ mod tests {
             b.append(item).unwrap();
         }
         assert_eq!(
-            b.read_range_all().unwrap().iter()
+            b.read_range_all()
+                .unwrap()
+                .iter()
                 .map(|record| record.sequence_number)
                 .collect::<Vec<_>>(),
             vec![1, 2, 3]
@@ -827,12 +834,14 @@ mod tests {
             item.timestamp.minute = 30 + n as u8;
             buffer.append(item).unwrap();
         }
-        let ack = table.read_range(BacnetHistoryReadRangeRequest {
-            object_type: 20,
-            object_instance: 9,
-            reference: BacnetHistoryRangeReference::ReadAll,
-            count: 0,
-        }).unwrap();
+        let ack = table
+            .read_range(BacnetHistoryReadRangeRequest {
+                object_type: 20,
+                object_instance: 9,
+                reference: BacnetHistoryRangeReference::ReadAll,
+                count: 0,
+            })
+            .unwrap();
         assert_eq!(ack.item_count, 3);
         assert!(ack.first_item);
         assert!(ack.last_item);
@@ -1123,13 +1132,19 @@ mod tests {
             b.append(record(sequence, sequence as f64)).unwrap();
         }
         assert_eq!(
-            b.read_range_by_position(1, 2).unwrap()
-                .iter().map(|record| record.sequence_number).collect::<Vec<_>>(),
+            b.read_range_by_position(1, 2)
+                .unwrap()
+                .iter()
+                .map(|record| record.sequence_number)
+                .collect::<Vec<_>>(),
             vec![3, 4]
         );
         assert_eq!(
-            b.read_range_by_position(2, -2).unwrap()
-                .iter().map(|record| record.sequence_number).collect::<Vec<_>>(),
+            b.read_range_by_position(2, -2)
+                .unwrap()
+                .iter()
+                .map(|record| record.sequence_number)
+                .collect::<Vec<_>>(),
             vec![3, 4]
         );
     }
@@ -1245,7 +1260,9 @@ mod tests {
             .read_range(BacnetHistoryReadRangeRequest {
                 object_type: 20,
                 object_instance: 9,
-                reference: BacnetHistoryRangeReference::ByPosition { reference_index: 99 },
+                reference: BacnetHistoryRangeReference::ByPosition {
+                    reference_index: 99,
+                },
                 count: 10,
             })
             .unwrap();
