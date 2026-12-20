@@ -806,19 +806,25 @@ pub fn validate_station_document(
         }
 
         // Calendar IDs and BACnet object identity are Station-scoped.
+        let mut calendar_object_ids = BTreeSet::new();
         for calendar in &station.bacnet_calendars {
             validate_identity(&mut ids, &calendar.id, &calendar.name, calendar.revision)?;
             if calendar.device_instance > 4_194_302
                 || calendar.object_instance > 4_194_302
                 || calendar.entries.len() > 512
+                || !calendar_object_ids.insert((
+                    calendar.driver_id.as_str(),
+                    calendar.device_id.as_str(),
+                    calendar.device_instance,
+                    calendar.object_instance,
+                ))
                 || calendar
                     .description
                     .as_ref()
-                    .is_some_and(|value| value.len() > 4096)
-                || calendar.entries.iter().any(|value| {
-                    !valid_bacnet_calendar_entry(value)
-                        || serde_json::to_vec(value).map_or(true, |bytes| bytes.len() > 1_048_576)
-                })
+                    .is_some_and(|value| value.len() > 4096 || value.chars().any(char::is_control))
+                || calendar.entries.iter().any(|value| !valid_bacnet_calendar_entry(value))
+                || serde_json::to_vec(&calendar.entries)
+                    .map_or(true, |bytes| bytes.len() > 1_048_576)
             {
                 return Err(StationModelError::InvalidBacnetCalendar(
                     calendar.id.clone(),
