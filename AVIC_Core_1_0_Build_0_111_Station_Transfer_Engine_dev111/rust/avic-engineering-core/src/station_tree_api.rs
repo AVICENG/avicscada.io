@@ -2040,8 +2040,10 @@ mod tests {
                             protocol_address: "device:1001".into(),
                             origin: crate::station_model::DeviceOrigin::Unknown,
                             verified_identity: None,
-                        }],
-                    }],
+                            port_id: None,
+}],
+                        bacnet_ports: vec![],
+}],
                 }],
                 points: vec![
                     Point {
@@ -2062,7 +2064,8 @@ mod tests {
                             source_binding: "analog-input:1/present-value".into(),
                         },
                         quality_semantics: QualitySemantics::ReportedBySource,
-                    },
+                        bacnet_proxy: None,
+},
                     Point {
                         id: "virtual-mode".into(),
                         name: "Occupied Mode".into(),
@@ -2076,7 +2079,8 @@ mod tests {
                         access: PointAccess::ReadWrite,
                         owner: PointOwner::Virtual,
                         quality_semantics: QualitySemantics::NotProvidedBySource,
-                    },
+                        bacnet_proxy: None,
+},
                     Point {
                         id: "derived-setpoint".into(),
                         name: "Supply Air Setpoint".into(),
@@ -2094,9 +2098,11 @@ mod tests {
                             port_id: "out".into(),
                         },
                         quality_semantics: QualitySemantics::DerivedFromInputs,
-                    },
+                        bacnet_proxy: None,
+},
                 ],
-            }],
+                bacnet_schedules: vec![],
+}],
             discovery_inbox: vec![DiscoveryObservation {
                 id: "observation-a".into(),
                 source_driver_id: "driver-a".into(),
@@ -2111,7 +2117,8 @@ mod tests {
                     value: "123".into(),
                     source: "bacnet-i-am".into(),
                 }],
-            }],
+                port_id: None,
+}],
         }
     }
 
