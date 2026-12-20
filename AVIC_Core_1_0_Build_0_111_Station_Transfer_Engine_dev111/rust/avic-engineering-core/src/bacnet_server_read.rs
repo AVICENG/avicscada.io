@@ -397,14 +397,18 @@ fn read_file_property(
             u32::try_from(file.file_size).map_err(|_| BacnetReadPropertyError::ValueOutOfRange)?,
         )),
         PROP_READ_ONLY => Ok(BacnetReadPropertyValue::Boolean(file.read_only)),
+        // File_Type, File_Size, Modification_Date, Archive, Read_Only and
+        // File_Access_Method are required File properties. Only Description
+        // is optional in this descriptor contract.
         PROP_PROPERTY_LIST => array_element(
-            [PROP_READ_ONLY, PROP_DESCRIPTION]
-                .into_iter()
-                .filter(|property| {
-                    (*property != PROP_DESCRIPTION || !file.description.is_empty())
-                })
-                .map(BacnetReadPropertyValue::Unsigned)
-                .collect(),
+            if file.description.is_empty() {
+                Vec::new()
+            } else {
+                vec![PROP_DESCRIPTION]
+            }
+            .into_iter()
+            .map(BacnetReadPropertyValue::Unsigned)
+            .collect(),
             request.array_index,
         ),
         _ => Err(BacnetReadPropertyError::UnknownProperty),
@@ -1514,7 +1518,7 @@ mod tests {
         assert_eq!(
             read(PROP_PROPERTY_LIST),
             BacnetReadPropertyValue::Array(
-                [PROP_READ_ONLY, PROP_DESCRIPTION]
+                [PROP_DESCRIPTION]
                     .into_iter()
                     .map(BacnetReadPropertyValue::Unsigned)
                     .collect()
@@ -1531,7 +1535,7 @@ mod tests {
             )
             .unwrap()
             .value,
-            BacnetReadPropertyValue::Unsigned(2)
+            BacnetReadPropertyValue::Unsigned(1)
         );
         assert_eq!(
             read_property(
@@ -1544,7 +1548,7 @@ mod tests {
             )
             .unwrap()
             .value,
-            BacnetReadPropertyValue::Unsigned(PROP_READ_ONLY)
+            BacnetReadPropertyValue::Unsigned(PROP_DESCRIPTION)
         );
         assert_eq!(
             read_property(
