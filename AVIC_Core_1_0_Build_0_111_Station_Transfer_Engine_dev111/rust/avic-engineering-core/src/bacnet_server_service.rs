@@ -7,9 +7,11 @@
 //! device snapshot and trusted principal context obtained from Rust session
 //! state; neither is accepted from a BACnet packet.
 //!
-//! This module does not claim that the current C Worker has registered these
-//! server handlers or that APDU transport is enabled. That wiring is a
-//! separate integration step and must preserve the same trust boundary.
+//! The BACnet C Worker registers inbound ReadProperty, ReadPropertyMultiple,
+//! WriteProperty and WritePropertyMultiple handlers from its server-service
+//! module during stack startup. This Rust dispatcher remains the authority
+//! boundary; the C Worker only decodes APDUs, forwards typed requests and
+//! encodes the returned ACK/Error.
 
 use serde::{Deserialize, Serialize};
 
