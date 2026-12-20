@@ -649,10 +649,21 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         u16::from_be_bytes([packet[2], packet[3]]) as usize,
         packet_len
     );
-    assert_eq!(&packet[4..6], &[0x01, 0x00], "BACnet NPDU");
-    assert_eq!(packet[6] & 0xf0, 0x00, "Confirmed Request APDU");
-    let invoke_id = packet[8];
-    let service_choice = packet[9];
+    assert_eq!(packet[4], 0x01, "BACnet NPDU version");
+    assert_eq!(
+        packet[5] & 0xc0,
+        0,
+        "unicast NPDU must not carry DNET/SNET routing fields"
+    );
+    assert_eq!(packet[5] & 0x03, 0, "reserved NPDU control bits");
+    let apdu_offset = 6;
+    assert_eq!(
+        packet[apdu_offset] & 0xf0,
+        0x00,
+        "Confirmed Request APDU"
+    );
+    let invoke_id = packet[apdu_offset + 2];
+    let service_choice = packet[apdu_offset + 3];
     assert_eq!(
         service_choice, 2,
         "Confirmed COV Notification service choice"
