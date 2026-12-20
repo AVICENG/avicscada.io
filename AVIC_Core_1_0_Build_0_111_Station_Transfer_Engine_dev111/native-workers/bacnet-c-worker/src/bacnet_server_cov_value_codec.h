@@ -3,6 +3,7 @@
 
 #include <jansson.h>
 #include "bacnet/bacdef.h"
+#include "bacnet/bacapp.h"
 
 int avic_bacnet_cov_decode_value(
     json_t *source,
