@@ -32,6 +32,7 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet_server_file_service.h"
 #include "bacnet_server_cov_service.h"
 #include "bacnet_server_cov_transport.h"
+#include "bacnet_server_cov_worker.h"
 #include "bacnet/rp.h"
 #include "bacnet/rpm.h"
 #include "bacnet/readrange.h"
@@ -702,6 +703,7 @@ static void stop_stack(worker_t *w) {
     avic_bacnet_server_file_service_set_publisher(NULL);
     avic_bacnet_server_cov_service_set_publisher(NULL);
     avic_bacnet_cov_transport_reset();
+    avic_bacnet_cov_worker_reset();
     (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0;
 }
 static int valid_bacnet_discover_keys(json_t *payload) {
@@ -3937,6 +3939,9 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
         uint16_t received = datalink_receive(&source, rx, MAX_MPDU, 0);
         if (received > 0) npdu_handler(&source, rx, received);
         tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        avic_bacnet_cov_transport_tick();
+        if (w->telemetry && !avic_bacnet_cov_worker_pump(
+                w->telemetry, w->device_instance, now_ms)) return 0;
         *maintenance_ms += delta_ms;
         while (*maintenance_ms >= 1000u) {
             datalink_maintenance_timer(1u);
