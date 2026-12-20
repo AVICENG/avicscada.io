@@ -453,6 +453,21 @@ impl WorkerRegistry {
         {
             return Err(permission("WorkerProfile template trust binding changed"));
         }
+        if descriptor
+            .config
+            .get("protocol")
+            .and_then(serde_json::Value::as_str)
+            == Some("bacnet-ip")
+            && !template
+                .spec
+                .expected_identity
+                .capabilities
+                .contains("point.write")
+        {
+            return Err(permission(
+                "BACnet WorkerProfile template must pin the point.write capability",
+            ));
+        }
 
         let worker_id = instance_worker_uuid(
             &descriptor.installation_id,
