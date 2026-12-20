@@ -3,7 +3,7 @@ name = "avic-engineering-api"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Authenticated HTTP router for the AVIC Tree and scoped discovery commands"
+description = "Authenticated HTTP router for the AVIC Rust Engineering Core"
 
 [dependencies]
 avic-engineering-core = { path = "../avic-engineering-core" }
