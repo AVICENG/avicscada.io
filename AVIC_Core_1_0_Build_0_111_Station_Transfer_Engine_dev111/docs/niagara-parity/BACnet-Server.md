@@ -637,7 +637,7 @@ as one durable unit.
 ## ReadRange APDU/RPC bridge
 
 - The BACnet C Worker now registers a confirmed ReadRange handler alongside AtomicReadFile and AtomicWriteFile. It decodes the request with the pinned BACnet Stack codec and sends a typed `read_range` RPC to the Rust Station dispatcher.
-- Rust ReadRange ACK metadata now carries `first_item` and `last_item` derived by comparing the selected records with the actual Station buffer boundaries. C sets BACnet ResultFlags from that Station metadata and sets MORE_ITEMS if the bounded APDU payload cannot carry every returned record.
+- Rust ReadRange ACK metadata carries `first_item` and `last_item` derived from the minimum and maximum history timestamps, matching Niagara's history database boundaries even when Station samples arrive out of timestamp order. C sets BACnet ResultFlags from that metadata and sets MORE_ITEMS if the bounded APDU payload cannot carry every returned record.
 - C encodes TrendLog (object type 20) LogRecord values using the BACnet LogRecord wire structure: context DateTime [0], LogDatum [1], optional StatusFlags [2]. The supported primitive Datum variants are Null, Boolean, Real, Enumerated, Unsigned and Signed.
 - This bridge deliberately fails closed for TrendLogMultiple (27) and unsupported/text Datum values: their distinct BACnet LogMultipleRecord/reference structure is not approximated by a TrendLog LogRecord. TrendLogMultiple returns a Services/Other error until its reference/value sequence is implemented.
 - ReadRange by-sequence 32-bit wrap-around parity, production Station history ingestion, and an independent BACnet/IP client round trip remain to be verified.
