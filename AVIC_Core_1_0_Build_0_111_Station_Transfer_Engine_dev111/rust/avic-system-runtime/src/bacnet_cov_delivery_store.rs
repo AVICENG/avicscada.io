@@ -208,6 +208,11 @@ impl BacnetCovDeliveryJournalStore {
         {
             return Err(BacnetCovDeliveryStoreError::InvalidConfiguration);
         }
+        // Also lock the journal inode for rolling-upgrade compatibility with
+        // earlier binaries that only acquired this lock and know nothing of
+        // the stable sidecar lock.
+        FileExt::try_lock_exclusive(&file)
+            .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -404,10 +409,16 @@ impl BacnetCovDeliveryJournalStore {
         let temp_path = compaction_temp_path(&self.path);
         let result = (|| {
             let mut temp = OpenOptions::new()
+                .read(true)
                 .write(true)
                 .create_new(true)
                 .open(&temp_path)
                 .map_err(|error| ioerr("create_compaction_temp", error))?;
+            // Lock the replacement inode before it becomes the journal path.
+            // This preserves compatibility with old binaries that lock only
+            // the journal file and closes the rename-to-relock race.
+            FileExt::try_lock_exclusive(&temp)
+                .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -420,17 +431,13 @@ impl BacnetCovDeliveryJournalStore {
             }
             temp.sync_all()
                 .map_err(|error| ioerr("sync_compaction_temp", error))?;
-            drop(temp);
             atomic_replace(&temp_path, &self.path)?;
             sync_parent_directory(&self.path)?;
-            self.file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&self.path)
-                .map_err(|error| ioerr("reopen_compacted_journal", error))?;
-            self.file
-                .seek(SeekFrom::End(0))
+            temp.seek(SeekFrom::End(0))
                 .map_err(|error| ioerr("seek_compacted_journal", error))?;
+            // Swapping the locked handle retains the inode lock on the new
+            // journal before releasing the old journal inode.
+            self.file = temp;
             Ok(())
         })();
         if result.is_err() {
