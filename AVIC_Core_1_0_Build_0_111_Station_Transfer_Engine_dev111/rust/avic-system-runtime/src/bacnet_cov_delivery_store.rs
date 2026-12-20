@@ -118,6 +118,32 @@ fn atomic_replace(source: &Path, destination: &Path) -> Result<(), BacnetCovDeli
     Ok(())
 }
 
+fn open_journal_file(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // MoveFileExW(REPLACE_EXISTING) requires every open handle to the
+        // destination to have granted delete sharing, not merely released
+        // its byte-range lock. Keep the handle usable while the stable
+        // sidecar lock protects the journal across atomic replacement.
+        options.share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004);
+    }
+    options.open(path)
+}
+
+fn create_compaction_file(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0x0000_0001 | 0x0000_0002 | 0x0000_0004);
+    }
+    options.open(path)
+}
+
 fn wall_clock_unix_ms() -> Result<u64, BacnetCovDeliveryStoreError> {
     let duration = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -193,13 +219,8 @@ impl BacnetCovDeliveryJournalStore {
                 .map_err(|error| ioerr("secure_lock", error))?;
         }
 
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(|error| ioerr("open", error))?;
+        let mut file =
+            open_journal_file(&path).map_err(|error| ioerr("open", error))?;
         if !file
             .metadata()
             .map_err(|error| ioerr("metadata", error))?
@@ -407,11 +428,7 @@ impl BacnetCovDeliveryJournalStore {
     pub fn compact(&mut self) -> Result<(), BacnetCovDeliveryStoreError> {
         let temp_path = compaction_temp_path(&self.path);
         let result = (|| {
-            let mut temp = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .open(&temp_path)
+            let mut temp = create_compaction_file(&temp_path)
                 .map_err(|error| ioerr("create_compaction_temp", error))?;
             // Lock the replacement inode before it becomes the journal path.
             // This preserves compatibility with old binaries that lock only
