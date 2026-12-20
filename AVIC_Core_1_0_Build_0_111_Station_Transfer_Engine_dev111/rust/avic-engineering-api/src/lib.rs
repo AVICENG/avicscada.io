@@ -11,6 +11,7 @@
 //! performs synchronous filesystem reads on Tokio's blocking pool.
 
 use avic_engineering_core::{
+    bacnet_calendar_import::{BacnetCalendarImportAccumulator, BacnetCalendarImportBinding},
     bacnet_manager_contract::{
         infer_bacnet_schedule_value_kind,
         niagara_point_manager_parity::{
@@ -18,13 +19,13 @@ use avic_engineering_core::{
         },
         BacnetScheduleValueKind as InferredBacnetScheduleValueKind,
     },
-    bacnet_calendar_import::{BacnetCalendarImportAccumulator, BacnetCalendarImportBinding},
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{
-        bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetProxyExt, BacnetSchedule,
-        BacnetScheduleValueKind, DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind,
-        Point, PointOwner, PointValueType, QualitySemantics, ScalarType, UnitDimension,
+        bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetProxyExt,
+        BacnetSchedule, BacnetScheduleValueKind, DiscoveryObservation, DriverInstance,
+        DriverManifest, NetworkKind, Point, PointOwner, PointValueType, QualitySemantics,
+        ScalarType, UnitDimension,
     },
     transactional_engineering_store::{
         BacnetScheduleCalendarAcceptanceBatch, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
@@ -2430,12 +2431,15 @@ async fn import_bacnet_schedule(
             || calendar.calendar_name.len() > 256
             || calendar.calendar_name.chars().any(char::is_control)
             || calendar.object_instance > 4_194_302
-            || calendar.description.as_ref().is_some_and(|value| {
-                value.len() > 4096 || value.chars().any(char::is_control)
-            })
+            || calendar
+                .description
+                .as_ref()
+                .is_some_and(|value| value.len() > 4096 || value.chars().any(char::is_control))
             || !calendar_instances.insert(calendar.object_instance)
         {
-            return Err(ApiError::BadRequest("Invalid BACnet Calendar import candidate"));
+            return Err(ApiError::BadRequest(
+                "Invalid BACnet Calendar import candidate",
+            ));
         }
     }
     if request.calendars.len() > 512
@@ -2476,7 +2480,9 @@ async fn import_bacnet_schedule(
     let actor = principal.subject;
     let transaction_id = request.transaction_id.clone();
     let accepted_schedule_id = request.schedule_id.clone();
-    let accepted_calendar_ids = request.calendars.iter()
+    let accepted_calendar_ids = request
+        .calendars
+        .iter()
         .map(|calendar| calendar.calendar_id.clone())
         .collect::<Vec<_>>();
     let task = task::spawn_blocking(move || {
@@ -2794,7 +2800,8 @@ async fn import_bacnet_schedule(
                 candidate.calendar_name.clone(),
                 1,
                 candidate.description.clone(),
-            ).map_err(|_| ApiError::BadRequest("Invalid BACnet Calendar import identity"))?;
+            )
+            .map_err(|_| ApiError::BadRequest("Invalid BACnet Calendar import identity"))?;
             let mut offset = 0u32;
             let mut complete = false;
             for _ in 0..=32 {
@@ -2815,20 +2822,26 @@ async fn import_bacnet_schedule(
                     }),
                     Duration::from_secs(240),
                 )?;
-                if envelope.get("worker_id").and_then(serde_json::Value::as_str)
-                        != Some(worker_id.as_str())
-                    || envelope.get("runtime_generation").and_then(serde_json::Value::as_u64)
+                if envelope
+                    .get("worker_id")
+                    .and_then(serde_json::Value::as_str)
+                    != Some(worker_id.as_str())
+                    || envelope
+                        .get("runtime_generation")
+                        .and_then(serde_json::Value::as_u64)
                         != Some(runtime_generation)
                 {
                     return Err(ApiError::Conflict);
                 }
                 let page = envelope.get("result").ok_or(ApiError::Unavailable)?;
-                complete = accumulator.push_worker_page(page)
+                complete = accumulator
+                    .push_worker_page(page)
                     .map_err(|_| ApiError::Unavailable)?;
                 if complete {
                     break;
                 }
-                offset = page.get("entry_next_offset")
+                offset = page
+                    .get("entry_next_offset")
                     .and_then(serde_json::Value::as_u64)
                     .and_then(|value| u32::try_from(value).ok())
                     .filter(|next| *next > offset && *next <= 512)
@@ -2853,9 +2866,7 @@ async fn import_bacnet_schedule(
             schedules: vec![schedule],
         };
         store
-            .accept_bacnet_schedule_calendar_batch(
-                &transaction_id, &accepted, &actor, &registry,
-            )
+            .accept_bacnet_schedule_calendar_batch(&transaction_id, &accepted, &actor, &registry)
             .map_err(|_| ApiError::Conflict)
     });
     match time::timeout(Duration::from_secs(1800), task).await {
@@ -2884,8 +2895,12 @@ async fn import_bacnet_calendar(
     Json(request): Json<BacnetCalendarImportCommand>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     for id in [
-        &project_id, &application_id, &station_id, &driver_id,
-        &request.device_id, &request.calendar_id,
+        &project_id,
+        &application_id,
+        &station_id,
+        &driver_id,
+        &request.device_id,
+        &request.calendar_id,
     ] {
         validate_id(id)?;
     }
@@ -2895,24 +2910,32 @@ async fn import_bacnet_calendar(
     require_project_or_station_access(&principal, &project_id, &station_id)?;
     if request.transaction_id.trim().is_empty()
         || request.transaction_id.len() > 128
-        || request.transaction_id.bytes().any(|byte| byte.is_ascii_control())
+        || request
+            .transaction_id
+            .bytes()
+            .any(|byte| byte.is_ascii_control())
         || request.calendar_name.trim().is_empty()
         || request.calendar_name.len() > 256
         || request.calendar_name.chars().any(char::is_control)
         || request.device_instance > 4_194_302
         || request.object_instance > 4_194_302
-        || request.description.as_ref().is_some_and(|value| {
-            value.len() > 4096 || value.chars().any(char::is_control)
-        })
+        || request
+            .description
+            .as_ref()
+            .is_some_and(|value| value.len() > 4096 || value.chars().any(char::is_control))
     {
-        return Err(ApiError::BadRequest("Invalid BACnet Calendar import command"));
+        return Err(ApiError::BadRequest(
+            "Invalid BACnet Calendar import command",
+        ));
     }
     let key = SupervisorStationKey {
         project_id: project_id.clone(),
         application_id: application_id.clone(),
         station_id: station_id.clone(),
     };
-    let supervisor_entry = state.supervisors.get(&key)
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
     if !principal.can_read_installation(&supervisor_entry.installation_id) {
@@ -2926,32 +2949,48 @@ async fn import_bacnet_calendar(
     let transaction_id = request.transaction_id.clone();
     let accepted_calendar_id = request.calendar_id.clone();
     let task = task::spawn_blocking(move || {
-        let (generation, snapshot, _) = store.load_current(&registry)
+        let (generation, snapshot, _) = store
+            .load_current(&registry)
             .map_err(|_| ApiError::Conflict)?
             .ok_or(ApiError::Conflict)?;
         if snapshot.project.id != project_id {
             return Err(ApiError::Conflict);
         }
-        let application = snapshot.project.applications.iter()
+        let application = snapshot
+            .project
+            .applications
+            .iter()
             .find(|item| item.id == application_id)
             .ok_or(ApiError::Conflict)?;
-        let document = snapshot.stations.iter()
+        let document = snapshot
+            .stations
+            .iter()
             .find(|item| item.application_id == application_id)
             .ok_or(ApiError::Conflict)?;
-        let station = document.stations.iter()
+        let station = document
+            .stations
+            .iter()
             .find(|item| item.id == station_id)
             .ok_or(ApiError::Conflict)?;
-        let driver = station.networks.iter()
+        let driver = station
+            .networks
+            .iter()
             .flat_map(|network| network.drivers.iter())
             .find(|item| item.id == driver_id)
             .ok_or(ApiError::Conflict)?;
-        let manifest = document.driver_catalog.iter()
+        let manifest = document
+            .driver_catalog
+            .iter()
             .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
             .ok_or(ApiError::Conflict)?;
         if manifest.protocol.0 != "bacnet" {
-            return Err(ApiError::BadRequest("Calendar import requires a BACnet driver"));
+            return Err(ApiError::BadRequest(
+                "Calendar import requires a BACnet driver",
+            ));
         }
-        let device = driver.devices.iter()
+        let device = driver
+            .devices
+            .iter()
             .find(|item| item.id == request.device_id)
             .ok_or(ApiError::Conflict)?;
         if bacnet_device_instance_from_protocol_address(&device.protocol_address)
@@ -2971,7 +3010,8 @@ async fn import_bacnet_calendar(
             request.calendar_name,
             1,
             request.description,
-        ).map_err(|_| ApiError::BadRequest("Invalid BACnet Calendar import identity"))?;
+        )
+        .map_err(|_| ApiError::BadRequest("Invalid BACnet Calendar import identity"))?;
         let mut offset = 0u32;
         let mut worker_id: Option<String> = None;
         let mut runtime_generation: Option<u64> = None;
@@ -2994,15 +3034,19 @@ async fn import_bacnet_calendar(
                 }),
                 Duration::from_secs(240),
             )?;
-            let current_worker = envelope.get("worker_id")
+            let current_worker = envelope
+                .get("worker_id")
                 .and_then(serde_json::Value::as_str)
                 .filter(|value| !value.is_empty())
                 .ok_or(ApiError::Unavailable)?;
-            let current_generation = envelope.get("runtime_generation")
+            let current_generation = envelope
+                .get("runtime_generation")
                 .and_then(serde_json::Value::as_u64)
                 .filter(|value| *value > 0)
                 .ok_or(ApiError::Unavailable)?;
-            if worker_id.as_deref().is_some_and(|value| value != current_worker)
+            if worker_id
+                .as_deref()
+                .is_some_and(|value| value != current_worker)
                 || runtime_generation.is_some_and(|value| value != current_generation)
             {
                 return Err(ApiError::Conflict);
@@ -3010,12 +3054,14 @@ async fn import_bacnet_calendar(
             worker_id.get_or_insert_with(|| current_worker.to_owned());
             runtime_generation.get_or_insert(current_generation);
             let page = envelope.get("result").ok_or(ApiError::Unavailable)?;
-            complete = accumulator.push_worker_page(page)
+            complete = accumulator
+                .push_worker_page(page)
                 .map_err(|_| ApiError::Unavailable)?;
             if complete {
                 break;
             }
-            offset = page.get("entry_next_offset")
+            offset = page
+                .get("entry_next_offset")
                 .and_then(serde_json::Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok())
                 .filter(|next| *next > offset && *next <= 512)
@@ -3038,9 +3084,9 @@ async fn import_bacnet_calendar(
             calendars: vec![calendar],
             schedules: Vec::new(),
         };
-        store.accept_bacnet_schedule_calendar_batch(
-            &transaction_id, &accepted, &actor, &registry,
-        ).map_err(|_| ApiError::Conflict)
+        store
+            .accept_bacnet_schedule_calendar_batch(&transaction_id, &accepted, &actor, &registry)
+            .map_err(|_| ApiError::Conflict)
     });
     match time::timeout(Duration::from_secs(1800), task).await {
         Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
