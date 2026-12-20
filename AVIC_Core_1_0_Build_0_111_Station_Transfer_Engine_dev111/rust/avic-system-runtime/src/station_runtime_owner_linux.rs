@@ -36,6 +36,25 @@ impl LinuxStationRuntimeOwner {
         Self::start_inner(runtime, clock, config, shutdown, None)
     }
 
+    /// Start the production Station owner with durable BACnet COV state
+    /// recovered from trusted Host configuration before the Runtime thread
+    /// or authenticated UDS listener becomes active.
+    pub fn start_with_bacnet_server_dispatcher_and_cov_journal(
+        mut runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
+        journal_path: impl AsRef<std::path::Path>,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        runtime
+            .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
+            .map_err(|error| io::Error::other(format!(
+                "Station COV journal initialization failed: {error:?}"
+            )))?;
+        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher))
+    }
+
     /// Start the single Station owner with its BACnet Server dispatcher attached.
     pub fn start_with_bacnet_server_dispatcher(
         runtime: StationRuntime,
