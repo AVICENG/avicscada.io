@@ -350,7 +350,9 @@ impl WorkerNamedPipeEndpoint {
             if parsed.worker_id != self.config.worker_id
                 || !matches!(
                     parsed.kind,
-                    WorkerFrameKind::TelemetryBatch | WorkerFrameKind::BacnetServerRequest
+                    WorkerFrameKind::TelemetryBatch
+                        | WorkerFrameKind::BacnetServerRequest
+                        | WorkerFrameKind::BacnetCovDeliveryRequest
                 )
             {
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
@@ -444,6 +446,109 @@ impl WorkerNamedPipeEndpoint {
                     })?;
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
                 return Ok((actual_pid, parsed, acceptance, count));
+            }
+
+            if parsed.kind == WorkerFrameKind::BacnetCovDeliveryRequest {
+                if acceptance.duplicate {
+                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "duplicate BACnet COV delivery RPC rejected",
+                    ));
+                }
+                let request: crate::bacnet_server_rpc::BacnetCovDeliveryRequest =
+                    serde_json::from_slice(payload).map_err(|error| {
+                        io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+                    })?;
+                if request.validate().is_err()
+                    || request.station_generation != parsed.station_generation
+                    || request.worker_epoch != binding.epoch()
+                {
+                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "BACnet COV delivery RPC does not match the active Worker fence",
+                    ));
+                }
+                use crate::bacnet_server_rpc::BacnetCovDeliveryAction;
+                let lease = match request.action {
+                    BacnetCovDeliveryAction::Claim => client
+                        .claim_next_bacnet_cov_delivery(
+                            binding.clone(),
+                            request.lease_ms.unwrap_or_default(),
+                            owner_timeout,
+                        )
+                        .map_err(|error| io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            format!("{error:?}"),
+                        ))?,
+                    BacnetCovDeliveryAction::Complete => {
+                        client.complete_bacnet_cov_delivery(
+                            binding.clone(),
+                            request.delivery_id.unwrap_or_default(),
+                            owner_timeout,
+                        ).map_err(|error| io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            format!("{error:?}"),
+                        ))?;
+                        None
+                    }
+                    BacnetCovDeliveryAction::Fail => {
+                        client.fail_bacnet_cov_delivery(
+                            binding.clone(),
+                            request.delivery_id.unwrap_or_default(),
+                            owner_timeout,
+                        ).map_err(|error| io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            format!("{error:?}"),
+                        ))?;
+                        None
+                    }
+                };
+                let response = crate::bacnet_server_rpc::BacnetCovDeliveryResponse {
+                    schema_version: crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
+                    rpc_id: request.rpc_id.clone(),
+                    action: request.action,
+                    station_generation: request.station_generation,
+                    worker_epoch: request.worker_epoch,
+                    lease,
+                };
+                response.validate_for(&request).map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                })?;
+                let response_payload = serde_json::to_vec(&response)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+                if response_payload.len() > WORKER_MAX_PAYLOAD_BYTES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "BACnet COV delivery response exceeds Worker frame limit",
+                    ));
+                }
+                let mut reply = vec![0u8; WORKER_HEADER_SIZE + response_payload.len()];
+                reply[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
+                reply[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
+                reply[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
+                reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+                reply[10..12].copy_from_slice(
+                    &(WorkerFrameKind::BacnetCovDeliveryResponse as u16).to_be_bytes(),
+                );
+                reply[16..20].copy_from_slice(&(response_payload.len() as u32).to_be_bytes());
+                reply[20..20 + parsed.worker_id.len()].copy_from_slice(parsed.worker_id.as_bytes());
+                reply[84..92].copy_from_slice(&parsed.station_generation.to_be_bytes());
+                reply[92..100].copy_from_slice(&parsed.sequence.to_be_bytes());
+                reply[100..108].copy_from_slice(&parsed.correlation_id.to_be_bytes());
+                reply[WORKER_HEADER_SIZE..].copy_from_slice(&response_payload);
+                validate_worker_frame(&reply).map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                })?;
+                self.session_guard
+                    .lock()
+                    .map_err(|_| io::Error::other("Worker session guard poisoned"))?
+                    .commit_with_payload(&parsed, payload)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+                let mut output = PipeDeadlineIo { pipe, deadline };
+                output.write_all(&reply)?;
+                return Ok((actual_pid, parsed, acceptance, 1));
             }
 
             if acceptance.duplicate {
