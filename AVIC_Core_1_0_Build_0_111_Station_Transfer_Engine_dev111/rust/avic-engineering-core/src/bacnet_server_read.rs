@@ -1969,7 +1969,7 @@ mod tests {
         )));
     }
     #[test]
-    fn reads_niagara_trend_log_configuration_properties_and_rpm_selectors() {
+    fn reads_niagara_history_export_properties_and_rpm_selectors() {
         let mut device = device();
         device.history_exports.insert(
             crate::bacnet_server_resources::BacnetHistoryExportDescriptor {
@@ -1998,14 +1998,29 @@ mod tests {
                 BacnetReadPropertyRequest { object, property_id, array_index: None },
             ).unwrap().value
         };
-        assert_eq!(read(PROP_ENABLE), BacnetReadPropertyValue::Boolean(true));
         assert_eq!(read(PROP_STOP_WHEN_FULL), BacnetReadPropertyValue::Boolean(false));
         assert_eq!(read(PROP_BUFFER_SIZE), BacnetReadPropertyValue::Unsigned(512));
+        assert_eq!(read(PROP_EVENT_STATE), BacnetReadPropertyValue::Enumerated(0));
+        assert_eq!(read(PROP_LOG_INTERVAL), BacnetReadPropertyValue::Unsigned(0));
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest { object, property_id: PROP_ENABLE, array_index: None },
+            ).unwrap_err(),
+            BacnetReadPropertyError::PropertyNotSupported,
+        );
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest { object, property_id: PROP_LOG_BUFFER, array_index: None },
+            ).unwrap_err(),
+            BacnetReadPropertyError::PropertyNotSupported,
+        );
 
         let BacnetReadPropertyValue::Array(property_ids) = read(PROP_PROPERTY_LIST) else {
-            panic!("TrendLog Property_List must be an array");
+            panic!("Niagara History Property_List must be an array");
         };
-        assert_eq!(property_ids.len(), 12);
+        assert_eq!(property_ids.len(), 9);
         assert!(!property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_OBJECT_IDENTIFIER)));
         assert!(!property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_OBJECT_NAME)));
         assert!(!property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_OBJECT_TYPE)));
@@ -2017,11 +2032,8 @@ mod tests {
             PROP_RECORD_COUNT,
             PROP_TOTAL_RECORD_COUNT,
             PROP_EVENT_STATE,
-            PROP_LOGGING_TYPE,
-            PROP_STATUS_FLAGS,
             PROP_DESCRIPTION,
             PROP_LOG_INTERVAL,
-            PROP_TRIGGER,
         ] {
             assert!(property_ids.contains(&BacnetReadPropertyValue::Unsigned(property)));
         }
@@ -2051,10 +2063,22 @@ mod tests {
                 }],
             }],
         ).unwrap();
-        assert_eq!(required.results.len(), 12);
+        assert_eq!(required.results.len(), 10);
         assert!(required.results.iter().any(|result| matches!(
             result,
-            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_ENABLE
+            BacnetReadPropertyResult::Error {
+                property_id: PROP_ENABLE,
+                error: BacnetReadPropertyError::PropertyNotSupported,
+                ..
+            }
+        )));
+        assert!(required.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Error {
+                property_id: PROP_LOG_BUFFER,
+                error: BacnetReadPropertyError::PropertyNotSupported,
+                ..
+            }
         )));
         assert!(required.results.iter().any(|result| matches!(
             result,
@@ -2079,7 +2103,7 @@ mod tests {
                 }],
             }],
         ).unwrap();
-        assert_eq!(all.results.len(), 15);
+        assert_eq!(all.results.len(), 12);
         assert!(all.results.iter().any(|result| matches!(
             result,
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_OBJECT_IDENTIFIER
@@ -2099,9 +2123,14 @@ mod tests {
                 }],
             }],
         ).unwrap();
+        assert_eq!(optional.results.len(), 2);
         assert!(optional.results.iter().any(|result| matches!(
             result,
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_DESCRIPTION
+        )));
+        assert!(optional.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_LOG_INTERVAL
         )));
         assert!(!optional.results.iter().any(|result| matches!(
             result,
