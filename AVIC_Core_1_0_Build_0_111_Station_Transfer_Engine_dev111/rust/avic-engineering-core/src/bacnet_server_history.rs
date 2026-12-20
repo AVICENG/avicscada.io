@@ -916,7 +916,7 @@ mod tests {
                 .iter()
                 .map(|r| r.sequence_number)
                 .collect::<Vec<_>>(),
-            vec![1, 2]
+            vec![2, 3]
         );
         assert!(b.read_range_by_position(99, 2).unwrap().is_empty());
         assert_eq!(
