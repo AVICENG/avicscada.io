@@ -289,6 +289,110 @@ impl BacnetCalendarTable {
         self.descriptors.insert(key, descriptor);
         Ok(())
     }
+    /// Replace the complete Date_List as one validated descriptor revision.
+    /// The caller is the Station command/audit boundary, not the C Worker.
+    pub fn replace_date_list(
+        &mut self,
+        instance: u32,
+        entries: Vec<BacnetCalendarEntry>,
+    ) -> Result<u64, BacnetCalendarError> {
+        if entries.len() > 4096 {
+            return Err(BacnetCalendarError::TooManyEntries);
+        }
+        let key = format!("6:{instance}");
+        let mut candidate = self
+            .descriptors
+            .get(&key)
+            .cloned()
+            .ok_or(BacnetCalendarError::UnknownCalendar)?;
+        candidate.date_list = entries;
+        candidate.revision = candidate
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetCalendarError::RevisionExhausted)?;
+        candidate.validate()?;
+        self.descriptors.insert(key, candidate.clone());
+        Ok(candidate.revision)
+    }
+
+    /// Niagara AddListElement behavior: decode/validate all entries first,
+    /// append only entries not already equivalent to a Date_List member.
+    pub fn add_date_list_entries(
+        &mut self,
+        instance: u32,
+        entries: &[BacnetCalendarEntry],
+    ) -> Result<u64, BacnetCalendarError> {
+        if entries.is_empty() {
+            return Err(BacnetCalendarError::EmptyListChange);
+        }
+        let key = format!("6:{instance}");
+        let mut candidate = self
+            .descriptors
+            .get(&key)
+            .cloned()
+            .ok_or(BacnetCalendarError::UnknownCalendar)?;
+        for entry in entries {
+            entry.validate()?;
+        }
+        let mut changed = false;
+        for entry in entries {
+            if !candidate.date_list.contains(entry) {
+                if candidate.date_list.len() >= 4096 {
+                    return Err(BacnetCalendarError::TooManyEntries);
+                }
+                candidate.date_list.push(*entry);
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(candidate.revision);
+        }
+        candidate.revision = candidate
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetCalendarError::RevisionExhausted)?;
+        candidate.validate()?;
+        self.descriptors.insert(key, candidate.clone());
+        Ok(candidate.revision)
+    }
+
+    /// Niagara RemoveListElement validates that every requested entry exists
+    /// before removing any entry; a missing member leaves Date_List unchanged.
+    pub fn remove_date_list_entries(
+        &mut self,
+        instance: u32,
+        entries: &[BacnetCalendarEntry],
+    ) -> Result<u64, BacnetCalendarError> {
+        if entries.is_empty() {
+            return Err(BacnetCalendarError::EmptyListChange);
+        }
+        let key = format!("6:{instance}");
+        let mut candidate = self
+            .descriptors
+            .get(&key)
+            .cloned()
+            .ok_or(BacnetCalendarError::UnknownCalendar)?;
+        for entry in entries {
+            entry.validate()?;
+            if !candidate.date_list.contains(entry) {
+                return Err(BacnetCalendarError::EntryNotFound);
+            }
+        }
+        let removals: BTreeSet<BacnetCalendarEntry> = entries.iter().copied().collect();
+        let original_len = candidate.date_list.len();
+        candidate.date_list.retain(|entry| !removals.contains(entry));
+        if candidate.date_list.len() == original_len {
+            return Ok(candidate.revision);
+        }
+        candidate.revision = candidate
+            .revision
+            .checked_add(1)
+            .ok_or(BacnetCalendarError::RevisionExhausted)?;
+        candidate.validate()?;
+        self.descriptors.insert(key, candidate.clone());
+        Ok(candidate.revision)
+    }
+
     pub fn remove(
         &mut self,
         instance: u32,
@@ -323,6 +427,10 @@ pub enum BacnetCalendarError {
     InvalidWeekNDay,
     InvalidDescriptor,
     DuplicateEntry,
+    TooManyEntries,
+    EmptyListChange,
+    EntryNotFound,
+    RevisionExhausted,
     DuplicateObjectId,
     DuplicateObjectName,
     ObjectKeyMismatch,
@@ -450,4 +558,88 @@ mod tests {
             .includes(date(126, 1, 1, 4))
             .unwrap());
     }
+    fn descriptor(instance: u32, entries: Vec<BacnetCalendarEntry>) -> BacnetCalendarDescriptor {
+        BacnetCalendarDescriptor {
+            id: BacnetObjectId {
+                object_type: BACNET_CALENDAR_OBJECT_TYPE,
+                instance,
+            },
+            object_name: format!("calendar-{instance}"),
+            description: String::new(),
+            component: BacnetServerComponentBinding {
+                station_id: "station".into(),
+                component_id: format!("calendar-{instance}"),
+                generation: 1,
+            },
+            date_list: entries,
+            folder_id: None,
+            revision: 1,
+        }
+    }
+
+    #[test]
+    fn date_list_replace_add_and_remove_follow_niagara_atomic_list_semantics() {
+        let first = BacnetCalendarEntry::Date {
+            date: BacnetCalendarDate {
+                year: 126,
+                month: 12,
+                day: 25,
+                weekday: BACNET_CALENDAR_WILDCARD,
+            },
+        };
+        let second = BacnetCalendarEntry::WeekNDay {
+            month: 1,
+            week: 2,
+            weekday: 1,
+        };
+        let mut table = BacnetCalendarTable::default();
+        table.insert(descriptor(4, vec![first])).unwrap();
+
+        assert_eq!(
+            table.add_date_list_entries(4, &[first, second]),
+            Ok(2)
+        );
+        assert_eq!(
+            table.descriptors["6:4"].date_list,
+            vec![first, second]
+        );
+        assert_eq!(
+            table.add_date_list_entries(4, &[first]),
+            Ok(2),
+            "Niagara add ignores an already-equivalent entry"
+        );
+
+        let missing = BacnetCalendarEntry::Date {
+            date: BacnetCalendarDate {
+                year: 126,
+                month: 12,
+                day: 31,
+                weekday: BACNET_CALENDAR_WILDCARD,
+            },
+        };
+        let before = table.clone();
+        assert_eq!(
+            table.remove_date_list_entries(4, &[first, missing]),
+            Err(BacnetCalendarError::EntryNotFound)
+        );
+        assert_eq!(table, before, "remove must not partially mutate the Date_List");
+
+        assert_eq!(table.remove_date_list_entries(4, &[first]), Ok(3));
+        assert_eq!(table.descriptors["6:4"].date_list, vec![second]);
+
+        let before_replace = table.clone();
+        let invalid = BacnetCalendarEntry::WeekNDay {
+            month: 13,
+            week: 2,
+            weekday: 1,
+        };
+        assert_eq!(
+            table.replace_date_list(4, vec![invalid]),
+            Err(BacnetCalendarError::InvalidWeekNDay)
+        );
+        assert_eq!(table, before_replace);
+        assert_eq!(table.replace_date_list(4, vec![first]), Ok(4));
+        assert_eq!(table.descriptors["6:4"].date_list, vec![first]);
+    }
+
 }
