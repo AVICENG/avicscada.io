@@ -1753,6 +1753,7 @@ mod tests {
                 },
                 source_binding: "bacnet://device/1001/object/0:7/property/85".into(),
                 quality_semantics: QualitySemantics::ReportedBySource,
+                access: PointAccess::ReadOnly,
                 bacnet_proxy: Some(BacnetProxyExt {
                     device_instance: 1001,
                     object_type: 0,
@@ -1789,6 +1790,7 @@ mod tests {
                 },
                 source_binding: "holding_register:40001".into(),
                 quality_semantics: QualitySemantics::ReportedBySource,
+                access: PointAccess::ReadOnly,
                 bacnet_proxy: None,
             }],
         }
@@ -1814,6 +1816,7 @@ mod tests {
             },
             source_binding: "bacnet://device/1001/object/0:7/property/85".into(),
             quality_semantics: QualitySemantics::ReportedBySource,
+            access: PointAccess::ReadOnly,
             bacnet_proxy: Some(proxy.clone()),
         };
         assert!(physical_candidate_binding_matches_protocol(
