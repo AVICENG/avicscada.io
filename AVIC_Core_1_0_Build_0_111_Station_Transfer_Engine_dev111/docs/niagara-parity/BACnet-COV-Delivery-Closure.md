@@ -35,7 +35,7 @@ Keep object-level and property-level subscriptions distinct. Subscriber identity
 ## Status
 
 - Station journal codec and restart-recovery unit test: implemented; prior test evidence recorded in PR history.
-- Journal attachment API at Station Node startup: helper added in this block; the production composition root still must supply the trusted path and choose the journal-enabled entry point.
+- Journal attachment API at Station Node and Linux production owner startup: implemented; owner-level test updated. The higher-level deployment/lifecycle composition root still must supply the trusted path and select the journal-enabled entry point.
 - COV UDP sender / TSM correlation: implemented in code; independent UDP end-to-end remains unverified.
 - SimpleACK/Error/Reject/Abort/timeout: dispatch hooks exist in the Worker stack; dedicated independent APDU tests remain open.
 - Worker crash/restart: lease-expiry recovery model exists; process-level fault injection remains open.
