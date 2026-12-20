@@ -546,13 +546,13 @@ mod tests {
 
     #[test]
     fn journal_restart_requeues_in_flight_cov_delivery_for_worker_redelivery() {
-        use avic_engineering_core::bacnet_server_cov_publish::{
-            BacnetCovDeliveryCandidate, BacnetCovSubscriber,
+        use avic_engineering_core::bacnet_server_contract::{
+            BacnetObjectId, BacnetServerValue,
         };
         use avic_engineering_core::bacnet_server_cov::{
-            BacnetCovPropertyReference, BacnetObjectId,
+            BacnetCovPropertyReference, BacnetCovSubscriber,
         };
-        use avic_engineering_core::bacnet_server_cov_publish::BacnetServerValue;
+        use avic_engineering_core::bacnet_server_cov_publish::BacnetCovDeliveryCandidate;
 
         let path = test_path();
         let subscriber = BacnetCovSubscriber {
