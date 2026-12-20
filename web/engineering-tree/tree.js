@@ -826,7 +826,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
       facets:dimension+" · "+unit,
       conversion:"Not modeled",
       read_value:value===null||value===undefined?"—":String(value),
-      write_value:"WRITE_DISABLED",
+      write_value:point.access==="read_write"?"Command via Write":"Read-only",
       fault_cause:quality==="ok"||quality==="good"?"—":String(quality)
     };
     const row=document.createElement("tr");
@@ -1673,7 +1673,7 @@ function addBacnetManagerDetails(node,host) {
     const entry=state.bacnetScheduleResults.get(node.node_id);
     if(entry) addBacnetScheduleTable(node,host,entry,note);
   } else if(node.node_id.endsWith("/manager/bacnet-schedule-export")) {
-    note.textContent="Schedule Export follows Niagara WriteProperty targets (Schedule_Default, Weekly_Schedule, Exception_Schedule; Calendar Date_List). Physical writes remain disabled until Rust Supervisor enforces LEASE/ARB/VALID authority and audit for every export.";
+    note.textContent="Schedule Export follows Niagara WriteProperty targets (Schedule_Default, Weekly_Schedule, Exception_Schedule; Calendar Date_List). Schedule/Calendar writes remain disabled until the same Station command ledger, priority arbitration, fencing, audit and remote readback path is implemented for schedule objects.";
     host.append(note);
   } else if(node.node_id.endsWith("/manager/bacnet-history-import")) {
     note.textContent="Niagara TrendLog: C Worker читает Log_Buffer через ReadRange, Rust проверяет sequence/generation и сохраняет записи в Station History. Ниже доступны импорт и чтение архива.";
