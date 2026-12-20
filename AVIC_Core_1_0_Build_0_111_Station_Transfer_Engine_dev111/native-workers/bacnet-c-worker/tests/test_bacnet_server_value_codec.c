@@ -94,7 +94,8 @@ static int test_schedule_date_range_and_time_value(void)
     uint8_t buffer[MAX_APDU];
     BACNET_DATE_RANGE date_range = { 0 };
     BACNET_TIME_VALUE time_value = { 0 };
-    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    BACNET_APPLICATION_DATA_VALUE *decoded = calloc(1u, sizeof(*decoded));
+    CHECK(decoded != NULL);
     int length = encode_json(
         "{\"kind\":\"schedule_date_range\",\"value\":{"
         "\"start\":{\"year\":2026,\"month\":12,\"day\":19},"
@@ -123,9 +124,10 @@ static int test_schedule_date_range_and_time_value(void)
         "\"kind\":\"boolean\",\"value\":true}}",
         buffer, sizeof(buffer));
     CHECK(length > 0);
-    CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, &decoded) == length);
-    CHECK(decoded.tag == BACNET_APPLICATION_TAG_BOOLEAN);
-    CHECK(decoded.type.Boolean);
+    CHECK(bacapp_decode_application_data(buffer, (uint32_t)length, decoded) == length);
+    CHECK(decoded->tag == BACNET_APPLICATION_TAG_BOOLEAN);
+    CHECK(decoded->type.Boolean);
+    free(decoded);
     return 1;
 }
 
