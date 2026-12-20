@@ -549,6 +549,7 @@ mod tests {
                 networks: vec![],
                 points: vec![point, derived],
                 bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
             }],
             discovery_inbox: vec![],
         };
