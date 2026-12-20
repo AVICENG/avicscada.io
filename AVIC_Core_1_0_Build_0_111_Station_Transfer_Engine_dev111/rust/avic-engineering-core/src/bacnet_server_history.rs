@@ -1092,7 +1092,7 @@ mod tests {
     }
 
     #[test]
-    fn read_range_service_dispatches_by_object_family_and_returns_actual_cursor() {
+    fn read_range_service_dispatches_by_position_and_rejects_unsupported_sequence() {
         let mut runtime = BacnetHistoryRuntimeTable::default();
         runtime.insert_descriptor(&descriptor(false, 4)).unwrap();
         let buffer = runtime.get_mut(BacnetTrendLogKind::TrendLog, 9).unwrap();
@@ -1103,9 +1103,7 @@ mod tests {
             .read_range(BacnetHistoryReadRangeRequest {
                 object_type: 20,
                 object_instance: 9,
-                reference: BacnetHistoryRangeReference::BySequence {
-                    reference_sequence_number: 42,
-                },
+                reference: BacnetHistoryRangeReference::ByPosition { reference_index: 2 },
                 count: 10,
             })
             .unwrap();
@@ -1117,14 +1115,24 @@ mod tests {
             .read_range(BacnetHistoryReadRangeRequest {
                 object_type: 20,
                 object_instance: 9,
-                reference: BacnetHistoryRangeReference::BySequence {
-                    reference_sequence_number: 99,
-                },
+                reference: BacnetHistoryRangeReference::ByPosition { reference_index: 99 },
                 count: 10,
             })
             .unwrap();
         assert_eq!(empty.first_sequence_number, None);
         assert_eq!(empty.item_count, 0);
+
+        assert_eq!(
+            runtime.read_range(BacnetHistoryReadRangeRequest {
+                object_type: 20,
+                object_instance: 9,
+                reference: BacnetHistoryRangeReference::BySequence {
+                    reference_sequence_number: 42,
+                },
+                count: 10,
+            }),
+            Err(BacnetHistoryError::UnsupportedRangeType)
+        );
         assert_eq!(
             runtime.read_range(BacnetHistoryReadRangeRequest {
                 object_type: 27,
