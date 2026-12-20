@@ -164,10 +164,11 @@ impl BacnetCovDeliveryQueue {
             return None;
         }
         self.requeue_expired(now_ms);
-        let candidate = self.pop_next(subscriber)?;
         let delivery_id = self.next_delivery_id;
-        self.next_delivery_id = self.next_delivery_id.checked_add(1)?;
+        let next_delivery_id = delivery_id.checked_add(1)?;
         let lease_deadline_ms = now_ms.checked_add(lease_ms)?;
+        let candidate = self.pop_next(subscriber)?;
+        self.next_delivery_id = next_delivery_id;
         let lease = BacnetCovDeliveryLease {
             delivery_id,
             candidate,
