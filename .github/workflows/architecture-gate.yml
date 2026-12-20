@@ -958,23 +958,23 @@ jobs:
               if marker not in mstp_dev429_text:
                   print(f"DEV429 MS/TP protocol-semantics boundary log is missing: {marker}")
                   sys.exit(1)
-          for marker in ["AVIC_MSTP_FRAME_INVALID_DESTINATION", "destination > 127u && destination != 0xFFu", "source > 127u"]:
+          for marker in ["AVIC_MSTP_FRAME_INVALID_DESTINATION", "MS/TP master and slave MACs occupy 0..254; 255 is broadcast only.", "Source 255 is reserved for broadcast and is never a station."]:
               if marker not in mstp_frame_header and marker == "AVIC_MSTP_FRAME_INVALID_DESTINATION":
                   print(f"BACnet MS/TP frame address status is missing: {marker}")
                   sys.exit(1)
               if marker not in mstp_frame_source:
                   print(f"BACnet MS/TP strict MAC address validation is missing: {marker}")
                   sys.exit(1)
-          for marker in ["reject_reserved_source_address", "reject_reserved_destination_address", "decode_rejects_reserved_destination", "decode_rejects_reserved_source"]:
+          for marker in ["reject_broadcast_source_address", "decode_rejects_broadcast_source", "decode_accepts_slave_destination_254", "decode_accepts_slave_source_128"]:
               if marker not in mstp_frame_tests:
                   print(f"BACnet MS/TP MAC address regression test is missing: {marker}")
                   sys.exit(1)
-          mstp_dev424_log = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV424_MSTP_ADDRESS_RANGE_VALIDATION_RU.md")
+          mstp_dev424_log = Path("AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV438_440_BACNET_MSTP_FSM_FIXTURES_RU.md")
           if not mstp_dev424_log.is_file():
               print("DEV424 BACnet MS/TP address validation log is missing")
               sys.exit(1)
           mstp_dev424_text = mstp_dev424_log.read_text(encoding="utf-8", errors="replace")
-          for marker in ("source MAC только в диапазоне 0..127", "Destination MAC допускается", "EXACT-HEAD CI PENDING", "NOT OPERATIONAL"):
+          for marker in ("адресное пространство MS/TP 0..254, 255 — broadcast", "source 255 запрещён", "unicast destination 0..254", "NOT OPERATIONAL"):
               if marker not in mstp_dev424_text:
                   print(f"DEV424 BACnet MS/TP address validation log is missing: {marker}")
                   sys.exit(1)
