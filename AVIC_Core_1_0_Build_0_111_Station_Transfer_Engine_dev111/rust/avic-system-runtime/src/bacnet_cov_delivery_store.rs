@@ -482,8 +482,11 @@ impl BacnetCovDeliveryJournalStore {
                 // enabled when an old journal handle remains open.
                 FileExt::unlock(&self.file)
                     .map_err(|error| ioerr("unlock_current_journal", error))?;
-                let replacement_handle = open_journal_file(&temp_path)
+                let mut replacement_handle = open_journal_file(&temp_path)
                     .map_err(|error| ioerr("open_compaction_replacement", error))?;
+                replacement_handle
+                    .seek(SeekFrom::End(0))
+                    .map_err(|error| ioerr("seek_compaction_replacement", error))?;
                 self.file = replacement_handle;
                 drop(temp);
                 if let Err(error) = atomic_replace(&temp_path, &self.path) {
