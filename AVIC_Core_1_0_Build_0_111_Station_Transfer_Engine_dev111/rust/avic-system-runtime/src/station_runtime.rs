@@ -1624,11 +1624,15 @@ impl StationRuntime {
             self.generation,
         )?;
         let key = probe.key();
-        let Some(current) = self.bacnet_cov_subscriptions.get(&key) else {
+        let Some(expected_revision) = self
+            .bacnet_cov_subscriptions
+            .get(&key)
+            .map(|subscription| subscription.revision)
+        else {
             return Ok(false);
         };
         self.bacnet_cov_subscriptions
-            .cancel(&key, current.revision, self.generation)?;
+            .cancel(&key, expected_revision, self.generation)?;
         self.bacnet_cov_publisher_state.states.remove(&key);
         self.bacnet_cov_delivery_queue.remove_subscription(&key);
         Ok(true)
