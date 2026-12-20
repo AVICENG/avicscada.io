@@ -2,10 +2,8 @@
 //! Niagara is the behavioral specification; these are AVIC-native Rust rules.
 //! Evidence: BBacnetPointManager$Model, BacnetPointController, and PointLearn.
 
-pub const BACNET_POINT_MANAGER_INCLUDE_TYPES: &[&str] = &[
-    "control:ControlPoint",
-    "driver:PointFolder",
-];
+pub const BACNET_POINT_MANAGER_INCLUDE_TYPES: &[&str] =
+    &["control:ControlPoint", "driver:PointFolder"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetPointKind {
@@ -33,8 +31,14 @@ fn append_kind(out: &mut Vec<BacnetPointCandidate>, kind: BacnetPointKind, writa
     } else {
         (BacnetPointAccess::ReadOnly, BacnetPointAccess::Writable)
     };
-    out.push(BacnetPointCandidate { kind, access: first });
-    out.push(BacnetPointCandidate { kind, access: second });
+    out.push(BacnetPointCandidate {
+        kind,
+        access: first,
+    });
+    out.push(BacnetPointCandidate {
+        kind,
+        access: second,
+    });
 }
 
 fn append_boolean(out: &mut Vec<BacnetPointCandidate>, writable: bool) {
@@ -185,9 +189,18 @@ mod tests {
         assert_eq!(
             boolean,
             [
-                BacnetPointCandidate { kind: BacnetPointKind::Boolean, access: BacnetPointAccess::ReadOnly },
-                BacnetPointCandidate { kind: BacnetPointKind::Boolean, access: BacnetPointAccess::Writable },
-                BacnetPointCandidate { kind: BacnetPointKind::String, access: BacnetPointAccess::ReadOnly },
+                BacnetPointCandidate {
+                    kind: BacnetPointKind::Boolean,
+                    access: BacnetPointAccess::ReadOnly
+                },
+                BacnetPointCandidate {
+                    kind: BacnetPointKind::Boolean,
+                    access: BacnetPointAccess::Writable
+                },
+                BacnetPointCandidate {
+                    kind: BacnetPointKind::String,
+                    access: BacnetPointAccess::ReadOnly
+                },
             ]
         );
         let real = bacnet_point_learn_types(evidence(4, 1));
@@ -211,12 +224,27 @@ mod tests {
         assert!(bacnet_point_learn_types(e).is_empty());
         e.array_index = Some(1);
         let types = bacnet_point_learn_types(e);
-        assert_eq!(types[0], BacnetPointCandidate { kind: BacnetPointKind::Numeric, access: BacnetPointAccess::Writable });
-        assert_eq!(types[6], BacnetPointCandidate { kind: BacnetPointKind::String, access: BacnetPointAccess::ReadOnly });
+        assert_eq!(
+            types[0],
+            BacnetPointCandidate {
+                kind: BacnetPointKind::Numeric,
+                access: BacnetPointAccess::Writable
+            }
+        );
+        assert_eq!(
+            types[6],
+            BacnetPointCandidate {
+                kind: BacnetPointKind::String,
+                access: BacnetPointAccess::ReadOnly
+            }
+        );
         assert_eq!(types[7].access, BacnetPointAccess::Writable);
         let mut read_only = evidence(-2, 3);
         read_only.array_index = Some(2);
-        assert_eq!(bacnet_point_learn_types(read_only)[0].access, BacnetPointAccess::ReadOnly);
+        assert_eq!(
+            bacnet_point_learn_types(read_only)[0].access,
+            BacnetPointAccess::ReadOnly
+        );
     }
 
     #[test]
