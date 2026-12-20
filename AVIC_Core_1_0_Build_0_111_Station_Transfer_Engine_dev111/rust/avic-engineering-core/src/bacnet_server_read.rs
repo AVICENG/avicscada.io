@@ -647,11 +647,9 @@ fn read_history_property(
         PROP_BUFFER_SIZE => Ok(BacnetReadPropertyValue::Unsigned(descriptor.buffer_size)),
         PROP_PROPERTY_LIST => array_element(
             [
-                // Exact REQUIRED_PROPS extracted from Niagara
-                // BBacnetTrendLogDescriptor.getPropertyList().
-                PROP_OBJECT_IDENTIFIER,
-                PROP_OBJECT_NAME,
-                PROP_OBJECT_TYPE,
+                // Property_List omits the three BACnet mandatory properties
+                // (Object_Identifier, Object_Name, Object_Type), as Niagara's
+                // BacnetPropertyList.readAll() does.
                 PROP_ENABLE,
                 PROP_STOP_WHEN_FULL,
                 PROP_BUFFER_SIZE,
@@ -860,7 +858,7 @@ pub fn read_property_multiple(
                         let BacnetReadPropertyValue::Array(values) = ack.value else {
                             return Err(BacnetReadPropertyMultipleError::InvalidDeviceObject);
                         };
-                        let supported: Vec<u32> = values
+                        let property_list: Vec<u32> = values
                             .into_iter()
                             .filter_map(|value| {
                                 if let BacnetReadPropertyValue::Unsigned(id) = value {
@@ -934,6 +932,15 @@ pub fn read_property_multiple(
                                 PROP_STATUS_FLAGS,
                             ],
                         };
+                        // Property_List omits BACnet's three mandatory
+                        // properties. Build ALL from REQUIRED plus Property_List,
+                        // preserving Niagara's required-first ordering.
+                        let mut supported = required.to_vec();
+                        for id in property_list {
+                            if !supported.contains(&id) {
+                                supported.push(id);
+                            }
+                        }
                         supported
                             .into_iter()
                             .filter(|id| match property.property_id {
@@ -1997,11 +2004,11 @@ mod tests {
         let BacnetReadPropertyValue::Array(property_ids) = read(PROP_PROPERTY_LIST) else {
             panic!("TrendLog Property_List must be an array");
         };
-        assert_eq!(property_ids.len(), 15);
+        assert_eq!(property_ids.len(), 12);
+        assert!(!property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_OBJECT_IDENTIFIER)));
+        assert!(!property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_OBJECT_NAME)));
+        assert!(!property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_OBJECT_TYPE)));
         for property in [
-            PROP_OBJECT_IDENTIFIER,
-            PROP_OBJECT_NAME,
-            PROP_OBJECT_TYPE,
             PROP_ENABLE,
             PROP_STOP_WHEN_FULL,
             PROP_BUFFER_SIZE,
@@ -2057,6 +2064,26 @@ mod tests {
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_STOP_WHEN_FULL
         )));
         assert!(!required.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_DESCRIPTION
+        )));
+
+        let all = read_property_multiple(
+            &device,
+            &[BacnetReadAccessSpecification {
+                object,
+                properties: vec![BacnetPropertyReference {
+                    property_id: PROP_ALL,
+                    array_index: None,
+                }],
+            }],
+        ).unwrap();
+        assert_eq!(all.results.len(), 15);
+        assert!(all.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_OBJECT_IDENTIFIER
+        )));
+        assert!(all.results.iter().any(|result| matches!(
             result,
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_DESCRIPTION
         )));
