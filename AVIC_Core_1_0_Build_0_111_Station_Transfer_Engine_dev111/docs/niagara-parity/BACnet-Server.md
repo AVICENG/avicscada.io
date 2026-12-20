@@ -678,10 +678,10 @@ as one durable unit.
 
 ## Trend Log ReadProperty configuration projection
 
-- Trend Log (20) and Trend Log Multiple (27) now resolve their own descriptor-backed ReadProperty values in Rust rather than falling through to the generic auxiliary-object identity handler.
+- Trend Log (20) resolves descriptor-backed ReadProperty values in Rust. Trend Log Multiple (27) is not accepted as a server export until its ReadRange record model and wire encoding are implemented.
 - Implemented properties are explicitly limited to Object_Identifier, Object_Name, Object_Type, Description, Enable, Stop_When_Full, Buffer_Size and Property_List. The values come from the versioned Niagara Log Export descriptor; no runtime record counters or timestamps are fabricated.
 - RPM ALL/REQUIRED/OPTIONAL expansion now classifies Enable and Buffer_Size as required for these two object families, while Description and Stop_When_Full remain optional. Unsupported Trend Log properties remain explicit UnknownProperty responses.
-- Regression coverage verifies scalar values for both TrendLog (20) and TrendLogMultiple (27), Property_List array length, required/optional selector membership and no synthetic description promotion.
+- Regression coverage verifies TrendLog (20) scalar values, Property_List array length, required/optional selector membership and no synthetic description promotion. A separate C APDU test confirms type 27 is rejected by the server ReadRange path.
 - ReadRange Log_Buffer is a separate service and still uses the Station History runtime buffer path; this property projection does not replace ReadRange or claim TrendLogMultiple wire support.
 
 
