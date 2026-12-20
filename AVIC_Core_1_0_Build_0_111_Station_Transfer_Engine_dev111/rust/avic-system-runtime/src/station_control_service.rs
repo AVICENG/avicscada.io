@@ -467,9 +467,7 @@ impl StationRuntimeControlClient {
         binding: TrustedCommandBinding,
         timeout: Duration,
     ) -> Result<u64, StationDataPlaneError> {
-        if timeout.is_zero()
-            || frame.validate(&binding, self.clock.now_ns()).is_err()
-        {
+        if timeout.is_zero() || frame.validate(&binding, self.clock.now_ns()).is_err() {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
@@ -478,7 +476,9 @@ impl StationRuntimeControlClient {
             binding,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 
     /// Claim one Station-owned COV notification for the authenticated Worker.
@@ -1544,10 +1544,8 @@ fn run_owner(
                 binding,
                 response,
             } => {
-                let active = runtime.active_worker_ingress_binding(
-                    &binding.worker_id,
-                    clock.now_ms(),
-                );
+                let active =
+                    runtime.active_worker_ingress_binding(&binding.worker_id, clock.now_ms());
                 let binding_is_current = active.as_ref().is_some_and(|current| {
                     current.worker_id() == binding.worker_id
                         && current.session_id() == binding.lease_id
