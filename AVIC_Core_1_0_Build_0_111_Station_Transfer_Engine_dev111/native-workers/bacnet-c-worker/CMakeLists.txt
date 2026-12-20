@@ -312,6 +312,30 @@ if(BUILD_TESTING)
   add_test(NAME bacnet-server-cov-apdu
     COMMAND avic-bacnet-server-cov-apdu-tests)
 
+  add_executable(avic-bacnet-server-cov-transport-tests
+    tests/test_bacnet_server_cov_transport.c
+    src/bacnet_server_cov_transport.c
+    src/bacnet_server_cov_apdu.c)
+  target_include_directories(avic-bacnet-server-cov-transport-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_definitions(avic-bacnet-server-cov-transport-tests PRIVATE
+    AVIC_BACNET_COV_TRANSPORT_TESTING=1)
+  target_link_libraries(avic-bacnet-server-cov-transport-tests PRIVATE bacnet-stack)
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-cov-transport-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-cov-transport-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-cov-transport-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-cov-transport-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-cov-transport
+    COMMAND avic-bacnet-server-cov-transport-tests)
+
   add_executable(avic-bacnet-server-read-range-tests
     tests/test_bacnet_server_read_range.c
     src/bacnet_server_read_range.c)
