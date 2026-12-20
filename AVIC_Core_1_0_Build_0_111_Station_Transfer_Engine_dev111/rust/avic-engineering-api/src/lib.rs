@@ -1551,6 +1551,48 @@ async fn import_bacnet_points(
             )?;
         }
 
+        // Grant physical BACnet write access only when the remote object is
+        // commandable, the imported binding is Present_Value, and the live
+        // Priority_Array probe succeeds. Unknown or unreadable arrays remain
+        // read-only; a writable-looking object type alone is never authority.
+        let mut writable_objects = BTreeSet::new();
+        let mut checked_write_objects = BTreeSet::new();
+        for candidate in &request.points {
+            let key = (candidate.object_type, candidate.object_instance);
+            let commandable_type = matches!(candidate.object_type, 1 | 2 | 4 | 5 | 14 | 19);
+            if candidate.property_id != 85
+                || candidate.array_index.is_some()
+                || !commandable_type
+                || !checked_write_objects.insert(key)
+            {
+                continue;
+            }
+            let check = request_supervisor_bacnet_point_command(
+                supervisor_client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "check_bacnet_priority_array",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "object_type": candidate.object_type,
+                    "object_instance": candidate.object_instance,
+                    "timeout_ms": 10000
+                }),
+            )?;
+            if check
+                .get("result")
+                .and_then(serde_json::Value::as_object)
+                .and_then(|result| result.get("supported"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true)
+            {
+                writable_objects.insert(key);
+            }
+        }
+
         let mut points = Vec::with_capacity(request.points.len());
         for candidate in &request.points {
             validate_id(&candidate.id)?;
@@ -1602,6 +1644,11 @@ async fn import_bacnet_points(
                 },
                 source_binding,
                 quality_semantics: QualitySemantics::ReportedBySource,
+                access: if writable_objects.contains(&(candidate.object_type, candidate.object_instance)) {
+                    PointAccess::ReadWrite
+                } else {
+                    PointAccess::ReadOnly
+                },
                 bacnet_proxy: Some(proxy),
             });
         }
