@@ -5379,3 +5379,75 @@ pub mod niagara_device_config_manager_parity {
         }
     }
 }
+
+
+#[cfg(test)]
+mod niagara_schedule_reference_catalog_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ordered_worker_reference_sequence_resolves_through_niagara_property_info() {
+        let values = json!([
+            {"value_type":"device_object_property_reference","value":{"object_type":999,"property_id":85}},
+            {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
+        ]);
+        assert_eq!(
+            bacnet_schedule_reference_property_asn_types(&values),
+            vec![None, Some(9)]
+        );
+    }
+
+    #[test]
+    fn first_resolvable_reference_controls_schedule_kind_in_original_list_order() {
+        let references = json!([
+            {"value_type":"device_object_property_reference","value":{"object_type":0,"property_id":85}},
+            {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
+        ]);
+        let asn = bacnet_schedule_reference_property_asn_types(&references);
+        assert_eq!(asn, vec![Some(4), Some(9)]);
+        let inferred =
+            infer_bacnet_schedule_value_kind_with_references(None, None, &asn, None, None, true);
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Numeric);
+        assert_eq!(
+            inferred.evidence,
+            BacnetScheduleTypeEvidence::ReferencedObjectProperty
+        );
+    }
+
+    #[test]
+    fn scalar_reference_envelope_and_unknown_shape_are_handled_without_network_reads() {
+        let value = json!({"value_type":"device_object_property_reference","value":{"object_type":0,"property_id":85}});
+        assert_eq!(
+            bacnet_schedule_reference_property_asn_types(&value),
+            vec![Some(4)]
+        );
+        assert!(bacnet_schedule_reference_property_asn_types(
+            &json!({"value_type":"unsigned","value":1})
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn resolved_reference_asn_precedes_weekly_schedule_fallback() {
+        let references = json!([
+            {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
+        ]);
+        let asn = bacnet_schedule_reference_property_asn_types(&references);
+        let weekly =
+            json!({"value_type":"weekly_schedule","value":[{"value_type":"boolean","value":true}]});
+        let inferred = infer_bacnet_schedule_value_kind_with_references(
+            None,
+            None,
+            &asn,
+            Some(&weekly),
+            None,
+            true,
+        );
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Enumerated);
+        assert_eq!(
+            inferred.evidence,
+            BacnetScheduleTypeEvidence::ReferencedObjectProperty
+        );
+    }
+}
