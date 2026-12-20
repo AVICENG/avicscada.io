@@ -4253,6 +4253,7 @@ async fn check_bacnet_priority_array(
 async fn write_bacnet_point(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
     Path((project_id, application_id, station_id, driver_id)): Path<(
         String,
         String,
@@ -4307,10 +4308,25 @@ async fn write_bacnet_point(
     if !principal.can_read_installation(&supervisor_entry.installation_id) {
         return Err(ApiError::Forbidden);
     }
-    let client = supervisor_entry.client;
-    let installation_id = supervisor_entry.installation_id;
+    let client = supervisor_entry.client.clone();
+    let installation_id = supervisor_entry.installation_id.clone();
     let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "WriteProperty is available only for BACnet/IP drivers",
+            ));
+        }
         request_supervisor_bacnet_point_command(
             client,
             installation_id,
