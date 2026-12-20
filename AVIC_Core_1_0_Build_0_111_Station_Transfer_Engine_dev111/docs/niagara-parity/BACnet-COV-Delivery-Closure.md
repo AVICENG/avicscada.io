@@ -19,7 +19,7 @@ The journal has a hard 64 MiB ceiling and now compacts automatically at 8 MiB an
 
 Compaction writes a same-directory temporary file, applies private permissions on Unix, writes and fsyncs the complete committed snapshot, atomically replaces the journal (POSIX rename on Unix; `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)` on Windows), syncs the parent directory on Unix, and reopens the replacement. A stable `<journal>.lock` sidecar is held for the lifetime of the store. The journal inode is also locked for rolling-upgrade compatibility with older binaries that only lock the data file. During compaction the replacement temp inode is locked before rename and that locked handle becomes the new journal handle; the old inode lock is released only after the new one is held. This prevents a second writer both across replacement and during mixed-version startup. No truncate-in-place rewrite is used.
 
-A unit test verifies that compaction shrinks repeated snapshots, preserves recovery, and continues rejecting a second writer both before and after the journal inode is replaced. Crash-at-each-replacement-boundary testing and Windows runtime execution remain required before calling the durability behavior fully proven.
+Unit tests verify that compaction shrinks repeated snapshots, preserves recovery, and continues rejecting a second writer before and after inode replacement. A separate journal restart test persists an in-flight COV lease, reopens the WAL with a new monotonic clock origin, requeues the delivery, and verifies at-least-once redelivery with the same source revision and incremented attempt. Crash-at-each-replacement-boundary testing and Windows runtime execution remain required before calling the durability behavior fully proven.
 
 ## Required acceptance tests — not yet claimed as passing
 
@@ -28,7 +28,7 @@ A unit test verifies that compaction shrinks repeated snapshots, preserves recov
 3. **Confirmed failures:** loopback test returns Error, Reject and Abort APDUs through registered stack handlers and drives a real TSM timeout; it checks correlated delivery ID, Invoke ID and reason. Lease retry/backoff and durable Station settlement remain to be verified end-to-end.
 4. **Worker crash/restart:** kill Worker after lease claim and before send; restart and verify lease expiry requeues. Repeat after UDP send but before settlement; verify at-least-once redelivery without losing the source revision. Verify stale Worker generation cannot settle a new lease.
 5. **Journal lifecycle:** launch through the production Station Node entry point with a trusted journal path; stop/restart; verify subscription TTL, publisher baseline, pending queue and in-flight lease recovery. Test wrong Station, corrupt complete record, torn tail, disk full and lock contention.
-6. **Compaction:** unit coverage verifies latest-snapshot recovery and stable lock exclusion across replacement. Still required: crash at each replacement boundary and restart proving recovery selects the last fully committed snapshot on Linux and Windows.
+6. **Compaction/restart:** unit coverage verifies latest-snapshot recovery, stable lock exclusion across replacement, and in-flight COV lease requeue after WAL reopen. Still required: process crash at each replacement boundary and Windows runtime evidence.
 7. **Build/CI:** Linux and Windows Rust fmt/check/test/clippy plus C Worker build and COV unit tests. Network tests must be reported separately from codec/unit tests.
 
 ## Niagara ZIP semantic constraints
