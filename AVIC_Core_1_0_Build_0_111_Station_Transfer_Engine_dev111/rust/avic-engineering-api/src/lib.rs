@@ -29,7 +29,7 @@ use avic_engineering_core::{
     station_model::{
         bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetProxyExt,
         BacnetSchedule, BacnetScheduleValueKind, DiscoveryObservation, DriverInstance,
-        DriverManifest, NetworkKind, Point, PointOwner, PointValueType, QualitySemantics,
+        DriverManifest, NetworkKind, Point, PointAccess, PointOwner, PointValueType, QualitySemantics,
         ScalarType, UnitDimension,
     },
     transactional_engineering_store::{
@@ -73,7 +73,7 @@ const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
-const POINT_WRITE_SCOPE: &str = "engineering.point.write";
+const POINT_WRITE_SCOPE: &str = "point.write";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
@@ -1079,8 +1079,8 @@ async fn record_discovery_inbox(
         return Err(ApiError::Forbidden);
     }
 
-    let client = supervisor_entry.client;
-    let installation_id = supervisor_entry.installation_id;
+    let client = supervisor_entry.client.clone();
+    let installation_id = supervisor_entry.installation_id.clone();
     let request_id = next_supervisor_request_id();
     let transaction_id = request.transaction_id;
     let probe = request.probe;
