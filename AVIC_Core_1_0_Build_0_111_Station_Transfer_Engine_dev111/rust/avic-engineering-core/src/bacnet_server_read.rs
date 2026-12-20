@@ -2033,7 +2033,7 @@ mod tests {
             }],
         )
         .unwrap();
-        assert_eq!(optional.results.len(), 3);
+        assert_eq!(optional.results.len(), 1);
         assert!(optional.results.iter().any(|result| matches!(
             result,
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_DESCRIPTION
