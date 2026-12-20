@@ -1093,7 +1093,7 @@ async function readBacnetScheduleDetailsFromManager(managerNode,context,item,exc
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   setStatus("BACnet Schedule "+String(item.object_instance)+" · exceptions "+String(events.length),true);
 }
-function bacnetCalendarImportCandidate(context,item) {
+export function bacnetCalendarImportCandidate(context,item) {
   const name=String(item.name?.value??item.name?.typed_value?.value??("Calendar "+item.object_instance));
   const descriptionProperty=(item.properties||[]).find(property=>Number(property.property_id)===28);
   const description=descriptionProperty?.typed_value?.value;
@@ -1104,35 +1104,43 @@ function bacnetCalendarImportCandidate(context,item) {
     ...(typeof description==="string"?{description}:{})
   };
 }
-async function importBacnetScheduleFromManager(managerNode,context,item,notice) {
-  if(item.object_type!==17) throw new Error("Import is available only for BACnet Schedule objects.");
-  const detailKey=managerNode.node_id+":"+String(item.object_instance);
-  const detailEntry=state.bacnetScheduleDetailResults.get(detailKey);
-  if(!detailEntry?.complete) throw new Error("Read the complete Weekly_Schedule and Exception_Schedule before importing.");
-  const calendarReferences=new Set();
-  for(const event of detailEntry.payload.exception_events||[]) {
+export function bacnetScheduleCalendarCandidates(
+  context, scheduleDetails, discovery, existingCalendarNodeIds = new Set()
+) {
+  const references=new Set();
+  for(const event of scheduleDetails?.exception_events||[]) {
     const period=event?.period;
     if(period?.kind==="calendar_reference") {
       const reference=period.value;
       if(Number(reference?.object_type)!==6 || !Number.isInteger(Number(reference?.instance))) {
         throw new Error("Schedule contains an invalid CalendarReference.");
       }
-      calendarReferences.add(Number(reference.instance));
+      references.add(Number(reference.instance));
     }
   }
-  const discovered=state.bacnetScheduleResults.get(managerNode.node_id);
-  if(calendarReferences.size>0 && !discovered?.complete) {
+  if(references.size>0 && !discovery?.complete) {
     throw new Error("Read all Schedule/Calendar Object_List pages before importing CalendarReferences.");
   }
-  const calendarCandidates=[];
-  for(const instance of calendarReferences) {
-    const calendar=(discovered?.payload?.objects||[]).find(candidate=>
+  const candidates=[];
+  for(const instance of references) {
+    const calendar=(discovery?.payload?.objects||[]).find(candidate=>
       Number(candidate.object_type)===6 && Number(candidate.object_instance)===instance);
     if(!calendar) throw new Error("Calendar Object "+String(instance)+" is not present in the completed discovery list.");
     const candidate=bacnetCalendarImportCandidate(context,calendar);
-    const existingNodeId="calendar/"+context.appId+"/"+context.stationId+"/"+candidate.calendar_id;
-    if(!state.nodes.has(existingNodeId)) calendarCandidates.push(candidate);
+    const nodeId="calendar/"+context.appId+"/"+context.stationId+"/"+candidate.calendar_id;
+    if(!existingCalendarNodeIds.has(nodeId)) candidates.push(candidate);
   }
+  return candidates;
+}
+async function importBacnetScheduleFromManager(managerNode,context,item,notice) {
+  if(item.object_type!==17) throw new Error("Import is available only for BACnet Schedule objects.");
+  const detailKey=managerNode.node_id+":"+String(item.object_instance);
+  const detailEntry=state.bacnetScheduleDetailResults.get(detailKey);
+  if(!detailEntry?.complete) throw new Error("Read the complete Weekly_Schedule and Exception_Schedule before importing.");
+  const discovered=state.bacnetScheduleResults.get(managerNode.node_id);
+  const calendarCandidates=bacnetScheduleCalendarCandidates(
+    context,detailEntry.payload,discovered,state.nodes
+  );
   const transactionId="bacnet-schedule-"+crypto.randomUUID().replaceAll("-","");
   const scheduleId="bacnet.schedule."+String(context.deviceInstance)+"."+String(item.object_instance);
   const scheduleName=String(item.name?.value??item.name?.typed_value?.value??("Schedule "+item.object_instance));
