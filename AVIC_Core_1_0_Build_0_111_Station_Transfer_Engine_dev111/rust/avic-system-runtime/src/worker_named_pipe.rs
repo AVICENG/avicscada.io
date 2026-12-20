@@ -478,35 +478,43 @@ impl WorkerNamedPipeEndpoint {
                             request.lease_ms.unwrap_or_default(),
                             owner_timeout,
                         )
-                        .map_err(|error| io::Error::new(
-                            io::ErrorKind::PermissionDenied,
-                            format!("{error:?}"),
-                        ))?,
+                        .map_err(|error| {
+                            io::Error::new(io::ErrorKind::PermissionDenied, format!("{error:?}"))
+                        })?,
                     BacnetCovDeliveryAction::Complete => {
-                        client.complete_bacnet_cov_delivery(
-                            binding.clone(),
-                            request.delivery_id.unwrap_or_default(),
-                            owner_timeout,
-                        ).map_err(|error| io::Error::new(
-                            io::ErrorKind::PermissionDenied,
-                            format!("{error:?}"),
-                        ))?;
+                        client
+                            .complete_bacnet_cov_delivery(
+                                binding.clone(),
+                                request.delivery_id.unwrap_or_default(),
+                                owner_timeout,
+                            )
+                            .map_err(|error| {
+                                io::Error::new(
+                                    io::ErrorKind::PermissionDenied,
+                                    format!("{error:?}"),
+                                )
+                            })?;
                         None
                     }
                     BacnetCovDeliveryAction::Fail => {
-                        client.fail_bacnet_cov_delivery(
-                            binding.clone(),
-                            request.delivery_id.unwrap_or_default(),
-                            owner_timeout,
-                        ).map_err(|error| io::Error::new(
-                            io::ErrorKind::PermissionDenied,
-                            format!("{error:?}"),
-                        ))?;
+                        client
+                            .fail_bacnet_cov_delivery(
+                                binding.clone(),
+                                request.delivery_id.unwrap_or_default(),
+                                owner_timeout,
+                            )
+                            .map_err(|error| {
+                                io::Error::new(
+                                    io::ErrorKind::PermissionDenied,
+                                    format!("{error:?}"),
+                                )
+                            })?;
                         None
                     }
                 };
                 let response = crate::bacnet_server_rpc::BacnetCovDeliveryResponse {
-                    schema_version: crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
+                    schema_version:
+                        crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
                     rpc_id: request.rpc_id.clone(),
                     action: request.action,
                     station_generation: request.station_generation,
@@ -516,8 +524,9 @@ impl WorkerNamedPipeEndpoint {
                 response.validate_for(&request).map_err(|error| {
                     io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
                 })?;
-                let response_payload = serde_json::to_vec(&response)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+                let response_payload = serde_json::to_vec(&response).map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+                })?;
                 if response_payload.len() > WORKER_MAX_PAYLOAD_BYTES {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -545,7 +554,9 @@ impl WorkerNamedPipeEndpoint {
                     .lock()
                     .map_err(|_| io::Error::other("Worker session guard poisoned"))?
                     .commit_with_payload(&parsed, payload)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+                    .map_err(|error| {
+                        io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                    })?;
                 let mut output = PipeDeadlineIo { pipe, deadline };
                 output.write_all(&reply)?;
                 return Ok((actual_pid, parsed, acceptance, 1));
