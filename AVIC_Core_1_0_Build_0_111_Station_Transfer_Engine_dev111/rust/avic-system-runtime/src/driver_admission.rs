@@ -7,6 +7,7 @@
 #[serde(deny_unknown_fields)]
 pub enum DriverProtocol {
     BacnetIp,
+    BacnetMstp,
     ModbusTcp,
     ModbusRtu,
     Mqtt,
@@ -183,6 +184,15 @@ mod tests {
             DriverAdmissionGate::evaluate("../bacnet", DriverProtocol::BacnetIp, complete()),
             Err(DriverAdmissionError::InvalidWorkerId)
         );
+    }
+
+    #[test]
+    fn bacnet_mstp_has_its_own_signed_transport_admission_identity() {
+        assert_eq!(
+            parse_protocol("bacnet-mstp"),
+            Some(DriverProtocol::BacnetMstp)
+        );
+        assert_ne!(parse_protocol("bacnet-mstp"), parse_protocol("bacnet-ip"));
     }
 
     #[test]
@@ -433,6 +443,7 @@ impl crate::host_control::DriverAdmissionAuthority for SignedDriverAdmissionAuth
 fn parse_protocol(value: &str) -> Option<DriverProtocol> {
     match value {
         "bacnet-ip" => Some(DriverProtocol::BacnetIp),
+        "bacnet-mstp" => Some(DriverProtocol::BacnetMstp),
         "modbus-tcp" => Some(DriverProtocol::ModbusTcp),
         "modbus-rtu" => Some(DriverProtocol::ModbusRtu),
         "mqtt" => Some(DriverProtocol::Mqtt),
