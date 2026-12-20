@@ -73,6 +73,7 @@ const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
+const POINT_WRITE_SCOPE: &str = "engineering.point.write";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 
@@ -471,6 +472,17 @@ struct BacnetPointDiscoverCommand {
     device_instance: u32,
     object_type: u32,
     object_instance: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetPointWriteCommand {
+    point_id: String,
+    device_instance: u32,
+    object_type: u32,
+    object_instance: u32,
+    priority: u8,
+    value: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -1003,6 +1015,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/priority-array/check",
                 post(check_bacnet_priority_array),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/write",
+                post(write_bacnet_point),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/networks/:network_id/drivers/:driver_id/discovery/:observation_id/accept",
@@ -4227,6 +4243,102 @@ async fn check_bacnet_priority_array(
     });
     match time::timeout(Duration::from_secs(20), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn write_bacnet_point(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetPointWriteCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &driver_id] {
+        validate_id(id)?;
+    }
+    validate_id(&request.point_id)?;
+    if !principal.scopes.contains(POINT_WRITE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.device_instance > 4_194_302
+        || request.object_instance > 4_194_302
+        || !matches!(request.object_type, 1 | 2 | 4 | 5 | 14 | 19)
+        || !(1..=16).contains(&request.priority)
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet command target or priority"));
+    }
+    let kind = request.value.get("kind").and_then(serde_json::Value::as_str);
+    let value = request.value.get("value").ok_or(ApiError::BadRequest(
+        "BACnet write value is missing",
+    ))?;
+    let valid_value = match request.object_type {
+        1 | 2 => kind == Some("real")
+            && value.as_f64().is_some_and(f64::is_finite),
+        4 | 5 => kind == Some("boolean") && value.is_boolean(),
+        14 | 19 => matches!(kind, Some("unsigned" | "enumerated"))
+            && value.as_u64().is_some_and(|number| number > 0),
+        _ => false,
+    };
+    if request.value.as_object().is_none_or(|fields| fields.len() != 2) || !valid_value {
+        return Err(ApiError::BadRequest("BACnet write value does not match the remote object type"));
+    }
+
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let task = task::spawn_blocking(move || {
+        request_supervisor_bacnet_point_command(
+            client,
+            installation_id,
+            project_id,
+            station_id,
+            driver_id,
+            request_id,
+            "write_bacnet_point",
+            serde_json::json!({
+                "point_id": request.point_id,
+                "device_instance": request.device_instance,
+                "object_type": request.object_type,
+                "object_instance": request.object_instance,
+                "property_id": 85,
+                "array_index": u32::MAX,
+                "priority": request.priority,
+                "value": request.value,
+                "timeout_ms": 10000
+            }),
+        )
+    });
+    match time::timeout(Duration::from_secs(25), task).await {
+        Ok(Ok(Ok(result))) => {
+            let payload = result.get("result").ok_or(ApiError::Unavailable)?;
+            if payload.get("acknowledged").and_then(serde_json::Value::as_bool) != Some(true)
+                || payload.get("readback").is_none()
+            {
+                return Err(ApiError::Unavailable);
+            }
+            Ok(Json(result))
+        }
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
