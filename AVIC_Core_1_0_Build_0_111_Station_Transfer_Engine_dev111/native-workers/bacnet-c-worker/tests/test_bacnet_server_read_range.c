@@ -364,6 +364,7 @@ int main(void)
     test_by_sequence_request_and_ack_round_trip();
     test_by_time_request_and_ack_round_trip();
     test_text_log_datum_and_status_flags_are_encoded();
+    test_long_text_log_datum_fits_record_buffer();
     test_small_response_limit_sets_more_items();
     test_trendlog_multiple_is_not_a_niagara_server_export();
     test_invalid_object_is_protocol_error_without_rpc();
