@@ -659,9 +659,13 @@ mod tests {
     #[test]
     fn full_mutual_handshake_round_trips_over_binary_frames() {
         let ctx = context();
-        let (supervisor, hello) =
-            SupervisorHandshake::begin_with_nonce("key-7", secret(), ctx, [0x11; NONCE_BYTES])
-                .unwrap();
+        let (supervisor, hello) = SupervisorHandshake::begin_with_nonce(
+            "key-7",
+            secret(),
+            ctx.clone(),
+            [0x11; NONCE_BYTES],
+        )
+        .unwrap();
         let hello = HandshakeHello::decode(&hello.encode().unwrap()).unwrap();
 
         let (runtime, challenge) = RuntimeHandshake::accept_hello_with_nonce(
