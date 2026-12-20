@@ -542,6 +542,20 @@ impl TreeIndex {
                     ConfigState::Configured,
                 ));
             }
+            for calendar in station.bacnet_calendars.iter().filter(|calendar| {
+                calendar.driver_id == driver.id && calendar.device_id == device.id
+            }) {
+                self.add(make_node(
+                    format!("calendar/{}/{}/{}", app.id, station.id, calendar.id),
+                    Some(schedule_manager_id.clone()),
+                    TreeNodeKind::Calendar,
+                    calendar.name.clone(),
+                    false,
+                    calendar.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
         }
         for point in points {
             self.add_point(project, app, station, point, &device_id);
