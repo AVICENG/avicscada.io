@@ -1954,6 +1954,7 @@ mod tests {
             }],
         )
         .unwrap();
+        assert_eq!(optional.results.len(), 3);
         assert!(optional.results.iter().any(|result| matches!(
             result,
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_DESCRIPTION
@@ -1996,6 +1997,7 @@ mod tests {
         let BacnetReadPropertyValue::Array(property_ids) = read(PROP_PROPERTY_LIST) else {
             panic!("TrendLog Property_List must be an array");
         };
+        assert_eq!(property_ids.len(), 15);
         for property in [
             PROP_OBJECT_IDENTIFIER,
             PROP_OBJECT_NAME,
@@ -2041,6 +2043,7 @@ mod tests {
                 }],
             }],
         ).unwrap();
+        assert_eq!(required.results.len(), 12);
         assert!(required.results.iter().any(|result| matches!(
             result,
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_ENABLE
