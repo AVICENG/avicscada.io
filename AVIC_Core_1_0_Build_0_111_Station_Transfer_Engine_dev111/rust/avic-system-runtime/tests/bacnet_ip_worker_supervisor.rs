@@ -377,18 +377,22 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             now,
         )
         .unwrap();
-    runtime
-        .publish_bacnet_cov_source(
-            &BacnetCovSourceSnapshot {
-                object,
-                property,
-                value: BacnetServerValue::Real(23.0),
-                source_revision: 1,
-                station_generation: generation,
-            },
-            now,
-        )
-        .unwrap();
+    assert_eq!(
+        runtime
+            .publish_bacnet_cov_source(
+                &BacnetCovSourceSnapshot {
+                    object,
+                    property,
+                    value: BacnetServerValue::Real(23.0),
+                    source_revision: 1,
+                    station_generation: generation,
+                },
+                now,
+            )
+            .unwrap(),
+        1,
+        "Station must queue the initial COV source revision for the active subscriber"
+    );
 
     let service = StationRuntimeControlService::start(runtime, clock).unwrap();
     let adapter =
@@ -543,7 +547,12 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             ) {
                 Ok((_, header, count)) => {
                     if header.kind == WorkerFrameKind::BacnetCovDeliveryRequest && count == 1 {
-                        thread_dispatched.fetch_add(1, Ordering::AcqRel);
+                        let observed = thread_dispatched.fetch_add(1, Ordering::AcqRel) + 1;
+                        if observed <= 4 {
+                            eprintln!("Station accepted COV Worker RPC: kind={:?} count={count}", header.kind);
+                        }
+                    } else {
+                        eprintln!("Station UDS received non-COV frame: kind={:?} count={count}", header.kind);
                     }
                 }
                 Err(avic_system_runtime::worker_uds::WorkerUdsError::AcceptTimeout) => {}
@@ -601,9 +610,14 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     }
 
     let mut packet = [0u8; 2048];
-    let (packet_len, worker_addr) = receiver
-        .recv_from(&mut packet)
-        .expect("actual C Worker must send confirmed COV Notification over BACnet/IP UDP");
+    let (packet_len, worker_addr) = match receiver.recv_from(&mut packet) {
+        Ok(value) => value,
+        Err(error) => panic!(
+            "actual C Worker must send confirmed COV Notification over BACnet/IP UDP; dispatched_cov_rpcs={}; worker_status={:?}; receive_error={error:?}",
+            dispatched.load(Ordering::Acquire),
+            supervisor.status(worker_id)
+        ),
+    };
     assert!(packet_len >= 10);
     assert_eq!(
         &packet[0..2],
