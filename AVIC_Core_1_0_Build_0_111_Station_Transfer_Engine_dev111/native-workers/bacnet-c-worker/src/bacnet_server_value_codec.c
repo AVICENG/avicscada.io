@@ -289,10 +289,10 @@ static int json_calendar_entry(
     return 1;
 }
 
-int avic_bacnet_server_encode_read_value(
-    const json_t *value, uint8_t *buffer, size_t capacity)
+static int server_encode_read_value_inner(
+    const json_t *value, uint8_t *buffer, size_t capacity,
+    BACNET_APPLICATION_DATA_VALUE *app)
 {
-    BACNET_APPLICATION_DATA_VALUE app = { 0 };
     const char *kind = NULL;
     json_t *payload = NULL;
     json_int_t integer;
@@ -315,12 +315,18 @@ int avic_bacnet_server_encode_read_value(
     }
     if (!kind) return -1;
     if (strcmp(kind, "null") == 0) {
-        app.tag = BACNET_APPLICATION_TAG_NULL;
+        app->tag = BACNET_APPLICATION_TAG_NULL;
     } else if (strcmp(kind, "weekly_schedule") == 0 && json_is_array(payload)) {
-        BACNET_WEEKLY_SCHEDULE weekly = { 0 };
-        int weekly_status = json_weekly_schedule(payload, &weekly);
-        if (weekly_status <= 0) return -1;
-        length = bacnet_weeklyschedule_encode(buffer, &weekly);
+        BACNET_WEEKLY_SCHEDULE *weekly = calloc(1u, sizeof(*weekly));
+        int weekly_status;
+        if (!weekly) return -1;
+        weekly_status = json_weekly_schedule(payload, weekly);
+        if (weekly_status <= 0) {
+            free(weekly);
+            return -1;
+        }
+        length = bacnet_weeklyschedule_encode(buffer, weekly);
+        free(weekly);
         return length > 0 && (size_t)length <= capacity ? length : -1;
     } else if (strcmp(kind, "array") == 0 && json_is_array(payload)) {
         for (i = 0; i < json_array_size(payload); ++i) {
@@ -341,38 +347,38 @@ int avic_bacnet_server_encode_read_value(
             bitstring_set_bit(&bits, (uint8_t)i, json_is_true(bit));
         }
         if (!bitstring_bits_used_set(&bits, 4u)) return -1;
-        app.tag = BACNET_APPLICATION_TAG_BIT_STRING;
-        app.type.Bit_String = bits;
+        app->tag = BACNET_APPLICATION_TAG_BIT_STRING;
+        app->type.Bit_String = bits;
     } else if (strcmp(kind, "boolean") == 0 && json_is_boolean(payload)) {
-        app.tag = BACNET_APPLICATION_TAG_BOOLEAN;
-        app.type.Boolean = json_is_true(payload);
+        app->tag = BACNET_APPLICATION_TAG_BOOLEAN;
+        app->type.Boolean = json_is_true(payload);
     } else if (strcmp(kind, "unsigned") == 0 && json_is_integer(payload)) {
         integer = json_integer_value(payload);
         if (integer < 0 || (uint64_t)integer > UINT32_MAX) return -1;
-        app.tag = BACNET_APPLICATION_TAG_UNSIGNED_INT;
-        app.type.Unsigned_Int = (BACNET_UNSIGNED_INTEGER)integer;
+        app->tag = BACNET_APPLICATION_TAG_UNSIGNED_INT;
+        app->type.Unsigned_Int = (BACNET_UNSIGNED_INTEGER)integer;
     } else if (strcmp(kind, "signed") == 0 && json_is_integer(payload)) {
         integer = json_integer_value(payload);
         if (integer < INT32_MIN || integer > INT32_MAX) return -1;
-        app.tag = BACNET_APPLICATION_TAG_SIGNED_INT;
-        app.type.Signed_Int = (int32_t)integer;
+        app->tag = BACNET_APPLICATION_TAG_SIGNED_INT;
+        app->type.Signed_Int = (int32_t)integer;
     } else if (strcmp(kind, "real") == 0 && json_is_number(payload)) {
         double number = json_number_value(payload);
         if (!isfinite(number) || number > FLT_MAX || number < -FLT_MAX) return -1;
-        app.tag = BACNET_APPLICATION_TAG_REAL;
-        app.type.Real = (float)number;
+        app->tag = BACNET_APPLICATION_TAG_REAL;
+        app->type.Real = (float)number;
     } else if (strcmp(kind, "enumerated") == 0 && json_is_integer(payload)) {
         integer = json_integer_value(payload);
         if (integer < 0 || (uint64_t)integer > UINT32_MAX) return -1;
-        app.tag = BACNET_APPLICATION_TAG_ENUMERATED;
-        app.type.Enumerated = (uint32_t)integer;
+        app->tag = BACNET_APPLICATION_TAG_ENUMERATED;
+        app->type.Enumerated = (uint32_t)integer;
     } else if (strcmp(kind, "character_string") == 0 && json_is_string(payload)) {
         const char *text = json_string_value(payload);
         size_t text_length = json_string_length(payload);
         if (text_length > 4096u || memchr(text, '\0', text_length) != NULL ||
-            !characterstring_init(&app.type.Character_String,
+            !characterstring_init(&app->type.Character_String,
                 CHARACTER_UTF8, text, text_length)) return -1;
-        app.tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
+        app->tag = BACNET_APPLICATION_TAG_CHARACTER_STRING;
     } else if (strcmp(kind, "object_identifier") == 0 && json_is_object(payload)) {
         json_t *object_type = json_object_get(payload, "object_type");
         json_t *instance = json_object_get(payload, "instance");
@@ -380,24 +386,24 @@ int avic_bacnet_server_encode_read_value(
             json_integer_value(object_type) < 0 || json_integer_value(object_type) > 1023 ||
             json_integer_value(instance) < 0 || json_integer_value(instance) > 4194303)
             return -1;
-        app.tag = BACNET_APPLICATION_TAG_OBJECT_ID;
-        app.type.Object_Id.type = (BACNET_OBJECT_TYPE)json_integer_value(object_type);
-        app.type.Object_Id.instance = (uint32_t)json_integer_value(instance);
+        app->tag = BACNET_APPLICATION_TAG_OBJECT_ID;
+        app->type.Object_Id.type = (BACNET_OBJECT_TYPE)json_integer_value(object_type);
+        app->type.Object_Id.instance = (uint32_t)json_integer_value(instance);
     } else if (strcmp(kind, "date_time") == 0 && json_is_object(payload)) {
         json_t *date = json_object_get(payload, "date");
         json_t *time = json_object_get(payload, "time");
-        if (!json_date(date, &app.type.Date_Time.date) ||
-            !json_time(time, &app.type.Date_Time.time)) return -1;
-        app.tag = BACNET_APPLICATION_TAG_DATETIME;
+        if (!json_date(date, &app->type.Date_Time.date) ||
+            !json_time(time, &app->type.Date_Time.time)) return -1;
+        app->tag = BACNET_APPLICATION_TAG_DATETIME;
     } else if (strcmp(kind, "calendar_entry") == 0) {
-        if (!json_calendar_entry(payload, &app.type.Calendar_Entry)) return -1;
-        app.tag = BACNET_APPLICATION_TAG_CALENDAR_ENTRY;
+        if (!json_calendar_entry(payload, &app->type.Calendar_Entry)) return -1;
+        app->tag = BACNET_APPLICATION_TAG_CALENDAR_ENTRY;
     } else if (strcmp(kind, "schedule_date_range") == 0 && json_is_object(payload)) {
         json_t *start = json_object_get(payload, "start");
         json_t *end = json_object_get(payload, "end");
-        if (!json_schedule_date(start, &app.type.Date_Range.startdate) ||
-            !json_schedule_date(end, &app.type.Date_Range.enddate)) return -1;
-        app.tag = BACNET_APPLICATION_TAG_DATERANGE;
+        if (!json_schedule_date(start, &app->type.Date_Range.startdate) ||
+            !json_schedule_date(end, &app->type.Date_Range.enddate)) return -1;
+        app->tag = BACNET_APPLICATION_TAG_DATERANGE;
     } else if (strcmp(kind, "schedule_time_value") == 0 && json_is_object(payload)) {
         BACNET_TIME_VALUE time_value = { 0 };
         int encoded_length;
@@ -410,27 +416,27 @@ int avic_bacnet_server_encode_read_value(
     } else if (strcmp(kind, "schedule_object_property_reference") == 0 &&
         json_is_object(payload)) {
         if (!json_schedule_object_property_reference(
-                payload, &app.type.Device_Object_Property_Reference)) return -1;
-        app.tag = BACNET_APPLICATION_TAG_DEVICE_OBJECT_PROPERTY_REFERENCE;
+                payload, &app->type.Device_Object_Property_Reference)) return -1;
+        app->tag = BACNET_APPLICATION_TAG_DEVICE_OBJECT_PROPERTY_REFERENCE;
     } else if (strcmp(kind, "schedule_value") == 0) {
         BACNET_PRIMITIVE_DATA_VALUE primitive = { 0 };
         if (!json_schedule_primitive(payload, &primitive)) return -1;
-        app.tag = primitive.tag;
+        app->tag = primitive.tag;
         switch (primitive.tag) {
             case BACNET_APPLICATION_TAG_BOOLEAN:
-                app.type.Boolean = primitive.type.Boolean;
+                app->type.Boolean = primitive.type.Boolean;
                 break;
             case BACNET_APPLICATION_TAG_UNSIGNED_INT:
-                app.type.Unsigned_Int = primitive.type.Unsigned_Int;
+                app->type.Unsigned_Int = primitive.type.Unsigned_Int;
                 break;
             case BACNET_APPLICATION_TAG_SIGNED_INT:
-                app.type.Signed_Int = primitive.type.Signed_Int;
+                app->type.Signed_Int = primitive.type.Signed_Int;
                 break;
             case BACNET_APPLICATION_TAG_REAL:
-                app.type.Real = primitive.type.Real;
+                app->type.Real = primitive.type.Real;
                 break;
             case BACNET_APPLICATION_TAG_ENUMERATED:
-                app.type.Enumerated = primitive.type.Enumerated;
+                app->type.Enumerated = primitive.type.Enumerated;
                 break;
             default:
                 return -1;
@@ -441,10 +447,24 @@ int avic_bacnet_server_encode_read_value(
 
     {
         uint8_t encoded[MAX_APDU];
-        length = bacapp_encode_application_data(encoded, &app);
+        length = bacapp_encode_application_data(encoded, app);
         if (length <= 0 || (size_t)length > capacity ||
             (size_t)length > sizeof(encoded)) return -1;
         memcpy(buffer, encoded, (size_t)length);
     }
     return length;
+}
+
+ 
+int avic_bacnet_server_encode_read_value(
+    const json_t *value, uint8_t *buffer, size_t capacity)
+{
+    BACNET_APPLICATION_DATA_VALUE *app;
+    int result;
+    if (!value || !buffer || capacity == 0u) return -1;
+    app = calloc(1u, sizeof(*app));
+    if (!app) return -1;
+    result = server_encode_read_value_inner(value, buffer, capacity, app);
+    free(app);
+    return result;
 }
