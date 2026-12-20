@@ -936,7 +936,7 @@ jobs:
               if marker not in mstp_fsm_header:
                   print(f"BACnet MS/TP TX metadata public contract is missing: {marker}")
                   sys.exit(1)
-          for marker in ["send_confirmed_metadata", "pfm_reply_pass_token_metadata", "requester_address_captured", "timely_reply_metadata", "deferred_reply_metadata", "test_request_uses_test_response", "invalid_queued_destination_rejected_atomically"]:
+          for marker in ["send_confirmed_metadata", "pfm_reply_pass_token_metadata", "requester_address_captured", "timely_reply_metadata", "deferred_reply_metadata", "test_request_uses_test_response", "queued_unicast_to_slave_mac_254", "broadcast_flag_mismatch_rejected_atomically"]:
               if marker not in mstp_fsm_tests:
                   print(f"BACnet MS/TP TX metadata regression is missing: {marker}")
                   sys.exit(1)
