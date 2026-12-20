@@ -586,7 +586,10 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         Some("11111111-2222-4333-8444-555555555555")
     );
     assert_eq!(
-        write.payload.get("reservation_sequence").and_then(Value::as_u64),
+        write
+            .payload
+            .get("reservation_sequence")
+            .and_then(Value::as_u64),
         Some(1)
     );
     assert_eq!(
