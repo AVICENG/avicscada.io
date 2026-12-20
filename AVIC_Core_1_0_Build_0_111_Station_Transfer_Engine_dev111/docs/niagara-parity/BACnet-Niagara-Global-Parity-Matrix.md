@@ -1,0 +1,77 @@
+# BACnet — global Niagara 4.7 parity matrix
+
+## Scope and evidence
+
+Baseline: supplied Niagara 4.7 ZIP, principally `bacnet-rt` 4.7.110.26 and the related `bacnet-wb` / `bacnet-ux` 4.7 module family. The extraction report inventories 81 JAR modules. The BACnet runtime inventory includes 312 declared Baja types in `bacnet-rt.jar`; the archive also contains Workbench, UX, utility, OWS and AWS module families.
+
+This is a behavior/contract crosswalk, not a Java-to-Rust source port. A type declaration proves that a Niagara surface exists; it does not prove its complete runtime algorithm. Status below is deliberately conservative and refers to AVIC source reviewed at PR #278 HEAD `b6714a1db2ef75112e1f999bd3d6b44371560191`.
+
+Status vocabulary:
+- **Modelled** — Rust data contract/validation exists; no claim that BACnet service is externally usable.
+- **Partially wired** — some APDU/RPC/runtime path exists, but required lifecycle or protocol behavior remains open.
+- **Not closed** — no complete implementation/evidence was found in the reviewed PR.
+- **Separate product surface** — Niagara has a distinct manager/module family; it must not be hidden inside another manager or treated as complete because its runtime data type exists.
+
+## Global subsystem matrix
+
+| Niagara subsystem / archive evidence | AVIC owner and reviewed implementation | Status and remaining closure |
+|---|---|---|
+| BACnet server stack: `BBacnetServerLayer`, `BBacnetStack`, `BBacnetTransportLayer` | C BACnet/IP worker owns APDU/datalink; Rust Supervisor owns process, identity and lifecycle | **Partially wired.** Listener and request path exist. Independent BACnet/IP client interoperability and full service lifecycle remain acceptance gates. |
+| BACnet network / ports: `BNetworkPort`, `BBacnetNetworkLayer`, `BBacnetRouterTable`, `BBacnetRouterEntry` | Rust network/port model; C worker transport | **Not closed.** Need distinct local-port identity, DNET route table, route freshness/status, router discovery/forwarding, pending-DNET queue, busy/reject/disconnect states and port-owned route cleanup. Do not equate local network number with local port ID. |
+| BACnet/IP broadcast management: `BBroadcastDistributionTable`, `BdtEntry`, `BForeignDeviceTable`, `BFdtManager`, `ForeignDeviceRegistration` | Rust configuration and lifecycle; C BACnet/IP transport | **Not closed.** BBMD BDT management, FDT registration/TTL/expiry and forwarding need independent implementation and network tests. |
+| Device Manager: `BBacnetDeviceManager`, `BBacnetNetwork`, `BBacnetDeviceFolder`, device discovery jobs | Rust engineering manager and Station model; C worker performs BACnet discovery transport | **Partially wired.** Do not treat Who-Is/I-Am as a complete Niagara Device Manager. Add manager actions, device add/import, address/instance conflict handling, status and permission bindings. |
+| Point Manager / proxy points: `BBacnetPointManager`, `BBacnetPointDeviceExt`, `BBacnetProxyExt`, typed proxy extensions and tuning policy | Rust point/proxy model and scheduler | **Partially wired.** Discovery and identity foundations exist; verify full 18-column Niagara Point Manager table, row actions, bindings, permissions, add/import behavior and proxy lifecycle field by field. Canonical proxy identity must include device, object type/instance, property ID and optional array index. |
+| Config Manager: `BBacnetConfigManager`, `BBacnetConfigDeviceExt`, `BBacnetConfigFolder` | Rust configuration object model and commands | **Not closed.** Analog/Binary/Multi-state, Calendar, Schedule, Notification Class, Event Enrollment, File, Program, Trend Log and Group configuration objects need full CRUD, property validation, manager workflows and protocol visibility. |
+| Discovery: `BBacnetDiscoverDevicesJob`, `BBacnetDiscoverPointsJob`, `BBacnetDiscoverSchedulesJob`, `BBacnetDiscoverTrendLogsJob`, `BDiscoveryPoint` | Rust discovery orchestration; C BACnet client requests | **Partially wired.** Preserve RPM capability fallback to individual ReadProperty, partial per-property errors, unknown-property generic decode, array index 0 length semantics and one-based element identity. Discovery must not silently create Station points or infer writability. |
+| ReadProperty / ReadPropertyMultiple | Rust export/property authority; C APDU decode/encode | **Partially wired.** Typed property projection and handlers exist. Need full standard-property coverage, per-item RPM error semantics, segmentation/maximum APDU handling and independent client acceptance. |
+| WriteProperty / WritePropertyMultiple and priority arbitration | Rust command authority, priority array, authorization/audit; C APDU transport | **Partially wired.** Atomic Rust transaction and priority arbitration contracts exist. Close complete BACnet error mapping, supported property/index semantics, relinquish/default behavior and network-level write/readback tests. |
+| COV: `BBacnetCovWorker`, `BIBacnetCovSource`, `BacnetCovSubscription` | Rust subscription/revision authority and delivery leases; C worker transport | **Partially wired.** Subscription model and bounded/coalescing queue plus lease/recovery model exist. Missing authenticated worker-initiated claim/complete/fail RPC, confirmed/unconfirmed notification APDU path, invoke-ID/ACK/Error/Reject/Abort/timeout state machine, retry backoff, WAL restart recovery and independent network tests. Enforce COV-source capability and property eligibility; baseline advances only after confirmed ACK or successful unconfirmed send. |
+| Export model: `BBacnetExportFolder`, `BBacnetExportTable`, `BIBacnetExportObject`, point descriptors | Rust versioned export registry and Station bindings | **Modelled / partially wired.** Object IDs/names, folder hierarchy, typed descriptors and Device Object/Object_List projection exist. Dynamic object create/delete must be an authorized durable Station command and visible on the wire before parity is claimed. |
+| Writable slots editor / tuning policy | Rust export configuration and priority model | **Modelled.** Niagara Workbench editor and tuning-policy UI/actions are not established by the runtime model alone. |
+| File Export Manager and File service: `BBacnetFileExportManager`, `BBacnetFileDescriptor`, `BBacnetFile` | Rust file descriptor/store and C File APDU/RPC modules | **Partially wired.** Separate File descriptor table and ReadFile/WriteFile transfer path are present in this PR. Close stream/record access interoperability, offset/EOF/record semantics, access policy, file metadata consistency and independent client tests. |
+| Calendar: `BBacnetCalendar`, `BCalendarCreator`, `BCalendarDeletor`, Calendar descriptors | Rust calendar resource model and ReadProperty projection; C APDU codec | **Partially wired.** Validate date/date-range/weekday/exception CHOICE encodings and full object create/delete lifecycle. |
+| Schedule Export / Import: `BBacnetScheduleExportManager`, `BBacnetScheduleImportManager`, `BBacnetScheduleDescriptor`, `BBacnetSchedule` | Rust schedule program/resource model; C property services | **Partially wired.** Dedicated resource contracts and schedule property projection exist. Complete schedule write/import/export commands, priority-for-writing, effective-period/exception behavior, dynamic schedule object lifecycle and wire interoperability. |
+| History Import / Niagara Log Export: `BBacnetHistoryImportManager`, `BBacnetNiagaraLogExportManager`, Trend Log descriptors | Rust history bindings/records and C ReadRange/Trend Log APDU | **Partially wired.** Distinct history and TrendLog/TrendLogMultiple resource models exist; complete import/export manager flows, record encoding, timestamps, buffer properties, stop-when-full and remote history behavior remain open. |
+| Trend Log Multiple: `BBacnetTrendLogMultiple`, `BTrendMultipleView` | Rust history resource model; C service codec | **Partially wired.** Keep single-value Trend Log and multi-value records distinct; prove property and record-level interoperability. |
+| Alarm/event: `BBacnetAlarmDeviceExt`, `BBacnetEventProcessor`, `BBacnetNotificationClass`, `BBacnetEventEnrollment`, `BEventHandler` | Rust alarm/event model, recipient and notification policy; C event APDU encoding | **Not closed.** Registry contracts are not complete event services. Need event algorithms/status transitions, notification-class recipient lists, confirmed/unconfirmed event notifications, ACK/alarm summary/event information, event enrollment lifecycle and audit. |
+| Virtual BACnet gateway/objects: `BBacnetVirtualGateway`, `BBacnetVirtualObject`, `BBacnetVirtualProperty`, `BVirtualPropertyWrite` | Rust virtual object/property model and write authority | **Not closed.** Must implement gateway mapping, virtual property projection, inbound writes and generation-safe binding as a separate path from ordinary Station point export. |
+| Device/service/APDU overrides: `BApduSizeOverride`, `BServicesSupportedOverride`, `BRpmOverride`, `BSegmentationOverride`, `BServiceOverride` | Rust device capability/override policy | **Not closed.** Define override precedence and effective capability calculation. Never advertise a service or segmentation mode the worker cannot actually execute. |
+| Protocol datatypes/enums: `BBacnetAny`, `BBacnetArray`, `BacnetPropertyValue`, `BErrorType`, object/property/error enums, access/security/lighting enums | Rust typed BACnet domain model and C application-data codec | **Partially wired.** Current value model covers core scalar/selected compound values; complete BACnet application-data choices, constructed values, enumerations, error/reject/abort reason preservation and round-trip fixtures remain open. |
+| Polling and worker pool: `BBacnetPoll`, `BBacnetMultiPoll`, `BBacnetPollOrder`, `BBacnetWorkerPool`, `BacnetTuningPolicy` | Rust Station scheduler and C protocol worker | **Partially wired.** Keep fast/normal/slow and forced-read scheduling distinct; implement device-grouped RPM sizing, poll fairness, worker limits and per-device capability-aware fallback. |
+| Diagnostics/metrics/wiretap: bytes, messages, latency, MS/TP tokens, forwarding wiretap | Rust observability model; C transport counters | **Not closed.** Metrics and tap classes in Niagara are operational behavior. Add counters, latency, protocol errors, queue pressure and MS/TP token visibility; do not treat generic process telemetry as BACnet parity. |
+| Workbench / UX surfaces: `bacnet-wb`, `bacnet-ux`, manager dialogs, editors, row commands | HTML5/JavaScript engineering UI, Rust APIs | **Separate product surface.** Preserve Niagara's distinct manager attachment points and Write permissions. Point Manager's 18 columns, dialogs, import/add flows and actions require field-by-field UI parity; no protocol runtime class proves UI completion. |
+| OWS / AWS modules | Explicit separate feature families | **Separate product surface.** Inventory and implement independently; do not silently merge their types or manager commands into core BACnet. |
+
+## Global invariants required across all BACnet subsystems
+
+1. **One authority boundary:** Rust owns Station identity, object/property model, commands, priority arbitration, authorization, audit, schedules, history, alarms, subscriptions, routing configuration and durable lifecycle. C BACnet Worker decodes/encodes/transports protocol messages; it is not the engineering authority.
+2. **Identity is composite:** device/network identity plus BACnet object type/instance, property identifier and optional array index. Object identifier alone is not a proxy-point key.
+3. **Capability-driven behavior:** RPM, segmentation, APDU size, supported services, COV, confirmed COV and array access must be negotiated/overridden explicitly. Do not infer support from object type or configuration defaults.
+4. **Errors are data:** preserve BACnet Error, Reject, Abort and per-property/per-RPM-item failures. Partial success must not erase successful siblings.
+5. **No false advertisement:** Device Object properties, Object_List, Property_List, Services_Supported, segmentation and COV capability must describe executable behavior only.
+6. **Transactional engineering:** object create/delete, folder moves, writes, schedule/history changes and file operations must be validated and committed atomically in Rust, with generation fencing and audit where applicable.
+7. **COV correctness:** subscription identity distinguishes object-level and property-level; recipient identity is explicit; bounded queues/coalescing are permitted only without losing required latest-value semantics; delivery baseline advances only on transport success/ACK; leases and pending work survive Station restart.
+8. **Independent acceptance:** unit tests and worker sanitizer tests are necessary but insufficient. Every advertised service family needs an independent BACnet client/server round trip on Linux and Windows.
+9. **Manager parity is not runtime parity:** Device, Point, Config, Schedule Import/Export, History Import, File Export, Niagara Log Export, BDT and FDT managers retain separate entry points, permissions, actions and UI bindings.
+10. **No Python in the product or its validation path.** BACnet implementation remains C protocol Worker + Rust control/engineering plane; HTML5/JavaScript is the engineering UI.
+
+## Consolidated closure order
+
+1. Restore clean Rust formatting and green Linux/Windows Rust Supervisor CI.
+2. Complete worker-initiated COV delivery RPC and confirmed/unconfirmed send/ACK/retry lifecycle; persist subscriptions/queue/lease recovery.
+3. Close BACnet core property/service semantics: Property_List, Object_List, standard Device/point properties, RPM partial errors, WriteProperty/Multiple error mapping and full application-data codecs.
+4. Close BACnet network topology: local ports, router discovery/routing, DNET pending traffic, BBMD/BDT/FDT and lifecycle.
+5. Close File, Calendar, Schedule, Trend Log/ReadRange, Notification Class/Event Enrollment and Virtual Object wire services.
+6. Close Device/Point/Config and specialized manager commands, permissions, import/add/delete workflows and Niagara Point Manager 18-column UI parity.
+7. Close overrides, worker-pool/poll ordering and operational BACnet metrics/wiretap.
+8. Run independent protocol interoperability suites on Linux and Windows, then update parity status only from passing evidence.
+
+## Evidence references
+
+- `BACnet-Server.md` — server/export model and manager attachment points.
+- `BACnet-Network-Point-Discovery-COV.md` — network routing, discovery, proxy identity, polling and COV semantics.
+- `BACnet-Schedule-History-Export.md` — schedule/history resource model and protocol boundary.
+- `bacnet-file-handler-parity.md` — Niagara File object and handler behavior.
+- `BACnet_extraction_report.md` and `module_inventory.csv` — ZIP inventory and class/type evidence.
+
+This matrix is a review baseline, not a completion certificate. Any row can be promoted only after its runtime path, negative/error cases, lifecycle and independent interoperability evidence are verified.
