@@ -2028,6 +2028,47 @@ mod tests {
             result,
             BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_STOP_WHEN_FULL
         )));
+
+        device.history_exports.insert(
+            crate::bacnet_server_resources::BacnetHistoryExportDescriptor {
+                object_instance: 18,
+                object_name: "AHU-Multi-History".into(),
+                description: "Multiple history record".into(),
+                log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLogMultiple,
+                record_mode: crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedMultiValue,
+                histories: vec![
+                    crate::bacnet_server_resources::BacnetHistoryBinding {
+                        station_id: "station-1".into(),
+                        history_id: "ahu.supply.temperature".into(),
+                        generation: 1,
+                    },
+                    crate::bacnet_server_resources::BacnetHistoryBinding {
+                        station_id: "station-1".into(),
+                        history_id: "ahu.return.temperature".into(),
+                        generation: 1,
+                    },
+                ],
+                buffer_size: 256,
+                stop_when_full: true,
+                enable: false,
+                folder_id: None,
+                property_revision: 1,
+            },
+        ).unwrap();
+        let multiple = BacnetObjectId { object_type: 27, instance: 18 };
+        for (property_id, expected) in [
+            (PROP_ENABLE, BacnetReadPropertyValue::Boolean(false)),
+            (PROP_STOP_WHEN_FULL, BacnetReadPropertyValue::Boolean(true)),
+            (PROP_BUFFER_SIZE, BacnetReadPropertyValue::Unsigned(256)),
+        ] {
+            assert_eq!(
+                read_property(
+                    &device,
+                    BacnetReadPropertyRequest { object: multiple, property_id, array_index: None },
+                ).unwrap().value,
+                expected,
+            );
+        }
     }
 
     #[test]
