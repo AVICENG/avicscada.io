@@ -351,6 +351,13 @@ impl BacnetCovDeliveryQueue {
     }
 
     pub fn validate(&self) -> Result<(), BacnetCovQueueError> {
+        let active_retry_keys: BTreeSet<String> = self
+            .queues
+            .values()
+            .flat_map(|queue| queue.iter())
+            .chain(self.in_flight.values().map(|lease| &lease.candidate))
+            .map(Self::retry_key)
+            .collect();
         if self.max_queue_size_per_endpoint == 0
             || self.next_delivery_id == 0
             || self.in_flight.iter().any(|(id, lease)| {
@@ -360,6 +367,9 @@ impl BacnetCovDeliveryQueue {
                 .queues
                 .values()
                 .any(|queue| queue.is_empty() || queue.len() > self.max_queue_size_per_endpoint)
+            || self.retry_state.iter().any(|(key, retry)| {
+                retry.attempts == 0 || !active_retry_keys.contains(key)
+            })
         {
             return Err(BacnetCovQueueError::InvalidCapacity);
         }
@@ -818,6 +828,32 @@ mod tests {
         let retry = queue.claim_next(&subscriber, 2_025, 100).unwrap();
         assert_eq!(retry.attempt, 2);
         assert_eq!(retry.candidate.source_revision, 4);
+    }
+
+    #[test]
+    fn retry_state_round_trips_and_is_removed_with_stale_generation() {
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.79".into(),
+            port: 47_808,
+            process_id: 11,
+        };
+        let mut queue = BacnetCovDeliveryQueue::with_capacity(2).unwrap();
+        queue
+            .enqueue(queued_candidate("sub-persist", subscriber.clone(), 8))
+            .unwrap();
+        let lease = queue.claim_next(&subscriber, 3_000, 100).unwrap();
+        queue.return_failed(lease.delivery_id, 3_001).unwrap();
+        queue.validate().unwrap();
+
+        let encoded = serde_json::to_vec(&queue).unwrap();
+        let mut recovered: BacnetCovDeliveryQueue = serde_json::from_slice(&encoded).unwrap();
+        recovered.validate().unwrap();
+        assert_eq!(recovered.retry_state.len(), 1);
+        assert!(recovered.pop_next(&subscriber).is_none());
+
+        assert_eq!(recovered.expire_generation(5), 1);
+        assert!(recovered.retry_state.is_empty());
+        recovered.validate().unwrap();
     }
 
     #[test]
