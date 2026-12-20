@@ -96,7 +96,7 @@ fn atomic_replace(source: &Path, destination: &Path) -> Result<(), BacnetCovDeli
     {
         use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Storage::FileSystem::{
-            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+            MoveFileExW, ReplaceFileW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
         };
         let source_w: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
         let destination_w: Vec<u16> = destination
@@ -104,15 +104,38 @@ fn atomic_replace(source: &Path, destination: &Path) -> Result<(), BacnetCovDeli
             .encode_wide()
             .chain(Some(0))
             .collect();
-        let result = unsafe {
-            MoveFileExW(
-                source_w.as_ptr(),
+
+        // Prefer the Windows replacement API for an existing journal. The
+        // stable sidecar lock remains held throughout the operation.
+        let replaced = unsafe {
+            ReplaceFileW(
                 destination_w.as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                source_w.as_ptr(),
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
             )
         };
-        if result == 0 {
-            return Err(ioerr("atomic_replace", std::io::Error::last_os_error()));
+        if replaced == 0 {
+            let replace_error = std::io::Error::last_os_error();
+            let moved = unsafe {
+                MoveFileExW(
+                    source_w.as_ptr(),
+                    destination_w.as_ptr(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+                )
+            };
+            if moved == 0 {
+                let move_error = std::io::Error::last_os_error();
+                return Err(ioerr(
+                    "atomic_replace",
+                    std::io::Error::new(
+                        move_error.kind(),
+                        format!("ReplaceFileW: {replace_error}; MoveFileExW: {move_error}"),
+                    ),
+                ));
+            }
         }
     }
     Ok(())
