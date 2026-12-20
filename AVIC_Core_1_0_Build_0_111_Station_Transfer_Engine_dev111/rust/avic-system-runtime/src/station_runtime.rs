@@ -1480,8 +1480,9 @@ impl StationRuntime {
     }
 
     /// Return live counters/configuration from the Station-owned TrendLog
-    /// buffer. ReadProperty must use this snapshot for Enable, Buffer_Size,
-    /// Record_Count and Total_Record_Count rather than stale export metadata.
+    /// buffer. ReadProperty uses this snapshot for Buffer_Size, Record_Count
+    /// and Total_Record_Count rather than stale export metadata. Niagara's
+    /// local-history descriptor reports Enable as Property Not Supported.
     pub fn bacnet_history_status(
         &self,
         object_type: u16,
