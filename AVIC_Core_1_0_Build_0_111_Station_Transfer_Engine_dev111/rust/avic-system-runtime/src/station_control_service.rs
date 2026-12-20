@@ -465,7 +465,9 @@ impl StationRuntimeControlClient {
             lease_ms,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 
     /// Complete a Station-issued COV lease after transport success/confirmed ACK.
@@ -484,7 +486,9 @@ impl StationRuntimeControlClient {
             delivery_id,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 
     /// Return a failed COV lease to Station's bounded retry/backoff queue.
@@ -503,7 +507,9 @@ impl StationRuntimeControlClient {
             delivery_id,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 
     /// Niagara forceRead/pollNow entry point. The Station owner validates and
@@ -1542,8 +1548,8 @@ fn run_owner(
                 lease_ms,
                 response,
             } => {
-                let active = runtime
-                    .active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
+                let active =
+                    runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
                 let binding_is_current = active.as_ref().is_some_and(|current| {
                     current.worker_id() == binding.worker_id()
                         && current.generation() == binding.generation()
@@ -1568,8 +1574,8 @@ fn run_owner(
                 delivery_id,
                 response,
             } => {
-                let active = runtime
-                    .active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
+                let active =
+                    runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
                 let binding_is_current = active.as_ref().is_some_and(|current| {
                     current.worker_id() == binding.worker_id()
                         && current.generation() == binding.generation()
@@ -1594,8 +1600,8 @@ fn run_owner(
                 delivery_id,
                 response,
             } => {
-                let active = runtime
-                    .active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
+                let active =
+                    runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
                 let binding_is_current = active.as_ref().is_some_and(|current| {
                     current.worker_id() == binding.worker_id()
                         && current.generation() == binding.generation()
