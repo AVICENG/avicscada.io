@@ -109,3 +109,17 @@ BacnetCovSubscriber is yet another distinct server-side observer: it maps subscr
 This document does not claim AVIC has implemented Network Port Manager, router aging, full RPM point discovery, array expansion, Niagara-equivalent poll scheduling or COV lifecycle. The extracted point proxy state machine, scheduler and COV server behavior are semantic requirements only. The precise timer/renewal scheduling and all BACnet error mapping branches still need a focused pass through the remaining Niagara methods. BACnet WriteProperty and end-to-end Station writes remain separate work and must not be enabled by this extraction.
 
 Extracted classes: BNetworkPort, BBacnetRouterTable, BBacnetRouterEntry, BBacnetNetworkLayer, BBacnetDiscoverPointsJob, BBacnetDiscoverJob, BDiscoveryPoint, BDiscoveryPointTable, BBacnetCovWorker, BacnetCovSubscriber, BBacnetClientLayer, BBacnetPointDeviceExt, BBacnetProxyExt, BBacnetTuningPolicy, PollListEntry, PollList, BBacnetPoll, BBacnetMultiPoll, CovHandler, BBacnetNetwork, BBacnetDevice.
+
+## Niagara COV server handler — bytecode correction and AVIC boundary
+
+Direct inspection of `CovHandler.processSubscribeCovRequest/processSubscribeCovPropertyRequest`, `BBacnetCovSubscription` and `BacnetCovSubscriber` confirms that the subscriber identity is the BACnet source address plus subscriber process identifier, not the remote Device Object instance. The AVIC COV model now keys subscriptions by source address, UDP port and process ID, followed by monitored object/property identity.
+
+Niagara SubscribeCOV behavior verified from bytecode:
+
+- The monitored object must exist and implement `BIBacnetCovSource`; an unknown object returns OBJECT/31, a non-COV export returns PROPERTY/45, and a missing backing object returns DEVICE/1000.
+- Lifetime values above `INT32_MAX` return SERVICES/37. A cancellation removes the matching address/process/object subscription when present and still returns SimpleACK when no matching record exists.
+- A renewal updates `issueConfirmedNotifications` and restarts the source timer. A new subscription captures the current output value, starts its timer and registers the subscription.
+- SubscribeCOVProperty additionally validates the requested property against the export Property_List. Niagara rejects Object_Name, Object_Identifier, Object_Type, Description and Property_List monitoring with PROPERTY/44.
+- `BBacnetCovWorker` is a distinct asynchronous delivery worker with bounded per-device queues and configurable worker threads; transport delivery/acknowledgement is not performed inside the subscription decoder.
+
+AVIC currently has the Rust subscription table and change-candidate/acknowledgement model, including endpoint identity, monotonic expiry, generation fencing and COV increment filtering. The C Worker still does not register SubscribeCOV/SubscribeCOVProperty request handlers or transmit confirmed/unconfirmed COV notifications, and StationRuntime does not yet own and drive these tables from committed point changes. Therefore COV server interoperability is not yet complete; the remaining work is APDU/RPC registration, Station ownership/renewal/expiry, outbound notification encoding and delivery acknowledgement, and independent client verification.
