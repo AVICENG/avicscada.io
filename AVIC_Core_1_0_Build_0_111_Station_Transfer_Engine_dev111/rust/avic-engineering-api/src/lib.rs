@@ -2657,6 +2657,7 @@ async fn import_bacnet_schedule(
             .and_then(serde_json::Value::as_array)
             .cloned()
             .ok_or(ApiError::Unavailable)?;
+        let mut schedule_pages = vec![first.clone()];
         if !valid_bacnet_schedule_exception_page(&exception_events, 0) {
             return Err(ApiError::Unavailable);
         }
@@ -2749,6 +2750,7 @@ async fn import_bacnet_schedule(
                 return Err(ApiError::Unavailable);
             }
             exception_events.extend(page_events.iter().cloned());
+            schedule_pages.push(page);
             offset = next;
             complete = next_complete;
         }
@@ -2758,24 +2760,71 @@ async fn import_bacnet_schedule(
         let first_exception_value = exception_events
             .iter()
             .find_map(|event| event.get("typed_value"));
-        let inferred = infer_bacnet_schedule_value_kind(
+        let reference_asn_types = reference_list
+            .as_ref()
+            .map(bacnet_schedule_reference_property_asn_types)
+            .unwrap_or_default();
+        let inferred = infer_bacnet_schedule_value_kind_with_references(
             schedule_default.as_ref(),
             present_value.as_ref(),
+            &reference_asn_types,
             weekly_schedule.as_ref(),
             first_exception_value,
-            reference_list.is_some(),
+            !reference_asn_types.is_empty(),
         );
-        let value_kind = match inferred.value_kind {
-            InferredBacnetScheduleValueKind::Boolean => BacnetScheduleValueKind::Boolean,
-            InferredBacnetScheduleValueKind::Numeric => BacnetScheduleValueKind::Numeric,
-            InferredBacnetScheduleValueKind::Enumerated => BacnetScheduleValueKind::Enumerated,
-            InferredBacnetScheduleValueKind::String => BacnetScheduleValueKind::String,
-            InferredBacnetScheduleValueKind::Date => BacnetScheduleValueKind::Date,
-            InferredBacnetScheduleValueKind::Time => BacnetScheduleValueKind::Time,
-            InferredBacnetScheduleValueKind::ObjectIdentifier => {
-                BacnetScheduleValueKind::ObjectIdentifier
+        let component_kind = match inferred.value_kind {
+            InferredBacnetScheduleValueKind::Boolean => BacnetScheduleComponentKind::BooleanSchedule,
+            InferredBacnetScheduleValueKind::Numeric => BacnetScheduleComponentKind::NumericSchedule,
+            InferredBacnetScheduleValueKind::Enumerated => BacnetScheduleComponentKind::EnumSchedule,
+            InferredBacnetScheduleValueKind::String => BacnetScheduleComponentKind::StringSchedule,
+            InferredBacnetScheduleValueKind::Date
+            | InferredBacnetScheduleValueKind::Time
+            | InferredBacnetScheduleValueKind::ObjectIdentifier
+            | InferredBacnetScheduleValueKind::Unknown => {
+                return Err(ApiError::BadRequest("BACnet Schedule value type is not matchable"));
             }
-            InferredBacnetScheduleValueKind::Unknown => BacnetScheduleValueKind::Unknown,
+        };
+        for value in [schedule_default.as_ref(), present_value.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let primitive = BacnetSchedulePrimitiveValue::from_worker_value(value)
+                .map_err(|_| ApiError::BadRequest("Invalid BACnet Schedule primitive value"))?;
+            if !schedule_value_matches_component(component_kind, &primitive) {
+                return Err(ApiError::BadRequest("BACnet Schedule primitive does not match inferred component type"));
+            }
+        }
+        let mut schedule_accumulator = BacnetScheduleDetailsAccumulator::new(
+            BacnetScheduleImportBinding {
+                device_instance: request.device_instance,
+                object_type: 17,
+                object_instance: request.object_instance,
+            },
+            request.schedule_id.clone(),
+            component_kind,
+            request.schedule_name.clone(),
+            None,
+        )
+        .map_err(|_| ApiError::BadRequest("Invalid BACnet Schedule import identity"))?;
+        for page in &schedule_pages {
+            schedule_accumulator
+                .push_worker_page(page)
+                .map_err(|_| ApiError::BadRequest("Invalid BACnet Schedule typed value page"))?;
+        }
+        let typed_record = schedule_accumulator
+            .finish()
+            .map_err(|_| ApiError::BadRequest("Incomplete BACnet Schedule typed import"))?;
+        if typed_record.exception_schedule_count != u32::from(exception_count) {
+            return Err(ApiError::Conflict);
+        }
+        let value_kind = match component_kind {
+            BacnetScheduleComponentKind::BooleanSchedule => BacnetScheduleValueKind::Boolean,
+            BacnetScheduleComponentKind::NumericSchedule => BacnetScheduleValueKind::Numeric,
+            BacnetScheduleComponentKind::EnumSchedule => BacnetScheduleValueKind::Enumerated,
+            BacnetScheduleComponentKind::StringSchedule => BacnetScheduleValueKind::String,
+            BacnetScheduleComponentKind::Calendar => {
+                return Err(ApiError::BadRequest("Calendar cannot be imported as a Schedule"));
+            }
         };
         let schedule = BacnetSchedule {
             id: request.schedule_id,
