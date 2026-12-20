@@ -725,9 +725,7 @@ impl StationRuntime {
         path: impl AsRef<std::path::Path>,
         now_monotonic_ms: u64,
     ) -> Result<usize, StationCovError> {
-        if self.state != StationRuntimeState::Prepared
-            || self.bacnet_cov_delivery_store.is_some()
-        {
+        if self.state != StationRuntimeState::Prepared || self.bacnet_cov_delivery_store.is_some() {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
         let (mut store, recovered) =
