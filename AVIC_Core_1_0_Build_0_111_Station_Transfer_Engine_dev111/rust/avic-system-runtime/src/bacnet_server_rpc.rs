@@ -49,11 +49,19 @@ impl BacnetCovDeliveryRequest {
         }
         match self.action {
             BacnetCovDeliveryAction::Claim
-                if self.lease_ms.is_some_and(|lease| (1..=60_000).contains(&lease))
-                    && self.delivery_id.is_none() => Ok(()),
+                if self
+                    .lease_ms
+                    .is_some_and(|lease| (1..=60_000).contains(&lease))
+                    && self.delivery_id.is_none() =>
+            {
+                Ok(())
+            }
             BacnetCovDeliveryAction::Complete | BacnetCovDeliveryAction::Fail
                 if self.lease_ms.is_none()
-                    && self.delivery_id.is_some_and(|delivery_id| delivery_id > 0) => Ok(()),
+                    && self.delivery_id.is_some_and(|delivery_id| delivery_id > 0) =>
+            {
+                Ok(())
+            }
             _ => Err(BacnetCovDeliveryRpcError::InvalidActionPayload),
         }
     }
