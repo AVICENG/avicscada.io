@@ -1231,14 +1231,19 @@ function addBacnetScheduleTable(managerNode,host,entry,notice) {
           const importedNote=document.createElement("span");
           importedNote.className="notice";importedNote.textContent="Imported · "+String(imported.generation);
           detailCell.append(importedNote);
+        } else if(!["boolean","numeric","enumerated","string"].includes(item.inferred_value_kind)) {
+          const blocked=document.createElement("span");
+          blocked.className="notice";
+          blocked.textContent="No matchable Niagara Schedule component type; import is blocked.";
+          detailCell.append(blocked);
         } else {
           const importButton=document.createElement("button");importButton.type="button";
-          importButton.className="discovery-action";importButton.textContent="Import into Station";
+          importButton.className="discovery-action";importButton.textContent="Import "+item.inferred_value_kind+" Schedule";
           importButton.addEventListener("click",async()=>{
             importButton.disabled=true;importButton.textContent="Importing…";
             try { await importBacnetScheduleFromManager(managerNode,entry.context,item,notice); }
             catch(error) { if(!isAbortError(error)) {notice.textContent="Schedule import failed: "+error.message;setStatus("BACnet Schedule Import: "+error.message);} }
-            finally {importButton.disabled=false;importButton.textContent="Import into Station";}
+            finally {importButton.disabled=false;importButton.textContent="Import "+item.inferred_value_kind+" Schedule";}
           });
           detailCell.append(importButton);
         }
