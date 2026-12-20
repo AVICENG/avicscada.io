@@ -436,8 +436,7 @@ impl BacnetCovDeliveryJournalStore {
             // the atomic replacement, then reacquire it on the new journal.
             #[cfg(windows)]
             {
-                FileExt::unlock(&temp)
-                    .map_err(|error| ioerr("unlock_compaction_temp", error))?;
+                FileExt::unlock(&temp).map_err(|error| ioerr("unlock_compaction_temp", error))?;
                 // Windows refuses replacement while the current journal inode
                 // is byte-range locked. Keep the stable sidecar lock throughout,
                 // release only the compatibility inode lock, then reacquire it
