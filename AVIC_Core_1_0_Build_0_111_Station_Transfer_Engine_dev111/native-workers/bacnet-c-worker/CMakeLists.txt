@@ -243,6 +243,28 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME bacnet-telemetry-publisher COMMAND avic-bacnet-telemetry-publisher-tests)
 
+  add_executable(avic-bacnet-server-cov-value-codec-tests
+    tests/test_bacnet_server_cov_value_codec.c
+    src/bacnet_server_cov_value_codec.c)
+  target_include_directories(avic-bacnet-server-cov-value-codec-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-server-cov-value-codec-tests PRIVATE
+    bacnet-stack ${JANSSON_TARGET})
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-cov-value-codec-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-cov-value-codec-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-cov-value-codec-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-cov-value-codec-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-cov-value-codec
+    COMMAND avic-bacnet-server-cov-value-codec-tests)
+
   add_executable(avic-bacnet-server-cov-apdu-tests
     tests/test_bacnet_server_cov_apdu.c
     src/bacnet_server_cov_apdu.c)
