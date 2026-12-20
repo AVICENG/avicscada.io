@@ -1,12 +1,38 @@
 # Единая матрица соответствия Niagara 5 ↔ AVIC
 
-**Дата аудита:** 2026-12-12
-**Кодовый срез:** `31afcee9d457b56439071465641dd09a3d37b93f` (интеграционная ветка PR #213; 839 файлов, 6 Cargo manifests, 0 типовых Python-артефактов)
-**HEAD с подтверждённым CI:** `31afcee9d457b56439071465641dd09a3d37b93f` — 11 workflow runs, 28/28 jobs успешно; 10 уникальных workflow. Это подтверждает CI gates, но не end-to-end приёмку физических драйверов.
-**PR:** [#213](https://github.com/AVICENG/avicscada.io/pull/213)
-**Статус:** рабочая evidence-based оценка; ни один перечисленный драйвер не ACCEPTED.
+**Обновление продуктовой линии:** 2026-12-20  
+**Текущая интеграционная ветка:** `fix/niagara-web-pages-station-tree-validation-v2`  
+**Текущий PR:** [#270 — Niagara Web Pages / Station Navigator integration](https://github.com/AVICENG/avicscada.io/pull/270)  
+**Текущий exact HEAD:** `ca39cecab2d5ae20555d540d3c7bac91ad11ab14`  
+**Статус exact-head CI на момент обновления:** 8 workflow runs обнаружены; Release Guard PASS, HTML Tree/BACnet/KNX jobs выполняются, остальные очереди/ожидают. Общий Linux/Windows PASS пока НЕ подтверждён.  
+**Дерево репозитория:** 949 записей; Python source/package/config files не обнаружены.  
+**Продуктовый статус:** DEVELOPMENT / NOT PRODUCTION ACCEPTED. Ни один протокол и ни одна эксплуатационная подсистема не получают ACCEPTED только по наличию кода или PR.
 
-Этот документ — единый источник readiness для протокольного фундамента AVIC. Все новые работы по BACnet, Modbus, SNMP, KNX и Rust Supervisor/Station Runtime должны обновлять эту матрицу. Старые DEV-аудиты являются историческими доказательствами, но не заменяют текущую оценку.
+> **Важно о процентах ниже:** таблица драйверов и цифры, которые были посчитаны на 2026-12-12, относятся к историческому code slice PR #213 (`31afcee9...`). Это не подтверждённые проценты текущего HEAD #270. Не использовать их как текущую готовность продукта и не повышать их без нового exact-head аудита. До завершения текущего CI и вертикальных E2E проценты не пересчитываются.
+
+## Текущие продуктовые release gates (2026-12-20)
+
+| Подсистема | Что есть в продуктовой линии | Блокирующее условие выпуска |
+|---|---|---|
+| Workbench / Engineering Tree | HTML5 shell, Rust-backed Tree API, search/breadcrumbs, property sheets, runtime overlay, manager contracts | Production auth/session bootstrap, launcher, browser acceptance полного сценария |
+| Engineering Core / API | Каноническая модель, transactional stores, scoped API, discovery inbox | Полный доверенный composition root и пользовательский CRUD lifecycle для всех объектов |
+| Runtime Host / Supervisor | Worker lifecycle, identity, generation ledger, UDS/Named Pipe foundations | Standalone Host сейчас запускается с `driver_instance_provisioning=disabled`; production admission + mutual handshake + Station Runtime control composition не подключены |
+| BACnet/IP | C Worker, discovery/read foundation, Rust lifecycle/data-plane foundation | Независимый simulator → C Worker → authenticated Station Runtime ingress → Point → HTML acceptance; RPM/COV/WriteProperty/quality gaps |
+| BACnet Server / COV | Реализация содержится в отдельной ветке PR #278 | Не интегрирована в текущую продуктовую ветку; на PR #278 Windows Runtime CI падает в COV delivery store при atomic replace (Access denied) |
+| BACnet MS/TP | Codec/FSM/HAL foundation | Operational Worker, Rust serial lease, Supervisor wiring, PTY/COM и RS-485 acceptance |
+| Modbus TCP / RTU | Worker foundations и Rust protocol contracts | Нормативный Rust Worker путь и полный independent simulator read/write/readback E2E |
+| KNXnet/IP | C Worker, transport and Data Plane SDK foundations | Admission telegram в настоящий Station Runtime, reconnect/quality/write E2E |
+| SNMP | Rust manager/point contracts и отдельные codec/transport modules | Реальный acquisition path; ранее проверенный executable poll path оставался `not_ready` |
+| FBD | Rust compiler/runtime foundation, Boolean и часть F64 | Signed Artifact activation, authenticated point input, full block library, command gateway output, Windows/Linux E2E |
+| Pages / Graphics | Web Page model, immutable revisions/publication store | Полный visual editor, operator auth, bindings и production runtime publication |
+| History / Trends | Point snapshot/store foundations | Полный History Manager, retention, trends UI/export, quality and recovery acceptance |
+| Alarms / Events / Audit | Core/Audit foundations | Полный независимый Event Manager, alarm lifecycle/ack/shelving/routing и operator acceptance |
+| Schedules / Calendars | Models/stores and separate import branches | Runtime execution, exceptions/time zones, manager UI and Station integration |
+| Security / Licensing / Deployment | Security Core, RBAC and deployment foundations | Production session/trust bootstrap, offline licensing, signed activation/rollback and recovery acceptance |
+
+Эта таблица — текущая карта release blockers, а не процентная оценка. Проценты по протоколам ниже сохранены как исторический benchmark и требуют полного пересчёта на актуальном exact HEAD.
+
+Этот документ остаётся единым источником readiness для Niagara parity. Все работы BACnet, Modbus, SNMP, KNX, Workbench, FBD, History, Alarms, Schedules, Security, Licensing и Deployment должны обновлять его после фактической реализации и exact-head проверки. Старые DEV-аудиты — исторические свидетельства, а не замена текущей приёмки.
 
 ## Правила оценки
 
