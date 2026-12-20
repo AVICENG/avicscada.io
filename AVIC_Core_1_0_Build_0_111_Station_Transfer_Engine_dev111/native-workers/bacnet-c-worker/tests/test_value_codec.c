@@ -234,12 +234,19 @@ static int expect_calendar_entry_roundtrip(
     source->type.Calendar_Entry = *entry;
     int encoded = bacapp_encode_application_data(raw, source);
     free(source);
-    if (encoded <= 0) return 0;
+    if (encoded <= 0) {
+        fprintf(stderr, "calendar-entry-encode-failed:%s\\n", expected_kind);
+        return 0;
+    }
     json_t *result = avic_bacnet_decode_application_value(raw, (size_t)encoded);
     json_t *typed_value = result ? json_object_get(result, "value") : NULL;
     json_t *kind = typed_value ? json_object_get(typed_value, "kind") : NULL;
     int ok = json_is_string(kind)
         && strcmp(json_string_value(kind), expected_kind) == 0;
+    if (!ok) {
+        fprintf(stderr, "calendar-entry-decode-failed:%s result=%s\\n",
+            expected_kind, result ? json_dumps(result, JSON_COMPACT) : "null");
+    }
     if (result) json_decref(result);
     return ok;
 }
