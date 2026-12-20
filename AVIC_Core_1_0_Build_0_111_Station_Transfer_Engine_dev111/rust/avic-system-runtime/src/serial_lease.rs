@@ -3,8 +3,10 @@
 //! A lease is an OS handle, not a lock-file or a string in a registry. The
 //! caller must retain the returned object for the complete Worker lifecycle,
 //! including STOPPING and QUARANTINED, and drop it only after confirmed reap.
-//! This module is deliberately not wired into spawn until lifecycle ownership
-//! and crash recovery are implemented by HostControlRuntime.
+//! WorkerSupervisor::start_with_serial_endpoint wires this lease into process
+//! spawn and retains it through STOP/reap or quarantine. The higher-level
+//! HostControlRuntime/profile-registration path must still validate and pass
+//! the endpoint; this module does not authorize an arbitrary Core-supplied path.
 
 use std::fs::{File, OpenOptions};
 use std::io;
