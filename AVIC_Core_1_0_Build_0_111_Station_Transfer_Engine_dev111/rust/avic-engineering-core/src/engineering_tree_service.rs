@@ -518,9 +518,9 @@ mod tests {
                     owner: PointOwner::Virtual,
                     quality_semantics: QualitySemantics::NotProvidedBySource,
                     bacnet_proxy: None,
-}],
+                }],
                 bacnet_schedules: vec![],
-}],
+            }],
             discovery_inbox: vec![],
         }
     }
@@ -838,9 +838,9 @@ mod tests {
                     protocol_address: "device:1001".into(),
                     verified_identity: None,
                     port_id: None,
-}],
+                }],
                 bacnet_ports: vec![],
-}],
+            }],
         });
         document.stations[0].points.push(Point {
             id: "ahu-supply-temp".into(),
@@ -861,7 +861,7 @@ mod tests {
             },
             quality_semantics: QualitySemantics::ReportedBySource,
             bacnet_proxy: None,
-});
+        });
         store
             .create_station_domain(document, "engineer-a", &registry)
             .unwrap();
