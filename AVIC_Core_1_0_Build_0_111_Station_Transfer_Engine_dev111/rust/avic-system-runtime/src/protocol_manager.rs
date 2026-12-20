@@ -803,15 +803,14 @@ mod tests {
         assert_eq!(payload["purpose"], "config");
         assert_eq!(payload["property_id"], 76);
         assert_eq!(payload["array_index"], 1);
-        assert!(build_bacnet_config_read_payload(
-            ProtocolManagerId::ModbusTcpDevice,
-            &request
-        )
-        .is_err());
+        assert!(
+            build_bacnet_config_read_payload(ProtocolManagerId::ModbusTcpDevice, &request).is_err()
+        );
         let mut invalid = request;
         invalid.property_id = 9_000;
-        assert!(build_bacnet_config_read_payload(ProtocolManagerId::BacnetDevice, &invalid)
-            .is_err());
+        assert!(
+            build_bacnet_config_read_payload(ProtocolManagerId::BacnetDevice, &invalid).is_err()
+        );
     }
 
     #[test]
