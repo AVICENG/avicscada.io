@@ -77,9 +77,12 @@ fn lock_path(path: &Path) -> PathBuf {
 
 fn compaction_temp_path(path: &Path) -> PathBuf {
     let nonce = COMPACTION_NONCE.fetch_add(1, Ordering::Relaxed);
+    let clock_nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     path.with_file_name(format!(
-        ".{name}.compact-{}-{nonce}.tmp",
+        ".{name}.compact-{}-{clock_nonce}-{nonce}.tmp",
         std::process::id()
     ))
 }
