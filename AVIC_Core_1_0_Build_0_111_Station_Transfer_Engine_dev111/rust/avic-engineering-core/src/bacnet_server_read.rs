@@ -353,7 +353,7 @@ fn read_export_property(
             .map(BacnetReadPropertyValue::Unsigned)
             .collect(),
             request.array_index,
-        )
+        ),
         _ => Err(BacnetReadPropertyError::UnknownProperty),
     }
 }
