@@ -72,6 +72,25 @@ static avic_bacnet_cov_apdu_status_t validate_cov_integer_widths(
         : AVIC_BACNET_COV_APDU_TRAILING_DATA;
 }
 
+int avic_bacnet_cov_encode_notification(
+    uint8_t *apdu,
+    size_t apdu_capacity,
+    int confirmed,
+    uint8_t invoke_id,
+    const BACNET_COV_DATA *data)
+{
+    if (!apdu || !data || apdu_capacity < 2u || apdu_capacity > (size_t)INT_MAX
+        || (confirmed != 0 && confirmed != 1)
+        || (confirmed && invoke_id == 0u)) {
+        return 0;
+    }
+    if (confirmed) {
+        return ccov_notify_encode_apdu(
+            apdu, (unsigned)apdu_capacity, invoke_id, data);
+    }
+    return ucov_notify_encode_apdu(apdu, (unsigned)apdu_capacity, data);
+}
+
 avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     avic_bacnet_cov_subscribe_kind_t kind,
     const uint8_t *service_request,
