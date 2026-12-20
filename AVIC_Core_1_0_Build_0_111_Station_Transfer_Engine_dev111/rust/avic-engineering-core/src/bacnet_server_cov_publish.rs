@@ -16,7 +16,7 @@ use crate::bacnet_server_cov::{
     BACNET_COV_SCHEMA_VERSION,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +40,129 @@ pub struct BacnetCovDeliveryCandidate {
     pub confirmed_notifications: bool,
     pub source_revision: u64,
     pub value: BacnetServerValue,
+}
+
+/// Niagara BBacnetCovWorker-compatible bounded queues, partitioned by recipient endpoint.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCovDeliveryQueue {
+    pub max_queue_size_per_endpoint: usize,
+    queues: BTreeMap<String, VecDeque<BacnetCovDeliveryCandidate>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetCovQueueInsert {
+    Enqueued,
+    Coalesced,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetCovQueueError {
+    InvalidCapacity,
+    Full,
+    StaleCandidate,
+}
+
+impl Default for BacnetCovDeliveryQueue {
+    fn default() -> Self {
+        Self {
+            // Niagara BBacnetCovWorker declares maxQueueSize with default 1000.
+            max_queue_size_per_endpoint: 1_000,
+            queues: BTreeMap::new(),
+        }
+    }
+}
+
+impl BacnetCovDeliveryQueue {
+    pub fn with_capacity(max_queue_size_per_endpoint: usize) -> Result<Self, BacnetCovQueueError> {
+        if max_queue_size_per_endpoint == 0 {
+            return Err(BacnetCovQueueError::InvalidCapacity);
+        }
+        Ok(Self {
+            max_queue_size_per_endpoint,
+            queues: BTreeMap::new(),
+        })
+    }
+
+    fn endpoint_key(subscriber: &BacnetCovSubscriber) -> String {
+        format!("{}|{}", subscriber.address, subscriber.port)
+    }
+
+    /// Enqueue by recipient. If a recipient queue is full, a pending item for
+    /// the same subscription is coalesced to its newest source revision, just
+    /// as Niagara's ICoalesceable queue path does; unrelated subscriptions are
+    /// never silently discarded.
+    pub fn enqueue(
+        &mut self,
+        candidate: BacnetCovDeliveryCandidate,
+    ) -> Result<BacnetCovQueueInsert, BacnetCovQueueError> {
+        if self.max_queue_size_per_endpoint == 0 {
+            return Err(BacnetCovQueueError::InvalidCapacity);
+        }
+        let key = Self::endpoint_key(&candidate.subscriber);
+        let queue = self.queues.entry(key).or_default();
+        if queue.len() < self.max_queue_size_per_endpoint {
+            queue.push_back(candidate);
+            return Ok(BacnetCovQueueInsert::Enqueued);
+        }
+        let Some(pending) = queue
+            .iter_mut()
+            .find(|pending| pending.subscription_key == candidate.subscription_key)
+        else {
+            return Err(BacnetCovQueueError::Full);
+        };
+        if pending.station_generation != candidate.station_generation
+            || pending.subscription_revision != candidate.subscription_revision
+        {
+            return Err(BacnetCovQueueError::StaleCandidate);
+        }
+        if candidate.source_revision <= pending.source_revision {
+            return Err(BacnetCovQueueError::StaleCandidate);
+        }
+        *pending = candidate;
+        Ok(BacnetCovQueueInsert::Coalesced)
+    }
+
+    pub fn pop_next(
+        &mut self,
+        subscriber: &BacnetCovSubscriber,
+    ) -> Option<BacnetCovDeliveryCandidate> {
+        let key = Self::endpoint_key(subscriber);
+        let queue = self.queues.get_mut(&key)?;
+        let candidate = queue.pop_front();
+        if queue.is_empty() {
+            self.queues.remove(&key);
+        }
+        candidate
+    }
+
+    pub fn expire_generation(&mut self, active_generation: u64) -> usize {
+        let mut removed = 0usize;
+        self.queues.retain(|_, queue| {
+            let before = queue.len();
+            queue.retain(|candidate| candidate.station_generation == active_generation);
+            removed += before - queue.len();
+            !queue.is_empty()
+        });
+        removed
+    }
+
+    pub fn queued_for(&self, subscriber: &BacnetCovSubscriber) -> usize {
+        self.queues
+            .get(&Self::endpoint_key(subscriber))
+            .map_or(0, VecDeque::len)
+    }
+
+    pub fn validate(&self) -> Result<(), BacnetCovQueueError> {
+        if self.max_queue_size_per_endpoint == 0
+            || self.queues.values().any(|queue| {
+                queue.is_empty() || queue.len() > self.max_queue_size_per_endpoint
+            })
+        {
+            return Err(BacnetCovQueueError::InvalidCapacity);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -415,4 +538,64 @@ mod tests {
         .unwrap()
         .is_empty());
     }
+    fn queued_candidate(
+        subscription_key: &str,
+        subscriber: BacnetCovSubscriber,
+        source_revision: u64,
+    ) -> BacnetCovDeliveryCandidate {
+        BacnetCovDeliveryCandidate {
+            subscription_key: subscription_key.into(),
+            subscription_revision: 1,
+            station_generation: 4,
+            subscriber,
+            monitored_object: BacnetObjectId { object_type: 2, instance: 7 },
+            monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
+            confirmed_notifications: false,
+            source_revision,
+            value: BacnetServerValue::Real(source_revision as f64),
+        }
+    }
+
+    #[test]
+    fn bounded_recipient_queue_coalesces_only_same_subscription() {
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.42".into(),
+            port: 47_808,
+            process_id: 7,
+        };
+        let other_endpoint = BacnetCovSubscriber {
+            address: "192.0.2.43".into(),
+            port: 47_808,
+            process_id: 7,
+        };
+        let mut queue = BacnetCovDeliveryQueue::with_capacity(2).unwrap();
+        assert_eq!(
+            queue.enqueue(queued_candidate("sub-a", subscriber.clone(), 1)),
+            Ok(BacnetCovQueueInsert::Enqueued)
+        );
+        assert_eq!(
+            queue.enqueue(queued_candidate("sub-b", subscriber.clone(), 1)),
+            Ok(BacnetCovQueueInsert::Enqueued)
+        );
+        assert_eq!(
+            queue.enqueue(queued_candidate("sub-a", subscriber.clone(), 2)),
+            Ok(BacnetCovQueueInsert::Coalesced)
+        );
+        assert_eq!(
+            queue.enqueue(queued_candidate("sub-c", subscriber.clone(), 1)),
+            Err(BacnetCovQueueError::Full)
+        );
+        assert_eq!(
+            queue.enqueue(queued_candidate("sub-x", other_endpoint.clone(), 1)),
+            Ok(BacnetCovQueueInsert::Enqueued)
+        );
+        assert_eq!(queue.queued_for(&subscriber), 2);
+        assert_eq!(queue.queued_for(&other_endpoint), 1);
+        assert_eq!(queue.pop_next(&subscriber).unwrap().source_revision, 2);
+        assert_eq!(queue.expire_generation(5), 2);
+        assert_eq!(queue.queued_for(&subscriber), 0);
+        assert_eq!(queue.queued_for(&other_endpoint), 0);
+        queue.validate().unwrap();
+    }
+
 }
