@@ -1,5 +1,6 @@
 #include "bacnet_server_cov_apdu.h"
 
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 
@@ -40,15 +41,12 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     if ((size_t)consumed != service_length) {
         return AVIC_BACNET_COV_APDU_TRAILING_DATA;
     }
-    if (decoded.subscriberProcessIdentifier > UINT32_MAX) {
+    if ((uint64_t)decoded.subscriberProcessIdentifier > UINT32_MAX) {
         return AVIC_BACNET_COV_APDU_INVALID_PROCESS_ID;
     }
     if (decoded.monitoredObjectIdentifier.type < 0
         || decoded.monitoredObjectIdentifier.instance > BACNET_MAX_INSTANCE) {
         return AVIC_BACNET_COV_APDU_INVALID_OBJECT;
-    }
-    if (decoded.lifetime > UINT32_MAX) {
-        return AVIC_BACNET_COV_APDU_INVALID_LIFETIME;
     }
     if (decoded.covIncrementPresent
         && (!isfinite(decoded.covIncrement) || decoded.covIncrement < 0.0f)) {
