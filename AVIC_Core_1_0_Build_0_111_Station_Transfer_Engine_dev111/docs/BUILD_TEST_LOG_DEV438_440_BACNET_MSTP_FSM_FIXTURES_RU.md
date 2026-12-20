@@ -9,7 +9,8 @@ PR: #143
 
 ## DEV439/DEV440 — нормативный диапазон MAC
 
-MS/TP master and slave MAC address space is 0..254; 255 is broadcast only. Ограничение всех адресов диапазоном 0..127 было отменено: MAC выше 127 допустимы для slave stations.
+MS/TP master and slave MAC address space is 0..254; 255 is broadcast only.
+Нормативно: адресное пространство MS/TP 0..254, 255 — broadcast. Ограничение всех адресов диапазоном 0..127 было отменено: MAC выше 127 допустимы для slave stations.
 
 Сохранено и проверяется:
 - source 255 запрещён;
