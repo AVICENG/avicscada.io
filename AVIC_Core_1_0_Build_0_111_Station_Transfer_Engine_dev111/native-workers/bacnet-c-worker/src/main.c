@@ -332,7 +332,8 @@ static int valid_bacnet_read_keys(json_t *payload) {
 static int valid_bacnet_write_keys(json_t *payload) {
     static const char *const allowed[] = {
         "device_instance", "object_type", "object_instance", "property_id",
-        "array_index", "priority", "value", "timeout_ms", "command_id"
+        "array_index", "priority", "value", "timeout_ms", "command_id",
+        "reservation_sequence"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -2496,7 +2497,7 @@ static int probe_priority_array(
 static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
 {
     json_int_t device_value, type_value, instance_value, property_value;
-    json_int_t array_index_value, priority_value, timeout_value;
+    json_int_t array_index_value, priority_value, timeout_value, reservation_sequence;
     const discovery_entry_t *entry = NULL;
     json_t *value = json_object_get(payload, "value");
     uint8_t encoded[MAX_VALUE_BYTES];
@@ -2523,6 +2524,8 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
         (unsigned)timeout_value != w->timeout_ms ||
         !strval(payload, "command_id") ||
         strlen(strval(payload, "command_id")) > 128u ||
+        !intval(payload, "reservation_sequence", &reservation_sequence) ||
+        reservation_sequence <= 0 ||
         !valid_bacnet_point_write_value((uint32_t)type_value, value)) {
         *kind = "write_error";
         return error_payload("INVALID_WRITE",
@@ -2672,8 +2675,9 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             "WriteProperty succeeded but Station Runtime rejected the readback value");
     }
 
-    json_t *result = json_pack("{s:s,s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:s}",
+    json_t *result = json_pack("{s:s,s:I,s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:s}",
         "command_id", strval(payload, "command_id"),
+        "reservation_sequence", (json_int_t)reservation_sequence,
         "device_instance", (int)device_value,
         "object_type", (int)type_value,
         "object_instance", (int)instance_value,
