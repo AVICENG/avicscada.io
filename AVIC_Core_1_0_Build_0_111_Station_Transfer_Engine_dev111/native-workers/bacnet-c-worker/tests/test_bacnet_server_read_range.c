@@ -12,6 +12,16 @@
 #include "bacnet/readrange.h"
 
 static json_t *captured_request;
+static const char *rpc_long_text_fixture =
+    "{\\"outcome\\":\\"ack\\",\\"encoded_value\\":{"
+    "\\"object_type\\":20,\\"object_instance\\":7,"
+    "\\"first_sequence_number\\":11,\\"first_item\\":true,\\"last_item\\":true,"
+    "\\"item_count\\":1,\\"records\\":[{"
+    "\\"sequence_number\\":11,"
+    "\\"timestamp\\":{\\"year\\":2026,\\"month\\":12,\\"day\\":19,\\"weekday\\":6,"
+    "\\"hour\\":13,\\"minute\\":0,\\"second\\":0,\\"hundredth\\":0},"
+    "\\"status_flags\\":0,\\"values\\":[{\\"kind\\":\\"text\\",\\"value\\":\\"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\\"}]"
+    "}]}}";
 static const char *rpc_fixture_default =
     "{\"outcome\":\"ack\",\"encoded_value\":{"
     "\"object_type\":20,\"object_instance\":7,"
@@ -254,6 +264,40 @@ static void test_text_log_datum_and_status_flags_are_encoded(void)
     /* Text is the Niagara LogDatum ANY [10] choice. StatusFlags [2] is
      * present with all four bits, including the nonzero fixture flags. */
     assert(decoded_ack.application_data_len > 20);
+    json_decref(response);
+    json_decref(captured_request);
+    captured_request = NULL;
+    rpc_fixture = rpc_fixture_default;
+}
+
+static void test_long_text_log_datum_fits_record_buffer(void)
+{
+    BACNET_READ_RANGE_DATA request = { 0 };
+    BACNET_READ_RANGE_DATA decoded_ack = { 0 };
+    uint8_t encoded_request[128] = { 0 };
+    uint8_t ack[MAX_PDU] = { 0 };
+    size_t request_length;
+    size_t ack_length = 0;
+    json_t *response = NULL;
+
+    rpc_fixture = rpc_long_text_fixture;
+    request.object_type = (BACNET_OBJECT_TYPE)20;
+    request.object_instance = 7;
+    request.object_property = (BACNET_PROPERTY_ID)131;
+    request.array_index = BACNET_ARRAY_ALL;
+    request.RequestType = RR_BY_POSITION;
+    request.Range.RefIndex = 1;
+    request.Count = 1;
+    request_length = encode_request(&request, encoded_request, sizeof(encoded_request));
+    assert(request_length > 0);
+    assert(avic_bacnet_server_read_range_dispatch(
+        (avic_bacnet_telemetry_publisher *)1, 41, "192.0.2.10", 47808,
+        encoded_request, (uint16_t)request_length, ack, sizeof(ack),
+        &ack_length, &response) == 2);
+    assert(rr_ack_decode_service_request(ack + 3, (int)ack_length - 3,
+        &decoded_ack) > 0);
+    assert(decoded_ack.ItemCount == 1);
+    assert(decoded_ack.application_data_len > 180);
     json_decref(response);
     json_decref(captured_request);
     captured_request = NULL;
