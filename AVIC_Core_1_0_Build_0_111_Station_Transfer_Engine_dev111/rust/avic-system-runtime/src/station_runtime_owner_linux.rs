@@ -24,6 +24,23 @@ pub struct LinuxStationRuntimeOwner {
 }
 
 impl LinuxStationRuntimeOwner {
+    /// Start the production Station owner with its durable COV journal
+    /// opened and recovered before the Runtime owner thread is created.
+    pub fn start_with_cov_journal(
+        mut runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        journal_path: impl AsRef<std::path::Path>,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        runtime
+            .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
+            .map_err(|error| io::Error::other(format!(
+                "Station COV journal initialization failed: {error:?}"
+            )))?;
+        Self::start_inner(runtime, clock, config, shutdown, None)
+    }
+
     /// Start a real Station Runtime owner and its mutual-authentication UDS
     /// endpoint. The config credential provider must use the same service-owned
     /// SecretStore as the Supervisor credential source.
