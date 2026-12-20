@@ -49,7 +49,9 @@ fn remaining_lifetime_ms(
 
 #[cfg(unix)]
 fn sync_parent_directory(path: &Path) -> Result<(), BacnetCovDeliveryStoreError> {
-    let parent = path.parent().filter(|value| !value.as_os_str().is_empty())
+    let parent = path
+        .parent()
+        .filter(|value| !value.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     File::open(parent)
         .and_then(|directory| directory.sync_all())
@@ -140,7 +142,10 @@ impl BacnetCovDeliveryJournalStore {
                 .map_err(|error| ioerr("secure_file", error))?;
         }
 
-        let file_len = file.metadata().map_err(|error| ioerr("metadata_before_read", error))?.len();
+        let file_len = file
+            .metadata()
+            .map_err(|error| ioerr("metadata_before_read", error))?
+            .len();
         if file_len > MAX_JOURNAL_BYTES {
             return Err(BacnetCovDeliveryStoreError::JournalFull);
         }
