@@ -2053,6 +2053,59 @@ mod tests {
     }
 
     #[test]
+    fn station_cov_station_wide_claim_preserves_subscriber_destination() {
+        let mut runtime = StationRuntime::new("station-cov-any", 4).unwrap();
+        runtime.start().unwrap();
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.77".into(),
+            port: 47_809,
+            process_id: 21,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 77,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+        runtime
+            .subscribe_bacnet_cov(
+                BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: object,
+                    monitored_property: property,
+                    confirmed_notifications: false,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                10,
+            )
+            .unwrap();
+        runtime
+            .publish_bacnet_cov_source(
+                &BacnetCovSourceSnapshot {
+                    object,
+                    property,
+                    value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(
+                        19.75,
+                    ),
+                    source_revision: 1,
+                    station_generation: 4,
+                },
+                11,
+            )
+            .unwrap();
+
+        let lease = runtime
+            .claim_next_bacnet_cov_delivery_any(12, 1_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(lease.candidate.subscriber, subscriber);
+        assert!(!lease.candidate.confirmed_notifications);
+        assert_eq!(lease.attempt, 1);
+        runtime.complete_bacnet_cov_delivery(lease.delivery_id).unwrap();
+    }
+
+    #[test]
     fn station_runtime_owns_niagara_bacnet_poll_queues_and_dibs_priority() {
         let mut runtime = StationRuntime::new("station-a", 3).unwrap();
         runtime
