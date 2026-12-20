@@ -7,6 +7,7 @@ on:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/network/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV444_BACNET_IP_RUST_HOST_CONTROL_RU.md'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV444_BACNET_IP_RUST_HOST_CONTROL_RU.md'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/BACNET_IP_RUST_RUNTIME_GAP_AUDIT_DEV442_RU.md'
       - '.github/workflows/bacnet-ip-c-worker-ci.yml'
@@ -16,8 +17,10 @@ on:
     branches:
       - 'feature/c-native-workers-next-wave-dev353b'
       - 'work/bacnet-ip-rust-runtime-dev442'
+      - 'work/bacnet-manager-contracts'
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/**'
       - '.github/workflows/bacnet-ip-c-worker-ci.yml'
       - '.github/workflows/architecture-gate.yml'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
@@ -26,6 +29,41 @@ permissions:
   contents: read
 
 jobs:
+
+  fuzz-libfuzzer:
+    name: BACnet C Worker / libFuzzer + ASan + UBSan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Clang and native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libjansson-dev uuid-dev
+
+      - name: Configure BACnet fuzz targets
+        env:
+          CC: clang
+        run: >
+          cmake -S native-workers/bacnet-c-worker -B build/bacnet-fuzz
+          -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+          -DAVIC_ENABLE_LIBFUZZER=ON
+
+      - name: Build BACnet fuzz targets
+        run: cmake --build build/bacnet-fuzz --target avic-bacnet-value-codec-fuzz avic-bacnet-rpm-plan-fuzz --parallel 2
+
+      - name: Fuzz BACnet value codec (10,000 runs)
+        run: build/bacnet-fuzz/avic-bacnet-value-codec-fuzz -runs=10000 -max_len=1024
+
+      - name: Fuzz BACnet RPM planner (10,000 runs)
+        run: build/bacnet-fuzz/avic-bacnet-rpm-plan-fuzz -runs=10000 -max_len=64
+
   build-and-test:
     name: BACnet/IP C Worker / ${{ matrix.os }}
     strategy:
@@ -83,7 +121,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          "$env:RUNNER_TEMP\\msys64\\ucrt64\\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$env:RUNNER_TEMP\msys64\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Run C codec tests
         run: ctest --test-dir build/bacnet-ip-worker -C Release --output-on-failure --timeout 90
@@ -108,9 +146,149 @@ jobs:
             -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
             -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
 
+
+      - name: Expand pinned BACnet simulator to 120 Learn test objects
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          test -f "$server_src"
+          grep -q '#include "bacnet/basic/object/device.h"' "$server_src"
+          sed -i '/#include "bacnet\/basic\/object\/device.h"/a #include "bacnet/basic/object/ai.h"' "$server_src"
+          sed -i '/#include "bacnet\/basic\/object\/ai.h"/a #include <string.h>' "$server_src"
+          sed -i '/#include "bacnet\/basic\/object\/ai.h"/a #include "bacnet/basic/object/ao.h"' "$server_src"
+          perl -0pi -e 's/static const char \*BACnet_Version = BACNET_VERSION_TEXT;/static const char *BACnet_Version = BACNET_VERSION_TEXT;\nstatic char AVIC_Learn_Test_Object_Names[120][32];\nstatic char AVIC_Learn_Test_Descriptions[120][1201];/' "$server_src"
+          perl -0pi -e 's/Device_Init\(NULL\);/Device_Init(NULL);\n    for (i = 0; i < 120; ++i) {\n        uint32_t instance = 1000u + (uint32_t)i;\n        if (Analog_Input_Create(instance) != instance) {\n            fprintf(stderr, "Unable to create AVIC Learn fixture Analog Input %u\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (i >= 40 && i < 80) {\n            (void)snprintf(AVIC_Learn_Test_Object_Names[i], sizeof(AVIC_Learn_Test_Object_Names[i]), "AVIC Learn Long %03u ABCDEFGHIJKLMNOP", (unsigned)i);\n        } else {\n            (void)snprintf(AVIC_Learn_Test_Object_Names[i], sizeof(AVIC_Learn_Test_Object_Names[i]), "AI%03u", (unsigned)i);\n        }\n        memset(AVIC_Learn_Test_Descriptions[i], 0x44, sizeof(AVIC_Learn_Test_Descriptions[i]) - 1);\n        AVIC_Learn_Test_Descriptions[i][sizeof(AVIC_Learn_Test_Descriptions[i]) - 1] = 0;\n        if (!Analog_Input_Description_Set(instance, AVIC_Learn_Test_Descriptions[i])) {\n            fprintf(stderr, "Unable to describe AVIC Learn fixture Analog Input %u\\\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (!Analog_Input_Name_Set(instance, AVIC_Learn_Test_Object_Names[i])) {\n            fprintf(stderr, "Unable to name AVIC Learn fixture Analog Input %u\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (!Analog_Input_Present_Value_Set(instance, (float)i)) {\n            fprintf(stderr, "Unable to set AVIC Learn fixture Analog Input %u value\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n        if (Analog_Output_Create(instance) != instance) {\n            fprintf(stderr, "Unable to create AVIC Learn fixture Analog Output %u\\n", (unsigned)instance);\n            exit(EXIT_FAILURE);\n        }\n    }/' "$server_src"
+      - name: Inject one isolated Priority_Array read failure
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          ao_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/src/bacnet/basic/object/ao.c"
+          test -f "$ao_src"
+          grep -q 'int Analog_Output_Read_Property(BACNET_READ_PROPERTY_DATA \*rpdata)' "$ao_src"
+          perl -0pi -e 's/(int Analog_Output_Read_Property\(BACNET_READ_PROPERTY_DATA \*rpdata\)\n\{\n)/$1    if (rpdata && rpdata->object_instance == 1001u && rpdata->object_property == PROP_PRIORITY_ARRAY && rpdata->array_index == 3u) {\n        rpdata->error_class = ERROR_CLASS_PROPERTY;\n        rpdata->error_code = ERROR_CODE_READ_ACCESS_DENIED;\n        return BACNET_STATUS_ERROR;\n    }\n/' "$ao_src"
+
+      - name: Preserve baseline simulator service registry
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          test -f "$server_src"
+          cp "$server_src" "$RUNNER_TEMP/bacnet-server-main.c.baseline"
+
+      - name: Make simulator advertise RPM unsupported in alternate fixture
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          grep -q 'SERVICE_CONFIRMED_READ_PROP_MULTIPLE' "$server_src"
+          perl -0pi -e 's/(apdu_set_confirmed_handler\(\s*SERVICE_CONFIRMED_READ_PROP_MULTIPLE,\s*handler_read_property_multiple\);)/#ifndef AVIC_TEST_DISABLE_RPM\n$1\n#endif/' "$server_src"
+          grep -q '#ifndef AVIC_TEST_DISABLE_RPM' "$server_src"
+
+      - name: Build BACnet simulator variant without ReadPropertyMultiple
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          grep -q 'AVIC_TEST_DISABLE_RPM' "$server_src"
+          cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-no-rpm \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS=-DAVIC_TEST_DISABLE_RPM \
+            -DBACNET_STACK_BUILD_APPS=ON \
+            -DBAC_ROUTING=OFF \
+            -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
+            -DBACDL_BSC=OFF -DBACDL_ZIGBEE=OFF -DBACDL_ETHERNET=OFF -DBACDL_ARCNET=OFF \
+            -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
+            -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
+          cmake --build build/bacnet-ip-simulator-no-rpm --target server --parallel 2
+
+      - name: Restore RPM support for baseline simulator
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          cp "$RUNNER_TEMP/bacnet-server-main.c.baseline" "$server_src"
+          ! grep -q '#ifndef AVIC_TEST_DISABLE_RPM' "$server_src"
       - name: Build pinned BACnet/IP simulator
         if: runner.os == 'Linux'
         run: cmake --build build/bacnet-ip-simulator --target server --parallel 2
+
+      - name: Make simulator reject oversized RPM groups for adaptive fallback test
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          rpm_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/src/bacnet/basic/service/h_rpm.c"
+          grep -q 'if (service_data->segmented_message)' "$rpm_src"
+          perl -0pi -e 's/\} else if \(service_data->segmented_message\) \{([^}]+)\} else \{\n            \/\* decode apdu request/} else if (service_data->segmented_message) {$1} else if (service_len > 180u) {\n            rpmdata.error_code = ERROR_CODE_ABORT_SEGMENTATION_NOT_SUPPORTED;\n            error = BACNET_STATUS_ABORT;\n        } else {\n            \/\* decode apdu request/' "$rpm_src"
+          grep -q 'service_len > 180u' "$rpm_src"
+
+      - name: Build BACnet simulator with bounded RPM request size
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          server_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/apps/server/main.c"
+          long_fixture="$RUNNER_TEMP/bacnet-server-main.c.long-descriptions"
+          cp "$server_src" "$long_fixture"
+          # This scenario isolates APDU request-group backoff. Keep its values
+          # small enough that the server can answer a successful group in one
+          # APDU; long Description payload fallback is covered by the baseline
+          # Learn scenario and must not turn this into an individual-RP test.
+          perl -0pi -e 's/memset\(AVIC_Learn_Test_Descriptions\[i\], 0x44, sizeof\(AVIC_Learn_Test_Descriptions\[i\]\) - 1\);\s*AVIC_Learn_Test_Descriptions\[i\]\[sizeof\(AVIC_Learn_Test_Descriptions\[i\]\) - 1\] = 0;/memset(AVIC_Learn_Test_Descriptions[i], 0x44, 63u);\n        AVIC_Learn_Test_Descriptions[i][63] = 0;/' "$server_src"
+          grep -q 'AVIC_Learn_Test_Descriptions\[i\]\[63\] = 0' "$server_src"
+          cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-limited-rpm \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS=-DAVIC_TEST_ABORT_LARGE_RPM \
+            -DBACNET_STACK_BUILD_APPS=ON \
+            -DBAC_ROUTING=OFF \
+            -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
+            -DBACDL_BSC=OFF -DBACDL_ZIGBEE=OFF -DBACDL_ETHERNET=OFF -DBACDL_ARCNET=OFF \
+            -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
+            -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
+          cmake --build build/bacnet-ip-simulator-limited-rpm --target server --parallel 2
+          cp "$long_fixture" "$server_src"
+
+      - name: Make simulator reject every RPM request for individual fallback test
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          rpm_src="build/bacnet-ip-worker/_deps/bacnet_stack-src/src/bacnet/basic/service/h_rpm.c"
+          grep -q 'service_len > 180u' "$rpm_src"
+          sed -i 's/service_len > 180u/service_len > 0u/' "$rpm_src"
+          grep -q 'service_len > 0u' "$rpm_src"
+
+      - name: Build BACnet simulator that forces individual ReadProperty fallback
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-rpm-individual \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBACNET_STACK_BUILD_APPS=ON \
+            -DBAC_ROUTING=OFF \
+            -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
+            -DBACDL_BSC=OFF -DBACDL_ZIGBEE=OFF -DBACDL_ETHERNET=OFF -DBACDL_ARCNET=OFF \
+            -DBACNET_BUILD_SERVER_MINI_APP=OFF -DBACNET_BUILD_SERVER_BASIC_APP=OFF \
+            -DBACNET_BUILD_BACPOLL_APP=OFF -DBACNET_BUILD_BACDISCOVER_APP=OFF
+          cmake --build build/bacnet-ip-simulator-rpm-individual --target server --parallel 2
+      - name: Verify paged Learn through Rust Supervisor, C Worker and simulator
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator -type f -name bacserv -perm -111 -print -quit)"
+          test -n "$simulator"
+          simulator="$(realpath "$simulator")"
+          test -x "$simulator"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          export BACNET_IFACE="$interface_name"
+          echo "Running actual Rust Supervisor + C Worker Learn against 100+ BACnet objects"
+          echo "BACnet simulator: $simulator"
+          AVIC_BACNET_C_WORKER_PATH="$GITHUB_WORKSPACE/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker" \
+          AVIC_BACNET_SIMULATOR_PATH="$simulator" \
+          AVIC_BACNET_INTERFACE="$interface_name" \
+          AVIC_BACNET_MIN_OBJECTS=100 \
+          AVIC_BACNET_EXPECT_LONG_DESCRIPTION=1 \
+            cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --ignored --nocapture
+
 
       - name: Set up Node.js for BACnet simulator harness
         if: runner.os == 'Linux'
@@ -118,7 +296,37 @@ jobs:
         with:
           node-version: 20
 
-      - name: Run BACnet/IP Discovery against pinned simulator
+      - name: Verify Learn fallback when RPM is unsupported
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator-no-rpm -type f -name bacserv -perm -111 -print -quit)"
+          test -n "$simulator"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          AVIC_BACNET_EXPECT_NO_RPM=1 node native-workers/bacnet-c-worker/tests/discovery_simulator_e2e.mjs \
+            build/bacnet-ip-worker/avic-bacnet-c-worker "$simulator" "$interface_name"
+      - name: Verify Learn halves oversized RPM groups
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator-limited-rpm -type f -name bacserv -perm -111 -print -quit)"
+          test -n "$simulator"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          AVIC_BACNET_EXPECT_RPM_GROUP_FALLBACK=1 node native-workers/bacnet-c-worker/tests/discovery_simulator_e2e.mjs \
+            build/bacnet-ip-worker/avic-bacnet-c-worker "$simulator" "$interface_name"
+      - name: Verify Learn falls back to individual ReadProperty after RPM failures
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator-rpm-individual -type f -name bacserv -perm -111 -print -quit)"
+          test -n "$simulator"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          AVIC_BACNET_EXPECT_RPM_INDIVIDUAL_FALLBACK=1 node native-workers/bacnet-c-worker/tests/discovery_simulator_e2e.mjs \
+            build/bacnet-ip-worker/avic-bacnet-c-worker "$simulator" "$interface_name"
+      - name: Run BACnet/IP Discovery and TrendLog ReadRange against pinned simulator
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
