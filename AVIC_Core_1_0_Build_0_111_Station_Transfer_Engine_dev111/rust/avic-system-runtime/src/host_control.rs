@@ -3,11 +3,11 @@
 //! DEV340-B starts with read-only operations. Mutations are gated until the
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
-use crate::control_sync::{BindingDescriptor, ProcessIdentity};
 use crate::command_channel::{
     BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
     COMMAND_CHANNEL_MAJOR, COMMAND_CHANNEL_MINOR,
 };
+use crate::control_sync::{BindingDescriptor, ProcessIdentity};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::HostGenerationLedger;
@@ -2158,26 +2158,23 @@ fn run_bacnet_point_write_command(
         .provisioned_manifest
         .as_ref()
         .ok_or("driver_instance_manifest_not_provisioned")?;
-    if !manifest.point_ids.iter().any(|candidate| candidate == point_id) {
+    if !manifest
+        .point_ids
+        .iter()
+        .any(|candidate| candidate == point_id)
+    {
         return Err("bacnet_write_point_not_in_station_artifact");
     }
-    let exact_binding_exists = manifest
-        .point_bindings
-        .as_array()
-        .is_some_and(|bindings| {
-            bindings.iter().any(|binding| {
-                binding.get("point_id").and_then(Value::as_str) == Some(point_id)
-                    && binding.get("device_instance").and_then(Value::as_u64)
-                        == Some(device_instance)
-                    && binding.get("object_type").and_then(Value::as_u64)
-                        == Some(object_type)
-                    && binding.get("object_instance").and_then(Value::as_u64)
-                        == Some(object_instance)
-                    && binding.get("property_id").and_then(Value::as_u64)
-                        == Some(property_id)
-                    && binding.get("array_index").is_none()
-            })
-        });
+    let exact_binding_exists = manifest.point_bindings.as_array().is_some_and(|bindings| {
+        bindings.iter().any(|binding| {
+            binding.get("point_id").and_then(Value::as_str) == Some(point_id)
+                && binding.get("device_instance").and_then(Value::as_u64) == Some(device_instance)
+                && binding.get("object_type").and_then(Value::as_u64) == Some(object_type)
+                && binding.get("object_instance").and_then(Value::as_u64) == Some(object_instance)
+                && binding.get("property_id").and_then(Value::as_u64) == Some(property_id)
+                && binding.get("array_index").is_none()
+        })
+    });
     if !exact_binding_exists {
         return Err("bacnet_write_target_does_not_match_station_point_binding");
     }
@@ -2199,24 +2196,30 @@ fn run_bacnet_point_write_command(
         .get("kind")
         .and_then(Value::as_str)
         .ok_or("bacnet_write_value_kind_missing")?;
-    let raw_value = value
-        .get("value")
-        .ok_or("bacnet_write_value_missing")?;
+    let raw_value = value.get("value").ok_or("bacnet_write_value_missing")?;
     let protocol_value = match kind {
         "real" => BacnetWriteValue::Real(
-            raw_value.as_f64().filter(|value| value.is_finite())
+            raw_value
+                .as_f64()
+                .filter(|value| value.is_finite())
                 .ok_or("bacnet_write_real_invalid")?,
         ),
-        "boolean" => BacnetWriteValue::Boolean(
-            raw_value.as_bool().ok_or("bacnet_write_boolean_invalid")?,
-        ),
+        "boolean" => {
+            BacnetWriteValue::Boolean(raw_value.as_bool().ok_or("bacnet_write_boolean_invalid")?)
+        }
         "unsigned" => BacnetWriteValue::Unsigned(
-            raw_value.as_u64().filter(|value| *value > 0)
+            raw_value
+                .as_u64()
+                .filter(|value| *value > 0)
                 .ok_or("bacnet_write_unsigned_invalid")?,
         ),
         "enumerated" => BacnetWriteValue::Enumerated(
-            u32::try_from(raw_value.as_u64().ok_or("bacnet_write_enumerated_invalid")?)
-                .map_err(|_| "bacnet_write_enumerated_invalid")?,
+            u32::try_from(
+                raw_value
+                    .as_u64()
+                    .ok_or("bacnet_write_enumerated_invalid")?,
+            )
+            .map_err(|_| "bacnet_write_enumerated_invalid")?,
         ),
         _ => return Err("bacnet_write_value_kind_unsupported"),
     };
@@ -2226,11 +2229,16 @@ fn run_bacnet_point_write_command(
         .monotonic_now_ms()
         .map_err(|_| "station_runtime_clock_unavailable")?;
     let now_ns = now_ms.saturating_mul(1_000_000);
-    let deadline_monotonic_ns = now_ns
-        .saturating_add(timeout_ms.saturating_add(5_000).saturating_mul(1_000_000));
+    let deadline_monotonic_ns =
+        now_ns.saturating_add(timeout_ms.saturating_add(5_000).saturating_mul(1_000_000));
     let trusted_binding = TrustedCommandBinding {
         worker_id: worker_id.clone(),
-        driver_instance_id: record.prepared.spec.expected_scope.driver_instance_id.clone(),
+        driver_instance_id: record
+            .prepared
+            .spec
+            .expected_scope
+            .driver_instance_id
+            .clone(),
         station_id: record.prepared.spec.expected_scope.station_id.clone(),
         artifact_id: manifest.manifest_id.clone(),
         lease_id: active.session_id.clone(),
@@ -2243,7 +2251,12 @@ fn run_bacnet_point_write_command(
         command_id: request_id.to_owned(),
         correlation_id: request_id.to_owned(),
         worker_id: worker_id.clone(),
-        driver_instance_id: record.prepared.spec.expected_scope.driver_instance_id.clone(),
+        driver_instance_id: record
+            .prepared
+            .spec
+            .expected_scope
+            .driver_instance_id
+            .clone(),
         station_id: record.prepared.spec.expected_scope.station_id.clone(),
         artifact_id: manifest.manifest_id.clone(),
         lease_id: active.session_id.clone(),
@@ -2258,11 +2271,9 @@ fn run_bacnet_point_write_command(
                 .map_err(|_| "bacnet_write_object_type_invalid")?,
             object_instance: u32::try_from(object_instance)
                 .map_err(|_| "bacnet_write_object_instance_invalid")?,
-            property_id: u32::try_from(property_id)
-                .map_err(|_| "bacnet_write_property_invalid")?,
+            property_id: u32::try_from(property_id).map_err(|_| "bacnet_write_property_invalid")?,
             array_index: None,
-            priority: u8::try_from(priority)
-                .map_err(|_| "bacnet_write_priority_invalid")?,
+            priority: u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?,
             value: protocol_value,
         },
     };
@@ -2454,8 +2465,14 @@ fn run_bacnet_point_worker_command(
     let mut payload = response.payload;
     match expected_kind {
         "write_result" => {
-            let (command_id, reservation_sequence, device_instance, property_id, priority, value_kind) =
-                expected_write.ok_or("bacnet_write_expectation_missing")?;
+            let (
+                command_id,
+                reservation_sequence,
+                device_instance,
+                property_id,
+                priority,
+                value_kind,
+            ) = expected_write.ok_or("bacnet_write_expectation_missing")?;
             let readback = payload.get("readback");
             if payload.get("command_id").and_then(Value::as_str) != Some(command_id.as_str())
                 || payload.get("reservation_sequence").and_then(Value::as_u64)
@@ -3811,11 +3828,14 @@ impl HostControlRequest {
                 let kind = value.get("kind").and_then(Value::as_str);
                 let typed_value = value.get("value").ok_or(HostControlError::InvalidPayload)?;
                 let valid_value = match object_type {
-                    1 | 2 => kind == Some("real")
-                        && typed_value.as_f64().is_some_and(f64::is_finite),
+                    1 | 2 => {
+                        kind == Some("real") && typed_value.as_f64().is_some_and(f64::is_finite)
+                    }
                     4 | 5 => kind == Some("boolean") && typed_value.is_boolean(),
-                    14 | 19 => matches!(kind, Some("unsigned" | "enumerated"))
-                        && typed_value.as_u64().is_some_and(|number| number > 0),
+                    14 | 19 => {
+                        matches!(kind, Some("unsigned" | "enumerated"))
+                            && typed_value.as_u64().is_some_and(|number| number > 0)
+                    }
                     _ => false,
                 };
                 validate_bacnet_point_probe(
