@@ -391,10 +391,7 @@ fn bacnet_c_worker_process_crash_restarts_with_new_generation() {
         let status = supervisor
             .status(worker_id)
             .expect("read restarted Worker status");
-        if process_spawned
-            && status.state == WorkerState::Ready
-            && status.pid != Some(first_pid)
-        {
+        if process_spawned && status.state == WorkerState::Ready && status.pid != Some(first_pid) {
             second = Some(status);
             break;
         }
