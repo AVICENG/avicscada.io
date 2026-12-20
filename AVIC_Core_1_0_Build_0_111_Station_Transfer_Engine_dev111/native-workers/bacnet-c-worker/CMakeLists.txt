@@ -400,6 +400,28 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME bacnet-server-value-codec
     COMMAND avic-bacnet-server-value-codec-tests)
+
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(avic-bacnet-server-cov-udp-loopback-tests
+      tests/test_bacnet_server_cov_udp_loopback.c
+      src/bacnet_server_cov_transport.c
+      src/bacnet_server_cov_apdu.c)
+    target_include_directories(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
+      bacnet-stack)
+    target_compile_options(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+    if(AVIC_ENABLE_SANITIZERS)
+      target_compile_options(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
+        -fsanitize=address,undefined -fno-omit-frame-pointer)
+      target_link_options(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
+        -fsanitize=address,undefined)
+    endif()
+    add_test(NAME bacnet-server-cov-udp-loopback
+      COMMAND avic-bacnet-server-cov-udp-loopback-tests)
+  endif()
+
 endif()
 
 install(TARGETS avic-bacnet-c-worker RUNTIME DESTINATION bin)
