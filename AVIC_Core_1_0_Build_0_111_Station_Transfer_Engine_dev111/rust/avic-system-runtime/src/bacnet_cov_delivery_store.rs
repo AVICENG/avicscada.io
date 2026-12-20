@@ -621,6 +621,14 @@ mod tests {
             assert_eq!(retry.attempt, 2);
             assert_eq!(retry.candidate, candidate);
             assert_ne!(retry.delivery_id, first_lease.delivery_id);
+            // A late settlement from the pre-crash lease must not complete
+            // the newly issued lease, even though it refers to the same source.
+            assert!(recovered.queue.complete(first_lease.delivery_id).is_none());
+            assert_eq!(recovered.queue.in_flight_len(), 1);
+            assert_eq!(
+                recovered.queue.complete(retry.delivery_id),
+                Some(candidate)
+            );
         }
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(lock_path(&path));
