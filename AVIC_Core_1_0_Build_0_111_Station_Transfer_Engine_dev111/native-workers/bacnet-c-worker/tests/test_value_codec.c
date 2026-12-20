@@ -133,7 +133,6 @@ static int expect_weekly_schedule_decode(void)
     source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.type.Boolean = true;
     /* The pinned stack treats an omitted second day as Niagara-style
      * single-day schedule data. Populate all seven days for this fixture. */
-    fprintf(stderr, "schedule-string: after init\\n");
     for (size_t day = 1u; day < BACNET_WEEKLY_SCHEDULE_SIZE; ++day) {
         BACNET_DAILY_SCHEDULE *daily =
             &source.type.Weekly_Schedule.weeklySchedule[day];
@@ -144,18 +143,14 @@ static int expect_weekly_schedule_decode(void)
         daily->Time_Values[0].Time.hundredths = 0u;
         daily->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_NULL;
     }
-    fprintf(stderr, "schedule-string: before encode\\n");
     int encoded = bacapp_encode_known_property(
         raw, &source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
-    fprintf(stderr, "schedule-string: after encode %d\\n", encoded);
     if (encoded <= 0) {
         fprintf(stderr, "weekly-schedule: unable to encode property fixture\n");
         return 0;
     }
-    fprintf(stderr, "schedule-string: before decode\\n");
     json_t *result = avic_bacnet_decode_weekly_schedule_property(
         raw, (size_t)encoded);
-    fprintf(stderr, "schedule-string: after decode %p\\n", (void *)result);
     json_t *type = result ? json_object_get(result, "value_type") : NULL;
     json_t *week = result ? json_object_get(result, "value") : NULL;
     json_t *monday = json_is_array(week) ? json_array_get(week, 0u) : NULL;
@@ -188,7 +183,6 @@ static int expect_weekly_schedule_character_string_decode(void)
     monday->Time_Values[0].Time.min = 45u;
     monday->Time_Values[0].Value.tag =
         BACNET_APPLICATION_TAG_CHARACTER_STRING;
-    fprintf(stderr, "schedule-string: before init\\n");
     if (!characterstring_init_ansi(
             &monday->Time_Values[0].Value.type.Character_String, "occupied")) {
         return 0;
