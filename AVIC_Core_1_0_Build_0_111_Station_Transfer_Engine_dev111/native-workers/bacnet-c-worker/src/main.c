@@ -46,6 +46,8 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet/basic/service/s_whois.h"
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/service/s_rp.h"
+#include "bacnet/basic/service/s_wp.h"
+#include "bacnet_server_value_codec.h"
 #include "bacnet/basic/service/s_rpm.h"
 #include "bacnet/basic/service/s_readrange.h"
 #include "bacnet/basic/tsm/tsm.h"
@@ -88,6 +90,10 @@ static uint8_t read_data[MAX_VALUE_BYTES];
 static unsigned read_data_length;
 static unsigned read_error_class, read_error_code, read_abort_reason, read_reject_reason;
 static uint32_t expected_object_type, expected_object_instance, expected_property_id, expected_array_index;
+static BACNET_ADDRESS write_target;
+static uint8_t write_invoke_id;
+static int write_state;
+static unsigned write_error_class, write_error_code, write_abort_reason, write_reject_reason;
 #define MAX_HISTORY_BYTES 65536u
 static BACNET_ADDRESS history_target;
 static uint8_t history_invoke_id;
@@ -322,6 +328,41 @@ static int valid_bacnet_read_keys(json_t *payload) {
         "property_id", "array_index", "timeout_ms"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+static int valid_bacnet_write_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "object_type", "object_instance", "property_id",
+        "array_index", "priority", "value", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static int valid_bacnet_point_write_value(
+    uint32_t object_type, const json_t *value)
+{
+    const char *kind;
+    if (!json_is_object(value) || json_object_size((json_t *)value) != 2u)
+        return 0;
+    kind = json_string_value(json_object_get((json_t *)value, "kind"));
+    if (!kind || !json_object_get((json_t *)value, "value")) return 0;
+    switch (object_type) {
+        case OBJECT_ANALOG_OUTPUT:
+        case OBJECT_ANALOG_VALUE:
+            return strcmp(kind, "real") == 0 &&
+                json_is_number(json_object_get((json_t *)value, "value"));
+        case OBJECT_BINARY_OUTPUT:
+        case OBJECT_BINARY_VALUE:
+            return strcmp(kind, "boolean") == 0 &&
+                json_is_boolean(json_object_get((json_t *)value, "value"));
+        case OBJECT_MULTI_STATE_OUTPUT:
+        case OBJECT_MULTI_STATE_VALUE:
+            return (strcmp(kind, "unsigned") == 0 ||
+                    strcmp(kind, "enumerated") == 0) &&
+                json_is_integer(json_object_get((json_t *)value, "value")) &&
+                json_integer_value(json_object_get((json_t *)value, "value")) >= 1;
+        default:
+            return 0;
+    }
 }
 
 static int valid_schedule_discovery_keys(json_t *payload) {
@@ -617,6 +658,12 @@ static void error_handler(BACNET_ADDRESS *src, uint8_t invoke,
         history_error_code = (unsigned)e;
         history_state = -2;
     }
+    if (src && address_match(&write_target, src) && invoke == write_invoke_id &&
+        write_state == 0) {
+        write_error_class = (unsigned)c;
+        write_error_code = (unsigned)e;
+        write_state = -2;
+    }
     avic_bacnet_cov_transport_failure(src, invoke, (uint8_t)e);
 }
 
@@ -637,6 +684,11 @@ static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
         history_abort_reason = reason;
         history_state = -3;
     }
+    if (src && address_match(&write_target, src) && invoke == write_invoke_id &&
+        write_state == 0) {
+        write_abort_reason = reason;
+        write_state = -3;
+    }
     avic_bacnet_cov_transport_failure(src, invoke, reason);
 }
 
@@ -655,8 +707,21 @@ static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
         history_reject_reason = reason;
         history_state = -4;
     }
+    if (src && address_match(&write_target, src) && invoke == write_invoke_id &&
+        write_state == 0) {
+        write_reject_reason = reason;
+        write_state = -4;
+    }
     avic_bacnet_cov_transport_failure(src, invoke, reason);
 }
+static void write_property_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    if (source && address_match(&write_target, source) &&
+        invoke_id == write_invoke_id && write_state == 0) {
+        write_state = 1;
+    }
+}
+
 static void cov_notification_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
 {
     avic_bacnet_cov_transport_simple_ack(source, invoke_id);
@@ -684,10 +749,13 @@ static int start_stack(worker_t *w) {
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_RANGE, history_ack_handler);
     apdu_set_confirmed_simple_ack_handler(
+        SERVICE_CONFIRMED_WRITE_PROPERTY, write_property_simple_ack);
+    apdu_set_confirmed_simple_ack_handler(
         SERVICE_CONFIRMED_COV_NOTIFICATION, cov_notification_simple_ack);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_RANGE, error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_WRITE_PROPERTY, error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_COV_NOTIFICATION, error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
     dlenv_init();
@@ -704,7 +772,7 @@ static void stop_stack(worker_t *w) {
     avic_bacnet_server_cov_service_set_publisher(NULL);
     avic_bacnet_cov_transport_reset();
     avic_bacnet_cov_worker_reset();
-    (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0;
+    (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0; write_invoke_id=0; write_state=0;
 }
 static int valid_bacnet_discover_keys(json_t *payload) {
     static const char *const allowed[] = {
@@ -2419,6 +2487,201 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
     return result;
 }
 
+static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, type_value, instance_value, property_value;
+    json_int_t array_index_value, priority_value, timeout_value;
+    const discovery_entry_t *entry = NULL;
+    json_t *value = json_object_get(payload, "value");
+    uint8_t encoded[MAX_VALUE_BYTES];
+    uint8_t readback_raw[MAX_VALUE_BYTES];
+    size_t readback_length = 0u;
+    int encoded_length;
+    json_t *readback = NULL;
+
+    if (!valid_bacnet_write_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_type", &type_value) ||
+        type_value < 0 || type_value >= MAX_BACNET_OBJECT_TYPE ||
+        !intval(payload, "object_instance", &instance_value) ||
+        instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "property_id", &property_value) ||
+        property_value != PROP_PRESENT_VALUE ||
+        !intval(payload, "array_index", &array_index_value) ||
+        (uint64_t)array_index_value != (uint64_t)BACNET_ARRAY_ALL ||
+        !intval(payload, "priority", &priority_value) ||
+        priority_value < 1 || priority_value > 16 ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms ||
+        !valid_bacnet_point_write_value((uint32_t)type_value, value)) {
+        *kind = "write_error";
+        return error_payload("INVALID_WRITE",
+            "WriteProperty accepts only typed Present_Value writes to commandable AV/AO, BV/BO or MSV/MSO with priority 1..16");
+    }
+
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "write_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "WriteProperty requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict || entry->source.mac_len != 6u) {
+        *kind = "write_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "WriteProperty requires a previously discovered, unambiguous BACnet device");
+    }
+
+    if (!probe_priority_array(entry, (uint32_t)type_value,
+            (uint32_t)instance_value, (unsigned)timeout_value)) {
+        *kind = "write_error";
+        return error_payload("PRIORITY_ARRAY_UNAVAILABLE",
+            "Remote object does not expose a readable Priority_Array; command was not sent");
+    }
+
+    encoded_length = avic_bacnet_server_encode_read_value(
+        value, encoded, sizeof(encoded));
+    if (encoded_length <= 0 || (size_t)encoded_length > sizeof(encoded)) {
+        *kind = "write_error";
+        return error_payload("INVALID_WRITE_VALUE",
+            "Typed command value could not be encoded as BACnet application data");
+    }
+
+    write_target = entry->source;
+    write_state = 0;
+    write_invoke_id = 0;
+    write_error_class = write_error_code = write_abort_reason = write_reject_reason = 0;
+    address_add(entry->device_instance,
+        entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
+    address_set_device_TTL(entry->device_instance, 0u, true);
+    write_invoke_id = Send_Write_Property_Request_Data_Address(
+        &entry->source,
+        (uint16_t)(entry->max_apdu ? entry->max_apdu : MAX_APDU),
+        (BACNET_OBJECT_TYPE)type_value,
+        (uint32_t)instance_value,
+        PROP_PRESENT_VALUE,
+        encoded,
+        encoded_length,
+        (uint8_t)priority_value,
+        BACNET_ARRAY_ALL);
+    if (!write_invoke_id) {
+        *kind = "write_error";
+        return error_payload("WRITE_REQUEST_NOT_SENT",
+            "BACnet Stack could not allocate or transmit a WriteProperty request");
+    }
+
+    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0, maintenance_ms = 0;
+    if (!monotonic_milliseconds(&start_ms)) {
+        write_state = -6;
+    } else {
+        previous_ms = start_ms;
+        while (write_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                write_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= (uint64_t)timeout_value) break;
+            uint64_t remaining = (uint64_t)timeout_value - elapsed;
+            uint16_t receive_timeout =
+                (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source = {0};
+            uint8_t rx[MAX_MPDU] = {0};
+            uint16_t received =
+                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) npdu_handler(&source, rx, received);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                write_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds(
+                (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                datalink_maintenance_timer(1u);
+                maintenance_ms -= 1000u;
+            }
+            previous_ms = now_ms;
+            if (tsm_invoke_id_failed(write_invoke_id) && write_state == 0)
+                write_state = -5;
+        }
+    }
+
+    int acknowledged = write_state == 1;
+    if (write_invoke_id && !tsm_invoke_id_free(write_invoke_id))
+        tsm_free_invoke_id(write_invoke_id);
+    write_invoke_id = 0;
+    if (!acknowledged) {
+        *kind = "write_error";
+        if (write_state == -2)
+            return json_pack("{s:s,s:s,s:i,s:i}",
+                "code", "BACNET_ERROR", "message", "Remote BACnet device rejected WriteProperty",
+                "error_class", (int)write_error_class, "error_code", (int)write_error_code);
+        if (write_state == -3)
+            return json_pack("{s:s,s:s,s:i}",
+                "code", "BACNET_ABORT", "message", "Remote BACnet device aborted WriteProperty",
+                "abort_reason", (int)write_abort_reason);
+        if (write_state == -4)
+            return json_pack("{s:s,s:s,s:i}",
+                "code", "BACNET_REJECT", "message", "Remote BACnet device rejected WriteProperty APDU",
+                "reject_reason", (int)write_reject_reason);
+        return error_payload(write_state == -5 ? "WRITE_TIMEOUT" : "WRITE_ACK_MISSING",
+            "WriteProperty did not receive a valid SimpleACK before its deadline");
+    }
+
+    if (!read_object_property_raw(
+            entry, (uint32_t)type_value, (uint32_t)instance_value,
+            PROP_PRESENT_VALUE, BACNET_ARRAY_ALL, (unsigned)timeout_value,
+            readback_raw, sizeof(readback_raw), &readback_length)) {
+        *kind = "write_error";
+        return error_payload("WRITE_ACK_READBACK_FAILED",
+            "Remote controller acknowledged WriteProperty but Present_Value readback failed");
+    }
+    readback = avic_bacnet_decode_application_value_or_sequence(
+        readback_raw, readback_length);
+    if (!readback) {
+        *kind = "write_error";
+        return error_payload("WRITE_ACK_READBACK_DECODE_FAILED",
+            "Remote controller acknowledged WriteProperty but readback could not be decoded");
+    }
+
+    int delivery = avic_bacnet_telemetry_publish_read(
+        w->telemetry, (uint32_t)device_value, (uint32_t)type_value,
+        (uint32_t)instance_value, PROP_PRESENT_VALUE, (uint32_t)BACNET_ARRAY_ALL,
+        readback, 0u);
+    if (delivery < 0) {
+        json_decref(readback);
+        *kind = "write_error";
+        return error_payload("WRITE_READBACK_INGRESS_REJECTED",
+            "WriteProperty succeeded but Station Runtime rejected the readback value");
+    }
+
+    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:s}",
+        "device_instance", (int)device_value,
+        "object_type", (int)type_value,
+        "object_instance", (int)instance_value,
+        "property_id", PROP_PRESENT_VALUE,
+        "priority", (int)priority_value,
+        "acknowledged", 1,
+        "readback", readback,
+        "telemetry_delivery",
+        delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped"));
+    if (!result) {
+        json_decref(readback);
+        *kind = "write_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build WriteProperty result");
+    }
+    *kind = "write_result";
+    return result;
+}
+
 /* Stage 1 of Niagara Point Manager discovery: enumerate Device.Object_List.
  * Niagara treats an unreadable Object_List as a failed discovery job; never
  * publish a partial object inventory as a successful result. */
@@ -3769,7 +4032,7 @@ static int process(worker_t *w,json_t *r) {
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
             else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
-                "capabilities",json_pack("[s,s,s,s,s,s,s]","point.read","point.poll_batch","history.read","schedule.discover","schedule.details.read","schedule.calendar.read","diagnostics.read"));}
+                "capabilities",json_pack("[s,s,s,s,s,s,s,s]","point.read","point.write","point.poll_batch","history.read","schedule.discover","schedule.details.read","schedule.calendar.read","diagnostics.read"));}
         }
     }
     else if(!strcmp(kind,"heartbeat")){
@@ -3814,7 +4077,7 @@ static int process(worker_t *w,json_t *r) {
     } else if(!strcmp(kind,"start")){
         if(!w->configured)out=error_payload("CONFIGURE_REQUIRED","Configure worker first");
         else if(!start_stack(w))out=error_payload("DATALINK_INIT_FAILED","BACnet/IP datalink initialization failed");
-        else{w->started=1;out_kind="status";out=json_pack("{s:s,s:b}","state","RUNNING","write_supported",0);}
+        else{w->started=1;out_kind="status";out=json_pack("{s:s,s:b}","state","RUNNING","write_supported",1);}
     } else if(!strcmp(kind,"discover")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
@@ -3823,6 +4086,10 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
+    } else if(!strcmp(kind,"write_point")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_write_point(w,p,&out_kind);
     } else if(!strcmp(kind,"discover_schedules")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
@@ -3877,9 +4144,9 @@ static int process(worker_t *w,json_t *r) {
             out=json_pack("{s:i,s:s}","stop_version",1,"lifecycle_attempt_id",attempt_id);
         }
     }
-    else if(!strcmp(kind,"get_status")){out_kind="status";out=json_pack("{s:s,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"write_supported",0);}
+    else if(!strcmp(kind,"get_status")){out_kind="status";out=json_pack("{s:s,s:b,s:b}","state",w->started?"RUNNING":"STOPPED","configured",w->configured,"write_supported",1);}
     else if(!strcmp(kind,"shutdown"))out=error_payload("STOP_ACK_REQUIRED","Legacy uncorrelated shutdown is forbidden; use STOP v1");
-    else if(!strcmp(kind,"write")||!strcmp(kind,"write_point"))out=error_payload("WRITE_DISABLED","BACnet C Worker v1 is read-only");
+    else if(!strcmp(kind,"write"))out=error_payload("UNSUPPORTED_COMMAND","Use the fenced write_point command");
     else out=error_payload("UNKNOWN_COMMAND","Unsupported IPC command");
     if (!out) {
         fprintf(stderr, "BACnet C Worker: command %s produced no response payload\\n", kind);
