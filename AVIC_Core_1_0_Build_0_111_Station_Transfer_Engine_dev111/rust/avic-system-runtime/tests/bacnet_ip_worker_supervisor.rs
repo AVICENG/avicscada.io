@@ -567,9 +567,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
                 Duration::from_secs(3),
             ) {
                 Ok((_, header, count)) => {
-                    if header.kind == WorkerFrameKind::BacnetCovDeliveryRequest
-                        && count == 1
-                    {
+                    if header.kind == WorkerFrameKind::BacnetCovDeliveryRequest && count == 1 {
                         let observed = thread_dispatched.fetch_add(1, Ordering::AcqRel) + 1;
                         if observed <= 4 {
                             eprintln!(
@@ -663,17 +661,9 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         0,
         "unicast NPDU must not carry DNET/SNET routing fields"
     );
-    assert_eq!(
-        packet[5] & 0x03,
-        0,
-        "reserved NPDU control bits"
-    );
+    assert_eq!(packet[5] & 0x03, 0, "reserved NPDU control bits");
     let apdu_offset = 6;
-    assert_eq!(
-        packet[apdu_offset] & 0xf0,
-        0x00,
-        "Confirmed Request APDU"
-    );
+    assert_eq!(packet[apdu_offset] & 0xf0, 0x00, "Confirmed Request APDU");
     let invoke_id = packet[apdu_offset + 2];
     let service_choice = packet[apdu_offset + 3];
     assert_eq!(
