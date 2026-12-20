@@ -2406,7 +2406,23 @@ async fn import_bacnet_schedule(
         return Err(ApiError::Forbidden);
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
-    if request.transaction_id.trim().is_empty()
+    let mut calendar_instances = BTreeSet::new();
+    for calendar in &request.calendars {
+        validate_id(&calendar.calendar_id)?;
+        if calendar.calendar_name.trim().is_empty()
+            || calendar.calendar_name.len() > 256
+            || calendar.calendar_name.chars().any(char::is_control)
+            || calendar.object_instance > 4_194_302
+            || calendar.description.as_ref().is_some_and(|value| {
+                value.len() > 4096 || value.chars().any(char::is_control)
+            })
+            || !calendar_instances.insert(calendar.object_instance)
+        {
+            return Err(ApiError::BadRequest("Invalid BACnet Calendar import candidate"));
+        }
+    }
+    if request.calendars.len() > 512
+        || request.transaction_id.trim().is_empty()
         || request.transaction_id.len() > 128
         || request
             .transaction_id
