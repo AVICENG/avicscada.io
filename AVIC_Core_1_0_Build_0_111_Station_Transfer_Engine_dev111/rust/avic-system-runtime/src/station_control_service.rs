@@ -19,7 +19,8 @@ use crate::driver_admission::DriverAdmissionApproval;
 use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{
-    PointValue, RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
+    PointValue, RuntimeControlError, RuntimeControlOutcome, StationCovError, StationRuntime,
+    StationRuntimeState,
 };
 use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
@@ -1185,6 +1186,7 @@ fn run_owner(
                 drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
                 run_due_fbd_scan(&mut runtime);
                 pump_due_bacnet_polls(&mut runtime, &pending_bacnet_polls, clock.now_ms());
+        expire_due_bacnet_cov_subscriptions(&mut runtime, clock.now_ms());
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -1537,6 +1539,19 @@ fn pump_due_bacnet_polls(
         Err(crate::station_runtime::StationFbdError::InvalidRuntimeState(_)) => {}
         Err(error) => {
             eprintln!("AVIC BACnet PollList scheduler failed; faulting Station: {error:?}");
+            runtime.fault_owner();
+        }
+    }
+}
+
+fn expire_due_bacnet_cov_subscriptions(
+    runtime: &mut StationRuntime,
+    now_monotonic_ms: u64,
+) {
+    match runtime.expire_bacnet_cov_subscriptions(now_monotonic_ms) {
+        Ok(_) | Err(StationCovError::InvalidRuntimeState(_)) => {}
+        Err(error) => {
+            eprintln!("AVIC Station Runtime COV expiry failed; faulting Station: {error:?}");
             runtime.fault_owner();
         }
     }
