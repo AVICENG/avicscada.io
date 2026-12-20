@@ -1,0 +1,205 @@
+//! Station-owned durable snapshot journal for BACnet COV delivery state.
+//!
+//! Each record is a complete validated queue snapshot. A torn final record is
+//! truncated during recovery; corruption in a complete record fails closed.
+use avic_engineering_core::bacnet_server_cov_publish::BacnetCovDeliveryQueue;
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+const SCHEMA_VERSION: u16 = 1;
+const MAX_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
+
+#[derive(Debug)]
+pub enum BacnetCovDeliveryStoreError {
+    InvalidConfiguration,
+    Io(&'static str, std::io::Error),
+    LockUnavailable,
+    WrongStation,
+    UnsupportedSchema(u16),
+    CorruptRecord,
+    JournalFull,
+    QueueInvalid,
+}
+
+fn ioerr(op: &'static str, error: std::io::Error) -> BacnetCovDeliveryStoreError {
+    BacnetCovDeliveryStoreError::Io(op, error)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapshotRecord {
+    schema_version: u16,
+    station_id: String,
+    queue: BacnetCovDeliveryQueue,
+    digest: [u8; 32],
+}
+
+pub struct BacnetCovDeliveryJournalStore {
+    path: PathBuf,
+    station_id: String,
+    file: File,
+}
+
+impl BacnetCovDeliveryJournalStore {
+    pub fn open(
+        path: impl AsRef<Path>,
+        station_id: &str,
+    ) -> Result<(Self, Option<BacnetCovDeliveryQueue>), BacnetCovDeliveryStoreError> {
+        let path = path.as_ref().to_path_buf();
+        if !path.is_absolute()
+            || station_id.is_empty()
+            || station_id.len() > 128
+            || station_id.bytes().any(|byte| byte.is_ascii_control())
+        {
+            return Err(BacnetCovDeliveryStoreError::InvalidConfiguration);
+        }
+        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+            fs::create_dir_all(parent).map_err(|error| ioerr("create_parent", error))?;
+        }
+        let mut file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .open(&path)
+            .map_err(|error| ioerr("open", error))?;
+        if !file.metadata().map_err(|error| ioerr("metadata", error))?.is_file() {
+            return Err(BacnetCovDeliveryStoreError::InvalidConfiguration);
+        }
+        FileExt::try_lock_exclusive(&file)
+            .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(|error| ioerr("secure_file", error))?;
+        }
+
+        let mut bytes = Vec::new();
+        file.seek(SeekFrom::Start(0))
+            .map_err(|error| ioerr("seek_recovery", error))?;
+        file.read_to_end(&mut bytes)
+            .map_err(|error| ioerr("read_recovery", error))?;
+        if bytes.len() as u64 > MAX_JOURNAL_BYTES {
+            return Err(BacnetCovDeliveryStoreError::JournalFull);
+        }
+        let valid_end = bytes.iter().rposition(|byte| *byte == b'\n')
+            .map_or(0, |index| index + 1);
+        if valid_end != bytes.len() {
+            file.set_len(valid_end as u64)
+                .map_err(|error| ioerr("truncate_torn_tail", error))?;
+            file.sync_all().map_err(|error| ioerr("sync_truncation", error))?;
+            bytes.truncate(valid_end);
+        }
+
+        let mut recovered = None;
+        for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
+            let record: SnapshotRecord = serde_json::from_slice(line)
+                .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
+            if record.schema_version != SCHEMA_VERSION {
+                return Err(BacnetCovDeliveryStoreError::UnsupportedSchema(record.schema_version));
+            }
+            if record.station_id != station_id {
+                return Err(BacnetCovDeliveryStoreError::WrongStation);
+            }
+            let payload = serde_json::to_vec(&record.queue)
+                .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
+            let digest: [u8; 32] = Sha256::digest(&payload).into();
+            if digest != record.digest || record.queue.validate().is_err() {
+                return Err(BacnetCovDeliveryStoreError::CorruptRecord);
+            }
+            recovered = Some(record.queue);
+        }
+
+        file.seek(SeekFrom::End(0))
+            .map_err(|error| ioerr("seek_append", error))?;
+        Ok((Self { path, station_id: station_id.to_owned(), file }, recovered))
+    }
+
+    /// Append and fsync a full queue snapshot before acknowledging the mutation.
+    pub fn persist(
+        &mut self,
+        queue: &BacnetCovDeliveryQueue,
+    ) -> Result<(), BacnetCovDeliveryStoreError> {
+        if queue.validate().is_err() {
+            return Err(BacnetCovDeliveryStoreError::QueueInvalid);
+        }
+        let payload = serde_json::to_vec(queue)
+            .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
+        let digest: [u8; 32] = Sha256::digest(&payload).into();
+        let record = SnapshotRecord {
+            schema_version: SCHEMA_VERSION,
+            station_id: self.station_id.clone(),
+            queue: queue.clone(),
+            digest,
+        };
+        let mut encoded = serde_json::to_vec(&record)
+            .map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
+        encoded.push(b'\n');
+        let current_len = self.file.metadata()
+            .map_err(|error| ioerr("metadata_before_append", error))?.len();
+        if current_len.saturating_add(encoded.len() as u64) > MAX_JOURNAL_BYTES {
+            return Err(BacnetCovDeliveryStoreError::JournalFull);
+        }
+        self.file.seek(SeekFrom::End(0))
+            .map_err(|error| ioerr("seek_append", error))?;
+        self.file.write_all(&encoded)
+            .map_err(|error| ioerr("append_snapshot", error))?;
+        self.file.sync_all()
+            .map_err(|error| ioerr("sync_snapshot", error))?;
+        Ok(())
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn test_path() -> PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("avic-cov-journal-{}-{nonce}.wal", std::process::id()))
+    }
+
+    #[test]
+    fn snapshot_recovers_and_truncates_only_torn_final_record() {
+        let path = test_path();
+        let queue = BacnetCovDeliveryQueue::default();
+        {
+            let (mut store, recovered) = BacnetCovDeliveryJournalStore::open(&path, "station-a").unwrap();
+            assert!(recovered.is_none());
+            store.persist(&queue).unwrap();
+        }
+        {
+            let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+            file.write_all(b"{torn").unwrap();
+            file.sync_all().unwrap();
+        }
+        {
+            let (_store, recovered) = BacnetCovDeliveryJournalStore::open(&path, "station-a").unwrap();
+            assert_eq!(recovered, Some(queue));
+        }
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn snapshot_rejects_another_station_identity() {
+        let path = test_path();
+        {
+            let (mut store, _) = BacnetCovDeliveryJournalStore::open(&path, "station-a").unwrap();
+            store.persist(&BacnetCovDeliveryQueue::default()).unwrap();
+        }
+        assert!(matches!(
+            BacnetCovDeliveryJournalStore::open(&path, "station-b"),
+            Err(BacnetCovDeliveryStoreError::WrongStation)
+        ));
+        let _ = fs::remove_file(path);
+    }
+}
