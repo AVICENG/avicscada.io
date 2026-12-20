@@ -18,15 +18,16 @@ use avic_engineering_core::{
         },
         BacnetScheduleValueKind as InferredBacnetScheduleValueKind,
     },
+    bacnet_calendar_import::{BacnetCalendarImportAccumulator, BacnetCalendarImportBinding},
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{
-        bacnet_device_instance_from_protocol_address, BacnetProxyExt, BacnetSchedule,
+        bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetProxyExt, BacnetSchedule,
         BacnetScheduleValueKind, DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind,
         Point, PointOwner, PointValueType, QualitySemantics, ScalarType, UnitDimension,
     },
     transactional_engineering_store::{
-        BacnetScheduleAcceptance, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
+        BacnetScheduleAcceptance, BacnetScheduleCalendarAcceptanceBatch, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
         PhysicalPointAcceptanceBatch, PhysicalPointCandidate, TransactionalEngineeringStore,
     },
     tree_api::{TreeError, TreeNode, TreePage, TreeQuery, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE},
@@ -483,6 +484,16 @@ struct BacnetScheduleDetailsCommand {
     exception_limit: u32,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetCalendarImportCandidateCommand {
+    calendar_id: String,
+    calendar_name: String,
+    object_instance: u32,
+    #[serde(default)]
+    description: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BacnetScheduleImportCommand {
@@ -492,6 +503,10 @@ struct BacnetScheduleImportCommand {
     schedule_name: String,
     device_instance: u32,
     object_instance: u32,
+    /// Calendars selected in the same Learn operation. They are read fully and
+    /// committed atomically with the Schedule so CalendarReferences never dangle.
+    #[serde(default)]
+    calendars: Vec<BacnetCalendarImportCandidateCommand>,
 }
 
 fn valid_bacnet_schedule_exception_page(events: &[serde_json::Value], offset: u64) -> bool {
