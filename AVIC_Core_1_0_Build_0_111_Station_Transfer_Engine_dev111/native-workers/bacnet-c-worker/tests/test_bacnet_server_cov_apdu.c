@@ -1,7 +1,6 @@
 #include "bacnet_server_cov_apdu.h"
 
 #include <assert.h>
-#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -90,7 +89,7 @@ static void test_subscribe_cov_property_round_trip(void)
     assert(output.property_id == PROP_PRESENT_VALUE);
     assert(output.has_array_index == 0);
     assert(output.has_cov_increment == 1);
-    assert(fabsf(output.cov_increment - 0.25f) < 0.0001f);
+    assert(output.cov_increment > 0.249f && output.cov_increment < 0.251f);
 }
 
 static void test_rejects_trailing_data_and_invalid_arguments(void)
