@@ -1690,31 +1690,6 @@ impl StationRuntime {
         Ok(queued)
     }
 
-    /// Return the next still-live delivery candidate for a recipient. Stale
-    /// revisions, expired leases and old Station generations are discarded.
-    pub fn take_next_bacnet_cov_delivery(
-        &mut self,
-        subscriber: &BacnetCovSubscriber,
-        now_monotonic_ms: u64,
-    ) -> Result<Option<BacnetCovDeliveryCandidate>, StationCovError> {
-        if self.state != StationRuntimeState::Running {
-            return Err(StationCovError::InvalidRuntimeState(self.state));
-        }
-        while let Some(candidate) = self.bacnet_cov_delivery_queue.pop_next(subscriber) {
-            let current = self
-                .bacnet_cov_subscriptions
-                .get(&candidate.subscription_key);
-            if current.is_some_and(|subscription| {
-                subscription.revision == candidate.subscription_revision
-                    && subscription.station_generation == self.generation
-                    && !subscription.is_expired_at(now_monotonic_ms)
-            }) {
-                return Ok(Some(candidate));
-            }
-        }
-        Ok(None)
-    }
-
     /// Claim a COV notification for the authenticated Worker. A claimed item
     /// stays in Station-owned in-flight state until completion or lease expiry.
     pub fn claim_next_bacnet_cov_delivery(
@@ -1774,13 +1749,18 @@ impl StationRuntime {
         Ok(())
     }
 
-    /// Failed transport returns the same source revision to pending delivery.
-    pub fn fail_bacnet_cov_delivery(&mut self, delivery_id: u64) -> Result<(), StationCovError> {
+    /// Failed transport returns the same source revision to pending delivery
+    /// and applies the Station-owned retry backoff.
+    pub fn fail_bacnet_cov_delivery(
+        &mut self,
+        delivery_id: u64,
+        now_monotonic_ms: u64,
+    ) -> Result<(), StationCovError> {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
         self.bacnet_cov_delivery_queue
-            .return_failed(delivery_id)
+            .return_failed(delivery_id, now_monotonic_ms)
             .ok_or(StationCovError::Queue(BacnetCovQueueError::Full))?;
         Ok(())
     }
@@ -1797,24 +1777,6 @@ impl StationRuntime {
         Ok(self
             .bacnet_cov_delivery_queue
             .requeue_expired(now_monotonic_ms))
-    }
-
-    /// Advance the COV baseline only after the C Worker reports successful
-    /// unconfirmed transmission or the matching confirmed-notification SimpleACK.
-    pub fn acknowledge_bacnet_cov_delivery(
-        &mut self,
-        candidate: &BacnetCovDeliveryCandidate,
-    ) -> Result<(), StationCovError> {
-        if self.state != StationRuntimeState::Running {
-            return Err(StationCovError::InvalidRuntimeState(self.state));
-        }
-        acknowledge_cov_delivery(
-            &mut self.bacnet_cov_subscriptions,
-            &mut self.bacnet_cov_publisher_state,
-            candidate,
-            self.generation,
-        )?;
-        Ok(())
     }
 
     pub fn point_snapshot(&self, point_id: &str) -> Option<PointValue> {
@@ -1889,13 +1851,15 @@ mod tests {
             station_generation: 1,
         };
         assert_eq!(runtime.publish_bacnet_cov_source(&source, 102), Ok(1));
-        let candidate = runtime
-            .take_next_bacnet_cov_delivery(&subscriber, 102)
+        let lease = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 102, 1_000)
             .unwrap()
             .unwrap();
-        assert!(candidate.confirmed_notifications);
-        assert_eq!(candidate.subscription_revision, 2);
-        runtime.acknowledge_bacnet_cov_delivery(&candidate).unwrap();
+        assert!(lease.candidate.confirmed_notifications);
+        assert_eq!(lease.candidate.subscription_revision, 2);
+        runtime
+            .complete_bacnet_cov_delivery(lease.delivery_id)
+            .unwrap();
 
         source.source_revision = 2;
         source.value =
@@ -1911,7 +1875,7 @@ mod tests {
             .cancel_bacnet_cov(subscriber.clone(), object, property, 106)
             .unwrap());
         assert!(runtime
-            .take_next_bacnet_cov_delivery(&subscriber, 106)
+            .claim_next_bacnet_cov_delivery(&subscriber, 106, 1_000)
             .unwrap()
             .is_none());
 
