@@ -46,6 +46,15 @@ int avic_bacnet_server_rpc_call(
     const json_t *decoded_request,
     json_t **response);
 
+/* Dedicated Station-owned COV delivery lease RPC. action is claim,
+ * complete or fail; claim uses lease_ms and the others use delivery_id. */
+int avic_bacnet_cov_delivery_rpc(
+    avic_bacnet_telemetry_publisher *publisher,
+    const char *action,
+    uint64_t lease_ms,
+    uint64_t delivery_id,
+    json_t **response);
+
 void avic_bacnet_telemetry_publisher_destroy(
     avic_bacnet_telemetry_publisher *publisher);
 
