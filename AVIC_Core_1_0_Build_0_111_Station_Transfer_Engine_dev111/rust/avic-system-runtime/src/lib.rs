@@ -2650,38 +2650,42 @@ impl WorkerSupervisor {
             priority,
             value,
         ) = match &frame.operation {
-                ProtocolWrite::BacnetWriteProperty {
-                    device_instance,
-                    object_type,
-                    object_instance,
-                    property_id,
-                    array_index,
-                    priority,
-                    value,
-                } => {
-                    let typed = match value {
-                        BacnetWriteValue::Boolean(value) =>
-                            serde_json::json!({"kind":"boolean","value":value}),
-                        BacnetWriteValue::Real(value) =>
-                            serde_json::json!({"kind":"real","value":value}),
-                        BacnetWriteValue::Unsigned(value) =>
-                            serde_json::json!({"kind":"unsigned","value":value}),
-                        BacnetWriteValue::Enumerated(value) =>
-                            serde_json::json!({"kind":"enumerated","value":value}),
-                        BacnetWriteValue::Signed(_) => return Err(invalid()),
-                    };
-                    (
-                        *device_instance,
-                        *object_type,
-                        *object_instance,
-                        *property_id,
-                        *array_index,
-                        *priority,
-                        typed,
-                    )
-                }
-                ProtocolWrite::Modbus { .. } => return Err(invalid()),
-            };
+            ProtocolWrite::BacnetWriteProperty {
+                device_instance,
+                object_type,
+                object_instance,
+                property_id,
+                array_index,
+                priority,
+                value,
+            } => {
+                let typed = match value {
+                    BacnetWriteValue::Boolean(value) => {
+                        serde_json::json!({"kind":"boolean","value":value})
+                    }
+                    BacnetWriteValue::Real(value) => {
+                        serde_json::json!({"kind":"real","value":value})
+                    }
+                    BacnetWriteValue::Unsigned(value) => {
+                        serde_json::json!({"kind":"unsigned","value":value})
+                    }
+                    BacnetWriteValue::Enumerated(value) => {
+                        serde_json::json!({"kind":"enumerated","value":value})
+                    }
+                    BacnetWriteValue::Signed(_) => return Err(invalid()),
+                };
+                (
+                    *device_instance,
+                    *object_type,
+                    *object_instance,
+                    *property_id,
+                    *array_index,
+                    *priority,
+                    typed,
+                )
+            }
+            ProtocolWrite::Modbus { .. } => return Err(invalid()),
+        };
         if device_instance > 4_194_302
             || object_instance > 4_194_302
             || !matches!(object_type, 1 | 2 | 4 | 5 | 14 | 19)
