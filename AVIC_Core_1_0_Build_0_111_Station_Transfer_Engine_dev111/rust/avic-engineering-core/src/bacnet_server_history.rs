@@ -349,40 +349,29 @@ impl BacnetHistoryBuffer {
         count: i32,
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
         reference_time.validate()?;
-        if count == 0 {
-            return Err(BacnetHistoryError::InvalidReadRange);
-        }
-        let key = |timestamp: BacnetLogTimestamp| {
-            (
-                timestamp.year,
-                timestamp.month,
-                timestamp.day,
-                timestamp.hour,
-                timestamp.minute,
-                timestamp.second,
-                timestamp.hundredth,
-            )
-        };
+        if count == 0 { return Err(BacnetHistoryError::InvalidReadRange); }
+        let key = |timestamp: BacnetLogTimestamp| (
+            timestamp.year, timestamp.month, timestamp.day, timestamp.hour,
+            timestamp.minute, timestamp.second, timestamp.hundredth,
+        );
         let reference = key(reference_time);
-        // Niagara timeQuery selects one anchor row: the earliest row strictly
-        // after the reference for a forward read, or the latest row strictly
-        // before it for a backward read. It then delegates to the sequence
-        // scanner; it does not collect an arbitrary timestamp window.
-        let anchor = if count > 0 {
-            self.records
-                .iter()
+        // Niagara uses HistoryDatabaseConnection.timeQuery directly for ByTime.
+        // It does not convert the selected timestamp to a sequence cursor.
+        // Positive reads take the first N rows strictly after the reference;
+        // negative reads take the last N rows strictly before it. Query order
+        // is chronological even when sequence numbers arrived differently.
+        if count > 0 {
+            Ok(self.records.iter()
                 .filter(|record| key(record.timestamp) > reference)
-                .min_by_key(|record| (key(record.timestamp), record.sequence_number))
+                .take(count as usize).cloned().collect())
         } else {
-            self.records
-                .iter()
+            let limit = count.unsigned_abs() as usize;
+            let mut matching: Vec<_> = self.records.iter()
                 .filter(|record| key(record.timestamp) < reference)
-                .max_by_key(|record| (key(record.timestamp), record.sequence_number))
-        };
-        let Some(anchor) = anchor else {
-            return Ok(Vec::new());
-        };
-        self.read_range_by_sequence(anchor.sequence_number as u32, count)
+                .cloned().collect();
+            let start = matching.len().saturating_sub(limit);
+            Ok(matching.drain(start..).collect())
+        }
     }
 
     /// Niagara ReadAll queries the first history timestamp to obtain its
@@ -406,44 +395,29 @@ impl BacnetHistoryBuffer {
         reference: u32,
         count: i32,
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
-        if count == 0 {
-            return Err(BacnetHistoryError::InvalidReadRange);
-        }
-        if reference == 0 {
-            return Ok(Vec::new());
-        }
+        if count == 0 { return Err(BacnetHistoryError::InvalidReadRange); }
+        if reference == 0 { return Ok(Vec::new()); }
         let reference = u64::from(reference);
         if count > 0 {
-            let Some(start) = self
-                .records
-                .iter()
-                .position(|record| bacnet_sequence_at_or_after(record.sequence_number, reference))
-            else {
+            let Some(start) = self.records.iter().position(|record|
+                bacnet_sequence_at_or_after(record.sequence_number, reference)) else {
                 return Ok(Vec::new());
             };
-            Ok(self
-                .records
-                .iter()
-                .skip(start)
-                .take(count as usize)
-                .cloned()
-                .collect())
+            Ok(self.records.iter().skip(start).take(count as usize).cloned().collect())
         } else {
-            let Some(end) = self.records.iter().rposition(|record| {
-                bacnet_sequence_at_or_before(record.sequence_number, reference)
-            }) else {
+            // Niagara computes reference + count + 1, scans to the first
+            // retained sequence >= that target, then emits forward. This
+            // differs from taking the last N rows <= reference when gaps exist.
+            let offset = count.unsigned_abs().saturating_sub(1) as u64;
+            let target = ((reference - 1 + BACNET_MAX_SEQUENCE_NUMBER
+                - (offset % BACNET_MAX_SEQUENCE_NUMBER))
+                % BACNET_MAX_SEQUENCE_NUMBER) + 1;
+            let Some(start) = self.records.iter().position(|record|
+                bacnet_sequence_at_or_after(record.sequence_number, target)) else {
                 return Ok(Vec::new());
             };
-            let begin = end
-                .saturating_add(1)
-                .saturating_sub(count.unsigned_abs() as usize);
-            Ok(self
-                .records
-                .iter()
-                .skip(begin)
-                .take(end - begin + 1)
-                .cloned()
-                .collect())
+            Ok(self.records.iter().skip(start)
+                .take(count.unsigned_abs() as usize).cloned().collect())
         }
     }
 }
@@ -575,41 +549,34 @@ impl BacnetHistoryRuntimeTable {
             }
             BacnetHistoryRangeReference::ReadAll => buffer.read_range_all()?,
         };
-        // Niagara derives these flags from the history database's first
-        // and last timestamps. Station samples may arrive out of timestamp
-        // order, so VecDeque arrival order is not a valid boundary test.
-        let timestamp_key = |timestamp: BacnetLogTimestamp| {
-            (
-                timestamp.year,
-                timestamp.month,
-                timestamp.day,
-                timestamp.hour,
-                timestamp.minute,
-                timestamp.second,
-                timestamp.hundredth,
-            )
-        };
-        let oldest_timestamp = buffer
-            .records
-            .iter()
-            .map(|record| timestamp_key(record.timestamp))
-            .min();
-        let newest_timestamp = buffer
-            .records
-            .iter()
-            .map(|record| timestamp_key(record.timestamp))
-            .max();
+        // Niagara ByPosition/ByTime flags are set when any encoded record
+        // matches the history DB first/last timestamp. Sequence scans instead
+        // use exact cursor-start and cursor-exhaustion semantics.
+        let timestamp_key = |timestamp: BacnetLogTimestamp| (
+            timestamp.year, timestamp.month, timestamp.day, timestamp.hour,
+            timestamp.minute, timestamp.second, timestamp.hundredth,
+        );
+        let oldest_timestamp = buffer.records.iter()
+            .map(|record| timestamp_key(record.timestamp)).min();
+        let newest_timestamp = buffer.records.iter()
+            .map(|record| timestamp_key(record.timestamp)).max();
         let (first_item, last_item) = match request.reference {
             BacnetHistoryRangeReference::ReadAll => (
                 records.first().is_some(),
-                records.last().zip(buffer.records.back())
-                    .is_some_and(|(selected, newest)| selected.sequence_number == newest.sequence_number),
+                records.last().zip(buffer.records.back()).is_some_and(|(selected, newest)|
+                    selected.sequence_number == newest.sequence_number),
+            ),
+            BacnetHistoryRangeReference::BySequence { reference_sequence_number } => (
+                records.first().is_some_and(|first|
+                    first.sequence_number == u64::from(reference_sequence_number)),
+                records.last().zip(buffer.records.back()).is_some_and(|(selected, newest)|
+                    selected.sequence_number == newest.sequence_number),
             ),
             _ => (
-                records.first().zip(oldest_timestamp)
-                    .is_some_and(|(selected, oldest)| timestamp_key(selected.timestamp) == oldest),
-                records.last().zip(newest_timestamp)
-                    .is_some_and(|(selected, newest)| timestamp_key(selected.timestamp) == newest),
+                records.iter().any(|record| oldest_timestamp.is_some_and(|oldest|
+                    timestamp_key(record.timestamp) == oldest)),
+                records.iter().any(|record| newest_timestamp.is_some_and(|newest|
+                    timestamp_key(record.timestamp) == newest)),
             ),
         };
         Ok(BacnetHistoryReadRangeAck {
@@ -944,7 +911,7 @@ mod tests {
     }
 
     #[test]
-    fn read_range_time_boundary_flags_use_timestamp_order_not_arrival_order() {
+    fn by_time_uses_database_timestamp_order_and_timestamp_boundary_flags() {
         let mut table = BacnetHistoryRuntimeTable::default();
         table.insert_descriptor(&descriptor(false, 4)).unwrap();
         let buffer = table.get_mut(BacnetTrendLogKind::TrendLog, 9).unwrap();
@@ -978,10 +945,10 @@ mod tests {
                 .iter()
                 .map(|record| record.sequence_number)
                 .collect::<Vec<_>>(),
-            vec![2, 3]
+            vec![2, 3, 1]
         );
         assert!(ack.first_item);
-        assert!(!ack.last_item);
+        assert!(ack.last_item);
 
         let backward = table
             .read_range(BacnetHistoryReadRangeRequest {
@@ -1003,7 +970,7 @@ mod tests {
                 .iter()
                 .map(|record| record.sequence_number)
                 .collect::<Vec<_>>(),
-            vec![1]
+            vec![3, 1]
         );
         assert!(!backward.first_item);
         assert!(backward.last_item);
