@@ -17,8 +17,13 @@ use avic_engineering_core::bacnet_server_file::{
 use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryError, BacnetHistoryReadRangeRequest,
 };
+use avic_engineering_core::bacnet_server_read::{
+    BacnetReadPropertyAck, BacnetReadPropertyResult, BacnetReadPropertyValue,
+    PROP_BUFFER_SIZE, PROP_ENABLE, PROP_RECORD_COUNT, PROP_TOTAL_RECORD_COUNT,
+};
 use avic_engineering_core::bacnet_server_service::{
-    dispatch_server_service, BacnetServerServiceError, BacnetServerServiceRequest,
+    dispatch_server_service, BacnetServerServiceAck, BacnetServerServiceError,
+    BacnetServerServiceRequest,
 };
 use avic_engineering_core::bacnet_server_write::{
     write_file_descriptor_property, BacnetFileDescriptorWriteCommit,
@@ -498,6 +503,37 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             _ => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
         };
 
+        // Niagara reads these four TrendLog properties from the live
+        // history extension, not from the static export descriptor.
+        if let BacnetServerServiceRequest::ReadProperty {
+            object,
+            property_id,
+            array_index: None,
+        } = &service_request
+        {
+            if object.object_type == 20 {
+                if let Ok(status) = runtime.bacnet_history_status(
+                    object.object_type,
+                    object.instance,
+                ) {
+                    if let Some(value) = live_trend_log_property_value(*property_id, &status) {
+                        let ack = BacnetReadPropertyAck {
+                            object: *object,
+                            property_id: *property_id,
+                            array_index: None,
+                            value,
+                        };
+                        return match serde_json::to_value(BacnetServerServiceAck::ReadProperty(ack)) {
+                            Ok(value) => response(BacnetServerRpcOutcome::Ack {
+                                encoded_value: value,
+                            }),
+                            Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                        };
+                    }
+                }
+            }
+        }
+
         if let BacnetServerServiceRequest::WriteProperty {
             object,
             property_id,
@@ -632,10 +668,11 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 Ok(())
             },
         );
-        let ack = match dispatch_result {
+        let mut ack = match dispatch_result {
             Ok(ack) => ack,
             Err(error) => return response(map_service_error(error)),
         };
+        update_live_trend_log_rpm_values(&mut ack, runtime);
 
         if is_write {
             if audit_events.is_empty() || (self.durable_commit)(&candidate, &audit_events).is_err()
@@ -650,6 +687,62 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             }),
             Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
         }
+    }
+}
+
+fn live_trend_log_property_value(
+    property_id: u32,
+    status: &avic_engineering_core::bacnet_server_history::BacnetHistoryBufferStatus,
+) -> Option<BacnetReadPropertyValue> {
+    match property_id {
+        PROP_ENABLE => Some(BacnetReadPropertyValue::Boolean(status.enabled)),
+        PROP_BUFFER_SIZE => Some(BacnetReadPropertyValue::Unsigned(status.buffer_size)),
+        PROP_RECORD_COUNT => Some(BacnetReadPropertyValue::Unsigned(status.record_count)),
+        PROP_TOTAL_RECORD_COUNT => {
+            u32::try_from(status.total_record_count)
+                .ok()
+                .map(BacnetReadPropertyValue::Unsigned)
+        }
+        _ => None,
+    }
+}
+
+fn update_live_trend_log_rpm_values(
+    ack: &mut BacnetServerServiceAck,
+    runtime: &StationRuntime,
+) {
+    let BacnetServerServiceAck::ReadPropertyMultiple(ack) = ack else {
+        return;
+    };
+    for result in &mut ack.results {
+        let (object, property_id, array_index) = match result {
+            BacnetReadPropertyResult::Value { ack } => {
+                (ack.object, ack.property_id, ack.array_index)
+            }
+            BacnetReadPropertyResult::Error {
+                object,
+                property_id,
+                array_index,
+                ..
+            } => (*object, *property_id, *array_index),
+        };
+        if object.object_type != 20 || array_index.is_some() {
+            continue;
+        }
+        let Ok(status) = runtime.bacnet_history_status(object.object_type, object.instance) else {
+            continue;
+        };
+        let Some(value) = live_trend_log_property_value(property_id, &status) else {
+            continue;
+        };
+        *result = BacnetReadPropertyResult::Value {
+            ack: BacnetReadPropertyAck {
+                object,
+                property_id,
+                array_index,
+                value,
+            },
+        };
     }
 }
 
