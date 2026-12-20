@@ -167,6 +167,7 @@ pub enum WorkerUdsError {
     InvalidSocketPath,
     EndpointStillActive,
     UnsupportedFrameKind,
+    UnsupportedWorkerFrameKind(WorkerFrameKind),
     NotTelemetryBatch,
     WorkerNotReady,
     BindingNotAdmitted,
@@ -777,9 +778,9 @@ impl WorkerUdsEndpoint {
                 stream.write_all(&reply)?;
                 Ok((peer, header, 1))
             }
-            _ => {
+            kind => {
                 self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 4)?;
-                Err(WorkerUdsError::UnsupportedFrameKind)
+                Err(WorkerUdsError::UnsupportedWorkerFrameKind(kind))
             }
         }
     }
