@@ -692,3 +692,16 @@ The ZIP inventory confirms that Niagara's BACnet runtime contains both TrendLog 
 Accordingly, AVIC now enforces this capability boundary at the Rust export registry: only TrendLog (20) may be inserted or loaded as a server history export. TrendLogMultiple (27) remains a recognized BACnet/ Niagara runtime type, but cannot be advertised as a working server export until its record model and ReadRange wire encoding are implemented and tested. ReadProperty no longer presents a fabricated configuration surface for type 27. This avoids an Object_List entry that a client could discover but could not read through ReadRange.
 
 The ZIP extraction report inventories the Niagara types/managers; it does not claim their bytecode-level server behavior. The capability decision above is therefore cross-checked against the existing AVIC ReadRange APDU test, not inferred from class names alone.
+
+
+## Direct Niagara bytecode verification — BBacnetTrendLogDescriptor
+
+The original `niagara.zip` was opened and the nested `bacnet-rt.jar` class `javax.baja.bacnet.export.BBacnetTrendLogDescriptor` was inspected with `javap -p -c`. This is stronger evidence than the earlier module/type inventory.
+
+The class's `REQUIRED_PROPS` array is exactly:
+`75, 77, 79, 133, 144, 126, 131, 141, 145, 36, 197, 111`
+(Object_Identifier, Object_Name, Object_Type, Enable, Stop_When_Full, Buffer_Size, Log_Buffer, Record_Count, Total_Record_Count, Event_State, Logging_Type, Status_Flags).
+
+Its baseline `getOptionalProps()` starts with Description (28), Log_Interval (134) and Trigger (205), then conditionally adds properties based on the concrete trend-log extension, point proxy, COV mode, alarm extension and active period. Niagara's `BacnetPropertyList.makePropertyList` concatenates the required and optional arrays; it does not append Property_List itself.
+
+The AVIC TrendLog property identifiers and RPM selector membership have now been corrected to these extracted values. The APDU ReadRange class path also confirms that Log_Buffer (131) is served through ReadRange, with ByPosition, ByTime, BySequence and ReadAll branches; the current C tests exercise those four request shapes. Fields whose values depend on live history/alarm state (record counters, event state, logging type, status flags, trigger and optional alarm properties) must be connected to the Station history/event runtime before their ReadProperty success can be claimed. The descriptor currently supplies only Enable, Stop_When_Full, Buffer_Size and Description, so the remaining properties are listed for parity but are not fabricated.
