@@ -158,7 +158,8 @@ mod tests {
             },
             quality_semantics: QualitySemantics::ReportedBySource,
         }
-    }
+        bacnet_proxy: None,
+}
 
     #[test]
     fn versioned_binding_round_trips_array_index_and_property() {
