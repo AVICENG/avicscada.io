@@ -25,7 +25,7 @@ fn subscription_key(
     array_index: Option<u32>,
 ) -> String {
     format!(
-        "{}:{}:{}:{}:{}:{}",
+        "{}|{}|{}|{}|{}|{}",
         subscriber_address,
         subscriber_port,
         subscriber_process_id,
@@ -52,6 +52,7 @@ impl BacnetCovSubscriber {
         if self.address.trim().is_empty()
             || self.address.len() > 96
             || self.address.bytes().any(|byte| byte.is_ascii_control())
+            || self.address.parse::<std::net::IpAddr>().is_err()
             || self.port == 0
         {
             return Err(BacnetCovError::InvalidSubscriberAddress);
@@ -386,6 +387,25 @@ mod tests {
     }
 
     #[test]
+    fn subscriber_requires_a_valid_ip_endpoint_and_nonzero_port() {
+        let mut subscriber = BacnetCovSubscriber {
+            address: "not-an-ip".into(),
+            port: 47_808,
+            process_id: 7,
+        };
+        assert_eq!(
+            subscriber.validate(),
+            Err(BacnetCovError::InvalidSubscriberAddress)
+        );
+        subscriber.address = "192.0.2.42".into();
+        subscriber.port = 0;
+        assert_eq!(
+            subscriber.validate(),
+            Err(BacnetCovError::InvalidSubscriberAddress)
+        );
+    }
+
+    #[test]
     fn subscription_key_separates_subscribers_objects_and_properties() {
         let first = subscription(30);
         let mut second = first.clone();
@@ -432,11 +452,11 @@ mod tests {
     fn renewal_is_revision_and_generation_fenced_and_atomic() {
         let mut item = subscription(30);
         assert_eq!(
-            item.renew(0, 20_000, 60, 3),
+            item.renew(0, 20_000, 60, false, None, 3),
             Err(BacnetCovError::RevisionConflict)
         );
         assert_eq!(
-            item.renew(1, 20_000, 60, 4),
+            item.renew(1, 20_000, 60, false, None, 4),
             Err(BacnetCovError::StaleStationGeneration)
         );
         assert_eq!(item.expires_at_monotonic_ms, Some(40_000));
