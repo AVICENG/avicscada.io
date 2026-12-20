@@ -1159,6 +1159,6 @@ mod tests {
         assert!(schedule_import_is_matchable(6, BacnetScheduleComponentKind::Calendar));
         assert!(!schedule_import_is_matchable(6, BacnetScheduleComponentKind::BooleanSchedule));
         assert!(schedule_import_is_matchable(17, BacnetScheduleComponentKind::EnumSchedule));
-        assert_eq!(schedule_import_row_name("1st/Floor – Süd", 1), "$31st$2eFloor$20$2013$s00fc$d");
+        assert_eq!(schedule_import_row_name("1st/Floor – Süd", 1), "$31st$2eFloor$20$u2013$20S$fcd");
     }
 }
