@@ -665,7 +665,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     let invoke_id = packet[apdu_offset + 2];
     let service_choice = packet[apdu_offset + 3];
     assert_eq!(
-        service_choice, 2,
+        service_choice, 1,
         "Confirmed COV Notification service choice"
     );
 
