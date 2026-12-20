@@ -548,7 +548,11 @@ mod tests {
                 BacnetCovDeliveryJournalStore::open(&path, "station-a", 10),
                 Err(BacnetCovDeliveryStoreError::LockUnavailable)
             ));
-            let legacy_reader = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+            let legacy_reader = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap();
             assert!(FileExt::try_lock_exclusive(&legacy_reader).is_err());
         }
         {
