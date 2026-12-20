@@ -235,6 +235,21 @@ mod tests {
     }
 
     #[test]
+    fn accepts_cov_delivery_request_and_response_frames() {
+        let request = frame(WorkerFrameKind::BacnetCovDeliveryRequest, b"{\"action\":\"claim\"}", 7, 1, 41);
+        let parsed_request = validate_worker_frame(&request).unwrap();
+        assert_eq!(parsed_request.kind, WorkerFrameKind::BacnetCovDeliveryRequest);
+        assert_eq!(parsed_request.sequence, 1);
+        assert_eq!(parsed_request.correlation_id, 41);
+
+        let response = frame(WorkerFrameKind::BacnetCovDeliveryResponse, b"{\"lease\":null}", 7, 1, 41);
+        let parsed_response = validate_worker_frame(&response).unwrap();
+        assert_eq!(parsed_response.kind, WorkerFrameKind::BacnetCovDeliveryResponse);
+        assert_eq!(parsed_response.sequence, 1);
+        assert_eq!(parsed_response.correlation_id, 41);
+    }
+
+    #[test]
     fn rejects_truncated_header_and_bad_magic() {
         assert_eq!(
             validate_worker_frame(&[0; 20]),
