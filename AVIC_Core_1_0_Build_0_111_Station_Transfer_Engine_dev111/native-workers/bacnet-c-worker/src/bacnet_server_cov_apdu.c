@@ -79,9 +79,10 @@ int avic_bacnet_cov_encode_notification(
     uint8_t invoke_id,
     const BACNET_COV_DATA *data)
 {
-    if (!apdu || !data || apdu_capacity < 2u || apdu_capacity > (size_t)INT_MAX
+    if (!apdu || !data || apdu_capacity > (size_t)INT_MAX
         || (confirmed != 0 && confirmed != 1)
-        || (confirmed && invoke_id == 0u)) {
+        || (confirmed && (apdu_capacity <= 4u || invoke_id == 0u))
+        || (!confirmed && apdu_capacity <= 2u)) {
         return 0;
     }
     if (confirmed) {
