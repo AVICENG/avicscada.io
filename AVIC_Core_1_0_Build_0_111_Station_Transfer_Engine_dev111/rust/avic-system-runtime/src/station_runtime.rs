@@ -761,15 +761,19 @@ impl StationRuntime {
     }
 
     fn persist_bacnet_cov_delivery_state(&mut self) -> Result<(), StationCovError> {
-        if let Some(store) = self.bacnet_cov_delivery_store.as_mut() {
-            store
-                .persist(
-                    &self.bacnet_cov_delivery_queue,
-                    &self.bacnet_cov_subscriptions,
-                    &self.bacnet_cov_publisher_state,
-                    self.bacnet_cov_last_monotonic_ms,
-                )
-                .map_err(|error| StationCovError::Persistence(format!("{error:?}")))?;
+        let result = if let Some(store) = self.bacnet_cov_delivery_store.as_mut() {
+            store.persist(
+                &self.bacnet_cov_delivery_queue,
+                &self.bacnet_cov_subscriptions,
+                &self.bacnet_cov_publisher_state,
+                self.bacnet_cov_last_monotonic_ms,
+            )
+        } else {
+            return Ok(());
+        };
+        if let Err(error) = result {
+            self.fault_owner();
+            return Err(StationCovError::Persistence(format!("{error:?}")));
         }
         Ok(())
     }
