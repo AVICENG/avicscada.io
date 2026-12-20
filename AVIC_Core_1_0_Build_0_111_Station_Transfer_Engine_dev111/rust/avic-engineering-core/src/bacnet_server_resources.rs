@@ -380,6 +380,9 @@ impl BacnetHistoryExportTable {
         let mut names = std::collections::BTreeSet::new();
         for (key, descriptor) in &self.descriptors {
             descriptor.validate()?;
+            if descriptor.log_kind != BacnetTrendLogKind::TrendLog {
+                return Err(BacnetResourceError::UnsupportedHistoryKind);
+            }
             if key
                 != &format!(
                     "{}:{}",
