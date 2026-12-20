@@ -387,6 +387,33 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         1,
         "Station must queue the initial COV source revision for the active subscriber"
     );
+    let preflight_lease = runtime
+        .claim_next_bacnet_cov_delivery_any(now, 15_000)
+        .unwrap()
+        .expect("Station must make the initial COV candidate claimable");
+    eprintln!(
+        "Station COV preflight lease: {}",
+        serde_json::to_string(&preflight_lease).unwrap()
+    );
+    runtime
+        .complete_bacnet_cov_delivery(preflight_lease.delivery_id, now)
+        .unwrap();
+    assert_eq!(
+        runtime
+            .publish_bacnet_cov_source(
+                &BacnetCovSourceSnapshot {
+                    object,
+                    property,
+                    value: BacnetServerValue::Real(24.0),
+                    source_revision: 2,
+                    station_generation: generation,
+                },
+                now + 1,
+            )
+            .unwrap(),
+        1,
+        "Station must enqueue the next COV revision after committing the preflight baseline"
+    );
 
     let service = StationRuntimeControlService::start(runtime, clock).unwrap();
     let adapter =
@@ -509,28 +536,6 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     )
     .unwrap();
     let endpoint_identity = binding.endpoint_identity();
-    let preflight_lease = service
-        .client()
-        .claim_next_bacnet_cov_delivery(
-            binding.clone(),
-            15_000,
-            Duration::from_secs(2),
-        )
-        .unwrap()
-        .expect("Station must expose the queued COV candidate to its authenticated Worker binding");
-    eprintln!(
-        "Station COV preflight lease: {}",
-        serde_json::to_string(&preflight_lease).unwrap()
-    );
-    service
-        .client()
-        .fail_bacnet_cov_delivery(
-            binding.clone(),
-            preflight_lease.delivery_id,
-            Duration::from_secs(2),
-        )
-        .unwrap();
-    thread::sleep(Duration::from_millis(40));
 
     let uid = unsafe { libc::geteuid() };
     let gid = unsafe { libc::getegid() };
