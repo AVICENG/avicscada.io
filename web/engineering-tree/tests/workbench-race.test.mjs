@@ -451,6 +451,11 @@ test("Workbench displays a live value read from the native Modbus TCP simulator"
       response.end(await readFile(path.join(webRoot, "tree.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/bacnet-schedule-calendar.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "bacnet-schedule-calendar.js")));
+      return;
+    }
     if (url.pathname.endsWith("/tree/children")) {
       const parent = url.searchParams.get("parent_id");
       let nodes = children.get(parent) || [];
@@ -641,6 +646,11 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
     if (url.pathname === "/engineering-tree/tree.js") {
       response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
       response.end(await readFile(path.join(webRoot, "tree.js")));
+      return;
+    }
+    if (url.pathname === "/engineering-tree/bacnet-schedule-calendar.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "bacnet-schedule-calendar.js")));
       return;
     }
     if (url.pathname === "/api/v1/projects/site-a/tree/children") {
