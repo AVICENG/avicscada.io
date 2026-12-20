@@ -159,8 +159,8 @@ static void test_cov_notification_apdu_encode_round_trip(void)
     assert(apdu[1] == SERVICE_UNCONFIRMED_COV_NOTIFICATION);
     service_offset = 2;
 
-    memset(decoded, 0, sizeof(decoded));
-    memset(decoded_value, 0, sizeof(decoded_value));
+    memset(decoded, 0, sizeof(*decoded));
+    memset(decoded_value, 0, sizeof(*decoded_value));
     decoded->listOfValues = decoded_value;
     service_length = cov_notify_decode_service_request(
         apdu + service_offset, (unsigned)(length - service_offset), decoded);
@@ -181,8 +181,8 @@ static void test_cov_notification_apdu_encode_round_trip(void)
     assert(apdu[0] == PDU_TYPE_CONFIRMED_SERVICE_REQUEST);
     assert(apdu[2] == 23u);
     assert(apdu[3] == SERVICE_CONFIRMED_COV_NOTIFICATION);
-    memset(decoded, 0, sizeof(decoded));
-    memset(decoded_value, 0, sizeof(decoded_value));
+    memset(decoded, 0, sizeof(*decoded));
+    memset(decoded_value, 0, sizeof(*decoded_value));
     decoded->listOfValues = decoded_value;
     service_length = cov_notify_decode_service_request(
         apdu + 4, (unsigned)(length - 4), decoded);
