@@ -56,8 +56,6 @@ pub const PROP_STOP_WHEN_FULL: u32 = 144;
 pub const PROP_BUFFER_SIZE: u32 = 126;
 pub const PROP_RECORD_COUNT: u32 = 141;
 pub const PROP_TOTAL_RECORD_COUNT: u32 = 145;
-pub const PROP_LOGGING_TYPE: u32 = 197;
-pub const PROP_TRIGGER: u32 = 205;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,6 +110,7 @@ pub enum BacnetReadPropertyError {
     InvalidDeviceObject,
     UnknownObject,
     UnknownProperty,
+    PropertyNotSupported,
     InvalidArrayIndex,
     NonFiniteValue,
     ValueOutOfRange,
@@ -642,9 +641,16 @@ fn read_history_property(
         PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
             descriptor.description.clone(),
         )),
-        PROP_ENABLE => Ok(BacnetReadPropertyValue::Boolean(descriptor.enable)),
+        // BBacnetNiagaraHistoryDescriptor includes Enable and Log_Buffer in
+        // REQUIRED_PROPS but explicitly returns property-not-supported for RP.
+        PROP_ENABLE | PROP_LOG_BUFFER => Err(BacnetReadPropertyError::PropertyNotSupported),
         PROP_STOP_WHEN_FULL => Ok(BacnetReadPropertyValue::Boolean(descriptor.stop_when_full)),
         PROP_BUFFER_SIZE => Ok(BacnetReadPropertyValue::Unsigned(descriptor.buffer_size)),
+        // No alarm extension is configured on this export descriptor.
+        PROP_EVENT_STATE => Ok(BacnetReadPropertyValue::Enumerated(0)),
+        // Niagara returns zero for an irregular collection interval. The
+        // AVIC export contract currently models irregular histories.
+        PROP_LOG_INTERVAL => Ok(BacnetReadPropertyValue::Unsigned(0)),
         PROP_PROPERTY_LIST => array_element(
             [
                 // Property_List omits the three BACnet mandatory properties
@@ -657,12 +663,9 @@ fn read_history_property(
                 PROP_RECORD_COUNT,
                 PROP_TOTAL_RECORD_COUNT,
                 PROP_EVENT_STATE,
-                PROP_LOGGING_TYPE,
-                PROP_STATUS_FLAGS,
                 // Niagara getOptionalProps() baseline.
                 PROP_DESCRIPTION,
                 PROP_LOG_INTERVAL,
-                PROP_TRIGGER,
             ]
             .into_iter()
             .map(BacnetReadPropertyValue::Unsigned)
@@ -920,8 +923,6 @@ pub fn read_property_multiple(
                                 PROP_RECORD_COUNT,
                                 PROP_TOTAL_RECORD_COUNT,
                                 PROP_EVENT_STATE,
-                                PROP_LOGGING_TYPE,
-                                PROP_STATUS_FLAGS,
                             ],
                             _ => &[
                                 PROP_OBJECT_IDENTIFIER,
