@@ -190,7 +190,7 @@ void avic_bacnet_cov_transport_tick(void)
             tsm_invoke_id_failed(pending[i].invoke_id)) {
             uint8_t invoke_id = pending[i].invoke_id;
             finish_pending(&pending[i], AVIC_BACNET_COV_TRANSPORT_FAILED, 0xffu);
-            if (tsm_invoke_id_free(invoke_id)) tsm_free_invoke_id(invoke_id);
+            if (!tsm_invoke_id_free(invoke_id)) tsm_free_invoke_id(invoke_id);
         }
     }
 }
@@ -209,7 +209,7 @@ int avic_bacnet_cov_transport_take_event(
 void avic_bacnet_cov_transport_reset(void)
 {
     for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
-        if (pending[i].active && tsm_invoke_id_free(pending[i].invoke_id)) {
+        if (pending[i].active && !tsm_invoke_id_free(pending[i].invoke_id)) {
             tsm_free_invoke_id(pending[i].invoke_id);
         }
     }
