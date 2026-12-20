@@ -3,7 +3,7 @@ name = "avic-engineering-api"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Authenticated HTTP router for the AVIC Rust Engineering Core"
+description = "Authenticated HTTP router for the AVIC Tree and scoped discovery commands"
 
 [dependencies]
 avic-engineering-core = { path = "../avic-engineering-core" }
@@ -15,6 +15,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 
 [dev-dependencies]
+sha2 = "0.10"
 libc = "0.2"
 serde_json = "1"
 tempfile = "3"
