@@ -123,6 +123,7 @@ static int expect_weekly_schedule_decode(void)
     /* WeeklySchedule is a large fixed-size union; keep fixtures off the stack. */
     BACNET_APPLICATION_DATA_VALUE *source = calloc(1u, sizeof(*source));
     uint8_t raw[4096] = { 0 };
+    fprintf(stderr, "weekly-debug-1\\n");
     if (!source) return 0;
     source->tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
     source->type.Weekly_Schedule.weeklySchedule[0].TV_Count = 1u;
@@ -143,15 +144,19 @@ static int expect_weekly_schedule_decode(void)
         daily->Time_Values[0].Time.hundredths = 0u;
         daily->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_NULL;
     }
+    fprintf(stderr, "weekly-debug-2\\n");
     int encoded = bacapp_encode_known_property(
         raw, source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
+    fprintf(stderr, "weekly-debug-3\\n");
     free(source);
     if (encoded <= 0) {
         fprintf(stderr, "weekly-schedule: unable to encode property fixture\\n");
         return 0;
     }
+    fprintf(stderr, "weekly-debug-4\\n");
     json_t *result = avic_bacnet_decode_weekly_schedule_property(
         raw, (size_t)encoded);
+    fprintf(stderr, "weekly-debug-5\\n");
     json_t *type = result ? json_object_get(result, "value_type") : NULL;
     json_t *week = result ? json_object_get(result, "value") : NULL;
     json_t *monday = json_is_array(week) ? json_array_get(week, 0u) : NULL;
