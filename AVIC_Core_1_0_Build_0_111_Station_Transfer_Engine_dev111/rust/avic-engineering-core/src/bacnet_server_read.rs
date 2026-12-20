@@ -1266,6 +1266,63 @@ mod tests {
     }
 
     #[test]
+    fn property_list_contains_only_optional_properties_not_required_identity_fields() {
+        let device = device();
+        let device_id = BacnetObjectId {
+            object_type: 8,
+            instance: 1234,
+        };
+        let device_list = read_property(
+            &device,
+            BacnetReadPropertyRequest {
+                object: device_id,
+                property_id: PROP_PROPERTY_LIST,
+                array_index: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(device_list.value, BacnetReadPropertyValue::Array(Vec::new()));
+
+        let point_id = BacnetObjectId {
+            object_type: 1,
+            instance: 7,
+        };
+        let point_list = read_property(
+            &device,
+            BacnetReadPropertyRequest {
+                object: point_id,
+                property_id: PROP_PROPERTY_LIST,
+                array_index: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            point_list.value,
+            BacnetReadPropertyValue::Array(vec![BacnetReadPropertyValue::Unsigned(
+                PROP_DESCRIPTION
+            )])
+        );
+
+        for required in [
+            PROP_OBJECT_IDENTIFIER,
+            PROP_OBJECT_NAME,
+            PROP_OBJECT_TYPE,
+            PROP_PRESENT_VALUE,
+            PROP_OUT_OF_SERVICE,
+            PROP_STATUS_FLAGS,
+            PROP_UNITS,
+            PROP_PRIORITY_ARRAY,
+            PROP_RELINQUISH_DEFAULT,
+        ] {
+            assert!(!matches!(
+                &point_list.value,
+                BacnetReadPropertyValue::Array(values)
+                    if values.contains(&BacnetReadPropertyValue::Unsigned(required))
+            ));
+        }
+    }
+
+    #[test]
     fn read_property_multiple_preserves_successes_and_per_property_errors() {
         let device = device();
         let point = BacnetObjectId {
