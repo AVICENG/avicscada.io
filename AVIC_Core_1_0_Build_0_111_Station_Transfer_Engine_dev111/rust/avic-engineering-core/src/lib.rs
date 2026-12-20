@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod ai_assistant;
-pub mod bacnet_calendar_import;
 pub mod bacnet_schedule_import;
 pub mod bacnet_manager_contract;
 pub mod bacnet_niagara_property_catalog;
