@@ -1281,7 +1281,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(device_list.value, BacnetReadPropertyValue::Array(Vec::new()));
+        assert_eq!(
+            device_list.value,
+            BacnetReadPropertyValue::Array(Vec::new())
+        );
 
         let point_id = BacnetObjectId {
             object_type: 1,
