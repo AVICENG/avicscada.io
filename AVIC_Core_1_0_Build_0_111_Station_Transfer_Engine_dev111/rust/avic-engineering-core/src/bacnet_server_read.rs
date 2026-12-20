@@ -1936,9 +1936,98 @@ mod tests {
         )));
     }
     #[test]
-    fn reads_trend_log_configuration_properties_and_rpm_selectors() {
+    fn reads_niagara_trend_log_configuration_properties_and_rpm_selectors() {
         let mut device = device();
+        device.history_exports.insert(
+            crate::bacnet_server_resources::BacnetHistoryExportDescriptor {
+                object_instance: 17,
+                object_name: "AHU-Supply-Temperature".into(),
+                description: "Supply air temperature history".into(),
+                log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
+                record_mode: crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
+                histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
+                    station_id: "station-1".into(),
+                    history_id: "ahu.supply.temperature".into(),
+                    generation: 1,
+                }],
+                buffer_size: 512,
+                stop_when_full: false,
+                enable: true,
+                folder_id: None,
+                property_revision: 1,
+            },
+        ).unwrap();
 
+        let object = BacnetObjectId { object_type: 20, instance: 17 };
+        let read = |property_id| {
+            read_property(
+                &device,
+                BacnetReadPropertyRequest { object, property_id, array_index: None },
+            ).unwrap().value
+        };
+        assert_eq!(read(PROP_ENABLE), BacnetReadPropertyValue::Boolean(true));
+        assert_eq!(read(PROP_STOP_WHEN_FULL), BacnetReadPropertyValue::Boolean(false));
+        assert_eq!(read(PROP_BUFFER_SIZE), BacnetReadPropertyValue::Unsigned(512));
+
+        let BacnetReadPropertyValue::Array(property_ids) = read(PROP_PROPERTY_LIST) else {
+            panic!("TrendLog Property_List must be an array");
+        };
+        for property in [PROP_ENABLE, PROP_STOP_WHEN_FULL, PROP_BUFFER_SIZE] {
+            assert!(property_ids.contains(&BacnetReadPropertyValue::Unsigned(property)));
+        }
+        assert_eq!(
+            read_property(
+                &device,
+                BacnetReadPropertyRequest {
+                    object,
+                    property_id: PROP_PROPERTY_LIST,
+                    array_index: Some(0),
+                },
+            ).unwrap().value,
+            BacnetReadPropertyValue::Unsigned(property_ids.len() as u32),
+        );
+
+        let required = read_property_multiple(
+            &device,
+            &[BacnetReadAccessSpecification {
+                object,
+                properties: vec![BacnetPropertyReference {
+                    property_id: PROP_REQUIRED,
+                    array_index: None,
+                }],
+            }],
+        ).unwrap();
+        assert!(required.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_ENABLE
+        )));
+        assert!(required.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_BUFFER_SIZE
+        )));
+        assert!(!required.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_DESCRIPTION
+        )));
+
+        let optional = read_property_multiple(
+            &device,
+            &[BacnetReadAccessSpecification {
+                object,
+                properties: vec![BacnetPropertyReference {
+                    property_id: PROP_OPTIONAL,
+                    array_index: None,
+                }],
+            }],
+        ).unwrap();
+        assert!(optional.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_DESCRIPTION
+        )));
+        assert!(optional.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Value { ack } if ack.property_id == PROP_STOP_WHEN_FULL
+        )));
     }
 
     #[test]
