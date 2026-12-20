@@ -217,6 +217,7 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
                 "ipc_contract_version": "1.0",
                 "capabilities": [
                     "point.read",
+                    "point.write",
                     "point.poll_batch",
                     "history.read",
                     "schedule.discover",
