@@ -136,6 +136,17 @@ impl BacnetCovDeliveryQueue {
         candidate
     }
 
+    pub fn remove_subscription(&mut self, subscription_key: &str) -> usize {
+        let mut removed = 0usize;
+        self.queues.retain(|_, queue| {
+            let before = queue.len();
+            queue.retain(|candidate| candidate.subscription_key != subscription_key);
+            removed += before - queue.len();
+            !queue.is_empty()
+        });
+        removed
+    }
+
     pub fn expire_generation(&mut self, active_generation: u64) -> usize {
         let mut removed = 0usize;
         self.queues.retain(|_, queue| {
