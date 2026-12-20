@@ -40,6 +40,9 @@ impl LinuxStationRuntimeOwner {
                     "Station COV journal initialization failed: {error:?}"
                 ))
             })?;
+        runtime.start().map_err(|error| {
+            io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+        })?;
         Self::start_inner(runtime, clock, config, shutdown, None)
     }
 
@@ -73,6 +76,9 @@ impl LinuxStationRuntimeOwner {
                     "Station COV journal initialization failed: {error:?}"
                 ))
             })?;
+        runtime.start().map_err(|error| {
+            io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+        })?;
         Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher))
     }
 
