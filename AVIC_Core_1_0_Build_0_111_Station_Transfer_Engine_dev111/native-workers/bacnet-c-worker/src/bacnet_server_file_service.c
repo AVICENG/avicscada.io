@@ -557,6 +557,10 @@ static void handler_read_property_multiple_rust(
                     error_code = ERROR_CODE_UNKNOWN_OBJECT;
                 } else if (strcmp(name, "invalid_array_index") == 0) {
                     error_code = ERROR_CODE_INVALID_ARRAY_INDEX;
+                } else if (strcmp(name, "property_not_supported") == 0) {
+                    /* Niagara BBacnetNiagaraHistoryDescriptor returns Error
+                     * class 2 / code 27 for Enable and Log_Buffer. */
+                    error_code = (BACNET_ERROR_CODE)27;
                 }
                 length = rpm_ack_encode_apdu_object_property_error(
                     apdu + apdu_length, error_class, error_code);
