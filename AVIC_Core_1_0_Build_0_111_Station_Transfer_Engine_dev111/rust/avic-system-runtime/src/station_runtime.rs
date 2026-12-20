@@ -13,6 +13,13 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
+#[path = "bacnet_cov_delivery_store.rs"]
+pub mod bacnet_cov_delivery_store;
+
+use self::bacnet_cov_delivery_store::{
+    BacnetCovDeliveryJournalStore, BacnetCovDeliveryStoreError,
+};
+
 use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
 use crate::command_ledger::{CommandLedgerError, CommandLedgerRecovery, CommandLedgerStore};
 use crate::control_protocol::{
@@ -103,6 +110,7 @@ pub enum StationCovError {
     Subscription(BacnetCovError),
     Publish(BacnetCovPublishError),
     Queue(BacnetCovQueueError),
+    Persistence(String),
 }
 
 impl From<BacnetCovError> for StationCovError {
@@ -299,6 +307,8 @@ pub struct StationRuntime {
     bacnet_cov_subscriptions: BacnetCovSubscriptionTable,
     bacnet_cov_publisher_state: BacnetCovPublisherStateTable,
     bacnet_cov_delivery_queue: BacnetCovDeliveryQueue,
+    /// Optional Station-owned durable COV delivery journal, attached by trusted Host configuration.
+    bacnet_cov_delivery_store: Option<BacnetCovDeliveryJournalStore>,
     fbd_output_bindings: BTreeMap<String, (String, String)>,
     /// Artifact-declared Worker Point → FBD external input bindings.
     fbd_input_bindings: BTreeMap<String, String>,
@@ -353,6 +363,7 @@ impl StationRuntime {
             bacnet_cov_subscriptions: BacnetCovSubscriptionTable::default(),
             bacnet_cov_publisher_state: BacnetCovPublisherStateTable::default(),
             bacnet_cov_delivery_queue: BacnetCovDeliveryQueue::default(),
+            bacnet_cov_delivery_store: None,
             fbd_output_bindings: BTreeMap::new(),
             fbd_input_bindings: BTreeMap::new(),
             control_session_keys: BTreeMap::new(),
@@ -704,6 +715,41 @@ impl StationRuntime {
         let (ledger, recovery) = CommandLedgerStore::open(path, self.station_id.clone())?;
         self.command_ledger = Some(ledger);
         Ok(recovery)
+    }
+
+    /// Attach the Station-owned durable COV delivery journal before activation.
+    /// The path is trusted Host configuration and is never accepted from a Worker/API request.
+    pub fn attach_bacnet_cov_delivery_journal(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<usize, StationCovError> {
+        if self.state != StationRuntimeState::Prepared || self.bacnet_cov_delivery_store.is_some() {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        let (mut store, recovered) =
+            BacnetCovDeliveryJournalStore::open(path, &self.station_id)
+                .map_err(|error| StationCovError::Persistence(format!("{error:?}")))?;
+        let recovered_count = if let Some(mut queue) = recovered {
+            let count = queue.recover_after_restart(0);
+            self.bacnet_cov_delivery_queue = queue;
+            count
+        } else {
+            0
+        };
+        store
+            .persist(&self.bacnet_cov_delivery_queue)
+            .map_err(|error| StationCovError::Persistence(format!("{error:?}")))?;
+        self.bacnet_cov_delivery_store = Some(store);
+        Ok(recovered_count)
+    }
+
+    fn persist_bacnet_cov_delivery_queue(&mut self) -> Result<(), StationCovError> {
+        if let Some(store) = self.bacnet_cov_delivery_store.as_mut() {
+            store
+                .persist(&self.bacnet_cov_delivery_queue)
+                .map_err(|error| StationCovError::Persistence(format!("{error:?}")))?;
+        }
+        Ok(())
     }
 
     /// Persist and sync the command reservation before the caller may write
@@ -1682,10 +1728,17 @@ impl StationRuntime {
             self.generation,
             now_monotonic_ms,
         )?;
+        let previous_queue = self.bacnet_cov_delivery_queue.clone();
         let mut queued = 0usize;
         for candidate in candidates {
-            self.bacnet_cov_delivery_queue.enqueue(candidate)?;
+            if let Err(error) = self.bacnet_cov_delivery_queue.enqueue(candidate) {
+                self.bacnet_cov_delivery_queue = previous_queue;
+                return Err(StationCovError::Queue(error));
+            }
             queued += 1;
+        }
+        if queued > 0 {
+            self.persist_bacnet_cov_delivery_queue()?;
         }
         Ok(queued)
     }
@@ -1713,11 +1766,13 @@ impl StationRuntime {
                     && subscription.station_generation == self.generation
                     && !subscription.is_expired_at(now_monotonic_ms)
             }) {
+                self.persist_bacnet_cov_delivery_queue()?;
                 return Ok(Some(lease));
             }
             // Stale subscriptions must never reach the network.
             let _ = self.bacnet_cov_delivery_queue.complete(lease.delivery_id);
         }
+        self.persist_bacnet_cov_delivery_queue()?;
         Ok(None)
     }
 
@@ -1755,10 +1810,12 @@ impl StationRuntime {
                     .unwrap_or(0)
                     .min(u32::MAX as u64)
                     as u32;
+                self.persist_bacnet_cov_delivery_queue()?;
                 return Ok(Some(lease));
             }
             let _ = self.bacnet_cov_delivery_queue.complete(lease.delivery_id);
         }
+        self.persist_bacnet_cov_delivery_queue()?;
         Ok(None)
     }
 
@@ -1787,6 +1844,7 @@ impl StationRuntime {
         self.bacnet_cov_delivery_queue
             .complete(delivery_id)
             .ok_or(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))?;
+        self.persist_bacnet_cov_delivery_queue()?;
         Ok(())
     }
 
@@ -1803,6 +1861,7 @@ impl StationRuntime {
         self.bacnet_cov_delivery_queue
             .return_failed(delivery_id, now_monotonic_ms)
             .ok_or(StationCovError::Queue(BacnetCovQueueError::Full))?;
+        self.persist_bacnet_cov_delivery_queue()?;
         Ok(())
     }
 
@@ -1815,9 +1874,13 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        Ok(self
+        let recovered = self
             .bacnet_cov_delivery_queue
-            .requeue_expired(now_monotonic_ms))
+            .requeue_expired(now_monotonic_ms);
+        if recovered > 0 {
+            self.persist_bacnet_cov_delivery_queue()?;
+        }
+        Ok(recovered)
     }
 
     pub fn point_snapshot(&self, point_id: &str) -> Option<PointValue> {
