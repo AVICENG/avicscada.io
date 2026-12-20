@@ -940,7 +940,10 @@ mod tests {
         assert!(recovered.claim_next(&subscriber, 31, 100).is_none());
         let retry = recovered.claim_next(&subscriber, 32, 100).unwrap();
         assert_eq!(retry.attempt, 2);
-        assert_eq!(retry.candidate.source_revision, first.candidate.source_revision);
+        assert_eq!(
+            retry.candidate.source_revision,
+            first.candidate.source_revision
+        );
     }
 
     #[test]
