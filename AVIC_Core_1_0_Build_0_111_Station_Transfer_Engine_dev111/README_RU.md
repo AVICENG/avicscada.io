@@ -5,7 +5,7 @@
 **Срез аудита:** 2026-12-20  
 **Проверяемая ветка:** `fix/niagara-web-pages-station-tree-validation-v2`  
 **PR интеграции Workbench / Station:** [#270](https://github.com/AVICENG/avicscada.io/pull/270)  
-**HEAD на момент обновления:** `d8cbe719a50e55e3b3c66014eefb571ce263cf9f`  
+**Exact HEAD и результаты CI:** ведутся в [`docs/MASTER_NIAGARA5_COMPLIANCE_MATRIX_RU.md`](../../docs/MASTER_NIAGARA5_COMPLIANCE_MATRIX_RU.md);  
 **Статус:** DEVELOPMENT / NOT PRODUCTION ACCEPTED.
 
 Этот файл — описание всего продукта и фактических границ готовности. Старые DEV-документы ниже по дереву — история отдельных работ, а не отдельные продукты и не основание объявлять AVIC готовой.
