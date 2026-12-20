@@ -1,4 +1,5 @@
 #include "bacnet_server_cov_lease_codec.h"
+#include "bacnet_server_cov_value_codec.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -79,6 +80,28 @@ static void test_malformed_lease_preserves_delivery_id_for_failure(void)
     json_decref(lease);
 }
 
+static void test_all_canonical_rust_tagged_value_kinds(void)
+{
+    struct {
+        const char *json;
+        BACNET_APPLICATION_TAG tag;
+    } cases[] = {
+        {"{\"kind\":\"null\",\"value\":null}", BACNET_APPLICATION_TAG_NULL},
+        {"{\"kind\":\"real\",\"value\":21.5}", BACNET_APPLICATION_TAG_REAL},
+        {"{\"kind\":\"boolean\",\"value\":true}", BACNET_APPLICATION_TAG_BOOLEAN},
+        {"{\"kind\":\"unsigned\",\"value\":123}", BACNET_APPLICATION_TAG_UNSIGNED_INT},
+        {"{\"kind\":\"signed\",\"value\":-12}", BACNET_APPLICATION_TAG_SIGNED_INT},
+        {"{\"kind\":\"text\",\"value\":\"COV text\"}", BACNET_APPLICATION_TAG_CHARACTER_STRING},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        json_t *source = parse(cases[i].json);
+        BACNET_APPLICATION_DATA_VALUE value;
+        assert(avic_bacnet_cov_decode_value(source, &value) == 1);
+        assert(value.tag == cases[i].tag);
+        json_decref(source);
+    }
+}
+
 static void test_reject_invalid_subscriber_endpoint(void)
 {
     json_t *lease = parse(
@@ -106,6 +129,7 @@ int main(void)
 {
     test_station_lease_to_confirmed_cov_notification();
     test_malformed_lease_preserves_delivery_id_for_failure();
+    test_all_canonical_rust_tagged_value_kinds();
     test_reject_invalid_subscriber_endpoint();
     puts("BACnet COV lease codec tests passed");
     return 0;
