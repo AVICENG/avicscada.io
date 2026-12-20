@@ -32,7 +32,9 @@ static int valid_kind(uint16_t kind) {
     return kind == AVIC_WORKER_HELLO || kind == AVIC_WORKER_READY
         || kind == AVIC_WORKER_TELEMETRY_BATCH || kind == AVIC_WORKER_ACK
         || kind == AVIC_WORKER_NACK || kind == AVIC_WORKER_BACNET_SERVER_REQUEST
-        || kind == AVIC_WORKER_BACNET_SERVER_RESPONSE;
+        || kind == AVIC_WORKER_BACNET_SERVER_RESPONSE
+        || kind == AVIC_WORKER_BACNET_COV_DELIVERY_REQUEST
+        || kind == AVIC_WORKER_BACNET_COV_DELIVERY_RESPONSE;
 }
 static int valid_worker_id(const char *id, size_t *length) {
     if (!id || !*id) return 0;
