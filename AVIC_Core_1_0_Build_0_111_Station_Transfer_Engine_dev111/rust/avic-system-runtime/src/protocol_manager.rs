@@ -140,7 +140,9 @@ fn build_discovery_payload(
             let protocol = match manager {
                 ProtocolManagerId::ModbusTcpDevice => "modbus-tcp",
                 ProtocolManagerId::ModbusRtuDevice => "modbus-rtu",
-                ProtocolManagerId::BacnetDevice | ProtocolManagerId::KnxDevice => {
+                ProtocolManagerId::BacnetDevice
+                | ProtocolManagerId::BacnetConfig
+                | ProtocolManagerId::KnxDevice => {
                     return Err(ProtocolManagerError::UnsupportedManagerRequest)
                 }
             };
