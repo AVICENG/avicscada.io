@@ -567,13 +567,21 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
                 Duration::from_secs(3),
             ) {
                 Ok((_, header, count)) => {
-                    if header.kind == WorkerFrameKind::BacnetCovDeliveryRequest && count == 1 {
+                    if header.kind == WorkerFrameKind::BacnetCovDeliveryRequest
+                        && count == 1
+                    {
                         let observed = thread_dispatched.fetch_add(1, Ordering::AcqRel) + 1;
                         if observed <= 4 {
-                            eprintln!("Station accepted COV Worker RPC: kind={:?} count={count}", header.kind);
+                            eprintln!(
+                                "Station accepted COV Worker RPC: kind={:?} count={count}",
+                                header.kind
+                            );
                         }
                     } else {
-                        eprintln!("Station UDS received non-COV frame: kind={:?} count={count}", header.kind);
+                        eprintln!(
+                            "Station UDS received non-COV frame: kind={:?} count={count}",
+                            header.kind
+                        );
                     }
                 }
                 Err(avic_system_runtime::worker_uds::WorkerUdsError::AcceptTimeout) => {}
@@ -655,7 +663,11 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         0,
         "unicast NPDU must not carry DNET/SNET routing fields"
     );
-    assert_eq!(packet[5] & 0x03, 0, "reserved NPDU control bits");
+    assert_eq!(
+        packet[5] & 0x03,
+        0,
+        "reserved NPDU control bits"
+    );
     let apdu_offset = 6;
     assert_eq!(
         packet[apdu_offset] & 0xf0,
