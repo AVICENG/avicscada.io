@@ -683,3 +683,12 @@ as one durable unit.
 - RPM ALL/REQUIRED/OPTIONAL expansion now classifies Enable and Buffer_Size as required for these two object families, while Description and Stop_When_Full remain optional. Unsupported Trend Log properties remain explicit UnknownProperty responses.
 - Regression coverage verifies scalar values for both TrendLog (20) and TrendLogMultiple (27), Property_List array length, required/optional selector membership and no synthetic description promotion.
 - ReadRange Log_Buffer is a separate service and still uses the Station History runtime buffer path; this property projection does not replace ReadRange or claim TrendLogMultiple wire support.
+
+
+## Niagara Log Export boundary: TrendLog vs TrendLogMultiple
+
+The ZIP inventory confirms that Niagara's BACnet runtime contains both TrendLog and TrendLogMultiple types and that bacnet-wb declares a dedicated `BacnetNiagaraLogExportManager`. Type presence in the runtime archive is not, by itself, proof that every type is exportable through the Niagara BACnet server. The AVIC ReadRange C conformance test explicitly verifies that object type 27 is rejected as a server ReadRange export, while type 20 has APDU/RPC round-trip coverage.
+
+Accordingly, AVIC now enforces this capability boundary at the Rust export registry: only TrendLog (20) may be inserted or loaded as a server history export. TrendLogMultiple (27) remains a recognized BACnet/ Niagara runtime type, but cannot be advertised as a working server export until its record model and ReadRange wire encoding are implemented and tested. ReadProperty no longer presents a fabricated configuration surface for type 27. This avoids an Object_List entry that a client could discover but could not read through ReadRange.
+
+The ZIP extraction report inventories the Niagara types/managers; it does not claim their bytecode-level server behavior. The capability decision above is therefore cross-checked against the existing AVIC ReadRange APDU test, not inferred from class names alone.
