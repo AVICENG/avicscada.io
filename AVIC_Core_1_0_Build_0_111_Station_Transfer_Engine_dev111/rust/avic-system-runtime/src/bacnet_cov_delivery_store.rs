@@ -431,12 +431,12 @@ impl BacnetCovDeliveryJournalStore {
             temp.sync_all()
                 .map_err(|error| ioerr("sync_compaction_temp", error))?;
             atomic_replace(&temp_path, &self.path)?;
-            sync_parent_directory(&self.path)?;
-            temp.seek(SeekFrom::End(0))
-                .map_err(|error| ioerr("seek_compacted_journal", error))?;
-            // Swapping the locked handle retains the inode lock on the new
-            // journal before releasing the old journal inode.
+            // The file cursor is already at EOF after write_all. Swap the
+            // locked handle immediately after replacement, before directory
+            // sync can fail; future operations must never append to the now
+            // unlinked old inode after a post-rename durability error.
             self.file = temp;
+            sync_parent_directory(&self.path)?;
             Ok(())
         })();
         if result.is_err() {
