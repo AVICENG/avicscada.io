@@ -4,7 +4,7 @@
 
 Baseline: supplied Niagara 4.7 ZIP, principally `bacnet-rt` 4.7.110.26 and the related `bacnet-wb` / `bacnet-ux` 4.7 module family. The extraction report inventories 81 JAR modules. The BACnet runtime inventory includes 312 declared Baja types in `bacnet-rt.jar`; the archive also contains Workbench, UX, utility, OWS and AWS module families.
 
-This is a behavior/contract crosswalk, not a Java-to-Rust source port. A type declaration proves that a Niagara surface exists; it does not prove its complete runtime algorithm. Status below is deliberately conservative and refers to AVIC source reviewed at PR #278 HEAD `b6714a1db2ef75112e1f999bd3d6b44371560191`.
+This is a behavior/contract crosswalk, not a Java-to-Rust source port. A type declaration proves that a Niagara surface exists; it does not prove its complete runtime algorithm. Status below is deliberately conservative. The original matrix baseline was PR #278 commit `b6714a1db2ef75112e1f999bd3d6b44371560191`; subsequent implementation notes are recorded below.
 
 Status vocabulary:
 - **Modelled** — Rust data contract/validation exists; no claim that BACnet service is externally usable.
@@ -65,6 +65,21 @@ Status vocabulary:
 6. Close Device/Point/Config and specialized manager commands, permissions, import/add/delete workflows and Niagara Point Manager 18-column UI parity.
 7. Close overrides, worker-pool/poll ordering and operational BACnet metrics/wiretap.
 8. Run independent protocol interoperability suites on Linux and Windows, then update parity status only from passing evidence.
+
+## Follow-up implementation — Property_List and RPM contract
+
+PR #278 follow-up commits `ce247187`, `8d7a2547`, `2bcb6e8f`, `ff03b18d` and `3f0c3bb8` tighten the Rust ReadProperty projection:
+
+- `Property_List` now lists optional properties exposed by the descriptor instead of repeating mandatory `Object_Identifier`, `Object_Name`, `Object_Type` and required object fields.
+- Device Object's current model advertises an empty optional Property_List; its identity, Object_List and protocol capability fields remain readable as required properties.
+- Point exports advertise Description only when present; priority array and relinquish default remain directly readable but are not duplicated as optional properties.
+- File objects advertise only optional fields; File_Type, File_Size, Modification_Date, Archive, Read_Only and File_Access_Method remain readable as required File properties.
+- Calendar and Schedule exports advertise optional Description rather than repeating required operational properties.
+- Trend Log exports advertise only optional Description and the currently modelled Log_Interval; required counters, Enable, Stop_When_Full, Buffer_Size, Log_Buffer and Event_State remain outside Property_List.
+- Generic auxiliary descriptors permit indexed Property_List reads, including BACnet array index zero (array length) and one-based element access.
+- RPM's ALL/REQUIRED/OPTIONAL expansion continues to build required-first results and append only properties from the object's optional Property_List; per-property errors remain explicit.
+
+Regression coverage was updated/added for point and Device Property_List, File array semantics, Schedule, Calendar and Trend Log Property_List, and RPM selectors. These source edits have been committed, but this note does **not** claim tests passed: the GitHub workflow query for the latest head had not yet returned a run, and the repository was not compiled locally in this session.
 
 ## Evidence references
 
