@@ -78,6 +78,7 @@ impl BacnetCovDeliveryJournalStore {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(&path)
             .map_err(|error| ioerr("open", error))?;
         if !file.metadata().map_err(|error| ioerr("metadata", error))?.is_file() {
