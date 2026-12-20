@@ -2558,6 +2558,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             "Typed command value could not be encoded as BACnet application data");
     }
 
+    BACNET_ADDRESS destination = entry->source;
     write_target = entry->source;
     write_state = 0;
     write_invoke_id = 0;
@@ -2566,7 +2567,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
         entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
     address_set_device_TTL(entry->device_instance, 0u, true);
     write_invoke_id = Send_Write_Property_Request_Data_Address(
-        &entry->source,
+        &destination,
         (uint16_t)(entry->max_apdu ? entry->max_apdu : MAX_APDU),
         (BACNET_OBJECT_TYPE)type_value,
         (uint32_t)instance_value,
