@@ -2363,8 +2363,7 @@ fn run_bacnet_point_worker_write_command(
         .ok_or("bacnet_write_value_kind_missing")?;
     let readback = payload.get("readback");
     if payload.get("command_id").and_then(Value::as_str) != Some(command_id)
-        || payload.get("reservation_sequence").and_then(Value::as_u64)
-            != Some(reservation_sequence)
+        || payload.get("reservation_sequence").and_then(Value::as_u64) != Some(reservation_sequence)
         || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
         || payload.get("object_type").and_then(Value::as_u64) != Some(expected_object.0)
         || payload.get("object_instance").and_then(Value::as_u64) != Some(expected_object.1)
