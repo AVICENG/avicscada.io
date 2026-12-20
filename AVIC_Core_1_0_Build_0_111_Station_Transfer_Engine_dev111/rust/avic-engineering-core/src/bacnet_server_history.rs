@@ -347,9 +347,11 @@ impl BacnetHistoryBuffer {
         // negative reads take the last N rows strictly before it. Query order
         // is chronological even when sequence numbers arrived differently.
         if count > 0 {
-            Ok(self.records.iter()
+            let mut matching: Vec<_> = self.records.iter()
                 .filter(|record| key(record.timestamp) > reference)
-                .take(count as usize).cloned().collect())
+                .cloned().collect();
+            matching.sort_by_key(|record| key(record.timestamp));
+            Ok(matching.into_iter().take(count as usize).collect())
         } else {
             let limit = count.unsigned_abs() as usize;
             let mut matching: Vec<_> = self.records.iter()
