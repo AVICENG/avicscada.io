@@ -819,6 +819,20 @@ mod tests {
         assert_eq!(ack.item_count, 3);
         assert!(ack.first_item);
         assert!(ack.last_item);
+
+        let empty = BacnetHistoryRuntimeTable::default();
+        // An unknown/empty export has no fabricated cursor or boundary flags.
+        assert_eq!(
+            empty.read_range(BacnetHistoryReadRangeRequest {
+                object_type: 20,
+                object_instance: 9,
+                reference: BacnetHistoryRangeReference::ReadAll,
+                count: 0,
+            }),
+            Err(BacnetHistoryError::UnknownBuffer)
+        );
+        let mut empty_buffer = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
+        assert!(empty_buffer.read_range_all().unwrap().is_empty());
     }
 
     #[test]
