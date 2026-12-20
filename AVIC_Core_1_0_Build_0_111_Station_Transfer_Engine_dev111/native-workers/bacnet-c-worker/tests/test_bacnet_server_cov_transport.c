@@ -74,6 +74,27 @@ static void test_failure_requires_exact_source_and_preserves_reason(void)
     assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
 }
 
+static void test_error_reject_abort_and_timeout_reasons_are_preserved(void)
+{
+    const uint8_t reasons[] = { 0x02u, 0x05u, 0x09u, 0xffu };
+    BACNET_ADDRESS destination = make_address(0xc0u, 0x02u, 0u);
+    avic_bacnet_cov_transport_event_t event;
+
+    for (size_t i = 0; i < sizeof(reasons) / sizeof(reasons[0]); ++i) {
+        avic_bacnet_cov_transport_reset();
+        assert(avic_bacnet_cov_transport_test_track(
+            &destination, (uint8_t)(40u + i), 9100u + i));
+        avic_bacnet_cov_transport_failure(
+            &destination, (uint8_t)(40u + i), reasons[i]);
+        assert(avic_bacnet_cov_transport_take_event(&event));
+        assert(event.delivery_id == 9100u + i);
+        assert(event.invoke_id == (uint8_t)(40u + i));
+        assert(event.result == AVIC_BACNET_COV_TRANSPORT_FAILED);
+        assert(event.reason == reasons[i]);
+        assert(!avic_bacnet_cov_transport_take_event(&event));
+    }
+}
+
 static void test_full_event_queue_does_not_drop_pending_completion(void)
 {
     BACNET_ADDRESS destination = make_address(0xacU, 0x10u, 0u);
@@ -105,6 +126,7 @@ int main(void)
 {
     test_ack_requires_exact_source_and_invoke_id();
     test_failure_requires_exact_source_and_preserves_reason();
+    test_error_reject_abort_and_timeout_reasons_are_preserved();
     test_full_event_queue_does_not_drop_pending_completion();
     puts("BACnet COV transport correlation tests: PASS");
     return 0;
