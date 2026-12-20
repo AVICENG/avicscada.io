@@ -8,9 +8,9 @@ use avic_system_runtime::host_control::{
 };
 use avic_system_runtime::host_generation_ledger::HostGenerationLedger;
 use avic_system_runtime::host_instance_table::{HostInstanceState, HostInstanceTable};
-use avic_system_runtime::worker_registry::WorkerRegistry;
 use avic_system_runtime::ipc::WorkerScope;
 use avic_system_runtime::lifecycle::WorkerIdentity;
+use avic_system_runtime::worker_registry::WorkerRegistry;
 use avic_system_runtime::{
     RestartPolicy, WatchdogAction, WorkerSpec, WorkerState, WorkerSupervisor,
 };
@@ -266,7 +266,10 @@ fn kill_worker_process(pid: u32) {
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .status()
         .expect("invoke taskkill for BACnet Worker fault injection");
-    assert!(status.success(), "failed to terminate BACnet Worker PID {pid}");
+    assert!(
+        status.success(),
+        "failed to terminate BACnet Worker PID {pid}"
+    );
 }
 
 #[test]
@@ -276,7 +279,10 @@ fn bacnet_c_worker_process_crash_restarts_with_new_generation() {
         return;
     };
     let executable = PathBuf::from(executable);
-    assert!(executable.is_absolute(), "BACnet Worker path must be absolute");
+    assert!(
+        executable.is_absolute(),
+        "BACnet Worker path must be absolute"
+    );
     assert!(executable.is_file(), "BACnet Worker executable is missing");
 
     let nonce = SystemTime::now()
@@ -354,7 +360,9 @@ fn bacnet_c_worker_process_crash_restarts_with_new_generation() {
     let ready_deadline = Instant::now() + Duration::from_secs(8);
     let first = loop {
         supervisor.watchdog_tick();
-        let status = supervisor.status(worker_id).expect("read first Worker status");
+        let status = supervisor
+            .status(worker_id)
+            .expect("read first Worker status");
         if status.state == WorkerState::Ready {
             break status;
         }
@@ -380,8 +388,13 @@ fn bacnet_c_worker_process_crash_restarts_with_new_generation() {
         process_spawned |= events.iter().any(|event| {
             event.worker_id == worker_id && event.action == WatchdogAction::ProcessSpawned
         });
-        let status = supervisor.status(worker_id).expect("read restarted Worker status");
-        if process_spawned && status.state == WorkerState::Ready && status.pid != Some(first_pid) {
+        let status = supervisor
+            .status(worker_id)
+            .expect("read restarted Worker status");
+        if process_spawned
+            && status.state == WorkerState::Ready
+            && status.pid != Some(first_pid)
+        {
             second = Some(status);
             break;
         }
@@ -403,4 +416,3 @@ fn bacnet_c_worker_process_crash_restarts_with_new_generation() {
     permissions(&state_dir, 0o700);
     fs::remove_dir_all(&state_dir).expect("remove crash/restart fixture");
 }
-
