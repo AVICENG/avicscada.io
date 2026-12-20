@@ -363,7 +363,9 @@ impl WorkerUdsEndpoint {
         }
         if !matches!(
             parsed.kind,
-            WorkerFrameKind::TelemetryBatch | WorkerFrameKind::BacnetServerRequest
+            WorkerFrameKind::TelemetryBatch
+                | WorkerFrameKind::BacnetServerRequest
+                | WorkerFrameKind::BacnetCovDeliveryRequest
         ) {
             return Err(WorkerUdsError::UnsupportedFrameKind);
         }
