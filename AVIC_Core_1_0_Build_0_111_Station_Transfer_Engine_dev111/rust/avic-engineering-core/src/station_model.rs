@@ -876,7 +876,9 @@ pub fn validate_station_document(
                             && Some(u64::from(calendar.object_instance)) == instance
                     })
                 {
-                    return Err(StationModelError::InvalidBacnetSchedule(schedule.id.clone()));
+                    return Err(StationModelError::InvalidBacnetSchedule(
+                        schedule.id.clone(),
+                    ));
                 }
             }
         }
