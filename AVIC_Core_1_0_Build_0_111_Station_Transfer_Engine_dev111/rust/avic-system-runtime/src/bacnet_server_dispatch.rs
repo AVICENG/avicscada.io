@@ -9,13 +9,13 @@
 use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
+use avic_engineering_core::bacnet_server_cov::{
+    BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
+};
 use avic_engineering_core::bacnet_server_file::{
     commit_write_file, prepare_write_file, read_file, BacnetFileContentSnapshot,
     BacnetFileReadRequest, BacnetFileTransferError, BacnetFileWriteCommit, BacnetFileWritePlan,
     BacnetFileWriteRequest,
-};
-use avic_engineering_core::bacnet_server_cov::{
-    BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
 };
 use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryError, BacnetHistoryReadRangeRequest,
@@ -34,9 +34,9 @@ use avic_engineering_core::bacnet_server_write::{
     BacnetWriteAuthorizationRequest, BacnetWritePrincipal,
 };
 use serde::Deserialize;
+use serde_json::Value;
 use std::sync::OnceLock;
 use std::time::Instant;
-use serde_json::Value;
 
 use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
@@ -105,7 +105,6 @@ enum AtomicWriteFileApduRequest {
     },
 }
 
-
 /// Wire-level SubscribeCOV and SubscribeCOVProperty payload. The subscriber
 /// address/port are always supplied by the datalink envelope, never this JSON.
 #[derive(Deserialize)]
@@ -127,7 +126,11 @@ struct CovSubscribeApduRequest {
 
 fn cov_monotonic_now_ms() -> u64 {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
-    ORIGIN.get_or_init(Instant::now).elapsed().as_millis().min(u64::MAX as u128) as u64
+    ORIGIN
+        .get_or_init(Instant::now)
+        .elapsed()
+        .as_millis()
+        .min(u64::MAX as u128) as u64
 }
 
 /// Server-side callbacks. Implementations must consult the live security
@@ -356,8 +359,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
 
         if matches!(
             request.service,
-            BacnetServerRpcService::SubscribeCov
-                | BacnetServerRpcService::SubscribeCovProperty
+            BacnetServerRpcService::SubscribeCov | BacnetServerRpcService::SubscribeCovProperty
         ) {
             let subscribe = match serde_json::from_value::<CovSubscribeApduRequest>(
                 request.decoded_request.clone(),
@@ -390,12 +392,8 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             };
             let now = cov_monotonic_now_ms();
             if subscribe.cancellation {
-                return match runtime.cancel_bacnet_cov(
-                    subscriber,
-                    monitored_object,
-                    property,
-                    now,
-                ) {
+                return match runtime.cancel_bacnet_cov(subscriber, monitored_object, property, now)
+                {
                     Ok(_) => response(BacnetServerRpcOutcome::Ack {
                         encoded_value: serde_json::json!({}),
                     }),
