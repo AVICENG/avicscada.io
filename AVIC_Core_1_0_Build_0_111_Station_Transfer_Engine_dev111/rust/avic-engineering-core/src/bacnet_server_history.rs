@@ -422,7 +422,9 @@ impl BacnetHistoryBuffer {
             let Some(start) = self
                 .records
                 .iter()
-                .position(|record| bacnet_sequence_at_or_after(record.sequence_number, reference))
+                .position(|record| {
+                    bacnet_sequence_at_or_after(record.sequence_number, reference)
+                })
             else {
                 return Ok(Vec::new());
             };
@@ -445,7 +447,9 @@ impl BacnetHistoryBuffer {
             let Some(start) = self
                 .records
                 .iter()
-                .position(|record| bacnet_sequence_at_or_after(record.sequence_number, target))
+                .position(|record| {
+                    bacnet_sequence_at_or_after(record.sequence_number, target)
+                })
             else {
                 return Ok(Vec::new());
             };
@@ -1126,7 +1130,7 @@ mod tests {
     }
 
     #[test]
-    fn by_position_uses_oldest_retained_sequence_after_ring_eviction() {
+    fn by_position_uses_retained_row_index_after_ring_eviction() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 2)).unwrap();
         for sequence in 1..=4 {
             b.append(record(sequence, sequence as f64)).unwrap();
@@ -1248,7 +1252,9 @@ mod tests {
             .read_range(BacnetHistoryReadRangeRequest {
                 object_type: 20,
                 object_instance: 9,
-                reference: BacnetHistoryRangeReference::ByPosition { reference_index: 2 },
+                reference: BacnetHistoryRangeReference::ByPosition {
+                    reference_index: 2,
+                },
                 count: 10,
             })
             .unwrap();
@@ -1284,7 +1290,9 @@ mod tests {
             runtime.read_range(BacnetHistoryReadRangeRequest {
                 object_type: 27,
                 object_instance: 9,
-                reference: BacnetHistoryRangeReference::ByPosition { reference_index: 0 },
+                reference: BacnetHistoryRangeReference::ByPosition {
+                    reference_index: 0,
+                },
                 count: 1,
             }),
             Err(BacnetHistoryError::UnknownBuffer)
