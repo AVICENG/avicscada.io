@@ -42,9 +42,6 @@ fn bacnet_sequence_at_or_after(candidate: u64, reference: u64) -> bool {
     candidate == reference || bacnet_sequence_after(candidate, reference)
 }
 
-fn bacnet_sequence_at_or_before(candidate: u64, reference: u64) -> bool {
-    candidate == reference || bacnet_sequence_after(reference, candidate)
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -317,32 +314,21 @@ impl BacnetHistoryBuffer {
         reference_index: u32,
         count: i32,
     ) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
-        if count == 0 {
-            return Err(BacnetHistoryError::InvalidReadRange);
+        if count == 0 { return Err(BacnetHistoryError::InvalidReadRange); }
+        // Niagara scans the history cursor by row position; sequence values
+        // are not assumed contiguous. A zero reference aliases the first row.
+        // The negative-count bytecode path collects the final N supported rows.
+        let rows: Vec<_> = self.records.iter().collect();
+        if count < 0 {
+            let limit = count.unsigned_abs() as usize;
+            let start = rows.len().saturating_sub(limit);
+            return Ok(rows.into_iter().skip(start).cloned().collect());
         }
-        let len = self.records.len() as u64;
-        if len == 0 || u64::from(reference_index) > len {
-            return Ok(Vec::new());
-        }
-        let last_sequence = self
-            .records
-            .back()
-            .map(|record| record.sequence_number)
-            .ok_or(BacnetHistoryError::InvalidSequenceNumber)?;
-        let offset = len.saturating_sub(1);
-        let oldest_sequence =
-            ((last_sequence - 1 + BACNET_MAX_SEQUENCE_NUMBER - (offset % BACNET_MAX_SEQUENCE_NUMBER))
-                % BACNET_MAX_SEQUENCE_NUMBER)
-                + 1;
-        let position_offset = u64::from(reference_index.saturating_sub(1));
-        let reference_sequence =
-            ((oldest_sequence - 1 + position_offset) % BACNET_MAX_SEQUENCE_NUMBER) + 1;
-        self.read_range_by_sequence(reference_sequence as u32, count)
+        let start = (reference_index as usize).saturating_sub(1);
+        if start >= rows.len() { return Ok(Vec::new()); }
+        Ok(rows.into_iter().skip(start).take(count as usize).cloned().collect())
     }
 
-    /// Niagara BBacnetNiagaraHistoryDescriptor excludes records whose
-    /// timestamp equals the ByTime reference. Positive counts select records
-    /// strictly after it; negative counts select records strictly before it.
     pub fn read_range_by_time(
         &self,
         reference_time: BacnetLogTimestamp,
@@ -369,6 +355,7 @@ impl BacnetHistoryBuffer {
             let mut matching: Vec<_> = self.records.iter()
                 .filter(|record| key(record.timestamp) < reference)
                 .cloned().collect();
+            matching.sort_by_key(|record| key(record.timestamp));
             let start = matching.len().saturating_sub(limit);
             Ok(matching.drain(start..).collect())
         }
@@ -974,6 +961,22 @@ mod tests {
         );
         assert!(!backward.first_item);
         assert!(backward.last_item);
+    }
+
+    #[test]
+    fn negative_sequence_cursor_scans_forward_from_requested_start_across_gaps() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 8)).unwrap();
+        for sequence in [1, 3, 7] { b.append(record(sequence, sequence as f64)).unwrap(); }
+        assert_eq!(
+            b.read_range_by_sequence(7, -2).unwrap().iter()
+                .map(|row| row.sequence_number).collect::<Vec<_>>(),
+            vec![7],
+        );
+        assert_eq!(
+            b.read_range_by_sequence(3, -2).unwrap().iter()
+                .map(|row| row.sequence_number).collect::<Vec<_>>(),
+            vec![3, 7],
+        );
     }
 
     #[test]
