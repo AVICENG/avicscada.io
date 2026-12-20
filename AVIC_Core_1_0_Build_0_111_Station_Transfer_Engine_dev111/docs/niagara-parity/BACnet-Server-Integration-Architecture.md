@@ -78,6 +78,29 @@ The following is a conservative code-path audit, not a completion claim:
 - **Not implied by an existing model:** a Rust descriptor, manager catalog entry or codec test does not mean the corresponding network service is externally reachable.
 - **No false capabilities:** Device Object Services_Supported, segmentation and COV capabilities must not advertise a service until its handler, state machine, errors and interoperability tests are operational.
 
+## Parallel implementation lanes
+
+The work is split by bounded ownership so teams/changes can proceed concurrently without creating competing authorities:
+
+| Lane | Scope | Hard dependency / integration contract |
+|---|---|---|
+| A — Network fabric | local ports, router/DNET tables, BBMD BDT/FDT, foreign-device registration and forwarding | Transport API and immutable network configuration; no Station object-model ownership |
+| B — Core object services | ReadProperty/RPM/WriteProperty/WPM, arrays, priority array, error mapping, object create/delete | Shared export snapshot, capability registry, trusted Station principal and audit transaction |
+| C — COV delivery | subscription validation, source evaluation, lease claim, confirmed/unconfirmed APDU send, ACK/retry/WAL | Station delivery lease API + dedicated authenticated worker-initiated RPC direction; never reuse inbound-client source authorization |
+| D — Resource services | File AtomicRead/Write, Calendar/Schedule, TrendLog/ReadRange, imports/exports | Separate versioned resource registries; Station store/command/history adapters; bounded codecs |
+| E — Events and virtual objects | event algorithms, Notification Class, Event Enrollment, EventNotification/ACK, Virtual Gateway/property read/write | Shared typed source snapshots, event/recipient scheduler, Rust command/audit boundary |
+| F — Managers and UX | Device/Point/Config, BDT/FDT, File, Schedule, History, Log Export, Writable Slots, Virtual Property, separate AWS/OWS managers | Rust command/job APIs and common row/action schemas; HTML5/JS only, no direct protocol authority |
+| G — Operations | Niagara override precedence, polling/worker pool, metrics, wiretap and capability reporting | All lanes publish typed capability/health/metric contracts; no duplicate policy engines |
+
+**Integration checkpoints shared by all lanes:**
+1. Every request is bound to Station ID, generation, worker ID/epoch, transport endpoint, service, correlation and deadline.
+2. Every mutable operation crosses Rust authorization and audit; C Worker never chooses principal or commits data.
+3. Each lane publishes a small typed API/contract and contract tests before integration; no private duplicate descriptor or object identity.
+4. Integration branches rebase against current PR head and preserve separate ownership. Do not mix unrelated driver work into this BACnet PR.
+5. The common acceptance suite runs Linux + Windows, pinned simulator + independent client, malformed/error/timeout/restart cases.
+
+The lanes can be implemented concurrently, but their final wire activation is gated by the shared contracts and capability truthfulness. A manager UI may be built while its backend is incomplete only if unavailable actions are visibly disabled and cannot create dead paths.
+
 ## Closure gates and dependency order
 
 1. **Foundation gate:** one immutable Station export snapshot, cross-family Object_List/property projection, exact generation/worker-epoch fencing, trusted ingress, strict codecs and common BACnet error mapping.
