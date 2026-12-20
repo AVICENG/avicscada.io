@@ -3,6 +3,10 @@
 //! Learn must retry oversized pages at the same Object_List cursor, then finish
 //! without gaps or duplicates under Host Control's 64 KiB response boundary.
 
+use avic_system_runtime::command_channel::{
+    BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
+    COMMAND_CHANNEL_MAJOR, COMMAND_CHANNEL_MINOR,
+};
 use avic_system_runtime::driver_instance::DriverInstanceDescriptor;
 use avic_system_runtime::host_control::{
     HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION, MAX_HOST_CONTROL_RESPONSE_BYTES,
@@ -516,39 +520,73 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
         Some(expected_count)
     );
 
-    // Exercise the real WriteProperty wire path through Rust Supervisor,
-    // the C Worker and the remote BACnet/IP simulator after discovery/Learn.
-    // This isolated test has no Station Data Plane binding; production API
-    // success additionally requires telemetry_delivery=ingress_admitted.
-    let (write, write_frame_size) = worker_command(
-        &mut supervisor,
-        &worker_id,
-        "write_point",
-        json!({
-            "command_id": "bacnet-supervisor-write-ao-1000",
-            "reservation_sequence": 1,
-            "device_instance": DEVICE_INSTANCE,
-            "object_type": 1,
-            "object_instance": 1000,
-            "property_id": 85,
-            "array_index": u32::MAX,
-            "priority": 16,
-            "value": { "kind": "real", "value": 27.5 },
-            "timeout_ms": 10000
-        }),
-        Duration::from_secs(12),
-    );
-    assert!(write_frame_size <= MAX_IPC_FRAME_BYTES);
+    // Exercise the typed, lease-bound WriteProperty lane through Rust
+    // Supervisor, the C Worker and the remote BACnet/IP simulator. The caller
+    // supplies the sequence returned by Station's durable reservation ledger.
+    let write_binding = TrustedCommandBinding {
+        worker_id: worker_id.clone(),
+        driver_instance_id: "driver-bacnet-learn-pages".to_owned(),
+        station_id: "station-bacnet-learn-pages".to_owned(),
+        artifact_id: "artifact-bacnet-learn-pages".to_owned(),
+        lease_id: "lease-bacnet-learn-pages".to_owned(),
+        generation: 1,
+        fencing_epoch: 1,
+    };
+    let write_frame = CommandDispatchFrame {
+        protocol_major: COMMAND_CHANNEL_MAJOR,
+        protocol_minor: COMMAND_CHANNEL_MINOR,
+        command_id: "11111111-2222-4333-8444-555555555555".to_owned(),
+        correlation_id: "11111111-2222-4333-8444-555555555555".to_owned(),
+        worker_id: worker_id.clone(),
+        driver_instance_id: "driver-bacnet-learn-pages".to_owned(),
+        station_id: "station-bacnet-learn-pages".to_owned(),
+        artifact_id: "artifact-bacnet-learn-pages".to_owned(),
+        lease_id: "lease-bacnet-learn-pages".to_owned(),
+        point_id: "plant.ao-1000".to_owned(),
+        generation: 1,
+        fencing_epoch: 1,
+        deadline_monotonic_ns: 15_000_000_000,
+        operation: ProtocolWrite::BacnetWriteProperty {
+            device_instance: DEVICE_INSTANCE as u32,
+            object_type: 1,
+            object_instance: 1000,
+            property_id: 85,
+            array_index: None,
+            priority: 16,
+            value: BacnetWriteValue::Real(27.5),
+        },
+    };
+    let write_payload = json!({
+        "command_id": "11111111-2222-4333-8444-555555555555",
+        "reservation_sequence": 1,
+        "device_instance": DEVICE_INSTANCE,
+        "object_type": 1,
+        "object_instance": 1000,
+        "property_id": 85,
+        "array_index": u32::MAX,
+        "priority": 16,
+        "value": { "kind": "real", "value": 27.5 },
+        "timeout_ms": 10000
+    });
+    let write_frame_bytes = supervisor
+        .request_authorized_bacnet_write(
+            &worker_id,
+            &write_frame,
+            &write_binding,
+            1,
+            write_payload,
+            Duration::from_secs(12),
+        )
+        .expect("Station-reserved BACnet WriteProperty must reach the C Worker");
+    let write = IpcEnvelope::parse(&write_frame_bytes)
+        .expect("parse supervised BACnet WriteProperty response");
     assert_eq!(write.kind, "write_result");
     assert_eq!(
         write.payload.get("command_id").and_then(Value::as_str),
-        Some("bacnet-supervisor-write-ao-1000")
+        Some("11111111-2222-4333-8444-555555555555")
     );
     assert_eq!(
-        write
-            .payload
-            .get("reservation_sequence")
-            .and_then(Value::as_u64),
+        write.payload.get("reservation_sequence").and_then(Value::as_u64),
         Some(1)
     );
     assert_eq!(
