@@ -2321,6 +2321,7 @@ fn run_bacnet_point_write_command(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_worker_write_command(
     supervisor: &mut crate::WorkerSupervisor,
     worker_id: &str,
