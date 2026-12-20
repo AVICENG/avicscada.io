@@ -53,8 +53,7 @@ static json_t *read_range_request_json(const BACNET_READ_RANGE_DATA *data)
         break;
     }
     case RR_READ_ALL:
-        reference = json_pack("{s:s,s:I}", "kind", "by_position",
-            "reference_index", (json_int_t)1);
+        reference = json_pack("{s:s}", "kind", "read_all");
         break;
     default:
         return NULL;
@@ -64,7 +63,7 @@ static json_t *read_range_request_json(const BACNET_READ_RANGE_DATA *data)
         "object_type", (int)data->object_type,
         "object_instance", (json_int_t)data->object_instance,
         "reference", reference,
-        "count", data->RequestType == RR_READ_ALL ? INT32_MAX : data->Count);
+        "count", data->RequestType == RR_READ_ALL ? 0 : data->Count);
     return request;
 }
 
