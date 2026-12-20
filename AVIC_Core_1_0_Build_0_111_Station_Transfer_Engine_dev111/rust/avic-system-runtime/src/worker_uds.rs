@@ -3098,6 +3098,7 @@ mod tests {
                 ipc_contract_version: "1.0".into(),
                 capabilities: [
                     "point.read",
+                    "point.write",
                     "point.poll_batch",
                     "history.read",
                     "schedule.discover",
