@@ -154,6 +154,10 @@ static void test_cov_notification_apdu_encode_round_trip(void)
     assert(avic_bacnet_cov_encode_notification(
         apdu, sizeof(apdu), 1, 0u, &input) == 0);
     assert(avic_bacnet_cov_encode_notification(
+        apdu, 4u, 1, 23u, &input) == 0);
+    assert(avic_bacnet_cov_encode_notification(
+        apdu, 2u, 0, 0u, &input) == 0);
+    assert(avic_bacnet_cov_encode_notification(
         apdu, 1u, 0, 0u, &input) == 0);
     assert(avic_bacnet_cov_encode_notification(
         NULL, sizeof(apdu), 0, 0u, &input) == 0);
