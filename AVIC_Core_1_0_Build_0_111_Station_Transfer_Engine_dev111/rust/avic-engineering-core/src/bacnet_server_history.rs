@@ -327,7 +327,13 @@ impl BacnetHistoryBuffer {
         if start >= self.records.len() {
             return Ok(Vec::new());
         }
-        Ok(self.records.iter().skip(start).take(count as usize).cloned().collect())
+        Ok(self
+            .records
+            .iter()
+            .skip(start)
+            .take(count as usize)
+            .cloned()
+            .collect())
     }
 
     pub fn read_range_by_time(
@@ -383,11 +389,17 @@ impl BacnetHistoryBuffer {
     /// sequence cursor, then scans forward by sequence for the record count.
     /// This is deliberately separate from BACnet ByPosition.
     pub fn read_range_all(&self) -> Result<Vec<BacnetLogRecord>, BacnetHistoryError> {
-        let first = self.records.iter().min_by_key(|record| (
-            record.timestamp.year, record.timestamp.month, record.timestamp.day,
-            record.timestamp.hour, record.timestamp.minute, record.timestamp.second,
-            record.timestamp.hundredth,
-        ));
+        let first = self.records.iter().min_by_key(|record| {
+            (
+                record.timestamp.year,
+                record.timestamp.month,
+                record.timestamp.day,
+                record.timestamp.hour,
+                record.timestamp.minute,
+                record.timestamp.second,
+                record.timestamp.hundredth,
+            )
+        });
         let Some(first) = first else {
             return Ok(Vec::new());
         };
@@ -442,7 +454,8 @@ impl BacnetHistoryBuffer {
                 .cloned()
                 .collect())
         }
-    }}
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -607,7 +620,9 @@ impl BacnetHistoryRuntimeTable {
                         selected.sequence_number == newest.sequence_number
                     }),
             ),
-            BacnetHistoryRangeReference::BySequence { reference_sequence_number } => (
+            BacnetHistoryRangeReference::BySequence {
+                reference_sequence_number,
+            } => (
                 records.first().is_some_and(|first| {
                     first.sequence_number == u64::from(reference_sequence_number)
                 }),
