@@ -30,14 +30,21 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(bacnet_stack)
 
-# Niagara-compatible segmented ComplexACK reassembly and extended string capacity.
+# Patch the pinned stack's client-side segmented ComplexACK receive path.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetSegmentedAckPatch.cmake)
+
 if(BUILD_TESTING AND TARGET bacnet-stack)
   target_compile_definitions(bacnet-stack PRIVATE AVIC_SEGMENTED_ACK_TESTING=1)
 endif()
+
+# The upstream fixed-size BACNET_CHARACTER_STRING defaults to MAX_APDU - 6
+# (1470 bytes for BACnet/IP). Learn must also decode longer Object_Name and
+# Description values returned by segmented RPM responses. Keep the definition
+# PUBLIC so the worker and the stack compile the shared structure identically.
 if(TARGET bacnet-stack)
   target_compile_definitions(bacnet-stack PUBLIC MAX_CHARACTER_STRING_BYTES=4096)
 endif()
+
 if(UNIX AND NOT APPLE AND TARGET bacnet-stack)
   # Steve Karg's Linux port uses timezone and tm_gmtoff from glibc misc APIs.
   target_compile_definitions(bacnet-stack PRIVATE _DEFAULT_SOURCE)
@@ -59,7 +66,7 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_rpm_plan.c src/telemetry_batch.c src/telemetry_publisher.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/telemetry_batch.c src/telemetry_publisher.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
@@ -122,35 +129,69 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME bacnet-value-codec COMMAND avic-bacnet-value-codec-tests)
 
-  add_executable(avic-bacnet-rpm-plan-tests
-    tests/test_bacnet_rpm_plan.c
-    src/bacnet_rpm_plan.c)
-  target_include_directories(avic-bacnet-rpm-plan-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  if(MSVC)
-    target_compile_options(avic-bacnet-rpm-plan-tests PRIVATE /W4 /WX)
-  else()
-    target_compile_options(avic-bacnet-rpm-plan-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
-  endif()
-  add_test(NAME bacnet-rpm-plan COMMAND avic-bacnet-rpm-plan-tests)
-
-  add_executable(avic-bacnet-object-type-metadata-tests tests/test_object_type_metadata.c)
-  target_include_directories(avic-bacnet-object-type-metadata-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  add_executable(avic-bacnet-object-type-metadata-tests
+    tests/test_object_type_metadata.c)
+  target_include_directories(avic-bacnet-object-type-metadata-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
   if(MSVC)
     target_compile_options(avic-bacnet-object-type-metadata-tests PRIVATE /W4 /WX)
   else()
-    target_compile_options(avic-bacnet-object-type-metadata-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(avic-bacnet-object-type-metadata-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
   endif()
-  add_test(NAME bacnet-object-type-metadata COMMAND avic-bacnet-object-type-metadata-tests)
+  add_test(NAME bacnet-object-type-metadata
+    COMMAND avic-bacnet-object-type-metadata-tests)
 
-  add_executable(avic-bacnet-segmented-ack-tests tests/test_bacnet_segmented_ack.c)
-  target_include_directories(avic-bacnet-segmented-ack-tests PRIVATE ${bacnet_stack_SOURCE_DIR}/src)
+  add_executable(avic-bacnet-segmented-ack-tests
+    tests/test_bacnet_segmented_ack.c)
+  target_include_directories(avic-bacnet-segmented-ack-tests PRIVATE
+    ${bacnet_stack_SOURCE_DIR}/src)
   target_link_libraries(avic-bacnet-segmented-ack-tests PRIVATE bacnet-stack)
   if(MSVC)
     target_compile_options(avic-bacnet-segmented-ack-tests PRIVATE /W4 /WX)
   else()
-    target_compile_options(avic-bacnet-segmented-ack-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(avic-bacnet-segmented-ack-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-segmented-ack-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-segmented-ack-tests PRIVATE
+      -fsanitize=address,undefined)
   endif()
   add_test(NAME bacnet-segmented-ack COMMAND avic-bacnet-segmented-ack-tests)
+
+  add_executable(avic-bacnet-rpm-plan-tests
+    tests/test_bacnet_rpm_plan.c
+    src/bacnet_rpm_plan.c)
+  target_include_directories(avic-bacnet-rpm-plan-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-rpm-plan-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-rpm-plan-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-rpm-plan COMMAND avic-bacnet-rpm-plan-tests)
+
+  add_executable(avic-bacnet-schedule-plan-tests
+    tests/test_bacnet_schedule_plan.c
+    src/bacnet_schedule_plan.c)
+  target_include_directories(avic-bacnet-schedule-plan-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  if(MSVC)
+    target_compile_options(avic-bacnet-schedule-plan-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-schedule-plan-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-schedule-plan-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-schedule-plan-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-schedule-plan COMMAND avic-bacnet-schedule-plan-tests)
 
   add_executable(avic-bacnet-telemetry-batch-tests
     tests/test_telemetry_batch.c
@@ -204,3 +245,42 @@ if(BUILD_TESTING)
 endif()
 
 install(TARGETS avic-bacnet-c-worker RUNTIME DESTINATION bin)
+
+option(AVIC_ENABLE_LIBFUZZER "Build BACnet libFuzzer targets (Clang only)" OFF)
+if(AVIC_ENABLE_LIBFUZZER)
+  if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "AVIC_ENABLE_LIBFUZZER requires Clang/libFuzzer")
+  endif()
+  if(NOT BUILD_TESTING)
+    message(FATAL_ERROR "AVIC_ENABLE_LIBFUZZER requires BUILD_TESTING=ON")
+  endif()
+
+  if(TARGET bacnet-stack)
+    target_compile_options(bacnet-stack PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+  endif()
+
+  add_executable(avic-bacnet-value-codec-fuzz
+    fuzz/fuzz_value_codec.c
+    src/value_codec.c)
+  target_include_directories(avic-bacnet-value-codec-fuzz PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-value-codec-fuzz PRIVATE
+    bacnet-stack ${JANSSON_TARGET})
+  target_compile_options(avic-bacnet-value-codec-fuzz PRIVATE
+    -Wall -Wextra -Wpedantic -Werror
+    -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
+  target_link_options(avic-bacnet-value-codec-fuzz PRIVATE
+    -fsanitize=fuzzer,address,undefined)
+
+  add_executable(avic-bacnet-rpm-plan-fuzz
+    fuzz/fuzz_bacnet_rpm_plan.c
+    src/bacnet_rpm_plan.c)
+  target_include_directories(avic-bacnet-rpm-plan-fuzz PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_options(avic-bacnet-rpm-plan-fuzz PRIVATE
+    -Wall -Wextra -Wpedantic -Werror
+    -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
+  target_link_options(avic-bacnet-rpm-plan-fuzz PRIVATE
+    -fsanitize=fuzzer,address,undefined)
+endif()
