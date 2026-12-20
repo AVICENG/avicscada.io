@@ -1858,10 +1858,12 @@ impl StationRuntime {
     pub fn complete_bacnet_cov_delivery(
         &mut self,
         delivery_id: u64,
+        now_monotonic_ms: u64,
     ) -> Result<(), StationCovError> {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         let candidate = self
             .bacnet_cov_delivery_queue
             .candidate_for_delivery(delivery_id)
@@ -2083,7 +2085,7 @@ mod tests {
         assert!(lease.candidate.confirmed_notifications);
         assert_eq!(lease.candidate.subscription_revision, 2);
         runtime
-            .complete_bacnet_cov_delivery(lease.delivery_id)
+            .complete_bacnet_cov_delivery(lease.delivery_id, 10_000)
             .unwrap();
 
         source.source_revision = 2;
@@ -2169,7 +2171,7 @@ mod tests {
             .unwrap()
             .last_delivered_source_revision = Some(7);
         assert_eq!(
-            runtime.complete_bacnet_cov_delivery(lease.delivery_id),
+            runtime.complete_bacnet_cov_delivery(lease.delivery_id, 10_000),
             Err(StationCovError::Publish(
                 avic_engineering_core::bacnet_server_cov_publish::BacnetCovPublishError::StaleSourceRevision
             ))
@@ -2243,7 +2245,7 @@ mod tests {
         assert_eq!(retry.attempt, 2);
         assert_eq!(retry.candidate, first.candidate);
         runtime
-            .complete_bacnet_cov_delivery(retry.delivery_id)
+            .complete_bacnet_cov_delivery(retry.delivery_id, 10_000)
             .unwrap();
     }
 
@@ -2298,7 +2300,7 @@ mod tests {
         assert!(!lease.candidate.confirmed_notifications);
         assert_eq!(lease.attempt, 1);
         runtime
-            .complete_bacnet_cov_delivery(lease.delivery_id)
+            .complete_bacnet_cov_delivery(lease.delivery_id, 10_000)
             .unwrap();
     }
 
