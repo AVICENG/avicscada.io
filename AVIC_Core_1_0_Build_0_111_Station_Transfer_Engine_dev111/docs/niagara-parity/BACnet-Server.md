@@ -686,7 +686,7 @@ as one durable unit.
 - AVIC now maps those exact identifiers and error semantics. Live Station-owned buffer status supplies Buffer_Size, Record_Count and Total_Record_Count. The current AVIC history descriptor models irregular collection, so Log_Interval is 0; a periodic interval must be added to the export contract before a non-zero value can be reported.
 - Property_List omits the three BACnet mandatory properties (75, 77, 79). It therefore contains 9 entries: 7 non-mandatory required properties plus 2 baseline optional properties. RPM REQUIRED returns 10, OPTIONAL returns 2, and ALL returns 12 after unioning REQUIRED with Property_List.
 - Niagara's `BBacnetNiagaraHistoryDescriptor.readRange()` supports ByPosition (3), ByTime (7), and ReadAll (-1). It rejects BySequence (6) with Reject reason 6. AVIC's local-history ReadRange dispatcher now follows this boundary.
-- Regression tests cover the exact Property_List and selector cardinalities, mandatory-property omission, unsupported Enable/Log_Buffer reads, live history counters, and BySequence rejection. The C APDU tests cover ReadRange encoding and its supported request forms.
+- Regression tests cover the exact Property_List and selector cardinalities, mandatory-property omission, unsupported Enable/Log_Buffer reads, live history counters, and BySequence rejection. The C RPM ACK encoder now preserves the Niagara Property Not Supported code (2/27) instead of collapsing it to Unknown Property (2/32). The C APDU tests cover ReadRange encoding and its supported request forms.
 
 ## Niagara Log Export boundary: TrendLog vs TrendLogMultiple
 
