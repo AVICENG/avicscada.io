@@ -2325,20 +2325,15 @@ mod tests {
             first_identity.clone(),
         )
         .unwrap();
-        let stale_binding =
-            crate::host_control::StationRuntimeControlClient::activate_binding(
-                &adapter,
-                &context.session_id,
-            )
-            .unwrap();
+        let stale_binding = crate::host_control::StationRuntimeControlClient::activate_binding(
+            &adapter,
+            &context.session_id,
+        )
+        .unwrap();
 
         let lease = service
             .client()
-            .claim_next_bacnet_cov_delivery(
-                stale_binding.clone(),
-                15_000,
-                Duration::from_secs(2),
-            )
+            .claim_next_bacnet_cov_delivery(stale_binding.clone(), 15_000, Duration::from_secs(2))
             .unwrap()
             .expect("first authenticated Worker claims the Station COV lease");
 
@@ -2375,12 +2370,11 @@ mod tests {
             next_identity.clone(),
         )
         .unwrap();
-        let current_binding =
-            crate::host_control::StationRuntimeControlClient::activate_binding(
-                &adapter,
-                &next_context.session_id,
-            )
-            .unwrap();
+        let current_binding = crate::host_control::StationRuntimeControlClient::activate_binding(
+            &adapter,
+            &next_context.session_id,
+        )
+        .unwrap();
 
         assert_eq!(
             service.client().complete_bacnet_cov_delivery(
