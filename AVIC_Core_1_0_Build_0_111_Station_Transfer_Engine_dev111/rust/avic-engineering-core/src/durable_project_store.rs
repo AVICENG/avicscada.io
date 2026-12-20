@@ -939,7 +939,7 @@ mod tests {
                 networks: vec![],
                 points: vec![],
                 bacnet_schedules: vec![],
-}],
+            }],
             discovery_inbox: vec![],
         }
     }
