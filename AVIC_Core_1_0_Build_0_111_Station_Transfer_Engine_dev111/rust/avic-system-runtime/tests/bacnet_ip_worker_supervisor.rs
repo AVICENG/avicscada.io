@@ -440,6 +440,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             ipc_contract_version: "1.0".into(),
             capabilities: [
                 "point.read",
+                "point.write",
                 "point.poll_batch",
                 "history.read",
                 "schedule.discover",
@@ -790,6 +791,7 @@ fn bacnet_c_worker_process_crash_restarts_with_new_generation() {
             ipc_contract_version: "1.0".into(),
             capabilities: [
                 "point.read",
+                "point.write",
                 "point.poll_batch",
                 "history.read",
                 "schedule.discover",
