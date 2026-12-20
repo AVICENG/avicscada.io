@@ -552,7 +552,11 @@ pub const PROTOCOL_MANAGER_CATALOG: &[ProtocolManagerDescriptor] = &[
     ProtocolManagerDescriptor {
         avic_manager_id: "avic.snmp.point-manager",
         protocol_id: "snmp",
-        target_component_types: &["snmp:SnmpPointDeviceExt", "snmp:SnmpPointFolder"],
+        target_component_types: &[
+            "snmp:SnmpPointDeviceExt",
+            "snmp:SnmpPointFolder",
+            "snmp:SnmpTable",
+        ],
         source_class: "com.tridium.snmp.ui.BSnmpPointManager",
         facets: SNMP_POINT_FACETS,
         columns: SNMP_POINT_COLUMNS,
