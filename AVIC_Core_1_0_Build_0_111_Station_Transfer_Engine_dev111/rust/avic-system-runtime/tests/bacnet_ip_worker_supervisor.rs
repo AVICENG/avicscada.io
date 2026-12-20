@@ -103,7 +103,7 @@ fn bacnet_ip_register_rejects_direct_start_without_staged_provisioning() {
             "critical": false,
             "worker_config": {
                 "protocol": "bacnet-ip",
-                "host": "127.0.0.1",
+                "host": local_ip.to_string(),
                 "port": 47808,
                 "local_port": local_port,
                 "device_instance": 1234,
@@ -293,20 +293,10 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     use std::net::UdpSocket;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
-
-    static BACNET_ENV_LOCK: Mutex<()> = Mutex::new(());
-    let _env_guard = BACNET_ENV_LOCK.lock().unwrap();
-    let previous_iface = std::env::var_os("BACNET_IFACE");
-    std::env::set_var("BACNET_IFACE", "lo");
+    use std::sync::Arc;
 
     let Some(executable) = std::env::var_os("AVIC_BACNET_C_WORKER_PATH") else {
         eprintln!("skipped: AVIC_BACNET_C_WORKER_PATH is not set (BACnet CI sets it)");
-        if let Some(value) = previous_iface {
-            std::env::set_var("BACNET_IFACE", value);
-        } else {
-            std::env::remove_var("BACNET_IFACE");
-        }
         return;
     };
     let executable = PathBuf::from(executable);
@@ -330,12 +320,16 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         Sha256::digest(fs::read(&trusted_executable).unwrap())
     );
 
-    let receiver = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    let route_probe = UdpSocket::bind(("0.0.0.0", 0)).unwrap();
+    route_probe.connect(("192.0.2.1", 9)).unwrap();
+    let local_ip = route_probe.local_addr().unwrap().ip();
+    assert!(local_ip.is_ipv4() && !local_ip.is_loopback());
+    let receiver = UdpSocket::bind((local_ip, 0)).unwrap();
     receiver
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
     let receiver_port = receiver.local_addr().unwrap().port();
-    let local_port = UdpSocket::bind(("127.0.0.1", 0))
+    let local_port = UdpSocket::bind((local_ip, 0))
         .unwrap()
         .local_addr()
         .unwrap()
@@ -354,7 +348,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         .unwrap();
     runtime.start().unwrap();
     let subscriber = BacnetCovSubscriber {
-        address: "127.0.0.1".into(),
+        address: local_ip.to_string(),
         port: receiver_port,
         process_id: 90,
     };
@@ -719,11 +713,6 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     fs::set_permissions(&workers, fs::Permissions::from_mode(0o700)).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     fs::remove_dir_all(&root).unwrap();
-    if let Some(value) = previous_iface {
-        std::env::set_var("BACNET_IFACE", value);
-    } else {
-        std::env::remove_var("BACNET_IFACE");
-    }
 }
 
 #[test]
