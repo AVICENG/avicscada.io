@@ -244,7 +244,7 @@ static json_t *decode_application_value_decoded(
                 raw, raw_length);
         case BACNET_APPLICATION_TAG_CHARACTER_STRING: {
             char *utf8 = characterstring_utf8_strdup(
-                decoded->type.Character_String);
+                &decoded->type.Character_String);
             if (!utf8) return NULL;
             json_t *value = json_string(utf8);
             free(utf8);
@@ -257,7 +257,7 @@ static json_t *decode_application_value_decoded(
             return result;
         }
         case BACNET_APPLICATION_TAG_OCTET_STRING: {
-            const BACNET_OCTET_STRING *octets = decoded->type.Octet_String;
+            const BACNET_OCTET_STRING *octets = &decoded->type.Octet_String;
             if (octets->length > MAX_VALUE_BYTES) return NULL;
             char hex[MAX_VALUE_BYTES * 2u + 1u];
             bytes_to_hex(octets->value, octets->length, hex);
@@ -265,7 +265,7 @@ static json_t *decode_application_value_decoded(
                 json_string(hex), raw, raw_length);
         }
         case BACNET_APPLICATION_TAG_BIT_STRING: {
-            const BACNET_BIT_STRING *bits = decoded->type.Bit_String;
+            const BACNET_BIT_STRING *bits = &decoded->type.Bit_String;
             json_t *array = json_array();
             if (!array) return NULL;
             for (uint8_t bit = 0; bit < bits->bits_used; ++bit) {
@@ -278,14 +278,14 @@ static json_t *decode_application_value_decoded(
             return typed_value("bit_string", array, raw, raw_length);
         }
         case BACNET_APPLICATION_TAG_DATE: {
-            const BACNET_DATE *date = decoded->type.Date;
+            const BACNET_DATE *date = &decoded->type.Date;
             json_t *value = json_pack("{s:i,s:i,s:i,s:i}",
                 "year", (int)date->year, "month", (int)date->month,
                 "day", (int)date->day, "weekday", (int)date->wday);
             return typed_value("date", value, raw, raw_length);
         }
         case BACNET_APPLICATION_TAG_TIME: {
-            const BACNET_TIME *time = decoded->type.Time;
+            const BACNET_TIME *time = &decoded->type.Time;
             json_t *value = json_pack("{s:i,s:i,s:i,s:i}",
                 "hour", (int)time->hour, "minute", (int)time->min,
                 "second", (int)time->sec,
@@ -293,7 +293,7 @@ static json_t *decode_application_value_decoded(
             return typed_value("time", value, raw, raw_length);
         }
         case BACNET_APPLICATION_TAG_OBJECT_ID: {
-            const BACNET_OBJECT_ID *object = decoded->type.Object_Id;
+            const BACNET_OBJECT_ID *object = &decoded->type.Object_Id;
             json_t *value = json_pack("{s:i,s:i}",
                 "object_type", (int)object->type,
                 "instance", (int)object->instance);
@@ -301,7 +301,7 @@ static json_t *decode_application_value_decoded(
         }
         case BACNET_APPLICATION_TAG_DEVICE_OBJECT_PROPERTY_REFERENCE: {
             const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *reference =
-                decoded->type.Device_Object_Property_Reference;
+                &decoded->type.Device_Object_Property_Reference;
             json_t *value = json_pack("{s:i,s:i,s:i,s:I,s:i,s:I}",
                 "object_type", (int)reference->objectIdentifier.type,
                 "object_instance", (int)reference->objectIdentifier.instance,
