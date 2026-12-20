@@ -18,10 +18,19 @@
 #endif
 
 #include "bacnet/bacdef.h"
+#include "bacnet/bacstr.h"
 #include "bacnet/iam.h"
 #include "value_codec.h"
+#include "bacnet_rpm_plan.h"
+
+extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
+#include "bacnet_object_type_metadata.h"
 #include "telemetry_publisher.h"
 #include "bacnet/rp.h"
+#include "bacnet/rpm.h"
+#include "bacnet/readrange.h"
+#include "bacnet/datetime.h"
+#include "bacnet/baclog.h"
 #include "bacnet/apdu.h"
 #include "bacnet/basic/binding/address.h"
 #include "bacnet/basic/object/device.h"
@@ -29,6 +38,8 @@
 #include "bacnet/basic/service/s_whois.h"
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/service/s_rp.h"
+#include "bacnet/basic/service/s_rpm.h"
+#include "bacnet/basic/service/s_readrange.h"
 #include "bacnet/basic/tsm/tsm.h"
 #include "bacnet/basic/sys/mstimer.h"
 #include "bacnet/basic/npdu/h_npdu.h"
@@ -36,7 +47,7 @@
 #include "bacnet/datalink/dlenv.h"
 
 #define MAX_FRAME (1024u * 1024u)
-#define MAX_VALUE_BYTES 1024u
+#define MAX_VALUE_BYTES 4096u
 
 /* Protocol deadlines use a monotonic clock, never loop-count estimates or wall time. */
 static int monotonic_milliseconds(uint64_t *value) {
@@ -69,6 +80,45 @@ static uint8_t read_data[MAX_VALUE_BYTES];
 static unsigned read_data_length;
 static unsigned read_error_class, read_error_code, read_abort_reason, read_reject_reason;
 static uint32_t expected_object_type, expected_object_instance, expected_property_id, expected_array_index;
+#define MAX_HISTORY_BYTES 65536u
+static BACNET_ADDRESS history_target;
+static uint8_t history_invoke_id;
+static int history_state;
+static uint8_t history_data[MAX_HISTORY_BYTES];
+static unsigned history_data_length;
+static BACNET_BIT_STRING history_result_flags;
+static uint32_t history_first_sequence, history_item_count;
+static uint32_t expected_history_object_type, expected_history_object_instance;
+static uint32_t expected_history_item_limit, requested_history_first_sequence;
+static int history_first_sequence_fallback;
+static int expected_history_by_time;
+static unsigned history_error_class, history_error_code, history_abort_reason, history_reject_reason;
+
+#define BACNET_RPM_MAX_SPECS 4096u
+#define BACNET_RPM_MAX_VALUES 8192u
+typedef struct {
+    uint32_t object_type, object_instance, property_id, array_index;
+    int seen;
+    json_t *record;
+} rpm_expected_result_t;
+static BACNET_ADDRESS rpm_target;
+static uint8_t rpm_invoke_id;
+static int rpm_state;
+static uint32_t rpm_device_instance;
+static rpm_expected_result_t rpm_expected[BACNET_RPM_MAX_VALUES];
+static unsigned rpm_expected_count, rpm_result_count, rpm_next_expected_index;
+static unsigned rpm_error_class, rpm_error_code, rpm_abort_reason, rpm_reject_reason;
+static int rpm_last_state;
+static unsigned rpm_last_error_class, rpm_last_error_code, rpm_last_abort_reason, rpm_last_reject_reason;
+/* Measured BACnet application bytes from the last successful RPM group.
+ * Used to size the next group against the negotiated APDU instead of assuming
+ * every discovered object has the same response size. */
+static uint64_t rpm_response_data_bytes, rpm_last_response_data_bytes;
+static uint32_t rpm_response_value_count, rpm_last_response_value_count;
+static uint32_t rpm_max_response_value_bytes, rpm_last_max_response_value_bytes;
+static int rpm_all_mode, rpm_all_saw_all;
+static uint32_t rpm_all_object_type, rpm_all_object_instance;
+static json_t *rpm_all_results;
 
 #define BACNET_DISCOVERY_MAX 128u
 typedef struct {
@@ -167,9 +217,16 @@ static int read_frame(json_t **out) {
 }
 static int write_frame(json_t *value) {
     char *body = json_dumps(value, JSON_COMPACT | JSON_ENSURE_ASCII);
-    if (!body) return 0;
+    if (!body) {
+        fprintf(stderr, "BACnet C Worker: unable to serialize IPC response JSON\\n");
+        return 0;
+    }
     size_t n = strlen(body);
-    if (!n || n > MAX_FRAME) { free(body); return 0; }
+    if (!n || n > MAX_FRAME) {
+        fprintf(stderr, "BACnet C Worker: IPC response frame size %zu is invalid\\n", n);
+        free(body);
+        return 0;
+    }
     uint8_t h[4] = {(uint8_t)(n >> 24), (uint8_t)(n >> 16), (uint8_t)(n >> 8), (uint8_t)n};
     int ok = write_exact(stdout, h, 4) && write_exact(stdout, (const uint8_t *)body, n);
     free(body);
@@ -253,8 +310,37 @@ static int valid_bacnet_ip_config_keys(json_t *payload) {
 /* Read requests are a narrow, versioned surface: reject unreviewed options. */
 static int valid_bacnet_read_keys(json_t *payload) {
     static const char *const allowed[] = {
-        "host", "device_instance", "object_type", "object_instance",
-        "property_id", "array_index", "timeout_ms", "purpose"
+        "device_instance", "object_type", "object_instance",
+        "property_id", "array_index", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static int valid_schedule_discovery_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "timeout_ms", "offset", "limit"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static int valid_point_object_enumeration_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "timeout_ms", "offset", "limit"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static int valid_point_property_discovery_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "object_type", "object_instance", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static int valid_point_array_discovery_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "object_type", "object_instance",
+        "property_id", "timeout_ms"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -299,6 +385,12 @@ static int parse_ipv4(const char *s,unsigned port,BACNET_ADDRESS *a) {
 static void ack_handler(uint8_t *bytes,uint16_t len,BACNET_ADDRESS *src,BACNET_CONFIRMED_SERVICE_ACK_DATA *meta) {
     BACNET_READ_PROPERTY_DATA d={0};
     if(!meta || !src || !address_match(&read_target,src) || meta->invoke_id!=read_invoke_id)return;
+    /* The pinned BACnet stack does not reassemble segmented ComplexACKs.
+     * Never decode one segment as a complete ReadProperty-ACK. */
+    if (meta->segmented_message || meta->more_follows) {
+        read_state = -1;
+        return;
+    }
     int n=rp_ack_decode_service_request(bytes,len,&d);
     if(n != (int)len || !avic_bacnet_read_ack_matches(
            expected_object_type, expected_object_instance, expected_property_id, expected_array_index,
@@ -308,14 +400,251 @@ static void ack_handler(uint8_t *bytes,uint16_t len,BACNET_ADDRESS *src,BACNET_C
     memcpy(read_data,d.application_data,(size_t)d.application_data_len);
     read_data_length=(unsigned)d.application_data_len;read_state=1;
 }
-static void error_handler(BACNET_ADDRESS *src,uint8_t invoke,BACNET_ERROR_CLASS c,BACNET_ERROR_CODE e) {
-    if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_error_class=(unsigned)c;read_error_code=(unsigned)e;read_state=-2;}
+
+static void history_ack_handler(
+    uint8_t *bytes, uint16_t len, BACNET_ADDRESS *src,
+    BACNET_CONFIRMED_SERVICE_ACK_DATA *meta)
+{
+    if (!meta || !src || !address_match(&history_target, src) ||
+        meta->invoke_id != history_invoke_id || history_state != 0) return;
+    /* Do not treat an individual segmented ComplexACK fragment as a
+     * complete ReadRange-ACK; reassembly is not implemented in this stack. */
+    if (meta->segmented_message || meta->more_follows) {
+        history_state = -1;
+        return;
+    }
+    BACNET_READ_RANGE_DATA decoded = { 0 };
+    int consumed = rr_ack_decode_service_request(bytes, len, &decoded);
+    if (consumed <= 0 || consumed != (int)len ||
+        (uint32_t)decoded.object_type != expected_history_object_type ||
+        decoded.object_instance != expected_history_object_instance ||
+        decoded.object_property != PROP_LOG_BUFFER ||
+        decoded.application_data_len < 0 ||
+        (unsigned)decoded.application_data_len > sizeof(history_data) ||
+        decoded.ItemCount > expected_history_item_limit ||
+        (decoded.application_data_len > 0 && !decoded.application_data)) {
+        history_state = -1;
+        return;
+    }
+    history_data_length = (unsigned)decoded.application_data_len;
+    if (history_data_length > 0u)
+        memcpy(history_data, decoded.application_data, history_data_length);
+    history_result_flags = decoded.ResultFlags;
+    // BACnet ReadRange-ACK requires FirstSequenceNumber for non-empty
+    // RR_BY_TIME responses. Falling back to the caller's sequence cursor
+    // would silently relabel timestamp-selected records in the Rust archive.
+    if (expected_history_by_time && decoded.ItemCount > 0u &&
+        decoded.FirstSequence == 0u) {
+        history_state = -1;
+        return;
+    }
+    history_first_sequence_fallback = decoded.FirstSequence == 0u;
+    history_first_sequence = history_first_sequence_fallback
+        ? requested_history_first_sequence : decoded.FirstSequence;
+    history_item_count = decoded.ItemCount;
+    history_state = 1;
 }
-static void abort_handler(BACNET_ADDRESS *src,uint8_t invoke,uint8_t reason,bool server) {
-    (void)server;if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_abort_reason=reason;read_state=-3;}
+
+static void rpm_property_callback(uint32_t device_id, BACNET_READ_PROPERTY_DATA *data)
+{
+    if (!data || device_id != rpm_device_instance || rpm_state != 0) {
+        rpm_state = -1;
+        return;
+    }
+    if (rpm_all_mode) {
+        if ((uint32_t)data->object_type != rpm_all_object_type ||
+            data->object_instance != rpm_all_object_instance ||
+            !rpm_all_results || rpm_result_count >= BACNET_RPM_MAX_VALUES) {
+            rpm_state = -1;
+            return;
+        }
+        uint64_t value_bytes = data->application_data_len > 0
+            ? (uint64_t)data->application_data_len : 0u;
+        uint64_t record_bytes = value_bytes + 12u;
+        rpm_response_data_bytes = UINT64_MAX - rpm_response_data_bytes < record_bytes
+            ? UINT64_MAX : rpm_response_data_bytes + record_bytes;
+        if (rpm_response_value_count < UINT32_MAX) rpm_response_value_count++;
+        if (value_bytes > rpm_max_response_value_bytes)
+            rpm_max_response_value_bytes = value_bytes > UINT32_MAX
+                ? UINT32_MAX : (uint32_t)value_bytes;
+        uint32_t property_id = (uint32_t)data->object_property;
+        if (property_id == (uint32_t)PROP_ALL) rpm_all_saw_all = 1;
+        json_t *record = json_pack("{s:i,s:I,s:i,s:I,s:o}",
+            "object_type", (int)rpm_all_object_type,
+            "object_instance", (json_int_t)rpm_all_object_instance,
+            "property_id", (int)property_id,
+            "array_index", (json_int_t)data->array_index,
+            "object", json_pack("{s:i,s:I}",
+                "object_type", (int)rpm_all_object_type,
+                "object_instance", (json_int_t)rpm_all_object_instance));
+        if (!record) {
+            rpm_state = -1;
+            return;
+        }
+        if (data->error_class == ERROR_CLASS_PROPERTY &&
+            data->error_code == ERROR_CODE_SUCCESS &&
+            data->application_data && data->application_data_len > 0) {
+            json_t *value = avic_bacnet_decode_application_value_or_sequence(
+                data->application_data, (size_t)data->application_data_len);
+            if (value) {
+                json_object_set_new(record, "typed_value", value);
+                json_object_set_new(record, "status", json_string("success"));
+            } else {
+                json_object_set_new(record, "status", json_string("decode_error"));
+            }
+        } else {
+            json_object_set_new(record, "status", json_string("property_error"));
+            json_object_set_new(record, "error_class",
+                json_integer((json_int_t)data->error_class));
+            json_object_set_new(record, "error_code",
+                json_integer((json_int_t)data->error_code));
+        }
+        if (json_array_append(rpm_all_results, record) != 0) {
+            json_decref(record);
+            rpm_state = -1;
+            return;
+        }
+        json_decref(record);
+        rpm_result_count++;
+        return;
+    }
+    if (rpm_next_expected_index >= rpm_expected_count) {
+        rpm_state = -1;
+        return;
+    }
+    rpm_expected_result_t *match = &rpm_expected[rpm_next_expected_index];
+    if (match->object_type != (uint32_t)data->object_type ||
+        match->object_instance != data->object_instance ||
+        match->property_id != (uint32_t)data->object_property ||
+        match->array_index != (uint32_t)data->array_index || match->seen) {
+        /* Niagara rejects any object/property result that is out of spec order. */
+        rpm_state = -1;
+        return;
+    }
+    uint64_t value_bytes = data->application_data_len > 0
+        ? (uint64_t)data->application_data_len : 0u;
+    uint64_t record_bytes = value_bytes + 12u;
+    rpm_response_data_bytes = UINT64_MAX - rpm_response_data_bytes < record_bytes
+        ? UINT64_MAX : rpm_response_data_bytes + record_bytes;
+    if (rpm_response_value_count < UINT32_MAX) rpm_response_value_count++;
+    if (value_bytes > rpm_max_response_value_bytes)
+        rpm_max_response_value_bytes = value_bytes > UINT32_MAX
+            ? UINT32_MAX : (uint32_t)value_bytes;
+    json_t *record = json_pack("{s:i,s:I,s:i,s:I,s:o}",
+        "object_type", (int)match->object_type,
+        "object_instance", (json_int_t)match->object_instance,
+        "property_id", (int)match->property_id,
+        "array_index", (json_int_t)match->array_index,
+        "object", json_pack("{s:i,s:I}",
+            "object_type", (int)match->object_type,
+            "object_instance", (json_int_t)match->object_instance));
+    if (!record) {
+        rpm_state = -1;
+        return;
+    }
+    json_object_set_new(record, "application_data_length",
+        json_integer(data->application_data_len > 0 ? data->application_data_len : 0));
+    if (data->error_class == ERROR_CLASS_PROPERTY &&
+        data->error_code == ERROR_CODE_SUCCESS &&
+        data->application_data && data->application_data_len > 0) {
+        json_t *value = avic_bacnet_decode_application_value_or_sequence(
+            data->application_data, (size_t)data->application_data_len);
+        if (!value || json_object_set_new(record, "typed_value", value) != 0) {
+            if (value) json_decref(value);
+            json_decref(record);
+            rpm_state = -1;
+            return;
+        }
+        json_object_set_new(record, "status", json_string("success"));
+    } else {
+        json_object_set_new(record, "status", json_string("property_error"));
+        json_object_set_new(record, "error_class",
+            json_integer((json_int_t)data->error_class));
+        json_object_set_new(record, "error_code",
+            json_integer((json_int_t)data->error_code));
+    }
+    match->record = record;
+    match->seen = 1;
+    rpm_result_count++;
+    rpm_next_expected_index++;
 }
-static void reject_handler(BACNET_ADDRESS *src,uint8_t invoke,uint8_t reason) {
-    if(src && address_match(&read_target,src)&&invoke==read_invoke_id){read_reject_reason=reason;read_state=-4;}
+
+static void rpm_ack_handler(uint8_t *bytes, uint16_t len, BACNET_ADDRESS *src,
+                            BACNET_CONFIRMED_SERVICE_ACK_DATA *meta)
+{
+    if (!meta || !src || !address_match(&rpm_target, src) ||
+        meta->invoke_id != rpm_invoke_id || rpm_state != 0) return;
+    /* RPM must only see a complete reassembled ComplexACK. */
+    if (meta->segmented_message || meta->more_follows) {
+        rpm_state = -1;
+        return;
+    }
+    BACNET_READ_PROPERTY_DATA decoded = { 0 };
+    rpm_ack_object_property_process(bytes, len, rpm_device_instance,
+        &decoded, rpm_property_callback);
+    if (rpm_state == 0) {
+        if (rpm_all_mode)
+            rpm_state = rpm_result_count > 0u ? 1 : -1;
+        else
+            rpm_state = rpm_result_count == rpm_expected_count ? 1 : -1;
+    }
+}
+
+static void error_handler(BACNET_ADDRESS *src, uint8_t invoke,
+                          BACNET_ERROR_CLASS c, BACNET_ERROR_CODE e)
+{
+    if (src && address_match(&read_target, src) && invoke == read_invoke_id) {
+        read_error_class = (unsigned)c;
+        read_error_code = (unsigned)e;
+        read_state = -2;
+    }
+    if (src && address_match(&rpm_target, src) && invoke == rpm_invoke_id) {
+        rpm_error_class = (unsigned)c;
+        rpm_error_code = (unsigned)e;
+        rpm_state = -2;
+    }
+    if (src && address_match(&history_target, src) &&
+        invoke == history_invoke_id && history_state == 0) {
+        history_error_class = (unsigned)c;
+        history_error_code = (unsigned)e;
+        history_state = -2;
+    }
+}
+
+static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
+                          uint8_t reason, bool server)
+{
+    (void)server;
+    if (src && address_match(&read_target, src) && invoke == read_invoke_id) {
+        read_abort_reason = reason;
+        read_state = -3;
+    }
+    if (src && address_match(&rpm_target, src) && invoke == rpm_invoke_id) {
+        rpm_abort_reason = reason;
+        rpm_state = -3;
+    }
+    if (src && address_match(&history_target, src) &&
+        invoke == history_invoke_id && history_state == 0) {
+        history_abort_reason = reason;
+        history_state = -3;
+    }
+}
+
+static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
+{
+    if (src && address_match(&read_target, src) && invoke == read_invoke_id) {
+        read_reject_reason = reason;
+        read_state = -4;
+    }
+    if (src && address_match(&rpm_target, src) && invoke == rpm_invoke_id) {
+        rpm_reject_reason = reason;
+        rpm_state = -4;
+    }
+    if (src && address_match(&history_target, src) &&
+        invoke == history_invoke_id && history_state == 0) {
+        history_reject_reason = reason;
+        history_state = -4;
+    }
 }
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
@@ -331,7 +660,11 @@ static int start_stack(worker_t *w) {
     Device_Set_Object_Instance_Number(BACNET_MAX_INSTANCE); Device_Init(NULL); address_init();
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,discovery_i_am_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
+    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);
+    apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_RANGE, history_ack_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);
+    apdu_set_error_handler(SERVICE_CONFIRMED_READ_RANGE, error_handler);
     apdu_set_abort_handler(abort_handler); apdu_set_reject_handler(reject_handler);
     dlenv_init();
     BACNET_ADDRESS local_address = {0};
@@ -343,7 +676,7 @@ static int start_stack(worker_t *w) {
     return 1;
 }
 static void stop_stack(worker_t *w) {
-    (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0;
+    (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0;
 }
 static int valid_bacnet_discover_keys(json_t *payload) {
     static const char *const allowed[] = {
@@ -352,31 +685,798 @@ static int valid_bacnet_discover_keys(json_t *payload) {
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
 
+/* Perform a ReadProperty and preserve raw application bytes separately from
+ * value decoding. Niagara's Priority_Array check only tests whether the
+ * property read succeeds; it does not require decoding the returned array. */
+static int read_object_property_raw(
+    const discovery_entry_t *entry,
+    uint32_t object_type,
+    uint32_t object_instance,
+    uint32_t property_id,
+    BACNET_ARRAY_INDEX array_index,
+    unsigned timeout_ms,
+    uint8_t *raw_output,
+    size_t raw_capacity,
+    size_t *raw_length)
+{
+    if (raw_length) *raw_length = 0u;
+    if (!entry || !raw_output || !raw_length ||
+        entry->device_instance > BACNET_MAX_INSTANCE ||
+        entry->source.mac_len != 6u || timeout_ms < 100u || timeout_ms > 30000u) {
+        return 0;
+    }
+    read_target = entry->source;
+    read_state = 0;
+    read_data_length = 0;
+    read_invoke_id = 0;
+    expected_object_type = object_type;
+    expected_object_instance = object_instance;
+    expected_property_id = property_id;
+    expected_array_index = (uint32_t)array_index;
+    read_error_class = read_error_code = read_abort_reason = read_reject_reason = 0;
+    address_add(entry->device_instance,
+        entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
+    address_set_device_TTL(entry->device_instance, 0u, true);
+    read_invoke_id = Send_Read_Property_Request(
+        entry->device_instance, (BACNET_OBJECT_TYPE)object_type, object_instance,
+        (BACNET_PROPERTY_ID)property_id, array_index);
+    if (!read_invoke_id) return 0;
+
+    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
+    uint64_t maintenance_ms = 0;
+    if (!monotonic_milliseconds(&start_ms)) {
+        read_state = -6;
+    } else {
+        previous_ms = start_ms;
+        while (read_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                read_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= (uint64_t)timeout_ms) break;
+            uint64_t remaining = (uint64_t)timeout_ms - elapsed;
+            uint16_t receive_timeout =
+                (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source = {0};
+            uint8_t rx[MAX_MPDU] = {0};
+            uint16_t received =
+                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) npdu_handler(&source, rx, received);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                read_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds(
+                (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                datalink_maintenance_timer(1u);
+                maintenance_ms -= 1000u;
+            }
+            previous_ms = now_ms;
+            if (tsm_invoke_id_failed(read_invoke_id) && read_state == 0) {
+                read_state = -5;
+            }
+        }
+    }
+    int success = read_state == 1 && read_data_length > 0u &&
+        read_data_length <= raw_capacity;
+    if (success) {
+        memcpy(raw_output, read_data, read_data_length);
+        *raw_length = read_data_length;
+    }
+    if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) {
+        tsm_free_invoke_id(read_invoke_id);
+    }
+    read_invoke_id = 0;
+    read_state = 0;
+    return success;
+}
+
+static json_t *read_object_property(
+    const discovery_entry_t *entry,
+    uint32_t object_type,
+    uint32_t object_instance,
+    uint32_t property_id,
+    BACNET_ARRAY_INDEX array_index,
+    unsigned timeout_ms)
+{
+    uint8_t raw[MAX_VALUE_BYTES];
+    size_t raw_length = 0u;
+    if (!read_object_property_raw(entry, object_type, object_instance,
+            property_id, array_index, timeout_ms,
+            raw, sizeof(raw), &raw_length)) return NULL;
+    return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
+}
+
+/* Niagara Device Manager reads properties from the remote Device object. */
+static json_t *read_discovery_property(
+    const discovery_entry_t *entry,
+    uint32_t property_id,
+    BACNET_ARRAY_INDEX array_index,
+    unsigned timeout_ms)
+{
+    if (!entry) return NULL;
+    return read_object_property(entry, OBJECT_DEVICE, entry->device_instance,
+        property_id, array_index, timeout_ms);
+}
+
+/* The pinned BACnet Stack is patched at its APDU boundary to advertise
+ * segmented-response acceptance and reassemble segmented ComplexACKs. Learn
+ * now follows Niagara's single segmented-response RPM first shot before
+ * adaptive APDU groups and ReadProperty fallback. */
+
+
+/* Exact BBacnetDiscoverJob.getDiscoveryPropIds() mapping from bacnet-wb.jar.
+ * Every normal Learn object receives two properties: the type-specific one
+ * below and Description (28). Unknown/default types use Present_Value (85). */
+static void learn_discovery_property_ids(uint32_t object_type, uint32_t ids[2])
+{
+    switch (object_type) {
+        case 8u:  ids[0] = 112u; break;
+        case 9u:  ids[0] = 36u; break;
+        case 10u: ids[0] = 42u; break;
+        case 15u: ids[0] = 17u; break;
+        case 16u: ids[0] = 92u; break;
+        case 18u: ids[0] = 125u; break;
+        case 20u:
+        case 25u:
+        case 27u: ids[0] = 141u; break;
+        case 29u: ids[0] = 208u; break;
+        default:  ids[0] = 85u; break;
+    }
+    ids[1] = 28u;
+}
+
+/* Niagara response-aware next-group sizing: APDU budget divided by the
+ * larger of the largest property payload and 3x average object payload. */
+static unsigned adaptive_rpm_group_size(
+    unsigned negotiated_max_apdu, int object_name_only)
+{
+    return avic_bacnet_rpm_adaptive_group_size(
+        negotiated_max_apdu,
+        rpm_last_response_data_bytes,
+        rpm_last_response_value_count,
+        rpm_last_max_response_value_bytes,
+        object_name_only ? 1u : 2u,
+        BACNET_RPM_MAX_SPECS);
+}
+
+/* Generic Niagara ReadAccessSpec builder. Normal Learn uses the exact
+ * BBacnetDiscoverJob.getDiscoveryPropIds() two-property mapping; the first
+ * Learn phase uses the same transport with Object_Name only. */
+static json_t *read_object_values_rpm_group(
+    const discovery_entry_t *entry, const json_t *objects,
+    unsigned first, unsigned count, unsigned timeout_ms, int property_mode)
+{
+    size_t object_count = json_array_size(objects);
+    if (!entry || !json_is_array(objects) || count == 0u ||
+        (property_mode == 2 && count != 1u) ||
+        count > BACNET_RPM_MAX_SPECS || first > object_count ||
+        count > object_count - first || entry->max_apdu == 0u ||
+        entry->max_apdu > UINT16_MAX) return NULL;
+
+    unsigned *property_counts =
+        (unsigned *)calloc(count, sizeof(*property_counts));
+    if (!property_counts) return NULL;
+    size_t total_values = 0u;
+    int valid = 1;
+    for (unsigned i = 0; i < count; ++i) {
+        json_t *object = json_array_get((json_t *)objects, first + i);
+        json_t *type = object ? json_object_get(object, "object_type") : NULL;
+        json_t *instance = object ? json_object_get(object, "object_instance") : NULL;
+        if (!json_is_integer(type) || !json_is_integer(instance) ||
+            json_integer_value(type) < 0 ||
+            json_integer_value(type) >= MAX_BACNET_OBJECT_TYPE ||
+            json_integer_value(instance) < 0 ||
+            json_integer_value(instance) > BACNET_MAX_INSTANCE) {
+            valid = 0;
+            break;
+        }
+        property_counts[i] = (property_mode == 1 || property_mode == 2 || property_mode == 3) ? 1u : 2u;
+        total_values += property_counts[i];
+        if (total_values > BACNET_RPM_MAX_VALUES) {
+            valid = 0;
+            break;
+        }
+    }
+    if (!valid || total_values == 0u) {
+        free(property_counts);
+        return NULL;
+    }
+
+    BACNET_READ_ACCESS_DATA *access =
+        (BACNET_READ_ACCESS_DATA *)calloc(count, sizeof(*access));
+    BACNET_PROPERTY_REFERENCE *properties =
+        (BACNET_PROPERTY_REFERENCE *)calloc(total_values, sizeof(*properties));
+    if (!access || !properties) {
+        free(access);
+        free(properties);
+        free(property_counts);
+        return NULL;
+    }
+    for (unsigned i = 0; i < rpm_expected_count; ++i) {
+        if (rpm_expected[i].record) json_decref(rpm_expected[i].record);
+        memset(&rpm_expected[i], 0, sizeof(rpm_expected[i]));
+    }
+    rpm_all_mode = property_mode == 2;
+    rpm_all_saw_all = 0;
+    rpm_all_object_type = 0u;
+    rpm_all_object_instance = 0u;
+    if (rpm_all_results) { json_decref(rpm_all_results); rpm_all_results = NULL; }
+    if (rpm_all_mode) {
+        json_t *first_object = json_array_get((json_t *)objects, first);
+        rpm_all_object_type = (uint32_t)json_integer_value(
+            json_object_get(first_object, "object_type"));
+        rpm_all_object_instance = (uint32_t)json_integer_value(
+            json_object_get(first_object, "object_instance"));
+        rpm_all_results = json_array();
+        if (!rpm_all_results) {
+            free(properties); free(access); free(property_counts);
+            rpm_all_mode = 0;
+            return NULL;
+        }
+    }
+    rpm_expected_count = rpm_all_mode ? 0u : (unsigned)total_values;
+    rpm_result_count = 0u;
+    rpm_next_expected_index = 0u;
+    rpm_state = 0;
+    rpm_invoke_id = 0u;
+    rpm_device_instance = entry->device_instance;
+    rpm_target = entry->source;
+    rpm_error_class = rpm_error_code = rpm_abort_reason = rpm_reject_reason = 0u;
+    rpm_last_state = 0;
+    rpm_last_error_class = rpm_last_error_code = rpm_last_abort_reason = rpm_last_reject_reason = 0u;
+    rpm_response_data_bytes = 0u;
+    rpm_last_response_data_bytes = 0u;
+    rpm_response_value_count = 0u;
+    rpm_last_response_value_count = 0u;
+    rpm_max_response_value_bytes = 0u;
+    rpm_last_max_response_value_bytes = 0u;
+
+    size_t property_offset = 0u;
+    unsigned expected_offset = 0u;
+    for (unsigned i = 0; i < count; ++i) {
+        json_t *object = json_array_get((json_t *)objects, first + i);
+        uint32_t object_type =
+            (uint32_t)json_integer_value(json_object_get(object, "object_type"));
+        uint32_t object_instance =
+            (uint32_t)json_integer_value(json_object_get(object, "object_instance"));
+        access[i].object_type = (BACNET_OBJECT_TYPE)object_type;
+        access[i].object_instance = object_instance;
+        access[i].listOfProperties = &properties[property_offset];
+        access[i].next = i + 1u < count ? &access[i + 1u] : NULL;
+
+        uint32_t learn_property_ids[2] = { 0u, 0u };
+        if (property_mode == 1) {
+            learn_property_ids[0] = (uint32_t)PROP_OBJECT_NAME;
+        } else if (property_mode == 2) {
+            learn_property_ids[0] = (uint32_t)PROP_ALL;
+        } else if (property_mode == 3) {
+            learn_property_ids[0] = (uint32_t)json_integer_value(
+                json_object_get(object, "property_id"));
+        } else {
+            learn_discovery_property_ids(object_type, learn_property_ids);
+        }
+        unsigned emitted = 0u;
+        for (unsigned j = 0; j < property_counts[i]; ++j) {
+            uint32_t property_id = learn_property_ids[j];
+            BACNET_PROPERTY_REFERENCE *property =
+                &properties[property_offset + emitted];
+            property->propertyIdentifier = property_id;
+            uint32_t requested_array_index = property_mode == 3
+                ? (uint32_t)json_integer_value(json_object_get(object, "array_index"))
+                : BACNET_ARRAY_ALL;
+            property->propertyArrayIndex = requested_array_index;
+            property->value = NULL;
+            property->next = emitted + 1u < property_counts[i]
+                ? &properties[property_offset + emitted + 1u] : NULL;
+
+            if (!rpm_all_mode) {
+                rpm_expected[expected_offset].object_type = object_type;
+                rpm_expected[expected_offset].object_instance = object_instance;
+                rpm_expected[expected_offset].property_id = property_id;
+                rpm_expected[expected_offset].array_index = requested_array_index;
+                expected_offset++;
+            }
+            emitted++;
+        }
+        property_offset += property_counts[i];
+    }
+
+    uint8_t pdu[MAX_PDU] = { 0 };
+    rpm_invoke_id = Send_Read_Property_Multiple_Request_Address(
+        &rpm_target, (uint16_t)entry->max_apdu, pdu, sizeof(pdu), access);
+    free(properties);
+    free(access);
+    free(property_counts);
+    if (!rpm_invoke_id) {
+        rpm_expected_count = 0u;
+        rpm_all_mode = 0;
+        rpm_all_saw_all = 0;
+        if (rpm_all_results) {
+            json_decref(rpm_all_results);
+            rpm_all_results = NULL;
+        }
+        return NULL;
+    }
+
+    uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u;
+    uint64_t maintenance_ms = 0u;
+    if (!monotonic_milliseconds(&start_ms)) {
+        rpm_state = -6;
+    } else {
+        previous_ms = start_ms;
+        while (rpm_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                rpm_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= (uint64_t)timeout_ms) break;
+            uint64_t remaining = (uint64_t)timeout_ms - elapsed;
+            uint16_t receive_timeout =
+                (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source = { 0 };
+            uint8_t rx[MAX_MPDU] = { 0 };
+            uint16_t received =
+                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) npdu_handler(&source, rx, received);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                rpm_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds(
+                (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                datalink_maintenance_timer(1u);
+                maintenance_ms -= 1000u;
+            }
+            previous_ms = now_ms;
+            if (tsm_invoke_id_failed(rpm_invoke_id) && rpm_state == 0)
+                rpm_state = -5;
+        }
+    }
+
+    rpm_last_response_data_bytes = rpm_response_data_bytes;
+    rpm_last_response_value_count = rpm_response_value_count;
+    rpm_last_max_response_value_bytes = rpm_max_response_value_bytes;
+    json_t *result = NULL;
+    if (rpm_all_mode) {
+        if (rpm_state == 1 && rpm_result_count > 0u && !rpm_all_saw_all) {
+            result = rpm_all_results;
+            rpm_all_results = NULL;
+        }
+    } else if (rpm_state == 1 && rpm_result_count == rpm_expected_count) {
+        result = json_array();
+        if (result) {
+            for (unsigned i = 0; i < rpm_expected_count; ++i) {
+                if (!rpm_expected[i].seen || !rpm_expected[i].record ||
+                    json_array_append(result, rpm_expected[i].record) != 0) {
+                    json_decref(result);
+                    result = NULL;
+                    break;
+                }
+            }
+        }
+    }
+    rpm_last_state = rpm_state;
+    rpm_last_error_class = rpm_error_class;
+    rpm_last_error_code = rpm_error_code;
+    rpm_last_abort_reason = rpm_abort_reason;
+    rpm_last_reject_reason = rpm_reject_reason;
+    if (rpm_invoke_id && !tsm_invoke_id_free(rpm_invoke_id))
+        tsm_free_invoke_id(rpm_invoke_id);
+    rpm_invoke_id = 0u;
+    rpm_state = 0;
+    for (unsigned i = 0; i < rpm_expected_count; ++i) {
+        if (rpm_expected[i].record) json_decref(rpm_expected[i].record);
+        memset(&rpm_expected[i], 0, sizeof(rpm_expected[i]));
+    }
+    rpm_expected_count = 0u;
+    rpm_result_count = 0u;
+    rpm_next_expected_index = 0u;
+    rpm_all_mode = 0;
+    rpm_all_saw_all = 0;
+    if (rpm_all_results) { json_decref(rpm_all_results); rpm_all_results = NULL; }
+    return result;
+}
+
+static json_t *read_object_all_properties_rpm(
+    const discovery_entry_t *entry, uint32_t object_type,
+    uint32_t object_instance, unsigned timeout_ms)
+{
+    json_t *objects = json_array();
+    json_t *object = json_pack("{s:i,s:I}",
+        "object_type", (int)object_type,
+        "object_instance", (json_int_t)object_instance);
+    if (!objects || !object || json_array_append(objects, object) != 0) {
+        if (objects) json_decref(objects);
+        if (object) json_decref(object);
+        return NULL;
+    }
+    json_decref(object);
+    json_t *result = read_object_values_rpm_group(
+        entry, objects, 0u, 1u, timeout_ms, 2);
+    json_decref(objects);
+    return result;
+}
+
+static json_t *normalize_learn_rpm_property_statuses(json_t *records)
+{
+    if (!json_is_array(records)) return records;
+    for (size_t i = 0; i < json_array_size(records); ++i) {
+        json_t *record = json_array_get(records, i);
+        json_t *status_value = record ? json_object_get(record, "status") : NULL;
+        if (!json_is_string(status_value)) continue;
+        const char *status = json_string_value(status_value);
+        if (!status || strcmp(status, "success") == 0 ||
+            strcmp(status, "read_error") == 0) continue;
+        json_t *normalized_status = json_string("read_error");
+        if (!normalized_status) {
+            json_decref(records);
+            return NULL;
+        }
+        if (json_object_set(record, "failure_kind", status_value) != 0) {
+            json_decref(normalized_status);
+            json_decref(records);
+            return NULL;
+        }
+        if (json_object_set_new(record, "status", normalized_status) != 0) {
+            json_decref(records);
+            return NULL;
+        }
+    }
+    return records;
+}
+
+static json_t *read_object_name_rpm_group(
+    const discovery_entry_t *entry, const json_t *objects,
+    unsigned first, unsigned count, unsigned timeout_ms)
+{
+    return normalize_learn_rpm_property_statuses(read_object_values_rpm_group(
+        entry, objects, first, count, timeout_ms, 1));
+}
+
+static json_t *read_object_properties_rpm_group(
+    const discovery_entry_t *entry, const json_t *objects,
+    unsigned first, unsigned count, unsigned timeout_ms)
+{
+    return normalize_learn_rpm_property_statuses(read_object_values_rpm_group(
+        entry, objects, first, count, timeout_ms, 0));
+}
+
+static int append_object_name_read_property(
+    json_t *names, const discovery_entry_t *entry, const json_t *object,
+    unsigned timeout_ms)
+{
+    json_t *type = json_object_get((json_t *)object, "object_type");
+    json_t *instance = json_object_get((json_t *)object, "object_instance");
+    if (!json_is_integer(type) || !json_is_integer(instance)) return 0;
+    json_t *value = read_object_property(entry,
+        (uint32_t)json_integer_value(type),
+        (uint32_t)json_integer_value(instance),
+        PROP_OBJECT_NAME, BACNET_ARRAY_ALL, timeout_ms);
+    json_t *record = json_pack("{s:O,s:i,s:I,s:s}",
+        "object", (json_t *)object,
+        "property_id", (int)PROP_OBJECT_NAME,
+        "array_index", (json_int_t)BACNET_ARRAY_ALL,
+        "status", value ? "success" : "read_error");
+    if (record && value) {
+        if (json_object_set_new(record, "typed_value", value) != 0) {
+            json_decref(record);
+            return 0;
+        }
+    } else if (value) {
+        json_decref(value);
+    }
+    if (!record || json_array_append_new(names, record) != 0) {
+        if (record) json_decref(record);
+        return 0;
+    }
+    return 1;
+}
+
+static json_t *read_object_names(
+    const discovery_entry_t *entry, const json_t *objects,
+    int rpm_supported, int segmentation_transmit_supported,
+    unsigned local_max_apdu, unsigned timeout_ms, const char **strategy)
+{
+    if (strategy) *strategy = "unavailable";
+    size_t object_count = json_array_size(objects);
+    if (!entry || !json_is_array(objects) ||
+        object_count > BACNET_RPM_MAX_SPECS) return NULL;
+    json_t *names = json_array();
+    if (!names) return NULL;
+    if (object_count == 0u) return names;
+
+    if (!rpm_supported) {
+        if (strategy) *strategy = "individual_read_property";
+        for (size_t i = 0; i < object_count; ++i) {
+            if (!append_object_name_read_property(
+                    names, entry, json_array_get((json_t *)objects, i), timeout_ms)) {
+                json_decref(names);
+                return NULL;
+            }
+        }
+        return names;
+    }
+
+    /* The Niagara first-shot is segmented. The pinned upstream client helper
+     * advertises segmented-response acceptance and reassembles segmented ComplexACKs before the RPM decoder. */
+    if (segmentation_transmit_supported) {
+        json_t *single = read_object_name_rpm_group(
+            entry, objects, 0u, (unsigned)object_count, timeout_ms);
+        if (single) {
+            if (strategy) *strategy = "rpm_single_segmented";
+            json_decref(names);
+            return single;
+        }
+    }
+
+    if (strategy) *strategy = "rpm_apdu_groups";
+    unsigned negotiated = local_max_apdu < entry->max_apdu
+        ? local_max_apdu : entry->max_apdu;
+    unsigned group_size = negotiated / 50u;
+    if (group_size == 0u) group_size = 1u;
+    unsigned offset = 0u;
+    while (offset < object_count) {
+        unsigned current = group_size;
+        if (current > object_count - offset)
+            current = (unsigned)object_count - offset;
+        json_t *group = NULL;
+        for (;;) {
+            group = read_object_name_rpm_group(
+                entry, objects, offset, current, timeout_ms);
+            if (group) break;
+            if (current > 4u) {
+                current /= 2u;
+                if (current == 0u) current = 1u;
+                continue;
+            }
+            if (strategy) *strategy = "rpm_groups_with_individual_fallback";
+            for (unsigned i = 0; i < current; ++i) {
+                if (!append_object_name_read_property(names, entry,
+                        json_array_get((json_t *)objects, offset + i), timeout_ms)) {
+                    json_decref(names);
+                    return NULL;
+                }
+            }
+            break;
+        }
+        if (group) {
+            for (size_t i = 0; i < json_array_size(group); ++i) {
+                if (json_array_append(names, json_array_get(group, i)) != 0) {
+                    json_decref(group);
+                    json_decref(names);
+                    return NULL;
+                }
+            }
+            json_decref(group);
+        }
+        offset += current;
+        group_size = adaptive_rpm_group_size(negotiated, 1);
+    }
+    return names;
+}
+
+
+
+static int append_object_learn_properties_read_property(
+    json_t *values, const discovery_entry_t *entry,
+    const json_t *object, unsigned timeout_ms)
+{
+    json_t *type = json_object_get((json_t *)object, "object_type");
+    json_t *instance = json_object_get((json_t *)object, "object_instance");
+    if (!json_is_integer(type) || !json_is_integer(instance)) return 0;
+    uint32_t object_type = (uint32_t)json_integer_value(type);
+    uint32_t object_instance = (uint32_t)json_integer_value(instance);
+    uint32_t property_ids[2];
+    learn_discovery_property_ids(object_type, property_ids);
+
+    for (size_t i = 0; i < 2u; ++i) {
+        uint32_t property_id = property_ids[i];
+        json_t *value = read_object_property(entry, object_type,
+            object_instance, property_id, BACNET_ARRAY_ALL, timeout_ms);
+        json_t *record = json_pack("{s:O,s:i,s:I,s:s}",
+            "object", (json_t *)object,
+            "property_id", (int)property_id,
+            "array_index", (json_int_t)BACNET_ARRAY_ALL,
+            "status", value ? "success" : "read_error");
+        if (record && value) {
+            if (json_object_set_new(record, "typed_value", value) != 0) {
+                json_decref(record);
+                return 0;
+            }
+        } else if (value) {
+            json_decref(value);
+        }
+        if (!record || json_array_append_new(values, record) != 0) {
+            if (record) json_decref(record);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static json_t *read_learn_discovery_properties(
+    const discovery_entry_t *entry, const json_t *objects,
+    int rpm_supported, int segmentation_transmit_supported,
+    unsigned local_max_apdu, unsigned timeout_ms, const char **strategy)
+{
+    if (strategy) *strategy = "unavailable";
+    size_t object_count = json_array_size(objects);
+    if (!entry || !json_is_array(objects) ||
+        object_count > BACNET_RPM_MAX_SPECS) return NULL;
+
+    json_t *values = json_array();
+    if (!values) return NULL;
+    if (object_count == 0u) return values;
+    if (!rpm_supported) {
+        if (strategy) *strategy = "individual_read_property";
+        for (size_t i = 0; i < object_count; ++i) {
+            if (!append_object_learn_properties_read_property(
+                    values, entry, json_array_get((json_t *)objects, i), timeout_ms)) {
+                json_decref(values);
+                return NULL;
+            }
+        }
+        return values;
+    }
+
+    if (segmentation_transmit_supported) {
+        json_t *single = read_object_properties_rpm_group(
+            entry, objects, 0u, (unsigned)object_count, timeout_ms);
+        if (single) {
+            if (strategy) *strategy = "rpm_single_segmented";
+            json_decref(values);
+            return single;
+        }
+    }
+
+    if (strategy) *strategy = "rpm_apdu_groups";
+    unsigned negotiated = local_max_apdu < entry->max_apdu
+        ? local_max_apdu : entry->max_apdu;
+    unsigned group_size = negotiated / 50u;
+    if (group_size == 0u) group_size = 1u;
+    unsigned offset = 0u;
+    while (offset < object_count) {
+        unsigned current = group_size;
+        if (current > object_count - offset)
+            current = (unsigned)object_count - offset;
+        json_t *group = NULL;
+        for (;;) {
+            group = read_object_properties_rpm_group(
+                entry, objects, offset, current, timeout_ms);
+            if (group) break;
+            if (current > 4u) {
+                current /= 2u;
+                if (current == 0u) current = 1u;
+                continue;
+            }
+            if (strategy) *strategy = "rpm_groups_with_individual_fallback";
+            for (unsigned i = 0; i < current; ++i) {
+                if (!append_object_learn_properties_read_property(
+                        values, entry, json_array_get((json_t *)objects, offset + i),
+                        timeout_ms)) {
+                    json_decref(values);
+                    return NULL;
+                }
+            }
+            break;
+        }
+        if (group) {
+            for (size_t i = 0; i < json_array_size(group); ++i) {
+                if (json_array_append(values, json_array_get(group, i)) != 0) {
+                    json_decref(group);
+                    json_decref(values);
+                    return NULL;
+                }
+            }
+            json_decref(group);
+        }
+        offset += current;
+        group_size = adaptive_rpm_group_size(negotiated, 0);
+    }
+    return values;
+}
+
+static int add_discovery_evidence(
+    json_t *evidence,
+    const char *id,
+    const char *field,
+    const char *source,
+    const json_t *typed_value)
+{
+    if (!evidence || !id || !field || !source || !json_is_object(typed_value)) {
+        return 0;
+    }
+    json_t *value = json_object_get((json_t *)typed_value, "value");
+    char *serialized = NULL;
+    const char *text_value = NULL;
+    if (json_is_string(value)) {
+        text_value = json_string_value(value);
+    } else {
+        serialized = json_dumps(value, JSON_COMPACT | JSON_ENSURE_ASCII);
+        text_value = serialized;
+    }
+    if (!value || json_is_null(value) || !text_value || !*text_value) {
+        free(serialized);
+        return 1; /* A successful read with an empty value is not identity evidence. */
+    }
+    char evidence_id[96];
+    int written = snprintf(evidence_id, sizeof(evidence_id), "bacnet.%s.%s", id, source);
+    if (written < 0 || (size_t)written >= sizeof(evidence_id)) {
+        free(serialized);
+        return 0;
+    }
+    json_t *item = json_pack("{s:s,s:s,s:s,s:s}",
+        "id", evidence_id, "field", field, "value", text_value, "source", source);
+    free(serialized);
+    if (!item) return 0;
+    int ok = json_array_append_new(evidence, item) == 0;
+    return ok;
+}
+
+static json_t *discover_device_properties(
+    const discovery_entry_t *entry,
+    unsigned timeout_ms)
+{
+    static const struct {
+        const char *key;
+        uint32_t property_id;
+        BACNET_ARRAY_INDEX array_index;
+    } requested[] = {
+        { "object_name", 77u, BACNET_ARRAY_ALL },
+        { "object_list_count", 76u, 0u },
+        { "protocol_services_supported", 97u, BACNET_ARRAY_ALL },
+        { "vendor_name", 121u, BACNET_ARRAY_ALL },
+        { "model_name", 70u, BACNET_ARRAY_ALL },
+        { "firmware_revision", 44u, BACNET_ARRAY_ALL },
+        { "application_software_version", 12u, BACNET_ARRAY_ALL }
+    };
+    json_t *properties = json_object();
+    if (!properties) return NULL;
+    for (size_t i = 0; i < sizeof(requested) / sizeof(requested[0]); ++i) {
+        json_t *value = read_discovery_property(
+            entry, requested[i].property_id, requested[i].array_index, timeout_ms);
+        if (value) {
+            if (json_object_set_new(properties, requested[i].key, value) != 0) {
+                json_decref(properties);
+                return NULL;
+            }
+        }
+    }
+    return properties;
+}
+
 static json_t *make_bacnet_discovery_observation(
     const worker_t *w,
     const discovery_entry_t *entry,
     const char *protocol_address,
-    uint64_t observed_at_unix_ms)
+    uint64_t observed_at_unix_ms,
+    const json_t *properties)
 {
     char observation_id[37];
-    char vendor_value[16], object_identifier[24];
+    char vendor_value[16];
     if (!make_uuid(observation_id)) return NULL;
     int vendor_length = snprintf(vendor_value, sizeof(vendor_value), "%u",
         (unsigned)entry->vendor_id);
-    int object_length = snprintf(object_identifier, sizeof(object_identifier), "device:%u",
-        (unsigned)entry->device_instance);
-    if (vendor_length < 0 || (size_t)vendor_length >= sizeof(vendor_value) ||
-        object_length < 0 || (size_t)object_length >= sizeof(object_identifier)) return NULL;
+    if (vendor_length < 0 || (size_t)vendor_length >= sizeof(vendor_value)) return NULL;
 
     json_t *observation = json_object();
     json_t *evidence = json_array();
     json_t *vendor_evidence = json_object();
-    json_t *object_evidence = json_object();
-    if (!observation || !evidence || !vendor_evidence || !object_evidence) {
+    if (!observation || !evidence || !vendor_evidence) {
         if (observation) json_decref(observation);
         if (evidence) json_decref(evidence);
         if (vendor_evidence) json_decref(vendor_evidence);
-        if (object_evidence) json_decref(object_evidence);
         return NULL;
     }
 
@@ -389,15 +1489,49 @@ static json_t *make_bacnet_discovery_observation(
             json_string("bacnet.i_am")) == 0;
     if (ok) ok = json_array_append(evidence, vendor_evidence) == 0;
     json_decref(vendor_evidence);
-    int object_ok =
-        json_object_set_new(object_evidence, "id", json_string("bacnet.object_identifier")) == 0
-        && json_object_set_new(object_evidence, "field",
-            json_string("object_identifier")) == 0
-        && json_object_set_new(object_evidence, "value", json_string(object_identifier)) == 0
-        && json_object_set_new(object_evidence, "source",
-            json_string("bacnet.i_am")) == 0;
-    if (ok) ok = object_ok && json_array_append(evidence, object_evidence) == 0;
-    json_decref(object_evidence);
+
+    static const struct {
+        const char *key;
+        const char *id;
+        const char *field;
+    } evidence_fields[] = {
+        { "object_name", "object_name", "object_name" },
+        { "object_list_count", "object_list_count", "object_list_count" },
+        { "protocol_services_supported", "protocol_services_supported", "protocol_services_supported" },
+        { "vendor_name", "vendor_name", "manufacturer" },
+        { "model_name", "model_name", "model" },
+        { "firmware_revision", "firmware_revision", "firmware" },
+        { "application_software_version", "application_software_version", "application_software_version" }
+    };
+    for (size_t i = 0; ok && properties &&
+         i < sizeof(evidence_fields) / sizeof(evidence_fields[0]); ++i) {
+        json_t *typed_value = json_object_get((json_t *)properties, evidence_fields[i].key);
+        if (typed_value) {
+            ok = add_discovery_evidence(evidence, evidence_fields[i].id,
+                evidence_fields[i].field, "bacnet.read_property", typed_value);
+        }
+    }
+    json_t *object_name = properties
+        ? json_object_get((json_t *)properties, "object_name") : NULL;
+    json_t *character_set = object_name
+        ? json_object_get(object_name, "character_set") : NULL;
+    if (ok && json_is_integer(character_set)) {
+        char charset_value[16];
+        int n = snprintf(charset_value, sizeof(charset_value), "%lld",
+            (long long)json_integer_value(character_set));
+        if (n < 0 || (size_t)n >= sizeof(charset_value)) {
+            ok = 0;
+        } else {
+            json_t *charset_typed = json_pack("{s:s,s:s}",
+                "value_type", "unsigned", "value", charset_value);
+            if (!charset_typed) ok = 0;
+            else {
+                ok = add_discovery_evidence(evidence, "object_name_character_set",
+                    "character_set", "bacnet.read_property", charset_typed);
+                json_decref(charset_typed);
+            }
+        }
+    }
 
     if (ok) {
         ok =
@@ -502,6 +1636,8 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u, "%02X", entry->source.mac[j]);
         for (unsigned j = 0; j < entry->source.len && j < MAX_MAC_LEN; ++j)
             snprintf(adr_hex + j * 2u, sizeof(adr_hex) - j * 2u, "%02X", entry->source.adr[j]);
+        json_t *properties = entry->source.mac_len == 6u
+            ? discover_device_properties(entry, (unsigned)timeout) : NULL;
         json_t *device = json_pack("{s:i,s:i,s:i,s:i,s:i,s:s,s:i,s:s,s:b}",
             "device_instance", (int)entry->device_instance,
             "max_apdu", (int)entry->max_apdu,
@@ -512,6 +1648,17 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
             "source_mac_length", (int)entry->source.mac_len,
             "source_address_hex", adr_hex,
             "address_conflict", entry->address_conflict != 0);
+        if (device && properties &&
+            json_object_set(device, "properties", properties) != 0) {
+            json_decref(device);
+            json_decref(properties);
+            json_decref(devices);
+            json_decref(observations);
+            *kind = "discover_error";
+            return error_payload("OUT_OF_MEMORY",
+                "Unable to attach Niagara-compatible Device properties");
+        }
+        if (properties) json_decref(properties);
         if (!device || json_array_append_new(devices, device) != 0) {
             if (device) json_decref(device);
             json_decref(devices);
@@ -543,7 +1690,9 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
                 "BACnet/IP discovery source address or wall-clock timestamp is invalid");
         }
         json_t *observation = make_bacnet_discovery_observation(
-            w, entry, protocol_address, (uint64_t)observed_seconds * 1000u);
+            w, entry, protocol_address, (uint64_t)observed_seconds * 1000u,
+            json_array_get(devices, json_array_size(devices) - 1) ?
+                json_object_get(json_array_get(devices, json_array_size(devices) - 1), "properties") : NULL);
         if (!observation || json_array_append(observations, observation) != 0) {
             if (observation) json_decref(observation);
             json_decref(devices);
@@ -562,67 +1711,1585 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
         "complete", !discovery_overflow, "overflow", discovery_overflow != 0);
 }
 
-static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
-    json_int_t dev,obj,inst,prop,timeout,array_index_value;
-    BACNET_ARRAY_INDEX array_index = BACNET_ARRAY_ALL;
-    BACNET_ADDRESS target={0};
-    const char *host=strval(p,"host");
-    const char *purpose=strval(p,"purpose");
-    int config_read = purpose && strcmp(purpose, "config") == 0;
-    if (purpose && strcmp(purpose, "config") != 0 && strcmp(purpose, "point") != 0) {
-        *kind="read_error";
-        return error_payload("INVALID_READ_PURPOSE","purpose must be point or config");
+
+/* Niagara BacnetDiscoverSchedulesJob: enumerate the Device Object_List,
+ * retain Schedule (17) and Calendar (6), and read the revision-specific
+ * discovery properties. This remains separate from Point Learn. */
+static json_t *read_schedule_discovery_property(
+    const discovery_entry_t *entry, uint32_t object_type,
+    uint32_t object_instance, uint32_t property_id, unsigned timeout_ms)
+{
+    uint8_t raw[MAX_VALUE_BYTES];
+    size_t raw_length = 0u;
+    if (!read_object_property_raw(entry, object_type, object_instance,
+            property_id, BACNET_ARRAY_ALL, timeout_ms,
+            raw, sizeof(raw), &raw_length)) return NULL;
+    json_t *decoded = NULL;
+    if (object_type == OBJECT_SCHEDULE &&
+        property_id == PROP_WEEKLY_SCHEDULE) {
+        decoded = avic_bacnet_decode_weekly_schedule_property(raw, raw_length);
+    } else {
+        decoded = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
     }
-    json_t *array_index_json = json_object_get(p, "array_index");
+    if (decoded && json_is_object(decoded)) json_object_del(decoded, "raw_hex");
+    return decoded;
+}
+
+static json_t *do_discover_schedules(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, timeout_value, offset_value, limit_value;
+    const discovery_entry_t *entry = NULL;
+    if (!valid_schedule_discovery_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms ||
+        !intval(payload, "offset", &offset_value) ||
+        offset_value < 0 || offset_value > 4096 ||
+        !intval(payload, "limit", &limit_value) ||
+        limit_value < 1 || limit_value > 32) {
+        *kind = "schedule_discovery_error";
+        return error_payload("INVALID_SCHEDULE_DISCOVERY",
+            "Expected device_instance and configured timeout_ms");
+    }
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "schedule_discovery_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "Schedule discovery requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "schedule_discovery_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Schedule discovery requires a previously discovered, unambiguous BACnet device");
+    }
+
+    json_t *revision_value = read_discovery_property(
+        entry, PROP_PROTOCOL_REVISION, BACNET_ARRAY_ALL, (unsigned)timeout_value);
+    json_t *revision_json = revision_value
+        ? json_object_get(revision_value, "value") : NULL;
+    if (!json_is_integer(revision_json)) {
+        if (revision_value) json_decref(revision_value);
+        *kind = "schedule_discovery_error";
+        return error_payload("PROTOCOL_REVISION_READ_FAILED",
+            "Niagara Schedule discovery requires the Device Protocol_Revision");
+    }
+    json_int_t revision = json_integer_value(revision_json);
+    json_decref(revision_value);
+    if (revision < 0 || revision > 255) {
+        *kind = "schedule_discovery_error";
+        return error_payload("PROTOCOL_REVISION_OUT_OF_RANGE",
+            "Device Protocol_Revision is outside the supported BACnet range");
+    }
+
+    json_t *count_value = read_object_property(entry, OBJECT_DEVICE,
+        entry->device_instance, PROP_OBJECT_LIST, 0u, (unsigned)timeout_value);
+    json_t *count_json = count_value ? json_object_get(count_value, "value") : NULL;
+    if (!json_is_integer(count_json)) {
+        if (count_value) json_decref(count_value);
+        *kind = "schedule_discovery_error";
+        return error_payload("OBJECT_LIST_COUNT_READ_FAILED",
+            "Schedule discovery requires a valid Device Object_List array count");
+    }
+    json_int_t object_count = json_integer_value(count_json);
+    json_decref(count_value);
+    if (object_count < 0 || object_count > 4096) {
+        *kind = "schedule_discovery_error";
+        return error_payload("OBJECT_LIST_COUNT_OUT_OF_RANGE",
+            "Device Object_List count exceeds the bounded 4096-object worker limit");
+    }
+
+    json_t *objects = json_array();
+    if (!objects) {
+        *kind = "schedule_discovery_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule discovery results");
+    }
+    size_t schedules = 0u, calendars = 0u, property_errors = 0u;
+    if (offset_value > object_count) {
+        json_decref(objects);
+        *kind = "schedule_discovery_error";
+        return error_payload("SCHEDULE_OFFSET_OUT_OF_RANGE",
+            "Schedule discovery offset exceeds Device Object_List count");
+    }
+    json_int_t end_index = offset_value + limit_value;
+    if (end_index > object_count) end_index = object_count;
+    for (json_int_t index = offset_value + 1; index <= end_index; ++index) {
+        json_t *object_value = read_object_property(entry, OBJECT_DEVICE,
+            entry->device_instance, PROP_OBJECT_LIST, (BACNET_ARRAY_INDEX)index,
+            (unsigned)timeout_value);
+        json_t *identifier = object_value
+            ? json_object_get(object_value, "value") : NULL;
+        json_t *type_json = identifier ? json_object_get(identifier, "object_type") : NULL;
+        json_t *instance_json = identifier ? json_object_get(identifier, "instance") : NULL;
+        if (!json_is_integer(type_json) || !json_is_integer(instance_json)) {
+            if (object_value) json_decref(object_value);
+            continue;
+        }
+        json_int_t object_type = json_integer_value(type_json);
+        json_int_t object_instance = json_integer_value(instance_json);
+        json_decref(object_value);
+        if (object_type != OBJECT_SCHEDULE && object_type != OBJECT_CALENDAR) continue;
+
+        const uint32_t schedule_ids[] = {
+            PROP_SCHEDULE_DEFAULT, PROP_PRESENT_VALUE,
+            PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES, PROP_DESCRIPTION
+        };
+        const uint32_t legacy_ids[] = {
+            PROP_PRESENT_VALUE, PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
+            PROP_DESCRIPTION
+        };
+        const uint32_t calendar_ids[] = { PROP_DESCRIPTION };
+        const uint32_t *property_ids = calendar_ids;
+        size_t property_count = sizeof(calendar_ids) / sizeof(calendar_ids[0]);
+        if (object_type == OBJECT_SCHEDULE) {
+            if (revision >= 4) {
+                property_ids = schedule_ids;
+                property_count = sizeof(schedule_ids) / sizeof(schedule_ids[0]);
+            } else {
+                property_ids = legacy_ids;
+                property_count = sizeof(legacy_ids) / sizeof(legacy_ids[0]);
+            }
+        }
+
+        json_t *properties = json_array();
+        if (!properties) {
+            json_decref(objects);
+            *kind = "schedule_discovery_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule properties");
+        }
+        for (size_t p = 0; p < property_count; ++p) {
+            uint32_t property_id = property_ids[p];
+            json_t *typed = read_schedule_discovery_property(entry,
+                (uint32_t)object_type, (uint32_t)object_instance,
+                property_id, (unsigned)timeout_value);
+            json_t *record = json_pack("{s:i,s:s}",
+                "property_id", (int)property_id,
+                "status", typed ? "success" : "read_error");
+            if (record && typed &&
+                json_object_set_new(record, "typed_value", typed) != 0) {
+                json_decref(record);
+                record = NULL;
+            } else if (!record && typed) {
+                json_decref(typed);
+            }
+            if (!record || json_array_append_new(properties, record) != 0) {
+                if (record) json_decref(record);
+                json_decref(properties);
+                json_decref(objects);
+                *kind = "schedule_discovery_error";
+                return error_payload("OUT_OF_MEMORY", "Unable to append Schedule property");
+            }
+            if (!json_is_string(json_object_get(record, "status")) ||
+                strcmp(json_string_value(json_object_get(record, "status")), "success") != 0) {
+                property_errors++;
+            }
+        }
+
+        json_t *name = read_object_property(entry, (uint32_t)object_type,
+            (uint32_t)object_instance, PROP_OBJECT_NAME, BACNET_ARRAY_ALL,
+            (unsigned)timeout_value);
+        json_t *item = json_pack("{s:i,s:I,s:o}",
+            "object_type", (int)object_type,
+            "object_instance", (json_int_t)object_instance,
+            "properties", properties);
+        if (!item) {
+            if (name) json_decref(name);
+            json_decref(objects);
+            *kind = "schedule_discovery_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to build Schedule candidate");
+        }
+        if (name) {
+            if (json_object_set_new(item, "name", name) != 0) {
+                json_decref(item); json_decref(objects);
+                *kind = "schedule_discovery_error";
+                return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule name");
+            }
+        }
+        if (json_array_append_new(objects, item) != 0) {
+            json_decref(item); json_decref(objects);
+            *kind = "schedule_discovery_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append Schedule candidate");
+        }
+        if (object_type == OBJECT_SCHEDULE) schedules++; else calendars++;
+    }
+
+    json_t *result = json_pack("{s:i,s:i,s:i,s:I,s:I,s:I,s:I,s:I,s:I,s:b,s:o}",
+        "device_instance", (int)device_value,
+        "protocol_revision", (int)revision,
+        "object_count", (int)object_count,
+        "page_offset", (json_int_t)offset_value,
+        "page_limit", (json_int_t)limit_value,
+        "scanned_count", (json_int_t)(end_index - offset_value),
+        "next_offset", (json_int_t)end_index,
+        "schedule_count", (json_int_t)schedules,
+        "calendar_count", (json_int_t)calendars,
+        "complete", end_index >= object_count,
+        "objects", objects);
+    if (!result) {
+        json_decref(objects);
+        *kind = "schedule_discovery_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build Schedule discovery response");
+    }
+    json_object_set_new(result, "property_error_count",
+        json_integer((json_int_t)property_errors));
+    *kind = "schedule_discovery_result";
+    return result;
+}
+
+
+static int valid_schedule_detail_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "object_instance", "timeout_ms",
+        "exception_offset", "exception_limit"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+/* Niagara expands a selected Schedule after the manager list is populated.
+ * Keep the potentially large weekly/exception values out of list responses. */
+static json_t *do_read_schedule_details(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, object_value, timeout_value;
+    json_int_t exception_offset, exception_limit;
+    const discovery_entry_t *entry = NULL;
+    if (!valid_schedule_detail_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_instance", &object_value) ||
+        object_value < 0 || object_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms ||
+        !intval(payload, "exception_offset", &exception_offset) ||
+        exception_offset < 0 || exception_offset > 512 ||
+        !intval(payload, "exception_limit", &exception_limit) ||
+        exception_limit < 1 || exception_limit > 16) {
+        *kind = "schedule_details_error";
+        return error_payload("INVALID_SCHEDULE_DETAILS",
+            "Expected device_instance, Schedule object_instance and configured timeout_ms");
+    }
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "schedule_details_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "Schedule detail read requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "schedule_details_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Schedule detail read requires a previously discovered, unambiguous device");
+    }
+
+    /* Niagara reads Schedule_Default on protocol revision 4 and newer.
+     * Keep the legacy boundary explicit: older devices must not be sent an
+     * unsupported property request. */
+    json_t *revision_value = read_discovery_property(
+        entry, PROP_PROTOCOL_REVISION, BACNET_ARRAY_ALL, (unsigned)timeout_value);
+    json_t *revision_json = revision_value
+        ? json_object_get(revision_value, "value") : NULL;
+    if (!json_is_integer(revision_json) ||
+        json_integer_value(revision_json) < 0 ||
+        json_integer_value(revision_json) > 255) {
+        if (revision_value) json_decref(revision_value);
+        *kind = "schedule_details_error";
+        return error_payload("PROTOCOL_REVISION_READ_FAILED",
+            "Schedule detail expansion requires Device Protocol_Revision");
+    }
+    json_int_t protocol_revision = json_integer_value(revision_json);
+    json_decref(revision_value);
+
+    json_t *schedule_default = protocol_revision >= 4
+        ? read_schedule_discovery_property(entry, OBJECT_SCHEDULE,
+            (uint32_t)object_value, PROP_SCHEDULE_DEFAULT,
+            (unsigned)timeout_value)
+        : NULL;
+    json_t *weekly = read_schedule_discovery_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_WEEKLY_SCHEDULE, (unsigned)timeout_value);
+    json_t *exception_count_value = read_object_property(entry,
+        OBJECT_SCHEDULE, (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
+        0u, (unsigned)timeout_value);
+    json_t *exception_count_json = exception_count_value
+        ? json_object_get(exception_count_value, "value") : NULL;
+    if (!json_is_integer(exception_count_json)) {
+        if (schedule_default) json_decref(schedule_default);
+        if (weekly) json_decref(weekly);
+        if (exception_count_value) json_decref(exception_count_value);
+        *kind = "schedule_details_error";
+        return error_payload("EXCEPTION_SCHEDULE_COUNT_READ_FAILED",
+            "Niagara Schedule expansion requires Exception_Schedule array index zero");
+    }
+    json_int_t exception_count = json_integer_value(exception_count_json);
+    json_decref(exception_count_value);
+    if (exception_count < 0 || exception_count > 512 ||
+        exception_offset > exception_count) {
+        if (schedule_default) json_decref(schedule_default);
+        if (weekly) json_decref(weekly);
+        *kind = "schedule_details_error";
+        return error_payload("EXCEPTION_SCHEDULE_COUNT_OUT_OF_RANGE",
+            "Exception_Schedule count or requested offset exceeds the bounded range");
+    }
+    json_t *events = json_array();
+    if (!events) {
+        if (schedule_default) json_decref(schedule_default);
+        if (weekly) json_decref(weekly);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Exception_Schedule page");
+    }
+    json_int_t exception_end = exception_offset + exception_limit;
+    if (exception_end > exception_count) exception_end = exception_count;
+    for (json_int_t index = exception_offset + 1; index <= exception_end; ++index) {
+        uint8_t raw[MAX_VALUE_BYTES];
+        size_t raw_length = 0u;
+        json_t *typed = NULL;
+        if (read_object_property_raw(entry, OBJECT_SCHEDULE,
+                (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
+                (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
+                raw, sizeof(raw), &raw_length)) {
+            typed = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
+            if (typed && json_is_object(typed)) json_object_del(typed, "raw_hex");
+        }
+        json_t *event = json_pack("{s:i,s:s}",
+            "array_index", (int)index,
+            "status", typed ? "success" : "read_error");
+        if (event && typed && json_object_set_new(event, "typed_value", typed) != 0) {
+            json_decref(event); event = NULL;
+        } else if (!event && typed) {
+            json_decref(typed);
+        }
+        if (!event || json_array_append_new(events, event) != 0) {
+            if (event) json_decref(event);
+            if (schedule_default) json_decref(schedule_default);
+            if (weekly) json_decref(weekly);
+            json_decref(events);
+            *kind = "schedule_details_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append Exception_Schedule event");
+        }
+    }
+    json_t *default_record = json_pack("{s:i,s:s}",
+        "property_id", (int)PROP_SCHEDULE_DEFAULT,
+        "status", protocol_revision < 4 ? "not_supported"
+            : (schedule_default ? "success" : "read_error"));
+    if (!default_record) {
+        if (schedule_default) json_decref(schedule_default);
+        if (weekly) json_decref(weekly);
+        json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule_Default record");
+    }
+    if (schedule_default &&
+        json_object_set_new(default_record, "typed_value", schedule_default) != 0) {
+        json_decref(default_record);
+        if (weekly) json_decref(weekly);
+        json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule_Default value");
+    }
+
+    json_t *weekly_record = json_pack("{s:i,s:s}",
+        "property_id", (int)PROP_WEEKLY_SCHEDULE,
+        "status", weekly ? "success" : "read_error");
+    if (!weekly_record) {
+        json_decref(default_record);
+        if (weekly) json_decref(weekly);
+        json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Weekly_Schedule record");
+    }
+    if (weekly && json_object_set_new(weekly_record, "typed_value", weekly) != 0) {
+        json_decref(default_record); json_decref(weekly_record); json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to attach Weekly_Schedule value");
+    }
+
+    json_t *present_value = read_schedule_discovery_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_PRESENT_VALUE, (unsigned)timeout_value);
+    json_t *present_record = json_pack("{s:i,s:s}",
+        "property_id", (int)PROP_PRESENT_VALUE,
+        "status", present_value ? "success" : "read_error");
+    if (!present_record) {
+        if (present_value) json_decref(present_value);
+        json_decref(default_record); json_decref(weekly_record); json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule Present_Value record");
+    }
+    if (present_value &&
+        json_object_set_new(present_record, "typed_value", present_value) != 0) {
+        json_decref(present_record); json_decref(default_record);
+        json_decref(weekly_record); json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule Present_Value");
+    }
+
+    json_t *references = read_schedule_discovery_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES, (unsigned)timeout_value);
+    json_t *reference_record = json_pack("{s:i,s:s}",
+        "property_id", (int)PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
+        "status", references ? "success" : "read_error");
+    if (!reference_record) {
+        if (references) json_decref(references);
+        json_decref(default_record); json_decref(weekly_record);
+        json_decref(present_record); json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule reference-list record");
+    }
+    if (references &&
+        json_object_set_new(reference_record, "typed_value", references) != 0) {
+        json_decref(reference_record); json_decref(default_record);
+        json_decref(weekly_record); json_decref(present_record); json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule reference list");
+    }
+    json_t *result = json_pack("{s:i,s:i,s:i,s:o,s:o,s:o,s:o,s:i,s:i,s:i,s:b,s:o}",
+        "device_instance", (int)device_value,
+        "object_instance", (int)object_value,
+        "protocol_revision", (int)protocol_revision,
+        "schedule_default", default_record,
+        "present_value", present_record,
+        "weekly_schedule", weekly_record,
+        "reference_list", reference_record,
+        "exception_count", (int)exception_count,
+        "exception_offset", (int)exception_offset,
+        "exception_next_offset", (int)exception_end,
+        "exception_complete", exception_end >= exception_count,
+        "exception_events", events);
+    if (!result) {
+        json_decref(default_record);
+        json_decref(present_record);
+        json_decref(weekly_record);
+        json_decref(reference_record);
+        json_decref(events);
+        *kind = "schedule_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build Schedule detail response");
+    }
+    *kind = "schedule_details_result";
+    return result;
+}
+
+
+static int valid_calendar_detail_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "object_instance", "timeout_ms", "offset", "limit"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static json_t *do_read_calendar_details(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, object_value, timeout_value, offset_value, limit_value;
+    const discovery_entry_t *entry = NULL;
+    if (!valid_calendar_detail_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_instance", &object_value) ||
+        object_value < 0 || object_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms ||
+        !intval(payload, "offset", &offset_value) ||
+        offset_value < 0 || offset_value > 512 ||
+        !intval(payload, "limit", &limit_value) ||
+        limit_value < 1 || limit_value > 16) {
+        *kind = "calendar_details_error";
+        return error_payload("INVALID_CALENDAR_DETAILS",
+            "Expected bounded Calendar Date_List page request");
+    }
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "calendar_details_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "Calendar detail read requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "calendar_details_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Calendar detail read requires a previously discovered, unambiguous device");
+    }
+    json_t *count_value = read_object_property(entry, OBJECT_CALENDAR,
+        (uint32_t)object_value, PROP_DATE_LIST, 0u, (unsigned)timeout_value);
+    json_t *count_json = count_value ? json_object_get(count_value, "value") : NULL;
+    if (!json_is_integer(count_json)) {
+        if (count_value) json_decref(count_value);
+        *kind = "calendar_details_error";
+        return error_payload("DATE_LIST_COUNT_READ_FAILED",
+            "Calendar expansion requires Date_List array index zero");
+    }
+    json_int_t entry_count = json_integer_value(count_json);
+    json_decref(count_value);
+    if (entry_count < 0 || entry_count > 512 || offset_value > entry_count) {
+        *kind = "calendar_details_error";
+        return error_payload("DATE_LIST_COUNT_OUT_OF_RANGE",
+            "Calendar Date_List count or requested offset exceeds the bounded range");
+    }
+    json_t *entries = json_array();
+    if (!entries) {
+        *kind = "calendar_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Calendar Date_List page");
+    }
+    json_int_t end_index = offset_value + limit_value;
+    if (end_index > entry_count) end_index = entry_count;
+    for (json_int_t index = offset_value + 1; index <= end_index; ++index) {
+        uint8_t raw[MAX_VALUE_BYTES];
+        size_t raw_length = 0u;
+        json_t *typed = NULL;
+        if (read_object_property_raw(entry, OBJECT_CALENDAR,
+                (uint32_t)object_value, PROP_DATE_LIST,
+                (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
+                raw, sizeof(raw), &raw_length)) {
+            typed = avic_bacnet_decode_application_value(raw, raw_length);
+            if (typed && json_is_object(typed)) json_object_del(typed, "raw_hex");
+        }
+        json_t *record = json_pack("{s:i,s:s}",
+            "array_index", (int)index,
+            "status", typed ? "success" : "read_error");
+        if (record && typed && json_object_set_new(record, "typed_value", typed) != 0) {
+            json_decref(record); record = NULL;
+        } else if (!record && typed) {
+            json_decref(typed);
+        }
+        if (!record || json_array_append_new(entries, record) != 0) {
+            if (record) json_decref(record);
+            json_decref(entries);
+            *kind = "calendar_details_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append Calendar Date_List entry");
+        }
+    }
+    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:i,s:b,s:o}",
+        "device_instance", (int)device_value,
+        "object_instance", (int)object_value,
+        "entry_count", (int)entry_count,
+        "entry_offset", (int)offset_value,
+        "entry_next_offset", (int)end_index,
+        "entry_complete", end_index >= entry_count,
+        "entries", entries);
+    if (!result) {
+        json_decref(entries);
+        *kind = "calendar_details_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build Calendar Date_List response");
+    }
+    *kind = "calendar_details_result";
+    return result;
+}
+
+static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, type_value, instance_value, property_value, timeout_value;
+    json_int_t array_index_value = (json_int_t)BACNET_ARRAY_ALL;
+    BACNET_ARRAY_INDEX array_index = BACNET_ARRAY_ALL;
+    const discovery_entry_t *entry = NULL;
+    json_t *array_index_json = json_object_get(payload, "array_index");
     if (array_index_json) {
         if (!json_is_integer(array_index_json)) {
-            *kind="read_error";
-            return error_payload("INVALID_READ","array_index must be an integer in the BACnet unsigned 32-bit range");
+            *kind = "read_error";
+            return error_payload("INVALID_READ",
+                "array_index must be an integer in the BACnet unsigned 32-bit range");
         }
         array_index_value = json_integer_value(array_index_json);
         if (array_index_value < 0 || (uint64_t)array_index_value > UINT32_MAX) {
-            *kind="read_error";
-            return error_payload("INVALID_READ","array_index is outside the BACnet unsigned 32-bit range");
+            *kind = "read_error";
+            return error_payload("INVALID_READ",
+                "array_index is outside the BACnet unsigned 32-bit range");
         }
         array_index = (BACNET_ARRAY_INDEX)(uint32_t)array_index_value;
     }
-    if(!valid_bacnet_read_keys(p)||!host||strcmp(host,w->host)||!intval(p,"device_instance",&dev)||dev!=(json_int_t)w->device_instance||
-       !intval(p,"object_type",&obj)||obj<0||obj>=MAX_BACNET_OBJECT_TYPE||
-       !intval(p,"object_instance",&inst)||inst<0||inst>BACNET_MAX_INSTANCE||
-       !intval(p,"property_id",&prop)||prop<0||prop>=MAX_BACNET_PROPERTY_ID||
-       !intval(p,"timeout_ms",&timeout)||timeout<100||timeout>30000||(unsigned)timeout!=w->timeout_ms||
-       !parse_ipv4(w->host,w->port,&target)){
-        *kind="read_error";return error_payload("INVALID_READ","BACnet ReadProperty parameters are invalid or outside worker scope");
+    if (!valid_bacnet_read_keys(payload)
+        || !intval(payload, "device_instance", &device_value)
+        || device_value < 0 || device_value > BACNET_MAX_INSTANCE
+        || !intval(payload, "object_type", &type_value)
+        || type_value < 0 || type_value >= MAX_BACNET_OBJECT_TYPE
+        || !intval(payload, "object_instance", &instance_value)
+        || instance_value < 0 || instance_value > BACNET_MAX_INSTANCE
+        || !intval(payload, "property_id", &property_value)
+        || property_value < 0 || property_value >= MAX_BACNET_PROPERTY_ID
+        || !intval(payload, "timeout_ms", &timeout_value)
+        || timeout_value < 100 || timeout_value > 30000
+        || (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "read_error";
+        return error_payload("INVALID_READ",
+            "BACnet ReadProperty parameters are invalid or outside worker scope");
     }
-    read_target=target; read_state=0; read_data_length=0; read_invoke_id=0;
-    expected_object_type=(uint32_t)obj; expected_object_instance=(uint32_t)inst;
-    expected_property_id=(uint32_t)prop; expected_array_index=(uint32_t)array_index;
-    read_error_class=read_error_code=read_abort_reason=read_reject_reason=0;
-    address_add(w->device_instance,MAX_APDU,&target);
-    address_set_device_TTL(w->device_instance,0u,true);
-    read_invoke_id=Send_Read_Property_Request(w->device_instance,(BACNET_OBJECT_TYPE)obj,
-        (uint32_t)inst,(BACNET_PROPERTY_ID)prop,array_index);
-    if(!read_invoke_id){*kind="read_error";return error_payload("SEND_FAILED","BACnet stack could not allocate or send ReadProperty");}
-    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
-    uint64_t maintenance_ms = 0;
+
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "read_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "ReadProperty requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "read_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "ReadProperty requires a previously discovered, unambiguous BACnet device");
+    }
+
+    uint8_t raw[MAX_VALUE_BYTES];
+    size_t raw_length = 0u;
+    if (!read_object_property_raw(
+            entry, (uint32_t)type_value, (uint32_t)instance_value,
+            (uint32_t)property_value, array_index, (unsigned)timeout_value,
+            raw, sizeof(raw), &raw_length)) {
+        *kind = "read_error";
+        return error_payload("READ_PROPERTY_FAILED",
+            "BACnet ReadProperty failed, timed out, or returned no application data");
+    }
+    json_t *decoded = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
+    if (!decoded) {
+        *kind = "read_error";
+        return error_payload("UNSUPPORTED_OR_MALFORMED_APPLICATION_DATA",
+            "ReadProperty ACK did not contain supported BACnet application data");
+    }
+
+    int delivery = avic_bacnet_telemetry_publish_read(
+        w->telemetry, (uint32_t)device_value, (uint32_t)type_value,
+        (uint32_t)instance_value, (uint32_t)property_value,
+        (uint32_t)array_index, decoded, 0u);
+    if (delivery < 0) {
+        json_decref(decoded);
+        *kind = "read_error";
+        return error_payload("TELEMETRY_INGRESS_REJECTED",
+            "BACnet value decoded but trusted Station Runtime rejected the telemetry batch");
+    }
+
+    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:I,s:i,s:o,s:s}",
+        "device_instance", (int)device_value,
+        "object_type", (int)type_value,
+        "object_instance", (int)instance_value,
+        "property_id", (int)property_value,
+        "array_index", (json_int_t)array_index,
+        "application_data_length", (int)raw_length,
+        "typed_value", decoded,
+        "telemetry_delivery",
+        delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped"));
+    if (!result) {
+        json_decref(decoded);
+        *kind = "read_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build ReadProperty result");
+    }
+    *kind = "read_result";
+    return result;
+}
+
+/* Stage 1 of Niagara Point Manager discovery: enumerate Device.Object_List.
+ * Niagara treats an unreadable Object_List as a failed discovery job; never
+ * publish a partial object inventory as a successful result. */
+
+static int valid_poll_batch_keys(json_t *payload) {
+    static const char *const allowed[] = {
+        "device_instance", "items", "use_rpm", "timeout_ms"
+    };
+    return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static int valid_poll_batch_item(json_t *item) {
+    static const char *const allowed[] = {
+        "point_id", "object_type", "object_instance", "property_id", "array_index"
+    };
+    return json_is_object(item) &&
+        object_has_only_keys(item, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+/* One PollList is scoped to one remote Device Instance. Rust owns scheduling,
+ * APDU adaptation and RPM capability; this command only executes the selected
+ * transport strategy and returns one correlated result per requested point. */
+static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, timeout_value;
+    json_t *items = json_object_get(payload, "items");
+    json_t *use_rpm_json = json_object_get(payload, "use_rpm");
+    if (!valid_poll_batch_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms ||
+        !json_is_boolean(use_rpm_json) ||
+        !json_is_array(items) || json_array_size(items) == 0u ||
+        json_array_size(items) > BACNET_RPM_MAX_SPECS) {
+        *kind = "poll_batch_error";
+        return error_payload("INVALID_POLL_BATCH",
+            "Expected one device_instance, bounded items, use_rpm and configured timeout_ms");
+    }
+
+    const discovery_entry_t *entry = NULL;
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "poll_batch_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "PollList requires one unambiguous BACnet source address");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict || entry->max_apdu == 0u) {
+        *kind = "poll_batch_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "PollList requires a discovered device with a unique source address and APDU");
+    }
+
+    size_t count = json_array_size(items);
+    for (size_t i = 0; i < count; ++i) {
+        json_t *item = json_array_get(items, i);
+        json_t *point_id = item ? json_object_get(item, "point_id") : NULL;
+        json_int_t type, instance, property, array_index;
+        if (!valid_poll_batch_item(item) ||
+            !json_is_string(point_id) || json_string_length(point_id) == 0u ||
+            json_string_length(point_id) > 128u ||
+            !intval(item, "object_type", &type) ||
+            type < 0 || type >= MAX_BACNET_OBJECT_TYPE ||
+            !intval(item, "object_instance", &instance) ||
+            instance < 0 || instance > BACNET_MAX_INSTANCE ||
+            !intval(item, "property_id", &property) ||
+            property < 0 || property >= MAX_BACNET_PROPERTY_ID ||
+            !intval(item, "array_index", &array_index) ||
+            array_index < 0 || (uint64_t)array_index > UINT32_MAX) {
+            *kind = "poll_batch_error";
+            return error_payload("INVALID_POLL_BATCH_ITEM",
+                "Every PollList item requires point_id, valid object/property identifiers and array_index");
+        }
+        for (size_t j = 0; j < i; ++j) {
+            json_t *prior = json_array_get(items, j);
+            if (strcmp(json_string_value(point_id),
+                    json_string_value(json_object_get(prior, "point_id"))) == 0) {
+                *kind = "poll_batch_error";
+                return error_payload("DUPLICATE_POLL_POINT",
+                    "A PollList cannot contain the same point_id more than once");
+            }
+        }
+    }
+
+    json_t *rows = NULL;
+    int use_rpm = json_is_true(use_rpm_json);
+    if (use_rpm) {
+        rpm_last_state = 0;
+        rpm_last_error_class = rpm_last_error_code = rpm_last_abort_reason = rpm_last_reject_reason = 0u;
+        rows = read_object_values_rpm_group(entry, items, 0u,
+            (unsigned)count, (unsigned)timeout_value, 3);
+        if (!rows) {
+            json_t *failure = json_pack("{s:s,s:i,s:i,s:i,s:i,s:i}",
+                "code", rpm_last_state == -4 ? "BACNET_REJECT" :
+                    (rpm_last_state == -2 ? "BACNET_ERROR" :
+                    (rpm_last_state == -3 ? "BACNET_ABORT" : "RPM_BATCH_FAILED")),
+                "reject_reason", (int)rpm_last_reject_reason,
+                "error_class", (int)rpm_last_error_class,
+                "error_code", (int)rpm_last_error_code,
+                "abort_reason", (int)rpm_last_abort_reason,
+                "protocol_state", rpm_last_state);
+            *kind = "poll_batch_error";
+            return failure ? failure : error_payload("RPM_BATCH_FAILED",
+                "ReadPropertyMultiple did not return a valid PollList response");
+        }
+    }
+
+    json_t *results = json_array();
+    if (!results) {
+        if (rows) json_decref(rows);
+        *kind = "poll_batch_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate PollList result");
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        json_t *item = json_array_get(items, i);
+        json_int_t type = json_integer_value(json_object_get(item, "object_type"));
+        json_int_t instance = json_integer_value(json_object_get(item, "object_instance"));
+        json_int_t property = json_integer_value(json_object_get(item, "property_id"));
+        json_int_t array_index = json_integer_value(json_object_get(item, "array_index"));
+        const char *point_id = json_string_value(json_object_get(item, "point_id"));
+        json_t *typed = NULL;
+        json_t *row = NULL;
+        const char *status = "success";
+        int delivery = 0;
+        unsigned raw_length = 0u;
+
+        if (rows) {
+            json_t *rpm_row = json_array_get(rows, i);
+            json_t *rpm_status = rpm_row ? json_object_get(rpm_row, "status") : NULL;
+            json_t *rpm_value = rpm_row ? json_object_get(rpm_row, "typed_value") : NULL;
+            if (json_is_string(rpm_status) &&
+                strcmp(json_string_value(rpm_status), "success") == 0 && rpm_value) {
+                typed = json_deep_copy(rpm_value);
+                json_t *length_json = json_object_get(rpm_row, "application_data_length");
+                raw_length = json_is_integer(length_json) &&
+                    json_integer_value(length_json) > 0
+                    ? (unsigned)json_integer_value(length_json) : 0u;
+                if (!typed) status = "decode_error";
+            } else {
+                status = "property_error";
+            }
+        } else {
+            uint8_t raw[MAX_VALUE_BYTES];
+            size_t length = 0u;
+            if (read_object_property_raw(entry, (uint32_t)type, (uint32_t)instance,
+                    (uint32_t)property, (BACNET_ARRAY_INDEX)(uint32_t)array_index,
+                    (unsigned)timeout_value, raw, sizeof(raw), &length)) {
+                typed = avic_bacnet_decode_application_value_or_sequence(raw, length);
+                raw_length = (unsigned)length;
+                if (!typed) status = "decode_error";
+            } else {
+                status = "read_error";
+            }
+        }
+
+        if (typed) {
+            delivery = avic_bacnet_telemetry_publish_read(w->telemetry,
+                (uint32_t)device_value, (uint32_t)type, (uint32_t)instance,
+                (uint32_t)property, (uint32_t)array_index, typed, 0u);
+            if (delivery < 0) status = "telemetry_error";
+        }
+
+        row = json_pack("{s:s,s:s,s:i,s:I,s:i,s:I,s:s,s:i}",
+            "point_id", point_id,
+            "status", status,
+            "object_type", (int)type,
+            "object_instance", (json_int_t)instance,
+            "property_id", (int)property,
+            "array_index", (json_int_t)array_index,
+            "telemetry_delivery", delivery == 1 ? "ingress_admitted" :
+                (delivery == 2 ? "disabled" : "unmapped"),
+            "application_data_length", (int)raw_length);
+        if (row && typed && json_object_set(row, "typed_value", typed) != 0) {
+            json_decref(row);
+            row = NULL;
+        }
+        if (row && rows) {
+            json_t *rpm_row = json_array_get(rows, i);
+            json_t *error_class = rpm_row ? json_object_get(rpm_row, "error_class") : NULL;
+            json_t *error_code = rpm_row ? json_object_get(rpm_row, "error_code") : NULL;
+            if (error_class) json_object_set(row, "error_class", error_class);
+            if (error_code) json_object_set(row, "error_code", error_code);
+        }
+        if (!row || json_array_append_new(results, row) != 0) {
+            if (row) json_decref(row);
+            if (typed) json_decref(typed);
+            if (rows) json_decref(rows);
+            json_decref(results);
+            *kind = "poll_batch_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append PollList point result");
+        }
+        if (typed) json_decref(typed);
+    }
+    if (rows) json_decref(rows);
+
+    json_t *result = json_pack("{s:i,s:I,s:b,s:o}",
+        "device_instance", (int)device_value,
+        "item_count", (json_int_t)count,
+        "used_rpm", use_rpm,
+        "items", results);
+    if (!result) {
+        json_decref(results);
+        *kind = "poll_batch_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build PollList response");
+    }
+    *kind = "poll_batch_result";
+    return result;
+}
+
+static json_t *do_enumerate_point_objects(worker_t *w, json_t *payload,
+                                          const char **kind)
+{
+    json_int_t device_value, timeout_value, offset_value, limit_value;
+    if (!valid_point_object_enumeration_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        !intval(payload, "offset", &offset_value) ||
+        offset_value < 0 || offset_value >= 4096 ||
+        !intval(payload, "limit", &limit_value) ||
+        limit_value < 1 || limit_value > 40 ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "point_object_enumeration_error";
+        return error_payload("INVALID_POINT_DISCOVERY",
+            "Expected device_instance, offset (0-based), limit (1..40), and configured timeout_ms");
+    }
+
+    const discovery_entry_t *entry = NULL;
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "point_object_enumeration_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "The discovered Device Instance has conflicting BACnet source addresses");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "point_object_enumeration_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Point discovery requires one unambiguous I-Am source address for the Device Instance");
+    }
+
+    /* Niagara chooses the normal Learn RPM path from the Device object's
+     * Protocol_Services_Supported bit string. Service bit numbers are zero-based. */
+    json_t *services_value = read_object_property(entry, OBJECT_DEVICE,
+        entry->device_instance, PROP_PROTOCOL_SERVICES_SUPPORTED,
+        BACNET_ARRAY_ALL, (unsigned)timeout_value);
+    json_t *services_bits = services_value
+        ? json_object_get(services_value, "value") : NULL;
+    int rpm_supported = 0;
+    if (json_is_array(services_bits) &&
+        json_array_size(services_bits) > SERVICE_SUPPORTED_READ_PROP_MULTIPLE) {
+        json_t *rpm_bit = json_array_get(services_bits,
+            SERVICE_SUPPORTED_READ_PROP_MULTIPLE);
+        rpm_supported = json_is_true(rpm_bit);
+    }
+    if (services_value) json_decref(services_value);
+
+    json_t *count_value = read_object_property(entry, OBJECT_DEVICE,
+        entry->device_instance, PROP_OBJECT_LIST, 0u, (unsigned)timeout_value);
+    json_t *count_json = count_value ? json_object_get(count_value, "value") : NULL;
+    if (!count_value || !json_is_integer(count_json)) {
+        if (count_value) json_decref(count_value);
+        *kind = "point_object_enumeration_error";
+        return error_payload("OBJECT_LIST_COUNT_READ_FAILED",
+            "Niagara Point Manager requires a valid Device Object_List array count");
+    }
+    json_int_t object_count_value = json_integer_value(count_json);
+    json_decref(count_value);
+    if (object_count_value < 0 || object_count_value > 4096) {
+        *kind = "point_object_enumeration_error";
+        return error_payload("OBJECT_LIST_COUNT_OUT_OF_RANGE",
+            "Device Object_List count must be between 0 and the bounded 4096-object worker limit");
+    }
+
+    if (offset_value > object_count_value) {
+        *kind = "point_object_enumeration_error";
+        return error_payload("POINT_DISCOVERY_OFFSET_OUT_OF_RANGE",
+            "Object_List page offset must not exceed the current object count");
+    }
+    json_int_t page_count_value = object_count_value - offset_value;
+    if (page_count_value > limit_value) page_count_value = limit_value;
+    json_int_t page_end_index = offset_value + page_count_value;
+    json_t *objects = json_array();
+    if (!objects) {
+        *kind = "point_object_enumeration_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate BACnet Object_List page");
+    }
+    for (json_int_t index = offset_value + 1; index <= page_end_index; ++index) {
+        json_t *object_value = read_object_property(entry, OBJECT_DEVICE,
+            entry->device_instance, PROP_OBJECT_LIST,
+            (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value);
+        json_t *identifier = object_value ? json_object_get(object_value, "value") : NULL;
+        json_t *type_value = json_is_object(identifier)
+            ? json_object_get(identifier, "object_type") : NULL;
+        json_t *instance_value = json_is_object(identifier)
+            ? json_object_get(identifier, "instance") : NULL;
+        if (!object_value || !json_is_integer(type_value) ||
+            !json_is_integer(instance_value) ||
+            json_integer_value(type_value) < 0 ||
+            json_integer_value(type_value) >= MAX_BACNET_OBJECT_TYPE ||
+            json_integer_value(instance_value) < 0 ||
+            json_integer_value(instance_value) > BACNET_MAX_INSTANCE) {
+            if (object_value) json_decref(object_value);
+            json_decref(objects);
+            *kind = "point_object_enumeration_error";
+            return json_pack("{s:s,s:I,s:I}",
+                "code", "OBJECT_LIST_ELEMENT_READ_FAILED",
+                "array_index", (json_int_t)index,
+                "object_count", object_count_value);
+        }
+        json_t *item = json_object();
+        int item_ok = item != NULL;
+        if (item_ok) item_ok = json_object_set_new(item, "object_type",
+            json_integer(json_integer_value(type_value))) == 0;
+        if (item_ok) item_ok = json_object_set_new(item, "object_instance",
+            json_integer(json_integer_value(instance_value))) == 0;
+        if (item_ok) item_ok = json_object_set_new(item, "array_index",
+            json_integer(index)) == 0;
+        if (item_ok) {
+            item_ok = json_object_set_new(item, "typed_value", object_value) == 0;
+            object_value = NULL; /* set_new consumes the reference */
+        }
+        if (object_value) json_decref(object_value);
+        if (!item_ok || json_array_append(objects, item) != 0) {
+            if (item) json_decref(item);
+            json_decref(objects);
+            *kind = "point_object_enumeration_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append BACnet Object_List element");
+        }
+        json_decref(item);
+    }
+
+    json_t *result = json_object();
+    int segmentation_transmit_supported =
+        entry->segmentation == SEGMENTATION_BOTH ||
+        entry->segmentation == SEGMENTATION_TRANSMIT;
+    avic_bacnet_rpm_plan rpm_plan;
+    if (!avic_bacnet_rpm_plan_create(
+            rpm_supported != 0, segmentation_transmit_supported != 0,
+            MAX_APDU, entry->max_apdu, &rpm_plan)) {
+        json_decref(objects);
+        if (result) json_decref(result);
+        *kind = "point_object_enumeration_error";
+        return error_payload("INVALID_APDU_NEGOTIATION",
+            "BACnet local and remote maximum APDU values must be non-zero");
+    }
+    const char *rpm_mode =
+        rpm_plan.mode == AVIC_BACNET_RPM_INDIVIDUAL_READ_PROPERTY
+            ? "individual_read_property"
+            : (rpm_plan.mode == AVIC_BACNET_RPM_SEGMENTED_RESPONSE_SINGLE_THEN_GROUPED
+                ? "segmented_response_single_then_grouped" : "grouped");
+    const char *object_name_strategy = "unavailable";
+    json_t *object_names = read_object_names(entry, objects,
+        rpm_supported, segmentation_transmit_supported, MAX_APDU,
+        (unsigned)timeout_value, &object_name_strategy);
+    if (!object_names) {
+        json_decref(objects);
+        if (result) json_decref(result);
+        *kind = "point_object_enumeration_error";
+        return error_payload("OBJECT_NAME_DISCOVERY_FAILED",
+            "Niagara Object_Name phase could not produce a complete result set");
+    }
+    const char *required_properties_strategy = "unavailable";
+    json_t *object_properties = read_learn_discovery_properties(entry, objects,
+        rpm_supported, segmentation_transmit_supported, MAX_APDU,
+        (unsigned)timeout_value, &required_properties_strategy);
+    if (!object_properties) {
+        json_decref(object_names);
+        json_decref(objects);
+        if (result) json_decref(result);
+        *kind = "point_object_enumeration_error";
+        return error_payload("REQUIRED_PROPERTY_DISCOVERY_FAILED",
+            "Niagara required-property Learn phase could not produce a complete result set");
+    }
+    if (!result ||
+        json_object_set_new(result, "stage", json_string("object_list")) != 0 ||
+        json_object_set_new(result, "device_instance", json_integer(device_value)) != 0 ||
+        json_object_set_new(result, "object_count", json_integer(object_count_value)) != 0 ||
+        json_object_set_new(result, "offset", json_integer(offset_value)) != 0 ||
+        json_object_set_new(result, "limit", json_integer(limit_value)) != 0 ||
+        json_object_set_new(result, "page_count", json_integer(page_count_value)) != 0 ||
+        json_object_set_new(result, "has_more", json_boolean(page_end_index < object_count_value)) != 0 ||
+        json_object_set_new(result, "next_offset", json_integer(page_end_index)) != 0 ||
+        json_object_set_new(result, "objects", objects) != 0 ||
+        json_object_set_new(result, "read_property_multiple_supported",
+            json_boolean(rpm_supported)) != 0 ||
+        json_object_set_new(result, "segmentation_transmit_supported",
+            json_boolean(segmentation_transmit_supported)) != 0 ||
+        json_object_set_new(result, "remote_max_apdu",
+            json_integer(entry->max_apdu)) != 0 ||
+        json_object_set_new(result, "local_max_apdu",
+            json_integer(MAX_APDU)) != 0 ||
+        json_object_set_new(result, "negotiated_max_apdu",
+            json_integer(rpm_plan.negotiated_max_apdu)) != 0 ||
+        json_object_set_new(result, "rpm_initial_group_size",
+            json_integer(rpm_plan.initial_group_size)) != 0 ||
+        json_object_set_new(result, "rpm_plan_mode", json_string(rpm_mode)) != 0 ||
+         json_object_set_new(result, "segmented_ack_reassembled_count",
+             json_integer(avic_bacnet_segmented_ack_reassembled_count())) != 0 ||
+        json_object_set_new(result, "object_name_strategy",
+            json_string(object_name_strategy)) != 0 ||
+        json_object_set_new(result, "object_names", object_names) != 0 ||
+        json_object_set_new(result, "learn_properties_strategy",
+            json_string(required_properties_strategy)) != 0 ||
+        json_object_set_new(result, "object_properties", object_properties) != 0 ||
+        json_object_set_new(result, "complete", json_true()) != 0) {
+        if (result) json_decref(result);
+        else json_decref(objects);
+        *kind = "point_object_enumeration_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build complete BACnet Object_List result");
+    }
+    *kind = "point_object_enumeration_result";
+    return result;
+}
+
+/* Selected-point Discover: Niagara first requests property ALL (8) through
+ * RPM. If the device rejects ALL or returns property 8, use XML r=true
+ * required-property IDs individually. */
+static json_t *do_discover_point_properties(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    json_int_t device_value, type_value, instance_value, timeout_value;
+    if (!valid_point_property_discovery_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_type", &type_value) ||
+        type_value < 0 || type_value >= MAX_BACNET_OBJECT_TYPE ||
+        !intval(payload, "object_instance", &instance_value) ||
+        instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "point_property_discovery_error";
+        return error_payload("INVALID_POINT_PROPERTY_DISCOVERY",
+            "Expected device_instance, object_type, object_instance and configured timeout_ms");
+    }
+
+    const avic_bacnet_object_type_metadata *metadata =
+        avic_bacnet_object_type_metadata_find((uint32_t)type_value);
+    if (!metadata || metadata->required_property_count == 0u) {
+        *kind = "point_property_discovery_error";
+        return error_payload("OBJECT_TYPE_METADATA_NOT_FOUND",
+            "Niagara required-property metadata is unavailable for this BACnet object type");
+    }
+
+    const discovery_entry_t *entry = NULL;
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "point_property_discovery_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "The discovered Device Instance has conflicting BACnet source addresses");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "point_property_discovery_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "Selected-point discovery requires one unambiguous I-Am source address");
+    }
+
+    json_t *services_value = read_object_property(entry, OBJECT_DEVICE,
+        entry->device_instance, PROP_PROTOCOL_SERVICES_SUPPORTED,
+        BACNET_ARRAY_ALL, (unsigned)timeout_value);
+    json_t *services_bits = services_value
+        ? json_object_get(services_value, "value") : NULL;
+    int rpm_supported = 0;
+    if (json_is_array(services_bits) &&
+        json_array_size(services_bits) > SERVICE_SUPPORTED_READ_PROP_MULTIPLE) {
+        rpm_supported = json_is_true(json_array_get(
+            services_bits, SERVICE_SUPPORTED_READ_PROP_MULTIPLE));
+    }
+    if (services_value) json_decref(services_value);
+
+    json_t *properties = NULL;
+    const char *strategy = "required_property_read_property";
+    if (rpm_supported) {
+        properties = read_object_all_properties_rpm(
+            entry, (uint32_t)type_value, (uint32_t)instance_value,
+            (unsigned)timeout_value);
+        if (properties) strategy = "rpm_all";
+        else strategy = "required_property_read_property_fallback";
+    } else {
+        strategy = "required_property_read_property";
+    }
+
+    if (!properties) {
+        properties = json_array();
+        if (!properties) {
+            *kind = "point_property_discovery_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to allocate point property result");
+        }
+        for (size_t i = 0; i < metadata->required_property_count; ++i) {
+            uint32_t property_id = metadata->required_property_ids[i];
+            int duplicate = 0;
+            for (size_t j = 0; j < i; ++j) {
+                if (metadata->required_property_ids[j] == property_id) {
+                    duplicate = 1;
+                    break;
+                }
+            }
+            if (duplicate) continue;
+            json_t *value = read_object_property(entry, (uint32_t)type_value,
+                (uint32_t)instance_value, property_id, BACNET_ARRAY_ALL,
+                (unsigned)timeout_value);
+            json_t *object = json_pack("{s:i,s:I}",
+                "object_type", (int)type_value,
+                "object_instance", instance_value);
+            json_t *record = json_pack("{s:o,s:i,s:I,s:s}",
+                "object", object,
+                "property_id", (int)property_id,
+                "array_index", (json_int_t)BACNET_ARRAY_ALL,
+                "status", value ? "success" : "read_error");
+            if (record && value) {
+                if (json_object_set_new(record, "typed_value", value) != 0) {
+                    json_decref(record);
+                    json_decref(properties);
+                    *kind = "point_property_discovery_error";
+                    return error_payload("OUT_OF_MEMORY", "Unable to append typed property value");
+                }
+            } else if (value) {
+                json_decref(value);
+            }
+            if (!record || json_array_append(properties, record) != 0) {
+                if (record) json_decref(record);
+                json_decref(properties);
+                *kind = "point_property_discovery_error";
+                return error_payload("OUT_OF_MEMORY", "Unable to append required property row");
+            }
+            json_decref(record);
+        }
+    }
+
+    /* Enrich every returned property with the exact Niagara PropertyInfo
+     * contract (ASN type, Niagara type, facet flag/control, enum and array
+     * metadata). This is metadata only; it never changes the wire value. */
+    for (size_t i = 0; i < json_array_size(properties); ++i) {
+        json_t *record = json_array_get(properties, i);
+        json_t *property_id_value = json_object_get(record, "property_id");
+        if (!json_is_integer(property_id_value)) continue;
+        json_int_t property_id = json_integer_value(property_id_value);
+        if (property_id < 0) continue;
+        const avic_bacnet_property_metadata *property_metadata =
+            avic_bacnet_property_metadata_find((uint32_t)type_value,
+                (uint32_t)property_id);
+        if (!property_metadata) continue;
+        json_t *metadata_row = json_pack("{s:s,s:i,s:s,s:b,s:b,s:b,s:s,s:i,s:b,s:s,s:i}",
+            "name", property_metadata->name,
+            "asn_type", property_metadata->asn_type,
+            "niagara_type", property_metadata->type,
+            "required", property_metadata->required != 0u,
+            "extensible", property_metadata->extensible != 0u,
+            "facet", property_metadata->facet != 0u,
+            "facet_control", property_metadata->facet_control,
+            "array_size", property_metadata->array_size,
+            "is_array", property_metadata->asn_type == -2,
+            "bit_string_name", property_metadata->bit_string_name,
+            "priority", property_metadata->priority);
+        if (!metadata_row ||
+            json_object_set_new(record, "property_metadata", metadata_row) != 0) {
+            if (metadata_row) json_decref(metadata_row);
+            json_decref(properties);
+            *kind = "point_property_discovery_error";
+            return error_payload("OUT_OF_MEMORY",
+                "Unable to attach Niagara PropertyInfo metadata");
+        }
+        json_object_set_new(record, "facet_eligible",
+            json_boolean(strcmp(property_metadata->facet_control, "no") != 0));
+    }
+
+    json_t *result = json_pack("{s:i,s:I,s:s,s:o,s:s}",
+        "object_type", (int)type_value,
+        "object_instance", instance_value,
+        "metadata_name", metadata->name,
+        "properties", properties,
+        "strategy", strategy);
+    if (!result) {
+        json_decref(properties);
+        *kind = "point_property_discovery_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build selected-point Discover result");
+    }
+    *kind = "point_property_discovery_result";
+    return result;
+}
+
+
+typedef struct {
+    uint32_t property_id;
+    const char *name;
+} bacnet_facet_property_t;
+
+static size_t bacnet_facet_properties_for_type(
+    uint32_t object_type, bacnet_facet_property_t properties[4])
+{
+    static const bacnet_facet_property_t analog[] = {
+        {106u, "resolution"}, {69u, "min"}, {65u, "max"}, {117u, "units"}
+    };
+    static const bacnet_facet_property_t binary[] = {
+        {4u, "trueText"}, {46u, "falseText"}
+    };
+    static const bacnet_facet_property_t multistate[] = {
+        {110u, "stateText"}
+    };
+    const bacnet_facet_property_t *source = NULL;
+    size_t count = 0u;
+    switch (object_type) {
+        case 0u: case 1u: case 2u: case 45u: case 46u: case 48u:
+            source = analog; count = sizeof(analog) / sizeof(analog[0]); break;
+        case 3u: case 4u: case 5u:
+            source = binary; count = sizeof(binary) / sizeof(binary[0]); break;
+        case 13u: case 14u: case 19u:
+            source = multistate; count = sizeof(multistate) / sizeof(multistate[0]); break;
+        default: return 0u;
+    }
+    memcpy(properties, source, count * sizeof(*properties));
+    return count;
+}
+
+/* Shared target validation for Niagara's separate Discover Facets and
+ * Check Priority Array actions. */
+static int resolve_point_target(
+    worker_t *w, json_t *payload, const char **kind,
+    const discovery_entry_t **entry, uint32_t *object_type,
+    uint32_t *object_instance, unsigned *timeout_ms, json_t **error)
+{
+    json_int_t device_value, type_value, instance_value, timeout_value;
+    *entry = NULL;
+    *error = NULL;
+    if (!valid_point_property_discovery_keys(payload) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_type", &type_value) ||
+        type_value < 0 || type_value >= MAX_BACNET_OBJECT_TYPE ||
+        !intval(payload, "object_instance", &instance_value) ||
+        instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "point_property_discovery_error";
+        *error = error_payload("INVALID_POINT_PROPERTY_DISCOVERY",
+            "Expected device_instance, object_type, object_instance and configured timeout_ms");
+        return 0;
+    }
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (*entry) {
+                *kind = "point_property_discovery_error";
+                *error = error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "The discovered Device Instance has conflicting BACnet source addresses");
+                return 0;
+            }
+            *entry = &discovery_entries[i];
+        }
+    }
+    if (!*entry || (*entry)->address_conflict) {
+        *kind = "point_property_discovery_error";
+        *error = error_payload("DEVICE_NOT_UNIQUE",
+            "Selected-point discovery requires one unambiguous I-Am source address");
+        return 0;
+    }
+    *object_type = (uint32_t)type_value;
+    *object_instance = (uint32_t)instance_value;
+    *timeout_ms = (unsigned)timeout_value;
+    return 1;
+}
+
+static uint32_t next_history_sequence(uint32_t sequence)
+{
+    return sequence == UINT32_MAX ? 1u : sequence + 1u;
+}
+
+static json_t *history_record_json(const BACNET_LOG_RECORD *record,
+                                    uint32_t sequence)
+{
+    if (!record) return NULL;
+    json_t *datum = NULL;
+    switch (record->tag) {
+        case 0: datum = json_integer(record->log_datum.log_status); break;
+        case 1: datum = json_boolean(record->log_datum.boolean_value != 0u); break;
+        case 2:
+            if (isfinite(record->log_datum.real_value))
+                datum = json_real(record->log_datum.real_value);
+            break;
+        case 3: datum = json_integer((json_int_t)record->log_datum.enumerated_value); break;
+        case 4: datum = json_integer((json_int_t)record->log_datum.unsigned_value); break;
+        case 5: datum = json_integer((json_int_t)record->log_datum.integer_value); break;
+        case 6: {
+            datum = json_array();
+            if (datum) {
+                for (uint8_t bit = 0; bit < record->log_datum.bitstring_value.bits_used; ++bit) {
+                    unsigned byte_index = bit / 8u;
+                    unsigned bit_index = bit % 8u;
+                    int set = byte_index < BACNET_LOG_DATUM_BITSTRING_BYTES_MAX &&
+                        (record->log_datum.bitstring_value.value[byte_index] &
+                            (uint8_t)(0x80u >> bit_index)) != 0u;
+                    if (json_array_append_new(datum, json_boolean(set)) != 0) {
+                        json_decref(datum);
+                        datum = NULL;
+                        break;
+                    }
+                }
+            }
+            break;
+        }
+        case 7: datum = json_null(); break;
+        case 8:
+            datum = json_pack("{s:i,s:i}",
+                "error_class", (int)record->log_datum.failure.error_class,
+                "error_code", (int)record->log_datum.failure.error_code);
+            break;
+        case 9:
+            if (isfinite(record->log_datum.time_change))
+                datum = json_real(record->log_datum.time_change);
+            break;
+        case 10:
+            datum = json_pack("{s:s}", "unsupported", "BACnet Log Datum ANY");
+            break;
+        default: break;
+    }
+    if (!datum) return NULL;
+    json_t *timestamp = json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:i,s:i}",
+        "year", (int)record->timestamp.date.year,
+        "month", (int)record->timestamp.date.month,
+        "day", (int)record->timestamp.date.day,
+        "weekday", (int)record->timestamp.date.wday,
+        "hour", (int)record->timestamp.time.hour,
+        "minute", (int)record->timestamp.time.min,
+        "second", (int)record->timestamp.time.sec,
+        "hundredths", (int)record->timestamp.time.hundredths);
+    json_t *result = json_pack("{s:I,s:i,s:i,s:o,s:o}",
+        "sequence", (json_int_t)sequence,
+        "datum_tag", (int)record->tag,
+        "status_flags", (int)record->status_flags,
+        "timestamp", timestamp,
+        "value", datum);
+    if (!result) {
+        if (timestamp) json_decref(timestamp);
+        if (datum) json_decref(datum);
+    }
+    return result;
+}
+
+static int parse_history_reference_time(json_t *value, BACNET_DATE_TIME *out)
+{
+    static const char *const allowed[] = {
+        "year", "month", "day", "hour", "minute", "second", "hundredths"
+    };
+    json_int_t year, month, day, hour, minute, second, hundredths;
+    if (!out || !object_has_only_keys(value, allowed,
+            sizeof(allowed) / sizeof(allowed[0])) ||
+        !intval(value, "year", &year) ||
+        !intval(value, "month", &month) ||
+        !intval(value, "day", &day) ||
+        !intval(value, "hour", &hour) ||
+        !intval(value, "minute", &minute) ||
+        !intval(value, "second", &second) ||
+        !intval(value, "hundredths", &hundredths) ||
+        year < 1900 || year > 2155 ||
+        month < 1 || month > 12 ||
+        day < 1 || day > 31 ||
+        hour < 0 || hour > 23 ||
+        minute < 0 || minute > 59 ||
+        second < 0 || second > 59 ||
+        hundredths < 0 || hundredths > 99) {
+        return 0;
+    }
+    datetime_set_values(out, (uint16_t)year, (uint8_t)month, (uint8_t)day,
+        (uint8_t)hour, (uint8_t)minute, (uint8_t)second,
+        (uint8_t)hundredths);
+    return datetime_is_valid(&out->date, &out->time) ? 1 : 0;
+}
+
+static json_t *do_read_history(worker_t *w, json_t *payload, const char **kind)
+{
+    const discovery_entry_t *entry = NULL;
+    uint32_t object_type = 0u, object_instance = 0u;
+    unsigned timeout_ms = 0u;
+    json_int_t device_value, type_value, instance_value, first_value, count_value, timeout_value;
+    static const char *const allowed[] = {
+        "device_instance", "object_type", "object_instance",
+        "first_sequence", "count", "timeout_ms", "range_mode", "reference_time"
+    };
+    json_t *error = NULL;
+    json_t *mode_json = json_object_get(payload, "range_mode");
+    json_t *reference_json = json_object_get(payload, "reference_time");
+    const char *range_mode = json_is_string(mode_json)
+        ? json_string_value(mode_json) : "sequence";
+    int by_reference_time = range_mode && strcmp(range_mode, "time") == 0;
+    BACNET_DATE_TIME reference_time = { 0 };
+    if (!object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0])) ||
+        !intval(payload, "device_instance", &device_value) ||
+        !intval(payload, "object_type", &type_value) ||
+        !intval(payload, "object_instance", &instance_value) ||
+        !intval(payload, "first_sequence", &first_value) ||
+        !intval(payload, "count", &count_value) ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        (mode_json != NULL && !json_is_string(mode_json)) ||
+        (range_mode && strcmp(range_mode, "sequence") != 0 && !by_reference_time) ||
+        (by_reference_time
+            ? !parse_history_reference_time(reference_json, &reference_time)
+            : (reference_json != NULL &&
+                !parse_history_reference_time(reference_json, &reference_time))) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        (type_value != 20 && type_value != 27) ||
+        instance_value < 0 || instance_value > BACNET_MAX_INSTANCE ||
+        first_value < 1 || (uint64_t)first_value > UINT32_MAX ||
+        count_value < 1 || count_value > 512 ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms) {
+        *kind = "history_read_error";
+        return error_payload("INVALID_HISTORY_RANGE",
+            "ReadRange requires TrendLog/TrendLogMultiple, a valid sequence fallback cursor, a valid optional reference-time range, 1..512 records and configured timeout");
+    }
+
+    json_t *target_payload = json_pack("{s:I,s:i,s:I,s:i}",
+        "device_instance", device_value,
+        "object_type", (int)type_value,
+        "object_instance", instance_value,
+        "timeout_ms", timeout_value);
+    if (!target_payload) {
+        *kind = "history_read_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate history target scope");
+    }
+    int target_ok = resolve_point_target(w, target_payload, kind, &entry,
+        &object_type, &object_instance, &timeout_ms, &error);
+    json_decref(target_payload);
+    if (!target_ok) {
+        *kind = "history_read_error";
+        return error;
+    }
+
+    history_target = entry->source;
+    expected_history_object_type = object_type;
+    expected_history_object_instance = object_instance;
+    expected_history_item_limit = (uint32_t)count_value;
+    requested_history_first_sequence = (uint32_t)first_value;
+    history_first_sequence_fallback = 0;
+    expected_history_by_time = by_reference_time;
+    history_invoke_id = 0;
+    history_state = 0;
+    history_data_length = 0u;
+    history_first_sequence = 0u;
+    history_item_count = 0u;
+    history_error_class = history_error_code = 0u;
+    history_abort_reason = history_reject_reason = 0u;
+    address_add(entry->device_instance,
+        entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
+    address_set_device_TTL(entry->device_instance, 0u, true);
+
+    BACNET_READ_RANGE_DATA request = { 0 };
+    request.object_type = (BACNET_OBJECT_TYPE)object_type;
+    request.object_instance = object_instance;
+    request.object_property = PROP_LOG_BUFFER;
+    request.array_index = BACNET_ARRAY_ALL;
+    request.RequestType = by_reference_time ? RR_BY_TIME : RR_BY_SEQUENCE;
+    if (by_reference_time) {
+        request.Range.RefTime = reference_time;
+    } else {
+        request.Range.RefSeqNum = (uint32_t)first_value;
+    }
+    request.Count = (int32_t)count_value;
+    history_invoke_id = Send_ReadRange_Request(entry->device_instance, &request);
+    if (!history_invoke_id) {
+        *kind = "history_read_error";
+        return error_payload("READ_RANGE_SEND_FAILED",
+            "BACnet stack could not allocate or send ReadRange");
+    }
+
+    uint64_t start_ms = 0, previous_ms = 0, now_ms = 0, maintenance_ms = 0;
     if (!monotonic_milliseconds(&start_ms)) {
-        read_state = -6;
+        history_state = -6;
     } else {
         previous_ms = start_ms;
-        while (read_state == 0) {
-            if (!monotonic_milliseconds(&now_ms) || now_ms < start_ms || now_ms < previous_ms) {
-                read_state = -6;
+        while (history_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                history_state = -6;
                 break;
             }
             uint64_t elapsed = now_ms - start_ms;
-            if (elapsed >= (uint64_t)timeout) break;
-            uint64_t remaining = (uint64_t)timeout - elapsed;
+            if (elapsed >= (uint64_t)timeout_ms) break;
+            uint64_t remaining = (uint64_t)timeout_ms - elapsed;
             uint16_t receive_timeout = (uint16_t)(remaining < 100u ? remaining : 100u);
-            BACNET_ADDRESS source={0};uint8_t rx[MAX_MPDU]={0};
-            uint16_t n=datalink_receive(&source,rx,MAX_MPDU,receive_timeout);
-            if(n>0)npdu_handler(&source,rx,n);
+            BACNET_ADDRESS source = { 0 };
+            uint8_t rx[MAX_MPDU] = { 0 };
+            uint16_t received = datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) npdu_handler(&source, rx, received);
             if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
-                read_state = -6;
+                history_state = -6;
                 break;
             }
             uint64_t delta_ms = now_ms - previous_ms;
@@ -633,55 +3300,415 @@ static json_t *do_read(worker_t *w,json_t *p,const char **kind) {
                 maintenance_ms -= 1000u;
             }
             previous_ms = now_ms;
-            if(tsm_invoke_id_failed(read_invoke_id)&&read_state==0)read_state=-5;
+            if (tsm_invoke_id_failed(history_invoke_id) && history_state == 0)
+                history_state = -5;
         }
     }
-    if(read_state==1){
-        json_t *decoded = avic_bacnet_decode_application_value(read_data, read_data_length);
-        if (!decoded) {
-            *kind = "read_error";
-            if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
-            read_invoke_id = 0;
-            return error_payload("UNSUPPORTED_OR_MALFORMED_APPLICATION_DATA",
-                "ReadProperty ACK did not contain exactly one supported BACnet application value");
+
+    if (history_state != 1) {
+        if (history_invoke_id && !tsm_invoke_id_free(history_invoke_id))
+            tsm_free_invoke_id(history_invoke_id);
+        history_invoke_id = 0;
+        *kind = "history_read_error";
+        if (history_state == -2)
+            return json_pack("{s:s,s:i,s:i}", "code", "BACNET_ERROR",
+                "error_class", (int)history_error_class,
+                "error_code", (int)history_error_code);
+        if (history_state == -3)
+            return json_pack("{s:s,s:i}", "code", "BACNET_ABORT",
+                "abort_reason", (int)history_abort_reason);
+        if (history_state == -4)
+            return json_pack("{s:s,s:i}", "code", "BACNET_REJECT",
+                "reject_reason", (int)history_reject_reason);
+        if (history_state == -6)
+            return error_payload("MONOTONIC_CLOCK_FAILED", "Unable to maintain ReadRange deadline");
+        if (history_state == -5)
+            return error_payload("BACNET_TSM_TIMEOUT", "ReadRange transaction timed out in TSM");
+        return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK",
+            "No valid ReadRange ACK before configured deadline");
+    }
+
+    json_t *records = json_array();
+    if (!records) {
+        if (history_invoke_id && !tsm_invoke_id_free(history_invoke_id))
+            tsm_free_invoke_id(history_invoke_id);
+        history_invoke_id = 0;
+        *kind = "history_read_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate history records");
+    }
+    size_t offset = 0u;
+    uint32_t decoded_count = 0u;
+    uint32_t record_sequence = history_first_sequence;
+    while (offset < history_data_length) {
+        BACNET_LOG_RECORD record = { 0 };
+        int consumed = bacnet_log_record_decode(
+            history_data + offset, history_data_length - offset, &record);
+        if (consumed <= 0 || (size_t)consumed > history_data_length - offset ||
+            decoded_count >= history_item_count) {
+            json_decref(records);
+            if (history_invoke_id && !tsm_invoke_id_free(history_invoke_id))
+                tsm_free_invoke_id(history_invoke_id);
+            history_invoke_id = 0;
+            *kind = "history_read_error";
+            return error_payload("LOG_RECORD_DECODE_FAILED",
+                "ReadRange returned malformed BACnetLogRecord sequence");
         }
-        int delivery = 2;
-        if (!config_read) {
-            delivery = avic_bacnet_telemetry_publish_read(
-                w->telemetry, (uint32_t)obj, (uint32_t)inst, (uint32_t)prop,
-                (uint32_t)array_index, decoded, 0u);
-            if (delivery != 1) {
-                json_decref(decoded);
-                *kind = "read_error";
-                if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
-                read_invoke_id = 0;
-                return delivery == 0
-                    ? error_payload("POINT_BINDING_NOT_FOUND",
-                        "No configured BACnet point binding matched the successful ReadProperty result")
-                    : error_payload("TELEMETRY_INGRESS_REJECTED",
-                        "BACnet value decoded but trusted Station Runtime did not admit the telemetry batch");
+        json_t *row = history_record_json(&record, record_sequence);
+        if (!row || json_array_append_new(records, row) != 0) {
+            if (row) json_decref(row);
+            json_decref(records);
+            if (history_invoke_id && !tsm_invoke_id_free(history_invoke_id))
+                tsm_free_invoke_id(history_invoke_id);
+            history_invoke_id = 0;
+            *kind = "history_read_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append decoded history record");
+        }
+        offset += (size_t)consumed;
+        decoded_count++;
+        record_sequence = next_history_sequence(record_sequence);
+    }
+    if (history_invoke_id && !tsm_invoke_id_free(history_invoke_id))
+        tsm_free_invoke_id(history_invoke_id);
+    history_invoke_id = 0;
+    if (decoded_count != history_item_count) {
+        json_decref(records);
+        *kind = "history_read_error";
+        return error_payload("LOG_RECORD_COUNT_MISMATCH",
+            "Decoded LogRecord count does not match ReadRange ItemCount");
+    }
+    int includes_last_item = bitstring_bit(&history_result_flags, 1);
+    int more_items = bitstring_bit(&history_result_flags, 2);
+    json_t *result = json_pack("{s:i,s:I,s:I,s:i,s:b,s:b,s:b,s:o}",
+        "object_type", (int)object_type,
+        "object_instance", (json_int_t)object_instance,
+        "first_sequence", (json_int_t)history_first_sequence,
+        "item_count", (int)history_item_count,
+        "more_items", more_items != 0,
+        "includes_last_item", includes_last_item != 0,
+        "first_sequence_fallback", history_first_sequence_fallback != 0,
+        "records", records);
+    if (!result) {
+        json_decref(records);
+        *kind = "history_read_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build ReadRange result");
+    }
+    *kind = "history_read_result";
+    return result;
+}
+
+static int probe_priority_array(
+    const discovery_entry_t *entry, uint32_t object_type,
+    uint32_t object_instance, unsigned timeout_ms)
+{
+    uint8_t raw[MAX_VALUE_BYTES];
+    size_t raw_length = 0u;
+    /* Niagara BacnetDiscoveryUtil.checkForPriorityArray reads the
+     * Priority_Array length at array index 0; a whole-array read is not
+     * behaviorally equivalent and may fail on devices with large arrays. */
+    return read_object_property_raw(entry, object_type, object_instance,
+        87u, 0u, timeout_ms,
+        raw, sizeof(raw), &raw_length);
+}
+
+
+/* Niagara ARRAY -> ELEMENT expansion. Index zero is the array length;
+ * element rows retain their one-based BACnet array index. Each element is
+ * isolated so one inaccessible element does not erase its siblings. */
+static json_t *do_discover_point_array_elements(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    const discovery_entry_t *entry = NULL;
+    uint32_t object_type = 0u, object_instance = 0u;
+    unsigned timeout_ms = 0u;
+    json_t *error = NULL;
+    json_int_t property_value;
+    if (!valid_point_array_discovery_keys(payload) ||
+        !intval(payload, "property_id", &property_value) ||
+        property_value < 0 || property_value >= MAX_BACNET_PROPERTY_ID) {
+        *kind = "point_array_elements_error";
+        return error_payload("INVALID_POINT_ARRAY_DISCOVERY",
+            "Expected a bounded BACnet property_id for ARRAY expansion");
+    }
+    /* Keep the shared point-target validator strict: its schema intentionally
+     * excludes property_id. Build the exact selected-point scope for it. */
+    json_t *target_payload = json_object();
+    if (!target_payload ||
+        json_object_set(target_payload, "device_instance",
+            json_object_get(payload, "device_instance")) != 0 ||
+        json_object_set(target_payload, "object_type",
+            json_object_get(payload, "object_type")) != 0 ||
+        json_object_set(target_payload, "object_instance",
+            json_object_get(payload, "object_instance")) != 0 ||
+        json_object_set(target_payload, "timeout_ms",
+            json_object_get(payload, "timeout_ms")) != 0) {
+        if (target_payload) json_decref(target_payload);
+        *kind = "point_array_elements_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build BACnet array target scope");
+    }
+    int target_ok = resolve_point_target(w, target_payload, kind, &entry,
+        &object_type, &object_instance, &timeout_ms, &error);
+    json_decref(target_payload);
+    if (!target_ok) {
+        *kind = "point_array_elements_error";
+        return error;
+    }
+
+    const avic_bacnet_property_metadata *array_metadata =
+        avic_bacnet_property_metadata_find(object_type, (uint32_t)property_value);
+    if (!array_metadata || array_metadata->asn_type != -2) {
+        *kind = "point_array_elements_error";
+        return error_payload("PROPERTY_NOT_ARRAY",
+            "Niagara PropertyInfo does not classify the selected property as an array");
+    }
+
+    json_t *length_value = read_object_property(entry, object_type,
+        object_instance, (uint32_t)property_value, 0u, timeout_ms);
+    json_t *length_json = length_value ? json_object_get(length_value, "value") : NULL;
+    if (!json_is_integer(length_json) ||
+        json_integer_value(length_json) < 0 ||
+        json_integer_value(length_json) > 1024) {
+        if (length_value) json_decref(length_value);
+        *kind = "point_array_elements_error";
+        return error_payload("ARRAY_LENGTH_UNAVAILABLE",
+            "BACnet array index 0 did not return a bounded unsigned element count");
+    }
+    json_int_t count = json_integer_value(length_json);
+    json_decref(length_value);
+    if (array_metadata->array_size >= 0 &&
+        count != (json_int_t)array_metadata->array_size) {
+        *kind = "point_array_elements_error";
+        return error_payload("ARRAY_LENGTH_METADATA_MISMATCH",
+            "BACnet array length does not match the fixed Niagara PropertyInfo size");
+    }
+
+    json_t *elements = json_array();
+    if (!elements) {
+        *kind = "point_array_elements_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate BACnet array element rows");
+    }
+
+    /* ReadPropertyMultiple is used only when the device advertises the
+     * service in Protocol_Services_Supported. A failed RPM request falls
+     * back to individual ReadProperty requests, matching Niagara's strategy. */
+    json_t *services = read_object_property(entry, OBJECT_DEVICE,
+        entry->device_instance, PROP_PROTOCOL_SERVICES_SUPPORTED,
+        BACNET_ARRAY_ALL, timeout_ms);
+    json_t *service_bits = services ? json_object_get(services, "value") : NULL;
+    int rpm_supported = json_is_array(service_bits) &&
+        json_array_size(service_bits) > SERVICE_SUPPORTED_READ_PROP_MULTIPLE &&
+        json_is_true(json_array_get(service_bits, SERVICE_SUPPORTED_READ_PROP_MULTIPLE));
+    if (services) json_decref(services);
+
+    json_t *rpm_objects = NULL;
+    json_t *rpm_rows = NULL;
+    if (rpm_supported && count > 0 &&
+        count <= (json_int_t)BACNET_RPM_MAX_SPECS) {
+        rpm_objects = json_array();
+        if (rpm_objects) {
+            for (json_int_t index = 1; index <= count; ++index) {
+                json_t *spec = json_pack("{s:i,s:I,s:i,s:I}",
+                    "object_type", (int)object_type,
+                    "object_instance", (json_int_t)object_instance,
+                    "property_id", (int)property_value,
+                    "array_index", index);
+                if (!spec || json_array_append_new(rpm_objects, spec) != 0) {
+                    if (spec) json_decref(spec);
+                    json_decref(rpm_objects);
+                    rpm_objects = NULL;
+                    break;
+                }
             }
         }
-        json_t *v=json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:o,s:s}",
-            "device_instance",(int)w->device_instance,"object_type",(int)obj,
-            "object_instance",(int)inst,"property_id",(int)prop,
-            "array_index",(json_int_t)array_index,
-            "application_data_length",(int)read_data_length,
-            "typed_value",decoded,
-            "telemetry_delivery", config_read ? "not_applicable" : (delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped")));
-        *kind="read_result";
-        if (read_invoke_id && !tsm_invoke_id_free(read_invoke_id)) tsm_free_invoke_id(read_invoke_id);
-        read_invoke_id=0;return v;
+        if (rpm_objects)
+            rpm_rows = read_object_values_rpm_group(entry, rpm_objects,
+                0u, (unsigned)count, timeout_ms, 3);
     }
-    if(read_invoke_id&&!tsm_invoke_id_free(read_invoke_id))tsm_free_invoke_id(read_invoke_id);
-    read_invoke_id=0;*kind="read_error";
-    if(read_state==-2)return json_pack("{s:s,s:i,s:i}","code","BACNET_ERROR","error_class",(int)read_error_class,"error_code",(int)read_error_code);
-    if(read_state==-3)return json_pack("{s:s,s:i}","code","BACNET_ABORT","abort_reason",(int)read_abort_reason);
-    if(read_state==-4)return json_pack("{s:s,s:i}","code","BACNET_REJECT","reject_reason",(int)read_reject_reason);
-    if(read_state==-6)return error_payload("MONOTONIC_CLOCK_FAILED","Unable to maintain a monotonic ReadProperty deadline");
-    if(read_state==-5)return error_payload("BACNET_TSM_TIMEOUT","BACnet transaction timed out in TSM");
-    return error_payload("BACNET_TIMEOUT_OR_MALFORMED_ACK","No valid ReadProperty ACK before deadline");
+    if (rpm_objects) json_decref(rpm_objects);
+    int used_rpm = rpm_rows != NULL;
+
+    for (json_int_t index = 1; index <= count; ++index) {
+        json_t *value = NULL;
+        const char *status = "read_error";
+        if (rpm_rows) {
+            json_t *rpm_row = json_array_get(rpm_rows, (size_t)(index - 1));
+            json_t *typed = rpm_row ? json_object_get(rpm_row, "typed_value") : NULL;
+            if (typed) {
+                value = json_deep_copy(typed);
+                status = value ? "success" : "decode_error";
+            } else {
+                status = "property_error";
+            }
+        } else {
+            value = read_object_property(entry, object_type,
+                object_instance, (uint32_t)property_value,
+                (BACNET_ARRAY_INDEX)index, timeout_ms);
+            if (value) status = "success";
+        }
+        json_t *row = json_pack("{s:i,s:I,s:i,s:s}",
+            "object_type", (int)object_type,
+            "object_instance", (json_int_t)object_instance,
+            "array_index", index, "status", status);
+        if (!row || (value &&
+            json_object_set(row, "typed_value", value) != 0) ||
+            json_array_append(elements, row) != 0) {
+            if (row) json_decref(row);
+            if (value) json_decref(value);
+            if (rpm_rows) json_decref(rpm_rows);
+            json_decref(elements);
+            *kind = "point_array_elements_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append BACnet array element row");
+        }
+        if (value) json_decref(value);
+        json_decref(row);
+    }
+    if (rpm_rows) json_decref(rpm_rows);
+    const char *strategy = used_rpm ? "read_property_multiple" :
+        (rpm_supported ? "read_property_fallback" : "read_property_per_element");
+    json_t *result = json_pack("{s:i,s:I,s:i,s:I,s:o,s:s}",
+        "object_type", (int)object_type,
+        "object_instance", (json_int_t)object_instance,
+        "property_id", (int)property_value,
+        "element_count", count,
+        "elements", elements,
+        "strategy", strategy);
+    if (!result) {
+        json_decref(elements);
+        *kind = "point_array_elements_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build BACnet array expansion result");
+    }
+    *kind = "point_array_elements_result";
+    return result;
 }
+
+/* Mirrors BacnetDiscoveryUtil.getFacetProps/addFacet in bacnet-wb.jar.
+ * Engineering units stay as the native enumerated ID until the Niagara
+ * engineering-unit catalogue is ported; no guessed unit labels are emitted. */
+static json_t *do_discover_point_facets(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    const discovery_entry_t *entry = NULL;
+    uint32_t object_type = 0u, object_instance = 0u;
+    unsigned timeout_ms = 0u;
+    json_t *error = NULL;
+    if (!resolve_point_target(w, payload, kind, &entry,
+            &object_type, &object_instance, &timeout_ms, &error)) return error;
+
+    bacnet_facet_property_t facet_properties[4];
+    size_t facet_count = bacnet_facet_properties_for_type(
+        object_type, facet_properties);
+    json_t *facets = json_array();
+    if (!facets) {
+        *kind = "point_facets_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate facet result");
+    }
+    json_t *resolution_value = NULL;
+    for (size_t i = 0; i < facet_count; ++i) {
+        uint32_t property_id = facet_properties[i].property_id;
+        json_t *value = read_object_property(entry, object_type,
+            object_instance, property_id, BACNET_ARRAY_ALL, timeout_ms);
+        json_t *record = json_pack("{s:s,s:i,s:s}",
+            "name", facet_properties[i].name,
+            "property_id", (int)property_id,
+            "status", value ? "success" : "read_error");
+        if (!record || (value &&
+            json_object_set(record, "typed_value", value) != 0)) {
+            if (record) json_decref(record);
+            if (value) json_decref(value);
+            json_decref(facets);
+            *kind = "point_facets_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append BACnet facet property");
+        }
+        if (property_id == 106u && value) resolution_value = json_incref(value);
+        if (json_array_append_new(facets, record) != 0) {
+            if (value) json_decref(value);
+            json_decref(facets);
+            if (resolution_value) json_decref(resolution_value);
+            *kind = "point_facets_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append BACnet facet row");
+        }
+        if (value) json_decref(value);
+    }
+
+    int has_priority_facet =
+        object_type == 2u || object_type == 5u || object_type == 19u;
+    if (has_priority_facet) {
+        int priority_supported = probe_priority_array(
+            entry, object_type, object_instance, timeout_ms);
+        json_t *priority = json_pack("{s:s,s:i,s:s,s:b,s:b}",
+            "name", "priPV", "property_id", 87,
+            "status", "success", "value", priority_supported,
+            "read_succeeded", priority_supported);
+        if (!priority || json_array_append_new(facets, priority) != 0) {
+            if (priority) json_decref(priority);
+            json_decref(facets);
+            *kind = "point_facets_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to append Priority_Array facet");
+        }
+    }
+
+    if (resolution_value) {
+        json_t *raw = json_object_get(resolution_value, "value");
+        if (json_is_number(raw)) {
+            double resolution = json_number_value(raw);
+            if (resolution > 0.0 && isfinite(resolution)) {
+                int precision = (int)ceil(-log10(resolution) - 1.0e-6);
+                if (precision > 7) precision = 7;
+                json_t *derived = json_pack("{s:s,s:i,s:s,s:i,s:b}",
+                    "name", "precision", "source_property_id", 106,
+                    "status", "success", "value", precision, "derived", 1);
+                if (!derived || json_array_append_new(facets, derived) != 0) {
+                    if (derived) json_decref(derived);
+                    json_decref(resolution_value);
+                    json_decref(facets);
+                    *kind = "point_facets_error";
+                    return error_payload("OUT_OF_MEMORY", "Unable to append derived precision facet");
+                }
+            }
+        }
+        json_decref(resolution_value);
+    }
+
+    json_t *result = json_pack("{s:i,s:I,s:o,s:i}",
+        "object_type", (int)object_type,
+        "object_instance", (json_int_t)object_instance,
+        "facets", facets,
+        "facet_property_count", (int)(facet_count + (has_priority_facet ? 1u : 0u)));
+    if (!result) {
+        json_decref(facets);
+        *kind = "point_facets_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build BACnet facet result");
+    }
+    *kind = "point_facets_result";
+    return result;
+}
+
+/* Niagara's checkForPriorityArray is a successful ReadProperty(87) probe;
+ * it does not inspect the active priority slots. */
+static json_t *do_check_point_priority_array(
+    worker_t *w, json_t *payload, const char **kind)
+{
+    const discovery_entry_t *entry = NULL;
+    uint32_t object_type = 0u, object_instance = 0u;
+    unsigned timeout_ms = 0u;
+    json_t *error = NULL;
+    if (!resolve_point_target(w, payload, kind, &entry,
+            &object_type, &object_instance, &timeout_ms, &error)) return error;
+    int supported = probe_priority_array(
+        entry, object_type, object_instance, timeout_ms);
+    json_t *result = json_pack("{s:i,s:I,s:i,s:b,s:s}",
+        "object_type", (int)object_type,
+        "object_instance", (json_int_t)object_instance,
+        "property_id", 87,
+        "supported", supported,
+        "strategy", "read_property_probe");
+    if (!result) {
+        *kind = "point_priority_array_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to build Priority_Array probe result");
+    }
+    *kind = "point_priority_array_result";
+    return result;
+}
+
 static int valid_heartbeat_nonce(json_t *nonce) {
     if (!json_is_string(nonce)) return 0;
     const char *value=json_string_value(nonce);
@@ -713,7 +3740,7 @@ static int process(worker_t *w,json_t *r) {
             if(!driver_id||strcmp(driver_id,"bacnet-ip"))out=error_payload("DRIVER_ID_MISMATCH","BACnet C Worker requires driver_id bacnet-ip");
             else{w->supervisor_handshake=1;out_kind="ready";out=json_pack("{s:s,s:s,s:s,s:o}",
                 "driver_id",driver_id,"package_version","0.1.0","ipc_contract_version","1.0",
-                "capabilities",json_pack("[s,s]","point.read","diagnostics.read"));}
+                "capabilities",json_pack("[s,s,s,s,s,s,s]","point.read","point.poll_batch","history.read","schedule.discover","schedule.details.read","schedule.calendar.read","diagnostics.read"));}
         }
     }
     else if(!strcmp(kind,"heartbeat")){
@@ -767,6 +3794,46 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
+    } else if(!strcmp(kind,"discover_schedules")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_discover_schedules(w,p,&out_kind);
+    } else if(!strcmp(kind,"read_schedule_details")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_read_schedule_details(w,p,&out_kind);
+    } else if(!strcmp(kind,"read_calendar_details")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_read_calendar_details(w,p,&out_kind);
+    } else if(!strcmp(kind,"poll_batch")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_poll_batch(w,p,&out_kind);
+    } else if(!strcmp(kind,"enumerate_point_objects")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_enumerate_point_objects(w,p,&out_kind);
+    } else if(!strcmp(kind,"discover_point_properties")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_discover_point_properties(w,p,&out_kind);
+    } else if(!strcmp(kind,"read_history")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_read_history(w,p,&out_kind);
+    } else if(!strcmp(kind,"discover_point_array_elements")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_discover_point_array_elements(w,p,&out_kind);
+    } else if(!strcmp(kind,"discover_point_facets")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_discover_point_facets(w,p,&out_kind);
+    } else if(!strcmp(kind,"check_point_priority_array")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_check_point_priority_array(w,p,&out_kind);
     } else if(!strcmp(kind,"stop")){
         json_t *stop_version=json_object_get(p,"stop_version");
         const char *attempt_id=strval(p,"lifecycle_attempt_id");
@@ -785,10 +3852,21 @@ static int process(worker_t *w,json_t *r) {
     else if(!strcmp(kind,"shutdown"))out=error_payload("STOP_ACK_REQUIRED","Legacy uncorrelated shutdown is forbidden; use STOP v1");
     else if(!strcmp(kind,"write")||!strcmp(kind,"write_point"))out=error_payload("WRITE_DISABLED","BACnet C Worker v1 is read-only");
     else out=error_payload("UNKNOWN_COMMAND","Unsupported IPC command");
-    if (!out) return 0;
+    if (!out) {
+        fprintf(stderr, "BACnet C Worker: command %s produced no response payload\\n", kind);
+        return 0;
+    }
     json_t *reply = response(w, r, out_kind, out);
-    if (!reply) return 0;
-    int ok=write_frame(reply);json_decref(reply);return ok;
+    if (!reply) {
+        fprintf(stderr, "BACnet C Worker: command %s could not construct correlated response\\n", kind);
+        return 0;
+    }
+    int ok = write_frame(reply);
+    json_decref(reply);
+    if (!ok) {
+        fprintf(stderr, "BACnet C Worker: command %s could not write correlated response\\n", kind);
+    }
+    return ok;
 }
 int main(int argc,char **argv) {
     (void)argv;if(argc!=1)return 64;
