@@ -202,6 +202,7 @@ mod tests {
         let uid = unsafe { libc::geteuid() };
         let gid = unsafe { libc::getegid() };
         let socket_path = root.join("station-control.sock");
+        let cov_journal_path = root.join("station-cov.wal");
         let config = StationControlUdsConfig {
             socket_path: socket_path.clone(),
             host_uid: uid,
@@ -214,22 +215,24 @@ mod tests {
             connection_workers: 1,
             request_timeout: std::time::Duration::from_secs(2),
         };
-        let mut runtime = StationRuntime::new("station-owner-test", 1).unwrap();
-        runtime.start().unwrap();
+        let runtime = StationRuntime::new("station-owner-test", 1).unwrap();
         let shutdown = Arc::new(AtomicBool::new(false));
-        let (owner, adapter) = LinuxStationRuntimeOwner::start(
+        let (owner, adapter) = LinuxStationRuntimeOwner::start_with_cov_journal(
             runtime,
             StationMonotonicClock::new(),
             config,
             shutdown.clone(),
+            &cov_journal_path,
         )
         .unwrap();
 
         assert!(socket_path.exists());
+        assert!(cov_journal_path.exists());
         assert!(adapter.monotonic_now_ms().is_ok());
         owner.shutdown().unwrap();
         assert!(shutdown.load(Ordering::Acquire));
         assert!(!socket_path.exists());
+        assert!(std::fs::metadata(&cov_journal_path).unwrap().len() > 0);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
