@@ -1721,6 +1721,36 @@ impl StationRuntime {
         Ok(None)
     }
 
+    /// Claim the next due COV notification regardless of subscriber.
+    /// This is used by the single admitted BACnet Worker; destination identity
+    /// remains part of the immutable Station-issued lease candidate.
+    pub fn claim_next_bacnet_cov_delivery_any(
+        &mut self,
+        now_monotonic_ms: u64,
+        lease_ms: u64,
+    ) -> Result<Option<BacnetCovDeliveryLease>, StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        while let Some(lease) = self
+            .bacnet_cov_delivery_queue
+            .claim_next_any(now_monotonic_ms, lease_ms)
+        {
+            let current = self
+                .bacnet_cov_subscriptions
+                .get(&lease.candidate.subscription_key);
+            if current.is_some_and(|subscription| {
+                subscription.revision == lease.candidate.subscription_revision
+                    && subscription.station_generation == self.generation
+                    && !subscription.is_expired_at(now_monotonic_ms)
+            }) {
+                return Ok(Some(lease));
+            }
+            let _ = self.bacnet_cov_delivery_queue.complete(lease.delivery_id);
+        }
+        Ok(None)
+    }
+
     /// Complete a delivery by its Station-issued ID. Only this transition
     /// advances the last-delivered baseline; unknown/duplicate IDs are rejected.
     pub fn complete_bacnet_cov_delivery(
