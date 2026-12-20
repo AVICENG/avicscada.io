@@ -158,10 +158,13 @@ mstp_uart_status_t mstp_uart_read_exact_timeout(
 }
 
 mstp_uart_status_t mstp_uart_write_all(
-    mstp_uart_t *uart, const uint8_t *buffer, size_t length, uint32_t timeout_ms)
+    mstp_uart_t *uart, const uint8_t *buffer, size_t length,
+    uint32_t timeout_ms, size_t *bytes_written)
 {
     ULONGLONG deadline;
     size_t offset = 0u;
+    if (bytes_written) *bytes_written = 0u;
+    if (!bytes_written) return MSTP_UART_INVALID_ARGUMENT;
     if (!uart || !uart->handle || uart->handle == INVALID_HANDLE_VALUE)
         return MSTP_UART_INVALID_HANDLE;
     if (!buffer && length != 0u) return MSTP_UART_INVALID_ARGUMENT;
@@ -171,20 +174,32 @@ mstp_uart_status_t mstp_uart_write_all(
         DWORD remaining = 0u, count = 0u;
         COMMTIMEOUTS timeouts;
         mstp_uart_status_t status = remaining_timeout(deadline, &remaining);
-        if (status != MSTP_UART_OK) return status;
+        if (status != MSTP_UART_OK) {
+            *bytes_written = offset;
+            return status;
+        }
         ZeroMemory(&timeouts, sizeof(timeouts));
         timeouts.ReadIntervalTimeout = MAXDWORD;
         timeouts.ReadTotalTimeoutMultiplier = 0;
         timeouts.ReadTotalTimeoutConstant = remaining ? remaining : 1u;
         timeouts.WriteTotalTimeoutMultiplier = 0;
         timeouts.WriteTotalTimeoutConstant = remaining ? remaining : 1u;
-        if (!SetCommTimeouts(uart->handle, &timeouts))
+        if (!SetCommTimeouts(uart->handle, &timeouts)) {
+            *bytes_written = offset;
             return win_error_status(GetLastError());
+        }
         if (!WriteFile(uart->handle, buffer + offset,
                        (DWORD)((length - offset) > MAXDWORD ? MAXDWORD : length - offset),
-                       &count, NULL)) return win_error_status(GetLastError());
-        if (count == 0u) return MSTP_UART_TIMEOUT;
+                       &count, NULL)) {
+            *bytes_written = offset;
+            return win_error_status(GetLastError());
+        }
+        if (count == 0u) {
+            *bytes_written = offset;
+            return MSTP_UART_TIMEOUT;
+        }
         offset += (size_t)count;
+        *bytes_written = offset;
     }
     return MSTP_UART_OK;
 }
