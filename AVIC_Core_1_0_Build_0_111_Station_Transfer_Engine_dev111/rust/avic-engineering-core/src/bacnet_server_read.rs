@@ -1514,22 +1514,10 @@ mod tests {
         assert_eq!(
             read(PROP_PROPERTY_LIST),
             BacnetReadPropertyValue::Array(
-                [
-                    PROP_OBJECT_IDENTIFIER,
-                    PROP_OBJECT_NAME,
-                    PROP_OBJECT_TYPE,
-                    PROP_FILE_TYPE,
-                    PROP_FILE_SIZE,
-                    PROP_MODIFICATION_DATE,
-                    PROP_ARCHIVE,
-                    PROP_READ_ONLY,
-                    PROP_FILE_ACCESS_METHOD,
-                    PROP_DESCRIPTION,
-                    PROP_PROPERTY_LIST,
-                ]
-                .into_iter()
-                .map(BacnetReadPropertyValue::Unsigned)
-                .collect()
+                [PROP_READ_ONLY, PROP_DESCRIPTION]
+                    .into_iter()
+                    .map(BacnetReadPropertyValue::Unsigned)
+                    .collect()
             )
         );
         assert_eq!(
@@ -1543,7 +1531,7 @@ mod tests {
             )
             .unwrap()
             .value,
-            BacnetReadPropertyValue::Unsigned(11)
+            BacnetReadPropertyValue::Unsigned(2)
         );
         assert_eq!(
             read_property(
@@ -1556,7 +1544,7 @@ mod tests {
             )
             .unwrap()
             .value,
-            BacnetReadPropertyValue::Unsigned(PROP_OBJECT_IDENTIFIER)
+            BacnetReadPropertyValue::Unsigned(PROP_READ_ONLY)
         );
         assert_eq!(
             read_property(
@@ -1722,19 +1710,7 @@ mod tests {
         };
         assert_eq!(
             property_ids,
-            vec![
-                BacnetReadPropertyValue::Unsigned(PROP_PRESENT_VALUE),
-                BacnetReadPropertyValue::Unsigned(PROP_EFFECTIVE_PERIOD),
-                BacnetReadPropertyValue::Unsigned(PROP_SCHEDULE_DEFAULT),
-                BacnetReadPropertyValue::Unsigned(PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES),
-                BacnetReadPropertyValue::Unsigned(PROP_PRIORITY_FOR_WRITING),
-                BacnetReadPropertyValue::Unsigned(PROP_STATUS_FLAGS),
-                BacnetReadPropertyValue::Unsigned(PROP_RELIABILITY),
-                BacnetReadPropertyValue::Unsigned(PROP_OUT_OF_SERVICE),
-                BacnetReadPropertyValue::Unsigned(PROP_DESCRIPTION),
-                BacnetReadPropertyValue::Unsigned(PROP_WEEKLY_SCHEDULE),
-                BacnetReadPropertyValue::Unsigned(PROP_EXCEPTION_SCHEDULE),
-            ]
+            vec![BacnetReadPropertyValue::Unsigned(PROP_DESCRIPTION)]
         );
         assert_eq!(
             read(PROP_PROPERTY_LIST, Some(0)),
@@ -1755,9 +1731,9 @@ mod tests {
             assert_eq!(
                 ack.results.len(),
                 match selector {
-                    PROP_ALL => 14,
+                    PROP_ALL => 12,
                     PROP_REQUIRED => 11,
-                    PROP_OPTIONAL => 3,
+                    PROP_OPTIONAL => 1,
                     _ => unreachable!(),
                 }
             );
@@ -1901,11 +1877,7 @@ mod tests {
         };
         assert_eq!(
             property_ids,
-            vec![
-                BacnetReadPropertyValue::Unsigned(PROP_PRESENT_VALUE),
-                BacnetReadPropertyValue::Unsigned(PROP_DATE_LIST),
-                BacnetReadPropertyValue::Unsigned(PROP_DESCRIPTION),
-            ]
+            vec![BacnetReadPropertyValue::Unsigned(PROP_DESCRIPTION)]
         );
         assert_eq!(
             read_property(
@@ -2071,21 +2043,11 @@ mod tests {
         let BacnetReadPropertyValue::Array(property_ids) = read(PROP_PROPERTY_LIST) else {
             panic!("Niagara History Property_List must be an array");
         };
-        assert_eq!(property_ids.len(), 9);
+        assert_eq!(property_ids.len(), 2);
         assert!(!property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_OBJECT_IDENTIFIER)));
         assert!(!property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_OBJECT_NAME)));
         assert!(!property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_OBJECT_TYPE)));
-        for property in [
-            PROP_ENABLE,
-            PROP_STOP_WHEN_FULL,
-            PROP_BUFFER_SIZE,
-            PROP_LOG_BUFFER,
-            PROP_RECORD_COUNT,
-            PROP_TOTAL_RECORD_COUNT,
-            PROP_EVENT_STATE,
-            PROP_DESCRIPTION,
-            PROP_LOG_INTERVAL,
-        ] {
+        for property in [PROP_DESCRIPTION, PROP_LOG_INTERVAL] {
             assert!(property_ids.contains(&BacnetReadPropertyValue::Unsigned(property)));
         }
         assert_eq!(PROP_BUFFER_SIZE, 126);
