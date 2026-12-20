@@ -1648,6 +1648,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         let proposed = BacnetCovSubscription::new(request, now_monotonic_ms, self.generation)?;
         let key = proposed.key();
         if let Some(current) = self.bacnet_cov_subscriptions.get_mut(&key) {
@@ -1663,9 +1664,11 @@ impl StationRuntime {
                 state.subscription_revision = revision;
             }
             self.bacnet_cov_delivery_queue.remove_subscription(&key);
+            self.persist_bacnet_cov_delivery_state()?;
             return Ok((key, revision));
         }
         self.bacnet_cov_subscriptions.insert(proposed)?;
+        self.persist_bacnet_cov_delivery_state()?;
         Ok((key, 1))
     }
 
@@ -1681,6 +1684,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         let probe = BacnetCovSubscription::new(
             BacnetCovSubscribeRequest {
                 subscriber,
@@ -1705,6 +1709,7 @@ impl StationRuntime {
             .cancel(&key, expected_revision, self.generation)?;
         self.bacnet_cov_publisher_state.states.remove(&key);
         self.bacnet_cov_delivery_queue.remove_subscription(&key);
+        self.persist_bacnet_cov_delivery_state()?;
         Ok(true)
     }
 
@@ -1717,12 +1722,16 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         let expired = self.bacnet_cov_subscriptions.expire_due(now_monotonic_ms);
         let count = expired.len();
         for subscription in expired {
             let key = subscription.key();
             self.bacnet_cov_publisher_state.states.remove(&key);
             self.bacnet_cov_delivery_queue.remove_subscription(&key);
+        }
+        if count > 0 {
+            self.persist_bacnet_cov_delivery_state()?;
         }
         Ok(count)
     }
@@ -1737,6 +1746,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         if source.station_generation != self.generation {
             return Err(StationCovError::GenerationMismatch {
                 expected: self.generation,
@@ -1776,6 +1786,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         while let Some(lease) =
             self.bacnet_cov_delivery_queue
                 .claim_next(subscriber, now_monotonic_ms, lease_ms)
@@ -1809,6 +1820,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         while let Some(mut lease) = self
             .bacnet_cov_delivery_queue
             .claim_next_any(now_monotonic_ms, lease_ms)
@@ -1880,6 +1892,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         self.bacnet_cov_delivery_queue
             .return_failed(delivery_id, now_monotonic_ms)
             .ok_or(StationCovError::Queue(BacnetCovQueueError::Full))?;
@@ -1896,6 +1909,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         let recovered = self
             .bacnet_cov_delivery_queue
             .requeue_expired(now_monotonic_ms);
