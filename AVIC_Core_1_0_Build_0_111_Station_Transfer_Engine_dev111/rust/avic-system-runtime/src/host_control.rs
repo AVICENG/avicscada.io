@@ -2269,7 +2269,8 @@ fn run_bacnet_point_write_command(
     if property_id != 85 || array_index != u64::from(u32::MAX) {
         return Err("bacnet_write_property_not_supported");
     }
-    deps.runtime_client
+    let reservation_sequence = deps
+        .runtime_client
         .reserve_command_before_dispatch(frame, trusted_binding)
         .map_err(|_| "station_runtime_command_reservation_failed")?;
 
@@ -2284,6 +2285,7 @@ fn run_bacnet_point_write_command(
         "write_result",
         serde_json::json!({
             "command_id": request_id,
+            "reservation_sequence": reservation_sequence,
             "device_instance": device_instance,
             "object_type": object_type,
             "object_instance": object_instance,
@@ -2354,6 +2356,11 @@ fn run_bacnet_point_worker_command(
                 .and_then(Value::as_str)
                 .ok_or("bacnet_write_command_id_missing")?
                 .to_owned(),
+            worker_payload
+                .get("reservation_sequence")
+                .and_then(Value::as_u64)
+                .filter(|sequence| *sequence > 0)
+                .ok_or("bacnet_write_reservation_sequence_missing")?,
             worker_payload
                 .get("device_instance")
                 .and_then(Value::as_u64)
@@ -2447,10 +2454,12 @@ fn run_bacnet_point_worker_command(
     let mut payload = response.payload;
     match expected_kind {
         "write_result" => {
-            let (command_id, device_instance, property_id, priority, value_kind) =
+            let (command_id, reservation_sequence, device_instance, property_id, priority, value_kind) =
                 expected_write.ok_or("bacnet_write_expectation_missing")?;
             let readback = payload.get("readback");
             if payload.get("command_id").and_then(Value::as_str) != Some(command_id.as_str())
+                || payload.get("reservation_sequence").and_then(Value::as_u64)
+                    != Some(reservation_sequence)
                 || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
                 || payload.get("object_type").and_then(Value::as_u64)
                     != expected_object.map(|target| target.0)
