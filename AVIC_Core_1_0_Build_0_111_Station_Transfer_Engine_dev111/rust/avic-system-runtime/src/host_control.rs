@@ -2721,9 +2721,7 @@ impl HostControlRequest {
                                                     Ok(reply) if reply.worker_response_kind == "discover_result" => {
                                                         let expected_protocol = match manager {
                                                             ProtocolManagerId::BacnetDevice => "bacnet",
-                                                            ProtocolManagerId::BacnetConfig => {
-                                                                return Err("driver_discovery_manager_unsupported");
-                                                            }
+                                                            ProtocolManagerId::BacnetConfig => "bacnet",
                                                             ProtocolManagerId::ModbusTcpDevice
                                                             | ProtocolManagerId::ModbusRtuDevice => "modbus",
                                                             ProtocolManagerId::KnxDevice => "knx",
