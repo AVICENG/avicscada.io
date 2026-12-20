@@ -78,6 +78,10 @@ pub struct Station {
     /// configuration, not Worker state or transient discovery observations.
     #[serde(default)]
     pub bacnet_schedules: Vec<BacnetSchedule>,
+    /// Imported BACnet Calendar objects; Calendar identity is scoped by
+    /// Device Instance + object type + object instance.
+    #[serde(default)]
+    pub bacnet_calendars: Vec<BacnetCalendar>,
 }
 
 /// Persisted BACnet Schedule import. Typed protocol envelopes are retained
@@ -106,6 +110,67 @@ pub struct BacnetSchedule {
     pub exception_events: Vec<serde_json::Value>,
     #[serde(default)]
     pub reference_list: Option<serde_json::Value>,
+}
+
+/// Persisted BACnet Calendar import. Date_List values retain the exact
+/// typed C Worker envelope; unsupported date choices are rejected on validation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCalendar {
+    pub id: String,
+    pub name: String,
+    pub revision: u64,
+    pub driver_id: String,
+    pub device_id: String,
+    pub device_instance: u32,
+    pub object_instance: u32,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub entries: Vec<serde_json::Value>,
+}
+
+fn valid_bacnet_calendar_date(value: &serde_json::Value) -> bool {
+    let get = |key: &str| value.get(key).and_then(serde_json::Value::as_u64)
+        .and_then(|number| u8::try_from(number).ok());
+    let (Some(year), Some(month), Some(day), Some(weekday)) =
+        (get("year"), get("month"), get("day"), get("weekday"))
+    else {
+        return false;
+    };
+    (year <= 254 || year == 255)
+        && ((1..=14).contains(&month) || month == 255)
+        && ((1..=34).contains(&day) || day == 255)
+        && ((1..=7).contains(&weekday) || weekday == 255)
+}
+
+fn valid_bacnet_calendar_entry(value: &serde_json::Value) -> bool {
+    if value.get("value_type").and_then(serde_json::Value::as_str)
+        != Some("calendar_entry")
+    {
+        return false;
+    }
+    let Some(choice) = value.get("value") else { return false; };
+    let Some(kind) = choice.get("kind").and_then(serde_json::Value::as_str) else {
+        return false;
+    };
+    let Some(payload) = choice.get("value") else { return false; };
+    match kind {
+        "date" => valid_bacnet_calendar_date(payload),
+        "date_range" => payload.get("start").is_some_and(valid_bacnet_calendar_date)
+            && payload.get("end").is_some_and(valid_bacnet_calendar_date),
+        "week_n_day" => {
+            let get = |key: &str| payload.get(key).and_then(serde_json::Value::as_u64)
+                .and_then(|number| u8::try_from(number).ok());
+            let (Some(month), Some(week), Some(day)) =
+                (get("month"), get("week_of_month"), get("day_of_week"))
+            else { return false; };
+            ((1..=14).contains(&month) || month == 255)
+                && ((1..=6).contains(&week) || week == 255)
+                && ((1..=7).contains(&day) || day == 255)
+        }
+        _ => false,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -463,6 +528,7 @@ pub enum StationModelError {
     InvalidPointOwner(String),
     InvalidBacnetProxyExt(String),
     InvalidBacnetSchedule(String),
+    InvalidBacnetCalendar(String),
     UnknownPointNetwork(String),
     UnknownPointDriver(String),
     UnknownPointDevice(String),
@@ -510,6 +576,7 @@ pub fn validate_station_document(
                 s.networks.len()
                     + s.points.len()
                     + s.bacnet_schedules.len()
+                    + s.bacnet_calendars.len()
                     + s.networks
                         .iter()
                         .map(|n| {
@@ -721,6 +788,64 @@ pub fn validate_station_document(
                 return Err(StationModelError::InvalidBacnetSchedule(
                     schedule.id.clone(),
                 ));
+            }
+        }
+
+        // Calendar IDs and BACnet object identity are Station-scoped.
+        for calendar in &station.bacnet_calendars {
+            validate_identity(&mut ids, &calendar.id, &calendar.name, calendar.revision)?;
+            if calendar.device_instance > 4_194_302
+                || calendar.object_instance > 4_194_302
+                || calendar.entries.len() > 512
+                || calendar.description.as_ref().is_some_and(|value| {
+                    value.len() > 4096
+                })
+                || calendar.entries.iter().any(|value| {
+                    !valid_bacnet_calendar_entry(value)
+                        || serde_json::to_vec(value).map_or(true, |bytes| bytes.len() > 1_048_576)
+                })
+            {
+                return Err(StationModelError::InvalidBacnetCalendar(calendar.id.clone()));
+            }
+            let Some((_, driver, device)) = device_index.get(calendar.device_id.as_str()).copied()
+            else {
+                return Err(StationModelError::UnknownPointDevice(calendar.device_id.clone()));
+            };
+            let is_bacnet = manifests
+                .get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                .is_some_and(|manifest| manifest.protocol.0 == "bacnet");
+            if !is_bacnet
+                || driver.id != calendar.driver_id
+                || bacnet_device_instance_from_protocol_address(&device.protocol_address)
+                    != Some(calendar.device_instance)
+            {
+                return Err(StationModelError::InvalidBacnetCalendar(calendar.id.clone()));
+            }
+        }
+
+        // Exception Schedule CalendarReferences must resolve to an imported
+        // Calendar on the same BACnet Device; name-based matching is forbidden.
+        for schedule in &station.bacnet_schedules {
+            for event in &schedule.exception_events {
+                let Some(period) = event.get("period") else { continue; };
+                if period.get("kind").and_then(serde_json::Value::as_str)
+                    != Some("calendar_reference")
+                {
+                    continue;
+                }
+                let Some(reference) = period.get("value") else {
+                    return Err(StationModelError::InvalidBacnetSchedule(schedule.id.clone()));
+                };
+                let object_type = reference.get("object_type").and_then(serde_json::Value::as_u64);
+                let instance = reference.get("instance").and_then(serde_json::Value::as_u64);
+                if object_type != Some(6) || instance.is_none_or(|value| value > 4_194_302)
+                    || !station.bacnet_calendars.iter().any(|calendar| {
+                        calendar.device_instance == schedule.device_instance
+                            && Some(u64::from(calendar.object_instance)) == instance
+                    })
+                {
+                    return Err(StationModelError::InvalidBacnetSchedule(schedule.id.clone()));
+                }
             }
         }
 
