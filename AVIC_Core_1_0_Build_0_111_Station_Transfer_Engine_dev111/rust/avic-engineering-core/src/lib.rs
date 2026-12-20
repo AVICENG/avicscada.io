@@ -11,6 +11,7 @@ pub mod ai_assistant;
 pub mod bacnet_calendar_import;
 pub mod bacnet_schedule_import;
 pub mod bacnet_manager_contract;
+pub mod bacnet_niagara_property_catalog;
 /// BACnet/IP and MS/TP link ports under one shared BACnet network.
 pub mod bacnet_port_contract;
 pub mod durable_project_store;
