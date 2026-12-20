@@ -90,10 +90,18 @@ const BACNET_CONFIG_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
     ManagerColumnSpec { field_key: "value" },
-    ManagerColumnSpec { field_key: "object_id" },
-    ManagerColumnSpec { field_key: "object_name" },
-    ManagerColumnSpec { field_key: "description" },
-    ManagerColumnSpec { field_key: "poll_frequency" },
+    ManagerColumnSpec {
+        field_key: "object_id",
+    },
+    ManagerColumnSpec {
+        field_key: "object_name",
+    },
+    ManagerColumnSpec {
+        field_key: "description",
+    },
+    ManagerColumnSpec {
+        field_key: "poll_frequency",
+    },
     // Learn columns are the discovery record's name/object_id/value/description.
 ];
 
@@ -990,7 +998,10 @@ mod tests {
             .unwrap();
         for column in ["object_id", "object_name", "poll_frequency", "description"] {
             assert!(
-                manager.columns.iter().any(|entry| entry.field_key == column),
+                manager
+                    .columns
+                    .iter()
+                    .any(|entry| entry.field_key == column),
                 "{column}"
             );
         }
@@ -1005,7 +1016,10 @@ mod tests {
             ("snmp:SnmpAlarmDeviceExt", "avic.snmp.trap-manager"),
             ("snmp:SnmpExportTable", "avic.snmp.export-manager"),
             ("snmp:SnmpExportFolder", "avic.snmp.export-manager"),
-            ("snmp:SnmpAgentPointDeviceExt", "avic.snmp.agent-point-manager"),
+            (
+                "snmp:SnmpAgentPointDeviceExt",
+                "avic.snmp.agent-point-manager",
+            ),
             ("snmp:SnmpAgentPointFolder", "avic.snmp.agent-point-manager"),
         ];
         for (target, manager_id) in expected {
