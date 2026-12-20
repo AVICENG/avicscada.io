@@ -307,9 +307,11 @@ impl BacnetHistoryBuffer {
         &self.records
     }
 
-    /// BACnet ReadRange ByPosition uses one-based list positions. A positive
-    /// count starts at reference_index; a negative count ends there. Positions
-    /// outside the current list produce an empty ACK, matching the stack handler.
+    /// Niagara ByPosition converts the one-based buffer position into the
+    /// sequence cursor of the oldest retained row, then uses the same
+    /// sequence scanner as ReadAll. Position zero is Niagara's oldest-row
+    /// alias. This remains correct when the ring buffer has evicted rows or
+    /// the 32-bit sequence counter has wrapped from 0xFFFFFFFF to 1.
     pub fn read_range_by_position(
         &self,
         reference_index: u32,
@@ -319,36 +321,23 @@ impl BacnetHistoryBuffer {
             return Err(BacnetHistoryError::InvalidReadRange);
         }
         let len = self.records.len() as u64;
-        let reference = u64::from(reference_index);
-        if reference > len {
+        if len == 0 || u64::from(reference_index) > len {
             return Ok(Vec::new());
         }
-        if reference == 0 {
-            return Ok(self
-                .records
-                .iter()
-                .take(count.unsigned_abs() as usize)
-                .cloned()
-                .collect());
-        }
-        let (first, last) = if count > 0 {
-            (
-                reference,
-                reference
-                    .saturating_add(i64::from(count) as u64 - 1)
-                    .min(len),
-            )
-        } else {
-            let requested = u64::from(count.unsigned_abs());
-            (reference.saturating_sub(requested - 1).max(1), reference)
-        };
-        Ok(self
+        let last_sequence = self
             .records
-            .iter()
-            .skip((first - 1) as usize)
-            .take((last - first + 1) as usize)
-            .cloned()
-            .collect())
+            .back()
+            .map(|record| record.sequence_number)
+            .ok_or(BacnetHistoryError::InvalidSequenceNumber)?;
+        let offset = len.saturating_sub(1);
+        let oldest_sequence =
+            ((last_sequence - 1 + BACNET_MAX_SEQUENCE_NUMBER - (offset % BACNET_MAX_SEQUENCE_NUMBER))
+                % BACNET_MAX_SEQUENCE_NUMBER)
+                + 1;
+        let position_offset = u64::from(reference_index.saturating_sub(1));
+        let reference_sequence =
+            ((oldest_sequence - 1 + position_offset) % BACNET_MAX_SEQUENCE_NUMBER) + 1;
+        self.read_range_by_sequence(reference_sequence as u32, count)
     }
 
     /// Niagara BBacnetNiagaraHistoryDescriptor excludes records whose
@@ -375,31 +364,25 @@ impl BacnetHistoryBuffer {
             )
         };
         let reference = key(reference_time);
-        let mut matching = self
-            .records
-            .iter()
-            .filter(|record| {
-                let timestamp = key(record.timestamp);
-                if count > 0 {
-                    timestamp > reference
-                } else {
-                    timestamp < reference
-                }
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        // Station samples can arrive with source timestamps out of order.
-        // Niagara's history query returns a time-ordered result, not arrival
-        // order; use sequence number only as a deterministic tie-breaker.
-        matching.sort_by_key(|record| (key(record.timestamp), record.sequence_number));
-        if count < 0 {
-            let keep = count.unsigned_abs() as usize;
-            let remove = matching.len().saturating_sub(keep);
-            matching.drain(..remove);
+        // Niagara timeQuery selects one anchor row: the earliest row strictly
+        // after the reference for a forward read, or the latest row strictly
+        // before it for a backward read. It then delegates to the sequence
+        // scanner; it does not collect an arbitrary timestamp window.
+        let anchor = if count > 0 {
+            self.records
+                .iter()
+                .filter(|record| key(record.timestamp) > reference)
+                .min_by_key(|record| (key(record.timestamp), record.sequence_number))
         } else {
-            matching.truncate(count as usize);
-        }
-        Ok(matching)
+            self.records
+                .iter()
+                .filter(|record| key(record.timestamp) < reference)
+                .max_by_key(|record| (key(record.timestamp), record.sequence_number))
+        };
+        let Some(anchor) = anchor else {
+            return Ok(Vec::new());
+        };
+        self.read_range_by_sequence(anchor.sequence_number as u32, count)
     }
 
     /// Niagara ReadAll queries the first history timestamp to obtain its
