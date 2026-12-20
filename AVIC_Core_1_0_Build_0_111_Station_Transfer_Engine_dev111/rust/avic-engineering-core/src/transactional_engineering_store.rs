@@ -1901,6 +1901,111 @@ mod tests {
     }
 
     #[test]
+    fn imports_calendar_and_referencing_schedule_as_one_atomic_station_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+
+        let calendar = BacnetCalendar {
+            id: "bacnet.calendar.4".into(),
+            name: "Holiday Calendar".into(),
+            revision: 1,
+            driver_id: "bacnet-driver".into(),
+            device_id: "bacnet-device".into(),
+            device_instance: 1001,
+            object_instance: 4,
+            description: Some("Site holidays".into()),
+            entries: vec![serde_json::json!({
+                "value_type": "calendar_entry",
+                "value": {
+                    "kind": "date",
+                    "value": {"year": 255, "month": 12, "day": 25, "weekday": 255}
+                }
+            })],
+        };
+        let schedule = BacnetSchedule {
+            id: "bacnet.schedule.7".into(),
+            name: "Occupied Schedule".into(),
+            revision: 1,
+            driver_id: "bacnet-driver".into(),
+            device_id: "bacnet-device".into(),
+            device_instance: 1001,
+            object_instance: 7,
+            protocol_revision: 4,
+            value_kind: BacnetScheduleValueKind::Boolean,
+            schedule_default: Some(serde_json::json!({
+                "value_type": "boolean", "value": false
+            })),
+            present_value: None,
+            weekly_schedule: Some(serde_json::json!({
+                "value_type": "weekly_schedule", "value": []
+            })),
+            exception_count: 1,
+            exception_events: vec![serde_json::json!({
+                "period": {
+                    "kind": "calendar_reference",
+                    "value": {"object_type": 6, "instance": 4}
+                },
+                "time_values": [],
+                "priority": 1
+            })],
+            reference_list: None,
+        };
+        let batch = BacnetScheduleCalendarAcceptanceBatch {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "bacnet-driver".into(),
+            device_id: "bacnet-device".into(),
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+            calendars: vec![calendar.clone()],
+            schedules: vec![schedule.clone()],
+        };
+
+        // A Schedule with a CalendarReference cannot be committed without
+        // the referenced Calendar in the same Device scope.
+        let mut missing_calendar = batch.clone();
+        missing_calendar.calendars.clear();
+        assert!(store
+            .accept_bacnet_schedule_calendar_batch(
+                "generation-invalid",
+                &missing_calendar,
+                "engineer",
+                &registry,
+            )
+            .is_err());
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
+
+        store
+            .accept_bacnet_schedule_calendar_batch(
+                "generation-2",
+                &batch,
+                "engineer",
+                &registry,
+            )
+            .unwrap();
+        let (generation, loaded, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert_eq!(actor, "engineer");
+        let station = &loaded.stations[0].stations[0];
+        assert_eq!(station.bacnet_calendars, vec![calendar]);
+        assert_eq!(station.bacnet_schedules, vec![schedule]);
+        assert_eq!(station.revision, 2);
+        assert_eq!(loaded.stations[0].revision, 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn accepts_physical_input_points_as_one_revision_fenced_station_generation() {
         let root = root();
         let (mut snapshot, registry) = fixture();
