@@ -182,11 +182,10 @@ impl BacnetCovDeliveryQueue {
     /// Borrow the candidate held by an active lease without releasing it.
     /// Station validates/commits delivery state before calling `complete`, so
     /// an acknowledgement bookkeeping error cannot silently lose the lease.
-    pub fn candidate_for_delivery(
-        &self,
-        delivery_id: u64,
-    ) -> Option<&BacnetCovDeliveryCandidate> {
-        self.in_flight.get(&delivery_id).map(|lease| &lease.candidate)
+    pub fn candidate_for_delivery(&self, delivery_id: u64) -> Option<&BacnetCovDeliveryCandidate> {
+        self.in_flight
+            .get(&delivery_id)
+            .map(|lease| &lease.candidate)
     }
 
     /// Return a claimed item to pending after a failed send. The retry delay is
@@ -196,11 +195,11 @@ impl BacnetCovDeliveryQueue {
         let key = Self::endpoint_key(&lease.candidate.subscriber);
         let queue = self.queues.entry(key).or_default();
         if queue.len() >= self.max_queue_size_per_endpoint {
-            if let Some(existing) = queue.iter_mut().find(|item|
+            if let Some(existing) = queue.iter_mut().find(|item| {
                 item.subscription_key == lease.candidate.subscription_key
                     && item.subscription_revision == lease.candidate.subscription_revision
                     && item.station_generation == lease.candidate.station_generation
-            ) {
+            }) {
                 if lease.candidate.source_revision > existing.source_revision {
                     *existing = lease.candidate.clone();
                 }
@@ -217,12 +216,16 @@ impl BacnetCovDeliveryQueue {
 
     /// Complete only a known in-flight delivery ID. Duplicate/late ACKs are inert.
     pub fn complete(&mut self, delivery_id: u64) -> Option<BacnetCovDeliveryCandidate> {
-        self.in_flight.remove(&delivery_id).map(|lease| lease.candidate)
+        self.in_flight
+            .remove(&delivery_id)
+            .map(|lease| lease.candidate)
     }
 
     /// Expired leases are returned to their recipient queues for a new attempt.
     pub fn requeue_expired(&mut self, now_ms: u64) -> usize {
-        let expired: Vec<u64> = self.in_flight.iter()
+        let expired: Vec<u64> = self
+            .in_flight
+            .iter()
             .filter_map(|(id, lease)| (lease.lease_deadline_ms <= now_ms).then_some(*id))
             .collect();
         let mut returned = 0usize;
@@ -247,7 +250,8 @@ impl BacnetCovDeliveryQueue {
             !queue.is_empty()
         });
         let before = self.in_flight.len();
-        self.in_flight.retain(|_, lease| lease.candidate.subscription_key != subscription_key);
+        self.in_flight
+            .retain(|_, lease| lease.candidate.subscription_key != subscription_key);
         removed += before - self.in_flight.len();
         removed
     }
@@ -261,7 +265,8 @@ impl BacnetCovDeliveryQueue {
             !queue.is_empty()
         });
         let before = self.in_flight.len();
-        self.in_flight.retain(|_, lease| lease.candidate.station_generation == active_generation);
+        self.in_flight
+            .retain(|_, lease| lease.candidate.station_generation == active_generation);
         removed += before - self.in_flight.len();
         removed
     }
@@ -275,8 +280,9 @@ impl BacnetCovDeliveryQueue {
     pub fn validate(&self) -> Result<(), BacnetCovQueueError> {
         if self.max_queue_size_per_endpoint == 0
             || self.next_delivery_id == 0
-            || self.in_flight.iter().any(|(id, lease)|
-                *id != lease.delivery_id || *id == 0 || lease.lease_deadline_ms == 0)
+            || self.in_flight.iter().any(|(id, lease)| {
+                *id != lease.delivery_id || *id == 0 || lease.lease_deadline_ms == 0
+            })
             || self
                 .queues
                 .values()
@@ -690,7 +696,9 @@ mod tests {
             process_id: 9,
         };
         let mut queue = BacnetCovDeliveryQueue::with_capacity(2).unwrap();
-        queue.enqueue(queued_candidate("sub-lease", subscriber.clone(), 11)).unwrap();
+        queue
+            .enqueue(queued_candidate("sub-lease", subscriber.clone(), 11))
+            .unwrap();
 
         let lease = queue.claim_next(&subscriber, 1_000, 50).unwrap();
         assert_eq!(lease.delivery_id, 1);
@@ -718,9 +726,17 @@ mod tests {
             process_id: 10,
         };
         let mut queue = BacnetCovDeliveryQueue::with_capacity(2).unwrap();
-        queue.enqueue(queued_candidate("sub-fail", subscriber.clone(), 4)).unwrap();
+        queue
+            .enqueue(queued_candidate("sub-fail", subscriber.clone(), 4))
+            .unwrap();
         let lease = queue.claim_next(&subscriber, 2_000, 100).unwrap();
-        assert_eq!(queue.return_failed(lease.delivery_id).unwrap().source_revision, 4);
+        assert_eq!(
+            queue
+                .return_failed(lease.delivery_id)
+                .unwrap()
+                .source_revision,
+            4
+        );
         assert_eq!(queue.in_flight_len(), 0);
         assert_eq!(queue.queued_for(&subscriber), 1);
     }
