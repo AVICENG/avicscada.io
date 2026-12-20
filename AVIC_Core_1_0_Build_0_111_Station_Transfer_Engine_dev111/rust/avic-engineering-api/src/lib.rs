@@ -5462,7 +5462,7 @@ mod tests {
         );
         assert_eq!(station.bacnet_schedules.len(), 1);
         assert_eq!(
-            station.bacnet_schedules[0].exception_events[0]["period"]["value"]["instance"],
+            station.bacnet_schedules[0].exception_events[0]["typed_value"]["value"]["period"]["value"]["instance"],
             4
         );
         assert_eq!(station.revision, 2);
@@ -6107,29 +6107,36 @@ mod tests {
                 })?;
             let (exception_events, exception_next_offset, exception_complete) = match offset {
                 0 => (
-                    vec![if self.include_calendar_reference {
-                        serde_json::json!({
-                            "array_index": 1,
-                            "status": "success",
-                            "period": {
-                                "kind": "calendar_reference",
-                                "value": {"object_type": 6, "instance": 4}
-                            },
-                            "typed_value": {
-                                "value_type": "date_time",
-                                "value": "2026-12-24T08:00:00"
+                    vec![serde_json::json!({
+                        "array_index": 1,
+                        "status": "success",
+                        "typed_value": {
+                            "value_type": "special_event",
+                            "value": {
+                                "period": if self.include_calendar_reference {
+                                    serde_json::json!({
+                                        "kind": "calendar_reference",
+                                        "value": {"object_type": 6, "instance": 4}
+                                    })
+                                } else {
+                                    serde_json::json!({
+                                        "kind": "date",
+                                        "value": {
+                                            "year": 2026,
+                                            "month": 12,
+                                            "day": 24,
+                                            "weekday": 4
+                                        }
+                                    })
+                                },
+                                "time_values": [{
+                                    "time": {"hour": 8, "minute": 0, "second": 0, "hundredths": 0},
+                                    "value": {"value_type": "boolean", "value": false}
+                                }],
+                                "priority": 16
                             }
-                        })
-                    } else {
-                        serde_json::json!({
-                            "array_index": 1,
-                            "status": "success",
-                            "typed_value": {
-                                "value_type": "date_time",
-                                "value": "2026-12-24T08:00:00"
-                            }
-                        })
-                    }],
+                        }
+                    })],
                     1,
                     false,
                 ),
@@ -6137,7 +6144,25 @@ mod tests {
                     vec![serde_json::json!({
                         "array_index": 2,
                         "status": "success",
-                        "typed_value": {"value_type": "date_time", "value": "2026-12-31T08:00:00"}
+                        "typed_value": {
+                            "value_type": "special_event",
+                            "value": {
+                                "period": {
+                                    "kind": "date",
+                                    "value": {
+                                        "year": 2026,
+                                        "month": 12,
+                                        "day": 31,
+                                        "weekday": 4
+                                    }
+                                },
+                                "time_values": [{
+                                    "time": {"hour": 8, "minute": 0, "second": 0, "hundredths": 0},
+                                    "value": {"value_type": "boolean", "value": true}
+                                }],
+                                "priority": 16
+                            }
+                        }
                     })],
                     2,
                     true,
@@ -6174,7 +6199,7 @@ mod tests {
                         "weekly_schedule": {
                             "property_id": 123,
                             "status": "success",
-                            "typed_value": {"value_type": "weekly_schedule", "value": []}
+                            "typed_value": {"value_type": "weekly_schedule", "value": [[], [], [], [], [], [], []]}
                         },
                         "reference_list": {
                             "property_id": 54,
