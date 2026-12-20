@@ -166,7 +166,10 @@ impl BacnetCovDeliveryQueue {
     }
 
     fn retry_key(candidate: &BacnetCovDeliveryCandidate) -> String {
-        format!("{}|{}", candidate.subscription_key, candidate.subscription_revision)
+        format!(
+            "{}|{}",
+            candidate.subscription_key, candidate.subscription_revision
+        )
     }
 
     fn pop_ready(
@@ -223,10 +226,7 @@ impl BacnetCovDeliveryQueue {
     /// Borrow the candidate held by an active lease without releasing it.
     /// Station validates/commits delivery state before calling `complete`, so
     /// an acknowledgement bookkeeping error cannot silently lose the lease.
-    pub fn candidate_for_delivery(
-        &self,
-        delivery_id: u64,
-    ) -> Option<&BacnetCovDeliveryCandidate> {
+    pub fn candidate_for_delivery(&self, delivery_id: u64) -> Option<&BacnetCovDeliveryCandidate> {
         self.in_flight
             .get(&delivery_id)
             .map(|lease| &lease.candidate)
@@ -315,8 +315,7 @@ impl BacnetCovDeliveryQueue {
             .retain(|_, lease| lease.candidate.subscription_key != subscription_key);
         removed += before - self.in_flight.len();
         let prefix = format!("{subscription_key}|");
-        self.retry_state
-            .retain(|key, _| !key.starts_with(&prefix));
+        self.retry_state.retain(|key, _| !key.starts_with(&prefix));
         removed
     }
 
