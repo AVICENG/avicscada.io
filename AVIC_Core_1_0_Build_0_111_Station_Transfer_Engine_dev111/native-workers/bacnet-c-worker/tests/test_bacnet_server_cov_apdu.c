@@ -182,6 +182,17 @@ static void test_cov_notification_apdu_encode_round_trip(void)
     assert(apdu[0] == PDU_TYPE_CONFIRMED_SERVICE_REQUEST);
     assert(apdu[2] == 23u);
     assert(apdu[3] == SERVICE_CONFIRMED_COV_NOTIFICATION);
+    memset(&decoded, 0, sizeof(decoded));
+    memset(&decoded_value, 0, sizeof(decoded_value));
+    decoded.listOfValues = &decoded_value;
+    service_length = cov_notify_decode_service_request(
+        apdu + 4, (unsigned)(length - 4), &decoded);
+    assert(service_length == length - 4);
+    assert(decoded.subscriberProcessIdentifier == input.subscriberProcessIdentifier);
+    assert(decoded_value.propertyIdentifier == PROP_PRESENT_VALUE);
+    assert(decoded_value.value.tag == BACNET_APPLICATION_TAG_REAL);
+    assert(decoded_value.value.type.Real > 21.74f
+        && decoded_value.value.type.Real < 21.76f);
     assert(avic_bacnet_cov_encode_notification(
         apdu, sizeof(apdu), 1, 0u, &input) == 0);
     assert(avic_bacnet_cov_encode_notification(
