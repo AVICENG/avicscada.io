@@ -690,8 +690,10 @@ impl TransactionalEngineeringStore {
             }
         }
         let calendar_identities = station.bacnet_calendars.iter()
-            .map(|item| (item.device_instance, item.object_instance))
-            .chain(request.calendars.iter().map(|item| (item.device_instance, item.object_instance)))
+            .map(|item| (item.driver_id.clone(), item.device_id.clone(), item.object_instance))
+            .chain(request.calendars.iter().map(|item| {
+                (item.driver_id.clone(), item.device_id.clone(), item.object_instance)
+            }))
             .collect::<BTreeSet<_>>();
         for schedule in &request.schedules {
             for event in &schedule.exception_events {
@@ -712,7 +714,8 @@ impl TransactionalEngineeringStore {
                 if object_type != Some(6)
                     || calendar_instance.is_none_or(|value| value > 4_194_302)
                     || !calendar_identities.contains(&(
-                        schedule.device_instance,
+                        schedule.driver_id.clone(),
+                        schedule.device_id.clone(),
                         calendar_instance.unwrap_or(u32::MAX),
                     ))
                 {
