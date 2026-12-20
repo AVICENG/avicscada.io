@@ -337,6 +337,13 @@ impl BacnetHistoryExportTable {
         descriptor: BacnetHistoryExportDescriptor,
     ) -> Result<(), BacnetResourceError> {
         descriptor.validate()?;
+        // Niagara's BACnet server Log Export path exposes TrendLog (20).
+        // TrendLogMultiple (27) exists in the Niagara runtime/type inventory,
+        // but the server ReadRange implementation does not publish it as an
+        // exportable log object; reject it instead of advertising a dead object.
+        if descriptor.log_kind != BacnetTrendLogKind::TrendLog {
+            return Err(BacnetResourceError::UnsupportedHistoryKind);
+        }
         let key = format!(
             "{}:{}",
             descriptor.log_kind.object_type_id(),
@@ -401,6 +408,7 @@ pub enum BacnetResourceError {
     InvalidBufferSize,
     InvalidHistoryBindings,
     HistoryShapeMismatch,
+    UnsupportedHistoryKind,
     DuplicateHistoryBinding,
     ObjectInstanceOutOfRange,
     DuplicateObjectInstance,
@@ -544,7 +552,7 @@ mod tests {
         );
         assert_eq!(
             histories.insert(history(BacnetTrendLogKind::TrendLogMultiple, 2, "h3")),
-            Ok(())
+            Err(BacnetResourceError::UnsupportedHistoryKind)
         );
         assert_eq!(histories.validate(), Ok(()));
     }
