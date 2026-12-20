@@ -3315,10 +3315,7 @@ mod tests {
             )
             .expect("BACnet ReadProperty and Data Plane ACK");
         let read = crate::ipc::IpcEnvelope::parse(&read).unwrap();
-        assert_eq!(
-            read.kind, "read_result",
-            "ReadProperty response: {read:?}"
-        );
+        assert_eq!(read.kind, "read_result", "ReadProperty response: {read:?}");
         assert_eq!(
             read.payload["telemetry_delivery"], "ingress_admitted",
             "mapped ReadProperty must receive the Rust ingress ACK"
