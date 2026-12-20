@@ -408,7 +408,10 @@ impl BacnetCovDeliveryQueue {
         if self.max_queue_size_per_endpoint == 0
             || self.next_delivery_id == 0
             || self.in_flight.iter().any(|(id, lease)| {
-                *id != lease.delivery_id || *id == 0 || lease.lease_deadline_ms == 0
+                *id != lease.delivery_id
+                    || *id == 0
+                    || *id >= self.next_delivery_id
+                    || lease.lease_deadline_ms == 0
             })
             || self
                 .queues
@@ -938,6 +941,22 @@ mod tests {
         let retry = recovered.claim_next(&subscriber, 32, 100).unwrap();
         assert_eq!(retry.attempt, 2);
         assert_eq!(retry.candidate.source_revision, first.candidate.source_revision);
+    }
+
+    #[test]
+    fn queue_validation_rejects_reused_delivery_sequence_after_restore() {
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.81".into(),
+            port: 47_808,
+            process_id: 13,
+        };
+        let mut queue = BacnetCovDeliveryQueue::with_capacity(2).unwrap();
+        queue
+            .enqueue(queued_candidate("sub-sequence", subscriber.clone(), 10))
+            .unwrap();
+        queue.claim_next(&subscriber, 100, 100).unwrap();
+        queue.next_delivery_id = 1;
+        assert_eq!(queue.validate(), Err(BacnetCovQueueError::InvalidCapacity));
     }
 
     #[test]
