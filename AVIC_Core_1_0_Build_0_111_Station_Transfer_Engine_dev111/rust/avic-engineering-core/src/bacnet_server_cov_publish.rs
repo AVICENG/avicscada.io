@@ -16,7 +16,7 @@ use crate::bacnet_server_cov::{
     BACNET_COV_SCHEMA_VERSION,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -111,6 +111,7 @@ impl BacnetCovDeliveryQueue {
             max_queue_size_per_endpoint,
             queues: BTreeMap::new(),
             in_flight: BTreeMap::new(),
+            retry_state: BTreeMap::new(),
             next_delivery_id: 1,
         })
     }
@@ -154,11 +155,14 @@ impl BacnetCovDeliveryQueue {
         Ok(BacnetCovQueueInsert::Coalesced)
     }
 
+    /// Pop an item that is immediately eligible at the monotonic origin.
+    /// Production delivery must use `claim_next`, which supplies the real clock
+    /// and preserves lease ownership.
     pub fn pop_next(
         &mut self,
         subscriber: &BacnetCovSubscriber,
     ) -> Option<BacnetCovDeliveryCandidate> {
-        self.pop_ready(subscriber, u64::MAX)
+        self.pop_ready(subscriber, 0)
     }
 
     fn retry_key(candidate: &BacnetCovDeliveryCandidate) -> String {
@@ -202,7 +206,9 @@ impl BacnetCovDeliveryQueue {
         let candidate = self.pop_ready(subscriber, now_ms)?;
         self.next_delivery_id = next_delivery_id;
         let retry_key = Self::retry_key(&candidate);
-        let attempt = self.retry_state.get(&retry_key)
+        let attempt = self
+            .retry_state
+            .get(&retry_key)
             .map_or(1, |retry| retry.attempts.saturating_add(1));
         let lease = BacnetCovDeliveryLease {
             delivery_id,
@@ -217,7 +223,10 @@ impl BacnetCovDeliveryQueue {
     /// Borrow the candidate held by an active lease without releasing it.
     /// Station validates/commits delivery state before calling `complete`, so
     /// an acknowledgement bookkeeping error cannot silently lose the lease.
-    pub fn candidate_for_delivery(&self, delivery_id: u64) -> Option<&BacnetCovDeliveryCandidate> {
+    pub fn candidate_for_delivery(
+        &self,
+        delivery_id: u64,
+    ) -> Option<&BacnetCovDeliveryCandidate> {
         self.in_flight
             .get(&delivery_id)
             .map(|lease| &lease.candidate)
@@ -225,7 +234,11 @@ impl BacnetCovDeliveryQueue {
 
     /// Return a claimed item to pending after a failed send. The retry delay is
     /// supplied by Station policy; the candidate and source revision are preserved.
-    pub fn return_failed(&mut self, delivery_id: u64, now_ms: u64) -> Option<BacnetCovDeliveryCandidate> {
+    pub fn return_failed(
+        &mut self,
+        delivery_id: u64,
+        now_ms: u64,
+    ) -> Option<BacnetCovDeliveryCandidate> {
         let lease = self.in_flight.remove(&delivery_id)?;
         let key = Self::endpoint_key(&lease.candidate.subscriber);
         let queue = self.queues.entry(key).or_default();
@@ -252,10 +265,13 @@ impl BacnetCovDeliveryQueue {
         let delay = BACNET_COV_RETRY_INITIAL_MS
             .saturating_mul(1u64 << shift)
             .min(BACNET_COV_RETRY_MAX_MS);
-        self.retry_state.insert(retry_key, BacnetCovRetryState {
-            attempts,
-            not_before_ms: now_ms.saturating_add(delay),
-        });
+        self.retry_state.insert(
+            retry_key,
+            BacnetCovRetryState {
+                attempts,
+                not_before_ms: now_ms.saturating_add(delay),
+            },
+        );
         Some(lease.candidate)
     }
 
@@ -298,7 +314,9 @@ impl BacnetCovDeliveryQueue {
         self.in_flight
             .retain(|_, lease| lease.candidate.subscription_key != subscription_key);
         removed += before - self.in_flight.len();
-        self.retry_state.retain(|key, _| !key.starts_with(&format!("{}|", subscription_key)));
+        let prefix = format!("{subscription_key}|");
+        self.retry_state
+            .retain(|key, _| !key.starts_with(&prefix));
         removed
     }
 
@@ -314,6 +332,16 @@ impl BacnetCovDeliveryQueue {
         self.in_flight
             .retain(|_, lease| lease.candidate.station_generation == active_generation);
         removed += before - self.in_flight.len();
+
+        let active_retry_keys: BTreeSet<String> = self
+            .queues
+            .values()
+            .flat_map(|queue| queue.iter())
+            .chain(self.in_flight.values().map(|lease| &lease.candidate))
+            .map(Self::retry_key)
+            .collect();
+        self.retry_state
+            .retain(|key, _| active_retry_keys.contains(key));
         removed
     }
 
@@ -778,13 +806,17 @@ mod tests {
         let lease = queue.claim_next(&subscriber, 2_000, 100).unwrap();
         assert_eq!(
             queue
-                .return_failed(lease.delivery_id)
+                .return_failed(lease.delivery_id, 2_000)
                 .unwrap()
                 .source_revision,
             4
         );
         assert_eq!(queue.in_flight_len(), 0);
         assert_eq!(queue.queued_for(&subscriber), 1);
+        assert!(queue.claim_next(&subscriber, 2_024, 100).is_none());
+        let retry = queue.claim_next(&subscriber, 2_025, 100).unwrap();
+        assert_eq!(retry.attempt, 2);
+        assert_eq!(retry.candidate.source_revision, 4);
     }
 
     #[test]
