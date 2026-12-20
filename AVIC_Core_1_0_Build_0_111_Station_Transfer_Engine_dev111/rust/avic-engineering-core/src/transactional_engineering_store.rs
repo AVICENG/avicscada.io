@@ -12,9 +12,9 @@ use crate::point_dependency_index::{
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
-    validate_station_write, BacnetCalendar, BacnetProxyExt, BacnetSchedule, Device, DiscoveryObservation, Point,
-    PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
-    StationDomainDocument, StationWritePrecondition,
+    validate_station_write, BacnetCalendar, BacnetProxyExt, BacnetSchedule, Device,
+    DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+    QualitySemantics, StationDomainDocument, StationWritePrecondition,
 };
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
@@ -590,21 +590,30 @@ impl TransactionalEngineeringStore {
                 "Schedule/Calendar import generation or project scope conflict".into(),
             ));
         }
-        let application = snapshot.project.applications.iter()
+        let application = snapshot
+            .project
+            .applications
+            .iter()
             .find(|item| item.id == request.application_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule/Calendar import application not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule/Calendar import application not found".into(),
+                )
+            })?;
         if application.revision != request.expected_application_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Schedule/Calendar import application revision conflict".into(),
             ));
         }
-        let document = snapshot.stations.iter_mut()
+        let document = snapshot
+            .stations
+            .iter_mut()
             .find(|item| item.application_id == request.application_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule/Calendar import Station document not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule/Calendar import Station document not found".into(),
+                )
+            })?;
         if document.project_id != request.project_id
             || document.revision != request.expected_document_revision
             || document.application_revision != request.expected_application_revision
@@ -614,42 +623,61 @@ impl TransactionalEngineeringStore {
             ));
         }
         let original_document = document.clone();
-        let station = document.stations.iter_mut()
+        let station = document
+            .stations
+            .iter_mut()
             .find(|item| item.id == request.station_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule/Calendar import Station not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule/Calendar import Station not found".into(),
+                )
+            })?;
         if station.revision != request.expected_station_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Schedule/Calendar import Station revision conflict".into(),
             ));
         }
-        let driver = station.networks.iter()
+        let driver = station
+            .networks
+            .iter()
             .flat_map(|network| network.drivers.iter())
             .find(|driver| driver.id == request.driver_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule/Calendar import driver does not belong to Station".into(),
-            ))?;
-        let manifest = document.driver_catalog.iter()
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule/Calendar import driver does not belong to Station".into(),
+                )
+            })?;
+        let manifest = document
+            .driver_catalog
+            .iter()
             .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule/Calendar import driver manifest not found".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule/Calendar import driver manifest not found".into(),
+                )
+            })?;
         if manifest.protocol.0 != "bacnet" {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Schedule/Calendar import requires a BACnet driver".into(),
             ));
         }
-        let device = driver.devices.iter()
+        let device = driver
+            .devices
+            .iter()
             .find(|device| device.id == request.device_id)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Schedule/Calendar import Device does not belong to selected driver".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule/Calendar import Device does not belong to selected driver".into(),
+                )
+            })?;
         let configured_instance = bacnet_device_instance_from_protocol_address(
             &device.protocol_address,
-        ).ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-            "configured BACnet Device Instance is invalid".into(),
-        ))?;
+        )
+        .ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "configured BACnet Device Instance is invalid".into(),
+            )
+        })?;
 
         let mut identities = BTreeSet::new();
         for existing in &station.bacnet_calendars {
@@ -666,8 +694,14 @@ impl TransactionalEngineeringStore {
                 || calendar.object_instance > 4_194_302
                 || !identities.insert((calendar.device_instance, 6u32, calendar.object_instance))
                 || !ids.insert(calendar.id.as_str())
-                || station.bacnet_calendars.iter().any(|item| item.id == calendar.id)
-                || station.bacnet_schedules.iter().any(|item| item.id == calendar.id)
+                || station
+                    .bacnet_calendars
+                    .iter()
+                    .any(|item| item.id == calendar.id)
+                || station
+                    .bacnet_schedules
+                    .iter()
+                    .any(|item| item.id == calendar.id)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                     "Calendar candidate identity, Device scope, or duplicate check failed".into(),
@@ -681,23 +715,43 @@ impl TransactionalEngineeringStore {
                 || schedule.object_instance > 4_194_302
                 || !identities.insert((schedule.device_instance, 17u32, schedule.object_instance))
                 || !ids.insert(schedule.id.as_str())
-                || station.bacnet_calendars.iter().any(|item| item.id == schedule.id)
-                || station.bacnet_schedules.iter().any(|item| item.id == schedule.id)
+                || station
+                    .bacnet_calendars
+                    .iter()
+                    .any(|item| item.id == schedule.id)
+                || station
+                    .bacnet_schedules
+                    .iter()
+                    .any(|item| item.id == schedule.id)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                     "Schedule candidate identity, Device scope, or duplicate check failed".into(),
                 ));
             }
         }
-        let calendar_identities = station.bacnet_calendars.iter()
-            .map(|item| (item.driver_id.clone(), item.device_id.clone(), item.object_instance))
+        let calendar_identities = station
+            .bacnet_calendars
+            .iter()
+            .map(|item| {
+                (
+                    item.driver_id.clone(),
+                    item.device_id.clone(),
+                    item.object_instance,
+                )
+            })
             .chain(request.calendars.iter().map(|item| {
-                (item.driver_id.clone(), item.device_id.clone(), item.object_instance)
+                (
+                    item.driver_id.clone(),
+                    item.device_id.clone(),
+                    item.object_instance,
+                )
             }))
             .collect::<BTreeSet<_>>();
         for schedule in &request.schedules {
             for event in &schedule.exception_events {
-                let Some(period) = event.get("period") else { continue; };
+                let Some(period) = event.get("period") else {
+                    continue;
+                };
                 if period.get("kind").and_then(serde_json::Value::as_str)
                     != Some("calendar_reference")
                 {
@@ -708,8 +762,12 @@ impl TransactionalEngineeringStore {
                         "Schedule exception has an incomplete CalendarReference".into(),
                     ));
                 };
-                let object_type = reference.get("object_type").and_then(serde_json::Value::as_u64);
-                let instance = reference.get("instance").and_then(serde_json::Value::as_u64);
+                let object_type = reference
+                    .get("object_type")
+                    .and_then(serde_json::Value::as_u64);
+                let instance = reference
+                    .get("instance")
+                    .and_then(serde_json::Value::as_u64);
                 let calendar_instance = instance.and_then(|value| u32::try_from(value).ok());
                 if object_type != Some(6)
                     || calendar_instance.is_none_or(|value| value > 4_194_302)
@@ -726,8 +784,12 @@ impl TransactionalEngineeringStore {
             }
         }
 
-        station.bacnet_calendars.extend(request.calendars.iter().cloned());
-        station.bacnet_schedules.extend(request.schedules.iter().cloned());
+        station
+            .bacnet_calendars
+            .extend(request.calendars.iter().cloned());
+        station
+            .bacnet_schedules
+            .extend(request.schedules.iter().cloned());
         let expected_station_revision = station.revision;
         station.revision = station.revision.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("Station revision overflow".into())
@@ -1990,12 +2052,7 @@ mod tests {
         );
 
         store
-            .accept_bacnet_schedule_calendar_batch(
-                "generation-2",
-                &batch,
-                "engineer",
-                &registry,
-            )
+            .accept_bacnet_schedule_calendar_batch("generation-2", &batch, "engineer", &registry)
             .unwrap();
         let (generation, loaded, actor) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(generation, "generation-2");
