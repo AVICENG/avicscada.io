@@ -4275,7 +4275,7 @@ async fn write_bacnet_point(
     if request.device_instance > 4_194_302
         || request.object_instance > 4_194_302
         || !matches!(request.object_type, 1 | 2 | 4 | 5 | 14 | 19)
-        || !(1..=16).contains(&request.priority)
+        || request.priority != 16
     {
         return Err(ApiError::BadRequest("Invalid BACnet command target or priority"));
     }
