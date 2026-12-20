@@ -2459,6 +2459,9 @@ async fn import_bacnet_schedule(
     let actor = principal.subject;
     let transaction_id = request.transaction_id.clone();
     let accepted_schedule_id = request.schedule_id.clone();
+    let accepted_calendar_ids = request.calendars.iter()
+        .map(|calendar| calendar.calendar_id.clone())
+        .collect::<Vec<_>>();
     let task = task::spawn_blocking(move || {
         const EXCEPTION_PAGE_SIZE: u64 = 16;
         let (generation, snapshot, _) = store
@@ -2760,7 +2763,66 @@ async fn import_bacnet_schedule(
             exception_events,
             reference_list,
         };
-        let accepted = BacnetScheduleAcceptance {
+        let mut calendars: Vec<BacnetCalendar> = Vec::with_capacity(request.calendars.len());
+        for candidate in &request.calendars {
+            let binding = BacnetCalendarImportBinding {
+                driver_id: driver_id.clone(),
+                device_id: schedule.device_id.clone(),
+                device_instance: request.device_instance,
+                object_instance: candidate.object_instance,
+            };
+            let mut accumulator = BacnetCalendarImportAccumulator::new(
+                binding,
+                candidate.calendar_id.clone(),
+                candidate.calendar_name.clone(),
+                1,
+                candidate.description.clone(),
+            ).map_err(|_| ApiError::BadRequest("Invalid BACnet Calendar import identity"))?;
+            let mut offset = 0u32;
+            let mut complete = false;
+            for _ in 0..=32 {
+                let envelope = request_supervisor_bacnet_point_command_with_timeout(
+                    client.clone(),
+                    installation_id.clone(),
+                    project_id.clone(),
+                    station_id.clone(),
+                    driver_id.clone(),
+                    next_supervisor_request_id(),
+                    "read_bacnet_calendar_details",
+                    serde_json::json!({
+                        "device_instance": request.device_instance,
+                        "object_instance": candidate.object_instance,
+                        "timeout_ms": 10000,
+                        "offset": offset,
+                        "limit": 16
+                    }),
+                    Duration::from_secs(240),
+                )?;
+                if envelope.get("worker_id").and_then(serde_json::Value::as_str)
+                        != Some(worker_id.as_str())
+                    || envelope.get("runtime_generation").and_then(serde_json::Value::as_u64)
+                        != Some(runtime_generation)
+                {
+                    return Err(ApiError::Conflict);
+                }
+                let page = envelope.get("result").ok_or(ApiError::Unavailable)?;
+                complete = accumulator.push_worker_page(page)
+                    .map_err(|_| ApiError::Unavailable)?;
+                if complete {
+                    break;
+                }
+                offset = page.get("entry_next_offset")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .filter(|next| *next > offset && *next <= 512)
+                    .ok_or(ApiError::Unavailable)?;
+            }
+            if !complete {
+                return Err(ApiError::Unavailable);
+            }
+            calendars.push(accumulator.finish().map_err(|_| ApiError::Unavailable)?);
+        }
+        let accepted = BacnetScheduleCalendarAcceptanceBatch {
             project_id: project_id.clone(),
             application_id: application_id.clone(),
             station_id: station_id.clone(),
@@ -2770,16 +2832,20 @@ async fn import_bacnet_schedule(
             expected_application_revision: application.revision,
             expected_document_revision: document.revision,
             expected_station_revision: station.revision,
-            schedule,
+            calendars,
+            schedules: vec![schedule],
         };
         store
-            .accept_bacnet_schedule(&transaction_id, &accepted, &actor, &registry)
+            .accept_bacnet_schedule_calendar_batch(
+                &transaction_id, &accepted, &actor, &registry,
+            )
             .map_err(|_| ApiError::Conflict)
     });
     match time::timeout(Duration::from_secs(1800), task).await {
         Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
             "accepted": true,
             "schedule_id": accepted_schedule_id,
+            "calendar_ids": accepted_calendar_ids,
             "generation": manifest.transaction_id
         }))),
         Ok(Ok(Err(error))) => Err(error),
