@@ -487,8 +487,9 @@ impl BacnetCovDeliveryJournalStore {
                 self.file = replacement_handle;
                 drop(temp);
                 if let Err(error) = atomic_replace(&temp_path, &self.path) {
-                    let restored = open_journal_file(&self.path)
-                        .map_err(|restore| ioerr("reopen_journal_after_replace_failure", restore))?;
+                    let restored = open_journal_file(&self.path).map_err(|restore| {
+                        ioerr("reopen_journal_after_replace_failure", restore)
+                    })?;
                     FileExt::try_lock_exclusive(&restored)
                         .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
                     self.file = restored;
