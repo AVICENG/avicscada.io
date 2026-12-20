@@ -92,9 +92,19 @@ static void initialize_stack(void)
 
     char port_text[16];
     assert(snprintf(port_text, sizeof(port_text), "%u", (unsigned)worker_port) > 0);
+    assert(setenv("BACNET_IFACE", "lo", 1) == 0);
     assert(setenv("BACNET_IP_PORT", port_text, 1) == 0);
     assert(setenv("BACNET_IP_BROADCAST_PORT", port_text, 1) == 0);
     dlenv_init();
+
+    /* The BACnet/IP socket must be bound to loopback as well as the
+     * independent recipient; the Linux stack otherwise defaults to eth0. */
+    BACNET_ADDRESS local_address;
+    memset(&local_address, 0, sizeof(local_address));
+    datalink_get_my_address(&local_address);
+    assert(local_address.mac_len == 6u);
+    assert(local_address.mac[0] == 127u && local_address.mac[1] == 0u &&
+        local_address.mac[2] == 0u && local_address.mac[3] == 1u);
 
     memset(&worker_address, 0, sizeof(worker_address));
     worker_address.sin_family = AF_INET;
