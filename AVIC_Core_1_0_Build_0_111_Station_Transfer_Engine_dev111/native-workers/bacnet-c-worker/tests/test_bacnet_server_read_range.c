@@ -448,7 +448,7 @@ int main(void)
 {
     rpc_fixture = rpc_fixture_default;
     test_by_position_rpc_and_ack_round_trip();
-    test_read_all_uses_niagara_position_one_cursor();
+    test_read_all_uses_niagara_history_cursor();
     test_by_sequence_request_is_rejected_by_niagara_history_export();
     test_by_time_request_and_ack_round_trip();
     test_text_log_datum_and_status_flags_are_encoded();
