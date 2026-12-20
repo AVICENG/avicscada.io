@@ -1591,7 +1591,9 @@ impl StationRuntime {
                 proposed.cov_increment,
                 self.generation,
             )?;
-            self.bacnet_cov_publisher_state.states.remove(&key);
+            if let Some(state) = self.bacnet_cov_publisher_state.states.get_mut(&key) {
+                state.subscription_revision = revision;
+            }
             self.bacnet_cov_delivery_queue.remove_subscription(&key);
             return Ok((key, revision));
         }
