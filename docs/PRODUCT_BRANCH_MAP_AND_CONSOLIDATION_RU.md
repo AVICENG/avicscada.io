@@ -9,11 +9,11 @@
 
 В репозитории обнаружено **286 уникальных веток** в полной пагинации поиска GitHub. Полный перечень по группам и связь с head открытых PR вынесены в [инвентаризацию веток](BRANCH_INVENTORY_2026-12-20_RU.md). В открытых PR присутствуют несколько независимых и глубоко разошедшихся стеков. Название ветки или статус `mergeable=true` не означает, что её можно безопасно влить в продукт.
 
-**Временная основная линия интеграции:** PR #270, ветка `fix/niagara-web-pages-station-tree-validation-v2`, HEAD `d15a75c09946650b146069e019d3c61bb1963463`, база `work/niagara-workbench-html5`.
+**Единая текущая линия интеграции:** PR #270, ветка `fix/niagara-web-pages-station-tree-validation-v2`, HEAD `56863373a2ddd693ac8db339f91adc9cee02d12a`, база `work/niagara-workbench-html5`. Эта ветка остаётся единственным местом продуктовой интеграции; source PR не являются самостоятельными продуктами.
 
 Это не означает, что `main` уже содержит продукт. Сравнение показало:
-- #270 branch vs `work/niagara-workbench-html5`: ahead 467, behind 0.
-- #270 branch vs `main`: diverged, ahead 6013, behind 395; merge base `daf78e63bd0874337f5cb9535bdaca9eb3842ebb`.
+- #270 branch vs `work/niagara-workbench-html5`: ahead 480, behind 0 (до последнего консолидационного commit; текущая точка на несколько commits впереди).
+- #270 branch vs `main`: diverged, ahead 6028, behind 395; merge base `daf78e63bd0874337f5cb9535bdaca9eb3842ebb` (срез compare до последнего консолидационного commit).
 - `work/niagara-workbench-html5` vs `main`: diverged, ahead 5546, behind 395.
 
 Следовательно, нельзя менять base #270 на `main`, массово вливать #270 в `main` или удалять его базовую ветку без отдельного плана reconciliation. Сначала фиксируется единый интеграционный граф, затем выполняется контролируемое сближение с `main`.
@@ -155,3 +155,42 @@ HEAD: `d15a75c09946650b146069e019d3c61bb1963463`
 - нет незавершённого CI/evidence, необходимого для принятия решения.
 
 До выполнения этих условий ветка получает статус HOLD, а не удаляется по совпадению имени или возраста.
+
+
+## Актуальное решение единой линии — 2026-12-20
+
+**Каноническая integration line:** PR #270 / `fix/niagara-web-pages-station-tree-validation-v2`. Не создавать вторую product branch. Основа Workbench — `work/niagara-workbench-html5`, которая является потомком `feat/rust-only-python-removal-v1` (518 commits ahead, 0 behind по проверенному compare). `main` пока остаётся отдельной расходящейся историей; не делать массовый merge и не retarget PR #270 на main до отдельного reconciliation.
+
+### Единый владелец функций
+
+| Слой | Единственный владелец |
+|---|---|
+| BACnet wire protocol | Один C BACnet Worker под Rust Supervisor |
+| BACnet manager semantics, discovery/Learn, commands, transactions, audit, history and schedules | Rust Engineering Core / Station Runtime |
+| Worker lifecycle, lease/fencing, IPC, authenticated provisioning | Rust Supervisor / Host |
+| Workbench tree, managers, editors and operator UI | Одна HTML5 Workbench |
+| Modbus TCP/RTU и все не-BACnet drivers | Rust Workers only |
+| Build/test/runtime/CI | Native Rust/C/JavaScript tooling; Python запрещён |
+
+### Source PR disposition
+
+- **#270 — PRODUCT INTEGRATION.** Единственная текущая интеграционная линия; не production accepted до полного exact-HEAD Linux/Windows и vertical E2E.
+- **#271 — BACnet SOURCE STACK.** Извлекать уникальные RPM, segmented ComplexACK, metadata, ReadRange/Learn and schedule protocol capabilities. Не вливать 1208-commit историю целиком.
+- **#277 — BACnet LEARN SOURCE.** Сохранить только уникальную mixed-name Learn strategy и simulator E2E; Niagara behavior docs уже перенесены в #270.
+- **#278 — BACnet SERVER/COV SOURCE.** Отдельная server capability, не альтернативный BACnet client. Исправить Windows durable-store replace и доказать independent peer E2E перед портом.
+- **#282/#283 — SCHEDULE/CALENDAR SOURCE STACK.** Переносить codec + typed model + CalendarReference + atomic Station transaction как одну capability; сравнить с #272–#276, исключить повторные реализации.
+- **#263/#264 — WORKBENCH SOURCE/REFERENCE.** Переносить только уникальные UI/host изменения в единственную HTML5 оболочку; не создавать второй shell.
+- **#257 и security PR chain — SECURITY SOURCE STACK.** Свести в существующий Rust Host/Security Core; production acceptance блокируется отсутствующей Host↔Station authenticated control/provisioning composition.
+- **#267 — FBD SOURCE.** Интегрировать в единственный Rust FBD compiler/runtime, не создавать отдельный FBD product.
+
+### Уже перенесено в #270 на текущем участке
+
+- Niagara ZIP-derived BACnet manager/discovery/COV/history/schedule behavior documents and crosswalk.
+- Device Manager / Point Manager column contracts and regression tests.
+- RPM planner, Niagara object/property metadata catalog, segmented ComplexACK reassembly patch and tests copied selectively from #271. Это protocol foundation; до подключения RPM command path в Worker и Rust Learn flow нельзя заявлять полноценный RPM/Learn.
+
+### Запрет на закрытие/удаление
+
+Ни один source PR не закрывать и ни одну branch не удалять, пока все уникальные capabilities, downstream dependencies and exact-head test evidence не перенесены в #270. После этого PR переводится в retired/closed, ветка удаляется только если на неё нет downstream bases и исторические commits сохранены в Git.
+
+Tracking: [Issue #284 — one canonical product line](https://github.com/AVICENG/avicscada.io/issues/284).
