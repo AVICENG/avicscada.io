@@ -430,7 +430,16 @@ impl BacnetCovDeliveryJournalStore {
             }
             temp.sync_all()
                 .map_err(|error| ioerr("sync_compaction_temp", error))?;
+            // Windows byte-range locks can prevent the locked temporary inode
+            // from being renamed. The stable sidecar lock remains held across
+            // this operation; release the compatibility inode lock only for
+            // the atomic replacement, then reacquire it on the new journal.
+            #[cfg(windows)]
+            FileExt::unlock(&temp).map_err(|error| ioerr("unlock_compaction_temp", error))?;
             atomic_replace(&temp_path, &self.path)?;
+            #[cfg(windows)]
+            FileExt::try_lock_exclusive(&temp)
+                .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
             // The file cursor is already at EOF after write_all. Swap the
             // locked handle immediately after replacement, before directory
             // sync can fail; future operations must never append to the now
@@ -617,7 +626,9 @@ mod tests {
             let mut recovered = recovered.unwrap();
             assert_eq!(recovered.queue.in_flight_len(), 1);
             assert_eq!(recovered.queue.recover_after_restart(5), 1);
-            let retry = recovered.queue.claim_next(&subscriber, 5, 1_000).unwrap();
+            // Restart recovery schedules the first retry using the normal
+            // exponential backoff (25 ms for attempt one).
+            let retry = recovered.queue.claim_next(&subscriber, 30, 1_000).unwrap();
             assert_eq!(retry.attempt, 2);
             assert_eq!(retry.candidate, candidate);
             assert_ne!(retry.delivery_id, first_lease.delivery_id);
