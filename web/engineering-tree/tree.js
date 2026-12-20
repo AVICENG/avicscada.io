@@ -498,7 +498,7 @@ function addBacnetPointImportForm(managerNode,host,entry,detail,resultRows,branc
   host.append(title);
   const note=document.createElement("p");
   note.className="notice";
-  note.textContent="Выберите строки и Niagara Point type. Сейчас Station Import создаёт только read-only points: BACnet WriteProperty остаётся закрыт до полного Command Engine пути Authority/Lease/Priority/Fencing/Audit/Readback. Повторно найденные точки отмечаются как Existing и не добавляются второй раз.";
+  note.textContent="Выберите строки и Niagara Point type. Read/Write доступ выдаётся только для commandable Present_Value после успешной проверки Priority_Array. Команда проходит Station Runtime reservation, Worker fencing, BACnet ACK и обязательный удалённый readback; остальные точки остаются read-only.";
   host.append(note);
 
   const makeField=(label,control)=>{
@@ -821,7 +821,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
       tuning_policy:"Not modeled",
       data_type:scalar,
       read_status:String(quality),
-      write_status:point.access==="read_write"?"write capability not enabled":"readonly",
+      write_status:point.access==="read_write"?"Writable · Priority Array verified":"readonly",
       device_facets:"Not stored",
       facets:dimension+" · "+unit,
       conversion:"Not modeled",
@@ -834,6 +834,77 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
     for(const column of BACNET_POINT_MANAGER_COLUMNS) {
       const cell=document.createElement("td");cell.dataset.column=column.id;
       cell.textContent=String(cells[column.id]??"—");cell.hidden=!visibility.get(column.id);
+      if(column.id==="write_status" && point.access==="read_write"
+          && Number(point.property_id)===85
+          && (point.array_index===null||point.array_index===undefined)) {
+        const write=document.createElement("button");write.type="button";
+        write.className="secondary-button";write.textContent="Write";
+        write.title="BACnet WriteProperty · priority 16 · ACK + remote readback";
+        write.addEventListener("click",async event=>{
+          event.stopPropagation();
+          const scalar=String(point.point_scalar||"");
+          const kind=scalar==="bool"?"boolean":
+            (scalar==="f32"||scalar==="f64")?"real":
+            (scalar==="u32"||scalar==="u64")?"unsigned":null;
+          if(!kind) {
+            setStatus("Write закрыт: тип точки не поддержан для BACnet Present_Value.");
+            return;
+          }
+          const current=runtimeValue(point);
+          const entered=window.prompt(
+            "Write "+String(point.name||point.point_id)+" · BACnet priority 16",
+            current===null||current===undefined?"":String(current)
+          );
+          if(entered===null) return;
+          let typed;
+          if(kind==="boolean") {
+            if(!["true","false"].includes(entered.trim().toLowerCase())) {
+              setStatus("Для Binary Value введите true или false.");
+              return;
+            }
+            typed={kind,value:entered.trim().toLowerCase()==="true"};
+          } else if(kind==="real") {
+            const numeric=Number(entered);
+            if(!Number.isFinite(numeric)) { setStatus("Введите конечное числовое значение."); return; }
+            typed={kind,value:numeric};
+          } else {
+            if(!/^[0-9]+$/.test(entered.trim())) { setStatus("Введите целое положительное значение."); return; }
+            const numeric=Number(entered.trim());
+            if(!Number.isSafeInteger(numeric)||numeric<1) { setStatus("Значение вне допустимого диапазона."); return; }
+            typed={kind,value:numeric};
+          }
+          write.disabled=true;write.textContent="Writing…";
+          try {
+            const context=entry.context;
+            const result=await postJson(
+              "/api/v1/projects/"+encodeURIComponent(context.projectId)
+                +"/applications/"+encodeURIComponent(context.appId)
+                +"/stations/"+encodeURIComponent(context.stationId)
+                +"/drivers/"+encodeURIComponent(context.driverId)+"/points/write",
+              {
+                point_id:point.point_id,
+                device_instance:context.deviceInstance,
+                object_type:point.object_type,
+                object_instance:point.object_instance,
+                priority:16,
+                value:typed
+              }
+            );
+            const readback=result.result?.readback;
+            if(result.result?.acknowledged!==true||!readback) {
+              throw new Error("BACnet WriteProperty did not return ACK and readback");
+            }
+            setStatus("BACnet WriteProperty ACK · "+String(point.name||point.point_id)
+              +" = "+String(readback.value)+" · Station Runtime updated",true);
+            await refreshRuntime();
+          } catch(error) {
+            setStatus("BACnet WriteProperty: "+error.message);
+          } finally {
+            write.disabled=false;write.textContent="Write";
+          }
+        });
+        cell.append(document.createTextNode(" "),write);
+      }
       if(column.id==="name") {
         const open=document.createElement("button");open.type="button";
         open.className="secondary-button";open.textContent="Open";open.title="Открыть эту точку в Station Tree";
