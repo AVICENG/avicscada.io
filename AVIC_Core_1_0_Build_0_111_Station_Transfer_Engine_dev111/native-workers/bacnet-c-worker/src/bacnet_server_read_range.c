@@ -218,8 +218,9 @@ static int encode_read_range_ack(
         return 0;
     }
     record_count = json_array_size(records);
-    /* Niagara BBacnetTrendLogDescriptor.readRange reserves 17 bytes for
-     * ByPosition/ReadAll and another 5 for ByTime/BySequence. */
+    /* Niagara BBacnetNiagaraHistoryDescriptor.readRange reserves 17 bytes
+     * for ByPosition/ReadAll and another 5 for ByTime. BySequence is rejected
+     * by the local-history export descriptor before ACK encoding. */
     application_overhead =
         (request->RequestType == RR_BY_TIME || request->RequestType == RR_BY_SEQUENCE)
             ? 22u : 17u;
