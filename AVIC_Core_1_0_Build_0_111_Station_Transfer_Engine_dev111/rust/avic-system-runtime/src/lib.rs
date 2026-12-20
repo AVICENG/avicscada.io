@@ -2618,6 +2618,7 @@ impl WorkerSupervisor {
 
     /// The only typed Worker write dispatch entry. The caller must first reserve
     /// the exact frame in the Station command ledger and pass its sequence.
+    #[allow(clippy::too_many_arguments)]
     pub fn request_authorized_bacnet_write(
         &mut self,
         id: &str,
