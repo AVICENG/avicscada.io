@@ -2971,9 +2971,7 @@ mod tests {
         use crate::ipc::WorkerScope;
         use crate::lifecycle::WorkerIdentity;
         use crate::session_auth::{create_runtime_proof, verify_runtime_proof, SessionContext};
-        use crate::station_control_service::{
-            StationMonotonicClock, StationRuntimeControlService,
-        };
+        use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
         use crate::station_runtime::{PointQuality, StationRuntime};
         use crate::{RestartPolicy, WorkerSpec, WorkerState, WorkerSupervisor};
         use serde_json::json;
@@ -3030,10 +3028,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock")
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "avbr-{}-{nonce}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("avbr-{}-{nonce}", std::process::id()));
         let workers = root.join("workers");
         fs::create_dir_all(&workers).expect("create protected Worker registry directory");
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
@@ -3300,7 +3295,10 @@ mod tests {
             )
             .expect("BACnet/IP Who-Is/I-Am discovery");
         let discover = crate::ipc::IpcEnvelope::parse(&discover).unwrap();
-        assert_eq!(discover.kind, "discover_result", "Discovery response: {discover:?}");
+        assert_eq!(
+            discover.kind, "discover_result",
+            "Discovery response: {discover:?}"
+        );
 
         let read = supervisor
             .request_worker_command(
@@ -3317,10 +3315,12 @@ mod tests {
             )
             .expect("BACnet ReadProperty and Data Plane ACK");
         let read = crate::ipc::IpcEnvelope::parse(&read).unwrap();
-        assert_eq!(read.kind, "read_result", "ReadProperty response: {read:?}");
         assert_eq!(
-            read.payload["telemetry_delivery"],
-            "ingress_admitted",
+            read.kind, "read_result",
+            "ReadProperty response: {read:?}"
+        );
+        assert_eq!(
+            read.payload["telemetry_delivery"], "ingress_admitted",
             "mapped ReadProperty must receive the Rust ingress ACK"
         );
 
@@ -3328,7 +3328,10 @@ mod tests {
             .recv_timeout(Duration::from_secs(3))
             .expect("receive C Worker TELEMETRY_BATCH")
             .expect("Station Runtime endpoint must admit telemetry");
-        assert_eq!(accepted, 1, "one mapped BACnet property must publish one point");
+        assert_eq!(
+            accepted, 1,
+            "one mapped BACnet property must publish one point"
+        );
 
         let snapshot_deadline = Instant::now() + Duration::from_secs(5);
         let snapshot = loop {
@@ -3348,23 +3351,24 @@ mod tests {
         assert_eq!(snapshot.quality, PointQuality::Good);
         assert_eq!(snapshot.source_id, "trusted:bacnet-read-e2e");
         assert!(
-            snapshot.value.as_str().is_some_and(|value| !value.trim().is_empty()),
+            snapshot
+                .value
+                .as_str()
+                .is_some_and(|value| !value.trim().is_empty()),
             "Device.Object_Name must arrive as a typed BACnet string: {:?}",
             snapshot.value
         );
 
-        supervisor.stop(worker_id).expect("STOP and reap BACnet C Worker");
+        supervisor
+            .stop(worker_id)
+            .expect("STOP and reap BACnet C Worker");
         stop_endpoint.store(true, Ordering::Release);
         endpoint_thread.join().unwrap();
         client
             .revoke_binding(context.session_id.clone(), Duration::from_secs(3))
             .unwrap();
         client
-            .confirm_process_reaped(
-                context.session_id,
-                process_identity,
-                Duration::from_secs(3),
-            )
+            .confirm_process_reaped(context.session_id, process_identity, Duration::from_secs(3))
             .unwrap();
         service.shutdown().unwrap();
 
@@ -3372,5 +3376,4 @@ mod tests {
         fs::set_permissions(&workers, fs::Permissions::from_mode(0o700)).unwrap();
         fs::remove_dir_all(&root).unwrap();
     }
-
 }
