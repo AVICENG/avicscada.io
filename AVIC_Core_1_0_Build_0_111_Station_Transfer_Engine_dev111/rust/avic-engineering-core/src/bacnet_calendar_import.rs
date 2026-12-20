@@ -343,11 +343,13 @@ mod tests {
             None,
         )
         .unwrap();
-        partial.push_worker_page(&json!({
-            "device_instance":1001,"object_instance":4,"entry_count":2,
-            "entry_offset":0,"entry_next_offset":1,"entry_complete":false,
-            "entries":[row(1,date(255,1,1,255))]
-        })).unwrap();
+        partial
+            .push_worker_page(&json!({
+                "device_instance":1001,"object_instance":4,"entry_count":2,
+                "entry_offset":0,"entry_next_offset":1,"entry_complete":false,
+                "entries":[row(1,date(255,1,1,255))]
+            }))
+            .unwrap();
         assert_eq!(partial.finish(), Err(BacnetCalendarImportError::Incomplete));
     }
 
