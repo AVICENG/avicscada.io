@@ -66,3 +66,24 @@ Rust-owned handoff: Station Runtime descriptor builders уже выдают endp
 **Оставшийся BACnet/IP acceptance gap:** текущий BACnet C Worker integration test `bacnet_ip_worker_supervisor.rs` доказывает Rust Supervisor lifecycle, BACnet UDP COV delivery/ACK и COV RPC через UDS; C publisher имеет собственные unit tests. Но отдельного exact-head теста, который запускает BACnet/IP C Worker, выполняет ReadProperty против BACnet/IP simulator, принимает именно `TELEMETRY_BATCH` через реальный Rust Station Runtime ingress и затем проверяет обновлённый Point Runtime snapshot, в этой проверке не обнаружено. Именно этот тест, вместе с Linux UDS и Windows Named Pipe acceptance, остаётся обязательным до объявления BACnet/IP telemetry end-to-end закрытой.
 
 Python в целевой архитектуре не участвует: конфигурация, Artifact manifest, lifecycle и Point Runtime принадлежат Rust; BACnet protocol I/O остаётся в C Worker.
+
+
+## DEV578 — добавлен сквозной BACnet/IP ReadProperty → Station Point Runtime acceptance test
+
+Дата: 2026-12-20  
+Кодовый HEAD на момент добавления: `8074fdc7dcc16ad19db11193bee0efe2caa094d1`
+
+Добавлен ignored Linux integration test:
+`rust/avic-system-runtime/src/worker_uds.rs::tests::real_bacnet_ip_readproperty_updates_station_point_runtime`
+
+Тест использует реальный BACnet C Worker и pinned BACnet/IP simulator, поднимает StationRuntimeControlService и ACTIVE Worker binding, передаёт Host-owned Data Plane descriptor + точный BACnet point manifest в C Worker, выполняет Who-Is/I-Am и ReadProperty(Device, 123, Object_Name), принимает TELEMETRY_BATCH через Rust WorkerUdsEndpoint и проверяет canonical Point snapshot через Station Runtime owner API.
+
+Acceptance assertions:
+- C Worker отвечает `discover_result` и `read_result`;
+- mapped ReadProperty получает `telemetry_delivery=ingress_admitted` от Rust UDS ingress;
+- endpoint принимает ровно один point sample;
+- Station Point snapshot существует, содержит непустое строковое значение, `Good` quality, ожидаемые source_id и Station Generation.
+
+Тест помечен `#[ignore]`, чтобы обычный Rust workspace CI не требовал simulator/Worker окружение; BACnet/IP CI запускает его явно с `--ignored --exact` после сборки pinned simulator. Python не используется.
+
+**Статус acceptance:** IMPLEMENTED IN TEST SOURCE / CI PENDING. До успешного выполнения exact-head Linux job этот тест не засчитывается как PASS. Windows UDS/Named Pipe production acceptance остаётся отдельной проверкой; текущий новый сквозной simulator test Linux-only.
