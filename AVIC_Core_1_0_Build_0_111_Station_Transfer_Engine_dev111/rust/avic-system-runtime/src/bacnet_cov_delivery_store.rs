@@ -2,7 +2,9 @@
 //!
 //! Each record is a complete validated queue snapshot. A torn final record is
 //! truncated during recovery; corruption in a complete record fails closed.
-use avic_engineering_core::bacnet_server_cov::BacnetCovSubscriptionTable;
+use avic_engineering_core::bacnet_server_cov::{
+    BacnetCovSubscriptionTable, BACNET_COV_SCHEMA_VERSION,
+};
 use avic_engineering_core::bacnet_server_cov_publish::{
     BacnetCovDeliveryQueue, BacnetCovPublisherStateTable,
 };
@@ -43,6 +45,22 @@ fn remaining_lifetime_ms(
     expires_at_monotonic_ms
         .saturating_sub(saved_monotonic_ms)
         .saturating_sub(now_wall_unix_ms.saturating_sub(saved_wall_unix_ms))
+}
+
+#[cfg(unix)]
+fn sync_parent_directory(path: &Path) -> Result<(), BacnetCovDeliveryStoreError> {
+    let parent = path.parent().filter(|value| !value.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| ioerr("sync_parent_directory", error))
+}
+
+#[cfg(windows)]
+fn sync_parent_directory(_path: &Path) -> Result<(), BacnetCovDeliveryStoreError> {
+    // Windows directory-entry durability is filesystem-specific. The data
+    // file itself is still flushed after every committed snapshot.
+    Ok(())
 }
 
 fn wall_clock_unix_ms() -> Result<u64, BacnetCovDeliveryStoreError> {
@@ -122,14 +140,16 @@ impl BacnetCovDeliveryJournalStore {
                 .map_err(|error| ioerr("secure_file", error))?;
         }
 
+        let file_len = file.metadata().map_err(|error| ioerr("metadata_before_read", error))?.len();
+        if file_len > MAX_JOURNAL_BYTES {
+            return Err(BacnetCovDeliveryStoreError::JournalFull);
+        }
+        sync_parent_directory(&path)?;
         let mut bytes = Vec::new();
         file.seek(SeekFrom::Start(0))
             .map_err(|error| ioerr("seek_recovery", error))?;
         file.read_to_end(&mut bytes)
             .map_err(|error| ioerr("read_recovery", error))?;
-        if bytes.len() as u64 > MAX_JOURNAL_BYTES {
-            return Err(BacnetCovDeliveryStoreError::JournalFull);
-        }
         let valid_end = bytes
             .iter()
             .rposition(|byte| *byte == b'\n')
@@ -226,7 +246,10 @@ impl BacnetCovDeliveryJournalStore {
         publisher_state: &BacnetCovPublisherStateTable,
         now_monotonic_ms: u64,
     ) -> Result<(), BacnetCovDeliveryStoreError> {
-        if queue.validate().is_err() {
+        if queue.validate().is_err()
+            || subscriptions.schema_version != BACNET_COV_SCHEMA_VERSION
+            || publisher_state.schema_version != BACNET_COV_SCHEMA_VERSION
+        {
             return Err(BacnetCovDeliveryStoreError::QueueInvalid);
         }
         let saved_wall_unix_ms = wall_clock_unix_ms()?;
