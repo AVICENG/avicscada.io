@@ -200,35 +200,26 @@ static json_t *schedule_application_value(const BACNET_APPLICATION_DATA_VALUE *d
 }
 
 /* Decode exactly one BACnet application value; never infer a type from bytes. */
-json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_length)
+static json_t *decode_application_value_decoded(
+    const BACNET_APPLICATION_DATA_VALUE *decoded,
+    const uint8_t *raw,
+    size_t raw_length)
 {
-    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
-    if (!raw || raw_length == 0u || raw_length > MAX_VALUE_BYTES ||
-        raw_length > UINT32_MAX) {
-        return NULL;
-    }
-    int consumed = bacapp_decode_application_data(
-        raw, (uint32_t)raw_length, &decoded);
-    if (consumed <= 0 || (size_t)consumed != raw_length ||
-        decoded.context_specific) {
-        return NULL;
-    }
-
-    switch (decoded.tag) {
+    switch (decoded->tag) {
         case BACNET_APPLICATION_TAG_NULL:
             return typed_value("null", json_null(), raw, raw_length);
         case BACNET_APPLICATION_TAG_BOOLEAN:
             return typed_value("boolean",
-                json_boolean(decoded.type.Boolean), raw, raw_length);
+                json_boolean(decoded->type.Boolean), raw, raw_length);
         case BACNET_APPLICATION_TAG_UNSIGNED_INT:
-            if (decoded.type.Unsigned_Int <= (BACNET_UNSIGNED_INTEGER)INT64_MAX) {
+            if (decoded->type.Unsigned_Int <= (BACNET_UNSIGNED_INTEGER)INT64_MAX) {
                 return typed_value("unsigned",
-                    json_integer((json_int_t)decoded.type.Unsigned_Int),
+                    json_integer((json_int_t)decoded->type.Unsigned_Int),
                     raw, raw_length);
             } else {
                 char decimal[32];
                 (void)snprintf(decimal, sizeof(decimal), "%llu",
-                    (unsigned long long)decoded.type.Unsigned_Int);
+                    (unsigned long long)decoded->type.Unsigned_Int);
                 json_t *value = json_string(decimal);
                 json_t *result = typed_value("unsigned", value, raw, raw_length);
                 if (result) json_object_set_new(
@@ -237,36 +228,36 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
             }
         case BACNET_APPLICATION_TAG_SIGNED_INT:
             return typed_value("signed",
-                json_integer((json_int_t)decoded.type.Signed_Int),
+                json_integer((json_int_t)decoded->type.Signed_Int),
                 raw, raw_length);
         case BACNET_APPLICATION_TAG_REAL:
-            if (!isfinite(decoded.type.Real)) return NULL;
+            if (!isfinite(decoded->type.Real)) return NULL;
             return typed_value("real",
-                json_real((double)decoded.type.Real), raw, raw_length);
+                json_real((double)decoded->type.Real), raw, raw_length);
         case BACNET_APPLICATION_TAG_DOUBLE:
-            if (!isfinite(decoded.type.Double)) return NULL;
+            if (!isfinite(decoded->type.Double)) return NULL;
             return typed_value("double",
-                json_real(decoded.type.Double), raw, raw_length);
+                json_real(decoded->type.Double), raw, raw_length);
         case BACNET_APPLICATION_TAG_ENUMERATED:
             return typed_value("enumerated",
-                json_integer((json_int_t)decoded.type.Enumerated),
+                json_integer((json_int_t)decoded->type.Enumerated),
                 raw, raw_length);
         case BACNET_APPLICATION_TAG_CHARACTER_STRING: {
             char *utf8 = characterstring_utf8_strdup(
-                &decoded.type.Character_String);
+                decoded->type.Character_String);
             if (!utf8) return NULL;
             json_t *value = json_string(utf8);
             free(utf8);
             json_t *result = typed_value("character_string", value, raw, raw_length);
             if (result && json_object_set_new(result, "character_set",
-                    json_integer(decoded.type.Character_String.encoding)) != 0) {
+                    json_integer(decoded->type.Character_String.encoding)) != 0) {
                 json_decref(result);
                 return NULL;
             }
             return result;
         }
         case BACNET_APPLICATION_TAG_OCTET_STRING: {
-            const BACNET_OCTET_STRING *octets = &decoded.type.Octet_String;
+            const BACNET_OCTET_STRING *octets = decoded->type.Octet_String;
             if (octets->length > MAX_VALUE_BYTES) return NULL;
             char hex[MAX_VALUE_BYTES * 2u + 1u];
             bytes_to_hex(octets->value, octets->length, hex);
@@ -274,7 +265,7 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
                 json_string(hex), raw, raw_length);
         }
         case BACNET_APPLICATION_TAG_BIT_STRING: {
-            const BACNET_BIT_STRING *bits = &decoded.type.Bit_String;
+            const BACNET_BIT_STRING *bits = decoded->type.Bit_String;
             json_t *array = json_array();
             if (!array) return NULL;
             for (uint8_t bit = 0; bit < bits->bits_used; ++bit) {
@@ -287,14 +278,14 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
             return typed_value("bit_string", array, raw, raw_length);
         }
         case BACNET_APPLICATION_TAG_DATE: {
-            const BACNET_DATE *date = &decoded.type.Date;
+            const BACNET_DATE *date = decoded->type.Date;
             json_t *value = json_pack("{s:i,s:i,s:i,s:i}",
                 "year", (int)date->year, "month", (int)date->month,
                 "day", (int)date->day, "weekday", (int)date->wday);
             return typed_value("date", value, raw, raw_length);
         }
         case BACNET_APPLICATION_TAG_TIME: {
-            const BACNET_TIME *time = &decoded.type.Time;
+            const BACNET_TIME *time = decoded->type.Time;
             json_t *value = json_pack("{s:i,s:i,s:i,s:i}",
                 "hour", (int)time->hour, "minute", (int)time->min,
                 "second", (int)time->sec,
@@ -302,7 +293,7 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
             return typed_value("time", value, raw, raw_length);
         }
         case BACNET_APPLICATION_TAG_OBJECT_ID: {
-            const BACNET_OBJECT_ID *object = &decoded.type.Object_Id;
+            const BACNET_OBJECT_ID *object = decoded->type.Object_Id;
             json_t *value = json_pack("{s:i,s:i}",
                 "object_type", (int)object->type,
                 "instance", (int)object->instance);
@@ -310,7 +301,7 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
         }
         case BACNET_APPLICATION_TAG_DEVICE_OBJECT_PROPERTY_REFERENCE: {
             const BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE *reference =
-                &decoded.type.Device_Object_Property_Reference;
+                decoded->type.Device_Object_Property_Reference;
             json_t *value = json_pack("{s:i,s:i,s:i,s:I,s:i,s:I}",
                 "object_type", (int)reference->objectIdentifier.type,
                 "object_instance", (int)reference->objectIdentifier.instance,
@@ -324,17 +315,41 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
         case BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE:
         case BACNET_APPLICATION_TAG_SPECIAL_EVENT:
         case BACNET_APPLICATION_TAG_CALENDAR_ENTRY: {
-            json_t *value = schedule_application_value(&decoded);
+            json_t *value = schedule_application_value(decoded);
             if (!value) return NULL;
-            const char *type = decoded.tag == BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE
+            const char *type = decoded->tag == BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE
                 ? "weekly_schedule" :
-                (decoded.tag == BACNET_APPLICATION_TAG_SPECIAL_EVENT
+                (decoded->tag == BACNET_APPLICATION_TAG_SPECIAL_EVENT
                     ? "special_event" : "calendar_entry");
             return typed_value(type, value, raw, raw_length);
         }
         default:
             return NULL;
     }
+}
+
+json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_length)
+{
+    if (!raw || raw_length == 0u || raw_length > MAX_VALUE_BYTES ||
+        raw_length > UINT32_MAX) {
+        return NULL;
+    }
+    /* BACNET_APPLICATION_DATA_VALUE includes a full WeeklySchedule with
+     * fixed-capacity CharacterStrings. Never put this hundreds-of-KiB union
+     * on the Windows Worker/test stack, including nested array decoding. */
+    BACNET_APPLICATION_DATA_VALUE *decoded =
+        calloc(1u, sizeof(*decoded));
+    if (!decoded) return NULL;
+    int consumed = bacapp_decode_application_data(
+        raw, (uint32_t)raw_length, decoded);
+    if (consumed <= 0 || (size_t)consumed != raw_length ||
+        decoded->context_specific) {
+        free(decoded);
+        return NULL;
+    }
+    json_t *result = decode_application_value_decoded(decoded, raw, raw_length);
+    free(decoded);
+    return result;
 }
 
 
@@ -381,14 +396,21 @@ json_t *avic_bacnet_decode_application_value_or_sequence(
     size_t offset = 0u;
     size_t count = 0u;
     while (offset < raw_length) {
-        BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
-        int consumed = bacapp_decode_application_data(
-            raw + offset, (uint32_t)(raw_length - offset), &decoded);
-        if (consumed <= 0 || (size_t)consumed > raw_length - offset ||
-            decoded.context_specific) {
+        BACNET_APPLICATION_DATA_VALUE *decoded =
+            calloc(1u, sizeof(*decoded));
+        if (!decoded) {
             json_decref(values);
             return NULL;
         }
+        int consumed = bacapp_decode_application_data(
+            raw + offset, (uint32_t)(raw_length - offset), decoded);
+        if (consumed <= 0 || (size_t)consumed > raw_length - offset ||
+            decoded->context_specific) {
+            free(decoded);
+            json_decref(values);
+            return NULL;
+        }
+        free(decoded);
         json_t *item = avic_bacnet_decode_application_value(
             raw + offset, (size_t)consumed);
         if (!item || json_array_append_new(values, item) != 0) {
