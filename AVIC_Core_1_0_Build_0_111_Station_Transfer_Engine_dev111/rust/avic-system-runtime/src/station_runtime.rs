@@ -1956,6 +1956,73 @@ mod tests {
     }
 
     #[test]
+    fn station_cov_transport_failure_uses_retry_backoff_and_preserves_lease_payload() {
+        let mut runtime = StationRuntime::new("station-cov-retry", 2).unwrap();
+        runtime.start().unwrap();
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.52".into(),
+            port: 47_808,
+            process_id: 15,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 52,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+        runtime
+            .subscribe_bacnet_cov(
+                BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: object,
+                    monitored_property: property,
+                    confirmed_notifications: true,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                1_000,
+            )
+            .unwrap();
+        runtime
+            .publish_bacnet_cov_source(
+                &BacnetCovSourceSnapshot {
+                    object,
+                    property,
+                    value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(
+                        23.5,
+                    ),
+                    source_revision: 1,
+                    station_generation: 2,
+                },
+                1_001,
+            )
+            .unwrap();
+
+        let first = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 1_002, 50)
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.attempt, 1);
+        runtime
+            .fail_bacnet_cov_delivery(first.delivery_id, 1_003)
+            .unwrap();
+
+        assert!(runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 1_027, 50)
+            .unwrap()
+            .is_none());
+        let retry = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 1_028, 50)
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry.attempt, 2);
+        assert_eq!(retry.candidate, first.candidate);
+        runtime
+            .complete_bacnet_cov_delivery(retry.delivery_id)
+            .unwrap();
+    }
+
+    #[test]
     fn station_runtime_owns_niagara_bacnet_poll_queues_and_dibs_priority() {
         let mut runtime = StationRuntime::new("station-a", 3).unwrap();
         runtime
