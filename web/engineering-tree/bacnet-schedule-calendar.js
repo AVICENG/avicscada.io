@@ -15,7 +15,7 @@ export function bacnetScheduleCalendarCandidates(
 ) {
   const references = new Set();
   for (const event of scheduleDetails?.exception_events || []) {
-    const period = event?.period;
+    const period = event?.period ?? event?.typed_value?.value?.period;
     if (period?.kind === "calendar_reference") {
       const reference = period.value;
       const instance = Number(reference?.instance);
