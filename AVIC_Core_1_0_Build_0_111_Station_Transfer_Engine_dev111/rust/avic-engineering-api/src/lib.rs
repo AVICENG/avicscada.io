@@ -2424,6 +2424,9 @@ async fn import_bacnet_schedule(
         return Err(ApiError::Forbidden);
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.calendars.len() > 512 {
+        return Err(ApiError::BadRequest("Too many BACnet Calendar candidates"));
+    }
     let mut calendar_instances = BTreeSet::new();
     for calendar in &request.calendars {
         validate_id(&calendar.calendar_id)?;
@@ -2442,8 +2445,7 @@ async fn import_bacnet_schedule(
             ));
         }
     }
-    if request.calendars.len() > 512
-        || request.transaction_id.trim().is_empty()
+    if request.transaction_id.trim().is_empty()
         || request.transaction_id.len() > 128
         || request
             .transaction_id
