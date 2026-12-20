@@ -678,41 +678,36 @@ as one durable unit.
 
 ## Trend Log ReadProperty configuration projection
 
-- Trend Log (20) resolves descriptor-backed ReadProperty values in Rust. Trend Log Multiple (27) is not accepted as a server export until its ReadRange record model and wire encoding are implemented.
-- Implemented properties are explicitly limited to Object_Identifier, Object_Name, Object_Type, Description, Enable, Stop_When_Full, Buffer_Size and Property_List. The values come from the versioned Niagara Log Export descriptor; no runtime record counters or timestamps are fabricated.
-- RPM ALL/REQUIRED/OPTIONAL expansion now classifies Enable and Buffer_Size as required for these two object families, while Description and Stop_When_Full remain optional. Unsupported Trend Log properties remain explicit UnknownProperty responses.
-- Regression coverage verifies TrendLog (20) scalar values, Property_List array length, required/optional selector membership and no synthetic description promotion. A separate C APDU test confirms type 27 is rejected by the server ReadRange path.
-- ReadRange Log_Buffer is a separate service and still uses the Station History runtime buffer path; this property projection does not replace ReadRange or claim TrendLogMultiple wire support.
-
+- The actual Niagara local-history export type is `BBacnetNiagaraHistoryDescriptor`, created by `BBacnetNiagaraLogExportManager$Learn.toTypes()`. This is distinct from the separate `BBacnetTrendLogDescriptor` used for generic BACnet Trend Log extensions.
+- The AVIC history export registry accepts only object type 20 (TrendLog). TrendLogMultiple (27) is not emitted by this Niagara manager as a local-history server export; AVIC rejects it before Object_List publication.
+- Niagara's REQUIRED properties for the local-history descriptor are Object_Identifier (75), Object_Name (77), Object_Type (79), Enable (133), Stop_When_Full (144), Buffer_Size (126), Log_Buffer (131), Record_Count (141), Total_Record_Count (145), and Event_State (36).
+- Niagara's baseline optional properties are Description (28) and Log_Interval (134). Alarm-related optional properties are added only when a Niagara Trend Log alarm extension is configured.
+- Enable (133) and Log_Buffer (131) are in REQUIRED_PROPS but Niagara ReadProperty returns Property Not Supported (2/27) for both. Log_Buffer data is obtained through ReadRange. Stop_When_Full comes from the Niagara history FullPolicy; Buffer_Size comes from history capacity; Record_Count is the database record count; Total_Record_Count is the last sequence number; Event_State is Normal (0) when no alarm extension exists.
+- AVIC now maps those exact identifiers and error semantics. Live Station-owned buffer status supplies Buffer_Size, Record_Count and Total_Record_Count. The current AVIC history descriptor models irregular collection, so Log_Interval is 0; a periodic interval must be added to the export contract before a non-zero value can be reported.
+- Property_List omits the three BACnet mandatory properties (75, 77, 79). It therefore contains 9 entries: 7 non-mandatory required properties plus 2 baseline optional properties. RPM REQUIRED returns 10, OPTIONAL returns 2, and ALL returns 12 after unioning REQUIRED with Property_List.
+- Niagara's `BBacnetNiagaraHistoryDescriptor.readRange()` supports ByPosition (3), ByTime (7), and ReadAll (-1). It rejects BySequence (6) with Reject reason 6. AVIC's local-history ReadRange dispatcher now follows this boundary.
+- Regression tests cover the exact Property_List and selector cardinalities, mandatory-property omission, unsupported Enable/Log_Buffer reads, live history counters, and BySequence rejection. The C APDU tests cover ReadRange encoding and its supported request forms.
 
 ## Niagara Log Export boundary: TrendLog vs TrendLogMultiple
 
-The ZIP inventory confirms that Niagara's BACnet runtime contains both TrendLog and TrendLogMultiple types and that bacnet-wb declares a dedicated `BacnetNiagaraLogExportManager`. Type presence in the runtime archive is not, by itself, proof that every type is exportable through the Niagara BACnet server. The AVIC ReadRange C conformance test explicitly verifies that object type 27 is rejected as a server ReadRange export, while type 20 has APDU/RPC round-trip coverage.
+The ZIP class inventory contains both TrendLog and TrendLogMultiple runtime/configuration types, but the Workbench manager's actual `Learn.toTypes()` method returns only `BBacnetNiagaraHistoryDescriptor.TYPE` for local histories. Its static object identifier is BACnet TrendLog (20). The separate `BBacnetTrendLogMultiple` class is not the local-history export descriptor. The AVIC registry therefore rejects type 27 rather than publishing an object that this manager would not create.
 
-Accordingly, AVIC now enforces this capability boundary at the Rust export registry: only TrendLog (20) may be inserted or loaded as a server history export. TrendLogMultiple (27) remains a recognized BACnet/ Niagara runtime type, but cannot be advertised as a working server export until its record model and ReadRange wire encoding are implemented and tested. ReadProperty no longer presents a fabricated configuration surface for type 27. This avoids an Object_List entry that a client could discover but could not read through ReadRange.
+## Direct Niagara bytecode verification — BBacnetNiagaraHistoryDescriptor
 
-The ZIP extraction report inventories the Niagara types/managers; it does not claim their bytecode-level server behavior. The capability decision above is therefore cross-checked against the existing AVIC ReadRange APDU test, not inferred from class names alone.
-
-
-## Direct Niagara bytecode verification — BBacnetTrendLogDescriptor
-
-The original `niagara.zip` was opened and the nested `bacnet-rt.jar` class `javax.baja.bacnet.export.BBacnetTrendLogDescriptor` was inspected with `javap -p -c`. This is stronger evidence than the earlier module/type inventory.
+The original `niagara.zip` was opened and the nested `bacnet-rt.jar` class `javax.baja.bacnet.export.BBacnetNiagaraHistoryDescriptor` and Workbench class `BBacnetNiagaraLogExportManager$Learn` were inspected with `javap -p -c`. The latter's `toTypes()` returns the Niagara History Descriptor type, confirming this is the correct implementation target for local history export.
 
 The class's `REQUIRED_PROPS` array is exactly:
-`75, 77, 79, 133, 144, 126, 131, 141, 145, 36, 197, 111`
-(Object_Identifier, Object_Name, Object_Type, Enable, Stop_When_Full, Buffer_Size, Log_Buffer, Record_Count, Total_Record_Count, Event_State, Logging_Type, Status_Flags).
+`75, 77, 79, 133, 144, 126, 131, 141, 145, 36`.
 
-Its baseline `getOptionalProps()` starts with Description (28), Log_Interval (134) and Trigger (205), then conditionally adds properties based on the concrete trend-log extension, point proxy, COV mode, alarm extension and active period. Niagara's `BacnetPropertyList.makePropertyList` concatenates the required and optional arrays; it does not append Property_List itself.
+Its baseline `getOptionalProps()` contains Description (28) and Log_Interval (134). When a `BBacnetTrendLogAlarmSourceExt` is present, it additionally exposes Notification_Threshold (137), Records_Since_Notification (140), Last_Notify_Record (173), Notification_Class (17), Event_Enable (35), Acked_Transitions (0), Notify_Type (72), Event_Time_Stamps (130), Event_Message_Texts (351), and Event_Detection_Enable (353).
 
-The AVIC TrendLog property identifiers and RPM selector membership have now been corrected to these extracted values. The APDU ReadRange class path also confirms that Log_Buffer (131) is served through ReadRange, with ByPosition, ByTime, BySequence and ReadAll branches; the current C tests exercise those four request shapes. Fields whose values depend on live history/alarm state (record counters, event state, logging type, status flags, trigger and optional alarm properties) must be connected to the Station history/event runtime before their ReadProperty success can be claimed. The descriptor currently supplies only Enable, Stop_When_Full, Buffer_Size and Description, so the remaining properties are listed for parity but are not fabricated.
+The bytecode confirms ReadProperty semantics: Enable (133) and Log_Buffer (131) return Property Not Supported (2/27); Stop_When_Full (144) reads the history FullPolicy; Buffer_Size (126) reads configured history capacity (record-count capacity, storage capacity, or UINT32_MAX when unbounded); Record_Count (141) reads the History Database count; Total_Record_Count (145) returns Last_Seq_Num; Event_State (36) is Normal without an alarm extension and maps the alarm state when one exists. Log_Interval (134) returns 0 for irregular collection or the configured interval in hundredths of a second.
 
+The class's ReadRange implementation supports ByPosition, ByTime and ReadAll. BySequence is explicitly rejected with Reject reason 6. The AVIC server implementation now follows the local-history manager's semantics rather than borrowing the behavior of the separate generic `BBacnetTrendLogDescriptor`.
 
 ## Live TrendLog counters in ReadProperty/RPM
 
-The Station Runtime now exposes a generation-owned history buffer status snapshot. The BACnet dispatcher uses that live snapshot for TrendLog Enable (133), Buffer_Size (126), Record_Count (141) and Total_Record_Count (145), for both ReadProperty and RPM. It does not substitute static export-descriptor values for runtime counters. Total_Record_Count is emitted as the BACnet 32-bit sequence counter; the history buffer already wraps that counter at the protocol boundary. A StationRuntime test verifies live counts after ingest, and the dispatcher applies the same status values to RPM results (including replacing the former unsupported-property result for the two counters).
-
-The other Niagara-required fields remain intentionally non-fabricated: Log_Buffer is served only by ReadRange; Event_State, Logging_Type and object Status_Flags need their event/logging runtime semantics; optional Log_Interval and Trigger need to be sourced from the history extension/configuration. Those are still open parity items.
-
+The Station Runtime exposes a generation-owned history buffer status snapshot. The BACnet dispatcher uses it for Buffer_Size (126), Record_Count (141) and Total_Record_Count (145), for both ReadProperty and RPM. Total_Record_Count is the last sequence number, not the current ring-buffer length. Enable (133) is deliberately not synthesized: Niagara returns Property Not Supported. Event_State currently returns Normal because AVIC has not yet connected a Niagara-compatible alarm extension to this export. Log_Interval currently returns 0 for the AVIC irregular-history contract.
 
 ## Direct Niagara bytecode verification — File Export
 
