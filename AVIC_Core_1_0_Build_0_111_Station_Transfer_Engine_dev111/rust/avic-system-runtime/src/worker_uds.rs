@@ -416,7 +416,12 @@ impl WorkerUdsEndpoint {
         ) {
             Ok(value) => value,
             Err(error) => {
-                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                self.write_delivery_reply(
+                                &mut stream,
+                                &header,
+                                WorkerFrameKind::Nack,
+                                2,
+                            )?;
                 return Err(WorkerUdsError::Payload(error));
             }
         };
@@ -581,7 +586,12 @@ impl WorkerUdsEndpoint {
                 ) {
                     Ok(value) => value,
                     Err(error) => {
-                        self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                        self.write_delivery_reply(
+                                &mut stream,
+                                &header,
+                                WorkerFrameKind::Nack,
+                                2,
+                            )?;
                         return Err(WorkerUdsError::Payload(error));
                     }
                 };
@@ -615,7 +625,12 @@ impl WorkerUdsEndpoint {
                     match serde_json::from_slice(&frame[WORKER_HEADER_SIZE..]) {
                         Ok(value) => value,
                         Err(error) => {
-                            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                            self.write_delivery_reply(
+                                &mut stream,
+                                &header,
+                                WorkerFrameKind::Nack,
+                                2,
+                            )?;
                             return Err(WorkerUdsError::BacnetServerRpc(error.to_string()));
                         }
                     };
@@ -636,37 +651,47 @@ impl WorkerUdsEndpoint {
                         )
                         .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?,
                     BacnetCovDeliveryAction::Complete => {
-                        client.complete_bacnet_cov_delivery(
-                            binding.clone(),
-                            request.delivery_id.unwrap_or_default(),
-                            owner_timeout,
-                        ).map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?;
+                        client
+                            .complete_bacnet_cov_delivery(
+                                binding.clone(),
+                                request.delivery_id.unwrap_or_default(),
+                                owner_timeout,
+                            )
+                            .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?;
                         None
                     }
                     BacnetCovDeliveryAction::Fail => {
-                        client.fail_bacnet_cov_delivery(
-                            binding.clone(),
-                            request.delivery_id.unwrap_or_default(),
-                            owner_timeout,
-                        ).map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?;
+                        client
+                            .fail_bacnet_cov_delivery(
+                                binding.clone(),
+                                request.delivery_id.unwrap_or_default(),
+                                owner_timeout,
+                            )
+                            .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?;
                         None
                     }
                 };
                 let response = crate::bacnet_server_rpc::BacnetCovDeliveryResponse {
-                    schema_version: crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
+                    schema_version:
+                        crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
                     rpc_id: request.rpc_id.clone(),
                     action: request.action,
                     station_generation: request.station_generation,
                     worker_epoch: request.worker_epoch,
                     lease,
                 };
-                response.validate_for(&request).map_err(|error| {
-                    WorkerUdsError::BacnetServerRpc(format!("{error:?}"))
-                })?;
+                response
+                    .validate_for(&request)
+                    .map_err(|error| WorkerUdsError::BacnetServerRpc(format!("{error:?}")))?;
                 let payload = serde_json::to_vec(&response)
                     .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
                 if payload.len() > WORKER_MAX_PAYLOAD_BYTES {
-                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                    self.write_delivery_reply(
+                                &mut stream,
+                                &header,
+                                WorkerFrameKind::Nack,
+                                2,
+                            )?;
                     return Err(WorkerUdsError::BacnetServerRpc(
                         "COV delivery response exceeds Worker frame limit".into(),
                     ));
@@ -740,7 +765,12 @@ impl WorkerUdsEndpoint {
                 let payload = serde_json::to_vec(&response)
                     .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
                 if payload.len() > WORKER_MAX_PAYLOAD_BYTES {
-                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                    self.write_delivery_reply(
+                                &mut stream,
+                                &header,
+                                WorkerFrameKind::Nack,
+                                2,
+                            )?;
                     return Err(WorkerUdsError::BacnetServerRpc(
                         "response payload exceeds Worker frame limit".into(),
                     ));
@@ -827,7 +857,12 @@ impl WorkerUdsEndpoint {
         ) {
             Ok(value) => value,
             Err(error) => {
-                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                self.write_delivery_reply(
+                                &mut stream,
+                                &header,
+                                WorkerFrameKind::Nack,
+                                2,
+                            )?;
                 return Err(WorkerUdsError::Payload(error));
             }
         };
@@ -880,7 +915,12 @@ impl WorkerUdsEndpoint {
         ) {
             Ok(value) => value,
             Err(error) => {
-                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                self.write_delivery_reply(
+                                &mut stream,
+                                &header,
+                                WorkerFrameKind::Nack,
+                                2,
+                            )?;
                 return Err(WorkerUdsError::Payload(error));
             }
         };
