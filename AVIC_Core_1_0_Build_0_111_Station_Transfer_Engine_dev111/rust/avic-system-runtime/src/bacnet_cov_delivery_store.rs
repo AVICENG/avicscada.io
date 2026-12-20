@@ -545,6 +545,70 @@ mod tests {
     }
 
     #[test]
+    fn journal_restart_requeues_in_flight_cov_delivery_for_worker_redelivery() {
+        use avic_engineering_core::bacnet_server_cov_publish::{
+            BacnetCovDeliveryCandidate, BacnetCovSubscriber,
+        };
+        use avic_engineering_core::bacnet_server_cov::{
+            BacnetCovPropertyReference, BacnetObjectId,
+        };
+        use avic_engineering_core::bacnet_server_cov_publish::BacnetServerValue;
+
+        let path = test_path();
+        let subscriber = BacnetCovSubscriber {
+            address: "127.0.0.1".into(),
+            port: 47_808,
+            process_id: 44,
+        };
+        let candidate = BacnetCovDeliveryCandidate {
+            subscription_key: "station-a|sub-44".into(),
+            subscription_revision: 3,
+            station_generation: 4,
+            subscriber: subscriber.clone(),
+            monitored_object: BacnetObjectId {
+                object_type: 2,
+                instance: 7,
+            },
+            monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
+            confirmed_notifications: true,
+            source_revision: 91,
+            value: BacnetServerValue::Real(23.5),
+            time_remaining_seconds: 30,
+        };
+        let mut queue = BacnetCovDeliveryQueue::with_capacity(2).unwrap();
+        queue.enqueue(candidate.clone()).unwrap();
+        let first_lease = queue.claim_next(&subscriber, 1_000, 30_000).unwrap();
+        assert_eq!(first_lease.attempt, 1);
+
+        {
+            let (mut store, _) =
+                BacnetCovDeliveryJournalStore::open(&path, "station-a", 1_000).unwrap();
+            store
+                .persist(
+                    &queue,
+                    &BacnetCovSubscriptionTable::default(),
+                    &BacnetCovPublisherStateTable::default(),
+                    1_000,
+                )
+                .unwrap();
+        }
+
+        {
+            let (_store, recovered) =
+                BacnetCovDeliveryJournalStore::open(&path, "station-a", 5).unwrap();
+            let mut recovered = recovered.unwrap();
+            assert_eq!(recovered.queue.in_flight_len(), 1);
+            assert_eq!(recovered.queue.recover_after_restart(5), 1);
+            let retry = recovered.queue.claim_next(&subscriber, 5, 1_000).unwrap();
+            assert_eq!(retry.attempt, 2);
+            assert_eq!(retry.candidate, candidate);
+            assert_ne!(retry.delivery_id, first_lease.delivery_id);
+        }
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(lock_path(&path));
+    }
+
+    #[test]
     fn snapshot_rejects_another_station_identity() {
         let path = test_path();
         {
