@@ -2517,7 +2517,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
         !intval(payload, "array_index", &array_index_value) ||
         (uint64_t)array_index_value != (uint64_t)BACNET_ARRAY_ALL ||
         !intval(payload, "priority", &priority_value) ||
-        priority_value < 1 || priority_value > 16 ||
+        priority_value != 16 ||
         !intval(payload, "timeout_ms", &timeout_value) ||
         timeout_value < 100 || timeout_value > 30000 ||
         (unsigned)timeout_value != w->timeout_ms ||
