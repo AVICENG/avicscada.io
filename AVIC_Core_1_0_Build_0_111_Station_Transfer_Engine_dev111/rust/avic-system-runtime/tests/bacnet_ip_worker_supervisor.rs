@@ -272,13 +272,12 @@ fn kill_worker_process(pid: u32) {
     );
 }
 
-
 #[cfg(target_os = "linux")]
 #[test]
 fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerValue};
     use avic_engineering_core::bacnet_server_cov::{
-        BacnetCovSubscribeRequest, BacnetCovSubscriber, BacnetCovPropertyReference,
+        BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
     };
     use avic_engineering_core::bacnet_server_cov_publish::BacnetCovSourceSnapshot;
     use avic_system_runtime::control_sync::BindingDescriptor;
@@ -303,14 +302,20 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
 
     let Some(executable) = std::env::var_os("AVIC_BACNET_C_WORKER_PATH") else {
         eprintln!("skipped: AVIC_BACNET_C_WORKER_PATH is not set (BACnet CI sets it)");
-        if let Some(value) = previous_iface { std::env::set_var("BACNET_IFACE", value); }
-        else { std::env::remove_var("BACNET_IFACE"); }
+        if let Some(value) = previous_iface {
+            std::env::set_var("BACNET_IFACE", value);
+        } else {
+            std::env::remove_var("BACNET_IFACE");
+        }
         return;
     };
     let executable = PathBuf::from(executable);
     assert!(executable.is_absolute() && executable.is_file());
 
-    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
     let root = std::env::temp_dir().join(format!("avic-bacnet-cov-e2e-{nonce}"));
     let workers = root.join("workers");
     std::fs::create_dir_all(&workers).unwrap();
@@ -326,9 +331,15 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     );
 
     let receiver = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
-    receiver.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    receiver
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let receiver_port = receiver.local_addr().unwrap().port();
-    let local_port = UdpSocket::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    let local_port = UdpSocket::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let station_id = "station-bacnet-cov-e2e";
     let worker_id = "a1111111-b222-4333-8444-555555555555";
     let driver_id = "driver-bacnet-cov-e2e";
@@ -338,43 +349,50 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
 
     let clock = StationMonotonicClock::new();
     let mut runtime = StationRuntime::new(station_id, generation).unwrap();
-    runtime.attach_bacnet_cov_delivery_journal(&journal_path, clock.now_ms()).unwrap();
+    runtime
+        .attach_bacnet_cov_delivery_journal(&journal_path, clock.now_ms())
+        .unwrap();
     runtime.start().unwrap();
     let subscriber = BacnetCovSubscriber {
         address: "127.0.0.1".into(),
         port: receiver_port,
         process_id: 90,
     };
-    let object = BacnetObjectId { object_type: 2, instance: 90 };
+    let object = BacnetObjectId {
+        object_type: 2,
+        instance: 90,
+    };
     let property = BacnetCovPropertyReference::PRESENT_VALUE;
     let now = clock.now_ms();
-    runtime.subscribe_bacnet_cov(
-        BacnetCovSubscribeRequest {
-            subscriber: subscriber.clone(),
-            monitored_object: object,
-            monitored_property: property,
-            confirmed_notifications: true,
-            lifetime_seconds: 120,
-            cov_increment: None,
-        },
-        now,
-    ).unwrap();
-    runtime.publish_bacnet_cov_source(
-        &BacnetCovSourceSnapshot {
-            object,
-            property,
-            value: BacnetServerValue::Real(23.0),
-            source_revision: 1,
-            station_generation: generation,
-        },
-        now,
-    ).unwrap();
+    runtime
+        .subscribe_bacnet_cov(
+            BacnetCovSubscribeRequest {
+                subscriber: subscriber.clone(),
+                monitored_object: object,
+                monitored_property: property,
+                confirmed_notifications: true,
+                lifetime_seconds: 120,
+                cov_increment: None,
+            },
+            now,
+        )
+        .unwrap();
+    runtime
+        .publish_bacnet_cov_source(
+            &BacnetCovSourceSnapshot {
+                object,
+                property,
+                value: BacnetServerValue::Real(23.0),
+                source_revision: 1,
+                station_generation: generation,
+            },
+            now,
+        )
+        .unwrap();
 
     let service = StationRuntimeControlService::start(runtime, clock).unwrap();
-    let adapter = HostStationRuntimeControlAdapter::new(
-        service.client(),
-        Duration::from_secs(3),
-    ).unwrap();
+    let adapter =
+        HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(3)).unwrap();
 
     let mut supervisor = WorkerSupervisor::new();
     let spec = WorkerSpec {
@@ -396,9 +414,17 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             executable_sha256: executable_sha256.clone(),
             ipc_contract_version: "1.0".into(),
             capabilities: [
-                "point.read", "point.poll_batch", "history.read", "schedule.discover",
-                "schedule.details.read", "schedule.calendar.read", "diagnostics.read",
-            ].into_iter().map(str::to_owned).collect(),
+                "point.read",
+                "point.poll_batch",
+                "history.read",
+                "schedule.discover",
+                "schedule.details.read",
+                "schedule.calendar.read",
+                "diagnostics.read",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
         },
         args: Vec::new(),
         initial_config: Some(json!({})),
@@ -408,12 +434,19 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             maximum_backoff: Duration::from_millis(40),
         },
     };
-    supervisor.start_deferred(spec).expect("spawn actual BACnet C Worker at READY");
+    supervisor
+        .start_deferred(spec)
+        .expect("spawn actual BACnet C Worker at READY");
     let ready_deadline = Instant::now() + Duration::from_secs(8);
     loop {
         supervisor.watchdog_tick();
-        if supervisor.status(worker_id).unwrap().state == WorkerState::Ready { break; }
-        assert!(Instant::now() < ready_deadline, "C Worker did not reach READY");
+        if supervisor.status(worker_id).unwrap().state == WorkerState::Ready {
+            break;
+        }
+        assert!(
+            Instant::now() < ready_deadline,
+            "C Worker did not reach READY"
+        );
         thread::sleep(Duration::from_millis(5));
     }
     let process_identity = supervisor.ready_process_identity(worker_id).unwrap();
@@ -446,20 +479,37 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         lease_duration_ms: 30_000,
     };
     let proof = create_runtime_proof(
-        "service-test-key-v1", &[0x6a; 32], &context, &[0x11; 32], &[0x22; 32],
-    ).unwrap();
+        "service-test-key-v1",
+        &[0x6a; 32],
+        &context,
+        &[0x11; 32],
+        &[0x22; 32],
+    )
+    .unwrap();
     let verified = verify_runtime_proof(
-        "service-test-key-v1", &[0x6a; 32], &context, &[0x11; 32], &[0x22; 32], &proof,
-    ).unwrap();
+        "service-test-key-v1",
+        &[0x6a; 32],
+        &context,
+        &[0x11; 32],
+        &[0x22; 32],
+        &proof,
+    )
+    .unwrap();
     avic_system_runtime::host_control::StationRuntimeControlClient::prepare_binding(
         &adapter, descriptor, verified,
-    ).unwrap();
+    )
+    .unwrap();
     avic_system_runtime::host_control::StationRuntimeControlClient::worker_ready(
-        &adapter, &context.session_id, process_identity.clone(),
-    ).unwrap();
+        &adapter,
+        &context.session_id,
+        process_identity.clone(),
+    )
+    .unwrap();
     let binding = avic_system_runtime::host_control::StationRuntimeControlClient::activate_binding(
-        &adapter, &context.session_id,
-    ).unwrap();
+        &adapter,
+        &context.session_id,
+    )
+    .unwrap();
     let endpoint_identity = binding.endpoint_identity();
 
     let uid = unsafe { libc::geteuid() };
@@ -468,10 +518,15 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         &endpoint_path,
         worker_id,
         "trusted:bacnet-cov-e2e",
-        PeerIdentity { pid: process_identity.pid, uid, gid },
+        PeerIdentity {
+            pid: process_identity.pid,
+            uid,
+            gid,
+        },
         generation,
         Duration::from_millis(150),
-    ).unwrap();
+    )
+    .unwrap();
     let dispatched = Arc::new(AtomicUsize::new(0));
     let stop_endpoint = Arc::new(AtomicBool::new(false));
     let thread_stop = stop_endpoint.clone();
@@ -528,30 +583,56 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             "point_id": "cov.e2e.present_value"
         }]
     });
-    supervisor.inject_config_before_configure(worker_id, config).unwrap();
+    supervisor
+        .inject_config_before_configure(worker_id, config)
+        .unwrap();
     supervisor.resume_startup(worker_id).unwrap();
     let running_deadline = Instant::now() + Duration::from_secs(8);
     loop {
         supervisor.watchdog_tick();
-        if supervisor.status(worker_id).unwrap().state == WorkerState::Running { break; }
-        assert!(Instant::now() < running_deadline, "C Worker failed CONFIGURE/START");
+        if supervisor.status(worker_id).unwrap().state == WorkerState::Running {
+            break;
+        }
+        assert!(
+            Instant::now() < running_deadline,
+            "C Worker failed CONFIGURE/START"
+        );
         thread::sleep(Duration::from_millis(5));
     }
 
     let mut packet = [0u8; 2048];
-    let (packet_len, worker_addr) = receiver.recv_from(&mut packet)
+    let (packet_len, worker_addr) = receiver
+        .recv_from(&mut packet)
         .expect("actual C Worker must send confirmed COV Notification over BACnet/IP UDP");
     assert!(packet_len >= 10);
-    assert_eq!(&packet[0..2], &[0x81, 0x0a], "BACnet/IP BVLC Original-Unicast-NPDU");
-    assert_eq!(u16::from_be_bytes([packet[2], packet[3]]) as usize, packet_len);
+    assert_eq!(
+        &packet[0..2],
+        &[0x81, 0x0a],
+        "BACnet/IP BVLC Original-Unicast-NPDU"
+    );
+    assert_eq!(
+        u16::from_be_bytes([packet[2], packet[3]]) as usize,
+        packet_len
+    );
     assert_eq!(&packet[4..6], &[0x01, 0x00], "BACnet NPDU");
     assert_eq!(packet[6] & 0xf0, 0x00, "Confirmed Request APDU");
     let invoke_id = packet[8];
     let service_choice = packet[9];
-    assert_eq!(service_choice, 2, "Confirmed COV Notification service choice");
+    assert_eq!(
+        service_choice, 2,
+        "Confirmed COV Notification service choice"
+    );
 
     let ack = [
-        0x81, 0x0a, 0x00, 0x09, 0x01, 0x00, 0x20, invoke_id, service_choice,
+        0x81,
+        0x0a,
+        0x00,
+        0x09,
+        0x01,
+        0x00,
+        0x20,
+        invoke_id,
+        service_choice,
     ];
     receiver.send_to(&ack, worker_addr).unwrap();
 
@@ -569,17 +650,24 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     stop_endpoint.store(true, Ordering::Release);
     endpoint_thread.join().unwrap();
     avic_system_runtime::host_control::StationRuntimeControlClient::revoke_binding(
-        &adapter, &context.session_id,
-    ).unwrap();
+        &adapter,
+        &context.session_id,
+    )
+    .unwrap();
     avic_system_runtime::host_control::StationRuntimeControlClient::confirm_process_reaped(
-        &adapter, &context.session_id, process_identity,
-    ).unwrap();
+        &adapter,
+        &context.session_id,
+        process_identity,
+    )
+    .unwrap();
     service.shutdown().unwrap();
 
     let recovery_clock = StationMonotonicClock::new();
     let recovery_now = recovery_clock.now_ms();
     let mut recovered = StationRuntime::new(station_id, generation).unwrap();
-    recovered.attach_bacnet_cov_delivery_journal(&journal_path, recovery_now).unwrap();
+    recovered
+        .attach_bacnet_cov_delivery_journal(&journal_path, recovery_now)
+        .unwrap();
     recovered.start().unwrap();
     thread::sleep(Duration::from_millis(40));
     assert!(
@@ -595,8 +683,11 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     fs::set_permissions(&workers, fs::Permissions::from_mode(0o700)).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     fs::remove_dir_all(&root).unwrap();
-    if let Some(value) = previous_iface { std::env::set_var("BACNET_IFACE", value); }
-    else { std::env::remove_var("BACNET_IFACE"); }
+    if let Some(value) = previous_iface {
+        std::env::set_var("BACNET_IFACE", value);
+    } else {
+        std::env::remove_var("BACNET_IFACE");
+    }
 }
 
 #[test]
