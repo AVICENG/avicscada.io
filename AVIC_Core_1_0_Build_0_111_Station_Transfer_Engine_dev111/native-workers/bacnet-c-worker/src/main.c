@@ -31,6 +31,7 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "telemetry_publisher.h"
 #include "bacnet_server_file_service.h"
 #include "bacnet_server_cov_service.h"
+#include "bacnet_server_cov_transport.h"
 #include "bacnet/rp.h"
 #include "bacnet/rpm.h"
 #include "bacnet/readrange.h"
@@ -615,6 +616,7 @@ static void error_handler(BACNET_ADDRESS *src, uint8_t invoke,
         history_error_code = (unsigned)e;
         history_state = -2;
     }
+    avic_bacnet_cov_transport_failure(src, invoke, (uint8_t)e);
 }
 
 static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
@@ -634,6 +636,7 @@ static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
         history_abort_reason = reason;
         history_state = -3;
     }
+    avic_bacnet_cov_transport_failure(src, invoke, reason);
 }
 
 static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
@@ -651,7 +654,13 @@ static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
         history_reject_reason = reason;
         history_state = -4;
     }
+    avic_bacnet_cov_transport_failure(src, invoke, reason);
 }
+static void cov_notification_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    avic_bacnet_cov_transport_simple_ack(source, invoke_id);
+}
+
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
     snprintf(local_port, sizeof(local_port), "%u", w->local_port);
@@ -673,6 +682,8 @@ static int start_stack(worker_t *w) {
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_RANGE, history_ack_handler);
+    apdu_set_confirmed_simple_ack_handler(
+        SERVICE_CONFIRMED_COV_NOTIFICATION, cov_notification_simple_ack);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_RANGE, error_handler);
@@ -689,6 +700,7 @@ static int start_stack(worker_t *w) {
 static void stop_stack(worker_t *w) {
     avic_bacnet_server_file_service_set_publisher(NULL);
     avic_bacnet_server_cov_service_set_publisher(NULL);
+    avic_bacnet_cov_transport_reset();
     (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0;
 }
 static int valid_bacnet_discover_keys(json_t *payload) {
@@ -1618,6 +1630,7 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
         }
         uint64_t delta_ms = now_ms - previous_ms;
         tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        avic_bacnet_cov_transport_tick();
         maintenance_ms += delta_ms;
         while (maintenance_ms >= 1000u) {
             datalink_maintenance_timer(1u);
