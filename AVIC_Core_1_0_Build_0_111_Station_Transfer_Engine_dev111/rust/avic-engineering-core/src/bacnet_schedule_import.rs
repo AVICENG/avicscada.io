@@ -925,7 +925,12 @@ mod tests {
     use serde_json::json;
 
     fn date(year: u8, month: u8, day: u8, weekday: u8) -> BacnetDate {
-        BacnetDate { year, month, day, weekday }
+        BacnetDate {
+            year,
+            month,
+            day,
+            weekday,
+        }
     }
 
     fn worker_weekly_schedule() -> Value {
@@ -953,19 +958,30 @@ mod tests {
     fn decodes_niagara_string_schedule_values() {
         let typed = json!({"value_type":"character_string","value":"Occupied"});
         let value = BacnetSchedulePrimitiveValue::from_worker_value(&typed).unwrap();
-        assert_eq!(value, BacnetSchedulePrimitiveValue::CharacterString("Occupied".into()));
-        assert!(schedule_value_matches_component(BacnetScheduleComponentKind::StringSchedule, &value));
-        assert!(!schedule_value_matches_component(BacnetScheduleComponentKind::BooleanSchedule, &value));
+        assert_eq!(
+            value,
+            BacnetSchedulePrimitiveValue::CharacterString("Occupied".into())
+        );
+        assert!(schedule_value_matches_component(
+            BacnetScheduleComponentKind::StringSchedule,
+            &value
+        ));
+        assert!(!schedule_value_matches_component(
+            BacnetScheduleComponentKind::BooleanSchedule,
+            &value
+        ));
     }
 
     #[test]
     fn decodes_weekly_schedule_and_special_event_worker_shapes() {
-        let weekly = BacnetWeeklySchedule::from_worker_typed_value(&worker_weekly_schedule()).unwrap();
+        let weekly =
+            BacnetWeeklySchedule::from_worker_typed_value(&worker_weekly_schedule()).unwrap();
         assert_eq!(weekly.days.len(), 7);
         let event = BacnetSpecialEvent::from_worker_typed_value(&worker_special_event(
             json!({"kind":"date","value":{"year":126,"month":12,"day":25,"weekday":5}}),
             json!({"value_type":"boolean","value":true}),
-        )).unwrap();
+        ))
+        .unwrap();
         assert_eq!(event.priority, 5);
         assert_eq!(event.time_values.len(), 1);
         assert_eq!(
@@ -977,12 +993,17 @@ mod tests {
     #[test]
     fn schedule_details_accumulator_requires_complete_ordered_exception_pages() {
         let mut accumulator = BacnetScheduleDetailsAccumulator::new(
-            BacnetScheduleImportBinding { device_instance: 10, object_type: 17, object_instance: 22 },
+            BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 17,
+                object_instance: 22,
+            },
             "learn-22".into(),
             BacnetScheduleComponentKind::BooleanSchedule,
             "AHU Occupancy".into(),
             None,
-        ).unwrap();
+        )
+        .unwrap();
         let first = json!({
             "device_instance":10,"object_instance":22,
             "weekly_schedule":{"property_id":123,"status":"success","typed_value":worker_weekly_schedule()},
@@ -1019,11 +1040,19 @@ mod tests {
 
     #[test]
     fn schedule_details_accumulator_rejects_partial_and_malformed_events() {
-        let binding = BacnetScheduleImportBinding { device_instance: 10, object_type: 17, object_instance: 22 };
+        let binding = BacnetScheduleImportBinding {
+            device_instance: 10,
+            object_type: 17,
+            object_instance: 22,
+        };
         let mut partial = BacnetScheduleDetailsAccumulator::new(
-            binding.clone(), "learn-22".into(), BacnetScheduleComponentKind::BooleanSchedule,
-            "AHU Occupancy".into(), None,
-        ).unwrap();
+            binding.clone(),
+            "learn-22".into(),
+            BacnetScheduleComponentKind::BooleanSchedule,
+            "AHU Occupancy".into(),
+            None,
+        )
+        .unwrap();
         let incomplete = json!({
             "device_instance":10,"object_instance":22,
             "weekly_schedule":{"property_id":123,"status":"success","typed_value":worker_weekly_schedule()},
@@ -1034,9 +1063,13 @@ mod tests {
         assert_eq!(partial.finish(), Err(CalendarEntryError::MissingValue));
 
         let mut invalid = BacnetScheduleDetailsAccumulator::new(
-            binding, "learn-22".into(), BacnetScheduleComponentKind::BooleanSchedule,
-            "AHU Occupancy".into(), None,
-        ).unwrap();
+            binding,
+            "learn-22".into(),
+            BacnetScheduleComponentKind::BooleanSchedule,
+            "AHU Occupancy".into(),
+            None,
+        )
+        .unwrap();
         let bad = json!({
             "device_instance":10,"object_instance":22,
             "weekly_schedule":{"property_id":123,"status":"success","typed_value":worker_weekly_schedule()},
@@ -1050,7 +1083,10 @@ mod tests {
                 )
             }]
         });
-        assert_eq!(invalid.push_worker_page(&bad), Err(CalendarEntryError::InvalidScheduleValue));
+        assert_eq!(
+            invalid.push_worker_page(&bad),
+            Err(CalendarEntryError::InvalidScheduleValue)
+        );
     }
 
     #[test]
@@ -1061,7 +1097,7 @@ mod tests {
         });
         assert_eq!(
             BacnetCalendarEntry::from_worker_typed_value(&date_entry).unwrap(),
-            BacnetCalendarEntry::Date(date(255,12,25,255))
+            BacnetCalendarEntry::Date(date(255, 12, 25, 255))
         );
         let range = json!({
             "value_type":"calendar_entry",
@@ -1070,25 +1106,34 @@ mod tests {
                 "end":{"year":126,"month":12,"day":31,"weekday":4}
             }}
         });
-        assert!(matches!(BacnetCalendarEntry::from_worker_typed_value(&range).unwrap(),
-            BacnetCalendarEntry::DateRange { .. }));
+        assert!(matches!(
+            BacnetCalendarEntry::from_worker_typed_value(&range).unwrap(),
+            BacnetCalendarEntry::DateRange { .. }
+        ));
         let week = json!({
             "value_type":"calendar_entry",
             "value":{"kind":"week_n_day","value":{
                 "month":3,"week_of_month":2,"day_of_week":1
             }}
         });
-        assert!(matches!(BacnetCalendarEntry::from_worker_typed_value(&week).unwrap(),
-            BacnetCalendarEntry::WeekNDay { .. }));
+        assert!(matches!(
+            BacnetCalendarEntry::from_worker_typed_value(&week).unwrap(),
+            BacnetCalendarEntry::WeekNDay { .. }
+        ));
     }
 
     #[test]
     fn calendar_import_accumulates_contiguous_date_list_pages() {
         let mut accumulator = BacnetCalendarImportAccumulator::new(
-            BacnetScheduleImportBinding { device_instance: 10, object_type: 6, object_instance: 4 },
+            BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 6,
+                object_instance: 4,
+            },
             "Holiday Calendar".into(),
             Some("Site holidays".into()),
-        ).unwrap();
+        )
+        .unwrap();
         let first = json!({
             "device_instance":10,"object_instance":4,"entry_count":2,
             "entry_offset":0,"entry_next_offset":1,"entry_complete":false,
@@ -1119,9 +1164,15 @@ mod tests {
     #[test]
     fn calendar_import_rejects_gaps_failed_rows_and_invalid_dates() {
         let mut gap = BacnetCalendarImportAccumulator::new(
-            BacnetScheduleImportBinding { device_instance: 10, object_type: 6, object_instance: 4 },
-            "Holiday Calendar".into(), None,
-        ).unwrap();
+            BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 6,
+                object_instance: 4,
+            },
+            "Holiday Calendar".into(),
+            None,
+        )
+        .unwrap();
         let page = json!({
             "device_instance":10,"object_instance":4,"entry_count":2,
             "entry_offset":1,"entry_next_offset":2,"entry_complete":true,
@@ -1132,18 +1183,30 @@ mod tests {
                 }}
             }]
         });
-        assert_eq!(gap.push_worker_page(&page), Err(CalendarEntryError::InvalidCalendarIdentity));
+        assert_eq!(
+            gap.push_worker_page(&page),
+            Err(CalendarEntryError::InvalidCalendarIdentity)
+        );
 
         let mut failed = BacnetCalendarImportAccumulator::new(
-            BacnetScheduleImportBinding { device_instance: 10, object_type: 6, object_instance: 4 },
-            "Holiday Calendar".into(), None,
-        ).unwrap();
+            BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 6,
+                object_instance: 4,
+            },
+            "Holiday Calendar".into(),
+            None,
+        )
+        .unwrap();
         let bad_row = json!({
             "device_instance":10,"object_instance":4,"entry_count":1,
             "entry_offset":0,"entry_next_offset":1,"entry_complete":true,
             "entries":[{"array_index":1,"status":"read_error"}]
         });
-        assert_eq!(failed.push_worker_page(&bad_row), Err(CalendarEntryError::MissingValue));
+        assert_eq!(
+            failed.push_worker_page(&bad_row),
+            Err(CalendarEntryError::MissingValue)
+        );
 
         assert_eq!(
             BacnetCalendarEntry::from_worker_typed_value(&json!({
@@ -1156,9 +1219,21 @@ mod tests {
 
     #[test]
     fn schedule_matchability_and_row_name_follow_niagara_contract() {
-        assert!(schedule_import_is_matchable(6, BacnetScheduleComponentKind::Calendar));
-        assert!(!schedule_import_is_matchable(6, BacnetScheduleComponentKind::BooleanSchedule));
-        assert!(schedule_import_is_matchable(17, BacnetScheduleComponentKind::EnumSchedule));
-        assert_eq!(schedule_import_row_name("1st/Floor – Süd", 1), "$31st$2eFloor$20$u2013$20S$fcd");
+        assert!(schedule_import_is_matchable(
+            6,
+            BacnetScheduleComponentKind::Calendar
+        ));
+        assert!(!schedule_import_is_matchable(
+            6,
+            BacnetScheduleComponentKind::BooleanSchedule
+        ));
+        assert!(schedule_import_is_matchable(
+            17,
+            BacnetScheduleComponentKind::EnumSchedule
+        ));
+        assert_eq!(
+            schedule_import_row_name("1st/Floor – Süd", 1),
+            "$31st$2eFloor$20$u2013$20S$fcd"
+        );
     }
 }

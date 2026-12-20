@@ -21,8 +21,8 @@ use avic_engineering_core::{
     },
     bacnet_schedule_import::{
         schedule_value_matches_component, BacnetCalendarImportAccumulator,
-        BacnetScheduleComponentKind, BacnetScheduleDetailsAccumulator,
-        BacnetScheduleImportBinding, BacnetSchedulePrimitiveValue,
+        BacnetScheduleComponentKind, BacnetScheduleDetailsAccumulator, BacnetScheduleImportBinding,
+        BacnetSchedulePrimitiveValue,
     },
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
@@ -2772,15 +2772,23 @@ async fn import_bacnet_schedule(
             !reference_asn_types.is_empty(),
         );
         let component_kind = match inferred.value_kind {
-            InferredBacnetScheduleValueKind::Boolean => BacnetScheduleComponentKind::BooleanSchedule,
-            InferredBacnetScheduleValueKind::Numeric => BacnetScheduleComponentKind::NumericSchedule,
-            InferredBacnetScheduleValueKind::Enumerated => BacnetScheduleComponentKind::EnumSchedule,
+            InferredBacnetScheduleValueKind::Boolean => {
+                BacnetScheduleComponentKind::BooleanSchedule
+            }
+            InferredBacnetScheduleValueKind::Numeric => {
+                BacnetScheduleComponentKind::NumericSchedule
+            }
+            InferredBacnetScheduleValueKind::Enumerated => {
+                BacnetScheduleComponentKind::EnumSchedule
+            }
             InferredBacnetScheduleValueKind::String => BacnetScheduleComponentKind::StringSchedule,
             InferredBacnetScheduleValueKind::Date
             | InferredBacnetScheduleValueKind::Time
             | InferredBacnetScheduleValueKind::ObjectIdentifier
             | InferredBacnetScheduleValueKind::Unknown => {
-                return Err(ApiError::BadRequest("BACnet Schedule value type is not matchable"));
+                return Err(ApiError::BadRequest(
+                    "BACnet Schedule value type is not matchable",
+                ));
             }
         };
         for value in [schedule_default.as_ref(), present_value.as_ref()]
@@ -2790,7 +2798,9 @@ async fn import_bacnet_schedule(
             let primitive = BacnetSchedulePrimitiveValue::from_worker_value(value)
                 .map_err(|_| ApiError::BadRequest("Invalid BACnet Schedule primitive value"))?;
             if !schedule_value_matches_component(component_kind, &primitive) {
-                return Err(ApiError::BadRequest("BACnet Schedule primitive does not match inferred component type"));
+                return Err(ApiError::BadRequest(
+                    "BACnet Schedule primitive does not match inferred component type",
+                ));
             }
         }
         let mut schedule_accumulator = BacnetScheduleDetailsAccumulator::new(
@@ -2822,7 +2832,9 @@ async fn import_bacnet_schedule(
             BacnetScheduleComponentKind::EnumSchedule => BacnetScheduleValueKind::Enumerated,
             BacnetScheduleComponentKind::StringSchedule => BacnetScheduleValueKind::String,
             BacnetScheduleComponentKind::Calendar => {
-                return Err(ApiError::BadRequest("Calendar cannot be imported as a Schedule"));
+                return Err(ApiError::BadRequest(
+                    "Calendar cannot be imported as a Schedule",
+                ));
             }
         };
         let schedule = BacnetSchedule {
@@ -2906,10 +2918,12 @@ async fn import_bacnet_schedule(
             let entries = imported
                 .entries
                 .iter()
-                .map(|entry| serde_json::json!({
-                    "value_type": "calendar_entry",
-                    "value": entry.to_worker_value()
-                }))
+                .map(|entry| {
+                    serde_json::json!({
+                        "value_type": "calendar_entry",
+                        "value": entry.to_worker_value()
+                    })
+                })
                 .collect();
             calendars.push(BacnetCalendar {
                 id: candidate.calendar_id.clone(),
@@ -3141,10 +3155,12 @@ async fn import_bacnet_calendar(
         let entries = imported
             .entries
             .iter()
-            .map(|entry| serde_json::json!({
-                "value_type": "calendar_entry",
-                "value": entry.to_worker_value()
-            }))
+            .map(|entry| {
+                serde_json::json!({
+                    "value_type": "calendar_entry",
+                    "value": entry.to_worker_value()
+                })
+            })
             .collect();
         let calendar = BacnetCalendar {
             id: request.calendar_id,
@@ -5491,7 +5507,8 @@ mod tests {
         );
         assert_eq!(station.bacnet_schedules.len(), 1);
         assert_eq!(
-            station.bacnet_schedules[0].exception_events[0]["typed_value"]["value"]["period"]["value"]["instance"],
+            station.bacnet_schedules[0].exception_events[0]["typed_value"]["value"]["period"]
+                ["value"]["instance"],
             4
         );
         assert_eq!(station.revision, 2);

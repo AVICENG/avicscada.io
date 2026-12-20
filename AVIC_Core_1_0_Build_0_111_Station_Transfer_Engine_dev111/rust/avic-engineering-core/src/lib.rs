@@ -8,13 +8,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod ai_assistant;
-pub mod bacnet_niagara_property_catalog;
-pub mod bacnet_schedule_import;
 /// Niagara BACnet File Export Manager row projection over trusted Station file metadata.
 pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
+pub mod bacnet_niagara_property_catalog;
 /// BACnet/IP and MS/TP link ports under one shared BACnet network.
 pub mod bacnet_port_contract;
+pub mod bacnet_schedule_import;
 /// Niagara-derived BACnet Calendar descriptors and CalendarEntry semantics.
 pub mod bacnet_server_calendar;
 /// Niagara-derived BACnet Server object export and writable-slot arbitration.

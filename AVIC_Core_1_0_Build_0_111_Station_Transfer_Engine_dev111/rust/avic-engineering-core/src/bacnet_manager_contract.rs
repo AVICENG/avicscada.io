@@ -601,10 +601,7 @@ pub fn bacnet_schedule_reference_property_asn_types(
         let property_id = value.get("property_id")?.as_u64()?;
         let object_type = u32::try_from(object_type).ok()?;
         let property_id = u32::try_from(property_id).ok()?;
-        crate::bacnet_niagara_property_catalog::niagara_property_asn_type(
-            object_type,
-            property_id,
-        )
+        crate::bacnet_niagara_property_catalog::niagara_property_asn_type(object_type, property_id)
     }
 
     match typed_value {
@@ -5502,7 +5499,6 @@ pub mod niagara_device_config_manager_parity {
         }
     }
 }
-
 
 #[cfg(test)]
 mod niagara_schedule_reference_catalog_tests {
