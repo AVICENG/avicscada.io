@@ -831,7 +831,7 @@ mod tests {
             }),
             Err(BacnetHistoryError::UnknownBuffer)
         );
-        let mut empty_buffer = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
+        let empty_buffer = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
         assert!(empty_buffer.read_range_all().unwrap().is_empty());
     }
 
