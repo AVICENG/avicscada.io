@@ -1580,11 +1580,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        let proposed = BacnetCovSubscription::new(
-            request,
-            now_monotonic_ms,
-            self.generation,
-        )?;
+        let proposed = BacnetCovSubscription::new(request, now_monotonic_ms, self.generation)?;
         let key = proposed.key();
         if let Some(current) = self.bacnet_cov_subscriptions.get_mut(&key) {
             let revision = current.renew(
@@ -1647,9 +1643,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        let expired = self
-            .bacnet_cov_subscriptions
-            .expire_due(now_monotonic_ms);
+        let expired = self.bacnet_cov_subscriptions.expire_due(now_monotonic_ms);
         let count = expired.len();
         for subscription in expired {
             let key = subscription.key();
@@ -1775,17 +1769,17 @@ mod tests {
             object_type: 2,
             instance: 7,
         };
-        let property = avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
-        let request = |confirmed_notifications, lifetime_seconds, cov_increment| {
-            BacnetCovSubscribeRequest {
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+        let request =
+            |confirmed_notifications, lifetime_seconds, cov_increment| BacnetCovSubscribeRequest {
                 subscriber: subscriber.clone(),
                 monitored_object: object,
                 monitored_property: property,
                 confirmed_notifications,
                 lifetime_seconds,
                 cov_increment,
-            }
-        };
+            };
 
         let (key, first_revision) = runtime
             .subscribe_bacnet_cov(request(false, 60, None), 100)
@@ -1811,17 +1805,14 @@ mod tests {
             .unwrap();
         assert!(candidate.confirmed_notifications);
         assert_eq!(candidate.subscription_revision, 2);
-        runtime
-            .acknowledge_bacnet_cov_delivery(&candidate)
-            .unwrap();
+        runtime.acknowledge_bacnet_cov_delivery(&candidate).unwrap();
 
         source.source_revision = 2;
         source.value =
             avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(20.25);
         assert_eq!(runtime.publish_bacnet_cov_source(&source, 103), Ok(0));
         source.source_revision = 3;
-        source.value =
-            avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(20.5);
+        source.value = avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(20.5);
         assert_eq!(runtime.publish_bacnet_cov_source(&source, 104), Ok(1));
         assert!(runtime
             .cancel_bacnet_cov(subscriber.clone(), object, property, 105)
