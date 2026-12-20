@@ -120,22 +120,22 @@ static int expect_object_id(const uint8_t *bytes, size_t length)
 
 static int expect_weekly_schedule_decode(void)
 {
-    BACNET_APPLICATION_DATA_VALUE source = { 0 };
+    /* WeeklySchedule is a large fixed-size union; keep fixtures off the stack. */
+    BACNET_APPLICATION_DATA_VALUE *source = calloc(1u, sizeof(*source));
     uint8_t raw[4096] = { 0 };
-    source.tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
-    source.type.Weekly_Schedule.weeklySchedule[0].TV_Count = 1u;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hour = 7u;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.min = 30u;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.sec = 0u;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hundredths = 0u;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.tag =
+    if (!source) return 0;
+    source->tag = BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE;
+    source->type.Weekly_Schedule.weeklySchedule[0].TV_Count = 1u;
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hour = 7u;
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.min = 30u;
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.sec = 0u;
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Time.hundredths = 0u;
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.tag =
         BACNET_APPLICATION_TAG_BOOLEAN;
-    source.type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.type.Boolean = true;
-    /* The pinned stack treats an omitted second day as Niagara-style
-     * single-day schedule data. Populate all seven days for this fixture. */
+    source->type.Weekly_Schedule.weeklySchedule[0].Time_Values[0].Value.type.Boolean = true;
     for (size_t day = 1u; day < BACNET_WEEKLY_SCHEDULE_SIZE; ++day) {
         BACNET_DAILY_SCHEDULE *daily =
-            &source.type.Weekly_Schedule.weeklySchedule[day];
+            &source->type.Weekly_Schedule.weeklySchedule[day];
         daily->TV_Count = 1u;
         daily->Time_Values[0].Time.hour = 0u;
         daily->Time_Values[0].Time.min = 0u;
@@ -144,9 +144,10 @@ static int expect_weekly_schedule_decode(void)
         daily->Time_Values[0].Value.tag = BACNET_APPLICATION_TAG_NULL;
     }
     int encoded = bacapp_encode_known_property(
-        raw, &source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
+        raw, source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
+    free(source);
     if (encoded <= 0) {
-        fprintf(stderr, "weekly-schedule: unable to encode property fixture\n");
+        fprintf(stderr, "weekly-schedule: unable to encode property fixture\\n");
         return 0;
     }
     json_t *result = avic_bacnet_decode_weekly_schedule_property(
@@ -166,7 +167,7 @@ static int expect_weekly_schedule_decode(void)
         json_integer_value(json_object_get(time, "hour")) == 7 &&
         json_integer_value(json_object_get(time, "minute")) == 30 &&
         json_is_boolean(value) && json_is_true(value);
-    if (!ok) fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch\n");
+    if (!ok) fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch\\n");
     if (result) json_decref(result);
     return ok;
 }
