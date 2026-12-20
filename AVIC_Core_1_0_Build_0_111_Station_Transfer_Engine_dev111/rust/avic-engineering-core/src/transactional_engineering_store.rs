@@ -708,24 +708,17 @@ impl TransactionalEngineeringStore {
                 };
                 let object_type = reference.get("object_type").and_then(serde_json::Value::as_u64);
                 let instance = reference.get("instance").and_then(serde_json::Value::as_u64);
+                let calendar_instance = instance.and_then(|value| u32::try_from(value).ok());
                 if object_type != Some(6)
-                    || instance != Some(u64::from(schedule.device_instance))
-                        .filter(|_| false)
+                    || calendar_instance.is_none_or(|value| value > 4_194_302)
+                    || !calendar_identities.contains(&(
+                        schedule.device_instance,
+                        calendar_instance.unwrap_or(u32::MAX),
+                    ))
                 {
-                    // Device Instance and Calendar Object Instance are separate
-                    // identity fields; only the Calendar object instance is
-                    // matched against the same Device's Calendar list below.
-                    if object_type != Some(6)
-                        || instance.is_none_or(|value| value > 4_194_302)
-                        || !calendar_identities.contains((
-                            schedule.device_instance,
-                            instance.unwrap_or(u64::MAX) as u32,
-                        ))
-                    {
-                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "Schedule CalendarReference does not resolve on the same Device".into(),
-                        ));
-                    }
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Schedule CalendarReference does not resolve on the same Device".into(),
+                    ));
                 }
             }
         }
