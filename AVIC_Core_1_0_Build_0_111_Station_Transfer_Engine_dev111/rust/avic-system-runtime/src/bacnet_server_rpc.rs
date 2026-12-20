@@ -12,6 +12,96 @@ pub const BACNET_SERVER_RPC_SCHEMA_VERSION: u16 = 1;
 pub const BACNET_SERVER_RPC_MAX_DEADLINE_MS: u32 = 30_000;
 pub const BACNET_SERVER_RPC_MAX_SOURCE_BYTES: usize = 96;
 
+pub const BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION: u16 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetCovDeliveryAction {
+    Claim,
+    Complete,
+    Fail,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCovDeliveryRequest {
+    pub schema_version: u16,
+    pub rpc_id: String,
+    pub action: BacnetCovDeliveryAction,
+    pub station_generation: u64,
+    pub worker_epoch: u64,
+    #[serde(default)]
+    pub lease_ms: Option<u64>,
+    #[serde(default)]
+    pub delivery_id: Option<u64>,
+}
+
+impl BacnetCovDeliveryRequest {
+    pub fn validate(&self) -> Result<(), BacnetCovDeliveryRpcError> {
+        if self.schema_version != BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION {
+            return Err(BacnetCovDeliveryRpcError::UnsupportedSchema);
+        }
+        if !valid_uuid(&self.rpc_id) {
+            return Err(BacnetCovDeliveryRpcError::InvalidRpcId);
+        }
+        if self.station_generation == 0 || self.worker_epoch == 0 {
+            return Err(BacnetCovDeliveryRpcError::InvalidFence);
+        }
+        match self.action {
+            BacnetCovDeliveryAction::Claim
+                if self.lease_ms.is_some_and(|lease| (1..=60_000).contains(&lease))
+                    && self.delivery_id.is_none() => Ok(()),
+            BacnetCovDeliveryAction::Complete | BacnetCovDeliveryAction::Fail
+                if self.lease_ms.is_none()
+                    && self.delivery_id.is_some_and(|delivery_id| delivery_id > 0) => Ok(()),
+            _ => Err(BacnetCovDeliveryRpcError::InvalidActionPayload),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCovDeliveryResponse {
+    pub schema_version: u16,
+    pub rpc_id: String,
+    pub action: BacnetCovDeliveryAction,
+    pub station_generation: u64,
+    pub worker_epoch: u64,
+    pub lease: Option<avic_engineering_core::bacnet_server_cov_publish::BacnetCovDeliveryLease>,
+}
+
+impl BacnetCovDeliveryResponse {
+    pub fn validate_for(
+        &self,
+        request: &BacnetCovDeliveryRequest,
+    ) -> Result<(), BacnetCovDeliveryRpcError> {
+        if self.schema_version != BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION {
+            return Err(BacnetCovDeliveryRpcError::UnsupportedSchema);
+        }
+        if self.rpc_id != request.rpc_id
+            || self.action != request.action
+            || self.station_generation != request.station_generation
+            || self.worker_epoch != request.worker_epoch
+        {
+            return Err(BacnetCovDeliveryRpcError::CorrelationMismatch);
+        }
+        if (request.action == BacnetCovDeliveryAction::Claim) != self.lease.is_some() {
+            return Err(BacnetCovDeliveryRpcError::InvalidResponsePayload);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetCovDeliveryRpcError {
+    UnsupportedSchema,
+    InvalidRpcId,
+    InvalidFence,
+    InvalidActionPayload,
+    CorrelationMismatch,
+    InvalidResponsePayload,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetServerRpcTransport {
