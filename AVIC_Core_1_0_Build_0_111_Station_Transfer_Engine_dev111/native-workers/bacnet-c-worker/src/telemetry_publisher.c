@@ -350,7 +350,12 @@ int avic_bacnet_server_rpc_exchange(
         &publisher->transport, frame, frame_length, reply,
         AVIC_WORKER_MAX_FRAME_BYTES, &reply_length);
     if (status != AVIC_WORKER_UDS_OK
-        || avic_worker_frame_decode(reply, reply_length, &reply_view) != AVIC_WORKER_FRAME_OK)
+        || avic_worker_frame_decode(reply, reply_length, &reply_view) != AVIC_WORKER_FRAME_OK
+        || reply_view.message_kind != AVIC_WORKER_BACNET_SERVER_RESPONSE
+        || strcmp(reply_view.worker_id, publisher->worker_id) != 0
+        || reply_view.station_generation != publisher->generation
+        || reply_view.sequence != sequence
+        || reply_view.correlation_id != sequence)
         goto fail;
     response = json_loadb((const char *)reply_view.payload,
                           reply_view.payload_length, JSON_REJECT_DUPLICATES, &json_error);
