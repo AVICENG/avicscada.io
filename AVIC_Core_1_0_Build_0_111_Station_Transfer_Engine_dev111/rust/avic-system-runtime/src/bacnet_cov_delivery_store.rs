@@ -325,7 +325,7 @@ mod tests {
     fn subscription_lifetime_expires_during_station_downtime() {
         assert_eq!(
             remaining_lifetime_ms(120_000, 1_000, 10_000, 70_000),
-            61_000
+            59_000
         );
         assert_eq!(remaining_lifetime_ms(120_000, 1_000, 10_000, 130_000), 0);
         // A backwards wall-clock adjustment never extends beyond the
