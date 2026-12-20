@@ -179,6 +179,16 @@ impl BacnetCovDeliveryQueue {
         Some(lease)
     }
 
+    /// Borrow the candidate held by an active lease without releasing it.
+    /// Station validates/commits delivery state before calling `complete`, so
+    /// an acknowledgement bookkeeping error cannot silently lose the lease.
+    pub fn candidate_for_delivery(
+        &self,
+        delivery_id: u64,
+    ) -> Option<&BacnetCovDeliveryCandidate> {
+        self.in_flight.get(&delivery_id).map(|lease| &lease.candidate)
+    }
+
     /// Return a claimed item to pending after a failed send. The retry delay is
     /// supplied by Station policy; the candidate and source revision are preserved.
     pub fn return_failed(&mut self, delivery_id: u64) -> Option<BacnetCovDeliveryCandidate> {
