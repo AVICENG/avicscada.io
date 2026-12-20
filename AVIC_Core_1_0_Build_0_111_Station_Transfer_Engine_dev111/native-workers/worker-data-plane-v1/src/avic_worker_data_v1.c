@@ -71,7 +71,9 @@ static avic_worker_frame_status validate_fields(
         return AVIC_WORKER_FRAME_INVALID_MESSAGE_SHAPE;
     if ((kind == AVIC_WORKER_TELEMETRY_BATCH || kind == AVIC_WORKER_ACK
          || kind == AVIC_WORKER_NACK || kind == AVIC_WORKER_BACNET_SERVER_REQUEST
-          || kind == AVIC_WORKER_BACNET_SERVER_RESPONSE) && correlation == 0)
+          || kind == AVIC_WORKER_BACNET_SERVER_RESPONSE
+          || kind == AVIC_WORKER_BACNET_COV_DELIVERY_REQUEST
+          || kind == AVIC_WORKER_BACNET_COV_DELIVERY_RESPONSE) && correlation == 0)
         return AVIC_WORKER_FRAME_INVALID_MESSAGE_SHAPE;
     return AVIC_WORKER_FRAME_OK;
 }
