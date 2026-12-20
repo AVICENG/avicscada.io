@@ -2178,6 +2178,11 @@ fn run_bacnet_point_worker_command(
     let expected_write = if expected_kind == "write_result" {
         Some((
             worker_payload
+                .get("command_id")
+                .and_then(Value::as_str)
+                .ok_or("bacnet_write_command_id_missing")?
+                .to_owned(),
+            worker_payload
                 .get("device_instance")
                 .and_then(Value::as_u64)
                 .ok_or("bacnet_write_device_missing")?,
@@ -2270,10 +2275,11 @@ fn run_bacnet_point_worker_command(
     let mut payload = response.payload;
     match expected_kind {
         "write_result" => {
-            let (device_instance, property_id, priority, value_kind) =
+            let (command_id, device_instance, property_id, priority, value_kind) =
                 expected_write.ok_or("bacnet_write_expectation_missing")?;
             let readback = payload.get("readback");
-            if payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
+            if payload.get("command_id").and_then(Value::as_str) != Some(command_id.as_str())
+                || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
                 || payload.get("object_type").and_then(Value::as_u64)
                     != expected_object.map(|target| target.0)
                 || payload.get("object_instance").and_then(Value::as_u64)
