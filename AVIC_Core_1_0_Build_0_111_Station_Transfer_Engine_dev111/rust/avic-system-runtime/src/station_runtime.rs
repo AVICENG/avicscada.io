@@ -37,8 +37,9 @@ use avic_engineering_core::bacnet_manager_contract::{
     NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
 };
 use avic_engineering_core::bacnet_server_history::{
-    BacnetHistoryError, BacnetHistoryReadRangeAck, BacnetHistoryReadRangeRequest,
-    BacnetHistoryRuntimeTable, BacnetHistorySample, BacnetLogTimestamp,
+    BacnetHistoryBufferStatus, BacnetHistoryError, BacnetHistoryReadRangeAck,
+    BacnetHistoryReadRangeRequest, BacnetHistoryRuntimeTable, BacnetHistorySample,
+    BacnetLogTimestamp,
 };
 use avic_engineering_core::bacnet_server_resources::{
     BacnetHistoryExportTable, BacnetTrendLogKind,
@@ -1478,6 +1479,30 @@ impl StationRuntime {
             .map_err(StationHistoryError::History)
     }
 
+    /// Return live counters/configuration from the Station-owned TrendLog
+    /// buffer. ReadProperty must use this snapshot for Enable, Buffer_Size,
+    /// Record_Count and Total_Record_Count rather than stale export metadata.
+    pub fn bacnet_history_status(
+        &self,
+        object_type: u16,
+        object_instance: u32,
+    ) -> Result<BacnetHistoryBufferStatus, StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        let kind = match object_type {
+            20 => BacnetTrendLogKind::TrendLog,
+            27 => BacnetTrendLogKind::TrendLogMultiple,
+            _ => return Err(StationHistoryError::UnsupportedLogKind),
+        };
+        self.bacnet_history
+            .get(kind, object_instance)
+            .map(|buffer| buffer.status())
+            .ok_or(StationHistoryError::History(
+                BacnetHistoryError::UnknownBuffer,
+            ))
+    }
+
     /// ReadRange resolves only against the live Station-owned history buffers.
     pub fn read_bacnet_history_range(
         &self,
@@ -1640,6 +1665,12 @@ mod tests {
             reference: BacnetHistoryRangeReference::ByPosition { reference_index: 1 },
             count: 1,
         };
+        let status = station.bacnet_history_status(20, 9).unwrap();
+        assert_eq!(status.record_count, 1);
+        assert_eq!(status.total_record_count, 1);
+        assert_eq!(status.buffer_size, 16);
+        assert!(status.enabled);
+
         let ack = station.read_bacnet_history_range(request).unwrap();
         assert_eq!(ack.item_count, 1);
         assert!(ack.first_item);
