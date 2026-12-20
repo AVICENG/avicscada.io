@@ -2128,7 +2128,6 @@ fn bacnet_learn_property_record_matches(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_write_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -2310,6 +2309,7 @@ fn run_bacnet_point_write_command(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
