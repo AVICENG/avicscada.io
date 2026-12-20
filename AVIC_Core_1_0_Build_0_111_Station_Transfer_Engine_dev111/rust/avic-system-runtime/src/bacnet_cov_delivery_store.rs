@@ -14,6 +14,9 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static COMPACTION_NONCE: AtomicU64 = AtomicU64::new(1);
 
 const SCHEMA_VERSION: u16 = 1;
 const MAX_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
@@ -65,6 +68,53 @@ fn sync_parent_directory(_path: &Path) -> Result<(), BacnetCovDeliveryStoreError
     Ok(())
 }
 
+fn lock_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+fn compaction_temp_path(path: &Path) -> PathBuf {
+    let nonce = COMPACTION_NONCE.fetch_add(1, Ordering::Relaxed);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!(
+        ".{name}.compact-{}-{nonce}.tmp",
+        std::process::id()
+    ))
+}
+
+fn atomic_replace(source: &Path, destination: &Path) -> Result<(), BacnetCovDeliveryStoreError> {
+    #[cfg(unix)]
+    {
+        fs::rename(source, destination)
+            .map_err(|error| ioerr("atomic_replace", error))?;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let source_w: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+        let destination_w: Vec<u16> = destination
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let result = unsafe {
+            MoveFileExW(
+                source_w.as_ptr(),
+                destination_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if result == 0 {
+            return Err(ioerr("atomic_replace", std::io::Error::last_os_error()));
+        }
+    }
+    Ok(())
+}
+
 fn wall_clock_unix_ms() -> Result<u64, BacnetCovDeliveryStoreError> {
     let duration = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -97,6 +147,8 @@ pub struct BacnetCovDeliveryJournalStore {
     path: PathBuf,
     station_id: String,
     file: File,
+    _lock_file: File,
+    last_record: Option<Vec<u8>>,
 }
 
 impl BacnetCovDeliveryJournalStore {
@@ -119,6 +171,25 @@ impl BacnetCovDeliveryJournalStore {
         {
             fs::create_dir_all(parent).map_err(|error| ioerr("create_parent", error))?;
         }
+        // Lock a stable sidecar inode so exclusive ownership survives journal replacement.
+        let lock_path = lock_path(&path);
+        let lock_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .map_err(|error| ioerr("open_lock", error))?;
+        FileExt::try_lock_exclusive(&lock_file)
+            .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            lock_file
+                .set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(|error| ioerr("secure_lock", error))?;
+        }
+
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -133,8 +204,6 @@ impl BacnetCovDeliveryJournalStore {
         {
             return Err(BacnetCovDeliveryStoreError::InvalidConfiguration);
         }
-        FileExt::try_lock_exclusive(&file)
-            .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -169,6 +238,7 @@ impl BacnetCovDeliveryJournalStore {
 
         let now_wall_unix_ms = wall_clock_unix_ms()?;
         let mut recovered = None;
+        let mut last_record = None;
         for line in bytes
             .split(|byte| *byte == b'\n')
             .filter(|line| !line.is_empty())
@@ -224,6 +294,9 @@ impl BacnetCovDeliveryJournalStore {
                 publisher_state.states.remove(&key);
                 queue.remove_subscription(&key);
             }
+            let mut committed_record = line.to_vec();
+            committed_record.push(10);
+            last_record = Some(committed_record);
             recovered = Some(BacnetCovDeliverySnapshot {
                 queue,
                 subscriptions,
@@ -238,6 +311,8 @@ impl BacnetCovDeliveryJournalStore {
                 path,
                 station_id: station_id.to_owned(),
                 file,
+                _lock_file: lock_file,
+                last_record,
             },
             recovered,
         ))
@@ -297,7 +372,49 @@ impl BacnetCovDeliveryJournalStore {
         self.file
             .sync_all()
             .map_err(|error| ioerr("sync_snapshot", error))?;
+        self.last_record = Some(encoded);
         Ok(())
+    }
+
+    /// Replace append history with the latest committed snapshot while the
+    /// stable sidecar lock remains held across replacement and file reopening.
+    pub fn compact(&mut self) -> Result<(), BacnetCovDeliveryStoreError> {
+        let temp_path = compaction_temp_path(&self.path);
+        let result = (|| {
+            let mut temp = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&temp_path)
+                .map_err(|error| ioerr("create_compaction_temp", error))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                temp.set_permissions(fs::Permissions::from_mode(0o600))
+                    .map_err(|error| ioerr("secure_compaction_temp", error))?;
+            }
+            if let Some(record) = self.last_record.as_ref() {
+                temp.write_all(record)
+                    .map_err(|error| ioerr("write_compaction_snapshot", error))?;
+            }
+            temp.sync_all()
+                .map_err(|error| ioerr("sync_compaction_temp", error))?;
+            drop(temp);
+            atomic_replace(&temp_path, &self.path)?;
+            sync_parent_directory(&self.path)?;
+            self.file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&self.path)
+                .map_err(|error| ioerr("reopen_compacted_journal", error))?;
+            self.file
+                .seek(SeekFrom::End(0))
+                .map_err(|error| ioerr("seek_compacted_journal", error))?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temp_path);
+        }
+        result
     }
 
     pub fn path(&self) -> &Path {
