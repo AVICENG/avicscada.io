@@ -18,8 +18,8 @@ use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryError, BacnetHistoryReadRangeRequest,
 };
 use avic_engineering_core::bacnet_server_read::{
-    BacnetReadPropertyAck, BacnetReadPropertyResult, BacnetReadPropertyValue,
-    PROP_BUFFER_SIZE, PROP_RECORD_COUNT, PROP_TOTAL_RECORD_COUNT,
+    BacnetReadPropertyAck, BacnetReadPropertyResult, BacnetReadPropertyValue, PROP_BUFFER_SIZE,
+    PROP_RECORD_COUNT, PROP_TOTAL_RECORD_COUNT,
 };
 use avic_engineering_core::bacnet_server_service::{
     dispatch_server_service, BacnetServerServiceAck, BacnetServerServiceError,
@@ -343,9 +343,9 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                         error_code: 31,
                     })
                 }
-                Err(StationHistoryError::History(
-                    BacnetHistoryError::UnsupportedRangeType,
-                )) => response(BacnetServerRpcOutcome::Reject { reason: 6 }),
+                Err(StationHistoryError::History(BacnetHistoryError::UnsupportedRangeType)) => {
+                    response(BacnetServerRpcOutcome::Reject { reason: 6 })
+                }
                 Err(StationHistoryError::History(
                     BacnetHistoryError::InvalidReadRange | BacnetHistoryError::InvalidTimestamp,
                 )) => response(BacnetServerRpcOutcome::Error {
@@ -515,10 +515,9 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         } = &service_request
         {
             if object.object_type == 20 {
-                if let Ok(status) = runtime.bacnet_history_status(
-                    object.object_type,
-                    object.instance,
-                ) {
+                if let Ok(status) =
+                    runtime.bacnet_history_status(object.object_type, object.instance)
+                {
                     if let Some(value) = live_trend_log_property_value(*property_id, &status) {
                         let ack = BacnetReadPropertyAck {
                             object: *object,
@@ -526,7 +525,8 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                             array_index: None,
                             value,
                         };
-                        return match serde_json::to_value(BacnetServerServiceAck::ReadProperty(ack)) {
+                        return match serde_json::to_value(BacnetServerServiceAck::ReadProperty(ack))
+                        {
                             Ok(value) => response(BacnetServerRpcOutcome::Ack {
                                 encoded_value: value,
                             }),
@@ -700,19 +700,14 @@ fn live_trend_log_property_value(
     match property_id {
         PROP_BUFFER_SIZE => Some(BacnetReadPropertyValue::Unsigned(status.buffer_size)),
         PROP_RECORD_COUNT => Some(BacnetReadPropertyValue::Unsigned(status.record_count)),
-        PROP_TOTAL_RECORD_COUNT => {
-            u32::try_from(status.total_record_count)
-                .ok()
-                .map(BacnetReadPropertyValue::Unsigned)
-        }
+        PROP_TOTAL_RECORD_COUNT => u32::try_from(status.total_record_count)
+            .ok()
+            .map(BacnetReadPropertyValue::Unsigned),
         _ => None,
     }
 }
 
-fn update_live_trend_log_rpm_values(
-    ack: &mut BacnetServerServiceAck,
-    runtime: &StationRuntime,
-) {
+fn update_live_trend_log_rpm_values(ack: &mut BacnetServerServiceAck, runtime: &StationRuntime) {
     let BacnetServerServiceAck::ReadPropertyMultiple(ack) = ack else {
         return;
     };
