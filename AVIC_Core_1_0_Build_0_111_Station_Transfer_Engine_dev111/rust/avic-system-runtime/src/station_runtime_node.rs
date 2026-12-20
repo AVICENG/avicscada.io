@@ -24,6 +24,44 @@ pub struct StationRuntimeNode {
 }
 
 impl StationRuntimeNode {
+    /// Start a Station endpoint with the durable COV journal attached before
+    /// ownership transfers to the Runtime thread. The path is trusted Host
+    /// configuration; it is never accepted from a Worker or remote API.
+    #[cfg(target_os = "linux")]
+    pub fn start_uds_with_cov_journal(
+        mut runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: crate::station_control_uds::StationControlUdsConfig,
+        journal_path: impl AsRef<std::path::Path>,
+    ) -> io::Result<Self> {
+        runtime
+            .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
+            .map_err(|error| {
+                io::Error::other(format!(
+                    "Station COV journal initialization failed: {error:?}"
+                ))
+            })?;
+        Self::start_uds(runtime, clock, config)
+    }
+
+    /// Windows equivalent of start_uds_with_cov_journal.
+    #[cfg(windows)]
+    pub fn start_named_pipe_with_cov_journal(
+        mut runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: crate::station_control_named_pipe::StationControlNamedPipeConfig,
+        journal_path: impl AsRef<std::path::Path>,
+    ) -> io::Result<Self> {
+        runtime
+            .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
+            .map_err(|error| {
+                io::Error::other(format!(
+                    "Station COV journal initialization failed: {error:?}"
+                ))
+            })?;
+        Self::start_named_pipe(runtime, clock, config)
+    }
+
     #[cfg(target_os = "linux")]
     pub fn start_uds(
         runtime: StationRuntime,

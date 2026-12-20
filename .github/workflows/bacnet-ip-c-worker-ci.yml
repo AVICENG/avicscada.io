@@ -7,7 +7,6 @@ on:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/avic_core/network/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV444_BACNET_IP_RUST_HOST_CONTROL_RU.md'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/**'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV444_BACNET_IP_RUST_HOST_CONTROL_RU.md'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/architecture/BACNET_IP_RUST_RUNTIME_GAP_AUDIT_DEV442_RU.md'
       - '.github/workflows/bacnet-ip-c-worker-ci.yml'
@@ -20,7 +19,6 @@ on:
       - 'work/bacnet-manager-contracts'
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/bacnet-c-worker/**'
-      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api/**'
       - '.github/workflows/bacnet-ip-c-worker-ci.yml'
       - '.github/workflows/architecture-gate.yml'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
@@ -290,21 +288,20 @@ jobs:
             cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --ignored --nocapture
 
 
-      - name: Verify HTTP Engineering API Learn through real Supervisor and C Worker
+      - name: Verify ReadProperty telemetry reaches Station Point Runtime
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
           simulator="$(find build/bacnet-ip-simulator -type f -name bacserv -perm -111 -print -quit)"
           test -n "$simulator"
           simulator="$(realpath "$simulator")"
-          test -x "$simulator"
           interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
           test -n "$interface_name"
-          echo "Running authenticated HTTP Learn -> Engineering API -> Rust Supervisor -> real BACnet C Worker"
+          export BACNET_IFACE="$interface_name"
           AVIC_BACNET_C_WORKER_PATH="$GITHUB_WORKSPACE/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker" \
           AVIC_BACNET_SIMULATOR_PATH="$simulator" \
           AVIC_BACNET_INTERFACE="$interface_name" \
-            cargo test --manifest-path rust/avic-engineering-api/Cargo.toml real_http_e2e::http_tree_to_real_c_worker_paged_learn -- --ignored --nocapture
+            cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --lib worker_uds::tests::real_bacnet_ip_readproperty_updates_station_point_runtime -- --ignored --exact --nocapture
 
       - name: Set up Node.js for BACnet simulator harness
         if: runner.os == 'Linux'

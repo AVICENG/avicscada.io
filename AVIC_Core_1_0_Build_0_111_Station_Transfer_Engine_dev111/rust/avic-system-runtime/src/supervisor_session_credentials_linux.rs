@@ -70,7 +70,10 @@ fn build_linux_host_control_provisioning_deps(
         WorkerUdsEndpointManager::new_with_runtime_directory(config.worker_runtime_directory),
     ));
     let endpoint_manager = Box::new(HostPlatformEndpointAdapter::with_runtime_client(
-        Box::new(WorkerUdsDataPlaneEndpointAdapter::new(endpoint_registry)),
+        Box::new(WorkerUdsDataPlaneEndpointAdapter::new(
+            endpoint_registry,
+            runtime_client.station_control_client(),
+        )),
         &runtime_client,
     ));
     HostControlProvisioningDeps::with_filesystem_manifest_trust(
@@ -94,6 +97,56 @@ pub fn start_linux_station_runtime_host_composition(
     shutdown: Arc<std::sync::atomic::AtomicBool>,
     host_config: LinuxHostProvisioningConfig,
     admission_authority: Box<dyn DriverAdmissionAuthority>,
+) -> io::Result<(
+    crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
+    HostControlProvisioningDeps,
+)> {
+    start_linux_station_runtime_host_composition_inner(
+        runtime,
+        clock,
+        runtime_uds_config,
+        shutdown,
+        host_config,
+        admission_authority,
+        None,
+    )
+}
+
+/// Production composition with Niagara-derived BACnet Server model and Station
+/// dispatcher. The caller supplies the canonical Station device model and
+/// live authority callbacks; this function installs them on the Station owner
+/// thread before any Worker endpoint can be armed.
+pub fn start_linux_station_runtime_host_composition_with_bacnet_server(
+    runtime: crate::station_runtime::StationRuntime,
+    clock: crate::station_control_service::StationMonotonicClock,
+    runtime_uds_config: crate::station_control_uds::StationControlUdsConfig,
+    shutdown: Arc<std::sync::atomic::AtomicBool>,
+    host_config: LinuxHostProvisioningConfig,
+    admission_authority: Box<dyn DriverAdmissionAuthority>,
+    dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
+) -> io::Result<(
+    crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
+    HostControlProvisioningDeps,
+)> {
+    start_linux_station_runtime_host_composition_inner(
+        runtime,
+        clock,
+        runtime_uds_config,
+        shutdown,
+        host_config,
+        admission_authority,
+        Some(dispatcher),
+    )
+}
+
+fn start_linux_station_runtime_host_composition_inner(
+    runtime: crate::station_runtime::StationRuntime,
+    clock: crate::station_control_service::StationMonotonicClock,
+    runtime_uds_config: crate::station_control_uds::StationControlUdsConfig,
+    shutdown: Arc<std::sync::atomic::AtomicBool>,
+    host_config: LinuxHostProvisioningConfig,
+    admission_authority: Box<dyn DriverAdmissionAuthority>,
+    dispatcher: Option<Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>>,
 ) -> io::Result<(
     crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
     HostControlProvisioningDeps,
@@ -154,13 +207,16 @@ pub fn start_linux_station_runtime_host_composition(
     let mut runtime_uds_config = runtime_uds_config;
     runtime_uds_config.credentials =
         build_linux_station_control_credential_provider(Arc::clone(&credential_store));
-    let (runtime_owner, runtime_client) =
-        crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start(
-            runtime,
-            clock,
-            runtime_uds_config,
-            shutdown,
-        )?;
+    let (runtime_owner, runtime_client) = match dispatcher {
+        Some(dispatcher) =>
+            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start_with_bacnet_server_dispatcher(
+                runtime, clock, runtime_uds_config, shutdown, dispatcher,
+            )?,
+        None =>
+            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start(
+                runtime, clock, runtime_uds_config, shutdown,
+            )?,
+    };
     let provisioning = build_linux_host_control_provisioning_deps(
         host_config,
         admission_authority,

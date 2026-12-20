@@ -348,6 +348,7 @@ mod tests {
                     bacnet_proxy: None,
                 }],
                 bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
             }],
             discovery_inbox: vec![],
         }

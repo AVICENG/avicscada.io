@@ -12,6 +12,9 @@ pub mod command_ledger;
 // The authenticated command lane is deliberately staged but not reachable from the
 // public Command Gateway yet. Keep its implementation compiled and tested without
 // treating this incomplete integration seam as a production dispatch API.
+pub mod bacnet_server_dispatch;
+/// Typed BACnet server APDU request/response RPC envelope and fencing.
+pub mod bacnet_server_rpc;
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
 pub mod command_uds;
@@ -48,6 +51,7 @@ pub mod session_auth;
 pub mod session_handshake;
 pub mod startup_grace;
 pub mod station_artifact_resolver;
+pub mod station_bacnet_file_store;
 pub mod station_control_handshake;
 #[cfg(windows)]
 pub mod station_control_named_pipe;
@@ -933,6 +937,19 @@ impl ManagedWorker {
             return Ok(status_from(
                 &self.spec.id,
                 WorkerState::RestartLimitReached,
+                None,
+                self.restart_count,
+                self.last_exit,
+            ));
+        }
+        // Backoff is a Supervisor-owned recovery state. The old child may
+        // still be observable as exited until watchdog_start_if_due replaces
+        // it; a read-only status query must never transition Backoff -> Exited
+        // or consume the recovery window.
+        if self.lifecycle_state == WorkerLifecycleState::Backoff {
+            return Ok(status_from(
+                &self.spec.id,
+                WorkerState::Backoff,
                 None,
                 self.restart_count,
                 self.last_exit,

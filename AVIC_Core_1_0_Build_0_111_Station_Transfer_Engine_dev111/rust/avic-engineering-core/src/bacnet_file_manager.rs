@@ -1,0 +1,326 @@
+//! Niagara BACnet File Export Manager projection.
+//!
+//! The Niagara 4.7 bacnet-wb implementation exposes FileName, FileType,
+//! FileSize and LastModified as Learn columns. FileExportOrd is a row binding,
+//! not a displayed column; Object_Name is initialized from the allocated
+//! Object Identifier and then associated with the selected file name. This
+//! module projects the Learn row from a Rust File descriptor plus trusted
+//! Station metadata.
+
+use crate::bacnet_server_contract::{
+    BacnetObjectId, BacnetServerDevice, BacnetServerFileBinding, BACNET_MAX_OBJECT_INSTANCE,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetFileExportMetadata {
+    /// Stable Station file identity and generation; prevents stale row joins.
+    pub binding: BacnetServerFileBinding,
+    /// FileExportOrd is the Station file Ord, not a row number.
+    pub file_ord: String,
+    /// FileName column comes from Station file metadata, not BACnet Object_Name.
+    pub file_name: String,
+    /// FileType is supplied by the Station file service; never guessed by extension.
+    pub file_type: String,
+    /// LastModified is Unix time in milliseconds from the Station file service.
+    pub last_modified_unix_ms: Option<i64>,
+}
+
+impl BacnetFileExportMetadata {
+    pub fn validate(&self) -> Result<(), BacnetFileManagerError> {
+        if self.binding.station_id.trim().is_empty()
+            || self.binding.file_id.trim().is_empty()
+            || self.binding.generation == 0
+            || self.file_ord.trim().is_empty()
+            || self.file_name.trim().is_empty()
+            || self.file_type.trim().is_empty()
+        {
+            return Err(BacnetFileManagerError::InvalidMetadata);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetFileExportRow {
+    /// BACnet File Object identity; distinct from Station file identity.
+    pub object: BacnetObjectId,
+    /// Niagara FileExportOrd row binding: the Station file Ord bound to this descriptor.
+    /// It is not one of the four custom Learn display columns.
+    pub file_export_ord: String,
+    pub object_name: String,
+    pub file_name: String,
+    pub file_type: String,
+    pub file_size: u64,
+    pub last_modified_unix_ms: Option<i64>,
+    pub read_only: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetFileManagerError {
+    InvalidMetadata,
+    MissingMetadata,
+    StaleMetadata,
+    DuplicateMetadata,
+    InvalidDescriptor,
+    InstanceSpaceExhausted,
+}
+
+/// Niagara BBacnetExportTable.getNextInstance(type): first free non-negative
+/// instance of the requested object type across the entire exported Object_List.
+pub fn next_file_object_instance(
+    device: &BacnetServerDevice,
+    object_type: u16,
+) -> Result<u32, BacnetFileManagerError> {
+    let used: BTreeSet<u32> = device
+        .object_list()
+        .into_iter()
+        .filter(|object| object.object_type == object_type)
+        .map(|object| object.instance)
+        .collect();
+    let mut candidate = 0u32;
+    for instance in used {
+        if instance > candidate {
+            return Ok(candidate);
+        }
+        if instance == candidate {
+            candidate = candidate
+                .checked_add(1)
+                .ok_or(BacnetFileManagerError::InstanceSpaceExhausted)?;
+        }
+    }
+    if candidate <= BACNET_MAX_OBJECT_INSTANCE {
+        Ok(candidate)
+    } else {
+        Err(BacnetFileManagerError::InstanceSpaceExhausted)
+    }
+}
+
+/// Build File Export Manager rows from descriptors and Station metadata.
+/// FileExportOrd is the Station file Ord; it is not a numeric display index.
+pub fn file_export_rows(
+    device: &BacnetServerDevice,
+    metadata: &[BacnetFileExportMetadata],
+) -> Result<Vec<BacnetFileExportRow>, BacnetFileManagerError> {
+    let mut by_binding = std::collections::BTreeMap::new();
+    for item in metadata {
+        item.validate()?;
+        let key = (
+            item.binding.station_id.as_str(),
+            item.binding.file_id.as_str(),
+        );
+        if by_binding.insert(key, item).is_some() {
+            return Err(BacnetFileManagerError::DuplicateMetadata);
+        }
+    }
+
+    let mut descriptors: Vec<_> = device.file_descriptors.objects.values().collect();
+    descriptors.sort_by_key(|file| (file.id.object_type, file.id.instance));
+
+    let mut rows = Vec::with_capacity(descriptors.len());
+    for file in descriptors {
+        file.validate()
+            .map_err(|_| BacnetFileManagerError::InvalidDescriptor)?;
+        let key = (file.file.station_id.as_str(), file.file.file_id.as_str());
+        let item = by_binding
+            .get(&key)
+            .ok_or(BacnetFileManagerError::MissingMetadata)?;
+        if item.binding.generation != file.file.generation {
+            return Err(BacnetFileManagerError::StaleMetadata);
+        }
+        rows.push(BacnetFileExportRow {
+            object: file.id,
+            file_export_ord: item.file_ord.clone(),
+            object_name: file.object_name.clone(),
+            file_name: item.file_name.clone(),
+            file_type: item.file_type.clone(),
+            file_size: file.file_size,
+            last_modified_unix_ms: item.last_modified_unix_ms,
+            read_only: file.read_only,
+        });
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bacnet_server_contract::{
+        BacnetServerDevice, BacnetServerFileAccessMethod, BacnetServerFileBinding,
+        BacnetServerFileDescriptor,
+    };
+
+    fn device() -> BacnetServerDevice {
+        let mut device = BacnetServerDevice {
+            device_instance: 1,
+            object_name: "AVIC".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 19,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: crate::bacnet_server_contract::BacnetSegmentationSupport::Both,
+            export_table: Default::default(),
+            auxiliary_objects: Default::default(),
+            export_folders: Default::default(),
+            file_descriptors: Default::default(),
+            notification_classes: Default::default(),
+            event_enrollments: Default::default(),
+            calendars: Default::default(),
+            schedule_exports: Default::default(),
+            history_exports: Default::default(),
+        };
+        for (instance, name, size) in [(12, "backup-b", 200), (2, "backup-a", 100)] {
+            device
+                .file_descriptors
+                .insert(BacnetServerFileDescriptor {
+                    id: BacnetObjectId {
+                        object_type: 10,
+                        instance,
+                    },
+                    object_name: format!("Export_{instance}"),
+                    description: String::new(),
+                    file_type: "application/octet-stream".into(),
+                    archive: false,
+                    modification_date: crate::bacnet_server_calendar::BacnetCalendarDate {
+                        year: 126,
+                        month: 12,
+                        day: 19,
+                        weekday: 6,
+                    },
+                    modification_time: crate::bacnet_server_calendar::BacnetTime {
+                        hour: 12,
+                        minute: 0,
+                        second: 0,
+                        hundredths: 0,
+                    },
+                    file: BacnetServerFileBinding {
+                        station_id: "station-1".into(),
+                        file_id: name.into(),
+                        generation: 7,
+                    },
+                    access_method: BacnetServerFileAccessMethod::Stream,
+                    read_only: true,
+                    file_size: size,
+                    content_revision: 1,
+                    folder_id: None,
+                })
+                .unwrap();
+        }
+        device
+    }
+
+    fn metadata(file_id: &str, name: &str) -> BacnetFileExportMetadata {
+        BacnetFileExportMetadata {
+            binding: BacnetServerFileBinding {
+                station_id: "station-1".into(),
+                file_id: file_id.into(),
+                generation: 7,
+            },
+            file_ord: format!("file:^/{file_id}"),
+            file_name: name.into(),
+            file_type: "application/octet-stream".into(),
+            last_modified_unix_ms: Some(1_800_000_000_000),
+        }
+    }
+
+    #[test]
+    fn projects_niagara_learn_columns_and_keeps_station_file_identity_separate() {
+        let rows = file_export_rows(
+            &device(),
+            &[
+                metadata("backup-b", "backup-2026.bin"),
+                metadata("backup-a", "backup-2025.bin"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].object.instance, 2);
+        assert_eq!(rows[0].file_export_ord, "file:^/backup-a");
+        assert_eq!(rows[0].object_name, "Export_2");
+        assert_eq!(rows[0].file_name, "backup-2025.bin");
+        assert_eq!(rows[0].file_type, "application/octet-stream");
+        assert_eq!(rows[0].file_size, 100);
+        assert_eq!(rows[0].last_modified_unix_ms, Some(1_800_000_000_000));
+        assert!(rows[0].read_only);
+        assert_eq!(rows[1].object.instance, 12);
+    }
+
+    #[test]
+    fn rejects_missing_or_stale_station_metadata() {
+        let device = device();
+        assert_eq!(
+            file_export_rows(&device, &[metadata("backup-a", "backup-2025.bin")]),
+            Err(BacnetFileManagerError::MissingMetadata)
+        );
+        let mut stale = metadata("backup-a", "backup-2025.bin");
+        stale.binding.generation = 6;
+        assert_eq!(
+            file_export_rows(&device, &[stale, metadata("backup-b", "backup-2026.bin")]),
+            Err(BacnetFileManagerError::StaleMetadata)
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_station_metadata() {
+        let device = device();
+        assert_eq!(
+            file_export_rows(
+                &device,
+                &[
+                    metadata("backup-a", "backup-2025.bin"),
+                    metadata("backup-a", "duplicate.bin"),
+                    metadata("backup-b", "backup-2026.bin"),
+                ],
+            ),
+            Err(BacnetFileManagerError::DuplicateMetadata)
+        );
+    }
+
+    #[test]
+    fn allocates_first_free_instance_across_file_exports() {
+        let mut device = device();
+        assert_eq!(next_file_object_instance(&device, 10), Ok(0));
+        device
+            .file_descriptors
+            .insert(BacnetServerFileDescriptor {
+                id: BacnetObjectId {
+                    object_type: 10,
+                    instance: 0,
+                },
+                object_name: "Export_0".into(),
+                description: String::new(),
+                file_type: "application/octet-stream".into(),
+                archive: false,
+                modification_date: crate::bacnet_server_calendar::BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 19,
+                    weekday: 6,
+                },
+                modification_time: crate::bacnet_server_calendar::BacnetTime {
+                    hour: 12,
+                    minute: 0,
+                    second: 0,
+                    hundredths: 0,
+                },
+                file: BacnetServerFileBinding {
+                    station_id: "station-1".into(),
+                    file_id: "backup-zero".into(),
+                    generation: 7,
+                },
+                access_method: BacnetServerFileAccessMethod::Stream,
+                read_only: true,
+                file_size: 0,
+                content_revision: 1,
+                folder_id: None,
+            })
+            .unwrap();
+        assert_eq!(next_file_object_instance(&device, 10), Ok(1));
+    }
+}

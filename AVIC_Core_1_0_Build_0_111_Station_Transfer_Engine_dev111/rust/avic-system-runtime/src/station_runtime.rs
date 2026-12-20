@@ -13,6 +13,11 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
+#[path = "bacnet_cov_delivery_store.rs"]
+pub mod bacnet_cov_delivery_store;
+
+use self::bacnet_cov_delivery_store::{BacnetCovDeliveryJournalStore, BacnetCovDeliverySnapshot};
+
 use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
 use crate::command_ledger::{CommandLedgerError, CommandLedgerRecovery, CommandLedgerStore};
 use crate::control_protocol::{
@@ -35,6 +40,23 @@ use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 use avic_engineering_core::bacnet_manager_contract::{
     NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
+};
+use avic_engineering_core::bacnet_server_cov::{
+    BacnetCovError, BacnetCovSubscribeRequest, BacnetCovSubscriber, BacnetCovSubscription,
+    BacnetCovSubscriptionTable,
+};
+use avic_engineering_core::bacnet_server_cov_publish::{
+    acknowledge_cov_delivery, evaluate_cov_change, BacnetCovDeliveryLease, BacnetCovDeliveryQueue,
+    BacnetCovPublishError, BacnetCovPublisherStateTable, BacnetCovQueueError,
+    BacnetCovSourceSnapshot,
+};
+use avic_engineering_core::bacnet_server_history::{
+    BacnetHistoryBufferStatus, BacnetHistoryError, BacnetHistoryReadRangeAck,
+    BacnetHistoryReadRangeRequest, BacnetHistoryRuntimeTable, BacnetHistorySample,
+    BacnetLogTimestamp,
+};
+use avic_engineering_core::bacnet_server_resources::{
+    BacnetHistoryExportTable, BacnetTrendLogKind,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -77,6 +99,43 @@ pub struct PointValue {
     pub sequence: u64,
     pub status_flags: u32,
     pub schema_version: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationCovError {
+    InvalidRuntimeState(StationRuntimeState),
+    GenerationMismatch { expected: u64, received: u64 },
+    Subscription(BacnetCovError),
+    Publish(BacnetCovPublishError),
+    Queue(BacnetCovQueueError),
+    Persistence(String),
+}
+
+impl From<BacnetCovError> for StationCovError {
+    fn from(value: BacnetCovError) -> Self {
+        Self::Subscription(value)
+    }
+}
+
+impl From<BacnetCovPublishError> for StationCovError {
+    fn from(value: BacnetCovPublishError) -> Self {
+        Self::Publish(value)
+    }
+}
+
+impl From<BacnetCovQueueError> for StationCovError {
+    fn from(value: BacnetCovQueueError) -> Self {
+        Self::Queue(value)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationHistoryError {
+    InvalidRuntimeState(StationRuntimeState),
+    InvalidStationBinding,
+    UnsupportedLogKind,
+    Resource(avic_engineering_core::bacnet_server_resources::BacnetResourceError),
+    History(BacnetHistoryError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -240,6 +299,16 @@ pub struct StationRuntime {
     fbd_scheduler: Option<FbdScanScheduler>,
     /// Niagara-compatible BACnet PollList queues; the Station Runtime is the single owner.
     bacnet_poll_scheduler: NiagaraPollScheduler,
+    /// Station-owned bounded TrendLog buffers, configured from the validated Niagara Log Export table.
+    bacnet_history: BacnetHistoryRuntimeTable,
+    /// Station-owned COV subscriptions, last-delivered baselines and recipient queues.
+    bacnet_cov_subscriptions: BacnetCovSubscriptionTable,
+    bacnet_cov_publisher_state: BacnetCovPublisherStateTable,
+    bacnet_cov_delivery_queue: BacnetCovDeliveryQueue,
+    /// Optional Station-owned durable COV delivery journal, attached by trusted Host configuration.
+    bacnet_cov_delivery_store: Option<BacnetCovDeliveryJournalStore>,
+    /// Last Station monotonic sample used to checkpoint finite COV subscription lifetimes.
+    bacnet_cov_last_monotonic_ms: u64,
     fbd_output_bindings: BTreeMap<String, (String, String)>,
     /// Artifact-declared Worker Point → FBD external input bindings.
     fbd_input_bindings: BTreeMap<String, String>,
@@ -290,6 +359,12 @@ impl StationRuntime {
             fbd_engine: None,
             fbd_scheduler: None,
             bacnet_poll_scheduler: NiagaraPollScheduler::default(),
+            bacnet_history: BacnetHistoryRuntimeTable::default(),
+            bacnet_cov_subscriptions: BacnetCovSubscriptionTable::default(),
+            bacnet_cov_publisher_state: BacnetCovPublisherStateTable::default(),
+            bacnet_cov_delivery_queue: BacnetCovDeliveryQueue::default(),
+            bacnet_cov_delivery_store: None,
+            bacnet_cov_last_monotonic_ms: 0,
             fbd_output_bindings: BTreeMap::new(),
             fbd_input_bindings: BTreeMap::new(),
             control_session_keys: BTreeMap::new(),
@@ -643,6 +718,61 @@ impl StationRuntime {
         Ok(recovery)
     }
 
+    /// Attach the Station-owned durable COV delivery journal before activation.
+    /// The path is trusted Host configuration and is never accepted from a Worker/API request.
+    pub fn attach_bacnet_cov_delivery_journal(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+        now_monotonic_ms: u64,
+    ) -> Result<usize, StationCovError> {
+        if self.state != StationRuntimeState::Prepared || self.bacnet_cov_delivery_store.is_some() {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        let (store, recovered) =
+            BacnetCovDeliveryJournalStore::open(path, &self.station_id, now_monotonic_ms)
+                .map_err(|error| StationCovError::Persistence(format!("{error:?}")))?;
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let recovered_count = if let Some(snapshot) = recovered {
+            self.restore_bacnet_cov_delivery_snapshot(snapshot, now_monotonic_ms)?
+        } else {
+            0
+        };
+        self.bacnet_cov_delivery_store = Some(store);
+        self.persist_bacnet_cov_delivery_state()?;
+        Ok(recovered_count)
+    }
+
+    fn restore_bacnet_cov_delivery_snapshot(
+        &mut self,
+        snapshot: BacnetCovDeliverySnapshot,
+        now_monotonic_ms: u64,
+    ) -> Result<usize, StationCovError> {
+        self.bacnet_cov_subscriptions = snapshot.subscriptions;
+        self.bacnet_cov_publisher_state = snapshot.publisher_state;
+        self.bacnet_cov_delivery_queue = snapshot.queue;
+        Ok(self
+            .bacnet_cov_delivery_queue
+            .recover_after_restart(now_monotonic_ms))
+    }
+
+    fn persist_bacnet_cov_delivery_state(&mut self) -> Result<(), StationCovError> {
+        let result = if let Some(store) = self.bacnet_cov_delivery_store.as_mut() {
+            store.persist(
+                &self.bacnet_cov_delivery_queue,
+                &self.bacnet_cov_subscriptions,
+                &self.bacnet_cov_publisher_state,
+                self.bacnet_cov_last_monotonic_ms,
+            )
+        } else {
+            return Ok(());
+        };
+        if let Err(error) = result {
+            self.fault_owner();
+            return Err(StationCovError::Persistence(format!("{error:?}")));
+        }
+        Ok(())
+    }
+
     /// Persist and sync the command reservation before the caller may write
     /// any bytes to an authenticated Worker command transport.
     pub fn reserve_command_before_dispatch(
@@ -715,6 +845,7 @@ impl StationRuntime {
                 operation: "stop",
             });
         }
+        self.clear_bacnet_cov_state();
         self.state = StationRuntimeState::Stopped;
         Ok(())
     }
@@ -728,6 +859,7 @@ impl StationRuntime {
                 operation: "fault",
             });
         }
+        self.clear_bacnet_cov_state();
         self.state = StationRuntimeState::Faulted;
         Ok(())
     }
@@ -761,6 +893,8 @@ impl StationRuntime {
         self.fbd_engine = None;
         self.fbd_scheduler = None;
         self.bacnet_poll_scheduler = NiagaraPollScheduler::default();
+        self.bacnet_history = BacnetHistoryRuntimeTable::default();
+        self.clear_bacnet_cov_state();
         self.fbd_output_bindings.clear();
         // A new Artifact Generation must load its own signed dependency policy.
         self.startup_readiness = None;
@@ -1391,6 +1525,401 @@ impl StationRuntime {
             .map_err(StartupReadinessError::Policy)
     }
 
+    /// Configure Niagara Log Export descriptors before Station activation.
+    /// Every source binding is fenced to this exact Station and Generation.
+    pub fn configure_bacnet_history_exports(
+        &mut self,
+        exports: &BacnetHistoryExportTable,
+    ) -> Result<(), StationHistoryError> {
+        if self.state != StationRuntimeState::Prepared {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        exports.validate().map_err(StationHistoryError::Resource)?;
+        if exports
+            .descriptors
+            .values()
+            .any(|descriptor| descriptor.log_kind == BacnetTrendLogKind::TrendLogMultiple)
+        {
+            return Err(StationHistoryError::UnsupportedLogKind);
+        }
+        if exports.descriptors.values().any(|descriptor| {
+            descriptor.histories.iter().any(|binding| {
+                binding.station_id != self.station_id || binding.generation != self.generation
+            })
+        }) {
+            return Err(StationHistoryError::InvalidStationBinding);
+        }
+        let mut next = BacnetHistoryRuntimeTable::default();
+        next.insert_export_table(exports)
+            .map_err(StationHistoryError::History)?;
+        self.bacnet_history = next;
+        Ok(())
+    }
+
+    /// Append one Station-approved history sample set to its Niagara Log Export
+    /// object. The caller is the Station history sampler, not the BACnet Worker.
+    pub fn append_bacnet_history_record(
+        &mut self,
+        object_type: u16,
+        object_instance: u32,
+        timestamp: BacnetLogTimestamp,
+        samples: &[BacnetHistorySample],
+        status_flags: u8,
+        sequence_number: u64,
+    ) -> Result<(), StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        if samples.iter().any(|sample| {
+            sample.station_id != self.station_id || sample.generation != self.generation
+        }) {
+            return Err(StationHistoryError::InvalidStationBinding);
+        }
+        let kind = match object_type {
+            20 => BacnetTrendLogKind::TrendLog,
+            27 => BacnetTrendLogKind::TrendLogMultiple,
+            _ => {
+                return Err(StationHistoryError::History(
+                    BacnetHistoryError::UnknownBuffer,
+                ))
+            }
+        };
+        let buffer = self.bacnet_history.get_mut(kind, object_instance).ok_or(
+            StationHistoryError::History(BacnetHistoryError::UnknownBuffer),
+        )?;
+        buffer
+            .append_from_station(timestamp, samples, status_flags, sequence_number)
+            .map_err(StationHistoryError::History)
+    }
+
+    /// Return live counters/configuration from the Station-owned TrendLog
+    /// buffer. ReadProperty uses this snapshot for Buffer_Size, Record_Count
+    /// and Total_Record_Count rather than stale export metadata. Niagara's
+    /// local-history descriptor reports Enable as Property Not Supported.
+    pub fn bacnet_history_status(
+        &self,
+        object_type: u16,
+        object_instance: u32,
+    ) -> Result<BacnetHistoryBufferStatus, StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        let kind = match object_type {
+            20 => BacnetTrendLogKind::TrendLog,
+            27 => BacnetTrendLogKind::TrendLogMultiple,
+            _ => return Err(StationHistoryError::UnsupportedLogKind),
+        };
+        self.bacnet_history
+            .get(kind, object_instance)
+            .map(|buffer| buffer.status())
+            .ok_or(StationHistoryError::History(
+                BacnetHistoryError::UnknownBuffer,
+            ))
+    }
+
+    /// ReadRange resolves only against the live Station-owned history buffers.
+    pub fn read_bacnet_history_range(
+        &self,
+        request: BacnetHistoryReadRangeRequest,
+    ) -> Result<BacnetHistoryReadRangeAck, StationHistoryError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationHistoryError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_history
+            .read_range(request)
+            .map_err(StationHistoryError::History)
+    }
+
+    fn clear_bacnet_cov_state(&mut self) {
+        self.bacnet_cov_subscriptions = BacnetCovSubscriptionTable::default();
+        self.bacnet_cov_publisher_state = BacnetCovPublisherStateTable::default();
+        self.bacnet_cov_delivery_queue = BacnetCovDeliveryQueue::default();
+    }
+
+    /// Register or renew a Niagara-style COV subscription under Station ownership.
+    /// The BACnet service dispatcher must first validate the monitored export and
+    /// Property_List; this method owns the accepted subscription lifecycle.
+    pub fn subscribe_bacnet_cov(
+        &mut self,
+        request: BacnetCovSubscribeRequest,
+        now_monotonic_ms: u64,
+    ) -> Result<(String, u64), StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let proposed = BacnetCovSubscription::new(request, now_monotonic_ms, self.generation)?;
+        let key = proposed.key();
+        if let Some(current) = self.bacnet_cov_subscriptions.get_mut(&key) {
+            let revision = current.renew(
+                current.revision,
+                now_monotonic_ms,
+                proposed.lifetime_seconds,
+                proposed.confirmed_notifications,
+                proposed.cov_increment,
+                self.generation,
+            )?;
+            if let Some(state) = self.bacnet_cov_publisher_state.states.get_mut(&key) {
+                state.subscription_revision = revision;
+            }
+            self.bacnet_cov_delivery_queue.remove_subscription(&key);
+            self.persist_bacnet_cov_delivery_state()?;
+            return Ok((key, revision));
+        }
+        self.bacnet_cov_subscriptions.insert(proposed)?;
+        self.persist_bacnet_cov_delivery_state()?;
+        Ok((key, 1))
+    }
+
+    /// Niagara cancellation returns SimpleACK even if no matching subscription
+    /// exists. The bool reports whether an existing record was removed.
+    pub fn cancel_bacnet_cov(
+        &mut self,
+        subscriber: BacnetCovSubscriber,
+        monitored_object: avic_engineering_core::bacnet_server_contract::BacnetObjectId,
+        monitored_property: avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference,
+        now_monotonic_ms: u64,
+    ) -> Result<bool, StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let probe = BacnetCovSubscription::new(
+            BacnetCovSubscribeRequest {
+                subscriber,
+                monitored_object,
+                monitored_property,
+                confirmed_notifications: false,
+                lifetime_seconds: 0,
+                cov_increment: None,
+            },
+            now_monotonic_ms,
+            self.generation,
+        )?;
+        let key = probe.key();
+        let Some(expected_revision) = self
+            .bacnet_cov_subscriptions
+            .get(&key)
+            .map(|subscription| subscription.revision)
+        else {
+            return Ok(false);
+        };
+        self.bacnet_cov_subscriptions
+            .cancel(&key, expected_revision, self.generation)?;
+        self.bacnet_cov_publisher_state.states.remove(&key);
+        self.bacnet_cov_delivery_queue.remove_subscription(&key);
+        self.persist_bacnet_cov_delivery_state()?;
+        Ok(true)
+    }
+
+    /// Expire finite COV subscriptions using the Station monotonic clock and
+    /// purge all pending notifications/baselines for each expired subscription.
+    pub fn expire_bacnet_cov_subscriptions(
+        &mut self,
+        now_monotonic_ms: u64,
+    ) -> Result<usize, StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let expired = self.bacnet_cov_subscriptions.expire_due(now_monotonic_ms);
+        let count = expired.len();
+        for subscription in expired {
+            let key = subscription.key();
+            self.bacnet_cov_publisher_state.states.remove(&key);
+            self.bacnet_cov_delivery_queue.remove_subscription(&key);
+        }
+        if count > 0 {
+            self.persist_bacnet_cov_delivery_state()?;
+        }
+        Ok(count)
+    }
+
+    /// Evaluate a committed BACnet source snapshot and queue eligible COV
+    /// notifications. The caller must pass the post-commit source revision.
+    pub fn publish_bacnet_cov_source(
+        &mut self,
+        source: &BacnetCovSourceSnapshot,
+        now_monotonic_ms: u64,
+    ) -> Result<usize, StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        if source.station_generation != self.generation {
+            return Err(StationCovError::GenerationMismatch {
+                expected: self.generation,
+                received: source.station_generation,
+            });
+        }
+        let candidates = evaluate_cov_change(
+            &self.bacnet_cov_subscriptions,
+            &self.bacnet_cov_publisher_state,
+            source,
+            self.generation,
+            now_monotonic_ms,
+        )?;
+        let previous_queue = self.bacnet_cov_delivery_queue.clone();
+        let mut queued = 0usize;
+        for candidate in candidates {
+            if let Err(error) = self.bacnet_cov_delivery_queue.enqueue(candidate) {
+                self.bacnet_cov_delivery_queue = previous_queue;
+                return Err(StationCovError::Queue(error));
+            }
+            queued += 1;
+        }
+        if queued > 0 {
+            self.persist_bacnet_cov_delivery_state()?;
+        }
+        Ok(queued)
+    }
+
+    /// Claim a COV notification for the authenticated Worker. A claimed item
+    /// stays in Station-owned in-flight state until completion or lease expiry.
+    pub fn claim_next_bacnet_cov_delivery(
+        &mut self,
+        subscriber: &BacnetCovSubscriber,
+        now_monotonic_ms: u64,
+        lease_ms: u64,
+    ) -> Result<Option<BacnetCovDeliveryLease>, StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        while let Some(lease) =
+            self.bacnet_cov_delivery_queue
+                .claim_next(subscriber, now_monotonic_ms, lease_ms)
+        {
+            let current = self
+                .bacnet_cov_subscriptions
+                .get(&lease.candidate.subscription_key);
+            if current.is_some_and(|subscription| {
+                subscription.revision == lease.candidate.subscription_revision
+                    && subscription.station_generation == self.generation
+                    && !subscription.is_expired_at(now_monotonic_ms)
+            }) {
+                self.persist_bacnet_cov_delivery_state()?;
+                return Ok(Some(lease));
+            }
+            // Stale subscriptions must never reach the network.
+            let _ = self.bacnet_cov_delivery_queue.complete(lease.delivery_id);
+        }
+        self.persist_bacnet_cov_delivery_state()?;
+        Ok(None)
+    }
+
+    /// Claim the next due COV notification regardless of subscriber.
+    /// This is used by the single admitted BACnet Worker; destination identity
+    /// remains part of the immutable Station-issued lease candidate.
+    pub fn claim_next_bacnet_cov_delivery_any(
+        &mut self,
+        now_monotonic_ms: u64,
+        lease_ms: u64,
+    ) -> Result<Option<BacnetCovDeliveryLease>, StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        while let Some(mut lease) = self
+            .bacnet_cov_delivery_queue
+            .claim_next_any(now_monotonic_ms, lease_ms)
+        {
+            let current = self
+                .bacnet_cov_subscriptions
+                .get(&lease.candidate.subscription_key);
+            if let Some(subscription) = current.filter(|subscription| {
+                subscription.revision == lease.candidate.subscription_revision
+                    && subscription.station_generation == self.generation
+                    && !subscription.is_expired_at(now_monotonic_ms)
+            }) {
+                lease.candidate.time_remaining_seconds = subscription
+                    .expires_at_monotonic_ms
+                    .map(|deadline| {
+                        deadline
+                            .saturating_sub(now_monotonic_ms)
+                            .saturating_add(999)
+                            / 1_000
+                    })
+                    .unwrap_or(0)
+                    .min(u32::MAX as u64)
+                    as u32;
+                self.persist_bacnet_cov_delivery_state()?;
+                return Ok(Some(lease));
+            }
+            let _ = self.bacnet_cov_delivery_queue.complete(lease.delivery_id);
+        }
+        self.persist_bacnet_cov_delivery_state()?;
+        Ok(None)
+    }
+
+    /// Complete a delivery by its Station-issued ID. Only this transition
+    /// advances the last-delivered baseline; unknown/duplicate IDs are rejected.
+    pub fn complete_bacnet_cov_delivery(
+        &mut self,
+        delivery_id: u64,
+        now_monotonic_ms: u64,
+    ) -> Result<(), StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let candidate = self
+            .bacnet_cov_delivery_queue
+            .candidate_for_delivery(delivery_id)
+            .cloned()
+            .ok_or(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))?;
+        // Commit the publisher baseline first. If validation fails, retain the
+        // lease so timeout recovery can make the delivery visible again.
+        acknowledge_cov_delivery(
+            &mut self.bacnet_cov_subscriptions,
+            &mut self.bacnet_cov_publisher_state,
+            &candidate,
+            self.generation,
+        )?;
+        self.bacnet_cov_delivery_queue
+            .complete(delivery_id)
+            .ok_or(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))?;
+        self.persist_bacnet_cov_delivery_state()?;
+        Ok(())
+    }
+
+    /// Failed transport returns the same source revision to pending delivery
+    /// and applies the Station-owned retry backoff.
+    pub fn fail_bacnet_cov_delivery(
+        &mut self,
+        delivery_id: u64,
+        now_monotonic_ms: u64,
+    ) -> Result<(), StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        self.bacnet_cov_delivery_queue
+            .return_failed(delivery_id, now_monotonic_ms)
+            .ok_or(StationCovError::Queue(BacnetCovQueueError::Full))?;
+        self.persist_bacnet_cov_delivery_state()?;
+        Ok(())
+    }
+
+    /// Recover leases after timeout/Worker loss. Rust owns this timer and queue;
+    /// the C Worker never owns the authoritative pending notification.
+    pub fn recover_expired_bacnet_cov_deliveries(
+        &mut self,
+        now_monotonic_ms: u64,
+    ) -> Result<usize, StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        let recovered = self
+            .bacnet_cov_delivery_queue
+            .requeue_expired(now_monotonic_ms);
+        if recovered > 0 {
+            self.persist_bacnet_cov_delivery_state()?;
+        }
+        Ok(recovered)
+    }
+
     pub fn point_snapshot(&self, point_id: &str) -> Option<PointValue> {
         self.points.get(point_id).cloned()
     }
@@ -1418,6 +1947,363 @@ mod tests {
             ],
             estimated_data_size: 20,
         }
+    }
+
+    #[test]
+    fn station_cov_journal_recovers_subscription_baseline_and_in_flight_delivery() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "avic-station-cov-{}-{nonce}.wal",
+            std::process::id()
+        ));
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.90".into(),
+            port: 47_808,
+            process_id: 90,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 90,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+
+        {
+            let mut runtime = StationRuntime::new("station-cov-durable", 1).unwrap();
+            assert_eq!(
+                runtime.attach_bacnet_cov_delivery_journal(&path, 1_000),
+                Ok(0)
+            );
+            runtime.start().unwrap();
+            runtime
+                .subscribe_bacnet_cov(
+                    BacnetCovSubscribeRequest {
+                        subscriber: subscriber.clone(),
+                        monitored_object: object,
+                        monitored_property: property,
+                        confirmed_notifications: true,
+                        lifetime_seconds: 120,
+                        cov_increment: None,
+                    },
+                    1_000,
+                )
+                .unwrap();
+            runtime
+                .publish_bacnet_cov_source(
+                    &BacnetCovSourceSnapshot {
+                        object,
+                        property,
+                        value:
+                            avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(
+                                23.0,
+                            ),
+                        source_revision: 1,
+                        station_generation: 1,
+                    },
+                    1_001,
+                )
+                .unwrap();
+            let lease = runtime
+                .claim_next_bacnet_cov_delivery(&subscriber, 1_002, 50)
+                .unwrap()
+                .unwrap();
+            assert_eq!(lease.attempt, 1);
+        }
+
+        {
+            let mut recovered = StationRuntime::new("station-cov-durable", 1).unwrap();
+            assert_eq!(
+                recovered.attach_bacnet_cov_delivery_journal(&path, 5_000),
+                Ok(1)
+            );
+            recovered.start().unwrap();
+            assert_eq!(recovered.bacnet_cov_subscriptions.subscriptions.len(), 1);
+            assert!(recovered
+                .claim_next_bacnet_cov_delivery(&subscriber, 5_024, 50)
+                .unwrap()
+                .is_none());
+            let retry = recovered
+                .claim_next_bacnet_cov_delivery(&subscriber, 5_025, 50)
+                .unwrap()
+                .unwrap();
+            assert_eq!(retry.attempt, 2);
+            assert_eq!(retry.candidate.source_revision, 1);
+            assert!(retry.candidate.confirmed_notifications);
+        }
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn station_runtime_owns_cov_subscription_renewal_expiry_and_delivery_commit() {
+        let mut runtime = StationRuntime::new("station-cov", 1).unwrap();
+        runtime.start().unwrap();
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.10".into(),
+            port: 47_808,
+            process_id: 7,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 7,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+        let request =
+            |confirmed_notifications, lifetime_seconds, cov_increment| BacnetCovSubscribeRequest {
+                subscriber: subscriber.clone(),
+                monitored_object: object,
+                monitored_property: property,
+                confirmed_notifications,
+                lifetime_seconds,
+                cov_increment,
+            };
+
+        let (key, first_revision) = runtime
+            .subscribe_bacnet_cov(request(false, 60, None), 100)
+            .unwrap();
+        assert_eq!(first_revision, 1);
+        let (renewed_key, renewed_revision) = runtime
+            .subscribe_bacnet_cov(request(true, 60, Some(0.5)), 101)
+            .unwrap();
+        assert_eq!(renewed_key, key);
+        assert_eq!(renewed_revision, 2);
+
+        let mut source = BacnetCovSourceSnapshot {
+            object,
+            property,
+            value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(20.0),
+            source_revision: 1,
+            station_generation: 1,
+        };
+        assert_eq!(runtime.publish_bacnet_cov_source(&source, 102), Ok(1));
+        let lease = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 102, 1_000)
+            .unwrap()
+            .unwrap();
+        assert!(lease.candidate.confirmed_notifications);
+        assert_eq!(lease.candidate.subscription_revision, 2);
+        runtime
+            .complete_bacnet_cov_delivery(lease.delivery_id, 10_000)
+            .unwrap();
+
+        source.source_revision = 2;
+        source.value =
+            avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(20.25);
+        assert_eq!(runtime.publish_bacnet_cov_source(&source, 103), Ok(0));
+        source.source_revision = 3;
+        source.value = avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(20.5);
+        assert_eq!(runtime.publish_bacnet_cov_source(&source, 104), Ok(1));
+        assert!(runtime
+            .cancel_bacnet_cov(subscriber.clone(), object, property, 105)
+            .unwrap());
+        assert!(!runtime
+            .cancel_bacnet_cov(subscriber.clone(), object, property, 106)
+            .unwrap());
+        assert!(runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 106, 1_000)
+            .unwrap()
+            .is_none());
+
+        runtime
+            .subscribe_bacnet_cov(request(false, 1, None), 5_000)
+            .unwrap();
+        assert_eq!(runtime.expire_bacnet_cov_subscriptions(5_999), Ok(0));
+        assert_eq!(runtime.expire_bacnet_cov_subscriptions(6_000), Ok(1));
+        assert!(runtime.bacnet_cov_subscriptions.subscriptions.is_empty());
+    }
+
+    #[test]
+    fn failed_cov_ack_validation_keeps_delivery_lease_recoverable() {
+        let mut runtime = StationRuntime::new("station-cov-lease", 3).unwrap();
+        runtime.start().unwrap();
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.31".into(),
+            port: 47_808,
+            process_id: 12,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 31,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+        let (key, _) = runtime
+            .subscribe_bacnet_cov(
+                BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: object,
+                    monitored_property: property,
+                    confirmed_notifications: true,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                1_000,
+            )
+            .unwrap();
+        runtime
+            .publish_bacnet_cov_source(
+                &BacnetCovSourceSnapshot {
+                    object,
+                    property,
+                    value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(
+                        22.0,
+                    ),
+                    source_revision: 7,
+                    station_generation: 3,
+                },
+                1_001,
+            )
+            .unwrap();
+        let lease = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 1_002, 50)
+            .unwrap()
+            .unwrap();
+        assert_eq!(lease.delivery_id, 1);
+        assert_eq!(runtime.bacnet_cov_delivery_queue.in_flight_len(), 1);
+
+        // Simulate a competing/stale baseline update: ACK validation must fail
+        // without dropping the only Station-owned copy of this delivery.
+        runtime
+            .bacnet_cov_subscriptions
+            .get_mut(&key)
+            .unwrap()
+            .last_delivered_source_revision = Some(7);
+        assert_eq!(
+            runtime.complete_bacnet_cov_delivery(lease.delivery_id, 10_000),
+            Err(StationCovError::Publish(
+                avic_engineering_core::bacnet_server_cov_publish::BacnetCovPublishError::StaleSourceRevision
+            ))
+        );
+        assert_eq!(runtime.bacnet_cov_delivery_queue.in_flight_len(), 1);
+        assert_eq!(runtime.recover_expired_bacnet_cov_deliveries(1_052), Ok(1));
+        assert_eq!(runtime.bacnet_cov_delivery_queue.in_flight_len(), 0);
+        assert_eq!(runtime.bacnet_cov_delivery_queue.queued_for(&subscriber), 1);
+    }
+
+    #[test]
+    fn station_cov_transport_failure_uses_retry_backoff_and_preserves_lease_payload() {
+        let mut runtime = StationRuntime::new("station-cov-retry", 2).unwrap();
+        runtime.start().unwrap();
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.52".into(),
+            port: 47_808,
+            process_id: 15,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 52,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+        runtime
+            .subscribe_bacnet_cov(
+                BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: object,
+                    monitored_property: property,
+                    confirmed_notifications: true,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                1_000,
+            )
+            .unwrap();
+        runtime
+            .publish_bacnet_cov_source(
+                &BacnetCovSourceSnapshot {
+                    object,
+                    property,
+                    value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(
+                        23.5,
+                    ),
+                    source_revision: 1,
+                    station_generation: 2,
+                },
+                1_001,
+            )
+            .unwrap();
+
+        let first = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 1_002, 50)
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.attempt, 1);
+        runtime
+            .fail_bacnet_cov_delivery(first.delivery_id, 1_003)
+            .unwrap();
+
+        assert!(runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 1_027, 50)
+            .unwrap()
+            .is_none());
+        let retry = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 1_028, 50)
+            .unwrap()
+            .unwrap();
+        assert_eq!(retry.attempt, 2);
+        assert_eq!(retry.candidate, first.candidate);
+        runtime
+            .complete_bacnet_cov_delivery(retry.delivery_id, 10_000)
+            .unwrap();
+    }
+
+    #[test]
+    fn station_cov_station_wide_claim_preserves_subscriber_destination() {
+        let mut runtime = StationRuntime::new("station-cov-any", 4).unwrap();
+        runtime.start().unwrap();
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.77".into(),
+            port: 47_809,
+            process_id: 21,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 77,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+        runtime
+            .subscribe_bacnet_cov(
+                BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: object,
+                    monitored_property: property,
+                    confirmed_notifications: false,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                10,
+            )
+            .unwrap();
+        runtime
+            .publish_bacnet_cov_source(
+                &BacnetCovSourceSnapshot {
+                    object,
+                    property,
+                    value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(
+                        19.75,
+                    ),
+                    source_revision: 1,
+                    station_generation: 4,
+                },
+                11,
+            )
+            .unwrap();
+
+        let lease = runtime
+            .claim_next_bacnet_cov_delivery_any(12, 1_000)
+            .unwrap()
+            .unwrap();
+        assert_eq!(lease.candidate.subscriber, subscriber);
+        assert!(!lease.candidate.confirmed_notifications);
+        assert_eq!(lease.attempt, 1);
+        runtime
+            .complete_bacnet_cov_delivery(lease.delivery_id, 10_000)
+            .unwrap();
     }
 
     #[test]
@@ -1475,6 +2361,100 @@ mod tests {
         assert_eq!(
             runtime.configure_bacnet_poll_bucket(NiagaraPollFrequency::Fast, vec![invalid]),
             Err(StationFbdError::InvalidOutputBinding)
+        );
+    }
+
+    #[test]
+    fn station_owns_generation_fenced_bacnet_history_and_read_range() {
+        use avic_engineering_core::bacnet_server_history::{
+            BacnetHistoryRangeReference, BacnetHistoryReadRangeRequest, BacnetHistorySample,
+            BacnetLogTimestamp, BacnetLogValue,
+        };
+        use avic_engineering_core::bacnet_server_resources::{
+            BacnetHistoryBinding, BacnetHistoryExportDescriptor, BacnetHistoryExportTable,
+            BacnetHistoryRecordMode, BacnetTrendLogKind,
+        };
+
+        let mut exports = BacnetHistoryExportTable::default();
+        exports
+            .insert(BacnetHistoryExportDescriptor {
+                object_instance: 9,
+                object_name: "zone-temp".into(),
+                description: String::new(),
+                log_kind: BacnetTrendLogKind::TrendLog,
+                record_mode: BacnetHistoryRecordMode::TimestampedValue,
+                histories: vec![BacnetHistoryBinding {
+                    station_id: "station-a".into(),
+                    history_id: "space.temp".into(),
+                    generation: 1,
+                }],
+                buffer_size: 16,
+                stop_when_full: false,
+                enable: true,
+                folder_id: None,
+                property_revision: 1,
+            })
+            .unwrap();
+
+        let mut station = StationRuntime::new("station-a", 1).unwrap();
+        station.configure_bacnet_history_exports(&exports).unwrap();
+        station.start().unwrap();
+
+        let timestamp = BacnetLogTimestamp {
+            year: 2026,
+            month: 12,
+            day: 19,
+            weekday: 6,
+            hour: 14,
+            minute: 30,
+            second: 0,
+            hundredth: 0,
+        };
+        let sample = BacnetHistorySample {
+            station_id: "station-a".into(),
+            history_id: "space.temp".into(),
+            generation: 1,
+            value: BacnetLogValue::Real(21.5),
+        };
+        station
+            .append_bacnet_history_record(20, 9, timestamp, std::slice::from_ref(&sample), 0, 1)
+            .unwrap();
+
+        let request = BacnetHistoryReadRangeRequest {
+            object_type: 20,
+            object_instance: 9,
+            reference: BacnetHistoryRangeReference::ByPosition { reference_index: 1 },
+            count: 1,
+        };
+        let status = station.bacnet_history_status(20, 9).unwrap();
+        assert_eq!(status.record_count, 1);
+        assert_eq!(status.total_record_count, 1);
+        assert_eq!(status.buffer_size, 16);
+        assert!(status.enabled);
+
+        let ack = station.read_bacnet_history_range(request).unwrap();
+        assert_eq!(ack.item_count, 1);
+        assert!(ack.first_item);
+        assert!(ack.last_item);
+        assert_eq!(ack.records[0].values, vec![BacnetLogValue::Real(21.5)]);
+
+        let mut stale = sample;
+        stale.history_id = "space.humidity".into();
+        assert_eq!(
+            station.append_bacnet_history_record(20, 9, timestamp, &[stale], 0, 2),
+            Err(StationHistoryError::History(
+                BacnetHistoryError::StaleSourceGeneration
+            ))
+        );
+
+        station.stop().unwrap();
+        station.prepare_generation(2).unwrap();
+        station.start().unwrap();
+        assert_eq!(
+            station.read_bacnet_history_range(request),
+            Err(StationHistoryError::History(
+                BacnetHistoryError::UnknownBuffer
+            ))
         );
     }
 

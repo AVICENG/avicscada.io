@@ -484,6 +484,7 @@ mod tests {
                     },
                 ],
                 bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
             }],
             discovery_inbox: vec![],
         };

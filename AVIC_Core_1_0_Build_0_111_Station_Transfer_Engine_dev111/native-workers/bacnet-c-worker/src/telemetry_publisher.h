@@ -27,6 +27,34 @@ int avic_bacnet_telemetry_publish_read(
     const json_t *typed_value,
     uint32_t status_flags);
 
+/* Send one decoded inbound BACnet APDU to the Rust Station RPC path.
+ * Request is a complete BacnetServerRpcRequest JSON object. No retry is
+ * performed because a timeout may follow a committed Station write. */
+int avic_bacnet_server_rpc_exchange(
+    avic_bacnet_telemetry_publisher *publisher,
+    const json_t *request,
+    json_t **response);
+
+/* Build a trusted-shape RPC envelope from decoded BACnet APDU fields.
+ * source is transport metadata only; it is never interpreted as a principal. */
+int avic_bacnet_server_rpc_call(
+    avic_bacnet_telemetry_publisher *publisher,
+    uint8_t invoke_id,
+    const char *source,
+    uint16_t source_port,
+    const char *service,
+    const json_t *decoded_request,
+    json_t **response);
+
+/* Dedicated Station-owned COV delivery lease RPC. action is claim,
+ * complete or fail; claim uses lease_ms and the others use delivery_id. */
+int avic_bacnet_cov_delivery_rpc(
+    avic_bacnet_telemetry_publisher *publisher,
+    const char *action,
+    uint64_t lease_ms,
+    uint64_t delivery_id,
+    json_t **response);
+
 void avic_bacnet_telemetry_publisher_destroy(
     avic_bacnet_telemetry_publisher *publisher);
 

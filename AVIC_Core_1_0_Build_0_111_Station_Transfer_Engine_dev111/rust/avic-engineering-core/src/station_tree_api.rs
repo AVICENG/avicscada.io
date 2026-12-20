@@ -542,6 +542,20 @@ impl TreeIndex {
                     ConfigState::Configured,
                 ));
             }
+            for calendar in station.bacnet_calendars.iter().filter(|calendar| {
+                calendar.driver_id == driver.id && calendar.device_id == device.id
+            }) {
+                self.add(make_node(
+                    format!("calendar/{}/{}/{}", app.id, station.id, calendar.id),
+                    Some(schedule_manager_id.clone()),
+                    TreeNodeKind::Calendar,
+                    calendar.name.clone(),
+                    false,
+                    calendar.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
         }
         for point in points {
             self.add_point(project, app, station, point, &device_id);
@@ -789,10 +803,10 @@ mod tests {
     use crate::{
         project_model::{ApplicationKind, ExecutionTarget},
         station_model::{
-            BacnetSchedule, BacnetScheduleValueKind, Device, DiscoveryObservation, DriverInstance,
-            DriverManifest, IdentityEvidence, Network, NetworkKind, Point, PointAccess,
-            PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
-            TransportBinding, TransportKind, UnitDimension,
+            BacnetCalendar, BacnetSchedule, BacnetScheduleValueKind, Device, DiscoveryObservation,
+            DriverInstance, DriverManifest, IdentityEvidence, Network, NetworkKind, Point,
+            PointAccess, PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics,
+            ScalarType, TransportBinding, TransportKind, UnitDimension,
         },
         tree_api::{TreeQuery, DEFAULT_PAGE_SIZE},
         FbdGraph,
@@ -918,6 +932,7 @@ mod tests {
                     },
                 ],
                 bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
             }],
             discovery_inbox: vec![DiscoveryObservation {
                 id: "observation-a".into(),
@@ -991,6 +1006,23 @@ mod tests {
     fn imported_bacnet_schedule_is_visible_under_its_device_schedule_manager() {
         let project = project_fixture();
         let mut station = station_fixture();
+        station.stations[0].bacnet_calendars.push(BacnetCalendar {
+            id: "calendar-holidays".into(),
+            name: "Holiday Calendar".into(),
+            revision: 3,
+            driver_id: "driver-a".into(),
+            device_id: "device-a".into(),
+            device_instance: 1001,
+            object_instance: 4,
+            description: Some("Site holidays".into()),
+            entries: vec![serde_json::json!({
+                "value_type": "calendar_entry",
+                "value": {
+                    "kind": "date",
+                    "value": {"year": 255, "month": 12, "day": 25, "weekday": 255}
+                }
+            })],
+        });
         station.stations[0].bacnet_schedules.push(BacnetSchedule {
             id: "schedule-occupied".into(),
             name: "Occupied Schedule".into(),
@@ -1034,6 +1066,18 @@ mod tests {
         );
         assert_eq!(schedule.parent_id.as_deref(), Some(manager_id));
         assert_eq!(schedule.object_revision, 2);
+        let calendar = children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::Calendar)
+            .expect("imported Calendar must appear under the same Niagara Schedule Manager");
+        assert_eq!(calendar.display_name, "Holiday Calendar");
+        assert_eq!(
+            calendar.node_id,
+            "calendar/scada-a/station-a/calendar-holidays"
+        );
+        assert_eq!(calendar.parent_id.as_deref(), Some(manager_id));
+        assert_eq!(calendar.object_revision, 3);
 
         let station_children = children_with_station_resources(
             &project,

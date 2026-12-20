@@ -102,7 +102,12 @@ impl WorkerSessionGuard {
         frame: &WorkerFrameHeader,
         payload_hash: Option<[u8; 32]>,
     ) -> Result<SequenceAcceptance, WorkerSessionError> {
-        if frame.kind != crate::worker_contract::WorkerFrameKind::TelemetryBatch {
+        if !matches!(
+            frame.kind,
+            crate::worker_contract::WorkerFrameKind::TelemetryBatch
+                | crate::worker_contract::WorkerFrameKind::BacnetServerRequest
+                | crate::worker_contract::WorkerFrameKind::BacnetCovDeliveryRequest
+        ) {
             return Err(WorkerSessionError::UnsupportedFrameKind);
         }
         if frame.worker_id != self.worker_id {
@@ -348,6 +353,37 @@ mod tests {
         assert_eq!(guard.last_sequence(), 1);
         assert_eq!(guard.diagnostics().accepted_frames, 1);
         assert_eq!(guard.diagnostics().frame_gap_events, 0);
+    }
+
+    #[test]
+    fn accepts_station_cov_delivery_rpc_with_monotonic_sequence_and_rejects_replay() {
+        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        let mut first = frame("bacnet-a", 7, 1);
+        first.kind = WorkerFrameKind::BacnetCovDeliveryRequest;
+        assert_eq!(
+            guard.accept(&first),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false,
+            })
+        );
+        let mut second = frame("bacnet-a", 7, 2);
+        second.kind = WorkerFrameKind::BacnetCovDeliveryRequest;
+        assert_eq!(
+            guard.accept(&second),
+            Ok(SequenceAcceptance {
+                gap: None,
+                duplicate: false,
+            })
+        );
+        assert_eq!(
+            guard.accept(&first),
+            Err(WorkerSessionError::ReplayOrOutOfOrder {
+                last_accepted: 2,
+                received: 1,
+            })
+        );
+        assert_eq!(guard.last_sequence(), 2);
     }
 
     #[test]

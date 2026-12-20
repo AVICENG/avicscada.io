@@ -13,8 +13,8 @@ use crate::lifecycle::WorkerLifecycleState;
 use crate::station_control_service::StationRuntimeControlClient;
 use crate::station_runtime::StationRuntime;
 use crate::worker_contract::{
-    validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_HEADER_SIZE,
-    WORKER_MAX_PAYLOAD_BYTES,
+    validate_worker_frame, WorkerFrameHeader, WorkerFrameKind, WORKER_FRAME_MAGIC,
+    WORKER_HEADER_SIZE, WORKER_MAX_PAYLOAD_BYTES, WORKER_PROTOCOL_MAJOR, WORKER_PROTOCOL_MINOR,
 };
 use crate::worker_ingress::{
     EndpointArmState, EndpointBindingIdentity, TrustedWorkerIngressBinding, WorkerIngressError,
@@ -29,7 +29,9 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
@@ -289,6 +291,346 @@ impl WorkerNamedPipeEndpoint {
         result
     }
 
+    /// Multiplex the shared Named Pipe channel: telemetry batches are
+    /// forwarded to Station ingress, while BACnet Server RPC is dispatched
+    /// on the same Station owner and receives a correlated response frame.
+    pub fn receive_and_dispatch(
+        &self,
+        client: &StationRuntimeControlClient,
+        expected_identity: &EndpointBindingIdentity,
+        receive_timestamp_ns: u64,
+        server_timestamp_ns: u64,
+        owner_timeout: Duration,
+    ) -> io::Result<(u32, WorkerFrameHeader, SequenceAcceptance, usize)> {
+        let _serial = self
+            .receive_lock
+            .lock()
+            .map_err(|_| io::Error::other("Worker Named Pipe receive lock poisoned"))?;
+        let pipe = self.pipe.as_raw_handle() as HANDLE;
+        let deadline = Instant::now() + self.config.io_timeout;
+        let result = (|| {
+            connect_pipe(pipe, deadline)?;
+            let mut io = PipeDeadlineIo { pipe, deadline };
+            let mut header_bytes = [0u8; WORKER_HEADER_SIZE];
+            io.read_exact(&mut header_bytes)?;
+            let payload_length =
+                u32::from_be_bytes(header_bytes[16..20].try_into().expect("fixed header")) as usize;
+            if payload_length > WORKER_MAX_PAYLOAD_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Worker Data Plane payload exceeds the protocol maximum",
+                ));
+            }
+            let mut frame = Vec::with_capacity(WORKER_HEADER_SIZE + payload_length);
+            frame.extend_from_slice(&header_bytes);
+            frame.resize(WORKER_HEADER_SIZE + payload_length, 0);
+            io.read_exact(&mut frame[WORKER_HEADER_SIZE..])?;
+
+            let mut actual_pid = 0u32;
+            if unsafe { GetNamedPipeClientProcessId(pipe, &mut actual_pid) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if actual_pid != self.config.worker_pid {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Named Pipe client PID does not match Supervisor binding",
+                ));
+            }
+            let actual_sid = impersonated_client_sid(pipe)?;
+            if !actual_sid.eq_ignore_ascii_case(&self.config.worker_sid) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Named Pipe client SID is not the registered Worker identity",
+                ));
+            }
+
+            let parsed = validate_worker_frame(&frame).map_err(|error| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+            })?;
+            if parsed.worker_id != self.config.worker_id
+                || !matches!(
+                    parsed.kind,
+                    WorkerFrameKind::TelemetryBatch
+                        | WorkerFrameKind::BacnetServerRequest
+                        | WorkerFrameKind::BacnetCovDeliveryRequest
+                )
+            {
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unsupported Worker frame for Named Pipe endpoint",
+                ));
+            }
+            let payload = &frame[WORKER_HEADER_SIZE..];
+            let acceptance = self
+                .session_guard
+                .lock()
+                .map_err(|_| io::Error::other("Worker session guard poisoned"))?
+                .preview_with_payload(&parsed, payload)
+                .map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                })?;
+
+            let binding = match client.active_ingress_binding(&self.config.worker_id, owner_timeout)
+            {
+                Ok(Some(binding)) => binding,
+                _ => {
+                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Station Runtime has no live ACTIVE Worker binding",
+                    ));
+                }
+            };
+            if binding.endpoint_identity() != *expected_identity
+                || binding.worker_id() != self.config.worker_id
+                || binding.generation() != parsed.station_generation
+                || binding.process_identity().pid != actual_pid
+                || !crate::process_host::verify_process_start_token(binding.process_identity())
+                    .unwrap_or(false)
+            {
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime binding, Generation or process identity mismatch",
+                ));
+            }
+
+            if parsed.kind == WorkerFrameKind::TelemetryBatch {
+                if acceptance.duplicate {
+                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
+                    return Ok((actual_pid, parsed, acceptance, 0));
+                }
+                let decoded = match decode_telemetry_batch(
+                    payload,
+                    &self.config.source_id,
+                    parsed.station_generation,
+                    receive_timestamp_ns,
+                    server_timestamp_ns,
+                ) {
+                    Ok(items) => items,
+                    Err(error) => {
+                        write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("{error:?}"),
+                        ));
+                    }
+                };
+                let count = decoded.len();
+                let items = decoded
+                    .into_iter()
+                    .map(|(point_id, point)| WorkerPoint { point_id, point })
+                    .collect();
+                if client
+                    .enqueue_authenticated_batch(
+                        &self.config.worker_id,
+                        binding.clone(),
+                        items,
+                        owner_timeout,
+                    )
+                    .is_err()
+                {
+                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "Station Runtime owner rejected telemetry batch",
+                    ));
+                }
+                self.session_guard
+                    .lock()
+                    .map_err(|_| io::Error::other("Worker session guard poisoned"))?
+                    .commit_with_payload(&parsed, payload)
+                    .map_err(|error| {
+                        io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                    })?;
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Ack, 0, deadline)?;
+                return Ok((actual_pid, parsed, acceptance, count));
+            }
+
+            if parsed.kind == WorkerFrameKind::BacnetCovDeliveryRequest {
+                if acceptance.duplicate {
+                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "duplicate BACnet COV delivery RPC rejected",
+                    ));
+                }
+                let request: crate::bacnet_server_rpc::BacnetCovDeliveryRequest =
+                    serde_json::from_slice(payload).map_err(|error| {
+                        io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+                    })?;
+                if request.validate().is_err()
+                    || request.station_generation != parsed.station_generation
+                    || request.worker_epoch != binding.epoch()
+                {
+                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "BACnet COV delivery RPC does not match the active Worker fence",
+                    ));
+                }
+                use crate::bacnet_server_rpc::BacnetCovDeliveryAction;
+                let lease = match request.action {
+                    BacnetCovDeliveryAction::Claim => client
+                        .claim_next_bacnet_cov_delivery(
+                            binding.clone(),
+                            request.lease_ms.unwrap_or_default(),
+                            owner_timeout,
+                        )
+                        .map_err(|error| {
+                            io::Error::new(io::ErrorKind::PermissionDenied, format!("{error:?}"))
+                        })?,
+                    BacnetCovDeliveryAction::Complete => {
+                        client
+                            .complete_bacnet_cov_delivery(
+                                binding.clone(),
+                                request.delivery_id.unwrap_or_default(),
+                                owner_timeout,
+                            )
+                            .map_err(|error| {
+                                io::Error::new(
+                                    io::ErrorKind::PermissionDenied,
+                                    format!("{error:?}"),
+                                )
+                            })?;
+                        None
+                    }
+                    BacnetCovDeliveryAction::Fail => {
+                        client
+                            .fail_bacnet_cov_delivery(
+                                binding.clone(),
+                                request.delivery_id.unwrap_or_default(),
+                                owner_timeout,
+                            )
+                            .map_err(|error| {
+                                io::Error::new(
+                                    io::ErrorKind::PermissionDenied,
+                                    format!("{error:?}"),
+                                )
+                            })?;
+                        None
+                    }
+                };
+                let response = crate::bacnet_server_rpc::BacnetCovDeliveryResponse {
+                    schema_version:
+                        crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
+                    rpc_id: request.rpc_id.clone(),
+                    action: request.action,
+                    station_generation: request.station_generation,
+                    worker_epoch: request.worker_epoch,
+                    lease,
+                };
+                response.validate_for(&request).map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                })?;
+                let response_payload = serde_json::to_vec(&response).map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+                })?;
+                if response_payload.len() > WORKER_MAX_PAYLOAD_BYTES {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "BACnet COV delivery response exceeds Worker frame limit",
+                    ));
+                }
+                let mut reply = vec![0u8; WORKER_HEADER_SIZE + response_payload.len()];
+                reply[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
+                reply[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
+                reply[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
+                reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+                reply[10..12].copy_from_slice(
+                    &(WorkerFrameKind::BacnetCovDeliveryResponse as u16).to_be_bytes(),
+                );
+                reply[16..20].copy_from_slice(&(response_payload.len() as u32).to_be_bytes());
+                reply[20..20 + parsed.worker_id.len()].copy_from_slice(parsed.worker_id.as_bytes());
+                reply[84..92].copy_from_slice(&parsed.station_generation.to_be_bytes());
+                reply[92..100].copy_from_slice(&parsed.sequence.to_be_bytes());
+                reply[100..108].copy_from_slice(&parsed.correlation_id.to_be_bytes());
+                reply[WORKER_HEADER_SIZE..].copy_from_slice(&response_payload);
+                validate_worker_frame(&reply).map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                })?;
+                self.session_guard
+                    .lock()
+                    .map_err(|_| io::Error::other("Worker session guard poisoned"))?
+                    .commit_with_payload(&parsed, payload)
+                    .map_err(|error| {
+                        io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                    })?;
+                let mut output = PipeDeadlineIo { pipe, deadline };
+                output.write_all(&reply)?;
+                return Ok((actual_pid, parsed, acceptance, 1));
+            }
+
+            if acceptance.duplicate {
+                // No durable response cache exists yet; never replay a mutating RPC.
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "duplicate BACnet RPC rejected without re-execution",
+                ));
+            }
+            let request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
+                serde_json::from_slice(payload).map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+                })?;
+            if request.validate().is_err()
+                || request.station_generation != parsed.station_generation
+                || request.worker_epoch != binding.epoch()
+            {
+                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 3, deadline)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "BACnet RPC does not match the active Worker fence",
+                ));
+            }
+            let response = client
+                .dispatch_bacnet_server_rpc(request.clone(), binding, owner_timeout)
+                .map_err(|error| {
+                    io::Error::new(io::ErrorKind::PermissionDenied, format!("{error:?}"))
+                })?;
+            response.validate_for(&request).map_err(|error| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+            })?;
+            let response_payload = serde_json::to_vec(&response)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+            if response_payload.len() > WORKER_MAX_PAYLOAD_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "BACnet RPC response exceeds Worker frame limit",
+                ));
+            }
+            let mut reply = vec![0u8; WORKER_HEADER_SIZE + response_payload.len()];
+            reply[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
+            reply[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
+            reply[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
+            reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+            reply[10..12]
+                .copy_from_slice(&(WorkerFrameKind::BacnetServerResponse as u16).to_be_bytes());
+            reply[16..20].copy_from_slice(&(response_payload.len() as u32).to_be_bytes());
+            reply[20..20 + parsed.worker_id.len()].copy_from_slice(parsed.worker_id.as_bytes());
+            reply[84..92].copy_from_slice(&parsed.station_generation.to_be_bytes());
+            reply[92..100].copy_from_slice(&parsed.sequence.to_be_bytes());
+            reply[100..108].copy_from_slice(&parsed.correlation_id.to_be_bytes());
+            reply[WORKER_HEADER_SIZE..].copy_from_slice(&response_payload);
+            validate_worker_frame(&reply).map_err(|error| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+            })?;
+            self.session_guard
+                .lock()
+                .map_err(|_| io::Error::other("Worker session guard poisoned"))?
+                .commit_with_payload(&parsed, payload)
+                .map_err(|error| {
+                    io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
+                })?;
+            let mut output = PipeDeadlineIo { pipe, deadline };
+            output.write_all(&reply)?;
+            Ok((actual_pid, parsed, acceptance, 1))
+        })();
+        unsafe { DisconnectNamedPipe(pipe) };
+        result
+    }
+
     /// Legacy unbound receive is retained for isolated transport tests only.
     #[cfg(test)]
     pub fn receive_and_enqueue(
@@ -501,7 +843,7 @@ struct WorkerNamedPipeRegistration {
 }
 
 struct ActiveWorkerNamedPipeEndpoint {
-    endpoint: WorkerNamedPipeEndpoint,
+    endpoint: Arc<WorkerNamedPipeEndpoint>,
     pid: u32,
     generation: u64,
     binding_identity: Option<EndpointBindingIdentity>,
@@ -517,13 +859,36 @@ pub struct WorkerNamedPipeEndpointManager {
 
 /// Host Control adapter over the single-owner Named Pipe endpoint registry.
 /// The registry must be pre-registered by the Station Runtime owner.
+type WorkerNamedPipePump = (Arc<AtomicBool>, JoinHandle<()>);
+type WorkerNamedPipePumpRegistry = Arc<Mutex<BTreeMap<String, WorkerNamedPipePump>>>;
+
+fn stop_named_pipe_pump(
+    pumps: &WorkerNamedPipePumpRegistry,
+    worker_id: &str,
+) -> Result<(), &'static str> {
+    let pump = pumps
+        .lock()
+        .map_err(|_| "named_pipe_receive_pump_registry_poisoned")?
+        .remove(worker_id);
+    if let Some((stop, thread)) = pump {
+        stop.store(true, Ordering::Release);
+        thread
+            .join()
+            .map_err(|_| "named_pipe_receive_pump_thread_panicked")?;
+    }
+    Ok(())
+}
+
 pub struct WorkerNamedPipeDataPlaneEndpointAdapter {
     manager: Arc<Mutex<WorkerNamedPipeEndpointManager>>,
+    station_client: Option<StationRuntimeControlClient>,
     committed: Mutex<BTreeMap<String, Box<dyn DataPlaneEndpointLease>>>,
+    pumps: WorkerNamedPipePumpRegistry,
 }
 
 struct WorkerNamedPipeDataPlaneEndpointLease {
     manager: Arc<Mutex<WorkerNamedPipeEndpointManager>>,
+    pumps: WorkerNamedPipePumpRegistry,
     worker_id: String,
     identity: EndpointBindingIdentity,
     descriptor: serde_json::Value,
@@ -535,13 +900,15 @@ impl DataPlaneEndpointLease for WorkerNamedPipeDataPlaneEndpointLease {
     }
 
     fn cleanup(self: Box<Self>) -> Result<(), &'static str> {
-        let mut manager = self
+        let pump_result = stop_named_pipe_pump(&self.pumps, &self.worker_id);
+        let revoke_result = self
             .manager
             .lock()
-            .map_err(|_| "named_pipe_endpoint_manager_poisoned")?;
-        manager
+            .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
             .revoke(&self.worker_id, &self.identity)
-            .map_err(|_| "named_pipe_endpoint_revoke_failed")?;
+            .map_err(|_| "named_pipe_endpoint_revoke_failed");
+        pump_result?;
+        revoke_result?;
         Ok(())
     }
 }
@@ -550,7 +917,37 @@ impl WorkerNamedPipeDataPlaneEndpointAdapter {
     pub fn new(manager: Arc<Mutex<WorkerNamedPipeEndpointManager>>) -> Self {
         Self {
             manager,
+            station_client: None,
             committed: Mutex::new(BTreeMap::new()),
+            pumps: Arc::new(Mutex::new(BTreeMap::new())),
+        }
+    }
+
+    pub fn new_with_station_client(
+        manager: Arc<Mutex<WorkerNamedPipeEndpointManager>>,
+        station_client: StationRuntimeControlClient,
+    ) -> Self {
+        Self {
+            manager,
+            station_client: Some(station_client),
+            committed: Mutex::new(BTreeMap::new()),
+            pumps: Arc::new(Mutex::new(BTreeMap::new())),
+        }
+    }
+}
+
+impl Drop for WorkerNamedPipeDataPlaneEndpointAdapter {
+    fn drop(&mut self) {
+        let pumps = self
+            .pumps
+            .lock()
+            .map(|mut pumps| std::mem::take(&mut *pumps))
+            .unwrap_or_default();
+        for (stop, _) in pumps.values() {
+            stop.store(true, Ordering::Release);
+        }
+        for (_, thread) in pumps.into_values() {
+            let _ = thread.join();
         }
     }
 }
@@ -600,6 +997,11 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
             .lock()
             .map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?
             .contains_key(&prepared.spec.id)
+            || self
+                .pumps
+                .lock()
+                .map_err(|_| "named_pipe_receive_pump_registry_poisoned")?
+                .contains_key(&prepared.spec.id)
         {
             return Err("named_pipe_previous_endpoint_lease_not_released");
         }
@@ -630,15 +1032,80 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
                 return Err("named_pipe_endpoint_descriptor_unavailable");
             }
         };
+        let endpoint = manager
+            .endpoints
+            .get(&prepared.spec.id)
+            .map(|active| active.endpoint.clone())
+            .ok_or("named_pipe_listener_unavailable")?;
+        drop(manager);
+
+        let identity = binding.endpoint_identity();
+        if let Some(client) = self.station_client.clone() {
+            let stop = Arc::new(AtomicBool::new(false));
+            let thread_stop = stop.clone();
+            let pump_identity = identity.clone();
+            let worker_id = prepared.spec.id.clone();
+            let thread = match std::thread::Builder::new()
+                .name(format!("avic-bacnet-pipe-{worker_id}"))
+                .spawn(move || {
+                    while !thread_stop.load(Ordering::Acquire) {
+                        let now_ns = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos()
+                            .min(u64::MAX as u128) as u64;
+                        match endpoint.receive_and_dispatch(
+                            &client,
+                            &pump_identity,
+                            now_ns,
+                            now_ns,
+                            Duration::from_secs(5),
+                        ) {
+                            Ok(_) => {}
+                            Err(error)
+                                if error.kind() == io::ErrorKind::TimedOut
+                                    || error.kind() == io::ErrorKind::WouldBlock => {}
+                            Err(_) => std::thread::sleep(Duration::from_millis(10)),
+                        }
+                    }
+                }) {
+                Ok(thread) => thread,
+                Err(_) => {
+                    let _ = self
+                        .manager
+                        .lock()
+                        .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
+                        .revoke(&prepared.spec.id, &identity);
+                    return Err("named_pipe_receive_pump_start_failed");
+                }
+            };
+            let mut pumps = self
+                .pumps
+                .lock()
+                .map_err(|_| "named_pipe_receive_pump_registry_poisoned")?;
+            if pumps.contains_key(&prepared.spec.id) {
+                stop.store(true, Ordering::Release);
+                let _ = thread.join();
+                let _ = self
+                    .manager
+                    .lock()
+                    .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
+                    .revoke(&prepared.spec.id, &identity);
+                return Err("named_pipe_receive_pump_already_registered");
+            }
+            pumps.insert(prepared.spec.id.clone(), (stop, thread));
+        }
         Ok(Box::new(WorkerNamedPipeDataPlaneEndpointLease {
             manager: self.manager.clone(),
+            pumps: self.pumps.clone(),
             worker_id: prepared.spec.id.clone(),
-            identity: binding.endpoint_identity(),
+            identity,
             descriptor,
         }))
     }
 
     fn disarm(&self, worker_id: &str) -> Result<(), &'static str> {
+        let pump_result = stop_named_pipe_pump(&self.pumps, worker_id);
         self.manager
             .lock()
             .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
@@ -647,7 +1114,7 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
             .lock()
             .map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?
             .remove(worker_id);
-        Ok(())
+        pump_result
     }
 
     fn revoke(
@@ -655,15 +1122,19 @@ impl DataPlaneEndpointManager for WorkerNamedPipeDataPlaneEndpointAdapter {
         worker_id: &str,
         identity: &EndpointBindingIdentity,
     ) -> Result<(), &'static str> {
-        self.manager
+        let pump_result = stop_named_pipe_pump(&self.pumps, worker_id);
+        let revoke_result = self
+            .manager
             .lock()
             .map_err(|_| "named_pipe_endpoint_manager_poisoned")?
             .revoke(worker_id, identity)
-            .map_err(|_| "named_pipe_endpoint_revoke_failed")?;
+            .map_err(|_| "named_pipe_endpoint_revoke_failed");
         self.committed
             .lock()
             .map_err(|_| "named_pipe_endpoint_lease_map_poisoned")?
             .remove(worker_id);
+        pump_result?;
+        revoke_result?;
         Ok(())
     }
 
@@ -971,7 +1442,7 @@ impl WorkerNamedPipeEndpointManager {
         self.endpoints.insert(
             binding.worker_id.clone(),
             ActiveWorkerNamedPipeEndpoint {
-                endpoint,
+                endpoint: Arc::new(endpoint),
                 pid,
                 generation: binding.generation,
                 binding_identity: None,
@@ -1323,7 +1794,7 @@ impl WorkerNamedPipeEndpointManager {
             station_generation: generation,
             io_timeout: registration.io_timeout,
         }) {
-            Ok(endpoint) => endpoint,
+            Ok(endpoint) => Arc::new(endpoint),
             Err(error) => {
                 *state = previous_state;
                 return Err(error);

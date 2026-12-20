@@ -76,6 +76,15 @@ static json_t *schedule_primitive_value(const BACNET_PRIMITIVE_DATA_VALUE *value
         case BACNET_APPLICATION_TAG_ENUMERATED:
             type = "enumerated";
             item = json_integer((json_int_t)value->type.Enumerated); break;
+        case BACNET_APPLICATION_TAG_CHARACTER_STRING: {
+            char *utf8 = characterstring_utf8_strdup(
+                &value->type.Character_String);
+            if (!utf8) { json_decref(result); return NULL; }
+            type = "character_string";
+            item = json_string(utf8);
+            free(utf8);
+            break;
+        }
         default:
             json_decref(result); return NULL;
     }
@@ -335,19 +344,24 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
 json_t *avic_bacnet_decode_weekly_schedule_property(
     const uint8_t *raw, size_t raw_length)
 {
-    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    /* WeeklySchedule holds 7 * 10 fixed-size CharacterStrings. The decoded
+     * BACnet value is hundreds of KiB, so do not place it on the Windows stack. */
     if (!raw || raw_length == 0u || raw_length > MAX_VALUE_BYTES ||
         raw_length > INT_MAX) {
         return NULL;
     }
+    BACNET_APPLICATION_DATA_VALUE *decoded = calloc(1u, sizeof(*decoded));
+    if (!decoded) return NULL;
     int consumed = bacapp_decode_known_property(
-        raw, (int)raw_length, &decoded, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
+        raw, (int)raw_length, decoded, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
     if (consumed <= 0 || (size_t)consumed != raw_length ||
-        decoded.context_specific ||
-        decoded.tag != BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE) {
+        decoded->context_specific ||
+        decoded->tag != BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE) {
+        free(decoded);
         return NULL;
     }
-    json_t *value = schedule_application_value(&decoded);
+    json_t *value = schedule_application_value(decoded);
+    free(decoded);
     if (!value) return NULL;
     return typed_value("weekly_schedule", value, raw, raw_length);
 }

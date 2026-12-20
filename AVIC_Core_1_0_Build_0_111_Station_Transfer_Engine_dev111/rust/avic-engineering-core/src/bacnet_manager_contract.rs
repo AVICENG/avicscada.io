@@ -44,7 +44,7 @@ pub enum BacnetManagerOwner {
     BacnetFdtFolder,
     BacnetForeignDeviceFolder,
     BacnetLogFolder,
-    BacnetFileFolder,
+    BacnetExportTable,
     BacnetExportFolder,
 }
 
@@ -78,6 +78,28 @@ pub enum BacnetManagerOperation {
     ExportLogs,
     ExportFiles,
     ExportObjects,
+    CreateExportObject,
+    DeleteExportObject,
+    CreateExportFolder,
+    DeleteExportFolder,
+    CreateFileExport,
+    DeleteFileExport,
+    CreateHistoryExport,
+    DeleteHistoryExport,
+    CreateScheduleExport,
+    DeleteScheduleExport,
+    CreateCalendarExport,
+    DeleteCalendarExport,
+    CreateNotificationClassExport,
+    DeleteNotificationClassExport,
+    CreateEventEnrollmentExport,
+    DeleteEventEnrollmentExport,
+    CreateTrendLogExport,
+    DeleteTrendLogExport,
+    ReadExportProperty,
+    WriteExportProperty,
+    SubscribeCov,
+    UnsubscribeCov,
 }
 
 /// BACnet manager jobs whose protocol work is executed by the C Worker. Rust
@@ -133,7 +155,10 @@ const BDT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetBdtFolder];
 const FDT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetFdtFolder];
 const FOREIGN_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetForeignDeviceFolder];
 const LOG_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetLogFolder];
-const FILE_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetFileFolder];
+const FILE_OWNERS: &[BacnetManagerOwner] = &[
+    BacnetManagerOwner::BacnetExportTable,
+    BacnetManagerOwner::BacnetExportFolder,
+];
 const EXPORT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetExportFolder];
 
 const DEVICE_OPS: &[BacnetManagerOperation] = &[
@@ -159,7 +184,11 @@ const SCHEDULE_IMPORT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverSchedules,
     BacnetManagerOperation::ImportSchedules,
 ];
-const SCHEDULE_EXPORT_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportSchedules];
+const SCHEDULE_EXPORT_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::ExportSchedules,
+    BacnetManagerOperation::CreateScheduleExport,
+    BacnetManagerOperation::DeleteScheduleExport,
+];
 const HISTORY_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverTrendLogs,
     BacnetManagerOperation::ImportHistory,
@@ -172,9 +201,37 @@ const FDT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::ReadFdt,
     BacnetManagerOperation::WriteFdt,
 ];
-const LOG_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportLogs];
-const FILE_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportFiles];
-const EXPORT_OPS: &[BacnetManagerOperation] = &[BacnetManagerOperation::ExportObjects];
+const LOG_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::ExportLogs,
+    BacnetManagerOperation::CreateHistoryExport,
+    BacnetManagerOperation::DeleteHistoryExport,
+    BacnetManagerOperation::CreateTrendLogExport,
+    BacnetManagerOperation::DeleteTrendLogExport,
+];
+const FILE_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::ExportFiles,
+    BacnetManagerOperation::CreateFileExport,
+    BacnetManagerOperation::DeleteFileExport,
+];
+const EXPORT_OPS: &[BacnetManagerOperation] = &[
+    BacnetManagerOperation::ExportObjects,
+    BacnetManagerOperation::CreateExportObject,
+    BacnetManagerOperation::DeleteExportObject,
+    BacnetManagerOperation::CreateExportFolder,
+    BacnetManagerOperation::DeleteExportFolder,
+    BacnetManagerOperation::CreateCalendarExport,
+    BacnetManagerOperation::DeleteCalendarExport,
+    BacnetManagerOperation::CreateNotificationClassExport,
+    BacnetManagerOperation::DeleteNotificationClassExport,
+    BacnetManagerOperation::CreateEventEnrollmentExport,
+    BacnetManagerOperation::DeleteEventEnrollmentExport,
+    BacnetManagerOperation::CreateTrendLogExport,
+    BacnetManagerOperation::DeleteTrendLogExport,
+    BacnetManagerOperation::ReadExportProperty,
+    BacnetManagerOperation::WriteExportProperty,
+    BacnetManagerOperation::SubscribeCov,
+    BacnetManagerOperation::UnsubscribeCov,
+];
 
 /// Registry derived from the verified Niagara module descriptors/class names.
 /// Owners and operation sets are explicit so the UI cannot invent menu paths.
@@ -242,7 +299,7 @@ pub const BACNET_MANAGER_CATALOG: &[BacnetManagerDescriptor] = &[
     BacnetManagerDescriptor {
         id: BacnetManagerId::FileExport,
         niagara_reference_class: "BacnetFileExportManager",
-        owners: FILE_OWNER,
+        owners: FILE_OWNERS,
         operations: FILE_OPS,
     },
     BacnetManagerDescriptor {
@@ -527,6 +584,55 @@ impl BacnetPropertyInfo {
     }
 }
 
+/// Resolve Niagara List_Of_Object_Property_References using the exact
+/// decoded C Worker envelope. The value is either one typed reference object
+/// or an ordered array of typed reference objects; no target point is read.
+pub fn bacnet_schedule_reference_property_asn_types(
+    typed_value: &serde_json::Value,
+) -> Vec<Option<i32>> {
+    fn resolve(item: &serde_json::Value) -> Option<i32> {
+        if item.get("value_type").and_then(serde_json::Value::as_str)
+            != Some("device_object_property_reference")
+        {
+            return None;
+        }
+        let value = item.get("value")?;
+        let object_type = value.get("object_type")?.as_u64()?;
+        let property_id = value.get("property_id")?.as_u64()?;
+        let object_type = u32::try_from(object_type).ok()?;
+        let property_id = u32::try_from(property_id).ok()?;
+        crate::bacnet_niagara_property_catalog::niagara_property_asn_type(
+            object_type,
+            property_id,
+        )
+    }
+
+    match typed_value {
+        serde_json::Value::Array(items) => items.iter().map(resolve).collect(),
+        serde_json::Value::Object(_)
+            if typed_value
+                .get("value_type")
+                .and_then(serde_json::Value::as_str)
+                == Some("sequence") =>
+        {
+            typed_value
+                .get("value")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| items.iter().map(resolve).collect())
+                .unwrap_or_default()
+        }
+        serde_json::Value::Object(_)
+            if typed_value
+                .get("value_type")
+                .and_then(serde_json::Value::as_str)
+                == Some("device_object_property_reference") =>
+        {
+            vec![resolve(typed_value)]
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Ordered Schedule type-inference probes from Niagara's import job.
 /// The caller asks the C Worker to read these properties in order and uses
 /// the returned ASN metadata to classify the schedule value/reference type.
@@ -590,6 +696,7 @@ pub enum BacnetScheduleTypeEvidence {
     PresentValue,
     WeeklySchedule,
     ExceptionSchedule,
+    ReferencedObjectProperty,
     ReferenceList,
     None,
 }
@@ -614,12 +721,12 @@ pub fn infer_bacnet_schedule_value_kind(
     fn kind(value: &serde_json::Value) -> BacnetScheduleValueKind {
         let direct = match value.get("value_type").and_then(serde_json::Value::as_str) {
             Some("boolean") => BacnetScheduleValueKind::Boolean,
-            Some("unsigned" | "signed" | "real" | "double") => BacnetScheduleValueKind::Numeric,
-            Some("enumerated") => BacnetScheduleValueKind::Enumerated,
-            Some("character_string" | "string" | "octet_string") => BacnetScheduleValueKind::String,
-            Some("date") => BacnetScheduleValueKind::Date,
-            Some("time") => BacnetScheduleValueKind::Time,
-            Some("object_identifier") => BacnetScheduleValueKind::ObjectIdentifier,
+            Some("unsigned" | "signed" | "enumerated") => BacnetScheduleValueKind::Enumerated,
+            Some("real" | "double") => BacnetScheduleValueKind::Numeric,
+            Some(
+                "character_string" | "string" | "octet_string" | "bit_string" | "date" | "time"
+                | "object_identifier",
+            ) => BacnetScheduleValueKind::String,
             _ => BacnetScheduleValueKind::Unknown,
         };
         if direct != BacnetScheduleValueKind::Unknown {
@@ -671,6 +778,53 @@ pub fn infer_bacnet_schedule_value_kind(
             BacnetScheduleTypeEvidence::None
         },
     }
+}
+
+/// Niagara resolves List_Of_Object_Property_References through the device's
+/// PropertyInfo catalog, not by reading each referenced point's live value.
+/// The caller supplies the referenced property's ASN type in original list
+/// order; None means the device has no PropertyInfo entry for that reference.
+pub fn infer_bacnet_schedule_value_kind_with_references(
+    schedule_default: Option<&serde_json::Value>,
+    present_value: Option<&serde_json::Value>,
+    referenced_property_asn_types: &[Option<i32>],
+    weekly_schedule: Option<&serde_json::Value>,
+    exception_schedule: Option<&serde_json::Value>,
+    has_object_property_references: bool,
+) -> BacnetScheduleTypeInference {
+    let primary = infer_bacnet_schedule_value_kind(
+        schedule_default,
+        present_value,
+        None,
+        None,
+        has_object_property_references,
+    );
+    if primary.value_kind != BacnetScheduleValueKind::Unknown {
+        return primary;
+    }
+
+    // Exact Niagara ASN mapping: 1 -> Boolean; 4/5 -> Numeric;
+    // 2/3/9 -> Enum; other registered PropertyInfo ASN shapes -> String.
+    if let Some(asn_type) = referenced_property_asn_types.iter().flatten().next() {
+        let value_kind = match asn_type {
+            1 => BacnetScheduleValueKind::Boolean,
+            4 | 5 => BacnetScheduleValueKind::Numeric,
+            2 | 3 | 9 => BacnetScheduleValueKind::Enumerated,
+            _ => BacnetScheduleValueKind::String,
+        };
+        return BacnetScheduleTypeInference {
+            value_kind,
+            evidence: BacnetScheduleTypeEvidence::ReferencedObjectProperty,
+        };
+    }
+
+    infer_bacnet_schedule_value_kind(
+        None,
+        None,
+        weekly_schedule,
+        exception_schedule,
+        has_object_property_references,
+    )
 }
 
 /// Ordered WriteProperty targets used by Niagara's Schedule Export manager.
@@ -1372,6 +1526,60 @@ impl BacnetDeviceDiscoveryFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn niagara_server_export_managers_expose_separate_descriptor_lifecycle_contracts() {
+        let find = |id: BacnetManagerId| {
+            BACNET_MANAGER_CATALOG
+                .iter()
+                .find(|manager| manager.id == id)
+                .unwrap()
+        };
+        let export = find(BacnetManagerId::Export);
+        assert!(export.supports(BacnetManagerOperation::CreateExportFolder));
+        assert!(export.supports(BacnetManagerOperation::DeleteExportFolder));
+        assert!(export.supports(BacnetManagerOperation::CreateCalendarExport));
+        assert!(export.supports(BacnetManagerOperation::CreateNotificationClassExport));
+        assert!(export.supports(BacnetManagerOperation::CreateEventEnrollmentExport));
+
+        let files = find(BacnetManagerId::FileExport);
+        assert!(files.supports(BacnetManagerOperation::CreateFileExport));
+        assert!(files.supports(BacnetManagerOperation::DeleteFileExport));
+
+        let logs = find(BacnetManagerId::NiagaraLogExport);
+        assert!(logs.supports(BacnetManagerOperation::CreateHistoryExport));
+        assert!(logs.supports(BacnetManagerOperation::DeleteHistoryExport));
+        assert!(logs.supports(BacnetManagerOperation::CreateTrendLogExport));
+        assert!(logs.supports(BacnetManagerOperation::DeleteTrendLogExport));
+
+        let schedules = find(BacnetManagerId::ScheduleExport);
+        assert!(schedules.supports(BacnetManagerOperation::CreateScheduleExport));
+        assert!(schedules.supports(BacnetManagerOperation::DeleteScheduleExport));
+    }
+
+    #[test]
+    fn server_export_lifecycle_contracts_do_not_dispatch_directly_to_c_worker() {
+        for operation in [
+            BacnetManagerOperation::CreateExportFolder,
+            BacnetManagerOperation::DeleteExportFolder,
+            BacnetManagerOperation::CreateFileExport,
+            BacnetManagerOperation::DeleteFileExport,
+            BacnetManagerOperation::CreateHistoryExport,
+            BacnetManagerOperation::DeleteHistoryExport,
+            BacnetManagerOperation::CreateScheduleExport,
+            BacnetManagerOperation::DeleteScheduleExport,
+            BacnetManagerOperation::CreateCalendarExport,
+            BacnetManagerOperation::DeleteCalendarExport,
+            BacnetManagerOperation::CreateNotificationClassExport,
+            BacnetManagerOperation::DeleteNotificationClassExport,
+            BacnetManagerOperation::CreateEventEnrollmentExport,
+            BacnetManagerOperation::DeleteEventEnrollmentExport,
+            BacnetManagerOperation::CreateTrendLogExport,
+            BacnetManagerOperation::DeleteTrendLogExport,
+        ] {
+            assert_eq!(worker_ipc_kind_for_operation(operation), None);
+        }
+    }
 
     #[test]
     fn property_info_defaults_and_enum_control_match_niagara_constructor() {
@@ -5292,5 +5500,80 @@ pub mod niagara_device_config_manager_parity {
             assert_eq!(slot_path_escape(""), "");
             assert_eq!(slot_path_escape("Pump_2"), "Pump_2");
         }
+    }
+}
+
+
+#[cfg(test)]
+mod niagara_schedule_reference_catalog_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ordered_worker_reference_sequence_resolves_through_niagara_property_info() {
+        let values = json!({
+            "value_type":"sequence",
+            "value":[
+                {"value_type":"device_object_property_reference","value":{"object_type":999,"property_id":85}},
+                {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
+            ]
+        });
+        assert_eq!(
+            bacnet_schedule_reference_property_asn_types(&values),
+            vec![None, Some(9)]
+        );
+    }
+
+    #[test]
+    fn first_resolvable_reference_controls_schedule_kind_in_original_list_order() {
+        let references = json!([
+            {"value_type":"device_object_property_reference","value":{"object_type":0,"property_id":85}},
+            {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
+        ]);
+        let asn = bacnet_schedule_reference_property_asn_types(&references);
+        assert_eq!(asn, vec![Some(4), Some(9)]);
+        let inferred =
+            infer_bacnet_schedule_value_kind_with_references(None, None, &asn, None, None, true);
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Numeric);
+        assert_eq!(
+            inferred.evidence,
+            BacnetScheduleTypeEvidence::ReferencedObjectProperty
+        );
+    }
+
+    #[test]
+    fn scalar_reference_envelope_and_unknown_shape_are_handled_without_network_reads() {
+        let value = json!({"value_type":"device_object_property_reference","value":{"object_type":0,"property_id":85}});
+        assert_eq!(
+            bacnet_schedule_reference_property_asn_types(&value),
+            vec![Some(4)]
+        );
+        assert!(bacnet_schedule_reference_property_asn_types(
+            &json!({"value_type":"unsigned","value":1})
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn resolved_reference_asn_precedes_weekly_schedule_fallback() {
+        let references = json!([
+            {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
+        ]);
+        let asn = bacnet_schedule_reference_property_asn_types(&references);
+        let weekly =
+            json!({"value_type":"weekly_schedule","value":[{"value_type":"boolean","value":true}]});
+        let inferred = infer_bacnet_schedule_value_kind_with_references(
+            None,
+            None,
+            &asn,
+            Some(&weekly),
+            None,
+            true,
+        );
+        assert_eq!(inferred.value_kind, BacnetScheduleValueKind::Enumerated);
+        assert_eq!(
+            inferred.evidence,
+            BacnetScheduleTypeEvidence::ReferencedObjectProperty
+        );
     }
 }

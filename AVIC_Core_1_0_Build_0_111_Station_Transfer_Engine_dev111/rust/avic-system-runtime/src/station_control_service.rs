@@ -6,6 +6,10 @@
 //! or accepts physical command payloads. Platform endpoint threads must submit
 //! bounded decoded telemetry events through this owner's client.
 
+use crate::bacnet_server_rpc::{
+    BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
+    BACNET_SERVER_RPC_SCHEMA_VERSION,
+};
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_PROTOCOL_VERSION, MAX_CONTROL_FRAME_BYTES,
@@ -15,13 +19,15 @@ use crate::driver_admission::DriverAdmissionApproval;
 use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{
-    PointValue, RuntimeControlError, RuntimeControlOutcome, StationRuntime, StationRuntimeState,
+    PointValue, RuntimeControlError, RuntimeControlOutcome, StationCovError, StationRuntime,
+    StationRuntimeState,
 };
 use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
     WorkerIngressStats, WorkerPoint, WorkerPublishOutcome,
 };
 use avic_engineering_core::bacnet_manager_contract::{NiagaraPollFrequency, NiagaraPollList};
+use avic_engineering_core::bacnet_server_cov_publish::BacnetCovDeliveryLease;
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
@@ -153,6 +159,26 @@ enum Command {
         list: NiagaraPollList,
         response: SyncSender<Result<(), crate::station_runtime::StationFbdError>>,
     },
+    BacnetServerRpc {
+        request: BacnetServerRpcRequest,
+        binding: TrustedWorkerIngressBinding,
+        response: SyncSender<Result<BacnetServerRpcResponse, StationDataPlaneError>>,
+    },
+    ClaimBacnetCovDelivery {
+        binding: TrustedWorkerIngressBinding,
+        lease_ms: u64,
+        response: SyncSender<Result<Option<BacnetCovDeliveryLease>, StationDataPlaneError>>,
+    },
+    CompleteBacnetCovDelivery {
+        binding: TrustedWorkerIngressBinding,
+        delivery_id: u64,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
+    FailBacnetCovDelivery {
+        binding: TrustedWorkerIngressBinding,
+        delivery_id: u64,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
     RuntimeIdentity {
         response: SyncSender<StationRuntimeIdentitySnapshot>,
     },
@@ -246,6 +272,11 @@ impl HostStationRuntimeControlAdapter {
     pub fn monotonic_clock(&self) -> StationMonotonicClock {
         self.client.monotonic_clock()
     }
+
+    /// Clone the bounded Station owner handle for the shared Worker receive pump.
+    pub fn station_control_client(&self) -> StationRuntimeControlClient {
+        self.client.clone()
+    }
 }
 
 impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeControlAdapter {
@@ -334,6 +365,19 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
     }
 }
 
+/// Runs only on the Station Runtime owner thread. Implementations must
+/// read/write the canonical Station BACnet model, authorize with trusted
+/// Station security context, and durably commit write + audit before returning
+/// an ACK outcome. A Worker packet never supplies the principal or lease.
+pub trait BacnetServerRpcDispatcher: Send {
+    fn dispatch(
+        &mut self,
+        runtime: &mut StationRuntime,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+    ) -> BacnetServerRpcResponse;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StationDataPlaneError {
     InvalidRequest,
@@ -372,6 +416,102 @@ impl From<RuntimeControlError> for StationControlServiceError {
 }
 
 impl StationRuntimeControlClient {
+    /// Submit one authenticated BACnet server APDU to the single Station owner.
+    /// The caller cannot supply a principal; the owner rechecks the live binding.
+    pub fn dispatch_bacnet_server_rpc(
+        &self,
+        request: BacnetServerRpcRequest,
+        binding: TrustedWorkerIngressBinding,
+        timeout: Duration,
+    ) -> Result<BacnetServerRpcResponse, StationDataPlaneError> {
+        if timeout.is_zero()
+            || request.validate().is_err()
+            || request.station_generation != binding.generation()
+            || request.worker_epoch != binding.epoch()
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::BacnetServerRpc {
+            request,
+            binding,
+            response: response_tx,
+        })?;
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
+    }
+
+    /// Claim one Station-owned COV notification for the authenticated Worker.
+    /// The destination is taken from the subscription; it is never supplied by
+    /// the Worker as an authority-bearing field.
+    pub fn claim_next_bacnet_cov_delivery(
+        &self,
+        binding: TrustedWorkerIngressBinding,
+        lease_ms: u64,
+        timeout: Duration,
+    ) -> Result<Option<BacnetCovDeliveryLease>, StationDataPlaneError> {
+        if timeout.is_zero()
+            || lease_ms == 0
+            || lease_ms > 60_000
+            || binding.generation() == 0
+            || binding.epoch() == 0
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::ClaimBacnetCovDelivery {
+            binding,
+            lease_ms,
+            response: response_tx,
+        })?;
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
+    }
+
+    /// Complete a Station-issued COV lease after transport success/confirmed ACK.
+    pub fn complete_bacnet_cov_delivery(
+        &self,
+        binding: TrustedWorkerIngressBinding,
+        delivery_id: u64,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() || delivery_id == 0 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::CompleteBacnetCovDelivery {
+            binding,
+            delivery_id,
+            response: response_tx,
+        })?;
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
+    }
+
+    /// Return a failed COV lease to Station's bounded retry/backoff queue.
+    pub fn fail_bacnet_cov_delivery(
+        &self,
+        binding: TrustedWorkerIngressBinding,
+        delivery_id: u64,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() || delivery_id == 0 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::FailBacnetCovDelivery {
+            binding,
+            delivery_id,
+            response: response_tx,
+        })?;
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
+    }
+
     /// Niagara forceRead/pollNow entry point. The Station owner validates and
     /// queues the complete device-scoped PollList on its priority DIBS stack.
     pub fn queue_bacnet_poll_now(
@@ -986,6 +1126,24 @@ impl StationRuntimeControlService {
     /// Transfer exclusive mutable ownership of a started StationRuntime and
     /// its bounded WorkerIngressHub to one dedicated owner thread.
     pub fn start(runtime: StationRuntime, clock: StationMonotonicClock) -> io::Result<Self> {
+        Self::start_inner(runtime, clock, None)
+    }
+
+    /// Start with a Station-owned BACnet server dispatcher. The dispatcher is
+    /// moved into the owner thread and is never called from a C Worker thread.
+    pub fn start_with_bacnet_server_dispatcher(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        dispatcher: Box<dyn BacnetServerRpcDispatcher>,
+    ) -> io::Result<Self> {
+        Self::start_inner(runtime, clock, Some(dispatcher))
+    }
+
+    fn start_inner(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
+    ) -> io::Result<Self> {
         if runtime.state() != StationRuntimeState::Running {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -1009,6 +1167,7 @@ impl StationRuntimeControlService {
                     receiver,
                     thread_clock,
                     thread_pending_bacnet_polls,
+                    dispatcher,
                 )
             })?;
         Ok(Self {
@@ -1098,6 +1257,7 @@ fn run_owner(
     receiver: Receiver<Command>,
     clock: StationMonotonicClock,
     pending_bacnet_polls: PendingBacnetPollQueue,
+    mut bacnet_server_dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
 ) {
     loop {
         let wait = runtime
@@ -1112,6 +1272,7 @@ fn run_owner(
                 drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
                 run_due_fbd_scan(&mut runtime);
                 pump_due_bacnet_polls(&mut runtime, &pending_bacnet_polls, clock.now_ms());
+                expire_due_bacnet_cov_subscriptions(&mut runtime, clock.now_ms());
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => break,
@@ -1339,6 +1500,127 @@ fn run_owner(
                     points,
                 });
             }
+            Command::BacnetServerRpc {
+                request,
+                binding,
+                response,
+            } => {
+                let active =
+                    runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
+                let binding_is_current = active.as_ref().is_some_and(|current| {
+                    current.worker_id() == binding.worker_id()
+                        && current.generation() == binding.generation()
+                        && current.epoch() == binding.epoch()
+                        && current.process_identity() == binding.process_identity()
+                        && current.endpoint_identity() == binding.endpoint_identity()
+                });
+                let result = if runtime.state() != StationRuntimeState::Running
+                    || request.station_generation != runtime.generation()
+                    || request.station_generation != binding.generation()
+                    || request.worker_epoch != binding.epoch()
+                    || !binding_is_current
+                    || request.validate().is_err()
+                {
+                    Err(StationDataPlaneError::NoActiveBinding)
+                } else {
+                    let decision = match bacnet_server_dispatcher.as_mut() {
+                        Some(dispatcher) => dispatcher.dispatch(&mut runtime, &request, &binding),
+                        None => BacnetServerRpcResponse {
+                            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+                            rpc_id: request.rpc_id.clone(),
+                            invoke_id: request.invoke_id,
+                            service: request.service,
+                            station_generation: request.station_generation,
+                            worker_epoch: request.worker_epoch,
+                            outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
+                        },
+                    };
+                    if decision.validate_for(&request).is_ok() {
+                        Ok(decision)
+                    } else {
+                        Err(StationDataPlaneError::InvalidRequest)
+                    }
+                };
+                let _ = response.send(result);
+            }
+            Command::ClaimBacnetCovDelivery {
+                binding,
+                lease_ms,
+                response,
+            } => {
+                let active =
+                    runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
+                let binding_is_current = active.as_ref().is_some_and(|current| {
+                    current.worker_id() == binding.worker_id()
+                        && current.generation() == binding.generation()
+                        && current.epoch() == binding.epoch()
+                        && current.process_identity() == binding.process_identity()
+                        && current.endpoint_identity() == binding.endpoint_identity()
+                });
+                let result = if runtime.state() != StationRuntimeState::Running
+                    || binding.generation() != runtime.generation()
+                    || !binding_is_current
+                {
+                    Err(StationDataPlaneError::NoActiveBinding)
+                } else {
+                    runtime
+                        .claim_next_bacnet_cov_delivery_any(clock.now_ms(), lease_ms)
+                        .map_err(|_| StationDataPlaneError::InvalidRequest)
+                };
+                let _ = response.send(result);
+            }
+            Command::CompleteBacnetCovDelivery {
+                binding,
+                delivery_id,
+                response,
+            } => {
+                let active =
+                    runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
+                let binding_is_current = active.as_ref().is_some_and(|current| {
+                    current.worker_id() == binding.worker_id()
+                        && current.generation() == binding.generation()
+                        && current.epoch() == binding.epoch()
+                        && current.process_identity() == binding.process_identity()
+                        && current.endpoint_identity() == binding.endpoint_identity()
+                });
+                let result = if runtime.state() != StationRuntimeState::Running
+                    || binding.generation() != runtime.generation()
+                    || !binding_is_current
+                {
+                    Err(StationDataPlaneError::NoActiveBinding)
+                } else {
+                    runtime
+                        .complete_bacnet_cov_delivery(delivery_id, clock.now_ms())
+                        .map_err(|_| StationDataPlaneError::InvalidRequest)
+                };
+                let _ = response.send(result);
+            }
+            Command::FailBacnetCovDelivery {
+                binding,
+                delivery_id,
+                response,
+            } => {
+                let active =
+                    runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
+                let binding_is_current = active.as_ref().is_some_and(|current| {
+                    current.worker_id() == binding.worker_id()
+                        && current.generation() == binding.generation()
+                        && current.epoch() == binding.epoch()
+                        && current.process_identity() == binding.process_identity()
+                        && current.endpoint_identity() == binding.endpoint_identity()
+                });
+                let result = if runtime.state() != StationRuntimeState::Running
+                    || binding.generation() != runtime.generation()
+                    || !binding_is_current
+                {
+                    Err(StationDataPlaneError::NoActiveBinding)
+                } else {
+                    runtime
+                        .fail_bacnet_cov_delivery(delivery_id, clock.now_ms())
+                        .map_err(|_| StationDataPlaneError::InvalidRequest)
+                };
+                let _ = response.send(result);
+            }
             Command::RuntimeIdentity { response } => {
                 let snapshot = StationRuntimeIdentitySnapshot {
                     schema_version: STATION_RUNTIME_IDENTITY_SCHEMA,
@@ -1421,6 +1703,27 @@ fn pump_due_bacnet_polls(
         Err(crate::station_runtime::StationFbdError::InvalidRuntimeState(_)) => {}
         Err(error) => {
             eprintln!("AVIC BACnet PollList scheduler failed; faulting Station: {error:?}");
+            runtime.fault_owner();
+        }
+    }
+}
+
+fn expire_due_bacnet_cov_subscriptions(runtime: &mut StationRuntime, now_monotonic_ms: u64) {
+    match runtime.expire_bacnet_cov_subscriptions(now_monotonic_ms) {
+        Ok(_) | Err(StationCovError::InvalidRuntimeState(_)) => {}
+        Err(error) => {
+            eprintln!("AVIC Station Runtime COV expiry failed; faulting Station: {error:?}");
+            runtime.fault_owner();
+            return;
+        }
+    }
+
+    match runtime.recover_expired_bacnet_cov_deliveries(now_monotonic_ms) {
+        Ok(_) | Err(StationCovError::InvalidRuntimeState(_)) => {}
+        Err(error) => {
+            eprintln!(
+                "AVIC Station Runtime COV lease recovery failed; faulting Station: {error:?}"
+            );
             runtime.fault_owner();
         }
     }
@@ -1914,6 +2217,194 @@ mod tests {
         .unwrap();
         assert_eq!(decoded.message_type, ControlMessageType::BindingPrepared);
         assert_eq!(decoded.correlation_id, [9; 16]);
+        service.shutdown().unwrap();
+    }
+
+    #[test]
+    fn stale_bacnet_worker_binding_cannot_settle_cov_lease_after_rebind() {
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{create_runtime_proof, verify_runtime_proof};
+
+        let context = context();
+        let capability_digest = [0x55; 32];
+        let subscriber = avic_engineering_core::bacnet_server_cov::BacnetCovSubscriber {
+            address: "192.0.2.90".into(),
+            port: 47_808,
+            process_id: 90,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 90,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime.start().unwrap();
+        runtime
+            .subscribe_bacnet_cov(
+                avic_engineering_core::bacnet_server_cov::BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: object,
+                    monitored_property: property,
+                    confirmed_notifications: true,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                1_000,
+            )
+            .unwrap();
+        runtime
+            .publish_bacnet_cov_source(
+                &avic_engineering_core::bacnet_server_cov_publish::BacnetCovSourceSnapshot {
+                    object,
+                    property,
+                    value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(
+                        23.0,
+                    ),
+                    source_revision: 1,
+                    station_generation: context.generation,
+                },
+                1_001,
+            )
+            .unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let adapter =
+            HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
+                .unwrap();
+
+        let descriptor = |ctx: &crate::session_auth::SessionContext| BindingDescriptor {
+            station_id: ctx.station_id.clone(),
+            worker_id: ctx.worker_id.clone(),
+            driver_instance_id: ctx.driver_instance_id.clone(),
+            artifact_id: ctx.artifact_id.clone(),
+            capability_digest,
+            generation: ctx.generation,
+            epoch: ctx.epoch,
+            session_id: ctx.session_id.clone(),
+            control_revision: ctx.control_revision,
+            protocol_version: ctx.protocol_version,
+            lease_duration_ms: 30_000,
+        };
+        let verified_proof = |ctx: &crate::session_auth::SessionContext| {
+            let proof = create_runtime_proof(
+                "service-test-key-v1",
+                &[0x6a; 32],
+                ctx,
+                &[0x11; 32],
+                &[0x22; 32],
+            )
+            .unwrap();
+            verify_runtime_proof(
+                "service-test-key-v1",
+                &[0x6a; 32],
+                ctx,
+                &[0x11; 32],
+                &[0x22; 32],
+                &proof,
+            )
+            .unwrap()
+        };
+
+        crate::host_control::StationRuntimeControlClient::prepare_binding(
+            &adapter,
+            descriptor(&context),
+            verified_proof(&context),
+        )
+        .unwrap();
+        let first_identity = ProcessIdentity {
+            pid: 7_001,
+            start_token: 101,
+            executable_sha256: "a".repeat(64),
+        };
+        crate::host_control::StationRuntimeControlClient::worker_ready(
+            &adapter,
+            &context.session_id,
+            first_identity.clone(),
+        )
+        .unwrap();
+        let stale_binding = crate::host_control::StationRuntimeControlClient::activate_binding(
+            &adapter,
+            &context.session_id,
+        )
+        .unwrap();
+
+        let lease = service
+            .client()
+            .claim_next_bacnet_cov_delivery(stale_binding.clone(), 15_000, Duration::from_secs(2))
+            .unwrap()
+            .expect("first authenticated Worker claims the Station COV lease");
+
+        crate::host_control::StationRuntimeControlClient::revoke_binding(
+            &adapter,
+            &context.session_id,
+        )
+        .unwrap();
+        crate::host_control::StationRuntimeControlClient::confirm_process_reaped(
+            &adapter,
+            &context.session_id,
+            first_identity,
+        )
+        .unwrap();
+
+        let mut next_context = context.clone();
+        next_context.epoch += 1;
+        next_context.control_revision += 1;
+        next_context.session_id = "session-service-test-cov-restart".into();
+        crate::host_control::StationRuntimeControlClient::prepare_binding(
+            &adapter,
+            descriptor(&next_context),
+            verified_proof(&next_context),
+        )
+        .unwrap();
+        let next_identity = ProcessIdentity {
+            pid: 7_002,
+            start_token: 102,
+            executable_sha256: "b".repeat(64),
+        };
+        crate::host_control::StationRuntimeControlClient::worker_ready(
+            &adapter,
+            &next_context.session_id,
+            next_identity.clone(),
+        )
+        .unwrap();
+        let current_binding = crate::host_control::StationRuntimeControlClient::activate_binding(
+            &adapter,
+            &next_context.session_id,
+        )
+        .unwrap();
+
+        assert_eq!(
+            service.client().complete_bacnet_cov_delivery(
+                stale_binding,
+                lease.delivery_id,
+                Duration::from_secs(2),
+            ),
+            Err(StationDataPlaneError::NoActiveBinding),
+            "a revoked process/epoch must not settle a lease claimed before restart"
+        );
+        service
+            .client()
+            .complete_bacnet_cov_delivery(
+                current_binding,
+                lease.delivery_id,
+                Duration::from_secs(2),
+            )
+            .expect("the replacement authenticated Worker may settle the recovered lease");
+
+        crate::host_control::StationRuntimeControlClient::revoke_binding(
+            &adapter,
+            &next_context.session_id,
+        )
+        .unwrap();
+        crate::host_control::StationRuntimeControlClient::confirm_process_reaped(
+            &adapter,
+            &next_context.session_id,
+            next_identity,
+        )
+        .unwrap();
         service.shutdown().unwrap();
     }
 

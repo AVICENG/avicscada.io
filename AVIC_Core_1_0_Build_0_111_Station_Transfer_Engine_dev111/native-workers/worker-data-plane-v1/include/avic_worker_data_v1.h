@@ -18,7 +18,11 @@ enum avic_worker_frame_kind {
     AVIC_WORKER_TELEMETRY_BATCH = 3,
     /* Kind 4 reserved: process heartbeat uses the Supervisor-owned lifecycle control stream. */
     AVIC_WORKER_ACK = 5,
-    AVIC_WORKER_NACK = 6
+    AVIC_WORKER_NACK = 6,
+    AVIC_WORKER_BACNET_SERVER_REQUEST = 7,
+    AVIC_WORKER_BACNET_SERVER_RESPONSE = 8,
+    AVIC_WORKER_BACNET_COV_DELIVERY_REQUEST = 9,
+    AVIC_WORKER_BACNET_COV_DELIVERY_RESPONSE = 10
 };
 
 typedef struct avic_worker_frame_fields {

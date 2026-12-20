@@ -207,6 +207,65 @@ avic_worker_uds_status avic_worker_uds_send_telemetry(
 }
 
 
+
+avic_worker_uds_status avic_worker_uds_exchange_bacnet_server(
+    const avic_worker_uds_config *config,
+    const uint8_t *request_frame,
+    size_t request_length,
+    uint8_t *response_frame,
+    size_t response_capacity,
+    size_t *response_length) {
+    avic_worker_frame_view request;
+    if (response_length) *response_length = 0;
+    if (!config || !request_frame || !response_frame || !response_length
+        || response_capacity < AVIC_WORKER_HEADER_SIZE
+        || config->expected_server_pid <= 0
+        || config->connect_timeout_ms == 0 || config->connect_timeout_ms > 60000
+        || config->io_timeout_ms == 0 || config->io_timeout_ms > 60000
+        || avic_worker_frame_decode(request_frame, request_length, &request) != AVIC_WORKER_FRAME_OK
+        || (request.message_kind != AVIC_WORKER_BACNET_SERVER_REQUEST
+            && request.message_kind != AVIC_WORKER_BACNET_COV_DELIVERY_REQUEST))
+        return AVIC_WORKER_UDS_INVALID_ARGUMENT;
+    uint16_t expected_response_kind =
+        request.message_kind == AVIC_WORKER_BACNET_COV_DELIVERY_REQUEST
+            ? AVIC_WORKER_BACNET_COV_DELIVERY_RESPONSE
+            : AVIC_WORKER_BACNET_SERVER_RESPONSE;
+    int fd = -1;
+    avic_worker_uds_status status = connect_endpoint(config, &fd);
+    if (status != AVIC_WORKER_UDS_OK) return status;
+    int64_t now = monotonic_ms();
+    if (now < 0) { close(fd); return AVIC_WORKER_UDS_SOCKET_ERROR; }
+    int64_t deadline = now + config->io_timeout_ms;
+    int io = send_all(fd, request_frame, request_length, deadline);
+    if (io <= 0) { close(fd); return io == 0 ? AVIC_WORKER_UDS_IO_TIMEOUT : AVIC_WORKER_UDS_IO_ERROR; }
+    io = receive_all(fd, response_frame, AVIC_WORKER_HEADER_SIZE, deadline);
+    if (io <= 0) { close(fd); return io == 0 ? AVIC_WORKER_UDS_IO_TIMEOUT : AVIC_WORKER_UDS_IO_ERROR; }
+    uint32_t payload_length = ((uint32_t)response_frame[16] << 24)
+                            | ((uint32_t)response_frame[17] << 16)
+                            | ((uint32_t)response_frame[18] << 8)
+                            | (uint32_t)response_frame[19];
+    if (payload_length > AVIC_WORKER_MAX_PAYLOAD_BYTES
+        || (size_t)AVIC_WORKER_HEADER_SIZE + payload_length > response_capacity) {
+        close(fd); return AVIC_WORKER_UDS_INVALID_RESPONSE;
+    }
+    if (payload_length) {
+        io = receive_all(fd, response_frame + AVIC_WORKER_HEADER_SIZE, payload_length, deadline);
+        if (io <= 0) { close(fd); return io == 0 ? AVIC_WORKER_UDS_IO_TIMEOUT : AVIC_WORKER_UDS_IO_ERROR; }
+    }
+    close(fd);
+    size_t length = AVIC_WORKER_HEADER_SIZE + (size_t)payload_length;
+    avic_worker_frame_view response;
+    if (avic_worker_frame_decode(response_frame, length, &response) != AVIC_WORKER_FRAME_OK
+        || response.message_kind != expected_response_kind
+        || strcmp(response.worker_id, request.worker_id) != 0
+        || response.station_generation != request.station_generation
+        || response.sequence != request.sequence
+        || response.correlation_id != request.correlation_id)
+        return AVIC_WORKER_UDS_RESPONSE_MISMATCH;
+    *response_length = length;
+    return AVIC_WORKER_UDS_OK;
+}
+
 static avic_worker_uds_status transport_send_adapter(
     const avic_worker_uds_config *config,
     const uint8_t *frame,

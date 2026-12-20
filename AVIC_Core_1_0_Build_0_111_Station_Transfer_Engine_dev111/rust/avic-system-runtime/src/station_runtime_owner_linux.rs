@@ -24,6 +24,28 @@ pub struct LinuxStationRuntimeOwner {
 }
 
 impl LinuxStationRuntimeOwner {
+    /// Start the production Station owner with its durable COV journal
+    /// opened and recovered before the Runtime owner thread is created.
+    pub fn start_with_cov_journal(
+        mut runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        journal_path: impl AsRef<std::path::Path>,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        runtime
+            .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
+            .map_err(|error| {
+                io::Error::other(format!(
+                    "Station COV journal initialization failed: {error:?}"
+                ))
+            })?;
+        runtime.start().map_err(|error| {
+            io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+        })?;
+        Self::start_inner(runtime, clock, config, shutdown, None)
+    }
+
     /// Start a real Station Runtime owner and its mutual-authentication UDS
     /// endpoint. The config credential provider must use the same service-owned
     /// SecretStore as the Supervisor credential source.
@@ -33,9 +55,59 @@ impl LinuxStationRuntimeOwner {
         config: StationControlUdsConfig,
         shutdown: Arc<AtomicBool>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        Self::start_inner(runtime, clock, config, shutdown, None)
+    }
+
+    /// Start the production Station owner with durable BACnet COV state
+    /// recovered from trusted Host configuration before the Runtime thread
+    /// or authenticated UDS listener becomes active.
+    pub fn start_with_bacnet_server_dispatcher_and_cov_journal(
+        mut runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
+        journal_path: impl AsRef<std::path::Path>,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        runtime
+            .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
+            .map_err(|error| {
+                io::Error::other(format!(
+                    "Station COV journal initialization failed: {error:?}"
+                ))
+            })?;
+        runtime.start().map_err(|error| {
+            io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+        })?;
+        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher))
+    }
+
+    /// Start the single Station owner with its BACnet Server dispatcher attached.
+    pub fn start_with_bacnet_server_dispatcher(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher))
+    }
+
+    fn start_inner(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        dispatcher: Option<Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>>,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
         let request_timeout = config.request_timeout;
         let server = StationControlUdsServer::bind(config)?;
-        let service = StationRuntimeControlService::start(runtime, clock)?;
+        let service = match dispatcher {
+            Some(dispatcher) => StationRuntimeControlService::start_with_bacnet_server_dispatcher(
+                runtime, clock, dispatcher,
+            )?,
+            None => StationRuntimeControlService::start(runtime, clock)?,
+        };
         let adapter = HostStationRuntimeControlAdapter::new(service.client(), request_timeout)
             .map_err(|_| {
                 io::Error::new(
@@ -140,6 +212,7 @@ mod tests {
         let uid = unsafe { libc::geteuid() };
         let gid = unsafe { libc::getegid() };
         let socket_path = root.join("station-control.sock");
+        let cov_journal_path = root.join("station-cov.wal");
         let config = StationControlUdsConfig {
             socket_path: socket_path.clone(),
             host_uid: uid,
@@ -152,22 +225,24 @@ mod tests {
             connection_workers: 1,
             request_timeout: std::time::Duration::from_secs(2),
         };
-        let mut runtime = StationRuntime::new("station-owner-test", 1).unwrap();
-        runtime.start().unwrap();
+        let runtime = StationRuntime::new("station-owner-test", 1).unwrap();
         let shutdown = Arc::new(AtomicBool::new(false));
-        let (owner, adapter) = LinuxStationRuntimeOwner::start(
+        let (owner, adapter) = LinuxStationRuntimeOwner::start_with_cov_journal(
             runtime,
             StationMonotonicClock::new(),
             config,
             shutdown.clone(),
+            &cov_journal_path,
         )
         .unwrap();
 
         assert!(socket_path.exists());
+        assert!(cov_journal_path.exists());
         assert!(adapter.monotonic_now_ms().is_ok());
         owner.shutdown().unwrap();
         assert!(shutdown.load(Ordering::Acquire));
         assert!(!socket_path.exists());
+        assert!(std::fs::metadata(&cov_journal_path).unwrap().len() > 0);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

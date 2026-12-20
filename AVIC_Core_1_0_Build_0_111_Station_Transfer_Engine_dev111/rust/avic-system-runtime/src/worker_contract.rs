@@ -23,6 +23,10 @@ pub enum WorkerFrameKind {
     TelemetryBatch = 3,
     Ack = 5,
     Nack = 6,
+    BacnetServerRequest = 7,
+    BacnetServerResponse = 8,
+    BacnetCovDeliveryRequest = 9,
+    BacnetCovDeliveryResponse = 10,
 }
 
 impl TryFrom<u16> for WorkerFrameKind {
@@ -35,6 +39,10 @@ impl TryFrom<u16> for WorkerFrameKind {
             3 => Ok(Self::TelemetryBatch),
             5 => Ok(Self::Ack),
             6 => Ok(Self::Nack),
+            7 => Ok(Self::BacnetServerRequest),
+            8 => Ok(Self::BacnetServerResponse),
+            9 => Ok(Self::BacnetCovDeliveryRequest),
+            10 => Ok(Self::BacnetCovDeliveryResponse),
             _ => Err(WorkerFrameError::UnknownKind(value)),
         }
     }
@@ -151,7 +159,15 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     if kind != WorkerFrameKind::Hello && station_generation == 0 {
         return Err(WorkerFrameError::InvalidGeneration);
     }
-    if kind == WorkerFrameKind::TelemetryBatch && sequence == 0 {
+    if matches!(
+        kind,
+        WorkerFrameKind::TelemetryBatch
+            | WorkerFrameKind::BacnetServerRequest
+            | WorkerFrameKind::BacnetServerResponse
+            | WorkerFrameKind::BacnetCovDeliveryRequest
+            | WorkerFrameKind::BacnetCovDeliveryResponse
+    ) && sequence == 0
+    {
         return Err(WorkerFrameError::InvalidSequence);
     }
     if matches!(kind, WorkerFrameKind::Hello | WorkerFrameKind::Ready) && payload_len != 0 {
@@ -159,7 +175,13 @@ pub fn validate_worker_frame(frame: &[u8]) -> Result<WorkerFrameHeader, WorkerFr
     }
     if matches!(
         kind,
-        WorkerFrameKind::TelemetryBatch | WorkerFrameKind::Ack | WorkerFrameKind::Nack
+        WorkerFrameKind::TelemetryBatch
+            | WorkerFrameKind::Ack
+            | WorkerFrameKind::Nack
+            | WorkerFrameKind::BacnetServerRequest
+            | WorkerFrameKind::BacnetServerResponse
+            | WorkerFrameKind::BacnetCovDeliveryRequest
+            | WorkerFrameKind::BacnetCovDeliveryResponse
     ) && correlation_id == 0
     {
         return Err(WorkerFrameError::InvalidMessageShape);
@@ -210,6 +232,39 @@ mod tests {
         assert_eq!(parsed.station_generation, 7);
         assert_eq!(parsed.sequence, 42);
         assert_eq!(parsed.payload_len, 2);
+    }
+
+    #[test]
+    fn accepts_cov_delivery_request_and_response_frames() {
+        let request = frame(
+            WorkerFrameKind::BacnetCovDeliveryRequest,
+            b"{\"action\":\"claim\"}",
+            7,
+            1,
+            41,
+        );
+        let parsed_request = validate_worker_frame(&request).unwrap();
+        assert_eq!(
+            parsed_request.kind,
+            WorkerFrameKind::BacnetCovDeliveryRequest
+        );
+        assert_eq!(parsed_request.sequence, 1);
+        assert_eq!(parsed_request.correlation_id, 41);
+
+        let response = frame(
+            WorkerFrameKind::BacnetCovDeliveryResponse,
+            b"{\"lease\":null}",
+            7,
+            1,
+            41,
+        );
+        let parsed_response = validate_worker_frame(&response).unwrap();
+        assert_eq!(
+            parsed_response.kind,
+            WorkerFrameKind::BacnetCovDeliveryResponse
+        );
+        assert_eq!(parsed_response.sequence, 1);
+        assert_eq!(parsed_response.correlation_id, 41);
     }
 
     #[test]
@@ -288,6 +343,20 @@ mod tests {
         assert_eq!(
             validate_worker_frame(&bytes),
             Err(WorkerFrameError::InvalidSequence)
+        );
+    }
+
+    #[test]
+    fn accepts_bacnet_server_request_and_response_frames() {
+        let request = frame(WorkerFrameKind::BacnetServerRequest, b"{}", 7, 1, 901);
+        assert_eq!(
+            validate_worker_frame(&request).unwrap().kind,
+            WorkerFrameKind::BacnetServerRequest
+        );
+        let response = frame(WorkerFrameKind::BacnetServerResponse, b"{}", 7, 1, 901);
+        assert_eq!(
+            validate_worker_frame(&response).unwrap().kind,
+            WorkerFrameKind::BacnetServerResponse
         );
     }
 
