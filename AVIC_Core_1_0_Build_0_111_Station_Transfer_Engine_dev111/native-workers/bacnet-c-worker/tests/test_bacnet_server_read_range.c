@@ -13,15 +13,7 @@
 
 static json_t *captured_request;
 static const char *rpc_long_text_fixture =
-    "{\\"outcome\\":\\"ack\\",\\"encoded_value\\":{"
-    "\\"object_type\\":20,\\"object_instance\\":7,"
-    "\\"first_sequence_number\\":11,\\"first_item\\":true,\\"last_item\\":true,"
-    "\\"item_count\\":1,\\"records\\":[{"
-    "\\"sequence_number\\":11,"
-    "\\"timestamp\\":{\\"year\\":2026,\\"month\\":12,\\"day\\":19,\\"weekday\\":6,"
-    "\\"hour\\":13,\\"minute\\":0,\\"second\\":0,\\"hundredth\\":0},"
-    "\\"status_flags\\":0,\\"values\\":[{\\"kind\\":\\"text\\",\\"value\\":\\"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\\"}]"
-    "}]}}";
+    "{\"outcome\":\"ack\",\"encoded_value\":{\"object_type\":20,\"object_instance\":7,\"first_sequence_number\":11,\"first_item\":true,\"last_item\":true,\"item_count\":1,\"records\":[{\"sequence_number\":11,\"timestamp\":{\"year\":2026,\"month\":12,\"day\":19,\"weekday\":6,\"hour\":13,\"minute\":0,\"second\":0,\"hundredth\":0},\"status_flags\":0,\"values\":[{\"kind\":\"text\",\"value\":\"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\"}]}]}}";
 static const char *rpc_fixture_default =
     "{\"outcome\":\"ack\",\"encoded_value\":{"
     "\"object_type\":20,\"object_instance\":7,"
