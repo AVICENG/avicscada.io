@@ -896,7 +896,13 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
             }
             setStatus("BACnet WriteProperty ACK · "+String(point.name||point.point_id)
               +" = "+String(readback.value)+" · Station Runtime updated",true);
-            await refreshRuntime();
+            const snapshot=await getJson(
+              "/api/v1/projects/"+encodeURIComponent(context.projectId)
+                +"/applications/"+encodeURIComponent(context.appId)
+                +"/stations/"+encodeURIComponent(context.stationId)+"/runtime/points"
+            );
+            state.runtimeByStation.set(context.appId+"::"+context.stationId,snapshot);
+            if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
           } catch(error) {
             setStatus("BACnet WriteProperty: "+error.message);
           } finally {
