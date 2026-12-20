@@ -1,3 +1,4 @@
+import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
 const $ = (id) => document.getElementById(id);
 const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",calendar:"▦",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
@@ -1092,45 +1093,6 @@ async function readBacnetScheduleDetailsFromManager(managerNode,context,item,exc
   });
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   setStatus("BACnet Schedule "+String(item.object_instance)+" · exceptions "+String(events.length),true);
-}
-export function bacnetCalendarImportCandidate(context,item) {
-  const name=String(item.name?.value??item.name?.typed_value?.value??("Calendar "+item.object_instance));
-  const descriptionProperty=(item.properties||[]).find(property=>Number(property.property_id)===28);
-  const description=descriptionProperty?.typed_value?.value;
-  return {
-    calendar_id:"bacnet.calendar."+String(context.deviceInstance)+"."+String(item.object_instance),
-    calendar_name:name,
-    object_instance:Number(item.object_instance),
-    ...(typeof description==="string"?{description}:{})
-  };
-}
-export function bacnetScheduleCalendarCandidates(
-  context, scheduleDetails, discovery, existingCalendarNodeIds = new Set()
-) {
-  const references=new Set();
-  for(const event of scheduleDetails?.exception_events||[]) {
-    const period=event?.period;
-    if(period?.kind==="calendar_reference") {
-      const reference=period.value;
-      if(Number(reference?.object_type)!==6 || !Number.isInteger(Number(reference?.instance))) {
-        throw new Error("Schedule contains an invalid CalendarReference.");
-      }
-      references.add(Number(reference.instance));
-    }
-  }
-  if(references.size>0 && !discovery?.complete) {
-    throw new Error("Read all Schedule/Calendar Object_List pages before importing CalendarReferences.");
-  }
-  const candidates=[];
-  for(const instance of references) {
-    const calendar=(discovery?.payload?.objects||[]).find(candidate=>
-      Number(candidate.object_type)===6 && Number(candidate.object_instance)===instance);
-    if(!calendar) throw new Error("Calendar Object "+String(instance)+" is not present in the completed discovery list.");
-    const candidate=bacnetCalendarImportCandidate(context,calendar);
-    const nodeId="calendar/"+context.appId+"/"+context.stationId+"/"+candidate.calendar_id;
-    if(!existingCalendarNodeIds.has(nodeId)) candidates.push(candidate);
-  }
-  return candidates;
 }
 async function importBacnetScheduleFromManager(managerNode,context,item,notice) {
   if(item.object_type!==17) throw new Error("Import is available only for BACnet Schedule objects.");
