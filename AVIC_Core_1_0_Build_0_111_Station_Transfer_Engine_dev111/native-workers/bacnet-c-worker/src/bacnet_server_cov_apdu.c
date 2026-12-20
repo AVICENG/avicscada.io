@@ -118,9 +118,9 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     if ((size_t)consumed != service_length) {
         return AVIC_BACNET_COV_APDU_TRAILING_DATA;
     }
-    if ((uint64_t)decoded.subscriberProcessIdentifier > UINT32_MAX) {
-        return AVIC_BACNET_COV_APDU_INVALID_PROCESS_ID;
-    }
+    /* BACNET_SUBSCRIBE_COV_DATA stores Subscriber_Process_Identifier in
+     * the BACnet stack's unsigned 32-bit field; the decoder has already
+     * rejected malformed/overflowing wire encodings. */
     if (decoded.monitoredObjectIdentifier.type < 0
         || decoded.monitoredObjectIdentifier.instance > BACNET_MAX_INSTANCE) {
         return AVIC_BACNET_COV_APDU_INVALID_OBJECT;
