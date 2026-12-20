@@ -44,6 +44,8 @@
 
 ### B. BACnet — несколько стеков, требуется сведение
 
+**Семантический эталон для переноса:** [BACnet consolidation crosswalk — Niagara ZIP → AVIC](niagara-parity/BACNET_CONSOLIDATION_CROSSWALK_RU.md). В #270 перенесены четыре ZIP-derived manager/protocol behavior documents; Device Manager и Point Manager column contracts выровнены с Niagara и имеют regression tests. Это не означает готовность BACnet Worker/API вертикали.
+
 | PR | Ветка / база | Состояние | Решение |
 |---|---|---|---|
 | #271 | `work/bacnet-manager-contracts` → `work/niagara-drivers-network` | manager contracts, ReadRange; 1208 commits | **KEEP AS BACNET SOURCE BASE; не вливать целиком в #270** |
