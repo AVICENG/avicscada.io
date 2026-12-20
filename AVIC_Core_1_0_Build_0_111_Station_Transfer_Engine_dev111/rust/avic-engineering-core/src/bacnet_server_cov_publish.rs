@@ -783,8 +783,10 @@ mod tests {
         assert_eq!(queue.in_flight_len(), 0);
         assert_eq!(queue.queued_for(&subscriber), 1);
 
-        let retry = queue.claim_next(&subscriber, 1_051, 50).unwrap();
+        assert!(queue.claim_next(&subscriber, 1_074, 50).is_none());
+        let retry = queue.claim_next(&subscriber, 1_075, 50).unwrap();
         assert_ne!(retry.delivery_id, lease.delivery_id);
+        assert_eq!(retry.attempt, 2);
         assert_eq!(retry.candidate, lease.candidate);
         assert_eq!(queue.complete(retry.delivery_id), Some(lease.candidate));
         assert_eq!(queue.complete(retry.delivery_id), None);
