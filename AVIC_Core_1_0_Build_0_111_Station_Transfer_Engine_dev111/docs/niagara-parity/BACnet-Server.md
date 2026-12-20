@@ -763,3 +763,8 @@ AVIC now implements the corrected ByPosition row-index behavior, chronological B
 - Only successful completion of the delivery ID advances the subscription's last-delivered baseline.
 - Completion validates and commits the publisher baseline before removing the in-flight lease; a stale/invalid completion therefore leaves the lease recoverable until timeout rather than silently dropping the candidate. Subscription cancellation and Station-generation expiry remove both pending and in-flight work; the Station validates the subscription revision and lease before exposing a claim.
 - Queue and lease structures are serializable, but this commit does not yet connect them to the Station WAL/recovery store. Process-restart durability, authenticated Worker poll/complete RPC, C-side Confirmed/Unconfirmed Notification APDU transmission, invoke-ID/ACK tracking, retry backoff and independent BACnet/IP round-trip remain open. The legacy candidate-only dequeue API also remains for existing callers and must not be used by the outbound Worker path.
+
+
+## Global Niagara BACnet audit
+
+The full cross-subsystem review is maintained in [BACnet-Niagara-Global-Parity-Matrix.md](BACnet-Niagara-Global-Parity-Matrix.md). It covers runtime, network/routing, BBMD/BDT/FDT, Device/Point/Config Managers, discovery, object/property services, COV, file, calendar, schedule, history, alarms/events, virtual objects, overrides, diagnostics and Workbench/UX. Its status labels distinguish Rust models from protocol-wired and independently verified behavior; it is the controlling checklist for global BACnet closure.
