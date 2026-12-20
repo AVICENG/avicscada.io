@@ -1094,6 +1094,13 @@ async function readBacnetScheduleDetailsFromManager(managerNode,context,item,exc
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
   setStatus("BACnet Schedule "+String(item.object_instance)+" · exceptions "+String(events.length),true);
 }
+async function refreshBacnetScheduleManager(context,managerNode) {
+  await openProject(context.projectId);
+  await revealDriverDevice(
+    context.projectId,context.appId,context.stationId,context.networkId,context.driverId
+  );
+  await expandTreeNode(managerNode.node_id);
+}
 async function importBacnetScheduleFromManager(managerNode,context,item,notice) {
   if(item.object_type!==17) throw new Error("Import is available only for BACnet Schedule objects.");
   const detailKey=managerNode.node_id+":"+String(item.object_instance);
@@ -1125,7 +1132,7 @@ async function importBacnetScheduleFromManager(managerNode,context,item,notice) 
   state.bacnetScheduleImportResults.set(detailKey,result);
   notice.textContent="Schedule "+scheduleName+" and "+String(result.calendar_ids?.length||0)
     +" referenced Calendar(s) imported atomically into canonical Station. Generation: "+String(result.generation);
-  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  await refreshBacnetScheduleManager(context,managerNode);
   setStatus("BACnet Schedule + Calendar import committed · "+String(item.object_instance),true);
 }
 async function importBacnetCalendarFromManager(managerNode,context,item,notice) {
@@ -1148,7 +1155,7 @@ async function importBacnetCalendarFromManager(managerNode,context,item,notice) 
     managerNode.node_id+":"+String(item.object_instance),result
   );
   notice.textContent="Calendar "+candidate.calendar_name+" imported into canonical Station. Generation: "+String(result.generation);
-  if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+  await refreshBacnetScheduleManager(context,managerNode);
   setStatus("BACnet Calendar imported into Station · "+String(item.object_instance),true);
 }
 async function readBacnetCalendarDetailsFromManager(managerNode,context,item,offset=0) {
