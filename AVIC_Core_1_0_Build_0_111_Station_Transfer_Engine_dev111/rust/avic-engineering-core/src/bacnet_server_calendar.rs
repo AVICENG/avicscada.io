@@ -380,7 +380,9 @@ impl BacnetCalendarTable {
         }
         let removals: BTreeSet<BacnetCalendarEntry> = entries.iter().copied().collect();
         let original_len = candidate.date_list.len();
-        candidate.date_list.retain(|entry| !removals.contains(entry));
+        candidate
+            .date_list
+            .retain(|entry| !removals.contains(entry));
         if candidate.date_list.len() == original_len {
             return Ok(candidate.revision);
         }
@@ -595,14 +597,8 @@ mod tests {
         let mut table = BacnetCalendarTable::default();
         table.insert(descriptor(4, vec![first])).unwrap();
 
-        assert_eq!(
-            table.add_date_list_entries(4, &[first, second]),
-            Ok(2)
-        );
-        assert_eq!(
-            table.descriptors["6:4"].date_list,
-            vec![first, second]
-        );
+        assert_eq!(table.add_date_list_entries(4, &[first, second]), Ok(2));
+        assert_eq!(table.descriptors["6:4"].date_list, vec![first, second]);
         assert_eq!(
             table.add_date_list_entries(4, &[first]),
             Ok(2),
@@ -622,7 +618,10 @@ mod tests {
             table.remove_date_list_entries(4, &[first, missing]),
             Err(BacnetCalendarError::EntryNotFound)
         );
-        assert_eq!(table, before, "remove must not partially mutate the Date_List");
+        assert_eq!(
+            table, before,
+            "remove must not partially mutate the Date_List"
+        );
 
         assert_eq!(table.remove_date_list_entries(4, &[first]), Ok(3));
         assert_eq!(table.descriptors["6:4"].date_list, vec![second]);
@@ -641,5 +640,4 @@ mod tests {
         assert_eq!(table.replace_date_list(4, vec![first]), Ok(4));
         assert_eq!(table.descriptors["6:4"].date_list, vec![first]);
     }
-
 }
