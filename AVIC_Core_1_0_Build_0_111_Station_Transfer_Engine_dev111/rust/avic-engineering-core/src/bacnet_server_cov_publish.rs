@@ -155,9 +155,10 @@ impl BacnetCovDeliveryQueue {
 
     pub fn validate(&self) -> Result<(), BacnetCovQueueError> {
         if self.max_queue_size_per_endpoint == 0
-            || self.queues.values().any(|queue| {
-                queue.is_empty() || queue.len() > self.max_queue_size_per_endpoint
-            })
+            || self
+                .queues
+                .values()
+                .any(|queue| queue.is_empty() || queue.len() > self.max_queue_size_per_endpoint)
         {
             return Err(BacnetCovQueueError::InvalidCapacity);
         }
@@ -548,7 +549,10 @@ mod tests {
             subscription_revision: 1,
             station_generation: 4,
             subscriber,
-            monitored_object: BacnetObjectId { object_type: 2, instance: 7 },
+            monitored_object: BacnetObjectId {
+                object_type: 2,
+                instance: 7,
+            },
             monitored_property: BacnetCovPropertyReference::PRESENT_VALUE,
             confirmed_notifications: false,
             source_revision,
@@ -597,5 +601,4 @@ mod tests {
         assert_eq!(queue.queued_for(&other_endpoint), 0);
         queue.validate().unwrap();
     }
-
 }
