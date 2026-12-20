@@ -3,18 +3,9 @@
 #include <string.h>
 
 #include <jansson.h>
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#endif
-
 #include "bacnet/bacdef.h"
-#include "bacnet/bacstr.h"
 #include "bacnet/cov.h"
 #include "bacnet_server_cov_transport.h"
-#include "bacnet_server_cov_value_codec.h"
 #include "bacnet_server_cov_lease_codec.h"
 
 #define COV_WORKER_LEASE_MS 15000u
