@@ -4372,6 +4372,8 @@ async fn write_bacnet_point(
                 .and_then(serde_json::Value::as_bool)
                 != Some(true)
                 || payload.get("readback").is_none()
+                || payload.get("telemetry_delivery").and_then(serde_json::Value::as_str)
+                    != Some("ingress_admitted")
             {
                 return Err(ApiError::Unavailable);
             }
