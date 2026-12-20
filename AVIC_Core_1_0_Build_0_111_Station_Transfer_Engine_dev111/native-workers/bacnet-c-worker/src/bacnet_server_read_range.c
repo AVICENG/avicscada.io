@@ -244,7 +244,7 @@ static int encode_read_range_ack(
     }
 
     for (i = 0; i < record_count; ++i) {
-        uint8_t record_buffer[128];
+        uint8_t record_buffer[MAX_APDU];
         size_t record_length = 0;
         if (!encode_log_record(record_buffer, sizeof(record_buffer),
                 json_array_get(records, i), &record_length)) {
