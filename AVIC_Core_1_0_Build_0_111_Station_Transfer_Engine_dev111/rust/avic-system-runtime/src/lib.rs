@@ -2624,6 +2624,7 @@ impl WorkerSupervisor {
         frame: &CommandDispatchFrame,
         binding: &TrustedCommandBinding,
         reservation_sequence: u64,
+        now_monotonic_ns: u64,
         payload: serde_json::Value,
         timeout: Duration,
     ) -> Result<Vec<u8>, SupervisorError> {
@@ -2634,7 +2635,7 @@ impl WorkerSupervisor {
         };
         if reservation_sequence == 0
             || frame.command_id != frame.correlation_id
-            || frame.validate(binding, 0).is_err()
+            || frame.validate(binding, now_monotonic_ns).is_err()
             || frame.worker_id != id
             || timeout.is_zero()
             || timeout > Duration::from_secs(30)
