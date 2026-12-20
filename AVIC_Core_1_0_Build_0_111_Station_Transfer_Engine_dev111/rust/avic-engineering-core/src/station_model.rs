@@ -408,6 +408,8 @@ pub enum IdentityField {
     Manufacturer,
     Model,
     Firmware,
+    HardwareAddress,
+    ObjectIdentifier,
     VendorIdentifier,
     ProductIdentifier,
     ObjectName,
