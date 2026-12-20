@@ -2487,6 +2487,12 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
     return result;
 }
 
+static int probe_priority_array(
+    const discovery_entry_t *entry,
+    uint32_t object_type,
+    uint32_t object_instance,
+    unsigned timeout_ms);
+
 static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
 {
     json_int_t device_value, type_value, instance_value, property_value;
