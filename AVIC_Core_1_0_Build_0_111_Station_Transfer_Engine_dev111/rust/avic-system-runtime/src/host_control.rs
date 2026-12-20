@@ -2284,15 +2284,12 @@ fn run_bacnet_point_write_command(
         .reserve_command_before_dispatch(frame, trusted_binding)
         .map_err(|_| "station_runtime_command_reservation_failed")?;
 
-    run_bacnet_point_worker_command(
+    run_bacnet_point_worker_write_command(
         supervisor,
-        table,
-        installation_id,
-        project_id,
-        station_id,
-        driver_instance_id,
-        "write_point",
-        "write_result",
+        &worker_id,
+        &frame,
+        &trusted_binding,
+        reservation_sequence,
         serde_json::json!({
             "command_id": request_id,
             "reservation_sequence": reservation_sequence,
@@ -2305,8 +2302,91 @@ fn run_bacnet_point_write_command(
             "value": value,
             "timeout_ms": timeout_ms
         }),
-        Some((object_type, object_instance)),
+        (object_type, object_instance),
     )
+}
+
+fn run_bacnet_point_worker_write_command(
+    supervisor: &mut crate::WorkerSupervisor,
+    worker_id: &str,
+    frame: &CommandDispatchFrame,
+    trusted_binding: &TrustedCommandBinding,
+    reservation_sequence: u64,
+    worker_payload: Value,
+    expected_object: (u64, u64),
+) -> Result<Value, &'static str> {
+    let binding = supervisor
+        .runtime_binding(worker_id)
+        .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
+    if binding.generation != frame.generation
+        || binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+    {
+        return Err("bacnet_write_worker_generation_mismatch");
+    }
+    let command_timeout = bacnet_worker_command_timeout("write_point", &worker_payload);
+    let response_frame = supervisor
+        .request_authorized_bacnet_write(
+            worker_id,
+            frame,
+            trusted_binding,
+            reservation_sequence,
+            worker_payload.clone(),
+            command_timeout,
+        )
+        .map_err(|_| "bacnet_point_worker_command_failed")?;
+    let response = crate::ipc::IpcEnvelope::parse(&response_frame)
+        .map_err(|_| "bacnet_point_worker_response_invalid")?;
+    if response.kind != "write_result" {
+        return Err("bacnet_point_worker_rejected");
+    }
+    let payload = response.payload;
+    let command_id = worker_payload
+        .get("command_id")
+        .and_then(Value::as_str)
+        .ok_or("bacnet_write_command_id_missing")?;
+    let device_instance = worker_payload
+        .get("device_instance")
+        .and_then(Value::as_u64)
+        .ok_or("bacnet_write_device_missing")?;
+    let property_id = worker_payload
+        .get("property_id")
+        .and_then(Value::as_u64)
+        .ok_or("bacnet_write_property_missing")?;
+    let priority = worker_payload
+        .get("priority")
+        .and_then(Value::as_u64)
+        .ok_or("bacnet_write_priority_missing")?;
+    let value_kind = worker_payload
+        .get("value")
+        .and_then(|value| value.get("kind"))
+        .and_then(Value::as_str)
+        .ok_or("bacnet_write_value_kind_missing")?;
+    let readback = payload.get("readback");
+    if payload.get("command_id").and_then(Value::as_str) != Some(command_id)
+        || payload.get("reservation_sequence").and_then(Value::as_u64)
+            != Some(reservation_sequence)
+        || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
+        || payload.get("object_type").and_then(Value::as_u64) != Some(expected_object.0)
+        || payload.get("object_instance").and_then(Value::as_u64) != Some(expected_object.1)
+        || payload.get("property_id").and_then(Value::as_u64) != Some(property_id)
+        || payload.get("priority").and_then(Value::as_u64) != Some(priority)
+        || payload.get("acknowledged").and_then(Value::as_bool) != Some(true)
+        || readback.is_none_or(|value| {
+            value.get("value_type").and_then(Value::as_str) != Some(value_kind)
+                || value.get("value").is_none()
+        })
+        || !matches!(
+            payload.get("telemetry_delivery").and_then(Value::as_str),
+            Some("ingress_admitted" | "disabled" | "unmapped")
+        )
+    {
+        return Err("bacnet_write_result_invalid");
+    }
+    Ok(serde_json::json!({
+        "worker_id": worker_id,
+        "runtime_generation": binding.generation,
+        "result": payload
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
