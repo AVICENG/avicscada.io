@@ -2617,9 +2617,9 @@ impl WorkerSupervisor {
         self.request_worker_command_inner(id, kind, payload, timeout)
     }
 
-    /// The only Worker write dispatch entry: requires the typed command frame,
-    /// trusted active lease binding and a durable Station reservation sequence.
-    pub(crate) fn request_authorized_bacnet_write(
+    /// The only typed Worker write dispatch entry. The caller must first reserve
+    /// the exact frame in the Station command ledger and pass its sequence.
+    pub fn request_authorized_bacnet_write(
         &mut self,
         id: &str,
         frame: &CommandDispatchFrame,
