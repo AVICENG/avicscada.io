@@ -384,9 +384,9 @@ mod tests {
                             origin: DeviceOrigin::Unknown,
                             verified_identity: None,
                             port_id: None,
-}],
+                        }],
                         bacnet_ports: vec![],
-}],
+                    }],
                 }],
                 points: vec![
                     Point {
@@ -408,7 +408,7 @@ mod tests {
                         },
                         quality_semantics: QualitySemantics::ReportedBySource,
                         bacnet_proxy: None,
-},
+                    },
                     Point {
                         id: "occupied".into(),
                         name: "Occupied".into(),
@@ -423,10 +423,10 @@ mod tests {
                         owner: PointOwner::Virtual,
                         quality_semantics: QualitySemantics::NotProvidedBySource,
                         bacnet_proxy: None,
-},
+                    },
                 ],
                 bacnet_schedules: vec![],
-}],
+            }],
             discovery_inbox: vec![],
         };
         let services = StationServicesDocument {
