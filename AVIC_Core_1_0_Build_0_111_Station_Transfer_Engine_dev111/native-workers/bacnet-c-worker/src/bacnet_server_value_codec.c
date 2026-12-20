@@ -184,52 +184,62 @@ static int json_schedule_exception_encode(
         json_t *date = json_array_get(dates, date_index);
         const char *date_kind = json_is_object(date)
             ? json_string_value(json_object_get(date, "kind")) : NULL;
-        BACNET_SPECIAL_EVENT special = { 0 };
+        BACNET_SPECIAL_EVENT *special = calloc(1u, sizeof(*special));
         BACNET_APPLICATION_DATA_VALUE *app = calloc(1u, sizeof(*app));
         uint8_t encoded[MAX_APDU];
         size_t entry_index;
         int length;
-        if (!app) return -1;
+        if (!app || !special) {
+            free(app);
+            free(special);
+            return -1;
+        }
         if (!date_kind) {
             free(app);
+            free(special);
             return -1;
         }
         if (strcmp(date_kind, "calendar_entry") == 0) {
             if (!json_calendar_entry(json_object_get(date, "entry"),
-                    &special.period.calendarEntry)) {
+                    &special->period.calendarEntry)) {
                 free(app);
+                free(special);
                 return -1;
             }
-            special.periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY;
+            special->periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY;
         } else if (strcmp(date_kind, "calendar_reference") == 0) {
             json_t *instance = json_object_get(date, "instance");
             if (!json_is_integer(instance) || json_integer_value(instance) < 0 ||
                 json_integer_value(instance) > 4194303) {
                 free(app);
+                free(special);
                 return -1;
             }
-            special.periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE;
-            special.period.calendarReference.type = OBJECT_CALENDAR;
-            special.period.calendarReference.instance =
+            special->periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE;
+            special->period.calendarReference.type = OBJECT_CALENDAR;
+            special->period.calendarReference.instance =
                 (uint32_t)json_integer_value(instance);
         } else {
             free(app);
+            free(special);
             return -1;
         }
-        special.timeValues.TV_Count = (uint16_t)json_array_size(entries);
+        special->timeValues.TV_Count = (uint16_t)json_array_size(entries);
         for (entry_index = 0; entry_index < json_array_size(entries); ++entry_index) {
             if (!json_schedule_time_value(
                     json_array_get(entries, entry_index),
-                    &special.timeValues.Time_Values[entry_index])) {
+                    &special->timeValues.Time_Values[entry_index])) {
                 free(app);
+                free(special);
                 return -1;
             }
         }
-        special.priority = (uint8_t)priority;
+        special->priority = (uint8_t)priority;
         app->tag = BACNET_APPLICATION_TAG_SPECIAL_EVENT;
-        app->type.Special_Event = special;
+        app->type.Special_Event = *special;
         length = bacapp_encode_application_data(encoded, app);
         free(app);
+        free(special);
         if (length <= 0 || (size_t)length > capacity - used ||
             (size_t)length > sizeof(encoded)) return -1;
         memcpy(buffer + used, encoded, (size_t)length);
