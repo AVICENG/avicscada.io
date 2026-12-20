@@ -165,7 +165,7 @@ enum Command {
         binding: TrustedWorkerIngressBinding,
         response: SyncSender<Result<BacnetServerRpcResponse, StationDataPlaneError>>,
     },
-    ReserveCommand {
+    Reserve {
         frame: CommandDispatchFrame,
         binding: TrustedCommandBinding,
         response: SyncSender<Result<u64, StationDataPlaneError>>,
@@ -473,7 +473,7 @@ impl StationRuntimeControlClient {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::ReserveCommand {
+        self.enqueue_command(Command::Reserve {
             frame,
             binding,
             response: response_tx,
@@ -1539,7 +1539,7 @@ fn run_owner(
                     points,
                 });
             }
-            Command::ReserveCommand {
+            Command::Reserve {
                 frame,
                 binding,
                 response,
