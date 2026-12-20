@@ -223,6 +223,30 @@ impl BacnetCovDeliveryQueue {
         Some(lease)
     }
 
+    /// Claim the next eligible notification across all subscriber endpoints.
+    /// Iteration is deterministic (endpoint key order, then queue order) and
+    /// keeps the queue's existing retry and lease invariants.
+    pub fn claim_next_any(
+        &mut self,
+        now_ms: u64,
+        lease_ms: u64,
+    ) -> Option<BacnetCovDeliveryLease> {
+        if lease_ms == 0 {
+            return None;
+        }
+        self.requeue_expired(now_ms);
+        let subscriber = self.queues.values().find_map(|queue| {
+            queue.iter().find_map(|candidate| {
+                let ready = self
+                    .retry_state
+                    .get(&Self::retry_key(candidate))
+                    .is_none_or(|retry| retry.not_before_ms <= now_ms);
+                ready.then(|| candidate.subscriber.clone())
+            })
+        })?;
+        self.claim_next(&subscriber, now_ms, lease_ms)
+    }
+
     /// Borrow the candidate held by an active lease without releasing it.
     /// Station validates/commits delivery state before calling `complete`, so
     /// an acknowledgement bookkeeping error cannot silently lose the lease.
