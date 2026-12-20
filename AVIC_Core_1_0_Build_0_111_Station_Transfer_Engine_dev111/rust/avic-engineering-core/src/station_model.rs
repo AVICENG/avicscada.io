@@ -822,7 +822,10 @@ pub fn validate_station_document(
                     .description
                     .as_ref()
                     .is_some_and(|value| value.len() > 4096 || value.chars().any(char::is_control))
-                || calendar.entries.iter().any(|value| !valid_bacnet_calendar_entry(value))
+                || calendar
+                    .entries
+                    .iter()
+                    .any(|value| !valid_bacnet_calendar_entry(value))
                 || serde_json::to_vec(&calendar.entries)
                     .map_or(true, |bytes| bytes.len() > 1_048_576)
             {
