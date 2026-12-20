@@ -155,7 +155,7 @@ pub fn evaluate_cov_change(
                 subscription_key: key.clone(),
                 subscription_revision: subscription.revision,
                 station_generation: subscription.station_generation,
-                subscriber: subscription.subscriber,
+                subscriber: subscription.subscriber.clone(),
                 monitored_object: subscription.monitored_object,
                 monitored_property: subscription.monitored_property,
                 confirmed_notifications: subscription.confirmed_notifications,
