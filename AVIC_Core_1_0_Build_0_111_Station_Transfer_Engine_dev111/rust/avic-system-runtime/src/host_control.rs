@@ -4580,6 +4580,61 @@ mod tests {
             Err(HostControlError::InvalidPayload)
         );
 
+        let write_point = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-point-write-01",
+            "operation": "write_bacnet_point",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-ip-main",
+                "device_instance": 123,
+                "object_type": 1,
+                "object_instance": 1000,
+                "property_id": 85,
+                "array_index": u32::MAX,
+                "priority": 16,
+                "value": { "kind": "real", "value": 27.5 },
+                "timeout_ms": 10000
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&write_point).unwrap())
+            .expect("bounded BACnet WriteProperty request");
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::WriteBacnetPoint {
+                device_instance: 123,
+                object_type: 1,
+                object_instance: 1000,
+                property_id: 85,
+                array_index,
+                priority: 16,
+                timeout_ms: 10000,
+                ..
+            } if array_index == u64::from(u32::MAX)
+        ));
+        let mut invalid_write = write_point.clone();
+        invalid_write["payload"]["priority"] = Value::from(0);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid_write).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut input_write = write_point.clone();
+        input_write["payload"]["object_type"] = Value::from(0);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&input_write).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut mismatched_value = write_point;
+        mismatched_value["payload"]["value"] =
+            serde_json::json!({ "kind": "boolean", "value": true });
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&mismatched_value).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
         let poll_batch = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
             "version": HOST_CONTROL_MUTATION_VERSION,
