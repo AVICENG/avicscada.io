@@ -181,10 +181,13 @@ mstp_uart_status_t mstp_uart_read_exact_timeout(
 }
 
 mstp_uart_status_t mstp_uart_write_all(
-    mstp_uart_t *uart, const uint8_t *buffer, size_t length, uint32_t timeout_ms)
+    mstp_uart_t *uart, const uint8_t *buffer, size_t length,
+    uint32_t timeout_ms, size_t *bytes_written)
 {
     int64_t now, deadline;
     size_t offset = 0u;
+    if (bytes_written) *bytes_written = 0u;
+    if (!bytes_written) return MSTP_UART_INVALID_ARGUMENT;
     if (!uart || uart->fd < 0) return MSTP_UART_INVALID_HANDLE;
     if (!buffer && length != 0u) return MSTP_UART_INVALID_ARGUMENT;
     if (length == 0u) return MSTP_UART_OK;
@@ -194,13 +197,18 @@ mstp_uart_status_t mstp_uart_write_all(
     while (offset < length) {
         ssize_t count;
         mstp_uart_status_t status = wait_fd(uart->fd, POLLOUT, deadline);
-        if (status != MSTP_UART_OK) return status;
+        if (status != MSTP_UART_OK) {
+            *bytes_written = offset;
+            return status;
+        }
         count = write(uart->fd, buffer + offset, length - offset);
-        if (count > 0) { offset += (size_t)count; continue; }
-        if (count == 0) return MSTP_UART_DISCONNECTED;
+        if (count > 0) { offset += (size_t)count; *bytes_written = offset; continue; }
+        if (count == 0) { *bytes_written = offset; return MSTP_UART_DISCONNECTED; }
         if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+        *bytes_written = offset;
         return errno_status(errno);
     }
+    *bytes_written = offset;
     return MSTP_UART_OK;
 }
 
