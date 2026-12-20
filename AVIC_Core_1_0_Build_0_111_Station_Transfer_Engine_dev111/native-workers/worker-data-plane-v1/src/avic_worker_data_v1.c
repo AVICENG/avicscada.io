@@ -62,7 +62,9 @@ static avic_worker_frame_status validate_fields(
     if (kind != AVIC_WORKER_HELLO && generation == 0)
         return AVIC_WORKER_FRAME_INVALID_GENERATION;
     if ((kind == AVIC_WORKER_TELEMETRY_BATCH || kind == AVIC_WORKER_BACNET_SERVER_REQUEST
-         || kind == AVIC_WORKER_BACNET_SERVER_RESPONSE) && sequence == 0)
+         || kind == AVIC_WORKER_BACNET_SERVER_RESPONSE
+         || kind == AVIC_WORKER_BACNET_COV_DELIVERY_REQUEST
+         || kind == AVIC_WORKER_BACNET_COV_DELIVERY_RESPONSE) && sequence == 0)
         return AVIC_WORKER_FRAME_INVALID_SEQUENCE;
     if ((kind == AVIC_WORKER_HELLO || kind == AVIC_WORKER_READY)
         && payload_length != 0)
