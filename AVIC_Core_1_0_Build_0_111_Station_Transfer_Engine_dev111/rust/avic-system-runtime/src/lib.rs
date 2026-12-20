@@ -9,9 +9,8 @@ pub mod ai_point_context;
 pub mod command_admission;
 pub mod command_channel;
 pub mod command_ledger;
-// The authenticated command lane is deliberately staged but not reachable from the
-// public Command Gateway yet. Keep its implementation compiled and tested without
-// treating this incomplete integration seam as a production dispatch API.
+// Physical BACnet writes enter only through Host Control after durable Station
+// reservation; WorkerSupervisor keeps ordinary protocol commands read-only.
 pub mod bacnet_server_dispatch;
 /// Typed BACnet server APDU request/response RPC envelope and fencing.
 pub mod bacnet_server_rpc;
