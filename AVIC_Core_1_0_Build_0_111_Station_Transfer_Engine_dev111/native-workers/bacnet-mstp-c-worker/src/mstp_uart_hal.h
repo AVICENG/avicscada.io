@@ -49,7 +49,8 @@ mstp_uart_status_t mstp_uart_write_all(
     mstp_uart_t *uart,
     const uint8_t *buffer,
     size_t length,
-    uint32_t timeout_ms);
+    uint32_t timeout_ms,
+    size_t *bytes_written);
 
 /*
  * Wait until the OS serial driver's output queue is empty, bounded by timeout.
