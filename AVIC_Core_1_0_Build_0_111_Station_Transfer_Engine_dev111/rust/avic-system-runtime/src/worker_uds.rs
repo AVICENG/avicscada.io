@@ -2961,6 +2961,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    #[ignore = "requires pinned BACnet/IP simulator and real C Worker"]
     fn real_bacnet_ip_readproperty_updates_station_point_runtime() {
         use crate::control_sync::BindingDescriptor;
         use crate::driver_admission::{
