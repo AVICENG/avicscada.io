@@ -43,8 +43,7 @@ use avic_engineering_core::bacnet_server_cov::{
 use avic_engineering_core::bacnet_server_cov_publish::{
     acknowledge_cov_delivery, evaluate_cov_change, BacnetCovDeliveryCandidate,
     BacnetCovDeliveryLease, BacnetCovDeliveryQueue, BacnetCovPublishError,
-    BacnetCovPublisherStateTable,
-    BacnetCovQueueError, BacnetCovSourceSnapshot,
+    BacnetCovPublisherStateTable, BacnetCovQueueError, BacnetCovSourceSnapshot,
 };
 use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryBufferStatus, BacnetHistoryError, BacnetHistoryReadRangeAck,
@@ -1727,10 +1726,13 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        while let Some(lease) = self.bacnet_cov_delivery_queue.claim_next(
-            subscriber, now_monotonic_ms, lease_ms,
-        ) {
-            let current = self.bacnet_cov_subscriptions.get(&lease.candidate.subscription_key);
+        while let Some(lease) =
+            self.bacnet_cov_delivery_queue
+                .claim_next(subscriber, now_monotonic_ms, lease_ms)
+        {
+            let current = self
+                .bacnet_cov_subscriptions
+                .get(&lease.candidate.subscription_key);
             if current.is_some_and(|subscription| {
                 subscription.revision == lease.candidate.subscription_revision
                     && subscription.station_generation == self.generation
@@ -1773,14 +1775,12 @@ impl StationRuntime {
     }
 
     /// Failed transport returns the same source revision to pending delivery.
-    pub fn fail_bacnet_cov_delivery(
-        &mut self,
-        delivery_id: u64,
-    ) -> Result<(), StationCovError> {
+    pub fn fail_bacnet_cov_delivery(&mut self, delivery_id: u64) -> Result<(), StationCovError> {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        self.bacnet_cov_delivery_queue.return_failed(delivery_id)
+        self.bacnet_cov_delivery_queue
+            .return_failed(delivery_id)
             .ok_or(StationCovError::Queue(BacnetCovQueueError::Full))?;
         Ok(())
     }
@@ -1794,7 +1794,9 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
-        Ok(self.bacnet_cov_delivery_queue.requeue_expired(now_monotonic_ms))
+        Ok(self
+            .bacnet_cov_delivery_queue
+            .requeue_expired(now_monotonic_ms))
     }
 
     /// Advance the COV baseline only after the C Worker reports successful
