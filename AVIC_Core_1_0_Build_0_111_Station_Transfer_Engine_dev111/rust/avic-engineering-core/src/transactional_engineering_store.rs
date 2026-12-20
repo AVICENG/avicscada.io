@@ -81,6 +81,8 @@ pub struct PhysicalPointCandidate {
     /// Protocol-native object/register/property reference, never a live value.
     pub source_binding: String,
     pub quality_semantics: QualitySemantics,
+    /// Read/write authority is set only by a protocol-specific, live capability check.
+    pub access: PointAccess,
     /// Present only for BACnet candidates; copied into the canonical Point ProxyExt.
     pub bacnet_proxy: Option<BacnetProxyExt>,
 }
@@ -1178,8 +1180,12 @@ impl TransactionalEngineeringStore {
                 name: candidate.name.clone(),
                 revision: 1,
                 value_type: candidate.value_type.clone(),
-                direction: PointDirection::Input,
-                access: PointAccess::ReadOnly,
+                direction: match candidate.access {
+                    PointAccess::ReadOnly => PointDirection::Input,
+                    PointAccess::WriteOnly => PointDirection::Output,
+                    PointAccess::ReadWrite => PointDirection::Bidirectional,
+                },
+                access: candidate.access,
                 owner: PointOwner::Physical {
                     network_id: batch.network_id.clone(),
                     driver_id: batch.driver_id.clone(),
