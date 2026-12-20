@@ -3819,7 +3819,7 @@ impl HostControlRequest {
                     || object_instance > 4_194_302
                     || property_id != 85
                     || array_index != u64::from(u32::MAX)
-                    || !(1..=16).contains(&priority)
+                    || priority != 16
                     || !valid_value
                     || value.as_object().is_none_or(|fields| fields.len() != 2)
                 {
