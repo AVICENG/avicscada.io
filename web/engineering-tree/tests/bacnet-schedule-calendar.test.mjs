@@ -33,8 +33,8 @@ test("Calendar import candidate keeps Device identity and Niagara name/descripti
 test("Schedule import selects referenced Calendars and skips existing Station nodes", () => {
   const scheduleDetails = {
     exception_events: [
-      { period: { kind: "calendar_reference", value: { object_type: 6, instance: 4 } } },
-      { period: { kind: "calendar_reference", value: { object_type: 6, instance: 5 } } },
+      { typed_value: { value: { period: { kind: "calendar_reference", value: { object_type: 6, instance: 4 } } } } },
+      { typed_value: { value: { period: { kind: "calendar_reference", value: { object_type: 6, instance: 5 } } } } },
       { period: { kind: "date_range", value: { start: {}, end: {} } } },
     ],
   };
@@ -64,7 +64,7 @@ test("Schedule import selects referenced Calendars and skips existing Station no
 test("Schedule import refuses unresolved or incomplete CalendarReference discovery", () => {
   const scheduleDetails = {
     exception_events: [
-      { period: { kind: "calendar_reference", value: { object_type: 6, instance: 99 } } },
+      { typed_value: { value: { period: { kind: "calendar_reference", value: { object_type: 6, instance: 99 } } } } },
     ],
   };
   assert.throws(
@@ -92,7 +92,7 @@ test("Schedule import rejects malformed CalendarReference object identifiers", (
     assert.throws(
       () => bacnetScheduleCalendarCandidates(context, {
         exception_events: [
-          { period: { kind: "calendar_reference", value } },
+          { typed_value: { value: { period: { kind: "calendar_reference", value } } } },
         ],
       }, { complete: true, payload: { objects: [calendar] } }),
       /invalid CalendarReference/,
