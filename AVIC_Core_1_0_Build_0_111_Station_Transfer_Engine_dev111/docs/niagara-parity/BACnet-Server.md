@@ -403,7 +403,7 @@ The envelope deliberately contains no principal ID, Station ID, generation, leas
 
 ### Confirmed C Worker integration gap — inspected, not assumed
 
-At the current BACnet Worker source, startup registers client-side confirmed-ACK callbacks for outbound ReadProperty, ReadPropertyMultiple and ReadRange requests. It does not register inbound confirmed-service request handlers for ReadProperty, RPM, WriteProperty, WPM, SubscribeCOV or ReadRange. The existing Worker therefore remains a BACnet client/engineering discovery transport, not a BACnet Server APDU endpoint.
+The BACnet Worker is not merely an outbound client: `start_stack()` calls `avic_bacnet_server_file_service_register()`, which installs inbound confirmed handlers for ReadProperty, ReadPropertyMultiple, WriteProperty, WritePropertyMultiple, AtomicReadFile, AtomicWriteFile and ReadRange. `main.c` additionally installs outbound confirmed-ACK handlers for client ReadProperty/RPM/ReadRange transactions. SubscribeCOV, server-side COV notification transmission and EventNotification/alarm transport are not registered yet; those remain distinct server work.
 
 The pinned upstream BACnet stack exposes server handlers, but its stock ReadProperty and WritePropertyMultiple implementations call the stack's Device_Read_Property / Device_Write_Property functions directly. AVIC must not wire those stock callbacks as-is: that would put object resolution or command mutation inside the C stack and bypass the Rust-owned Station model, authorization, priority arbitration and audit gate. The correct integration is a BACnet-only server callback/IPC adapter: decode the confirmed request in C, submit a bounded typed request to Rust with trusted session context bound outside the APDU, receive a typed result/error, then encode the corresponding BACnet ACK/Error in C. No C-side fallback may serve a local duplicate object database.
 
@@ -622,8 +622,7 @@ as one durable unit.
 - Added the ReadRange BACnet Server RPC service to the Rust Station dispatcher.
 - The dispatcher accepts the typed Niagara Log Export request shape (TrendLog 20 / TrendLogMultiple 27; by position, sequence or time), resolves only against an explicitly attached Station-owned history runtime table, and returns the typed bounded ACK record set.
 - Unknown log objects map to BACnet OBJECT/31. Invalid request encoding is rejected; unavailable history runtime and internal buffer failures fail closed.
-- The builder contract explicitly requires the caller to materialize buffers from the validated Log Export table and feed them from generation-checked Station history commits. This commit does not invent a history source or claim that this bridge is already wired at production startup.
-- C Worker ReadRange APDU decode/encode, real Station history ingestion, and independent-client interoperability remain outstanding.
+- The Station Runtime owns the generation-checked history table and accepts records only through its configured history bindings. The C Worker registers the inbound ReadRange APDU handler at stack startup and forwards decoded requests to this Rust Station dispatch boundary. Production sampler scheduling, durable archive recovery and independent-client interoperability remain open.
 
 ## ReadRange wire-semantics correction
 
@@ -636,7 +635,7 @@ as one durable unit.
 
 ## ReadRange APDU/RPC bridge
 
-- The BACnet C Worker now registers a confirmed ReadRange handler alongside AtomicReadFile and AtomicWriteFile. It decodes the request with the pinned BACnet Stack codec and sends a typed `read_range` RPC to the Rust Station dispatcher.
+- The BACnet C Worker registers inbound confirmed handlers for ReadProperty, ReadPropertyMultiple, WriteProperty, WritePropertyMultiple, AtomicReadFile, AtomicWriteFile and ReadRange from `avic_bacnet_server_file_service_register()` during stack startup. It decodes each APDU, forwards a typed request through the Station RPC publisher and encodes the Rust-authorized response. This is separate from the outbound client ACK handlers also registered by `main.c`.
 - For ByPosition/ByTime, Rust sets FIRST_ITEM/LAST_ITEM when any selected record matches the history database's first/last timestamp, matching Niagara's per-record boundary checks (not merely the first/last vector element). The internal sequence cursor uses different flags: FIRST_ITEM only when its first found sequence exactly equals the requested cursor; LAST_ITEM only when the cursor is exhausted. C preserves these flags for complete records, sets MORE_ITEMS when the next complete record exceeds the APDU budget, clears LAST_ITEM on truncation, and clears both boundary flags when zero records fit.
 - C encodes TrendLog (object type 20) LogRecord values using the BACnet LogRecord wire structure: context DateTime [0], LogDatum [1], optional StatusFlags [2]. The supported primitive Datum variants are Null, Boolean, Real, Enumerated, Unsigned and Signed.
 - This bridge deliberately fails closed for TrendLogMultiple (27): its distinct BACnet LogMultipleRecord/reference structure is not approximated by a TrendLog LogRecord. TrendLogMultiple returns a Services/Other error until its reference/value sequence is implemented. TrendLog Text Datum is supported as the BACnet LogDatum ANY [10] choice containing an application CharacterString.
