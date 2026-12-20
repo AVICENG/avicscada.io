@@ -34,6 +34,17 @@ fn ioerr(op: &'static str, error: std::io::Error) -> BacnetCovDeliveryStoreError
     BacnetCovDeliveryStoreError::Io(op, error)
 }
 
+fn remaining_lifetime_ms(
+    expires_at_monotonic_ms: u64,
+    saved_monotonic_ms: u64,
+    saved_wall_unix_ms: u64,
+    now_wall_unix_ms: u64,
+) -> u64 {
+    expires_at_monotonic_ms
+        .saturating_sub(saved_monotonic_ms)
+        .saturating_sub(now_wall_unix_ms.saturating_sub(saved_wall_unix_ms))
+}
+
 fn wall_clock_unix_ms() -> Result<u64, BacnetCovDeliveryStoreError> {
     let duration = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -167,10 +178,12 @@ impl BacnetCovDeliveryJournalStore {
             for (key, subscription) in subscriptions.subscriptions.iter_mut() {
                 subscription.renewed_at_monotonic_ms = now_monotonic_ms;
                 if let Some(deadline) = subscription.expires_at_monotonic_ms {
-                    let saved_remaining =
-                        deadline.saturating_sub(record.saved_monotonic_ms);
-                    let downtime = now_wall_unix_ms.saturating_sub(record.saved_wall_unix_ms);
-                    let remaining = saved_remaining.saturating_sub(downtime);
+                    let remaining = remaining_lifetime_ms(
+                        deadline,
+                        record.saved_monotonic_ms,
+                        record.saved_wall_unix_ms,
+                        now_wall_unix_ms,
+                    );
                     if remaining == 0 {
                         expired_keys.push(key.clone());
                     } else {
@@ -279,6 +292,15 @@ mod tests {
             "avic-cov-journal-{}-{nonce}.wal",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn subscription_lifetime_expires_during_station_downtime() {
+        assert_eq!(remaining_lifetime_ms(120_000, 1_000, 10_000, 70_000), 61_000);
+        assert_eq!(remaining_lifetime_ms(120_000, 1_000, 10_000, 130_000), 0);
+        // A backwards wall-clock adjustment never extends beyond the
+        // remaining duration recorded at the last durable checkpoint.
+        assert_eq!(remaining_lifetime_ms(120_000, 1_000, 70_000, 10_000), 119_000);
     }
 
     #[test]
