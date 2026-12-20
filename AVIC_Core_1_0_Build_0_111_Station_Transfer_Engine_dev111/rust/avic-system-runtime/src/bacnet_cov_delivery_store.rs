@@ -533,14 +533,20 @@ mod tests {
                 BacnetCovDeliveryJournalStore::open(&path, "station-a", 9),
                 Err(BacnetCovDeliveryStoreError::LockUnavailable)
             ));
+            let legacy_reader = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+            assert!(FileExt::try_lock_exclusive(&legacy_reader).is_err());
+            drop(legacy_reader);
+
             store.compact().unwrap();
             let after = fs::metadata(&path).unwrap().len();
             assert!(after < before);
-            // The sidecar lock remains held even though the journal inode changed.
+            // Both the sidecar and replacement inode remain exclusively locked.
             assert!(matches!(
                 BacnetCovDeliveryJournalStore::open(&path, "station-a", 10),
                 Err(BacnetCovDeliveryStoreError::LockUnavailable)
             ));
+            let legacy_reader = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+            assert!(FileExt::try_lock_exclusive(&legacy_reader).is_err());
         }
         {
             let (_store, recovered) =
