@@ -1,0 +1,252 @@
+#include "bacnet_server_cov_transport.h"
+
+#include <string.h>
+
+#include "bacnet/apdu.h"
+#include "bacnet/basic/service/h_apdu.h"
+#include "bacnet/basic/tsm/tsm.h"
+#include "bacnet/datalink/datalink.h"
+#include "bacnet_server_cov_apdu.h"
+
+#define COV_TRANSPORT_MAX_TRACKED 128u
+#define COV_TRANSPORT_MAX_PACKET MAX_MPDU
+
+typedef struct {
+    int active;
+    uint8_t invoke_id;
+    uint64_t delivery_id;
+    BACNET_ADDRESS destination;
+} pending_delivery_t;
+
+static pending_delivery_t pending[COV_TRANSPORT_MAX_TRACKED];
+static avic_bacnet_cov_transport_event_t events[COV_TRANSPORT_MAX_TRACKED];
+static size_t event_head;
+static size_t event_count;
+
+static int same_address(const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
+{
+    if (!left || !right || left->len > MAX_MAC_LEN || right->len > MAX_MAC_LEN ||
+        left->mac_len > MAX_MAC_LEN || right->mac_len > MAX_MAC_LEN) {
+        return 0;
+    }
+    return left->net == right->net && left->len == right->len &&
+        left->mac_len == right->mac_len &&
+        memcmp(left->adr, right->adr, left->len) == 0 &&
+        memcmp(left->mac, right->mac, left->mac_len) == 0;
+}
+
+static size_t pending_count(void)
+{
+    size_t count = 0u;
+    for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
+        if (pending[i].active) ++count;
+    }
+    return count;
+}
+
+static int push_event(uint64_t delivery_id, uint8_t invoke_id,
+                      avic_bacnet_cov_transport_result_t result, uint8_t reason)
+{
+    if (event_count >= COV_TRANSPORT_MAX_TRACKED) return 0;
+    size_t tail = (event_head + event_count) % COV_TRANSPORT_MAX_TRACKED;
+    events[tail].delivery_id = delivery_id;
+    events[tail].invoke_id = invoke_id;
+    events[tail].result = result;
+    events[tail].reason = reason;
+    ++event_count;
+    return 1;
+}
+
+static pending_delivery_t *find_pending(
+    const BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    if (!source || invoke_id == 0u) return NULL;
+    for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
+        if (pending[i].active && pending[i].invoke_id == invoke_id &&
+            same_address(&pending[i].destination, source)) {
+            return &pending[i];
+        }
+    }
+    return NULL;
+}
+
+static void finish_pending(
+    pending_delivery_t *delivery,
+    avic_bacnet_cov_transport_result_t result,
+    uint8_t reason)
+{
+    if (!delivery || !delivery->active) return;
+    if (push_event(delivery->delivery_id, delivery->invoke_id, result, reason)) {
+        memset(delivery, 0, sizeof(*delivery));
+    }
+}
+
+int avic_bacnet_cov_transport_send(
+    const BACNET_ADDRESS *destination,
+    BACNET_MESSAGE_PRIORITY priority,
+    int confirmed,
+    uint64_t delivery_id,
+    const BACNET_COV_DATA *notification)
+{
+    uint8_t packet[COV_TRANSPORT_MAX_PACKET];
+    uint8_t apdu[COV_TRANSPORT_MAX_PACKET];
+    BACNET_ADDRESS local_address = { 0 };
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    int npdu_length;
+    int apdu_length;
+    int bytes_sent;
+
+    if (!destination || !notification || delivery_id == 0u ||
+        (confirmed != 0 && confirmed != 1) ||
+        destination->mac_len == 0u || destination->mac_len > MAX_MAC_LEN ||
+        event_count + pending_count() >= COV_TRANSPORT_MAX_TRACKED) {
+        return 0;
+    }
+
+    uint8_t invoke_id = 0u;
+    pending_delivery_t *slot = NULL;
+    if (confirmed) {
+        for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
+            if (!pending[i].active) {
+                slot = &pending[i];
+                break;
+            }
+        }
+        if (!slot) return 0;
+        invoke_id = tsm_next_free_invokeID();
+        if (invoke_id == 0u) return 0;
+    }
+
+    if (confirmed) {
+        apdu_length = avic_bacnet_cov_encode_notification(
+            apdu, sizeof(apdu), 1, invoke_id, notification);
+    } else {
+        apdu_length = avic_bacnet_cov_encode_notification(
+            apdu, sizeof(apdu), 0, 0u, notification);
+    }
+    if (apdu_length <= 0 || (size_t)apdu_length > sizeof(packet) - 32u) {
+        if (invoke_id != 0u) tsm_free_invoke_id(invoke_id);
+        return 0;
+    }
+
+    datalink_get_my_address(&local_address);
+    npdu_encode_npdu_data(&npdu_data, confirmed != 0, priority);
+    npdu_length = npdu_encode_pdu(
+        packet, (BACNET_ADDRESS *)destination, &local_address, &npdu_data);
+    if (npdu_length <= 0 ||
+        (size_t)npdu_length + (size_t)apdu_length > sizeof(packet)) {
+        if (invoke_id != 0u) tsm_free_invoke_id(invoke_id);
+        return 0;
+    }
+    memcpy(packet + npdu_length, apdu, (size_t)apdu_length);
+
+    if (confirmed) {
+        slot->active = 1;
+        slot->invoke_id = invoke_id;
+        slot->delivery_id = delivery_id;
+        slot->destination = *destination;
+        tsm_set_confirmed_unsegmented_transaction(
+            invoke_id, destination, &npdu_data, apdu, (uint16_t)apdu_length);
+    }
+
+    bytes_sent = datalink_send_pdu(
+        (BACNET_ADDRESS *)destination, &npdu_data, packet,
+        (uint16_t)((size_t)npdu_length + (size_t)apdu_length));
+    if (bytes_sent <= 0) {
+        if (confirmed) {
+            memset(slot, 0, sizeof(*slot));
+            tsm_free_invoke_id(invoke_id);
+        }
+        return 0;
+    }
+
+    if (!confirmed) {
+        return push_event(delivery_id, 0u,
+            AVIC_BACNET_COV_TRANSPORT_COMPLETE, 0u);
+    }
+    return 1;
+}
+
+void avic_bacnet_cov_transport_simple_ack(
+    const BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    pending_delivery_t *delivery = find_pending(source, invoke_id);
+    if (delivery) finish_pending(
+        delivery, AVIC_BACNET_COV_TRANSPORT_COMPLETE, 0u);
+}
+
+void avic_bacnet_cov_transport_failure(
+    const BACNET_ADDRESS *source, uint8_t invoke_id, uint8_t reason)
+{
+    pending_delivery_t *delivery = find_pending(source, invoke_id);
+    if (delivery) finish_pending(
+        delivery, AVIC_BACNET_COV_TRANSPORT_FAILED, reason);
+}
+
+void avic_bacnet_cov_transport_tick(void)
+{
+    for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
+        if (pending[i].active &&
+            tsm_invoke_id_failed(pending[i].invoke_id)) {
+            uint8_t invoke_id = pending[i].invoke_id;
+            finish_pending(&pending[i], AVIC_BACNET_COV_TRANSPORT_FAILED, 0xffu);
+            if (!tsm_invoke_id_free(invoke_id)) tsm_free_invoke_id(invoke_id);
+        }
+    }
+}
+
+int avic_bacnet_cov_transport_take_event(
+    avic_bacnet_cov_transport_event_t *event)
+{
+    if (!event || event_count == 0u) return 0;
+    *event = events[event_head];
+    memset(&events[event_head], 0, sizeof(events[event_head]));
+    event_head = (event_head + 1u) % COV_TRANSPORT_MAX_TRACKED;
+    --event_count;
+    return 1;
+}
+
+
+#ifdef AVIC_BACNET_COV_TRANSPORT_TESTING
+int avic_bacnet_cov_transport_test_track(
+    const BACNET_ADDRESS *destination, uint8_t invoke_id, uint64_t delivery_id)
+{
+    if (!destination || invoke_id == 0u || delivery_id == 0u ||
+        event_count + pending_count() >= COV_TRANSPORT_MAX_TRACKED) {
+        return 0;
+    }
+    for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
+        if (!pending[i].active) {
+            pending[i].active = 1;
+            pending[i].invoke_id = invoke_id;
+            pending[i].delivery_id = delivery_id;
+            pending[i].destination = *destination;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int avic_bacnet_cov_transport_test_push_event(uint64_t delivery_id)
+{
+    return push_event(delivery_id, 0u, AVIC_BACNET_COV_TRANSPORT_COMPLETE, 0u);
+}
+
+size_t avic_bacnet_cov_transport_test_pending_count(void)
+{
+    return pending_count();
+}
+#endif
+
+void avic_bacnet_cov_transport_reset(void)
+{
+    for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
+        if (pending[i].active && !tsm_invoke_id_free(pending[i].invoke_id)) {
+            tsm_free_invoke_id(pending[i].invoke_id);
+        }
+    }
+    memset(pending, 0, sizeof(pending));
+    memset(events, 0, sizeof(events));
+    event_head = 0u;
+    event_count = 0u;
+}
