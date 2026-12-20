@@ -2844,17 +2844,13 @@ async fn import_bacnet_schedule(
         };
         let mut calendars: Vec<BacnetCalendar> = Vec::with_capacity(request.calendars.len());
         for candidate in &request.calendars {
-            let binding = BacnetCalendarImportBinding {
-                driver_id: driver_id.clone(),
-                device_id: schedule.device_id.clone(),
-                device_instance: request.device_instance,
-                object_instance: candidate.object_instance,
-            };
             let mut accumulator = BacnetCalendarImportAccumulator::new(
-                binding,
-                candidate.calendar_id.clone(),
+                BacnetScheduleImportBinding {
+                    device_instance: request.device_instance,
+                    object_type: 6,
+                    object_instance: candidate.object_instance,
+                },
                 candidate.calendar_name.clone(),
-                1,
                 candidate.description.clone(),
             )
             .map_err(|_| ApiError::BadRequest("Invalid BACnet Calendar import identity"))?;
@@ -2906,7 +2902,26 @@ async fn import_bacnet_schedule(
             if !complete {
                 return Err(ApiError::Unavailable);
             }
-            calendars.push(accumulator.finish().map_err(|_| ApiError::Unavailable)?);
+            let imported = accumulator.finish().map_err(|_| ApiError::Unavailable)?;
+            let entries = imported
+                .entries
+                .iter()
+                .map(|entry| serde_json::json!({
+                    "value_type": "calendar_entry",
+                    "value": entry.to_worker_value()
+                }))
+                .collect();
+            calendars.push(BacnetCalendar {
+                id: candidate.calendar_id.clone(),
+                name: imported.object_name,
+                revision: 1,
+                driver_id: driver_id.clone(),
+                device_id: schedule.device_id.clone(),
+                device_instance: request.device_instance,
+                object_instance: candidate.object_instance,
+                description: imported.description,
+                entries,
+            });
         }
         let accepted = BacnetScheduleCalendarAcceptanceBatch {
             project_id: project_id.clone(),
@@ -3054,18 +3069,14 @@ async fn import_bacnet_calendar(
         {
             return Err(ApiError::Conflict);
         }
-        let binding = BacnetCalendarImportBinding {
-            driver_id: driver_id.clone(),
-            device_id: request.device_id.clone(),
-            device_instance: request.device_instance,
-            object_instance: request.object_instance,
-        };
         let mut accumulator = BacnetCalendarImportAccumulator::new(
-            binding,
-            request.calendar_id,
-            request.calendar_name,
-            1,
-            request.description,
+            BacnetScheduleImportBinding {
+                device_instance: request.device_instance,
+                object_type: 6,
+                object_instance: request.object_instance,
+            },
+            request.calendar_name.clone(),
+            request.description.clone(),
         )
         .map_err(|_| ApiError::BadRequest("Invalid BACnet Calendar import identity"))?;
         let mut offset = 0u32;
@@ -3126,7 +3137,26 @@ async fn import_bacnet_calendar(
         if !complete {
             return Err(ApiError::Unavailable);
         }
-        let calendar = accumulator.finish().map_err(|_| ApiError::Unavailable)?;
+        let imported = accumulator.finish().map_err(|_| ApiError::Unavailable)?;
+        let entries = imported
+            .entries
+            .iter()
+            .map(|entry| serde_json::json!({
+                "value_type": "calendar_entry",
+                "value": entry.to_worker_value()
+            }))
+            .collect();
+        let calendar = BacnetCalendar {
+            id: request.calendar_id,
+            name: imported.object_name,
+            revision: 1,
+            driver_id: driver_id.clone(),
+            device_id: request.device_id.clone(),
+            device_instance: request.device_instance,
+            object_instance: request.object_instance,
+            description: imported.description,
+            entries,
+        };
         let accepted = BacnetScheduleCalendarAcceptanceBatch {
             project_id: project_id.clone(),
             application_id: application_id.clone(),
