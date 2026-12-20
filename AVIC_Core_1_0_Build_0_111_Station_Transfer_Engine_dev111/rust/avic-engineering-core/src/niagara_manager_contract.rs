@@ -164,18 +164,56 @@ const KNX_DEVICE_FACETS: &[ManagerFacet] = &[
 const BACNET_DEVICE_COLUMNS: &[ManagerColumnSpec] = &[
     ManagerColumnSpec { field_key: "name" },
     ManagerColumnSpec { field_key: "type" },
-    ManagerColumnSpec {
-        field_key: "status",
-    },
-    ManagerColumnSpec {
-        field_key: "enabled",
-    },
-    ManagerColumnSpec {
-        field_key: "health",
-    },
-    ManagerColumnSpec {
-        field_key: "address",
-    },
+    ManagerColumnSpec { field_key: "device_extensions" },
+    ManagerColumnSpec { field_key: "device_id" },
+    ManagerColumnSpec { field_key: "status" },
+    ManagerColumnSpec { field_key: "network_number" },
+    ManagerColumnSpec { field_key: "mac_address" },
+    ManagerColumnSpec { field_key: "max_apdu" },
+    ManagerColumnSpec { field_key: "segmentation" },
+    ManagerColumnSpec { field_key: "vendor_name" },
+    ManagerColumnSpec { field_key: "model_name" },
+    ManagerColumnSpec { field_key: "firmware_revision" },
+    ManagerColumnSpec { field_key: "application_software_version" },
+    ManagerColumnSpec { field_key: "character_set" },
+    ManagerColumnSpec { field_key: "health" },
+    ManagerColumnSpec { field_key: "enabled" },
+    ManagerColumnSpec { field_key: "use_cov" },
+    ManagerColumnSpec { field_key: "max_cov_subscriptions" },
+    ManagerColumnSpec { field_key: "cov_subscriptions" },
+];
+
+/// Niagara bacnet-ux.jar Device Manager column behavior. Hidden columns are
+/// still part of the manager contract and must remain available to the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ManagerColumnBehavior {
+    pub field_key: &'static str,
+    pub property_path: Option<&'static str>,
+    pub editable: bool,
+    pub read_only: bool,
+    pub hidden_by_default: bool,
+}
+
+pub const BACNET_DEVICE_COLUMN_BEHAVIORS: &[ManagerColumnBehavior] = &[
+    ManagerColumnBehavior { field_key: "name", property_path: None, editable: true, read_only: false, hidden_by_default: false },
+    ManagerColumnBehavior { field_key: "type", property_path: None, editable: false, read_only: false, hidden_by_default: false },
+    ManagerColumnBehavior { field_key: "device_extensions", property_path: Some("exts"), editable: false, read_only: false, hidden_by_default: false },
+    ManagerColumnBehavior { field_key: "device_id", property_path: None, editable: true, read_only: false, hidden_by_default: false },
+    ManagerColumnBehavior { field_key: "status", property_path: Some("status"), editable: false, read_only: true, hidden_by_default: false },
+    ManagerColumnBehavior { field_key: "network_number", property_path: Some("address/networkNumber"), editable: true, read_only: false, hidden_by_default: false },
+    ManagerColumnBehavior { field_key: "mac_address", property_path: Some("address/macAddress"), editable: true, read_only: false, hidden_by_default: false },
+    ManagerColumnBehavior { field_key: "max_apdu", property_path: Some("config/deviceObject/maxAPDULengthAccepted"), editable: false, read_only: false, hidden_by_default: true },
+    ManagerColumnBehavior { field_key: "segmentation", property_path: Some("config/deviceObject/segmentationSupported"), editable: false, read_only: false, hidden_by_default: true },
+    ManagerColumnBehavior { field_key: "vendor_name", property_path: Some("config/deviceObject/vendorName"), editable: false, read_only: true, hidden_by_default: false },
+    ManagerColumnBehavior { field_key: "model_name", property_path: Some("config/deviceObject/modelName"), editable: false, read_only: true, hidden_by_default: false },
+    ManagerColumnBehavior { field_key: "firmware_revision", property_path: Some("config/deviceObject/firmwareRevision"), editable: false, read_only: true, hidden_by_default: false },
+    ManagerColumnBehavior { field_key: "application_software_version", property_path: Some("config/deviceObject/applicationSoftwareVersion"), editable: false, read_only: true, hidden_by_default: false },
+    ManagerColumnBehavior { field_key: "character_set", property_path: Some("characterSet"), editable: false, read_only: false, hidden_by_default: true },
+    ManagerColumnBehavior { field_key: "health", property_path: Some("health"), editable: false, read_only: false, hidden_by_default: true },
+    ManagerColumnBehavior { field_key: "enabled", property_path: Some("enabled"), editable: true, read_only: false, hidden_by_default: true },
+    ManagerColumnBehavior { field_key: "use_cov", property_path: Some("useCov"), editable: true, read_only: false, hidden_by_default: true },
+    ManagerColumnBehavior { field_key: "max_cov_subscriptions", property_path: Some("maxCovSubscriptions"), editable: true, read_only: false, hidden_by_default: true },
+    ManagerColumnBehavior { field_key: "cov_subscriptions", property_path: Some("covSubscriptions"), editable: false, read_only: false, hidden_by_default: true },
 ];
 
 const BACNET_POINT_COLUMNS: &[ManagerColumnSpec] = &[
@@ -861,6 +899,42 @@ mod tests {
             driver_manager_target_component_types("bacnet", None, None),
             vec!["bacnet:BacnetNetwork"]
         );
+    }
+
+    #[test]
+    fn bacnet_device_manager_keeps_all_niagara_columns_and_hidden_properties() {
+        let registry = ProtocolManagerRegistry::embedded().unwrap();
+        let manager = registry
+            .managers_for_target("bacnet:BacnetNetwork")
+            .pop()
+            .unwrap();
+        assert_eq!(manager.columns.len(), 19);
+        assert_eq!(BACNET_DEVICE_COLUMN_BEHAVIORS.len(), 19);
+        assert_eq!(manager.columns[0].field_key, "name");
+        assert_eq!(manager.columns[1].field_key, "type");
+        assert_eq!(manager.columns[5].field_key, "network_number");
+        assert_eq!(manager.columns[6].field_key, "mac_address");
+        assert_eq!(manager.columns[18].field_key, "cov_subscriptions");
+
+        let status = BACNET_DEVICE_COLUMN_BEHAVIORS
+            .iter()
+            .find(|column| column.field_key == "status")
+            .unwrap();
+        assert!(status.read_only && !status.editable);
+        let use_cov = BACNET_DEVICE_COLUMN_BEHAVIORS
+            .iter()
+            .find(|column| column.field_key == "use_cov")
+            .unwrap();
+        assert!(use_cov.editable && use_cov.hidden_by_default);
+        let max_apdu = BACNET_DEVICE_COLUMN_BEHAVIORS
+            .iter()
+            .find(|column| column.field_key == "max_apdu")
+            .unwrap();
+        assert_eq!(
+            max_apdu.property_path,
+            Some("config/deviceObject/maxAPDULengthAccepted")
+        );
+        assert!(max_apdu.hidden_by_default);
     }
 
     #[test]
