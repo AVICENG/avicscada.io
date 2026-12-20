@@ -111,16 +111,16 @@ static void test_by_position_rpc_and_ack_round_trip(void)
     captured_request = NULL;
 }
 
-static void test_by_sequence_request_and_ack_round_trip(void)
+static void test_by_sequence_request_is_rejected_by_niagara_history_export(void)
 {
     BACNET_READ_RANGE_DATA request = { 0 };
-    BACNET_READ_RANGE_DATA decoded_ack = { 0 };
     uint8_t encoded_request[128] = { 0 };
     uint8_t ack[MAX_PDU] = { 0 };
     size_t request_length;
     size_t ack_length = 0;
     json_t *response = NULL;
 
+    rpc_fixture = "{\\"outcome\\":\\"reject\\",\\"reason\\":6}";
     request.object_type = (BACNET_OBJECT_TYPE)20;
     request.object_instance = 7;
     request.object_property = (BACNET_PROPERTY_ID)131;
@@ -133,19 +133,23 @@ static void test_by_sequence_request_and_ack_round_trip(void)
     assert(avic_bacnet_server_read_range_dispatch(
         (avic_bacnet_telemetry_publisher *)1, 41, "192.0.2.10", 47808,
         encoded_request, (uint16_t)request_length, ack, sizeof(ack),
-        &ack_length, &response) == 2);
+        &ack_length, &response) == 1);
     json_t *reference = json_object_get(captured_request, "reference");
     assert(strcmp(json_string_value(json_object_get(reference, "kind")),
         "by_sequence") == 0);
     assert(json_integer_value(json_object_get(reference, "reference_sequence_number")) == 11);
     assert(json_integer_value(json_object_get(captured_request, "count")) == -2);
-    assert(rr_ack_decode_service_request(ack + 3, (int)ack_length - 3,
-        &decoded_ack) > 0);
-    assert(decoded_ack.FirstSequence == 11);
+    assert(strcmp(json_string_value(json_object_get(response, "outcome")),
+        "reject") == 0);
+    assert(json_integer_value(json_object_get(response, "reason")) == 6);
+    assert(ack_length == 0);
+
     json_decref(response);
     json_decref(captured_request);
     captured_request = NULL;
+    rpc_fixture = rpc_fixture_default;
 }
+
 
 static void test_by_time_request_and_ack_round_trip(void)
 {
@@ -408,7 +412,7 @@ int main(void)
 {
     rpc_fixture = rpc_fixture_default;
     test_by_position_rpc_and_ack_round_trip();
-    test_by_sequence_request_and_ack_round_trip();
+    test_by_sequence_request_is_rejected_by_niagara_history_export();
     test_by_time_request_and_ack_round_trip();
     test_text_log_datum_and_status_flags_are_encoded();
     test_long_text_log_datum_fits_record_buffer();
