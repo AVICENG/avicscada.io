@@ -1,0 +1,111 @@
+#include "bacnet_server_cov_transport.h"
+
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static BACNET_ADDRESS make_address(uint8_t mac0, uint8_t mac1, uint16_t network)
+{
+    BACNET_ADDRESS address;
+    memset(&address, 0, sizeof(address));
+    address.net = network;
+    address.len = 2u;
+    address.adr[0] = 0x11u;
+    address.adr[1] = 0x22u;
+    address.mac_len = 6u;
+    address.mac[0] = mac0;
+    address.mac[1] = mac1;
+    address.mac[2] = 0x03u;
+    address.mac[3] = 0x04u;
+    address.mac[4] = 0x05u;
+    address.mac[5] = 0x06u;
+    return address;
+}
+
+static void test_ack_requires_exact_source_and_invoke_id(void)
+{
+    BACNET_ADDRESS destination = make_address(0xc0u, 0x00u, 0u);
+    BACNET_ADDRESS wrong_mac = make_address(0xc0u, 0x01u, 0u);
+    BACNET_ADDRESS wrong_network = make_address(0xc0u, 0x00u, 7u);
+    avic_bacnet_cov_transport_event_t event;
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track(&destination, 17u, 7001u));
+    avic_bacnet_cov_transport_simple_ack(&wrong_mac, 17u);
+    avic_bacnet_cov_transport_simple_ack(&wrong_network, 17u);
+    avic_bacnet_cov_transport_simple_ack(&destination, 18u);
+    assert(!avic_bacnet_cov_transport_take_event(&event));
+    assert(avic_bacnet_cov_transport_test_pending_count() == 1u);
+
+    avic_bacnet_cov_transport_simple_ack(&destination, 17u);
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 7001u);
+    assert(event.invoke_id == 17u);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
+    assert(event.reason == 0u);
+    assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
+
+    /* A duplicate ACK cannot complete a later delivery or create a second event. */
+    avic_bacnet_cov_transport_simple_ack(&destination, 17u);
+    assert(!avic_bacnet_cov_transport_take_event(&event));
+}
+
+static void test_failure_requires_exact_source_and_preserves_reason(void)
+{
+    BACNET_ADDRESS destination = make_address(0xc6u, 0x33u, 0u);
+    BACNET_ADDRESS other = make_address(0xc6u, 0x34u, 0u);
+    avic_bacnet_cov_transport_event_t event;
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track(&destination, 29u, 9002u));
+    avic_bacnet_cov_transport_failure(&other, 29u, 5u);
+    assert(!avic_bacnet_cov_transport_take_event(&event));
+    assert(avic_bacnet_cov_transport_test_pending_count() == 1u);
+
+    avic_bacnet_cov_transport_failure(&destination, 29u, 5u);
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 9002u);
+    assert(event.invoke_id == 29u);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_FAILED);
+    assert(event.reason == 5u);
+    assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
+}
+
+static void test_full_event_queue_does_not_drop_pending_completion(void)
+{
+    BACNET_ADDRESS destination = make_address(0xacU, 0x10u, 0u);
+    avic_bacnet_cov_transport_event_t event;
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track(&destination, 31u, 12345u));
+    for (uint64_t i = 0; i < 128u; ++i) {
+        assert(avic_bacnet_cov_transport_test_push_event(20000u + i));
+    }
+    avic_bacnet_cov_transport_simple_ack(&destination, 31u);
+    assert(avic_bacnet_cov_transport_test_pending_count() == 1u);
+
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    avic_bacnet_cov_transport_simple_ack(&destination, 31u);
+    assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
+
+    for (size_t i = 0; i < 127u; ++i) {
+        assert(avic_bacnet_cov_transport_take_event(&event));
+    }
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 12345u);
+    assert(event.invoke_id == 31u);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
+    assert(!avic_bacnet_cov_transport_take_event(&event));
+}
+
+int main(void)
+{
+    test_ack_requires_exact_source_and_invoke_id();
+    test_failure_requires_exact_source_and_preserves_reason();
+    test_full_event_queue_does_not_drop_pending_completion();
+    puts("BACnet COV transport correlation tests: PASS");
+    return 0;
+}
