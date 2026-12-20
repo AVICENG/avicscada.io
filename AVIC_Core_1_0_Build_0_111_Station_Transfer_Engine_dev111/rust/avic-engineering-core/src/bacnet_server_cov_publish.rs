@@ -243,7 +243,8 @@ mod tests {
         BacnetCovSubscription::new(
             BacnetCovSubscribeRequest {
                 subscriber: BacnetCovSubscriber {
-                    device_instance: 10,
+                    address: "192.0.2.10".into(),
+                    port: 47_808,
                     process_id: 7,
                 },
                 monitored_object: BacnetObjectId {
