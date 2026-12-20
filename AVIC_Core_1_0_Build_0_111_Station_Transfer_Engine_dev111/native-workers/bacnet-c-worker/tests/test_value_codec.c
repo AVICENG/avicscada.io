@@ -223,6 +223,7 @@ static int expect_weekly_schedule_character_string_decode(void)
     return ok;
 }
 
+/* Exercise the exact Date_List choices consumed by Rust Calendar Learn. */
 static int expect_calendar_entry_roundtrip(
     const BACNET_CALENDAR_ENTRY *entry, const char *expected_kind)
 {
