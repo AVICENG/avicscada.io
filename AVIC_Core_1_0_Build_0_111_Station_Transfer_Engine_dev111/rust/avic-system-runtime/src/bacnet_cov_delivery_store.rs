@@ -20,6 +20,7 @@ static COMPACTION_NONCE: AtomicU64 = AtomicU64::new(1);
 
 const SCHEMA_VERSION: u16 = 1;
 const MAX_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
+const COMPACT_AT_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug)]
 pub enum BacnetCovDeliveryStoreError {
@@ -355,11 +356,20 @@ impl BacnetCovDeliveryJournalStore {
         let mut encoded =
             serde_json::to_vec(&record).map_err(|_| BacnetCovDeliveryStoreError::CorruptRecord)?;
         encoded.push(b'\n');
-        let current_len = self
+        let mut current_len = self
             .file
             .metadata()
             .map_err(|error| ioerr("metadata_before_append", error))?
             .len();
+        if current_len.saturating_add(encoded.len() as u64) > MAX_JOURNAL_BYTES {
+            // Compact the last durable snapshot before refusing a new append.
+            self.compact()?;
+            current_len = self
+                .file
+                .metadata()
+                .map_err(|error| ioerr("metadata_after_preappend_compaction", error))?
+                .len();
+        }
         if current_len.saturating_add(encoded.len() as u64) > MAX_JOURNAL_BYTES {
             return Err(BacnetCovDeliveryStoreError::JournalFull);
         }
@@ -373,6 +383,15 @@ impl BacnetCovDeliveryJournalStore {
             .sync_all()
             .map_err(|error| ioerr("sync_snapshot", error))?;
         self.last_record = Some(encoded);
+        if self
+            .file
+            .metadata()
+            .map_err(|error| ioerr("metadata_after_append", error))?
+            .len()
+            >= COMPACT_AT_BYTES
+        {
+            self.compact()?;
+        }
         Ok(())
     }
 
