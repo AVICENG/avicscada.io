@@ -1775,7 +1775,22 @@ mod tests {
         let BacnetReadPropertyValue::Array(property_ids) = property_list else {
             panic!("Schedule Property_List must be an array");
         };
-        assert!(property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_WEEKLY_SCHEDULE)));
+        assert_eq!(
+            property_ids,
+            vec![
+                BacnetReadPropertyValue::Unsigned(PROP_PRESENT_VALUE),
+                BacnetReadPropertyValue::Unsigned(PROP_EFFECTIVE_PERIOD),
+                BacnetReadPropertyValue::Unsigned(PROP_SCHEDULE_DEFAULT),
+                BacnetReadPropertyValue::Unsigned(PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES),
+                BacnetReadPropertyValue::Unsigned(PROP_PRIORITY_FOR_WRITING),
+                BacnetReadPropertyValue::Unsigned(PROP_STATUS_FLAGS),
+                BacnetReadPropertyValue::Unsigned(PROP_RELIABILITY),
+                BacnetReadPropertyValue::Unsigned(PROP_OUT_OF_SERVICE),
+                BacnetReadPropertyValue::Unsigned(PROP_DESCRIPTION),
+                BacnetReadPropertyValue::Unsigned(PROP_WEEKLY_SCHEDULE),
+                BacnetReadPropertyValue::Unsigned(PROP_EXCEPTION_SCHEDULE),
+            ]
+        );
         assert_eq!(
             read(PROP_PROPERTY_LIST, Some(0)),
             BacnetReadPropertyValue::Unsigned(property_ids.len() as u32)
@@ -1792,11 +1807,23 @@ mod tests {
                 }],
             )
             .unwrap();
-            assert!(!ack.results.is_empty());
-            assert!(ack
-                .results
-                .iter()
-                .all(|result| matches!(result, BacnetReadPropertyResult::Value { .. })));
+            assert_eq!(
+                ack.results.len(),
+                match selector {
+                    PROP_ALL => 14,
+                    PROP_REQUIRED => 11,
+                    PROP_OPTIONAL => 3,
+                    _ => unreachable!(),
+                }
+            );
+            assert!(ack.results.iter().any(|result| matches!(
+                result,
+                BacnetReadPropertyResult::Error {
+                    property_id: PROP_PRESENT_VALUE,
+                    error: BacnetReadPropertyError::PropertyNotSupported,
+                    ..
+                }
+            )));
         }
         let required = read_property_multiple(
             &device,
@@ -1813,6 +1840,14 @@ mod tests {
             result,
             BacnetReadPropertyResult::Value { ack }
                 if ack.property_id == PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES
+        )));
+        assert!(required.results.iter().any(|result| matches!(
+            result,
+            BacnetReadPropertyResult::Error {
+                property_id: PROP_PRESENT_VALUE,
+                error: BacnetReadPropertyError::PropertyNotSupported,
+                ..
+            }
         )));
     }
 
@@ -1917,7 +1952,14 @@ mod tests {
         let BacnetReadPropertyValue::Array(property_ids) = property_list.value else {
             panic!("Calendar Property_List must be an array");
         };
-        assert!(property_ids.contains(&BacnetReadPropertyValue::Unsigned(PROP_DATE_LIST)));
+        assert_eq!(
+            property_ids,
+            vec![
+                BacnetReadPropertyValue::Unsigned(PROP_PRESENT_VALUE),
+                BacnetReadPropertyValue::Unsigned(PROP_DATE_LIST),
+                BacnetReadPropertyValue::Unsigned(PROP_DESCRIPTION),
+            ]
+        );
         assert_eq!(
             read_property(
                 &device,
@@ -1943,11 +1985,23 @@ mod tests {
                 }],
             )
             .unwrap();
-            assert!(!ack.results.is_empty());
-            assert!(ack
-                .results
-                .iter()
-                .all(|result| matches!(result, BacnetReadPropertyResult::Value { .. })));
+            assert_eq!(
+                ack.results.len(),
+                match selector {
+                    PROP_ALL => 6,
+                    PROP_REQUIRED => 5,
+                    PROP_OPTIONAL => 1,
+                    _ => unreachable!(),
+                }
+            );
+            assert!(ack.results.iter().any(|result| matches!(
+                result,
+                BacnetReadPropertyResult::Error {
+                    property_id: PROP_PRESENT_VALUE,
+                    error: BacnetReadPropertyError::PropertyNotSupported,
+                    ..
+                }
+            )));
         }
         let required = read_property_multiple(
             &device,
