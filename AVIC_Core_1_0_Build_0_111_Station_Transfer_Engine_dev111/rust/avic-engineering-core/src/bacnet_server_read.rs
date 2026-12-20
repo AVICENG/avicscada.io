@@ -48,6 +48,9 @@ pub const PROP_PROTOCOL_REVISION: u32 = 139;
 pub const PROP_PRIORITY_FOR_WRITING: u32 = 88;
 pub const PROP_WEEKLY_SCHEDULE: u32 = 123;
 pub const PROP_SCHEDULE_DEFAULT: u32 = 174;
+pub const PROP_ENABLE: u32 = 133;
+pub const PROP_STOP_WHEN_FULL: u32 = 134;
+pub const PROP_BUFFER_SIZE: u32 = 135;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -607,6 +610,54 @@ fn read_calendar_property(
     }
 }
 
+fn read_history_property(
+    device: &BacnetServerDevice,
+    request: BacnetReadPropertyRequest,
+) -> Result<BacnetReadPropertyValue, BacnetReadPropertyError> {
+    let descriptor = device
+        .history_exports
+        .descriptors
+        .values()
+        .find(|history| {
+            history.log_kind.object_type_id() == request.object.object_type
+                && history.object_instance == request.object.instance
+        })
+        .ok_or(BacnetReadPropertyError::UnknownObject)?;
+
+    match request.property_id {
+        PROP_OBJECT_IDENTIFIER => Ok(BacnetReadPropertyValue::ObjectIdentifier(request.object)),
+        PROP_OBJECT_NAME => Ok(BacnetReadPropertyValue::CharacterString(
+            descriptor.object_name.clone(),
+        )),
+        PROP_OBJECT_TYPE => Ok(BacnetReadPropertyValue::Enumerated(u32::from(
+            request.object.object_type,
+        ))),
+        PROP_DESCRIPTION => Ok(BacnetReadPropertyValue::CharacterString(
+            descriptor.description.clone(),
+        )),
+        PROP_ENABLE => Ok(BacnetReadPropertyValue::Boolean(descriptor.enable)),
+        PROP_STOP_WHEN_FULL => Ok(BacnetReadPropertyValue::Boolean(descriptor.stop_when_full)),
+        PROP_BUFFER_SIZE => Ok(BacnetReadPropertyValue::Unsigned(descriptor.buffer_size)),
+        PROP_PROPERTY_LIST => array_element(
+            [
+                PROP_OBJECT_IDENTIFIER,
+                PROP_OBJECT_NAME,
+                PROP_OBJECT_TYPE,
+                PROP_DESCRIPTION,
+                PROP_ENABLE,
+                PROP_STOP_WHEN_FULL,
+                PROP_BUFFER_SIZE,
+                PROP_PROPERTY_LIST,
+            ]
+            .into_iter()
+            .map(BacnetReadPropertyValue::Unsigned)
+            .collect(),
+            request.array_index,
+        ),
+        _ => Err(BacnetReadPropertyError::UnknownProperty),
+    }
+}
+
 /// Resolve a confirmed ReadProperty request against the immutable Device
 /// configuration snapshot. The APDU layer must map errors to BACnet Error
 /// class/code and encode the returned value; it must not read Station state.
@@ -651,6 +702,11 @@ fn read_property_validated(
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
             }
             read_schedule_property(device, request)?
+        } else if matches!(request.object.object_type, 20 | 27) {
+            if request.array_index.is_some() && request.property_id != PROP_PROPERTY_LIST {
+                return Err(BacnetReadPropertyError::InvalidArrayIndex);
+            }
+            read_history_property(device, request)?
         } else if let Ok(object) = device.export_table.get(request.object) {
             if request.array_index.is_some()
                 && !matches!(
@@ -837,6 +893,13 @@ pub fn read_property_multiple(
                                 PROP_OBJECT_NAME,
                                 PROP_OBJECT_TYPE,
                                 PROP_DATE_LIST,
+                            ],
+                            20 | 27 => &[
+                                PROP_OBJECT_IDENTIFIER,
+                                PROP_OBJECT_NAME,
+                                PROP_OBJECT_TYPE,
+                                PROP_ENABLE,
+                                PROP_BUFFER_SIZE,
                             ],
                             _ => &[
                                 PROP_OBJECT_IDENTIFIER,
