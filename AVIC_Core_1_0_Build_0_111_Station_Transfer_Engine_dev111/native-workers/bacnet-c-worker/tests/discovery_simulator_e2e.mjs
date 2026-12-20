@@ -655,6 +655,35 @@ try {
   }
   console.log("Niagara ARRAY -> ELEMENT: PASS (Priority_Array index 0 length=16; indexes 1..16 typed)");
 
+  // Exercise the real outbound client path against the simulator's writable
+  // Analog Output, then require a fresh remote ReadProperty readback.
+  response = await request("write_point", {
+    device_instance: 123,
+    object_type: arrayPoint.object_type,
+    object_instance: arrayPoint.object_instance,
+    property_id: 85,
+    array_index: 4294967295,
+    priority: 16,
+    value: { kind: "real", value: 27.5 },
+    timeout_ms: 10000
+  }, 7, 12000);
+  const writeReadback = response.payload?.readback;
+  if (response.kind !== "write_result"
+      || response.payload?.device_instance !== 123
+      || response.payload?.object_type !== arrayPoint.object_type
+      || response.payload?.object_instance !== arrayPoint.object_instance
+      || response.payload?.property_id !== 85
+      || response.payload?.priority !== 16
+      || response.payload?.acknowledged !== true
+      || writeReadback?.value_type !== "real"
+      || Math.abs(Number(writeReadback?.value) - 27.5) > 0.001
+      || !["ingress_admitted", "disabled", "unmapped"].includes(
+        response.payload?.telemetry_delivery)) {
+    throw new Error("BACnet WriteProperty ACK + remote Present_Value readback failed: "
+      + JSON.stringify(response));
+  }
+  console.log("BACnet client WriteProperty: PASS (AO command ACK + remote Present_Value readback)");
+
   const partialArrayPoint = pointObjects.find((object) =>
     object.object_type === 1 && object.object_instance === 1001);
   if (!partialArrayPoint) {
