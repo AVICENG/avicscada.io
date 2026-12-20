@@ -4932,7 +4932,7 @@ mod tests {
                 SupervisorStationKey {
                     project_id: "site-a".into(),
                     application_id: "scada-app".into(),
-                        station_id: "station-a".into(),,
+                    station_id: "station-a".into(),
                 },
                 "host-a",
                 std::sync::Arc::new(FakeBacnetScheduleImportHostClient),
@@ -4944,7 +4944,7 @@ mod tests {
             [DRIVER_CONFIGURE_SCOPE.to_owned()],
             ["host-a".to_owned()],
             ["site-a".to_owned()],
-            [("site-a".to_owned(), "station-a".to_owned())],,
+            [("site-a".to_owned(), "station-a".to_owned())],
         );
         let body = serde_json::json!({
             "transaction_id": "generation-2",
@@ -7795,10 +7795,10 @@ mod real_http_e2e {
         let supervisors = SupervisorWorkerRegistry::new();
         supervisors
             .register(
-            SupervisorStationKey {
+                SupervisorStationKey {
                     project_id: "site-a".into(),
                     application_id: "scada-app".into(),
-                station_id: "station-a".into()
+                    station_id: "station-a".into(),
                 },
                 "host-a",
                 client.clone(),
@@ -7810,7 +7810,7 @@ mod real_http_e2e {
             [DRIVER_CONFIGURE_SCOPE.to_owned()],
             ["host-a".to_owned()],
             ["site-a".to_owned()],
-            [("site-a".to_owned(), "station-a".to_owned())]
+            [("site-a".to_owned(), "station-a".to_owned())],
         );
         let response = app.layer(Extension(principal)).oneshot(
             HttpRequest::builder()
@@ -7854,8 +7854,7 @@ mod real_http_e2e {
         assert!(
             objects
                 .iter()
-                .any(|object|
-            object["object_type"].as_u64() == Some(8)
+                .any(|object| object["object_type"].as_u64() == Some(8)
                     && object["object_instance"].as_u64() == Some(DEVICE_INSTANCE)),
             "the discovered Device object must remain in Object_List"
         );
@@ -7883,7 +7882,10 @@ mod real_http_e2e {
         let mut name_keys = BTreeSet::new();
         for item in names {
             let object = &item["object"];
-            let key = (object["object_type"].as_u64().unwrap(), object["object_instance"].as_u64().unwrap());
+            let key = (
+                object["object_type"].as_u64().unwrap(),
+                object["object_instance"].as_u64().unwrap(),
+            );
             assert!(
                 name_keys.insert(key),
                 "duplicate Object_Name result: {key:?}"
@@ -7914,10 +7916,9 @@ mod real_http_e2e {
         assert!(
             names
                 .iter()
-                .any(|item|
-            item["object"]["object_type"].as_u64() == Some(8)
-                && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
-                && item["status"].as_str() == Some("success")
+                .any(|item| item["object"]["object_type"].as_u64() == Some(8)
+                    && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
+                    && item["status"].as_str() == Some("success")
                     && item["typed_value"]["value"].as_str().is_some()),
             "the Device object's Object_Name must be successfully learned"
         );
@@ -7949,10 +7950,9 @@ mod real_http_e2e {
         assert!(
             properties
                 .iter()
-                .any(|item|
-            item["object"]["object_type"].as_u64() == Some(8)
-                && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
-                && item["property_id"].as_u64() == Some(28)
+                .any(|item| item["object"]["object_type"].as_u64() == Some(8)
+                    && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
+                    && item["property_id"].as_u64() == Some(28)
                     && item["status"].as_str() == Some("success")),
             "Device Description must be present in the Niagara discovery-property phase"
         );
