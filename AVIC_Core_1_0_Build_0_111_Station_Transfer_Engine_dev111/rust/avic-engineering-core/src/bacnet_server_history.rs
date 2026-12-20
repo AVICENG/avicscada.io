@@ -304,11 +304,9 @@ impl BacnetHistoryBuffer {
         &self.records
     }
 
-    /// Niagara ByPosition converts the one-based buffer position into the
-    /// sequence cursor of the oldest retained row, then uses the same
-    /// sequence scanner as ReadAll. Position zero is Niagara's oldest-row
-    /// alias. This remains correct when the ring buffer has evicted rows or
-    /// the 32-bit sequence counter has wrapped from 0xFFFFFFFF to 1.
+    /// Niagara ByPosition scans the retained history by row index, not by
+    /// sequence number. Position zero aliases the first row. A negative count
+    /// selects the final abs(count) rows, matching the inspected bytecode.
     pub fn read_range_by_position(
         &self,
         reference_index: u32,
@@ -437,9 +435,11 @@ pub struct BacnetHistoryReadRangeAck {
     pub object_type: u16,
     pub object_instance: u32,
     pub first_sequence_number: Option<u64>,
-    /// True when the first returned record is the oldest record in this buffer.
+    /// Niagara boundary flag: timestamp boundary for ByPosition/ByTime;
+    /// exact cursor-start match for internal sequence scans / ReadAll.
     pub first_item: bool,
-    /// True when the last returned record is the newest record in this buffer.
+    /// Niagara boundary flag: timestamp boundary for ByPosition/ByTime;
+    /// cursor exhaustion for internal sequence scans / ReadAll.
     pub last_item: bool,
     pub item_count: u32,
     pub buffer_revision: u64,
@@ -875,7 +875,7 @@ mod tests {
     }
 
     #[test]
-    fn read_range_by_time_uses_timestamp_anchor_then_sequence_scan() {
+    fn read_range_by_time_sorts_time_query_rows_not_sequence_cursors() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
         let mut late = record(1, 1.0);
         late.timestamp.minute = 35;
@@ -895,7 +895,7 @@ mod tests {
                 .iter()
                 .map(|record| record.sequence_number)
                 .collect::<Vec<_>>(),
-            vec![2, 3]
+            vec![2, 3, 1]
         );
     }
 
