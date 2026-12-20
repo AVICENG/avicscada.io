@@ -695,7 +695,7 @@ fn read_property_validated(
             }
             read_export_property(object, request)?
         } else {
-            if request.array_index.is_some() {
+            if request.array_index.is_some() && request.property_id != PROP_PROPERTY_LIST {
                 return Err(BacnetReadPropertyError::InvalidArrayIndex);
             }
             read_descriptor_identity(device, request)?
