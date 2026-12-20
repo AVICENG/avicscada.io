@@ -5278,7 +5278,9 @@ mod tests {
                     station_id: "station-a".into(),
                 },
                 "host-a",
-                std::sync::Arc::new(FakeBacnetScheduleImportHostClient { include_calendar_reference: false }),
+                std::sync::Arc::new(FakeBacnetScheduleImportHostClient {
+                    include_calendar_reference: false,
+                }),
             )
             .unwrap();
         let (app, root) = fixture_router_with_protocol(supervisors, "bacnet");
@@ -5384,7 +5386,10 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let response_body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let response_json: serde_json::Value = serde_json::from_slice(&response_body).unwrap();
-        assert_eq!(response_json["calendar_ids"], serde_json::json!(["bacnet.calendar.1234.4"]));
+        assert_eq!(
+            response_json["calendar_ids"],
+            serde_json::json!(["bacnet.calendar.1234.4"])
+        );
 
         let registry = standard_logic_block_registry().unwrap();
         let store = TransactionalEngineeringStore::open(root.path()).unwrap();
@@ -5394,7 +5399,10 @@ mod tests {
         let station = &snapshot.stations[0].stations[0];
         assert_eq!(station.bacnet_calendars.len(), 1);
         assert_eq!(station.bacnet_calendars[0].object_instance, 4);
-        assert_eq!(station.bacnet_calendars[0].entries[0]["value"]["value"]["day"], 25);
+        assert_eq!(
+            station.bacnet_calendars[0].entries[0]["value"]["value"]["day"],
+            25
+        );
         assert_eq!(station.bacnet_schedules.len(), 1);
         assert_eq!(
             station.bacnet_schedules[0].exception_events[0]["period"]["value"]["instance"],
@@ -5895,11 +5903,15 @@ mod tests {
             if operation == Some("read_bacnet_calendar_details") {
                 if request
                     .pointer("/payload/device_instance")
-                    .and_then(serde_json::Value::as_u64) != Some(1234)
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(1234)
                     || request
                         .pointer("/payload/object_instance")
-                        .and_then(serde_json::Value::as_u64) != Some(4)
-                    || request.pointer("/payload/offset").and_then(serde_json::Value::as_u64)
+                        .and_then(serde_json::Value::as_u64)
+                        != Some(4)
+                    || request
+                        .pointer("/payload/offset")
+                        .and_then(serde_json::Value::as_u64)
                         != Some(0)
                 {
                     return Err(io::Error::new(
