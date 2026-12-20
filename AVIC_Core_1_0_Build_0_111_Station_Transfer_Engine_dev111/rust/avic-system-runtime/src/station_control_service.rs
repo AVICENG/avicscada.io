@@ -1557,7 +1557,9 @@ fn expire_due_bacnet_cov_subscriptions(runtime: &mut StationRuntime, now_monoton
     match runtime.recover_expired_bacnet_cov_deliveries(now_monotonic_ms) {
         Ok(_) | Err(StationCovError::InvalidRuntimeState(_)) => {}
         Err(error) => {
-            eprintln!("AVIC Station Runtime COV lease recovery failed; faulting Station: {error:?}");
+            eprintln!(
+                "AVIC Station Runtime COV lease recovery failed; faulting Station: {error:?}"
+            );
             runtime.fault_owner();
         }
     }
