@@ -1692,7 +1692,7 @@ async fn import_bacnet_points(
             "accepted": true,
             "point_ids": accepted_ids,
             "generation": manifest.transaction_id,
-            "access": "read_only"
+            "access": "per_point_verified"
         }))),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
@@ -4264,7 +4264,9 @@ async fn write_bacnet_point(
         validate_id(id)?;
     }
     validate_id(&request.point_id)?;
-    if !principal.scopes.contains(POINT_WRITE_SCOPE) {
+    if !principal.scopes.contains(POINT_WRITE_SCOPE)
+        && !principal.scopes.contains("engineering.point.write")
+    {
         return Err(ApiError::Forbidden);
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
