@@ -131,6 +131,9 @@ impl BacnetCovSubscription {
         if station_generation == 0 {
             return Err(BacnetCovError::InvalidStationGeneration);
         }
+        if lifetime_seconds > i32::MAX as u32 {
+            return Err(BacnetCovError::InvalidLifetime);
+        }
         if cov_increment.is_some_and(|value| !value.is_finite() || value < 0.0) {
             return Err(BacnetCovError::InvalidCovIncrement);
         }
@@ -171,6 +174,8 @@ impl BacnetCovSubscription {
         expected_revision: u64,
         now_monotonic_ms: u64,
         lifetime_seconds: u32,
+        confirmed_notifications: bool,
+        cov_increment: Option<f64>,
         station_generation: u64,
     ) -> Result<u64, BacnetCovError> {
         if self.revision != expected_revision {
@@ -179,12 +184,20 @@ impl BacnetCovSubscription {
         if self.station_generation != station_generation {
             return Err(BacnetCovError::StaleStationGeneration);
         }
+        if lifetime_seconds > i32::MAX as u32 {
+            return Err(BacnetCovError::InvalidLifetime);
+        }
+        if cov_increment.is_some_and(|value| !value.is_finite() || value < 0.0) {
+            return Err(BacnetCovError::InvalidCovIncrement);
+        }
         let next_revision = self
             .revision
             .checked_add(1)
             .ok_or(BacnetCovError::RevisionExhausted)?;
         let next_expiry = expiry(now_monotonic_ms, lifetime_seconds)?;
         self.lifetime_seconds = lifetime_seconds;
+        self.confirmed_notifications = confirmed_notifications;
+        self.cov_increment = cov_increment;
         self.renewed_at_monotonic_ms = now_monotonic_ms;
         self.expires_at_monotonic_ms = next_expiry;
         self.revision = next_revision;
@@ -193,6 +206,9 @@ impl BacnetCovSubscription {
 }
 
 fn expiry(now_ms: u64, lifetime_seconds: u32) -> Result<Option<u64>, BacnetCovError> {
+    if lifetime_seconds > i32::MAX as u32 {
+        return Err(BacnetCovError::InvalidLifetime);
+    }
     if lifetime_seconds == 0 {
         return Ok(None);
     }
@@ -330,6 +346,7 @@ pub enum BacnetCovError {
     InvalidMonitoredObject,
     InvalidStationGeneration,
     InvalidCovIncrement,
+    InvalidLifetime,
     ExpiryOverflow,
     ExpiryMismatch,
     DuplicateSubscription,
@@ -423,8 +440,14 @@ mod tests {
             Err(BacnetCovError::StaleStationGeneration)
         );
         assert_eq!(item.expires_at_monotonic_ms, Some(40_000));
-        assert_eq!(item.renew(1, 20_000, 60, 3), Ok(2));
+        assert_eq!(item.renew(1, 20_000, 60, true, Some(0.5), 3), Ok(2));
         assert_eq!(item.expires_at_monotonic_ms, Some(80_000));
+        assert!(item.confirmed_notifications);
+        assert_eq!(item.cov_increment, Some(0.5));
+        assert_eq!(
+            item.renew(2, 20_000, i32::MAX as u32 + 1, false, None, 3),
+            Err(BacnetCovError::InvalidLifetime)
+        );
     }
 
     #[test]
