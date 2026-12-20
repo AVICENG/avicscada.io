@@ -6,6 +6,7 @@
 //! Live values, timestamps, quality, connection state and diagnostics belong
 //! to a Runtime overlay and are intentionally absent from these structures.
 
+use crate::bacnet_port_contract::{validate_bacnet_port_set, BacnetNetworkPort};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,6 +74,51 @@ pub struct Station {
     /// Points are owned once by the Station. Physical device membership is a
     /// typed reference in PointOwner, not a second embedded copy.
     pub points: Vec<Point>,
+    /// Imported Niagara-compatible BACnet Schedule objects are Station-owned
+    /// configuration, not Worker state or transient discovery observations.
+    #[serde(default)]
+    pub bacnet_schedules: Vec<BacnetSchedule>,
+}
+
+/// Persisted BACnet Schedule import. Typed protocol envelopes are retained
+/// losslessly so unsupported BACnet value encodings are never coerced.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetSchedule {
+    pub id: String,
+    pub name: String,
+    pub revision: u64,
+    pub driver_id: String,
+    pub device_id: String,
+    pub device_instance: u32,
+    pub object_instance: u32,
+    pub protocol_revision: u8,
+    pub value_kind: BacnetScheduleValueKind,
+    #[serde(default)]
+    pub schedule_default: Option<serde_json::Value>,
+    #[serde(default)]
+    pub present_value: Option<serde_json::Value>,
+    #[serde(default)]
+    pub weekly_schedule: Option<serde_json::Value>,
+    #[serde(default)]
+    pub exception_count: u16,
+    #[serde(default)]
+    pub exception_events: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub reference_list: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetScheduleValueKind {
+    Boolean,
+    Numeric,
+    Enumerated,
+    String,
+    Date,
+    Time,
+    ObjectIdentifier,
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +139,19 @@ pub enum NetworkKind {
     Virtual,
 }
 
+/// Parse the canonical BACnet Device Instance from AVIC protocol-address
+/// forms. Niagara discovery addresses may include the transport address and
+/// end in /device-instance/<id>, while Station fixtures may use device:<id>.
+pub fn bacnet_device_instance_from_protocol_address(address: &str) -> Option<u32> {
+    let instance = address.strip_prefix("device:").or_else(|| {
+        address
+            .rsplit_once("/device-instance/")
+            .map(|(_, value)| value)
+    })?;
+    let parsed = instance.parse::<u32>().ok()?;
+    (parsed <= 4_194_302).then_some(parsed)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DriverInstance {
@@ -102,6 +161,9 @@ pub struct DriverInstance {
     pub manifest_id: String,
     pub manifest_version: u16,
     pub transport: TransportBinding,
+    /// Additional Niagara-style BACnet link ports. Empty for legacy and non-BACnet drivers.
+    #[serde(default)]
+    pub bacnet_ports: Vec<BacnetNetworkPort>,
     pub devices: Vec<Device>,
 }
 
@@ -142,6 +204,9 @@ pub struct Device {
     pub revision: u64,
     /// Protocol-native address, scoped to this driver instance.
     pub protocol_address: String,
+    /// Canonical BACnet link port that discovered/reaches this device. None for legacy records.
+    #[serde(default)]
+    pub port_id: Option<String>,
     /// Provenance from the trusted Worker profile; legacy records remain unknown.
     #[serde(default)]
     pub origin: DeviceOrigin,
@@ -172,6 +237,59 @@ pub struct Point {
     pub access: PointAccess,
     pub owner: PointOwner,
     pub quality_semantics: QualitySemantics,
+    /// BACnet ProxyExt binding. None for non-BACnet and virtual points.
+    #[serde(default)]
+    pub bacnet_proxy: Option<BacnetProxyExt>,
+}
+
+/// Native equivalent of Niagara BacnetProxyExt's protocol object/property
+/// binding. Runtime value and quality remain in Point Runtime, not here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetProxyExt {
+    pub device_instance: u32,
+    pub object_type: u32,
+    pub object_instance: u32,
+    pub property_id: u32,
+    /// None means BACNET_ARRAY_ALL; Some(0) is the array length, not a point ELEMENT.
+    pub array_index: Option<u32>,
+    /// BACnet command priority, 1..=16. Default for SCADA writes is 16.
+    pub write_priority: u8,
+}
+
+impl BacnetProxyExt {
+    pub fn is_valid(&self) -> bool {
+        self.device_instance <= 4_194_302
+            && self.object_type < 64
+            && self.object_instance <= 4_194_302
+            && self.property_id <= 4_194_303
+            && self
+                .array_index
+                .is_none_or(|index| (1..=4_194_303).contains(&index))
+            && (1..=16).contains(&self.write_priority)
+    }
+
+    /// Build the signed Worker Data Plane address for this ProxyExt.
+    /// Write priority stays in the engineering model and is never delegated
+    /// to the telemetry publisher.
+    pub fn to_worker_binding(&self, point_id: &str) -> serde_json::Value {
+        let mut binding = serde_json::Map::new();
+        binding.insert(
+            "device_instance".into(),
+            serde_json::json!(self.device_instance),
+        );
+        binding.insert("object_type".into(), serde_json::json!(self.object_type));
+        binding.insert(
+            "object_instance".into(),
+            serde_json::json!(self.object_instance),
+        );
+        binding.insert("property_id".into(), serde_json::json!(self.property_id));
+        if let Some(array_index) = self.array_index {
+            binding.insert("array_index".into(), serde_json::json!(array_index));
+        }
+        binding.insert("point_id".into(), serde_json::json!(point_id));
+        serde_json::Value::Object(binding)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -261,6 +379,9 @@ pub enum QualitySemantics {
 pub struct DiscoveryObservation {
     pub id: String,
     pub source_driver_id: String,
+    /// Port provenance injected by the trusted Supervisor, never trusted from Worker payload.
+    #[serde(default)]
+    pub port_id: Option<String>,
     pub protocol: ProtocolId,
     pub protocol_address: String,
     /// Injected by the trusted Host after validating the Worker response.
@@ -289,10 +410,11 @@ pub enum IdentityField {
     Firmware,
     VendorIdentifier,
     ProductIdentifier,
-    HardwareAddress,
-    SerialNumber,
-    DeviceName,
-    ObjectIdentifier,
+    ObjectName,
+    ObjectListCount,
+    ProtocolServicesSupported,
+    ApplicationSoftwareVersion,
+    CharacterSet,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -325,6 +447,11 @@ pub enum StationModelError {
         driver_id: String,
     },
     InvalidTransport(String),
+    InvalidBacnetPortSet(String),
+    UnknownBacnetPort {
+        entity_id: String,
+        port_id: String,
+    },
     InvalidDeviceAddress(String),
     ConflictingDeviceAddress {
         driver_id: String,
@@ -334,6 +461,8 @@ pub enum StationModelError {
     InvalidPointType(String),
     InvalidPointAccess(String),
     InvalidPointOwner(String),
+    InvalidBacnetProxyExt(String),
+    InvalidBacnetSchedule(String),
     UnknownPointNetwork(String),
     UnknownPointDriver(String),
     UnknownPointDevice(String),
@@ -380,6 +509,7 @@ pub fn validate_station_document(
             .map(|s| {
                 s.networks.len()
                     + s.points.len()
+                    + s.bacnet_schedules.len()
                     + s.networks
                         .iter()
                         .map(|n| {
@@ -456,11 +586,33 @@ pub fn validate_station_document(
                     });
                 }
                 validate_transport(&driver.transport, &driver.id)?;
+                if !driver.bacnet_ports.is_empty()
+                    && (manifest.protocol.0 != "bacnet"
+                        || driver
+                            .bacnet_ports
+                            .iter()
+                            .any(|port| port.identity.network_id != network.id)
+                        || validate_bacnet_port_set(&driver.bacnet_ports).is_err())
+                {
+                    return Err(StationModelError::InvalidBacnetPortSet(driver.id.clone()));
+                }
                 let mut addresses = BTreeSet::new();
                 for device in &driver.devices {
                     validate_identity(&mut ids, &device.id, &device.name, device.revision)?;
                     if !valid_name(&device.protocol_address) {
                         return Err(StationModelError::InvalidDeviceAddress(device.id.clone()));
+                    }
+                    if let Some(port_id) = device.port_id.as_deref() {
+                        if !driver
+                            .bacnet_ports
+                            .iter()
+                            .any(|port| port.identity.port_id == port_id)
+                        {
+                            return Err(StationModelError::UnknownBacnetPort {
+                                entity_id: device.id.clone(),
+                                port_id: port_id.to_owned(),
+                            });
+                        }
                     }
                     if !addresses.insert(device.protocol_address.as_str()) {
                         return Err(StationModelError::ConflictingDeviceAddress {
@@ -522,6 +674,56 @@ pub fn validate_station_document(
             }
         }
 
+        // Schedule IDs are scoped to their owning Station and share its
+        // entity namespace with points, networks, drivers and devices.
+        for schedule in &station.bacnet_schedules {
+            validate_identity(&mut ids, &schedule.id, &schedule.name, schedule.revision)?;
+            if schedule.device_instance > 4_194_302
+                || schedule.object_instance > 4_194_302
+                || schedule.exception_count > 512
+                || schedule.exception_events.len() > 512
+                || schedule.exception_events.len() > usize::from(schedule.exception_count)
+                || schedule.schedule_default.as_ref().is_some_and(|value| {
+                    serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576)
+                })
+                || schedule.present_value.as_ref().is_some_and(|value| {
+                    serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576)
+                })
+                || schedule.weekly_schedule.as_ref().is_some_and(|value| {
+                    serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576)
+                })
+                || schedule.reference_list.as_ref().is_some_and(|value| {
+                    serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576)
+                })
+                || schedule
+                    .exception_events
+                    .iter()
+                    .any(|value| serde_json::to_vec(value).map_or(true, |b| b.len() > 1_048_576))
+            {
+                return Err(StationModelError::InvalidBacnetSchedule(
+                    schedule.id.clone(),
+                ));
+            }
+            let Some((_, driver, device)) = device_index.get(schedule.device_id.as_str()).copied()
+            else {
+                return Err(StationModelError::UnknownPointDevice(
+                    schedule.device_id.clone(),
+                ));
+            };
+            let is_bacnet = manifests
+                .get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                .is_some_and(|manifest| manifest.protocol.0 == "bacnet");
+            if !is_bacnet
+                || driver.id != schedule.driver_id
+                || bacnet_device_instance_from_protocol_address(&device.protocol_address)
+                    != Some(schedule.device_instance)
+            {
+                return Err(StationModelError::InvalidBacnetSchedule(
+                    schedule.id.clone(),
+                ));
+            }
+        }
+
         // Point IDs are scoped to their owning Station. The canonical
         // reference is (station_id, point_id), so independent Stations may
         // legitimately reuse a local Point ID.
@@ -544,6 +746,43 @@ pub fn validate_station_document(
             };
             if !access_valid {
                 return Err(StationModelError::InvalidPointAccess(point.id.clone()));
+            }
+            if let Some(proxy) = &point.bacnet_proxy {
+                if !proxy.is_valid() {
+                    return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
+                }
+                let PointOwner::Physical {
+                    driver_id,
+                    device_id,
+                    ..
+                } = &point.owner
+                else {
+                    return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
+                };
+                let (_, _, device) = device_index
+                    .get(device_id.as_str())
+                    .copied()
+                    .ok_or_else(|| StationModelError::UnknownPointDevice(device_id.clone()))?;
+                if device
+                    .protocol_address
+                    .strip_prefix("device:")
+                    .and_then(|value| value.parse::<u32>().ok())
+                    .is_some_and(|instance| instance != proxy.device_instance)
+                {
+                    return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
+                }
+                let driver_is_bacnet = station
+                    .networks
+                    .iter()
+                    .flat_map(|network| network.drivers.iter())
+                    .find(|driver| driver.id == *driver_id)
+                    .and_then(|driver| {
+                        manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                    })
+                    .is_some_and(|manifest| manifest.protocol.0 == "bacnet");
+                if !driver_is_bacnet {
+                    return Err(StationModelError::InvalidBacnetProxyExt(point.id.clone()));
+                }
             }
             match &point.owner {
                 PointOwner::Physical {
@@ -620,6 +859,18 @@ pub fn validate_station_document(
             return Err(StationModelError::DiscoveryProtocolMismatch(
                 observation.id.clone(),
             ));
+        }
+        if let Some(port_id) = observation.port_id.as_deref() {
+            if !source_driver
+                .bacnet_ports
+                .iter()
+                .any(|port| port.identity.port_id == port_id)
+            {
+                return Err(StationModelError::UnknownBacnetPort {
+                    entity_id: observation.id.clone(),
+                    port_id: port_id.to_owned(),
+                });
+            }
         }
         let mut evidence_ids = BTreeSet::new();
         for evidence in &observation.identity_evidence {
@@ -827,11 +1078,13 @@ mod tests {
                             host: "10.0.0.10".into(),
                             port: 47808,
                         },
+                        bacnet_ports: vec![],
                         devices: vec![Device {
                             id: "device-a".into(),
                             name: "AHU Controller".into(),
                             revision: 1,
                             protocol_address: "device:1001".into(),
+                            port_id: None,
                             origin: DeviceOrigin::Unknown,
                             verified_identity: None,
                         }],
@@ -856,6 +1109,14 @@ mod tests {
                             source_binding: "analog-input:1/present-value".into(),
                         },
                         quality_semantics: QualitySemantics::ReportedBySource,
+                        bacnet_proxy: Some(BacnetProxyExt {
+                            device_instance: 1001,
+                            object_type: 0,
+                            object_instance: 1,
+                            property_id: 85,
+                            array_index: None,
+                            write_priority: 16,
+                        }),
                     },
                     Point {
                         id: "point-virtual".into(),
@@ -870,6 +1131,7 @@ mod tests {
                         access: PointAccess::ReadWrite,
                         owner: PointOwner::Virtual,
                         quality_semantics: QualitySemantics::NotProvidedBySource,
+                        bacnet_proxy: None,
                     },
                     Point {
                         id: "point-derived".into(),
@@ -888,11 +1150,177 @@ mod tests {
                             port_id: "out".into(),
                         },
                         quality_semantics: QualitySemantics::DerivedFromInputs,
+                        bacnet_proxy: None,
                     },
                 ],
+                bacnet_schedules: vec![],
             }],
             discovery_inbox: vec![],
         }
+    }
+
+    #[test]
+    fn bacnet_device_instance_parser_accepts_compact_and_niagara_addresses() {
+        assert_eq!(
+            bacnet_device_instance_from_protocol_address("device:1001"),
+            Some(1001)
+        );
+        assert_eq!(
+            bacnet_device_instance_from_protocol_address(
+                "bacnet://10.0.0.10:47808/device-instance/1001"
+            ),
+            Some(1001)
+        );
+        assert_eq!(
+            bacnet_device_instance_from_protocol_address("device:4194303"),
+            None
+        );
+        assert_eq!(
+            bacnet_device_instance_from_protocol_address("127.0.0.1:47808"),
+            None
+        );
+    }
+
+    #[test]
+    fn imported_bacnet_schedules_are_station_owned_bounded_and_device_scoped() {
+        let mut document = fixture();
+        document.stations[0].bacnet_schedules.push(BacnetSchedule {
+            id: "schedule-occupied".into(),
+            name: "Occupied Schedule".into(),
+            revision: 1,
+            driver_id: "driver-a".into(),
+            device_id: "device-a".into(),
+            device_instance: 1001,
+            object_instance: 7,
+            protocol_revision: 4,
+            value_kind: BacnetScheduleValueKind::Boolean,
+            schedule_default: Some(serde_json::json!({
+                "value_type": "boolean",
+                "value": false
+            })),
+            present_value: None,
+            weekly_schedule: Some(serde_json::json!({
+                "value_type": "weekly_schedule",
+                "value": []
+            })),
+            exception_count: 0,
+            exception_events: vec![],
+            reference_list: None,
+        });
+        assert_eq!(validate_station_document(&document), Ok(()));
+
+        document.stations[0].bacnet_schedules[0].device_instance = 1002;
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::InvalidBacnetSchedule(
+                "schedule-occupied".into()
+            ))
+        );
+
+        let mut oversized = fixture();
+        oversized.stations[0].bacnet_schedules.push(BacnetSchedule {
+            id: "schedule-oversized".into(),
+            name: "Oversized Schedule".into(),
+            revision: 1,
+            driver_id: "driver-a".into(),
+            device_id: "device-a".into(),
+            device_instance: 1001,
+            object_instance: 8,
+            protocol_revision: 4,
+            value_kind: BacnetScheduleValueKind::Unknown,
+            schedule_default: None,
+            present_value: None,
+            weekly_schedule: None,
+            exception_count: 513,
+            exception_events: vec![],
+            reference_list: None,
+        });
+        assert_eq!(
+            validate_station_document(&oversized),
+            Err(StationModelError::InvalidBacnetSchedule(
+                "schedule-oversized".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn bacnet_proxy_ext_is_typed_bounded_and_only_allowed_on_bacnet_physical_points() {
+        let mut document = fixture();
+        assert_eq!(validate_station_document(&document), Ok(()));
+        let proxy = document.stations[0].points[0]
+            .bacnet_proxy
+            .as_ref()
+            .unwrap();
+        assert_eq!(proxy.device_instance, 1001);
+        assert_eq!(proxy.object_type, 0);
+        assert_eq!(proxy.object_instance, 1);
+        assert_eq!(proxy.property_id, 85);
+        assert_eq!(proxy.write_priority, 16);
+
+        document.stations[0].points[0]
+            .bacnet_proxy
+            .as_mut()
+            .unwrap()
+            .write_priority = 17;
+        assert_eq!(
+            validate_station_document(&document),
+            Err(StationModelError::InvalidBacnetProxyExt("point-a".into()))
+        );
+
+        let mut array_length_document = fixture();
+        array_length_document.stations[0].points[0]
+            .bacnet_proxy
+            .as_mut()
+            .unwrap()
+            .array_index = Some(0);
+        assert_eq!(
+            validate_station_document(&array_length_document),
+            Err(StationModelError::InvalidBacnetProxyExt("point-a".into()))
+        );
+
+        let mut virtual_document = fixture();
+        virtual_document.stations[0].points[1].bacnet_proxy = Some(BacnetProxyExt {
+            device_instance: 1001,
+            object_type: 0,
+            object_instance: 1,
+            property_id: 85,
+            array_index: None,
+            write_priority: 16,
+        });
+        assert_eq!(
+            validate_station_document(&virtual_document),
+            Err(StationModelError::InvalidBacnetProxyExt(
+                "point-virtual".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn bacnet_proxy_ext_compiles_to_device_scoped_worker_binding() {
+        let document = fixture();
+        let point = &document.stations[0].points[0];
+        let binding = point
+            .bacnet_proxy
+            .as_ref()
+            .unwrap()
+            .to_worker_binding(&point.id);
+        assert_eq!(binding["device_instance"], 1001);
+        assert_eq!(binding["object_type"], 0);
+        assert_eq!(binding["object_instance"], 1);
+        assert_eq!(binding["property_id"], 85);
+        assert!(binding.get("array_index").is_none());
+        assert_eq!(binding["point_id"], "point-a");
+
+        let mut invalid = document;
+        invalid.stations[0].points[0]
+            .bacnet_proxy
+            .as_mut()
+            .unwrap()
+            .device_instance = 1002;
+        assert_eq!(
+            validate_station_document(&invalid),
+            Err(StationModelError::InvalidBacnetProxyExt("point-a".into()))
+        );
     }
 
     #[test]
@@ -993,17 +1421,50 @@ mod tests {
         document.discovery_inbox.push(DiscoveryObservation {
             id: "obs-1".into(),
             source_driver_id: "driver-a".into(),
+            port_id: None,
             protocol: ProtocolId("bacnet".into()),
             protocol_address: "device:2002".into(),
             origin: DeviceOrigin::Unknown,
             observed_at_unix_ms: 1_800_000_000_000,
             confidence_basis_points: 8_500,
-            identity_evidence: vec![IdentityEvidence {
-                id: "evidence-1".into(),
-                field: IdentityField::VendorIdentifier,
-                value: "123".into(),
-                source: "bacnet-i-am".into(),
-            }],
+            identity_evidence: vec![
+                IdentityEvidence {
+                    id: "evidence-1".into(),
+                    field: IdentityField::VendorIdentifier,
+                    value: "123".into(),
+                    source: "bacnet-i-am".into(),
+                },
+                IdentityEvidence {
+                    id: "evidence-object-name".into(),
+                    field: IdentityField::ObjectName,
+                    value: "AHU-1".into(),
+                    source: "bacnet.read_property".into(),
+                },
+                IdentityEvidence {
+                    id: "evidence-object-list".into(),
+                    field: IdentityField::ObjectListCount,
+                    value: "12".into(),
+                    source: "bacnet.read_property".into(),
+                },
+                IdentityEvidence {
+                    id: "evidence-services".into(),
+                    field: IdentityField::ProtocolServicesSupported,
+                    value: "[true,false]".into(),
+                    source: "bacnet.read_property".into(),
+                },
+                IdentityEvidence {
+                    id: "evidence-app-version".into(),
+                    field: IdentityField::ApplicationSoftwareVersion,
+                    value: "1.2.3".into(),
+                    source: "bacnet.read_property".into(),
+                },
+                IdentityEvidence {
+                    id: "evidence-character-set".into(),
+                    field: IdentityField::CharacterSet,
+                    value: "0".into(),
+                    source: "bacnet.read_property".into(),
+                },
+            ],
         });
         assert_eq!(validate_station_document(&document), Ok(()));
         assert_eq!(document.stations[0].networks[0].drivers[0].devices.len(), 1);
@@ -1020,6 +1481,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(device.origin, DeviceOrigin::Unknown);
+        assert_eq!(device.port_id, None);
     }
 
     #[test]
@@ -1030,6 +1492,52 @@ mod tests {
             validate_station_document(&document),
             Err(StationModelError::InvalidPointAccess("point-a".into()))
         );
+    }
+
+    #[test]
+    fn bacnet_ip_and_mstp_ports_share_one_driver_and_keep_device_provenance() {
+        let mut document = fixture();
+        let driver = &mut document.stations[0].networks[0].drivers[0];
+        driver.bacnet_ports = vec![
+            BacnetNetworkPort {
+                identity: crate::bacnet_port_contract::BacnetPortIdentity {
+                    network_id: "network-a".into(),
+                    port_id: "ip/uplink".into(),
+                    network_number: 100,
+                },
+                transport: crate::bacnet_port_contract::BacnetPortTransport::Ip,
+                enabled: true,
+                mstp: None,
+            },
+            BacnetNetworkPort {
+                identity: crate::bacnet_port_contract::BacnetPortIdentity {
+                    network_id: "network-a".into(),
+                    port_id: "mstp/floor-1".into(),
+                    network_number: 200,
+                },
+                transport: crate::bacnet_port_contract::BacnetPortTransport::Mstp,
+                enabled: true,
+                mstp: Some(crate::bacnet_port_contract::MstpPortConfig {
+                    serial_port: "/dev/ttyUSB0".into(),
+                    baud_rate: 38_400,
+                    node_role: crate::bacnet_port_contract::MstpNodeRole::Master,
+                    station_mac: 10,
+                    max_master: 127,
+                    max_info_frames: 1,
+                    direction_control:
+                        crate::bacnet_port_contract::Rs485DirectionControl::KernelManaged,
+                }),
+            },
+        ];
+        driver.devices[0].port_id = Some("mstp/floor-1".into());
+        assert_eq!(validate_station_document(&document), Ok(()));
+
+        document.stations[0].networks[0].drivers[0].devices[0].port_id =
+            Some("mstp/missing".into());
+        assert!(matches!(
+            validate_station_document(&document),
+            Err(StationModelError::UnknownBacnetPort { .. })
+        ));
     }
 
     #[test]
@@ -1086,6 +1594,7 @@ mod tests {
         document.discovery_inbox.push(DiscoveryObservation {
             id: "obs-wrong-protocol".into(),
             source_driver_id: "driver-a".into(),
+            port_id: None,
             protocol: ProtocolId("modbus".into()),
             protocol_address: "slave:1".into(),
             origin: DeviceOrigin::Unknown,
