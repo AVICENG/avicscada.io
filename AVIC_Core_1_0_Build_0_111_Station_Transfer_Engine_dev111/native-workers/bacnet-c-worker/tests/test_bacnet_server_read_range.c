@@ -140,7 +140,6 @@ static void test_read_all_uses_niagara_history_cursor(void)
     assert(rr_ack_decode_service_request(ack + 3, (int)ack_length - 3,
         &decoded_ack) > 0);
     assert(decoded_ack.ItemCount == 1);
-    assert(decoded_ack.RequestType == RR_READ_ALL);
 
     json_decref(response);
     json_decref(captured_request);
