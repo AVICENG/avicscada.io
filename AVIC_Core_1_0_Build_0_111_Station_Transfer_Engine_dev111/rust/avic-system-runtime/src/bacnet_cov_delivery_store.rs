@@ -49,8 +49,7 @@ fn wall_clock_unix_ms() -> Result<u64, BacnetCovDeliveryStoreError> {
     let duration = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| BacnetCovDeliveryStoreError::ClockUnavailable)?;
-    u64::try_from(duration.as_millis())
-        .map_err(|_| BacnetCovDeliveryStoreError::ClockOverflow)
+    u64::try_from(duration.as_millis()).map_err(|_| BacnetCovDeliveryStoreError::ClockOverflow)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -296,11 +295,17 @@ mod tests {
 
     #[test]
     fn subscription_lifetime_expires_during_station_downtime() {
-        assert_eq!(remaining_lifetime_ms(120_000, 1_000, 10_000, 70_000), 61_000);
+        assert_eq!(
+            remaining_lifetime_ms(120_000, 1_000, 10_000, 70_000),
+            61_000
+        );
         assert_eq!(remaining_lifetime_ms(120_000, 1_000, 10_000, 130_000), 0);
         // A backwards wall-clock adjustment never extends beyond the
         // remaining duration recorded at the last durable checkpoint.
-        assert_eq!(remaining_lifetime_ms(120_000, 1_000, 70_000, 10_000), 119_000);
+        assert_eq!(
+            remaining_lifetime_ms(120_000, 1_000, 70_000, 10_000),
+            119_000
+        );
     }
 
     #[test]
