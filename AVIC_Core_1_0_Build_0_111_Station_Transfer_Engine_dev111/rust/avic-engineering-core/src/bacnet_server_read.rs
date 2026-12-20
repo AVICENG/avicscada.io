@@ -830,8 +830,8 @@ pub fn read_property_multiple(
                                 }
                             })
                             .collect();
-                        let required: &[u32] = match specification.object.object_type {
-                            8 => &[
+                        let mut required: Vec<u32> = match specification.object.object_type {
+                            8 => vec![
                                 PROP_OBJECT_IDENTIFIER,
                                 PROP_OBJECT_NAME,
                                 PROP_OBJECT_TYPE,
@@ -845,7 +845,7 @@ pub fn read_property_multiple(
                                 PROP_MAX_APDU_LENGTH_ACCEPTED,
                                 PROP_SEGMENTATION_SUPPORTED,
                             ],
-                            10 => &[
+                            10 => vec![
                                 PROP_OBJECT_IDENTIFIER,
                                 PROP_OBJECT_NAME,
                                 PROP_OBJECT_TYPE,
@@ -854,7 +854,7 @@ pub fn read_property_multiple(
                                 PROP_MODIFICATION_DATE,
                                 PROP_FILE_ACCESS_METHOD,
                             ],
-                            17 => &[
+                            17 => vec![
                                 PROP_OBJECT_IDENTIFIER,
                                 PROP_OBJECT_NAME,
                                 PROP_OBJECT_TYPE,
@@ -867,14 +867,14 @@ pub fn read_property_multiple(
                                 PROP_RELIABILITY,
                                 PROP_OUT_OF_SERVICE,
                             ],
-                            6 => &[
+                            6 => vec![
                                 PROP_OBJECT_IDENTIFIER,
                                 PROP_OBJECT_NAME,
                                 PROP_OBJECT_TYPE,
                                 PROP_PRESENT_VALUE,
                                 PROP_DATE_LIST,
                             ],
-                            20 => &[
+                            20 => vec![
                                 PROP_OBJECT_IDENTIFIER,
                                 PROP_OBJECT_NAME,
                                 PROP_OBJECT_TYPE,
@@ -886,7 +886,7 @@ pub fn read_property_multiple(
                                 PROP_TOTAL_RECORD_COUNT,
                                 PROP_EVENT_STATE,
                             ],
-                            _ => &[
+                            _ => vec![
                                 PROP_OBJECT_IDENTIFIER,
                                 PROP_OBJECT_NAME,
                                 PROP_OBJECT_TYPE,
@@ -895,6 +895,15 @@ pub fn read_property_multiple(
                                 PROP_STATUS_FLAGS,
                             ],
                         };
+                        // Commandable analog/binary/multistate/value objects
+                        // require both arbitration properties in REQUIRED;
+                        // they must not be advertised as optional Property_List.
+                        if matches!(
+                            specification.object.object_type,
+                            1 | 2 | 4 | 5 | 14 | 19 | 40 | 45 | 48
+                        ) {
+                            required.extend([PROP_PRIORITY_ARRAY, PROP_RELINQUISH_DEFAULT]);
+                        }
                         // Property_List omits BACnet's three mandatory
                         // properties. Build ALL from REQUIRED plus Property_List,
                         // preserving Niagara's required-first ordering.
@@ -2252,9 +2261,12 @@ mod tests {
         assert!(all_ids.contains(&PROP_DESCRIPTION));
         assert!(all_ids.contains(&PROP_PRIORITY_ARRAY));
         assert!(required_ids.contains(&PROP_PRESENT_VALUE));
+        assert!(required_ids.contains(&PROP_PRIORITY_ARRAY));
+        assert!(required_ids.contains(&PROP_RELINQUISH_DEFAULT));
         assert!(!required_ids.contains(&PROP_DESCRIPTION));
         assert!(optional_ids.contains(&PROP_DESCRIPTION));
-        assert!(optional_ids.contains(&PROP_PRIORITY_ARRAY));
+        assert!(!optional_ids.contains(&PROP_PRIORITY_ARRAY));
+        assert!(!optional_ids.contains(&PROP_RELINQUISH_DEFAULT));
         assert!(required_ids.iter().all(|id| !optional_ids.contains(id)));
         assert_eq!(all.property_result_count as usize, all_ids.len());
     }
