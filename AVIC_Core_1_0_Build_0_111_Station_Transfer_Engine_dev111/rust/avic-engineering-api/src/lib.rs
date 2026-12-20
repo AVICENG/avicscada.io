@@ -2871,6 +2871,189 @@ async fn import_bacnet_schedule(
     }
 }
 
+async fn import_bacnet_calendar(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetCalendarImportCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [
+        &project_id, &application_id, &station_id, &driver_id,
+        &request.device_id, &request.calendar_id,
+    ] {
+        validate_id(id)?;
+    }
+    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if request.transaction_id.trim().is_empty()
+        || request.transaction_id.len() > 128
+        || request.transaction_id.bytes().any(|byte| byte.is_ascii_control())
+        || request.calendar_name.trim().is_empty()
+        || request.calendar_name.len() > 256
+        || request.calendar_name.chars().any(char::is_control)
+        || request.device_instance > 4_194_302
+        || request.object_instance > 4_194_302
+        || request.description.as_ref().is_some_and(|value| {
+            value.len() > 4096 || value.chars().any(char::is_control)
+        })
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet Calendar import command"));
+    }
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state.supervisors.get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+        return Err(ApiError::Forbidden);
+    }
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let actor = principal.subject;
+    let transaction_id = request.transaction_id.clone();
+    let accepted_calendar_id = request.calendar_id.clone();
+    let task = task::spawn_blocking(move || {
+        let (generation, snapshot, _) = store.load_current(&registry)
+            .map_err(|_| ApiError::Conflict)?
+            .ok_or(ApiError::Conflict)?;
+        if snapshot.project.id != project_id {
+            return Err(ApiError::Conflict);
+        }
+        let application = snapshot.project.applications.iter()
+            .find(|item| item.id == application_id)
+            .ok_or(ApiError::Conflict)?;
+        let document = snapshot.stations.iter()
+            .find(|item| item.application_id == application_id)
+            .ok_or(ApiError::Conflict)?;
+        let station = document.stations.iter()
+            .find(|item| item.id == station_id)
+            .ok_or(ApiError::Conflict)?;
+        let driver = station.networks.iter()
+            .flat_map(|network| network.drivers.iter())
+            .find(|item| item.id == driver_id)
+            .ok_or(ApiError::Conflict)?;
+        let manifest = document.driver_catalog.iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or(ApiError::Conflict)?;
+        if manifest.protocol.0 != "bacnet" {
+            return Err(ApiError::BadRequest("Calendar import requires a BACnet driver"));
+        }
+        let device = driver.devices.iter()
+            .find(|item| item.id == request.device_id)
+            .ok_or(ApiError::Conflict)?;
+        if bacnet_device_instance_from_protocol_address(&device.protocol_address)
+            != Some(request.device_instance)
+        {
+            return Err(ApiError::Conflict);
+        }
+        let binding = BacnetCalendarImportBinding {
+            driver_id: driver_id.clone(),
+            device_id: request.device_id.clone(),
+            device_instance: request.device_instance,
+            object_instance: request.object_instance,
+        };
+        let mut accumulator = BacnetCalendarImportAccumulator::new(
+            binding,
+            request.calendar_id,
+            request.calendar_name,
+            1,
+            request.description,
+        ).map_err(|_| ApiError::BadRequest("Invalid BACnet Calendar import identity"))?;
+        let mut offset = 0u32;
+        let mut worker_id: Option<String> = None;
+        let mut runtime_generation: Option<u64> = None;
+        let mut complete = false;
+        for _ in 0..=32 {
+            let envelope = request_supervisor_bacnet_point_command_with_timeout(
+                client.clone(),
+                installation_id.clone(),
+                project_id.clone(),
+                station_id.clone(),
+                driver_id.clone(),
+                next_supervisor_request_id(),
+                "read_bacnet_calendar_details",
+                serde_json::json!({
+                    "device_instance": request.device_instance,
+                    "object_instance": request.object_instance,
+                    "timeout_ms": 10000,
+                    "offset": offset,
+                    "limit": 16
+                }),
+                Duration::from_secs(240),
+            )?;
+            let current_worker = envelope.get("worker_id")
+                .and_then(serde_json::Value::as_str)
+                .filter(|value| !value.is_empty())
+                .ok_or(ApiError::Unavailable)?;
+            let current_generation = envelope.get("runtime_generation")
+                .and_then(serde_json::Value::as_u64)
+                .filter(|value| *value > 0)
+                .ok_or(ApiError::Unavailable)?;
+            if worker_id.as_deref().is_some_and(|value| value != current_worker)
+                || runtime_generation.is_some_and(|value| value != current_generation)
+            {
+                return Err(ApiError::Conflict);
+            }
+            worker_id.get_or_insert_with(|| current_worker.to_owned());
+            runtime_generation.get_or_insert(current_generation);
+            let page = envelope.get("result").ok_or(ApiError::Unavailable)?;
+            complete = accumulator.push_worker_page(page)
+                .map_err(|_| ApiError::Unavailable)?;
+            if complete {
+                break;
+            }
+            offset = page.get("entry_next_offset")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|next| *next > offset && *next <= 512)
+                .ok_or(ApiError::Unavailable)?;
+        }
+        if !complete {
+            return Err(ApiError::Unavailable);
+        }
+        let calendar = accumulator.finish().map_err(|_| ApiError::Unavailable)?;
+        let accepted = BacnetScheduleCalendarAcceptanceBatch {
+            project_id: project_id.clone(),
+            application_id: application_id.clone(),
+            station_id: station_id.clone(),
+            driver_id: driver_id.clone(),
+            device_id: request.device_id,
+            expected_generation: generation,
+            expected_application_revision: application.revision,
+            expected_document_revision: document.revision,
+            expected_station_revision: station.revision,
+            calendars: vec![calendar],
+            schedules: Vec::new(),
+        };
+        store.accept_bacnet_schedule_calendar_batch(
+            &transaction_id, &accepted, &actor, &registry,
+        ).map_err(|_| ApiError::Conflict)
+    });
+    match time::timeout(Duration::from_secs(1800), task).await {
+        Ok(Ok(Ok(manifest))) => Ok(Json(serde_json::json!({
+            "accepted": true,
+            "calendar_id": accepted_calendar_id,
+            "generation": manifest.transaction_id
+        }))),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
 async fn read_bacnet_calendar_details(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
