@@ -522,7 +522,8 @@ fn rust_supervisor_collects_all_learn_pages_from_real_c_worker_and_simulator() {
 
     // Exercise the typed, lease-bound WriteProperty lane through Rust
     // Supervisor, the C Worker and the remote BACnet/IP simulator. The caller
-    // supplies the sequence returned by Station's durable reservation ledger.
+    // supplies a reserved sequence; production Host Control obtains it from
+    // Station's durable command ledger before invoking this Supervisor lane.
     let write_binding = TrustedCommandBinding {
         worker_id: worker_id.clone(),
         driver_instance_id: "driver-bacnet-learn-pages".to_owned(),
