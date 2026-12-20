@@ -658,6 +658,7 @@ try {
   // Exercise the real outbound client path against the simulator's writable
   // Analog Output, then require a fresh remote ReadProperty readback.
   response = await request("write_point", {
+    command_id: "simulator-write-ao-1000",
     device_instance: 123,
     object_type: arrayPoint.object_type,
     object_instance: arrayPoint.object_instance,
@@ -669,6 +670,7 @@ try {
   }, 7, 12000);
   const writeReadback = response.payload?.readback;
   if (response.kind !== "write_result"
+      || response.payload?.command_id !== "simulator-write-ao-1000"
       || response.payload?.device_instance !== 123
       || response.payload?.object_type !== arrayPoint.object_type
       || response.payload?.object_instance !== arrayPoint.object_instance
