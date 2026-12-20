@@ -241,6 +241,11 @@ impl TransactionalEngineeringStore {
         Ok(Self { inner, root })
     }
 
+    /// Canonical root shared by Station transaction and durable history archive.
+    pub fn root_dir(&self) -> &PathBuf {
+        &self.root
+    }
+
     /// Open the Web Application store under the same root and project lock.
     /// Page documents therefore share the station/project lock domain.
     pub fn web_application_store(
