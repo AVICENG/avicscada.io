@@ -367,12 +367,6 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
             };
             let monitored_object = subscribe.monitored_object;
-            if self.device.export_table.get(monitored_object).is_err() {
-                return response(BacnetServerRpcOutcome::Error {
-                    error_class: 1,
-                    error_code: 31,
-                });
-            }
             let property = if request.service == BacnetServerRpcService::SubscribeCov {
                 BacnetCovPropertyReference::PRESENT_VALUE
             } else {
@@ -390,6 +384,9 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 process_id: subscribe.subscriber_process_id,
             };
             let now = cov_monotonic_now_ms();
+            // Niagara cancellation is idempotent: acknowledge even if the
+            // exported object has already disappeared or the subscription is
+            // no longer present. Do not make cancellation depend on export lookup.
             if subscribe.cancellation {
                 return match runtime.cancel_bacnet_cov(subscriber, monitored_object, property, now)
                 {
@@ -398,6 +395,12 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     }),
                     Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
                 };
+            }
+            if self.device.export_table.get(monitored_object).is_err() {
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 1,
+                    error_code: 31,
+                });
             }
             let cov_request = BacnetCovSubscribeRequest {
                 subscriber,
