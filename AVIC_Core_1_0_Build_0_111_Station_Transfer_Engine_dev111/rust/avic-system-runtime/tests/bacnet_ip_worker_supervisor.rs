@@ -121,7 +121,7 @@ fn bacnet_ip_register_rejects_direct_start_without_staged_provisioning() {
                 "package_version": "0.1.0",
                 "package_sha256": "a".repeat(64),
                 "ipc_contract_version": "1.0",
-                "capabilities": ["point.read", "diagnostics.read"]
+                "capabilities": ["point.read", "point.write", "diagnostics.read"]
             },
             "restart": {
                 "max_restarts": 0,
