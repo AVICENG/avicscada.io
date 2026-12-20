@@ -281,7 +281,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         BacnetCovSubscribeRequest, BacnetCovSubscriber, BacnetCovPropertyReference,
     };
     use avic_engineering_core::bacnet_server_cov_publish::BacnetCovSourceSnapshot;
-    use avic_system_runtime::control_sync::{BindingDescriptor, ProcessIdentity};
+    use avic_system_runtime::control_sync::BindingDescriptor;
     use avic_system_runtime::session_auth::{
         create_runtime_proof, verify_runtime_proof, SessionContext,
     };
@@ -451,13 +451,13 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     let verified = verify_runtime_proof(
         "service-test-key-v1", &[0x6a; 32], &context, &[0x11; 32], &[0x22; 32], &proof,
     ).unwrap();
-    crate::host_control::StationRuntimeControlClient::prepare_binding(
+    avic_system_runtime::host_control::StationRuntimeControlClient::prepare_binding(
         &adapter, descriptor, verified,
     ).unwrap();
-    crate::host_control::StationRuntimeControlClient::worker_ready(
+    avic_system_runtime::host_control::StationRuntimeControlClient::worker_ready(
         &adapter, &context.session_id, process_identity.clone(),
     ).unwrap();
-    let binding = crate::host_control::StationRuntimeControlClient::activate_binding(
+    let binding = avic_system_runtime::host_control::StationRuntimeControlClient::activate_binding(
         &adapter, &context.session_id,
     ).unwrap();
     let endpoint_identity = binding.endpoint_identity();
@@ -568,10 +568,10 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     supervisor.stop(worker_id).expect("stop actual C Worker");
     stop_endpoint.store(true, Ordering::Release);
     endpoint_thread.join().unwrap();
-    crate::host_control::StationRuntimeControlClient::revoke_binding(
+    avic_system_runtime::host_control::StationRuntimeControlClient::revoke_binding(
         &adapter, &context.session_id,
     ).unwrap();
-    crate::host_control::StationRuntimeControlClient::confirm_process_reaped(
+    avic_system_runtime::host_control::StationRuntimeControlClient::confirm_process_reaped(
         &adapter, &context.session_id, process_identity,
     ).unwrap();
     service.shutdown().unwrap();
