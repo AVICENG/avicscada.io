@@ -366,8 +366,10 @@ mod tests {
                             protocol_address: "1".into(),
                             origin: Default::default(),
                             verified_identity: None,
-                        }],
-                    }],
+                            port_id: None,
+}],
+                        bacnet_ports: vec![],
+}],
                 }],
                 points: vec![Point {
                     id: "point.temp".into(),
@@ -387,8 +389,10 @@ mod tests {
                         source_binding: "holding:0".into(),
                     },
                     quality_semantics: QualitySemantics::ReportedBySource,
-                }],
-            }],
+                    bacnet_proxy: None,
+}],
+                bacnet_schedules: vec![],
+}],
             discovery_inbox: vec![],
         }
     }
