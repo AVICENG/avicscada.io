@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "bacnet/bacdef.h"
+#include "bacnet/apdu.h"
 
 static void test_subscribe_cov_round_trip(void)
 {
