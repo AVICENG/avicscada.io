@@ -103,7 +103,7 @@ fn bacnet_ip_register_rejects_direct_start_without_staged_provisioning() {
             "critical": false,
             "worker_config": {
                 "protocol": "bacnet-ip",
-                "host": local_ip.to_string(),
+                "host": "127.0.0.1",
                 "port": 47808,
                 "local_port": local_port,
                 "device_instance": 1234,
@@ -587,7 +587,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
 
     let config = json!({
         "protocol": "bacnet-ip",
-        "host": "127.0.0.1",
+        "host": local_ip.to_string(),
         "port": 47808,
         "local_port": local_port,
         "device_instance": 1234,
