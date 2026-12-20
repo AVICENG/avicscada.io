@@ -11,9 +11,11 @@
 static avic_bacnet_cov_apdu_status_t validate_cov_integer_widths(
     const uint8_t *apdu,
     size_t apdu_size,
-    avic_bacnet_cov_subscribe_kind_t kind)
+    avic_bacnet_cov_subscribe_kind_t kind,
+    int *has_lifetime)
 {
     size_t offset = 0;
+    if (has_lifetime) *has_lifetime = 0;
     int length;
     BACNET_UNSIGNED_INTEGER unsigned_value = 0;
     BACNET_OBJECT_TYPE object_type = OBJECT_NONE;
@@ -46,6 +48,7 @@ static avic_bacnet_cov_apdu_status_t validate_cov_integer_widths(
     if (length > 0) {
         if ((uint64_t)unsigned_value > UINT32_MAX)
             return AVIC_BACNET_COV_APDU_INVALID_LIFETIME;
+        if (has_lifetime) *has_lifetime = 1;
         offset += (size_t)length;
     }
 
@@ -77,6 +80,7 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
 {
     BACNET_SUBSCRIBE_COV_DATA decoded;
     int consumed;
+    int has_lifetime = 0;
 
     if (!service_request || service_length == 0 || !request
         || service_length > UINT_MAX) {
@@ -92,7 +96,8 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
 
     {
         avic_bacnet_cov_apdu_status_t width_status =
-            validate_cov_integer_widths(service_request, service_length, kind);
+            validate_cov_integer_widths(service_request, service_length, kind,
+                &has_lifetime);
         if (width_status != AVIC_BACNET_COV_APDU_OK) return width_status;
     }
 
@@ -106,6 +111,10 @@ avic_bacnet_cov_apdu_status_t avic_bacnet_cov_decode_subscribe(
     if (consumed <= 0) {
         return AVIC_BACNET_COV_APDU_INVALID_ENCODING;
     }
+    /* The upstream decoder marks Property cancellation whenever tag [2] is
+     * absent. BACnet cancellation requires both [2] and [3] to be absent. */
+    if (kind == AVIC_BACNET_COV_SUBSCRIBE_PROPERTY && has_lifetime)
+        decoded.cancellationRequest = false;
     if ((size_t)consumed != service_length) {
         return AVIC_BACNET_COV_APDU_TRAILING_DATA;
     }
