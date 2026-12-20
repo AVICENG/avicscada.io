@@ -46,6 +46,7 @@ pub const PROP_VENDOR_IDENTIFIER: u32 = 120;
 pub const PROP_VENDOR_NAME: u32 = 121;
 pub const PROP_PROTOCOL_REVISION: u32 = 139;
 pub const PROP_PRIORITY_FOR_WRITING: u32 = 88;
+pub const PROP_RELIABILITY: u32 = 103;
 pub const PROP_WEEKLY_SCHEDULE: u32 = 123;
 pub const PROP_SCHEDULE_DEFAULT: u32 = 174;
 pub const PROP_EVENT_STATE: u32 = 36;
@@ -483,21 +484,22 @@ fn read_schedule_property(
             ));
         }
         PROP_PROPERTY_LIST => {
-            let mut properties = vec![
-                PROP_OBJECT_IDENTIFIER,
-                PROP_OBJECT_NAME,
-                PROP_OBJECT_TYPE,
-                PROP_DESCRIPTION,
-                PROP_PROPERTY_LIST,
-            ];
+            let mut properties = Vec::new();
             if descriptor.program.is_some() {
+                // Niagara REQUIRED_PROPS + OPTIONAL_PROPS with the three
+                // mandatory identity properties omitted from Property_List.
                 properties.extend_from_slice(&[
+                    PROP_PRESENT_VALUE,
                     PROP_EFFECTIVE_PERIOD,
-                    PROP_WEEKLY_SCHEDULE,
-                    PROP_EXCEPTION_SCHEDULE,
                     PROP_SCHEDULE_DEFAULT,
                     PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
                     PROP_PRIORITY_FOR_WRITING,
+                    PROP_STATUS_FLAGS,
+                    PROP_RELIABILITY,
+                    PROP_OUT_OF_SERVICE,
+                    PROP_DESCRIPTION,
+                    PROP_WEEKLY_SCHEDULE,
+                    PROP_EXCEPTION_SCHEDULE,
                 ]);
             }
             return array_element(
@@ -514,6 +516,13 @@ fn read_schedule_property(
         return Err(BacnetReadPropertyError::UnknownProperty);
     };
     match request.property_id {
+        // Niagara resolves Present_Value from the live Schedule output. The
+        // engineering descriptor has no Station clock/output snapshot, so do
+        // not fabricate a value until the Station schedule executor is bound.
+        PROP_PRESENT_VALUE => Err(BacnetReadPropertyError::PropertyNotSupported),
+        PROP_STATUS_FLAGS => Ok(BacnetReadPropertyValue::BitString([false; 4])),
+        PROP_RELIABILITY => Ok(BacnetReadPropertyValue::Enumerated(0)),
+        PROP_OUT_OF_SERVICE => Ok(BacnetReadPropertyValue::Boolean(false)),
         PROP_EFFECTIVE_PERIOD => Ok(BacnetReadPropertyValue::ScheduleDateRange(
             program.effective_period.clone(),
         )),
@@ -591,18 +600,19 @@ fn read_calendar_property(
         )),
         PROP_PROPERTY_LIST => array_element(
             [
-                PROP_OBJECT_IDENTIFIER,
-                PROP_OBJECT_NAME,
-                PROP_OBJECT_TYPE,
-                PROP_DESCRIPTION,
+                // Niagara Property_List omits Object_Identifier/Name/Type.
+                PROP_PRESENT_VALUE,
                 PROP_DATE_LIST,
-                PROP_PROPERTY_LIST,
+                PROP_DESCRIPTION,
             ]
             .into_iter()
             .map(BacnetReadPropertyValue::Unsigned)
             .collect(),
             request.array_index,
         ),
+        // Calendar Present_Value is the live calendar output and requires
+        // the Station clock snapshot, not an inferred wall-clock read here.
+        PROP_PRESENT_VALUE => Err(BacnetReadPropertyError::PropertyNotSupported),
         PROP_DATE_LIST => array_element(
             calendar
                 .date_list
@@ -899,17 +909,20 @@ pub fn read_property_multiple(
                                 PROP_OBJECT_IDENTIFIER,
                                 PROP_OBJECT_NAME,
                                 PROP_OBJECT_TYPE,
+                                PROP_PRESENT_VALUE,
                                 PROP_EFFECTIVE_PERIOD,
-                                PROP_WEEKLY_SCHEDULE,
-                                PROP_EXCEPTION_SCHEDULE,
                                 PROP_SCHEDULE_DEFAULT,
                                 PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
                                 PROP_PRIORITY_FOR_WRITING,
+                                PROP_STATUS_FLAGS,
+                                PROP_RELIABILITY,
+                                PROP_OUT_OF_SERVICE,
                             ],
                             6 => &[
                                 PROP_OBJECT_IDENTIFIER,
                                 PROP_OBJECT_NAME,
                                 PROP_OBJECT_TYPE,
+                                PROP_PRESENT_VALUE,
                                 PROP_DATE_LIST,
                             ],
                             20 => &[
