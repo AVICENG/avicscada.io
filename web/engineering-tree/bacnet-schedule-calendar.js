@@ -18,10 +18,16 @@ export function bacnetScheduleCalendarCandidates(
     const period = event?.period;
     if (period?.kind === "calendar_reference") {
       const reference = period.value;
-      if (Number(reference?.object_type) !== 6 || !Number.isInteger(Number(reference?.instance))) {
+      const instance = Number(reference?.instance);
+      if (Number(reference?.object_type) !== 6
+        || reference?.instance === null
+        || reference?.instance === undefined
+        || !Number.isInteger(instance)
+        || instance < 0
+        || instance > 4_194_302) {
         throw new Error("Schedule contains an invalid CalendarReference.");
       }
-      references.add(Number(reference.instance));
+      references.add(instance);
     }
   }
   if (references.size > 0 && !discovery?.complete) {
