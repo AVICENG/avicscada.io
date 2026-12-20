@@ -159,7 +159,8 @@ static json_t *schedule_calendar_entry(const BACNET_CALENDAR_ENTRY *entry)
  * caller for diagnostics, but are never guessed into engineering values. */
 static json_t *schedule_application_value(const BACNET_APPLICATION_DATA_VALUE *decoded)
 {
-    if (!decoded || decoded->context_specific) return NULL;
+    if (!decoded || (decoded->context_specific &&
+            decoded->tag != BACNET_APPLICATION_TAG_CALENDAR_ENTRY)) return NULL;
     if (decoded->tag == BACNET_APPLICATION_TAG_WEEKLY_SCHEDULE) {
         json_t *week = json_array();
         if (!week) return NULL;
@@ -343,7 +344,8 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
     int consumed = bacapp_decode_application_data(
         raw, (uint32_t)raw_length, decoded);
     if (consumed <= 0 || (size_t)consumed != raw_length ||
-        decoded->context_specific) {
+        (decoded->context_specific &&
+            decoded->tag != BACNET_APPLICATION_TAG_CALENDAR_ENTRY)) {
         free(decoded);
         return NULL;
     }
@@ -405,7 +407,8 @@ json_t *avic_bacnet_decode_application_value_or_sequence(
         int consumed = bacapp_decode_application_data(
             raw + offset, (uint32_t)(raw_length - offset), decoded);
         if (consumed <= 0 || (size_t)consumed > raw_length - offset ||
-            decoded->context_specific) {
+            (decoded->context_specific &&
+                decoded->tag != BACNET_APPLICATION_TAG_CALENDAR_ENTRY)) {
             free(decoded);
             json_decref(values);
             return NULL;
