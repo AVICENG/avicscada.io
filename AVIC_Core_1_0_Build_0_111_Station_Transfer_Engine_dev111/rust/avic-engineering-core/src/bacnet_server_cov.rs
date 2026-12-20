@@ -375,6 +375,12 @@ mod tests {
         second.subscriber.process_id = 8;
         assert_ne!(first.key(), second.key());
         second = first.clone();
+        second.subscriber.address = "192.0.2.43".into();
+        assert_ne!(first.key(), second.key());
+        second = first.clone();
+        second.subscriber.port = 47_809;
+        assert_ne!(first.key(), second.key());
+        second = first.clone();
         second.monitored_property.property_id = 111;
         assert_ne!(first.key(), second.key());
     }
