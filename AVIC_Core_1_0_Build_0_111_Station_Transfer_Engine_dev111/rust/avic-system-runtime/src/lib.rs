@@ -89,6 +89,9 @@ pub mod worker_session;
 pub mod worker_stop;
 #[cfg(target_os = "linux")]
 pub mod worker_uds;
+use crate::command_channel::{
+    BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
+};
 use crate::control_sync::ProcessIdentity;
 use crate::serial_lease::SerialLease;
 use crate::worker_stop::{validate_stop_ack, StopAckExpectation};
@@ -2592,6 +2595,8 @@ impl WorkerSupervisor {
     /// Send one bounded protocol command to an already-running Worker and wait
     /// for its correlated response. Only the non-mutating Discovery command is
     /// exposed here; field writes remain owned by the Command Engine.
+    /// Send one bounded, non-mutating protocol command to a RUNNING Worker.
+    /// Physical writes are excluded; they require the authorized command path below.
     pub fn request_worker_command(
         &mut self,
         id: &str,
@@ -2609,6 +2614,119 @@ impl WorkerSupervisor {
                     .to_owned(),
             ));
         }
+        self.request_worker_command_inner(id, kind, payload, timeout)
+    }
+
+    /// The only Worker write dispatch entry: requires the typed command frame,
+    /// trusted active lease binding and a durable Station reservation sequence.
+    pub(crate) fn request_authorized_bacnet_write(
+        &mut self,
+        id: &str,
+        frame: &CommandDispatchFrame,
+        binding: &TrustedCommandBinding,
+        reservation_sequence: u64,
+        payload: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, SupervisorError> {
+        let invalid = || SupervisorError::Ipc(
+            "BACnet WriteProperty authorization, reservation or target is invalid".to_owned()
+        );
+        if reservation_sequence == 0
+            || frame.command_id != frame.correlation_id
+            || frame.validate(binding, 0).is_err()
+            || frame.worker_id != id
+            || timeout.is_zero()
+            || timeout > Duration::from_secs(30)
+        {
+            return Err(invalid());
+        }
+        let (device_instance, object_type, object_instance, property_id, array_index, priority, value) =
+            match &frame.operation {
+                ProtocolWrite::BacnetWriteProperty {
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    property_id,
+                    array_index,
+                    priority,
+                    value,
+                } => {
+                    let typed = match value {
+                        BacnetWriteValue::Boolean(value) =>
+                            serde_json::json!({"kind":"boolean","value":value}),
+                        BacnetWriteValue::Real(value) =>
+                            serde_json::json!({"kind":"real","value":value}),
+                        BacnetWriteValue::Unsigned(value) =>
+                            serde_json::json!({"kind":"unsigned","value":value}),
+                        BacnetWriteValue::Enumerated(value) =>
+                            serde_json::json!({"kind":"enumerated","value":value}),
+                        BacnetWriteValue::Signed(_) => return Err(invalid()),
+                    };
+                    (
+                        *device_instance,
+                        *object_type,
+                        *object_instance,
+                        *property_id,
+                        *array_index,
+                        *priority,
+                        typed,
+                    )
+                }
+                ProtocolWrite::Modbus { .. } => return Err(invalid()),
+            };
+        if device_instance > 4_194_302
+            || object_instance > 4_194_302
+            || !matches!(object_type, 1 | 2 | 4 | 5 | 14 | 19)
+            || property_id != 85
+            || array_index.is_some()
+            || priority != 16
+        {
+            return Err(invalid());
+        }
+        let timeout_ms = payload
+            .get("timeout_ms")
+            .and_then(serde_json::Value::as_u64)
+            .filter(|value| (100..=30_000).contains(value))
+            .ok_or_else(invalid)?;
+        if timeout < Duration::from_millis(timeout_ms) {
+            return Err(invalid());
+        }
+        let expected_payload = serde_json::json!({
+            "command_id": frame.command_id,
+            "reservation_sequence": reservation_sequence,
+            "device_instance": device_instance,
+            "object_type": object_type,
+            "object_instance": object_instance,
+            "property_id": property_id,
+            "array_index": u32::MAX,
+            "priority": priority,
+            "value": value,
+            "timeout_ms": timeout_ms
+        });
+        if payload != expected_payload {
+            return Err(invalid());
+        }
+        let worker = self.workers.get(id).ok_or_else(invalid)?;
+        if !worker.started
+            || worker.startup_phase != StartupPhase::Complete
+            || worker.spec.expected_scope.worker_id != binding.worker_id
+            || worker.spec.expected_scope.driver_instance_id != binding.driver_instance_id
+            || worker.spec.expected_scope.station_id != binding.station_id
+            || worker.generation.value() != binding.generation
+            || frame.generation != worker.generation.value()
+        {
+            return Err(invalid());
+        }
+        self.request_worker_command_inner(id, "write_point", payload, timeout)
+    }
+
+    fn request_worker_command_inner(
+        &mut self,
+        id: &str,
+        kind: &str,
+        payload: serde_json::Value,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, SupervisorError> {
         let (scope, generation, sequence) = {
             let worker = self
                 .workers
@@ -2717,7 +2835,6 @@ impl WorkerSupervisor {
             }
         }
     }
-
     /// Receive one framed worker message. None means the bounded wait expired.
     pub fn receive_frame(
         &mut self,
