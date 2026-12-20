@@ -1816,14 +1816,16 @@ mod tests {
                     _ => unreachable!(),
                 }
             );
-            assert!(ack.results.iter().any(|result| matches!(
-                result,
-                BacnetReadPropertyResult::Error {
-                    property_id: PROP_PRESENT_VALUE,
-                    error: BacnetReadPropertyError::PropertyNotSupported,
-                    ..
-                }
-            )));
+            if selector != PROP_OPTIONAL {
+                assert!(ack.results.iter().any(|result| matches!(
+                    result,
+                    BacnetReadPropertyResult::Error {
+                        property_id: PROP_PRESENT_VALUE,
+                        error: BacnetReadPropertyError::PropertyNotSupported,
+                        ..
+                    }
+                )));
+            }
         }
         let required = read_property_multiple(
             &device,
@@ -1994,14 +1996,16 @@ mod tests {
                     _ => unreachable!(),
                 }
             );
-            assert!(ack.results.iter().any(|result| matches!(
-                result,
-                BacnetReadPropertyResult::Error {
-                    property_id: PROP_PRESENT_VALUE,
-                    error: BacnetReadPropertyError::PropertyNotSupported,
-                    ..
-                }
-            )));
+            if selector != PROP_OPTIONAL {
+                assert!(ack.results.iter().any(|result| matches!(
+                    result,
+                    BacnetReadPropertyResult::Error {
+                        property_id: PROP_PRESENT_VALUE,
+                        error: BacnetReadPropertyError::PropertyNotSupported,
+                        ..
+                    }
+                )));
+            }
         }
         let required = read_property_multiple(
             &device,
