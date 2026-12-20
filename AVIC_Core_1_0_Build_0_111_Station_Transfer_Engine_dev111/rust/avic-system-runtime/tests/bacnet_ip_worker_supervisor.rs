@@ -576,12 +576,20 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     ).unwrap();
     service.shutdown().unwrap();
 
+    let recovery_clock = StationMonotonicClock::new();
+    let recovery_now = recovery_clock.now_ms();
     let mut recovered = StationRuntime::new(station_id, generation).unwrap();
-    recovered.attach_bacnet_cov_delivery_journal(
-        &journal_path, StationMonotonicClock::new().now_ms(),
-    ).unwrap();
-    assert_eq!(recovered.bacnet_cov_delivery_queue.in_flight_len(), 0);
-    assert_eq!(recovered.bacnet_cov_delivery_queue.queued_for(&subscriber), 0);
+    recovered.attach_bacnet_cov_delivery_journal(&journal_path, recovery_now).unwrap();
+    recovered.start().unwrap();
+    thread::sleep(Duration::from_millis(40));
+    assert!(
+        recovered.claim_next_bacnet_cov_delivery(
+            &subscriber,
+            recovery_clock.now_ms(),
+            50,
+        ).unwrap().is_none(),
+        "a recovered Station must have no queued or in-flight COV delivery after durable SimpleACK settlement"
+    );
 
     fs::set_permissions(&trusted_executable, fs::Permissions::from_mode(0o700)).unwrap();
     fs::set_permissions(&workers, fs::Permissions::from_mode(0o700)).unwrap();
