@@ -841,7 +841,9 @@ pub fn validate_station_document(
                 if object_type != Some(6) || instance.is_none_or(|value| value > 4_194_302)
                     || !station.bacnet_calendars.iter().any(|calendar| {
                         calendar.device_instance == schedule.device_instance
-                            && Some(u64::from(calendar.object_instance)) == instance
+                            && calendar.driver_id == schedule.driver_id
+                    && calendar.device_id == schedule.device_id
+                    && Some(u64::from(calendar.object_instance)) == instance
                     })
                 {
                     return Err(StationModelError::InvalidBacnetSchedule(schedule.id.clone()));
