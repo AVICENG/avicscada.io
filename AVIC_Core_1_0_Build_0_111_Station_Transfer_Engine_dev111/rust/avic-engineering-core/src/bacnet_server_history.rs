@@ -573,14 +573,38 @@ impl BacnetHistoryRuntimeTable {
                 buffer.read_range_by_time(reference_time, request.count)?
             }
         };
+        // Niagara derives these flags from the history database's first
+        // and last timestamps. Station samples may arrive out of timestamp
+        // order, so VecDeque arrival order is not a valid boundary test.
+        let timestamp_key = |timestamp: BacnetLogTimestamp| {
+            (
+                timestamp.year,
+                timestamp.month,
+                timestamp.day,
+                timestamp.hour,
+                timestamp.minute,
+                timestamp.second,
+                timestamp.hundredth,
+            )
+        };
+        let oldest_timestamp = buffer
+            .records
+            .iter()
+            .map(|record| timestamp_key(record.timestamp))
+            .min();
+        let newest_timestamp = buffer
+            .records
+            .iter()
+            .map(|record| timestamp_key(record.timestamp))
+            .max();
         let first_item = records
             .first()
-            .zip(buffer.records.front())
-            .is_some_and(|(selected, oldest)| selected == oldest);
+            .zip(oldest_timestamp)
+            .is_some_and(|(selected, oldest)| timestamp_key(selected.timestamp) == oldest);
         let last_item = records
             .last()
-            .zip(buffer.records.back())
-            .is_some_and(|(selected, newest)| selected == newest);
+            .zip(newest_timestamp)
+            .is_some_and(|(selected, newest)| timestamp_key(selected.timestamp) == newest);
         Ok(BacnetHistoryReadRangeAck {
             object_type: request.object_type,
             object_instance: request.object_instance,
@@ -863,6 +887,42 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![2, 3, 1]
         );
+    }
+
+    #[test]
+    fn read_range_time_boundary_flags_use_timestamp_order_not_arrival_order() {
+        let mut table = BacnetHistoryRuntimeTable::default();
+        table.insert_descriptor(&descriptor(false, 4)).unwrap();
+        let buffer = table.get_mut(BacnetTrendLogKind::TrendLog, 9).unwrap();
+
+        let mut late = record(1, 1.0);
+        late.timestamp.minute = 35;
+        let mut early = record(2, 2.0);
+        early.timestamp.minute = 31;
+        let mut middle = record(3, 3.0);
+        middle.timestamp.minute = 33;
+        buffer.append(late).unwrap();
+        buffer.append(early).unwrap();
+        buffer.append(middle).unwrap();
+
+        let ack = table.read_range(BacnetHistoryReadRangeRequest {
+            object_type: 20,
+            object_instance: 9,
+            reference: BacnetHistoryRangeReference::ByTime {
+                reference_time: {
+                    let mut reference = record(4, 0.0).timestamp;
+                    reference.minute = 30;
+                    reference
+                },
+            },
+            count: 3,
+        }).unwrap();
+        assert_eq!(
+            ack.records.iter().map(|record| record.sequence_number).collect::<Vec<_>>(),
+            vec![2, 3, 1]
+        );
+        assert!(ack.first_item);
+        assert!(ack.last_item);
     }
 
     #[test]
