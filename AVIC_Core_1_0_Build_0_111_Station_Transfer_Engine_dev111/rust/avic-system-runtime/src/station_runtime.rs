@@ -36,6 +36,15 @@ use crate::worker_ingress::TrustedWorkerIngressBinding;
 use avic_engineering_core::bacnet_manager_contract::{
     NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
 };
+use avic_engineering_core::bacnet_server_cov::{
+    BacnetCovError, BacnetCovSubscribeRequest, BacnetCovSubscriber, BacnetCovSubscription,
+    BacnetCovSubscriptionTable,
+};
+use avic_engineering_core::bacnet_server_cov_publish::{
+    acknowledge_cov_delivery, evaluate_cov_change, BacnetCovDeliveryCandidate,
+    BacnetCovDeliveryQueue, BacnetCovPublishError, BacnetCovPublisherStateTable,
+    BacnetCovQueueError, BacnetCovSourceSnapshot,
+};
 use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryBufferStatus, BacnetHistoryError, BacnetHistoryReadRangeAck,
     BacnetHistoryReadRangeRequest, BacnetHistoryRuntimeTable, BacnetHistorySample,
@@ -85,6 +94,33 @@ pub struct PointValue {
     pub sequence: u64,
     pub status_flags: u32,
     pub schema_version: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationCovError {
+    InvalidRuntimeState(StationRuntimeState),
+    GenerationMismatch { expected: u64, received: u64 },
+    Subscription(BacnetCovError),
+    Publish(BacnetCovPublishError),
+    Queue(BacnetCovQueueError),
+}
+
+impl From<BacnetCovError> for StationCovError {
+    fn from(value: BacnetCovError) -> Self {
+        Self::Subscription(value)
+    }
+}
+
+impl From<BacnetCovPublishError> for StationCovError {
+    fn from(value: BacnetCovPublishError) -> Self {
+        Self::Publish(value)
+    }
+}
+
+impl From<BacnetCovQueueError> for StationCovError {
+    fn from(value: BacnetCovQueueError) -> Self {
+        Self::Queue(value)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -259,6 +295,10 @@ pub struct StationRuntime {
     bacnet_poll_scheduler: NiagaraPollScheduler,
     /// Station-owned bounded TrendLog buffers, configured from the validated Niagara Log Export table.
     bacnet_history: BacnetHistoryRuntimeTable,
+    /// Station-owned COV subscriptions, last-delivered baselines and recipient queues.
+    bacnet_cov_subscriptions: BacnetCovSubscriptionTable,
+    bacnet_cov_publisher_state: BacnetCovPublisherStateTable,
+    bacnet_cov_delivery_queue: BacnetCovDeliveryQueue,
     fbd_output_bindings: BTreeMap<String, (String, String)>,
     /// Artifact-declared Worker Point → FBD external input bindings.
     fbd_input_bindings: BTreeMap<String, String>,
@@ -310,6 +350,9 @@ impl StationRuntime {
             fbd_scheduler: None,
             bacnet_poll_scheduler: NiagaraPollScheduler::default(),
             bacnet_history: BacnetHistoryRuntimeTable::default(),
+            bacnet_cov_subscriptions: BacnetCovSubscriptionTable::default(),
+            bacnet_cov_publisher_state: BacnetCovPublisherStateTable::default(),
+            bacnet_cov_delivery_queue: BacnetCovDeliveryQueue::default(),
             fbd_output_bindings: BTreeMap::new(),
             fbd_input_bindings: BTreeMap::new(),
             control_session_keys: BTreeMap::new(),
@@ -735,6 +778,7 @@ impl StationRuntime {
                 operation: "stop",
             });
         }
+        self.clear_bacnet_cov_state();
         self.state = StationRuntimeState::Stopped;
         Ok(())
     }
@@ -748,6 +792,7 @@ impl StationRuntime {
                 operation: "fault",
             });
         }
+        self.clear_bacnet_cov_state();
         self.state = StationRuntimeState::Faulted;
         Ok(())
     }
@@ -782,6 +827,7 @@ impl StationRuntime {
         self.fbd_scheduler = None;
         self.bacnet_poll_scheduler = NiagaraPollScheduler::default();
         self.bacnet_history = BacnetHistoryRuntimeTable::default();
+        self.clear_bacnet_cov_state();
         self.fbd_output_bindings.clear();
         // A new Artifact Generation must load its own signed dependency policy.
         self.startup_readiness = None;
@@ -1517,6 +1563,176 @@ impl StationRuntime {
             .map_err(StationHistoryError::History)
     }
 
+    fn clear_bacnet_cov_state(&mut self) {
+        self.bacnet_cov_subscriptions = BacnetCovSubscriptionTable::default();
+        self.bacnet_cov_publisher_state = BacnetCovPublisherStateTable::default();
+        self.bacnet_cov_delivery_queue = BacnetCovDeliveryQueue::default();
+    }
+
+    /// Register or renew a Niagara-style COV subscription under Station ownership.
+    /// The BACnet service dispatcher must first validate the monitored export and
+    /// Property_List; this method owns the accepted subscription lifecycle.
+    pub fn subscribe_bacnet_cov(
+        &mut self,
+        request: BacnetCovSubscribeRequest,
+        now_monotonic_ms: u64,
+    ) -> Result<(String, u64), StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        let proposed = BacnetCovSubscription::new(
+            request,
+            now_monotonic_ms,
+            self.generation,
+        )?;
+        let key = proposed.key();
+        if let Some(current) = self.bacnet_cov_subscriptions.get_mut(&key) {
+            let revision = current.renew(
+                current.revision,
+                now_monotonic_ms,
+                proposed.lifetime_seconds,
+                proposed.confirmed_notifications,
+                proposed.cov_increment,
+                self.generation,
+            )?;
+            self.bacnet_cov_publisher_state.states.remove(&key);
+            self.bacnet_cov_delivery_queue.remove_subscription(&key);
+            return Ok((key, revision));
+        }
+        self.bacnet_cov_subscriptions.insert(proposed)?;
+        Ok((key, 1))
+    }
+
+    /// Niagara cancellation returns SimpleACK even if no matching subscription
+    /// exists. The bool reports whether an existing record was removed.
+    pub fn cancel_bacnet_cov(
+        &mut self,
+        subscriber: BacnetCovSubscriber,
+        monitored_object: avic_engineering_core::bacnet_server_contract::BacnetObjectId,
+        monitored_property: avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference,
+        now_monotonic_ms: u64,
+    ) -> Result<bool, StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        let probe = BacnetCovSubscription::new(
+            BacnetCovSubscribeRequest {
+                subscriber,
+                monitored_object,
+                monitored_property,
+                confirmed_notifications: false,
+                lifetime_seconds: 0,
+                cov_increment: None,
+            },
+            now_monotonic_ms,
+            self.generation,
+        )?;
+        let key = probe.key();
+        let Some(current) = self.bacnet_cov_subscriptions.get(&key) else {
+            return Ok(false);
+        };
+        self.bacnet_cov_subscriptions
+            .cancel(&key, current.revision, self.generation)?;
+        self.bacnet_cov_publisher_state.states.remove(&key);
+        self.bacnet_cov_delivery_queue.remove_subscription(&key);
+        Ok(true)
+    }
+
+    /// Expire finite COV subscriptions using the Station monotonic clock and
+    /// purge all pending notifications/baselines for each expired subscription.
+    pub fn expire_bacnet_cov_subscriptions(
+        &mut self,
+        now_monotonic_ms: u64,
+    ) -> Result<usize, StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        let expired = self
+            .bacnet_cov_subscriptions
+            .expire_due(now_monotonic_ms);
+        let count = expired.len();
+        for subscription in expired {
+            let key = subscription.key();
+            self.bacnet_cov_publisher_state.states.remove(&key);
+            self.bacnet_cov_delivery_queue.remove_subscription(&key);
+        }
+        Ok(count)
+    }
+
+    /// Evaluate a committed BACnet source snapshot and queue eligible COV
+    /// notifications. The caller must pass the post-commit source revision.
+    pub fn publish_bacnet_cov_source(
+        &mut self,
+        source: &BacnetCovSourceSnapshot,
+        now_monotonic_ms: u64,
+    ) -> Result<usize, StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        if source.station_generation != self.generation {
+            return Err(StationCovError::GenerationMismatch {
+                expected: self.generation,
+                received: source.station_generation,
+            });
+        }
+        let candidates = evaluate_cov_change(
+            &self.bacnet_cov_subscriptions,
+            &self.bacnet_cov_publisher_state,
+            source,
+            self.generation,
+            now_monotonic_ms,
+        )?;
+        let mut queued = 0usize;
+        for candidate in candidates {
+            self.bacnet_cov_delivery_queue.enqueue(candidate)?;
+            queued += 1;
+        }
+        Ok(queued)
+    }
+
+    /// Return the next still-live delivery candidate for a recipient. Stale
+    /// revisions, expired leases and old Station generations are discarded.
+    pub fn take_next_bacnet_cov_delivery(
+        &mut self,
+        subscriber: &BacnetCovSubscriber,
+        now_monotonic_ms: u64,
+    ) -> Result<Option<BacnetCovDeliveryCandidate>, StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        while let Some(candidate) = self.bacnet_cov_delivery_queue.pop_next(subscriber) {
+            let current = self
+                .bacnet_cov_subscriptions
+                .get(&candidate.subscription_key);
+            if current.is_some_and(|subscription| {
+                subscription.revision == candidate.subscription_revision
+                    && subscription.station_generation == self.generation
+                    && !subscription.is_expired_at(now_monotonic_ms)
+            }) {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Advance the COV baseline only after the C Worker reports successful
+    /// unconfirmed transmission or the matching confirmed-notification SimpleACK.
+    pub fn acknowledge_bacnet_cov_delivery(
+        &mut self,
+        candidate: &BacnetCovDeliveryCandidate,
+    ) -> Result<(), StationCovError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        acknowledge_cov_delivery(
+            &mut self.bacnet_cov_subscriptions,
+            &mut self.bacnet_cov_publisher_state,
+            candidate,
+            self.generation,
+        )?;
+        Ok(())
+    }
+
     pub fn point_snapshot(&self, point_id: &str) -> Option<PointValue> {
         self.points.get(point_id).cloned()
     }
@@ -1544,6 +1760,86 @@ mod tests {
             ],
             estimated_data_size: 20,
         }
+    }
+
+    #[test]
+    fn station_runtime_owns_cov_subscription_renewal_expiry_and_delivery_commit() {
+        let mut runtime = StationRuntime::new("station-cov", 1).unwrap();
+        runtime.start().unwrap();
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.10".into(),
+            port: 47_808,
+            process_id: 7,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 7,
+        };
+        let property = avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+        let request = |confirmed_notifications, lifetime_seconds, cov_increment| {
+            BacnetCovSubscribeRequest {
+                subscriber: subscriber.clone(),
+                monitored_object: object,
+                monitored_property: property,
+                confirmed_notifications,
+                lifetime_seconds,
+                cov_increment,
+            }
+        };
+
+        let (key, first_revision) = runtime
+            .subscribe_bacnet_cov(request(false, 60, None), 100)
+            .unwrap();
+        assert_eq!(first_revision, 1);
+        let (renewed_key, renewed_revision) = runtime
+            .subscribe_bacnet_cov(request(true, 60, Some(0.5)), 101)
+            .unwrap();
+        assert_eq!(renewed_key, key);
+        assert_eq!(renewed_revision, 2);
+
+        let mut source = BacnetCovSourceSnapshot {
+            object,
+            property,
+            value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(20.0),
+            source_revision: 1,
+            station_generation: 1,
+        };
+        assert_eq!(runtime.publish_bacnet_cov_source(&source, 102), Ok(1));
+        let candidate = runtime
+            .take_next_bacnet_cov_delivery(&subscriber, 102)
+            .unwrap()
+            .unwrap();
+        assert!(candidate.confirmed_notifications);
+        assert_eq!(candidate.subscription_revision, 2);
+        runtime
+            .acknowledge_bacnet_cov_delivery(&candidate)
+            .unwrap();
+
+        source.source_revision = 2;
+        source.value =
+            avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(20.25);
+        assert_eq!(runtime.publish_bacnet_cov_source(&source, 103), Ok(0));
+        source.source_revision = 3;
+        source.value =
+            avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(20.5);
+        assert_eq!(runtime.publish_bacnet_cov_source(&source, 104), Ok(1));
+        assert!(runtime
+            .cancel_bacnet_cov(subscriber.clone(), object, property, 105)
+            .unwrap());
+        assert!(!runtime
+            .cancel_bacnet_cov(subscriber.clone(), object, property, 106)
+            .unwrap());
+        assert!(runtime
+            .take_next_bacnet_cov_delivery(&subscriber, 106)
+            .unwrap()
+            .is_none());
+
+        runtime
+            .subscribe_bacnet_cov(request(false, 1, None), 5_000)
+            .unwrap();
+        assert_eq!(runtime.expire_bacnet_cov_subscriptions(5_999), Ok(0));
+        assert_eq!(runtime.expire_bacnet_cov_subscriptions(6_000), Ok(1));
+        assert!(runtime.bacnet_cov_subscriptions.subscriptions.is_empty());
     }
 
     #[test]
