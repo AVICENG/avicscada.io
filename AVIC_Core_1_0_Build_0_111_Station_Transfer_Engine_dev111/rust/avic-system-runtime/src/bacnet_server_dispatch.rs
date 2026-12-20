@@ -880,6 +880,7 @@ fn map_service_error(error: BacnetServerServiceError) -> BacnetServerRpcOutcome 
         BacnetServerServiceError::ReadProperty(ReadError::InvalidDeviceObject)
         | BacnetServerServiceError::ReadProperty(ReadError::UnknownObject) => Some((1, 31)),
         BacnetServerServiceError::ReadProperty(ReadError::UnknownProperty) => Some((2, 32)),
+        BacnetServerServiceError::ReadProperty(ReadError::PropertyNotSupported) => Some((2, 27)),
         BacnetServerServiceError::ReadProperty(ReadError::InvalidArrayIndex) => Some((2, 42)),
         BacnetServerServiceError::ReadProperty(ReadError::NonFiniteValue)
         | BacnetServerServiceError::ReadProperty(ReadError::ValueOutOfRange) => Some((2, 37)),
