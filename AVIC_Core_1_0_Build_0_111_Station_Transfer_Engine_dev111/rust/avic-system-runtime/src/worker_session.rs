@@ -106,6 +106,7 @@ impl WorkerSessionGuard {
             frame.kind,
             crate::worker_contract::WorkerFrameKind::TelemetryBatch
                 | crate::worker_contract::WorkerFrameKind::BacnetServerRequest
+                | crate::worker_contract::WorkerFrameKind::BacnetCovDeliveryRequest
         ) {
             return Err(WorkerSessionError::UnsupportedFrameKind);
         }
