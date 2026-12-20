@@ -85,7 +85,7 @@ static void test_reject_invalid_or_ambiguous_values(void)
     assert(avic_bacnet_cov_decode_value(source, &value) == 0);
     json_decref(source);
 
-    source = parse("null");
+    source = json_null();
     assert(avic_bacnet_cov_decode_value(source, &value) == 0);
     json_decref(source);
 }
