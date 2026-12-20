@@ -606,6 +606,94 @@ impl WorkerUdsEndpoint {
                 self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
                 Ok((peer, header, count))
             }
+            WorkerFrameKind::BacnetCovDeliveryRequest => {
+                if sequence.duplicate {
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
+                    return Err(WorkerUdsError::DuplicateBacnetServerRequest);
+                }
+                let request: crate::bacnet_server_rpc::BacnetCovDeliveryRequest =
+                    match serde_json::from_slice(&frame[WORKER_HEADER_SIZE..]) {
+                        Ok(value) => value,
+                        Err(error) => {
+                            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                            return Err(WorkerUdsError::BacnetServerRpc(error.to_string()));
+                        }
+                    };
+                if request.validate().is_err()
+                    || request.station_generation != header.station_generation
+                    || request.worker_epoch != binding.epoch()
+                {
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+                    return Err(WorkerUdsError::BindingNotAdmitted);
+                }
+                use crate::bacnet_server_rpc::BacnetCovDeliveryAction;
+                let lease = match request.action {
+                    BacnetCovDeliveryAction::Claim => client
+                        .claim_next_bacnet_cov_delivery(
+                            binding.clone(),
+                            request.lease_ms.unwrap_or_default(),
+                            owner_timeout,
+                        )
+                        .map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?,
+                    BacnetCovDeliveryAction::Complete => {
+                        client.complete_bacnet_cov_delivery(
+                            binding.clone(),
+                            request.delivery_id.unwrap_or_default(),
+                            owner_timeout,
+                        ).map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?;
+                        None
+                    }
+                    BacnetCovDeliveryAction::Fail => {
+                        client.fail_bacnet_cov_delivery(
+                            binding.clone(),
+                            request.delivery_id.unwrap_or_default(),
+                            owner_timeout,
+                        ).map_err(|_| WorkerUdsError::RuntimeOwnerRejected)?;
+                        None
+                    }
+                };
+                let response = crate::bacnet_server_rpc::BacnetCovDeliveryResponse {
+                    schema_version: crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
+                    rpc_id: request.rpc_id.clone(),
+                    action: request.action,
+                    station_generation: request.station_generation,
+                    worker_epoch: request.worker_epoch,
+                    lease,
+                };
+                response.validate_for(&request).map_err(|error| {
+                    WorkerUdsError::BacnetServerRpc(format!("{error:?}"))
+                })?;
+                let payload = serde_json::to_vec(&response)
+                    .map_err(|error| WorkerUdsError::BacnetServerRpc(error.to_string()))?;
+                if payload.len() > WORKER_MAX_PAYLOAD_BYTES {
+                    self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 2)?;
+                    return Err(WorkerUdsError::BacnetServerRpc(
+                        "COV delivery response exceeds Worker frame limit".into(),
+                    ));
+                }
+                let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+                reply[0..4]
+                    .copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+                reply[4..6]
+                    .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+                reply[6..8]
+                    .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+                reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+                reply[10..12].copy_from_slice(
+                    &(WorkerFrameKind::BacnetCovDeliveryResponse as u16).to_be_bytes(),
+                );
+                reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+                reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
+                reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
+                reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
+                reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
+                reply[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
+                validate_worker_frame(&reply)?;
+                self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
+                stream.set_write_timeout(Some(self.io_timeout))?;
+                stream.write_all(&reply)?;
+                Ok((peer, header, 1))
+            }
             WorkerFrameKind::BacnetServerRequest => {
                 // A duplicate mutation is never re-executed. Until the
                 // durable response cache exists, fail closed rather than
