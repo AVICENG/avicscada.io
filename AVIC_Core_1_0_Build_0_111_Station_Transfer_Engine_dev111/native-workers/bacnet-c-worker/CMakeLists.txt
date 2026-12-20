@@ -66,7 +66,7 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/telemetry_batch.c src/telemetry_publisher.c)
+add_executable(avic-bacnet-c-worker src/main.c src/value_codec.c src/bacnet_server_cov_apdu.c src/bacnet_server_cov_transport.c src/bacnet_server_cov_worker.c src/bacnet_server_cov_value_codec.c src/bacnet_server_cov_lease_codec.c src/bacnet_server_cov_service.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/bacnet_server_file_apdu.c src/bacnet_server_file_rpc.c src/bacnet_server_file_service.c src/bacnet_server_value_codec.c src/bacnet_server_read_range.c src/telemetry_batch.c src/telemetry_publisher.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
@@ -80,7 +80,7 @@ else()
   message(FATAL_ERROR "BACnet/IP Worker Data Plane v1 supports Linux and Windows only")
 endif()
 if(WIN32)
-  target_link_libraries(avic-bacnet-c-worker PRIVATE Rpcrt4)
+  target_link_libraries(avic-bacnet-c-worker PRIVATE Rpcrt4 Ws2_32)
 else()
   find_library(UUID_LIBRARY NAMES uuid REQUIRED)
   target_link_libraries(avic-bacnet-c-worker PRIVATE ${UUID_LIBRARY})
@@ -242,6 +242,186 @@ if(BUILD_TESTING)
       -fsanitize=address,undefined)
   endif()
   add_test(NAME bacnet-telemetry-publisher COMMAND avic-bacnet-telemetry-publisher-tests)
+
+  add_executable(avic-bacnet-server-cov-lease-codec-tests
+    tests/test_bacnet_server_cov_lease_codec.c
+    src/bacnet_server_cov_lease_codec.c
+    src/bacnet_server_cov_value_codec.c)
+  target_include_directories(avic-bacnet-server-cov-lease-codec-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-server-cov-lease-codec-tests PRIVATE
+    bacnet-stack ${JANSSON_TARGET})
+  if(WIN32)
+    target_link_libraries(avic-bacnet-server-cov-lease-codec-tests PRIVATE Ws2_32)
+  endif()
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-cov-lease-codec-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-cov-lease-codec-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-cov-lease-codec-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-cov-lease-codec-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-cov-lease-codec
+    COMMAND avic-bacnet-server-cov-lease-codec-tests)
+
+  add_executable(avic-bacnet-server-cov-value-codec-tests
+    tests/test_bacnet_server_cov_value_codec.c
+    src/bacnet_server_cov_value_codec.c)
+  target_include_directories(avic-bacnet-server-cov-value-codec-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-server-cov-value-codec-tests PRIVATE
+    bacnet-stack ${JANSSON_TARGET})
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-cov-value-codec-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-cov-value-codec-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-cov-value-codec-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-cov-value-codec-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-cov-value-codec
+    COMMAND avic-bacnet-server-cov-value-codec-tests)
+
+  add_executable(avic-bacnet-server-cov-apdu-tests
+    tests/test_bacnet_server_cov_apdu.c
+    src/bacnet_server_cov_apdu.c)
+  target_include_directories(avic-bacnet-server-cov-apdu-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-server-cov-apdu-tests PRIVATE bacnet-stack)
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-cov-apdu-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-cov-apdu-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-cov-apdu-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-cov-apdu-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-cov-apdu
+    COMMAND avic-bacnet-server-cov-apdu-tests)
+
+  add_executable(avic-bacnet-server-cov-transport-tests
+    tests/test_bacnet_server_cov_transport.c
+    src/bacnet_server_cov_transport.c
+    src/bacnet_server_cov_apdu.c)
+  target_include_directories(avic-bacnet-server-cov-transport-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_definitions(avic-bacnet-server-cov-transport-tests PRIVATE
+    AVIC_BACNET_COV_TRANSPORT_TESTING=1)
+  target_link_libraries(avic-bacnet-server-cov-transport-tests PRIVATE bacnet-stack)
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-cov-transport-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-cov-transport-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-cov-transport-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-cov-transport-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-cov-transport
+    COMMAND avic-bacnet-server-cov-transport-tests)
+
+  add_executable(avic-bacnet-server-read-range-tests
+    tests/test_bacnet_server_read_range.c
+    src/bacnet_server_read_range.c)
+  target_include_directories(avic-bacnet-server-read-range-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-server-read-range-tests PRIVATE
+    bacnet-stack ${JANSSON_TARGET})
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-read-range-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-read-range-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-read-range-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-read-range-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-read-range
+    COMMAND avic-bacnet-server-read-range-tests)
+
+  add_executable(avic-bacnet-server-file-apdu-tests
+    tests/test_bacnet_server_file_apdu.c
+    src/bacnet_server_file_apdu.c)
+  target_include_directories(avic-bacnet-server-file-apdu-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-server-file-apdu-tests PRIVATE bacnet-stack)
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-file-apdu-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-file-apdu-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-file-apdu-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-file-apdu-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-file-apdu
+    COMMAND avic-bacnet-server-file-apdu-tests)
+
+  add_executable(avic-bacnet-server-value-codec-tests
+    tests/test_bacnet_server_value_codec.c
+    src/bacnet_server_value_codec.c)
+  target_include_directories(avic-bacnet-server-value-codec-tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(avic-bacnet-server-value-codec-tests PRIVATE
+    bacnet-stack ${JANSSON_TARGET})
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-value-codec-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-value-codec-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-value-codec-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-value-codec-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-value-codec
+    COMMAND avic-bacnet-server-value-codec-tests)
+
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(avic-bacnet-server-cov-udp-loopback-tests
+      tests/test_bacnet_server_cov_udp_loopback.c
+      src/bacnet_server_cov_transport.c
+      src/bacnet_server_cov_apdu.c)
+    target_include_directories(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
+      bacnet-stack)
+    target_compile_options(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+    if(AVIC_ENABLE_SANITIZERS)
+      target_compile_options(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
+        -fsanitize=address,undefined -fno-omit-frame-pointer)
+      target_link_options(avic-bacnet-server-cov-udp-loopback-tests PRIVATE
+        -fsanitize=address,undefined)
+    endif()
+    add_test(NAME bacnet-server-cov-udp-loopback
+      COMMAND avic-bacnet-server-cov-udp-loopback-tests)
+  endif()
+
 endif()
 
 install(TARGETS avic-bacnet-c-worker RUNTIME DESTINATION bin)
