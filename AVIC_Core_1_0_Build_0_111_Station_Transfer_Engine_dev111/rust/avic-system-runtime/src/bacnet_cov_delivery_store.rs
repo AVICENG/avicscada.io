@@ -476,26 +476,36 @@ impl BacnetCovDeliveryJournalStore {
             #[cfg(windows)]
             {
                 FileExt::unlock(&temp).map_err(|error| ioerr("unlock_compaction_temp", error))?;
-                // Windows refuses replacement while the current journal inode
-                // is byte-range locked. Keep the stable sidecar lock throughout,
-                // release only the compatibility inode lock, then reacquire it
-                // on the replacement handle before exposing the new state.
+                // The sidecar lock is the durable single-writer authority.
+                // Close every handle to the old destination before replacement:
+                // Windows can still reject ReplaceFileW/MoveFileExW with sharing
+                // enabled when an old journal handle remains open.
                 FileExt::unlock(&self.file)
                     .map_err(|error| ioerr("unlock_current_journal", error))?;
+                let replacement_handle = open_journal_file(&temp_path)
+                    .map_err(|error| ioerr("open_compaction_replacement", error))?;
+                self.file = replacement_handle;
+                drop(temp);
                 if let Err(error) = atomic_replace(&temp_path, &self.path) {
-                    let _ = FileExt::try_lock_exclusive(&self.file);
+                    let restored = open_journal_file(&self.path)
+                        .map_err(|restore| ioerr("reopen_journal_after_replace_failure", restore))?;
+                    FileExt::try_lock_exclusive(&restored)
+                        .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
+                    self.file = restored;
                     return Err(error);
                 }
-                FileExt::try_lock_exclusive(&temp)
+                FileExt::try_lock_exclusive(&self.file)
                     .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
             }
             #[cfg(not(windows))]
-            atomic_replace(&temp_path, &self.path)?;
-            // The file cursor is already at EOF after write_all. Swap the
-            // locked handle immediately after replacement, before directory
-            // sync can fail; future operations must never append to the now
-            // unlinked old inode after a post-rename durability error.
-            self.file = temp;
+            {
+                atomic_replace(&temp_path, &self.path)?;
+                // The file cursor is already at EOF after write_all. Swap the
+                // locked handle immediately after replacement, before directory
+                // sync can fail; future operations must never append to the now
+                // unlinked old inode after a post-rename durability error.
+                self.file = temp;
+            }
             sync_parent_directory(&self.path)?;
             Ok(())
         })();
