@@ -621,7 +621,7 @@ impl BacnetHistoryRuntimeTable {
             .max();
         let (first_item, last_item) = match request.reference {
             BacnetHistoryRangeReference::ReadAll => (
-                records.first().is_some(),
+                !records.is_empty(),
                 records
                     .last()
                     .zip(buffer.records.back())
@@ -1248,9 +1248,7 @@ mod tests {
             .read_range(BacnetHistoryReadRangeRequest {
                 object_type: 20,
                 object_instance: 9,
-                reference: BacnetHistoryRangeReference::ByPosition {
-                    reference_index: 2,
-                },
+                reference: BacnetHistoryRangeReference::ByPosition { reference_index: 2 },
                 count: 10,
             })
             .unwrap();
@@ -1286,9 +1284,7 @@ mod tests {
             runtime.read_range(BacnetHistoryReadRangeRequest {
                 object_type: 27,
                 object_instance: 9,
-                reference: BacnetHistoryRangeReference::ByPosition {
-                    reference_index: 0,
-                },
+                reference: BacnetHistoryRangeReference::ByPosition { reference_index: 0 },
                 count: 1,
             }),
             Err(BacnetHistoryError::UnknownBuffer)
