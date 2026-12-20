@@ -9,7 +9,7 @@
 //! receiving an authorized delivery item from Rust. This module does not
 //! implement SubscribeCOV APDU dispatch or network notification delivery.
 
-use crate::bacnet_server_contract::{BacnetObjectId, BACNET_MAX_OBJECT_INSTANCE};
+use crate::bacnet_server_contract::BacnetObjectId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -17,15 +17,17 @@ pub const BACNET_COV_SCHEMA_VERSION: u16 = 1;
 pub const BACNET_PRESENT_VALUE_PROPERTY_ID: u32 = 85;
 
 fn subscription_key(
-    subscriber_device_instance: u32,
+    subscriber_address: &str,
+    subscriber_port: u16,
     subscriber_process_id: u32,
     object: BacnetObjectId,
     property_id: u32,
     array_index: Option<u32>,
 ) -> String {
     format!(
-        "{}:{}:{}:{}:{}",
-        subscriber_device_instance,
+        "{}:{}:{}:{}:{}:{}",
+        subscriber_address,
+        subscriber_port,
         subscriber_process_id,
         object.object_type,
         object.instance,
@@ -36,17 +38,23 @@ fn subscription_key(
     )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetCovSubscriber {
-    pub device_instance: u32,
+    /// BACnet/IP source endpoint captured from the request's datalink address.
+    pub address: String,
+    pub port: u16,
     pub process_id: u32,
 }
 
 impl BacnetCovSubscriber {
-    fn validate(self) -> Result<(), BacnetCovError> {
-        if self.device_instance > BACNET_MAX_OBJECT_INSTANCE {
-            return Err(BacnetCovError::SubscriberDeviceOutOfRange);
+    fn validate(&self) -> Result<(), BacnetCovError> {
+        if self.address.trim().is_empty()
+            || self.address.len() > 96
+            || self.address.bytes().any(|byte| byte.is_ascii_control())
+            || self.port == 0
+        {
+            return Err(BacnetCovError::InvalidSubscriberAddress);
         }
         Ok(())
     }
@@ -149,7 +157,8 @@ impl BacnetCovSubscription {
 
     pub fn key(&self) -> String {
         subscription_key(
-            self.subscriber.device_instance,
+            &self.subscriber.address,
+            self.subscriber.port,
             self.subscriber.process_id,
             self.monitored_object,
             self.monitored_property.property_id,
@@ -317,7 +326,7 @@ impl BacnetCovSubscriptionTable {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetCovError {
-    SubscriberDeviceOutOfRange,
+    InvalidSubscriberAddress,
     InvalidMonitoredObject,
     InvalidStationGeneration,
     InvalidCovIncrement,
@@ -340,7 +349,8 @@ mod tests {
         BacnetCovSubscription::new(
             BacnetCovSubscribeRequest {
                 subscriber: BacnetCovSubscriber {
-                    device_instance: 42,
+                    address: "192.0.2.42".into(),
+                    port: 47_808,
                     process_id: 7,
                 },
                 monitored_object: BacnetObjectId {
@@ -443,7 +453,8 @@ mod tests {
             BacnetCovSubscription::new(
                 BacnetCovSubscribeRequest {
                     subscriber: BacnetCovSubscriber {
-                        device_instance: 1,
+                        address: "192.0.2.1".into(),
+                        port: 47_808,
                         process_id: 1,
                     },
                     monitored_object: BacnetObjectId {
