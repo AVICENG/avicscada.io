@@ -156,7 +156,7 @@ static void test_by_sequence_request_is_rejected_by_niagara_history_export(void)
     size_t ack_length = 0;
     json_t *response = NULL;
 
-    rpc_fixture = "{\\"outcome\\":\\"reject\\",\\"reason\\":6}";
+    rpc_fixture = "{\"outcome\":\"reject\",\"reason\":6}";
     request.object_type = (BACNET_OBJECT_TYPE)20;
     request.object_instance = 7;
     request.object_property = (BACNET_PROPERTY_ID)131;
