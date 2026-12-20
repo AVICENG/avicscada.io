@@ -4636,7 +4636,6 @@ mod tests {
                 "project_id": "project-1",
                 "station_id": "station-1",
                 "driver_instance_id": "bacnet-ip-main",
-                "point_id": "plant.ao-1000",
                 "device_instance": 123,
                 "timeout_ms": 10000,
                 "offset": 40,
