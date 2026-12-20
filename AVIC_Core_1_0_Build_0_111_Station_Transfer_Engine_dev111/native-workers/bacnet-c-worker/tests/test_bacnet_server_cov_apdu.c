@@ -96,6 +96,68 @@ static void test_subscribe_cov_property_round_trip(void)
     assert(output.cov_increment > 0.249f && output.cov_increment < 0.251f);
 }
 
+static void test_cov_notification_apdu_encode_round_trip(void)
+{
+    BACNET_COV_DATA input;
+    BACNET_PROPERTY_VALUE input_value;
+    BACNET_COV_DATA decoded;
+    BACNET_PROPERTY_VALUE decoded_value;
+    uint8_t apdu[256];
+    int length;
+    int service_offset;
+    int service_length;
+
+    memset(&input, 0, sizeof(input));
+    memset(&input_value, 0, sizeof(input_value));
+    input.subscriberProcessIdentifier = 0x10203040u;
+    input.initiatingDeviceIdentifier = 1234u;
+    input.monitoredObjectIdentifier.type = OBJECT_ANALOG_INPUT;
+    input.monitoredObjectIdentifier.instance = 17u;
+    input.timeRemaining = 45u;
+    input_value.propertyIdentifier = PROP_PRESENT_VALUE;
+    input_value.propertyArrayIndex = BACNET_ARRAY_ALL;
+    input_value.value.tag = BACNET_APPLICATION_TAG_REAL;
+    input_value.value.type.Real = 21.75f;
+    input_value.next = NULL;
+    input.listOfValues = &input_value;
+
+    length = avic_bacnet_cov_encode_notification(
+        apdu, sizeof(apdu), 0, 0, &input);
+    assert(length > 2);
+    assert(apdu[0] == PDU_TYPE_UNCONFIRMED_SERVICE_REQUEST);
+    assert(apdu[1] == SERVICE_UNCONFIRMED_COV_NOTIFICATION);
+    service_offset = 2;
+
+    memset(&decoded, 0, sizeof(decoded));
+    memset(&decoded_value, 0, sizeof(decoded_value));
+    decoded.listOfValues = &decoded_value;
+    service_length = cov_notify_decode_service_request(
+        apdu + service_offset, (unsigned)(length - service_offset), &decoded);
+    assert(service_length == length - service_offset);
+    assert(decoded.subscriberProcessIdentifier == input.subscriberProcessIdentifier);
+    assert(decoded.initiatingDeviceIdentifier == input.initiatingDeviceIdentifier);
+    assert(decoded.monitoredObjectIdentifier.type == OBJECT_ANALOG_INPUT);
+    assert(decoded.monitoredObjectIdentifier.instance == 17u);
+    assert(decoded.timeRemaining == 45u);
+    assert(decoded_value.propertyIdentifier == PROP_PRESENT_VALUE);
+    assert(decoded_value.value.tag == BACNET_APPLICATION_TAG_REAL);
+    assert(decoded_value.value.type.Real > 21.74f
+        && decoded_value.value.type.Real < 21.76f);
+
+    length = avic_bacnet_cov_encode_notification(
+        apdu, sizeof(apdu), 1, 23u, &input);
+    assert(length > 4);
+    assert(apdu[0] == PDU_TYPE_CONFIRMED_SERVICE_REQUEST);
+    assert(apdu[2] == 23u);
+    assert(apdu[3] == SERVICE_CONFIRMED_COV_NOTIFICATION);
+    assert(avic_bacnet_cov_encode_notification(
+        apdu, sizeof(apdu), 1, 0u, &input) == 0);
+    assert(avic_bacnet_cov_encode_notification(
+        apdu, 1u, 0, 0u, &input) == 0);
+    assert(avic_bacnet_cov_encode_notification(
+        NULL, sizeof(apdu), 0, 0u, &input) == 0);
+}
+
 static void test_rejects_trailing_data_and_invalid_arguments(void)
 {
     BACNET_SUBSCRIBE_COV_DATA input;
@@ -125,6 +187,7 @@ int main(void)
     test_subscribe_cov_round_trip();
     test_subscribe_cov_cancellation_round_trip();
     test_subscribe_cov_property_round_trip();
+    test_cov_notification_apdu_encode_round_trip();
     test_rejects_trailing_data_and_invalid_arguments();
     puts("BACnet COV APDU tests: PASS");
     return 0;
