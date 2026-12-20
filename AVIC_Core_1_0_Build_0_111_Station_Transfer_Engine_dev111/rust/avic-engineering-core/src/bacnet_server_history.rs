@@ -388,6 +388,10 @@ impl BacnetHistoryBuffer {
             })
             .cloned()
             .collect::<Vec<_>>();
+        // Station samples can arrive with source timestamps out of order.
+        // Niagara's history query returns a time-ordered result, not arrival
+        // order; use sequence number only as a deterministic tie-breaker.
+        matching.sort_by_key(|record| (key(record.timestamp), record.sequence_number));
         if count < 0 {
             let keep = count.unsigned_abs() as usize;
             let remove = matching.len().saturating_sub(keep);
@@ -833,6 +837,31 @@ mod tests {
                 .map(|r| r.sequence_number)
                 .collect::<Vec<_>>(),
             vec![1, 2]
+        );
+    }
+
+    #[test]
+    fn read_range_by_time_orders_out_of_order_source_timestamps() {
+        let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 4)).unwrap();
+        let mut late = record(1, 1.0);
+        late.timestamp.minute = 35;
+        let mut early = record(2, 2.0);
+        early.timestamp.minute = 31;
+        let mut middle = record(3, 3.0);
+        middle.timestamp.minute = 33;
+        b.append(late).unwrap();
+        b.append(early).unwrap();
+        b.append(middle).unwrap();
+
+        let mut reference = record(4, 0.0).timestamp;
+        reference.minute = 31;
+        assert_eq!(
+            b.read_range_by_time(reference, 3)
+                .unwrap()
+                .iter()
+                .map(|record| record.sequence_number)
+                .collect::<Vec<_>>(),
+            vec![2, 3, 1]
         );
     }
 
