@@ -13,11 +13,16 @@
 use avic_engineering_core::{
     bacnet_calendar_import::{BacnetCalendarImportAccumulator, BacnetCalendarImportBinding},
     bacnet_manager_contract::{
-        infer_bacnet_schedule_value_kind,
+        bacnet_schedule_reference_property_asn_types,
+        infer_bacnet_schedule_value_kind_with_references,
         niagara_point_manager_parity::{
             html5_to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
         },
         BacnetScheduleValueKind as InferredBacnetScheduleValueKind,
+    },
+    bacnet_schedule_import::{
+        BacnetScheduleComponentKind, BacnetScheduleDetailsAccumulator,
+        BacnetScheduleImportBinding,
     },
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
