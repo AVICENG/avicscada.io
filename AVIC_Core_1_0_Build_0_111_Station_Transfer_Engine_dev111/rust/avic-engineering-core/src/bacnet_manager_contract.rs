@@ -5400,10 +5400,13 @@ mod niagara_schedule_reference_catalog_tests {
 
     #[test]
     fn ordered_worker_reference_sequence_resolves_through_niagara_property_info() {
-        let values = json!([
-            {"value_type":"device_object_property_reference","value":{"object_type":999,"property_id":85}},
-            {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
-        ]);
+        let values = json!({
+            "value_type":"sequence",
+            "value":[
+                {"value_type":"device_object_property_reference","value":{"object_type":999,"property_id":85}},
+                {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
+            ]
+        });
         assert_eq!(
             bacnet_schedule_reference_property_asn_types(&values),
             vec![None, Some(9)]
