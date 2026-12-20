@@ -45,6 +45,11 @@ test("Workbench rejects stale Project/search responses and serializes lazy expan
       response.end(await readFile(path.join(webRoot, "tree.js")));
       return;
     }
+    if (url.pathname === "/engineering-tree/bacnet-schedule-calendar.js") {
+      response.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      response.end(await readFile(path.join(webRoot, "bacnet-schedule-calendar.js")));
+      return;
+    }
 
     const match = url.pathname.match(/^\/api\/v1\/projects\/([^/]+)\/tree\/children$/);
     if (match) {
