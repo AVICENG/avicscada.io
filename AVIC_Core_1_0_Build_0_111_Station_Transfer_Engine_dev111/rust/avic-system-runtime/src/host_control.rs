@@ -2161,6 +2161,26 @@ fn run_bacnet_point_write_command(
     if !manifest.point_ids.iter().any(|candidate| candidate == point_id) {
         return Err("bacnet_write_point_not_in_station_artifact");
     }
+    let exact_binding_exists = manifest
+        .point_bindings
+        .as_array()
+        .is_some_and(|bindings| {
+            bindings.iter().any(|binding| {
+                binding.get("point_id").and_then(Value::as_str) == Some(point_id)
+                    && binding.get("device_instance").and_then(Value::as_u64)
+                        == Some(device_instance)
+                    && binding.get("object_type").and_then(Value::as_u64)
+                        == Some(object_type)
+                    && binding.get("object_instance").and_then(Value::as_u64)
+                        == Some(object_instance)
+                    && binding.get("property_id").and_then(Value::as_u64)
+                        == Some(property_id)
+                    && binding.get("array_index").is_none()
+            })
+        });
+    if !exact_binding_exists {
+        return Err("bacnet_write_target_does_not_match_station_point_binding");
+    }
     let active = record
         .active_session
         .as_ref()
