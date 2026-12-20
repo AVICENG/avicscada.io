@@ -2227,7 +2227,7 @@ mod tests {
 
         let context = context();
         let capability_digest = [0x55; 32];
-        let subscriber = crate::station_runtime::BacnetCovSubscriber {
+        let subscriber = avic_engineering_core::bacnet_server_cov::BacnetCovSubscriber {
             address: "192.0.2.90".into(),
             port: 47_808,
             process_id: 90,
@@ -2244,7 +2244,7 @@ mod tests {
         runtime.start().unwrap();
         runtime
             .subscribe_bacnet_cov(
-                crate::station_runtime::BacnetCovSubscribeRequest {
+                avic_engineering_core::bacnet_server_cov::BacnetCovSubscribeRequest {
                     subscriber: subscriber.clone(),
                     monitored_object: object,
                     monitored_property: property,
@@ -2257,7 +2257,7 @@ mod tests {
             .unwrap();
         runtime
             .publish_bacnet_cov_source(
-                &crate::station_runtime::BacnetCovSourceSnapshot {
+                &avic_engineering_core::bacnet_server_cov_publish::BacnetCovSourceSnapshot {
                     object,
                     property,
                     value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(
