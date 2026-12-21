@@ -575,6 +575,43 @@ mod tests {
     }
 
     #[test]
+    fn recovery_truncates_only_an_incomplete_final_record() {
+        use std::io::Write as _;
+
+        let path = journal_path();
+        {
+            let mut store =
+                BacnetDeviceHandlerJournalStore::open(&path, "station-torn-tail", 3).unwrap();
+            let mut state = store.state().clone();
+            state.communication =
+                avic_engineering_core::bacnet_server_device::BacnetDeviceCommunicationState::Disabled {
+                    until_unix_ms: None,
+                };
+            store
+                .commit(&state, &audit(3, "device_communication_disable"), None)
+                .unwrap();
+        }
+
+        let valid_length = fs::metadata(&path).unwrap().len();
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(b"{\"sequence\":").unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+
+        let recovered =
+            BacnetDeviceHandlerJournalStore::open(&path, "station-torn-tail", 3).unwrap();
+        assert_eq!(
+            recovered.state().communication,
+            avic_engineering_core::bacnet_server_device::BacnetDeviceCommunicationState::Disabled {
+                until_unix_ms: None,
+            }
+        );
+        assert_eq!(fs::metadata(&path).unwrap().len(), valid_length);
+        drop(recovered);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
     fn generation_change_is_explicit_and_fences_old_device_handler_state() {
         let path = journal_path();
         {
