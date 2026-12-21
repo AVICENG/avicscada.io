@@ -167,6 +167,7 @@ impl BacnetDeviceHandlerState {
         self.generation = generation;
         self.communication = BacnetDeviceCommunicationState::Enabled;
         self.backup_restore = BacnetBackupRestorePhase::Idle;
+        self.backup_file_id = None;
         self.last_backup_communication_unix_ms = None;
         self.pending_restart = None;
         Ok(())
@@ -953,8 +954,8 @@ mod tests {
             Ok(BacnetDeviceIntent::None)
         );
         assert!(matches!(
-            state.backup_restore,
-            BacnetBackupRestorePhase::RestoreStarted { .. }
+            &state.backup_restore,
+            &BacnetBackupRestorePhase::RestoreStarted { .. }
         ));
 
         assert!(state.set_backup_file_id(Some(BacnetObjectId {
