@@ -1891,6 +1891,207 @@ mod tests {
     }
 
     #[test]
+    fn device_handler_rpc_runs_on_the_station_owner_before_bacnet_ack() {
+        use crate::bacnet_server_dispatch::BacnetServerRuntimeDispatcher;
+        use crate::bacnet_server_rpc::{
+            BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcService,
+            BacnetServerRpcTransport, BACNET_SERVER_RPC_SCHEMA_VERSION,
+        };
+        use crate::control_sync::{BindingDescriptor, ProcessIdentity};
+        use crate::session_auth::{create_runtime_proof, verify_runtime_proof};
+        use avic_engineering_core::bacnet_server_contract::{
+            BacnetExportTable, BacnetSegmentationSupport, BacnetServerAuxObjectTable,
+            BacnetServerDevice, BacnetServerExportFolderTable, BacnetServerFileDescriptorTable,
+        };
+        use avic_engineering_core::bacnet_server_device::{
+            BacnetDeviceCommunicationState, BacnetDeviceHandlerState,
+            BacnetDeviceIntent,
+        };
+        use avic_engineering_core::bacnet_server_events::{
+            BacnetEventEnrollmentTable, BacnetNotificationClassTable,
+        };
+        use avic_engineering_core::bacnet_server_resources::{
+            BacnetHistoryExportTable, BacnetScheduleExportTable,
+        };
+        use avic_engineering_core::bacnet_server_write::BacnetWritePrincipal;
+        use std::sync::{Arc, Mutex};
+
+        let context = context();
+        let capability_digest = [0x55; 32];
+        let descriptor = BindingDescriptor {
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            capability_digest,
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            control_revision: context.control_revision,
+            protocol_version: context.protocol_version,
+            lease_duration_ms: 10_000,
+        };
+        let proof = create_runtime_proof(
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap();
+        let verified = verify_runtime_proof(
+            "service-test-key-v1",
+            &[0x6a; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+            &proof,
+        )
+        .unwrap();
+
+        let device = BacnetServerDevice {
+            device_instance: 4194303,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: BacnetSegmentationSupport::Both,
+            export_table: BacnetExportTable::default(),
+            auxiliary_objects: BacnetServerAuxObjectTable::default(),
+            export_folders: BacnetServerExportFolderTable::default(),
+            file_descriptors: BacnetServerFileDescriptorTable::default(),
+            notification_classes: BacnetNotificationClassTable::default(),
+            event_enrollments: BacnetEventEnrollmentTable::default(),
+            calendars: Default::default(),
+            schedule_exports: BacnetScheduleExportTable::default(),
+            history_exports: BacnetHistoryExportTable::default(),
+        };
+        let commits = Arc::new(Mutex::new(Vec::new()));
+        let committed = Arc::clone(&commits);
+        let dispatcher = BacnetServerRuntimeDispatcher::new(
+            device,
+            move |_, _| {
+                Ok(BacnetWritePrincipal {
+                    principal_id: "operator-1".into(),
+                    station_id: context.station_id.clone(),
+                    expected_station_generation: context.generation,
+                    lease_epoch: context.epoch,
+                })
+            },
+            |_, _| Ok(()),
+            |_| Ok(()),
+            |_, _| Ok(()),
+        )
+        .with_device_handler(
+            BacnetDeviceHandlerState::new(context.generation),
+            |_, _| Ok(()),
+            |_, password| {
+                if password == Some("secret") {
+                    Ok(())
+                } else {
+                    Err("invalid DeviceCommunicationControl password".to_owned())
+                }
+            },
+            move |state, event, intent| {
+                committed.lock().unwrap().push((
+                    state.clone(),
+                    event.clone(),
+                    intent,
+                ));
+                Ok(())
+            },
+            || Ok(1_000),
+        );
+
+        let mut runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime.start().unwrap();
+        let service = StationRuntimeControlService::start_with_bacnet_server_dispatcher(
+            runtime,
+            StationMonotonicClock::new(),
+            Box::new(dispatcher),
+        )
+        .unwrap();
+        let adapter =
+            HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
+                .unwrap();
+
+        crate::host_control::StationRuntimeControlClient::prepare_binding(
+            &adapter,
+            descriptor,
+            verified,
+        )
+        .unwrap();
+        crate::host_control::StationRuntimeControlClient::worker_ready(
+            &adapter,
+            &context.session_id,
+            ProcessIdentity {
+                pid: 1234,
+                start_token: 88,
+                executable_sha256: "b".repeat(64),
+            },
+        )
+        .unwrap();
+        let binding = crate::host_control::StationRuntimeControlClient::activate_binding(
+            &adapter,
+            &context.session_id,
+        )
+        .unwrap();
+
+        let request = BacnetServerRpcRequest {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: "00000000-0000-4000-8000-000000000001".into(),
+            invoke_id: 17,
+            transport: BacnetServerRpcTransport::BacnetIp,
+            source: "192.0.2.10".into(),
+            source_port: 47808,
+            station_generation: context.generation,
+            worker_epoch: context.epoch,
+            deadline_budget_ms: 2_000,
+            service: BacnetServerRpcService::DeviceCommunicationControl,
+            decoded_request: serde_json::json!({
+                "mode": "disable_initiation",
+                "duration_minutes": 5,
+                "password": "secret"
+            }),
+        };
+        let response = service
+            .client()
+            .dispatch_bacnet_server_rpc(request, binding, Duration::from_secs(2))
+            .unwrap();
+
+        assert!(matches!(response.outcome, BacnetServerRpcOutcome::Ack { .. }));
+        let commits = commits.lock().unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(
+            commits[0].0.communication,
+            BacnetDeviceCommunicationState::DisableInitiation {
+                until_unix_ms: Some(301_000),
+            }
+        );
+        assert_eq!(
+            commits[0].1.operation,
+            "device_communication_disable_initiation"
+        );
+        assert_eq!(
+            commits[0].2,
+            Some(BacnetDeviceIntent::CommunicationControlChanged)
+        );
+        drop(commits);
+
+        crate::host_control::StationRuntimeControlClient::revoke_binding(
+            &adapter,
+            &context.session_id,
+        )
+        .unwrap();
+        service.shutdown().unwrap();
+    }
+
+    #[test]
     fn host_adapter_drives_bounded_runtime_binding_lifecycle() {
         use crate::control_sync::{BindingDescriptor, ProcessIdentity};
         use crate::session_auth::{create_runtime_proof, verify_runtime_proof};
