@@ -5538,12 +5538,34 @@ impl HostControlRequest {
                                                                 });
                                                                 if valid {
                                                                     match stamp_discovery_observation_origin(observations, device_origin) {
-                                                                        Ok(trusted_observations) => Ok(serde_json::json!({
-                                                                            "worker_id": worker_id,
-                                                                            "runtime_generation": binding.generation,
-                                                                            "observations": trusted_observations
-                                                                        })),
-                                                                        Err(error) => Err(error),
+                                                                        Ok(trusted_observations) => {
+                                                                            let sink = provisioning_deps
+                                                                                .and_then(|deps| deps.discovery_sink.as_deref())
+                                                                                .ok_or("discovery_persistence_unavailable")?;
+                                                                            let observed_at_unix_ms = std::time::SystemTime::now()
+                                                                                .duration_since(std::time::UNIX_EPOCH)
+                                                                                .ok()
+                                                                                .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+                                                                                .filter(|value| *value > 0)
+                                                                                .ok_or("discovery_observation_clock_unavailable")?;
+                                                                            let mut typed_observations = trusted_observations
+                                                                                .iter()
+                                                                                .cloned()
+                                                                                .map(serde_json::from_value::<DiscoveryObservation>)
+                                                                                .collect::<Result<Vec<_>, _>>()
+                                                                                .map_err(|_| "driver_discovery_observation_contract_invalid")?;
+                                                                            for observation in &mut typed_observations {
+                                                                                observation.observed_at_unix_ms = observed_at_unix_ms;
+                                                                            }
+                                                                            sink.append(&project_id, &station_id, &typed_observations)?;
+                                                                            Ok(serde_json::json!({
+                                                                                "worker_id": worker_id,
+                                                                                "runtime_generation": binding.generation,
+                                                                                "observations": trusted_observations,
+                                                                                "persisted_observations": typed_observations.len()
+                                                                            }))
+                                                                        },
+Err(error) => Err(error),
                                                                     }
                                                                 } else {
                                                                     Err("driver_discovery_observation_contract_invalid")
