@@ -349,6 +349,14 @@ static int valid_bacnet_point_write_value(
         return 0;
     kind = json_string_value(json_object_get((json_t *)value, "kind"));
     if (!kind || !json_object_get((json_t *)value, "value")) return 0;
+    if (strcmp(kind, "null") == 0)
+        return json_is_null(json_object_get((json_t *)value, "value")) &&
+            (object_type == OBJECT_ANALOG_OUTPUT ||
+             object_type == OBJECT_ANALOG_VALUE ||
+             object_type == OBJECT_BINARY_OUTPUT ||
+             object_type == OBJECT_BINARY_VALUE ||
+             object_type == OBJECT_MULTI_STATE_OUTPUT ||
+             object_type == OBJECT_MULTI_STATE_VALUE);
     switch (object_type) {
         case OBJECT_ANALOG_OUTPUT:
         case OBJECT_ANALOG_VALUE:
@@ -2842,7 +2850,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
         !valid_bacnet_point_write_value((uint32_t)type_value, value)) {
         *kind = "write_error";
         return error_payload("INVALID_WRITE",
-            "WriteProperty accepts only typed Present_Value writes to commandable AV/AO, BV/BO or MSV/MSO with priority 1..16");
+            "WriteProperty accepts typed Present_Value writes or NULL priority-slot relinquish for commandable AV/AO, BV/BO or MSV/MSO");
     }
 
     for (unsigned i = 0; i < discovery_count; ++i) {
