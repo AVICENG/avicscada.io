@@ -109,7 +109,9 @@ static void test_full_event_queue_does_not_drop_pending_completion(void)
     assert(avic_bacnet_cov_transport_test_pending_count() == 1u);
 
     assert(avic_bacnet_cov_transport_take_event(&event));
-    avic_bacnet_cov_transport_simple_ack(&destination, 31u);
+    /* The ACK is delivered once. Queue capacity returning must flush the
+     * retained completion from the timer pump; no duplicate ACK is expected. */
+    avic_bacnet_cov_transport_tick();
     assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
 
     for (size_t i = 0; i < 127u; ++i) {
