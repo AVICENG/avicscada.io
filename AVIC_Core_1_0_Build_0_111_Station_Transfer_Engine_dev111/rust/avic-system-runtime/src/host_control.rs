@@ -2335,9 +2335,13 @@ fn bacnet_write_readback_matches(kind: &str, requested: &Value, readback: &Value
             let Some(readback) = readback.as_f64() else {
                 return false;
             };
+            let requested_wire = requested as f32;
+            let readback_wire = readback as f32;
             requested.is_finite()
                 && readback.is_finite()
-                && (requested as f32) == (readback as f32)
+                && requested_wire.is_finite()
+                && readback_wire.is_finite()
+                && requested_wire == readback_wire
         }
         "boolean" => requested.as_bool().is_some() && requested == readback,
         "unsigned" | "enumerated" => {
