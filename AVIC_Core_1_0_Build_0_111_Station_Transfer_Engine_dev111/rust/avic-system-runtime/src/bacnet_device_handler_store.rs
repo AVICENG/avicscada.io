@@ -254,7 +254,9 @@ impl BacnetDeviceHandlerJournalStore {
         audit: &BacnetDeviceAuditEvent,
         intent: Option<BacnetDeviceIntent>,
     ) -> Result<(), BacnetDeviceHandlerStoreError> {
-        if self.poisoned { return Err(BacnetDeviceHandlerStoreError::Poisoned); }
+        if self.poisoned {
+            return Err(BacnetDeviceHandlerStoreError::Poisoned);
+        }
         if state.generation != self.generation || audit.generation != self.generation {
             return Err(BacnetDeviceHandlerStoreError::GenerationMismatch {
                 expected: self.generation,
@@ -262,8 +264,11 @@ impl BacnetDeviceHandlerJournalStore {
             });
         }
         let payload = RecordPayload {
-            station_id: self.station_id.clone(), state: state.clone(),
-            audit: audit.clone(), intent: intent.clone(), settled_intent_sequence: None,
+            station_id: self.station_id.clone(),
+            state: state.clone(),
+            audit: audit.clone(),
+            intent: intent.clone(),
+            settled_intent_sequence: None,
         };
         let sequence = self
             .sequence
@@ -281,11 +286,17 @@ impl BacnetDeviceHandlerJournalStore {
             return Err(BacnetDeviceHandlerStoreError::RecordTooLarge);
         }
         bytes.push(b'\n');
-        let current_len = self.file.metadata().map_err(|error| ioerr("metadata_append", error))?.len();
+        let current_len = self
+            .file
+            .metadata()
+            .map_err(|error| ioerr("metadata_append", error))?
+            .len();
         if current_len.saturating_add(bytes.len() as u64) > MAX_JOURNAL_BYTES {
             return Err(BacnetDeviceHandlerStoreError::JournalTooLarge);
         }
-        let result = self.file.seek(SeekFrom::End(0))
+        let result = self
+            .file
+            .seek(SeekFrom::End(0))
             .and_then(|_| self.file.write_all(&bytes))
             .and_then(|_| self.file.sync_all());
         if let Err(error) = result {
@@ -312,10 +323,12 @@ impl BacnetDeviceHandlerJournalStore {
             });
         }
         let mut next = self.state.clone();
-        next.activate_generation(generation)
-            .map_err(|_| BacnetDeviceHandlerStoreError::GenerationMismatch {
-                expected: self.generation.saturating_add(1), received: generation,
-            })?;
+        next.activate_generation(generation).map_err(|_| {
+            BacnetDeviceHandlerStoreError::GenerationMismatch {
+                expected: self.generation.saturating_add(1),
+                received: generation,
+            }
+        })?;
         let payload = RecordPayload {
             station_id: self.station_id.clone(),
             state: next.clone(),
@@ -325,7 +338,8 @@ impl BacnetDeviceHandlerJournalStore {
         };
         if audit.generation != generation {
             return Err(BacnetDeviceHandlerStoreError::GenerationMismatch {
-                expected: generation, received: audit.generation,
+                expected: generation,
+                received: audit.generation,
             });
         }
         let sequence = self
@@ -406,8 +420,11 @@ impl BacnetDeviceHandlerJournalStore {
         let mut bytes = serde_json::to_vec(&record)
             .map_err(|_| BacnetDeviceHandlerStoreError::CorruptRecord)?;
         bytes.push(b'\n');
-        self.file.seek(SeekFrom::End(0)).and_then(|_| self.file.write_all(&bytes))
-            .and_then(|_| self.file.sync_all()).map_err(|error| {
+        self.file
+            .seek(SeekFrom::End(0))
+            .and_then(|_| self.file.write_all(&bytes))
+            .and_then(|_| self.file.sync_all())
+            .map_err(|error| {
                 self.poisoned = true;
                 ioerr("settle_intent_sync", error)
             })?;
