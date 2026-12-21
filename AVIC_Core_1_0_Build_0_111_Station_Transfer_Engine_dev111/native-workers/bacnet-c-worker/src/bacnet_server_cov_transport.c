@@ -16,6 +16,9 @@ typedef struct {
     uint8_t invoke_id;
     uint64_t delivery_id;
     BACNET_ADDRESS destination;
+    int completion_pending;
+    avic_bacnet_cov_transport_result_t completion_result;
+    uint8_t completion_reason;
 } pending_delivery_t;
 
 static pending_delivery_t pending[COV_TRANSPORT_MAX_TRACKED];
@@ -78,7 +81,16 @@ static void finish_pending(
     if (!delivery || !delivery->active) return;
     if (push_event(delivery->delivery_id, delivery->invoke_id, result, reason)) {
         memset(delivery, 0, sizeof(*delivery));
+        return;
     }
+
+    /* ACK/Error/Reject/Abort is a one-shot network event. If the bounded
+     * Station event queue is full, retain its terminal result in the pending
+     * slot; a later timer tick must enqueue it without requiring a duplicate
+     * APDU from the remote peer. */
+    delivery->completion_pending = 1;
+    delivery->completion_result = result;
+    delivery->completion_reason = reason;
 }
 
 int avic_bacnet_cov_transport_send(
@@ -186,8 +198,17 @@ void avic_bacnet_cov_transport_failure(
 void avic_bacnet_cov_transport_tick(void)
 {
     for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
-        if (pending[i].active &&
-            tsm_invoke_id_failed(pending[i].invoke_id)) {
+        if (!pending[i].active) continue;
+
+        if (pending[i].completion_pending) {
+            if (push_event(pending[i].delivery_id, pending[i].invoke_id,
+                    pending[i].completion_result, pending[i].completion_reason)) {
+                memset(&pending[i], 0, sizeof(pending[i]));
+            }
+            continue;
+        }
+
+        if (tsm_invoke_id_failed(pending[i].invoke_id)) {
             uint8_t invoke_id = pending[i].invoke_id;
             finish_pending(&pending[i], AVIC_BACNET_COV_TRANSPORT_FAILED, 0xffu);
             if (!tsm_invoke_id_free(invoke_id)) tsm_free_invoke_id(invoke_id);
