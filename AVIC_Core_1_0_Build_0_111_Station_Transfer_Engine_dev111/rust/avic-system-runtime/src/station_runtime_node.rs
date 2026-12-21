@@ -392,7 +392,7 @@ mod linux_tests {
         fn dispatch(
             &mut self,
             _runtime: &mut StationRuntime,
-            _request: &crate::station_control_service::BacnetServerRpcRequest,
+            _request: &crate::bacnet_server_rpc::BacnetServerRpcRequest,
             _binding: &crate::worker_ingress::TrustedWorkerIngressBinding,
         ) -> crate::bacnet_server_rpc::BacnetServerRpcResponse {
             unreachable!("the Node wiring test only observes owner-thread maintenance")
