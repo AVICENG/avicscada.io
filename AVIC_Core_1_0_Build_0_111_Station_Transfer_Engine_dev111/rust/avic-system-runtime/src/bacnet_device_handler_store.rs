@@ -210,6 +210,9 @@ impl BacnetDeviceHandlerJournalStore {
                 || record.payload.audit.generation != record.payload.state.generation {
                 return Err(BacnetDeviceHandlerStoreError::CorruptRecord);
             }
+            if recovered_any && record.payload.state.generation > recovered_generation {
+                store.pending_intents.clear();
+            }
             store.sequence = record.sequence;
             recovered_generation = record.payload.state.generation;
             recovered_any = true;
