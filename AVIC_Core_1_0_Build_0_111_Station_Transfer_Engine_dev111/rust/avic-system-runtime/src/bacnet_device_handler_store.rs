@@ -260,7 +260,7 @@ impl BacnetDeviceHandlerJournalStore {
         }
         let payload = RecordPayload {
             station_id: self.station_id.clone(), state: state.clone(),
-            audit: audit.clone(), intent,
+            audit: audit.clone(), intent: intent.clone(), settled_intent_sequence: None,
         };
         let sequence = self.sequence.checked_add(1)
             .ok_or(BacnetDeviceHandlerStoreError::SequenceExhausted)?;
@@ -272,6 +272,10 @@ impl BacnetDeviceHandlerJournalStore {
             return Err(BacnetDeviceHandlerStoreError::RecordTooLarge);
         }
         bytes.push(b'\n');
+        let current_len = self.file.metadata().map_err(|error| ioerr("metadata_append", error))?.len();
+        if current_len.saturating_add(bytes.len() as u64) > MAX_JOURNAL_BYTES {
+            return Err(BacnetDeviceHandlerStoreError::JournalTooLarge);
+        }
         let result = self.file.seek(SeekFrom::End(0))
             .and_then(|_| self.file.write_all(&bytes))
             .and_then(|_| self.file.sync_all());
@@ -318,6 +322,10 @@ impl BacnetDeviceHandlerJournalStore {
         let mut bytes = serde_json::to_vec(&record)
             .map_err(|_| BacnetDeviceHandlerStoreError::CorruptRecord)?;
         bytes.push(b'\n');
+        let current_len = self.file.metadata().map_err(|error| ioerr("metadata_settle", error))?.len();
+        if current_len.saturating_add(bytes.len() as u64) > MAX_JOURNAL_BYTES {
+            return Err(BacnetDeviceHandlerStoreError::JournalTooLarge);
+        }
         self.file.seek(SeekFrom::End(0)).and_then(|_| self.file.write_all(&bytes))
             .and_then(|_| self.file.sync_all()).map_err(|error| {
                 self.poisoned = true;
