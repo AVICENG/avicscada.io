@@ -4230,6 +4230,7 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
         *maintenance_ms += delta_ms;
         while (*maintenance_ms >= 1000u) {
             datalink_maintenance_timer(1u);
+            dcc_timer_seconds(1u);
             *maintenance_ms -= 1000u;
         }
     }

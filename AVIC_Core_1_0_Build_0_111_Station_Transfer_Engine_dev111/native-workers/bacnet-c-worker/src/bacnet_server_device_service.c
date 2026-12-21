@@ -138,6 +138,8 @@ static void handle_device_request(
     char source_ip[16];
     uint16_t source_port = 0;
     BACNET_CHARACTER_STRING password;
+    BACNET_COMMUNICATION_ENABLE_DISABLE dcc_mode = COMMUNICATION_ENABLE;
+    uint16_t dcc_duration_minutes = 0;
     uint8_t response_apdu[32];
     int response_length = 0;
     int decode_status;
@@ -162,13 +164,12 @@ static void handle_device_request(
 
     if (!reinitialize) {
         uint16_t duration_minutes = 0;
-        BACNET_COMMUNICATION_ENABLE_DISABLE mode = COMMUNICATION_ENABLE;
         const char *mode_name;
         decode_status = dcc_decode_service_request(
-            service_request, service_length, &duration_minutes, &mode, &password);
+            service_request, service_length, &dcc_duration_minutes, &dcc_mode, &password);
         if (decode_status < 0)
             goto malformed;
-        switch (mode) {
+        switch (dcc_mode) {
             case COMMUNICATION_ENABLE:
                 mode_name = "enable";
                 break;
@@ -185,7 +186,7 @@ static void handle_device_request(
         }
         if (json_object_set_new(payload, "mode", json_string(mode_name)) != 0
             || json_object_set_new(payload, "duration_minutes",
-                json_integer((json_int_t)duration_minutes)) != 0
+                json_integer((json_int_t)dcc_duration_minutes)) != 0
             || !set_password(payload, &password))
             goto internal_error;
     } else {
@@ -222,6 +223,14 @@ static void handle_device_request(
         goto internal_error;
     response_length = encode_rpc_outcome(service_data->invoke_id,
         service_choice, response, response_apdu, sizeof(response_apdu));
+    if (!reinitialize) {
+        json_t *outcome = json_object_get(response, "outcome");
+        if (json_is_string(outcome)
+            && strcmp(json_string_value(outcome), "ack") == 0) {
+            /* Protocol-stack mirror only. Rust Station remains authoritative. */
+            (void)dcc_set_status_duration(dcc_mode, dcc_duration_minutes);
+        }
+    }
     goto send;
 
 malformed:
