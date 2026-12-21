@@ -415,7 +415,8 @@ static int valid_rpc_service(const char *service)
         "read_property", "read_property_multiple",
         "write_property", "write_property_multiple",
         "read_range", "atomic_read_file", "atomic_write_file",
-        "subscribe_cov", "subscribe_cov_property"
+        "subscribe_cov", "subscribe_cov_property",
+        "device_communication_control", "reinitialize_device"
     };
     if (!service) return 0;
     for (size_t i = 0; i < sizeof(services) / sizeof(services[0]); ++i) {
