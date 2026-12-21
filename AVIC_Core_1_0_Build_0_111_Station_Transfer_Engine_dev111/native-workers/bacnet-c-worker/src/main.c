@@ -2361,14 +2361,26 @@ static json_t *do_read_schedule_details(
     json_t *present_value = read_schedule_discovery_property(
         entry, OBJECT_SCHEDULE, (uint32_t)object_value,
         PROP_PRESENT_VALUE, (unsigned)timeout_value);
+    json_t *references = read_schedule_discovery_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES, (unsigned)timeout_value);
     avic_bacnet_schedule_kind_t schedule_kind;
     if (!schedule_kind_from_typed_value(schedule_default, &schedule_kind) &&
         !schedule_kind_from_typed_value(present_value, &schedule_kind)) {
-        if (schedule_default) json_decref(schedule_default);
-        if (present_value) json_decref(present_value);
-        *kind = "schedule_details_error";
-        return error_payload("SCHEDULE_VALUE_TYPE_UNRESOLVED",
-            "Schedule_Default and Present_Value do not identify a Niagara Schedule value type");
+        /* Niagara's type inference can be based on referenced PropertyInfo.
+         * Preserve enumerated wire values here; the Rust importer resolves the
+         * component type from the ordered reference list and normalizes binary
+         * enumerations to Boolean only after that evidence is known. */
+        if (json_is_array(references)) {
+            schedule_kind = AVIC_BACNET_SCHEDULE_KIND_ENUM;
+        } else {
+            if (schedule_default) json_decref(schedule_default);
+            if (present_value) json_decref(present_value);
+            if (references) json_decref(references);
+            *kind = "schedule_details_error";
+            return error_payload("SCHEDULE_VALUE_TYPE_UNRESOLVED",
+                "Schedule type requires Schedule_Default, Present_Value or Niagara reference-list evidence");
+        }
     }
     json_t *weekly = read_schedule_wire_property(
         entry, OBJECT_SCHEDULE, (uint32_t)object_value,
@@ -2389,6 +2401,7 @@ static json_t *do_read_schedule_details(
         if (weekly) json_decref(weekly);
         if (effective_period) json_decref(effective_period);
         if (exception_count_value) json_decref(exception_count_value);
+        if (references) json_decref(references);
         *kind = "schedule_details_error";
         return error_payload("EXCEPTION_SCHEDULE_COUNT_READ_FAILED",
             "Niagara Schedule expansion requires Exception_Schedule array index zero");
@@ -2401,6 +2414,7 @@ static json_t *do_read_schedule_details(
         if (present_value) json_decref(present_value);
         if (weekly) json_decref(weekly);
         if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         *kind = "schedule_details_error";
         return error_payload("EXCEPTION_SCHEDULE_COUNT_OUT_OF_RANGE",
             "Exception_Schedule count or requested offset exceeds the bounded range");
@@ -2411,6 +2425,7 @@ static json_t *do_read_schedule_details(
         if (present_value) json_decref(present_value);
         if (weekly) json_decref(weekly);
         if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Exception_Schedule page");
     }
@@ -2435,6 +2450,7 @@ static json_t *do_read_schedule_details(
             if (present_value) json_decref(present_value);
             if (weekly) json_decref(weekly);
             if (effective_period) json_decref(effective_period);
+            if (references) json_decref(references);
             json_decref(events);
             *kind = "schedule_details_error";
             return error_payload("OUT_OF_MEMORY", "Unable to append Exception_Schedule event");
@@ -2449,6 +2465,7 @@ static json_t *do_read_schedule_details(
         if (present_value) json_decref(present_value);
         if (weekly) json_decref(weekly);
         if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule_Default record");
@@ -2472,6 +2489,7 @@ static json_t *do_read_schedule_details(
         if (weekly) json_decref(weekly);
         if (present_value) json_decref(present_value);
         if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Weekly_Schedule record");
@@ -2490,6 +2508,7 @@ static json_t *do_read_schedule_details(
     if (!present_record) {
         if (present_value) json_decref(present_value);
         if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         json_decref(default_record); json_decref(weekly_record); json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule Present_Value record");
@@ -2499,13 +2518,11 @@ static json_t *do_read_schedule_details(
         json_decref(present_record); json_decref(default_record);
         json_decref(weekly_record); json_decref(events);
         if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule Present_Value");
     }
 
-    json_t *references = read_schedule_discovery_property(
-        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
-        PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES, (unsigned)timeout_value);
     json_t *reference_record = json_pack("{s:i,s:s}",
         "property_id", (int)PROP_LIST_OF_OBJECT_PROPERTY_REFERENCES,
         "status", references ? "success" : "read_error");
