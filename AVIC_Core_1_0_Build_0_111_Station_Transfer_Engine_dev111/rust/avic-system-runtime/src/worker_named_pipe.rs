@@ -538,9 +538,8 @@ impl WorkerNamedPipeEndpoint {
                 reply[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
                 reply[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
                 reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-                reply[10..12].copy_from_slice(
-                    &(WorkerFrameKind::AppResponse2 as u16).to_be_bytes(),
-                );
+                reply[10..12]
+                    .copy_from_slice(&(WorkerFrameKind::AppResponse2 as u16).to_be_bytes());
                 reply[16..20].copy_from_slice(&(response_payload.len() as u32).to_be_bytes());
                 reply[20..20 + parsed.worker_id.len()].copy_from_slice(parsed.worker_id.as_bytes());
                 reply[84..92].copy_from_slice(&parsed.station_generation.to_be_bytes());
@@ -605,8 +604,7 @@ impl WorkerNamedPipeEndpoint {
             reply[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
             reply[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
             reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-            reply[10..12]
-                .copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
+            reply[10..12].copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
             reply[16..20].copy_from_slice(&(response_payload.len() as u32).to_be_bytes());
             reply[20..20 + parsed.worker_id.len()].copy_from_slice(parsed.worker_id.as_bytes());
             reply[84..92].copy_from_slice(&parsed.station_generation.to_be_bytes());
