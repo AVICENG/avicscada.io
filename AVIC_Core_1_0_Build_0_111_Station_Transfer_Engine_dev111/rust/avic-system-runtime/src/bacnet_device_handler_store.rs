@@ -154,8 +154,20 @@ impl BacnetDeviceHandlerJournalStore {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
-                    .map_err(|error| ioerr("secure_parent", error))?;
+                let metadata = fs::symlink_metadata(parent)
+                    .map_err(|error| ioerr("inspect_parent", error))?;
+                if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                    return Err(BacnetDeviceHandlerStoreError::Io {
+                        operation: "secure_parent",
+                        kind: io::ErrorKind::PermissionDenied,
+                    });
+                }
+                if metadata.permissions().mode() & 0o077 != 0 {
+                    return Err(BacnetDeviceHandlerStoreError::Io {
+                        operation: "secure_parent",
+                        kind: io::ErrorKind::PermissionDenied,
+                    });
+                }
             }
         }
         let file = open_file(&path)?;
@@ -517,11 +529,18 @@ mod tests {
 
     fn journal_path() -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        std::env::temp_dir().join(format!(
-            "avic-bacnet-device-handler-{}-{}.journal",
+        let directory = std::env::temp_dir().join(format!(
+            "avic-bacnet-device-handler-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed),
-        ))
+        ));
+        fs::create_dir(&directory).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        directory.join("device-handler.journal")
     }
 
     fn audit(generation: u64, operation: &str) -> BacnetDeviceAuditEvent {
@@ -571,7 +590,7 @@ mod tests {
                 BacnetDeviceHandlerJournalStore::open(&path, "station-test", 7).unwrap();
             assert!(recovered.pending_intents().is_empty());
         }
-        let _ = fs::remove_file(path);
+        if let Some(parent) = path.parent() { let _ = fs::remove_dir_all(parent); }
     }
 
     #[test]
