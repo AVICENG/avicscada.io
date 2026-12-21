@@ -2276,6 +2276,7 @@ fn run_bacnet_point_write_command(
     let admission_value = match &protocol_value {
         BacnetWriteValue::Real(value) => CommandValue::Number(*value),
         BacnetWriteValue::Boolean(value) => CommandValue::Boolean(*value),
+        BacnetWriteValue::Signed(value) => CommandValue::Signed(*value),
         BacnetWriteValue::Unsigned(value) => CommandValue::Unsigned(*value),
         BacnetWriteValue::Enumerated(value) => CommandValue::Unsigned(u64::from(*value)),
     };
@@ -9372,12 +9373,40 @@ mod bacnet_write_readback_tests {
 
     #[test]
     fn write_result_requires_the_requested_value_in_independent_readback() {
-        assert!(bacnet_write_readback_matches("real", &json!(27.5000001), &json!(27.5)));
-        assert!(!bacnet_write_readback_matches("real", &json!(27.5), &json!(23.0)));
-        assert!(bacnet_write_readback_matches("boolean", &json!(true), &json!(true)));
-        assert!(!bacnet_write_readback_matches("boolean", &json!(true), &json!(false)));
-        assert!(bacnet_write_readback_matches("unsigned", &json!(4), &json!(4)));
-        assert!(!bacnet_write_readback_matches("enumerated", &json!(4), &json!(5)));
-        assert!(!bacnet_write_readback_matches("real", &json!(27.5), &json!("27.5")));
+        assert!(bacnet_write_readback_matches(
+            "real",
+            &json!(27.5000001),
+            &json!(27.5)
+        ));
+        assert!(!bacnet_write_readback_matches(
+            "real",
+            &json!(27.5),
+            &json!(23.0)
+        ));
+        assert!(bacnet_write_readback_matches(
+            "boolean",
+            &json!(true),
+            &json!(true)
+        ));
+        assert!(!bacnet_write_readback_matches(
+            "boolean",
+            &json!(true),
+            &json!(false)
+        ));
+        assert!(bacnet_write_readback_matches(
+            "unsigned",
+            &json!(4),
+            &json!(4)
+        ));
+        assert!(!bacnet_write_readback_matches(
+            "enumerated",
+            &json!(4),
+            &json!(5)
+        ));
+        assert!(!bacnet_write_readback_matches(
+            "real",
+            &json!(27.5),
+            &json!("27.5")
+        ));
     }
 }
