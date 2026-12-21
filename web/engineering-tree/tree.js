@@ -830,7 +830,9 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           const scalar=String(point.point_scalar||"");
           const kind=scalar==="bool"?"boolean":
             (scalar==="f32"||scalar==="f64")?"real":
-            (scalar==="u32"||scalar==="u64")?"unsigned":null;
+            (scalar==="u32"||scalar==="u64")
+              ? ([14,19].includes(Number(point.object_type))?"enumerated":"unsigned")
+              : null;
           if(!kind) {
             setStatus("Write закрыт: тип точки не поддержан для BACnet Present_Value.");
             return;
