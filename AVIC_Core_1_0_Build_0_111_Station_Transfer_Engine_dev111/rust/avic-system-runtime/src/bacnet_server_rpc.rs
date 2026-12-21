@@ -128,6 +128,8 @@ pub enum BacnetServerRpcService {
     AtomicWriteFile,
     SubscribeCov,
     SubscribeCovProperty,
+    DeviceCommunicationControl,
+    ReinitializeDevice,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -9,6 +9,11 @@
 use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
+use avic_engineering_core::bacnet_server_device::{
+    BacnetDeviceAuditEvent, BacnetDeviceAuthorization, BacnetDeviceCommunicationControlRequest,
+    BacnetDeviceCommunicationMode, BacnetDeviceHandlerError, BacnetDeviceHandlerState,
+    BacnetDeviceIntent, BacnetDeviceRequestContext, BacnetReinitializeOperation,
+};
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
 };
@@ -66,6 +71,47 @@ type FileSnapshotResolver =
     Box<dyn FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String> + Send>;
 type FileModificationClock =
     Box<dyn FnMut() -> Result<(BacnetCalendarDate, BacnetTime), String> + Send>;
+type DeviceHandlerAuthorizer = Box<
+    dyn FnMut(&BacnetWritePrincipal, &BacnetDeviceAuthorization) -> Result<(), String> + Send,
+>;
+type DevicePasswordVerifier =
+    Box<dyn FnMut(&BacnetWritePrincipal, Option<&str>) -> Result<(), String> + Send>;
+type DeviceTransitionCommitter = Box<
+    dyn FnMut(
+            &BacnetWritePrincipal,
+            &BacnetDeviceHandlerState,
+            &BacnetDeviceAuditEvent,
+            Option<BacnetDeviceIntent>,
+        ) -> Result<(), String>
+        + Send,
+>;
+type DeviceClock = Box<dyn FnMut() -> Result<u64, String> + Send>;
+
+struct DeviceHandlerRuntime {
+    state: BacnetDeviceHandlerState,
+    authorize: DeviceHandlerAuthorizer,
+    verify_password: DevicePasswordVerifier,
+    commit: DeviceTransitionCommitter,
+    clock: DeviceClock,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeviceCommunicationControlApduRequest {
+    mode: BacnetDeviceCommunicationMode,
+    duration_minutes: Option<u32>,
+    #[serde(default)]
+    password: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReinitializeDeviceApduRequest {
+    operation: BacnetReinitializeOperation,
+    #[serde(default)]
+    password: Option<String>,
+}
+
 /// Station adapter: re-authorizes, atomically persists file bytes + descriptor
 /// + audit, and returns only after durable commit.
 type AtomicFileWriteCommitter = Box<
@@ -147,6 +193,7 @@ pub struct BacnetServerRuntimeDispatcher {
     file_write_commit: Option<AtomicFileWriteCommitter>,
     file_descriptor_write_commit: Option<FileDescriptorWriteCommitter>,
     file_modification_clock: Option<FileModificationClock>,
+    device_handler: Option<DeviceHandlerRuntime>,
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -186,6 +233,7 @@ impl BacnetServerRuntimeDispatcher {
             file_write_commit: None,
             file_descriptor_write_commit: None,
             file_modification_clock: None,
+            device_handler: None,
         }
     }
 
@@ -295,6 +343,45 @@ impl BacnetServerRuntimeDispatcher {
         }));
         self
     }
+    /// Attach the Niagara DeviceHandler state machine. The commit callback must
+    /// atomically persist the new state, audit event and any restart/backup
+    /// outbox intent before the BACnet ACK is returned. Password verification
+    /// is delegated to the Station SecretStore; credentials are never audited.
+    pub fn with_device_handler<Authorize, VerifyPassword, Commit, Clock>(
+        mut self,
+        state: BacnetDeviceHandlerState,
+        authorize: Authorize,
+        verify_password: VerifyPassword,
+        commit: Commit,
+        clock: Clock,
+    ) -> Self
+    where
+        Authorize: FnMut(&BacnetWritePrincipal, &BacnetDeviceAuthorization) -> Result<(), String>
+            + Send
+            + 'static,
+        VerifyPassword: FnMut(&BacnetWritePrincipal, Option<&str>) -> Result<(), String>
+            + Send
+            + 'static,
+        Commit: FnMut(
+                &BacnetWritePrincipal,
+                &BacnetDeviceHandlerState,
+                &BacnetDeviceAuditEvent,
+                Option<BacnetDeviceIntent>,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+        Clock: FnMut() -> Result<u64, String> + Send + 'static,
+    {
+        self.device_handler = Some(DeviceHandlerRuntime {
+            state,
+            authorize: Box::new(authorize),
+            verify_password: Box::new(verify_password),
+            commit: Box::new(commit),
+            clock: Box::new(clock),
+        });
+        self
+    }
+
     pub fn with_atomic_file_write_committer<Commit>(mut self, commit: Commit) -> Self
     where
         Commit: FnMut(
@@ -354,6 +441,17 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 error_class: 2,
                 error_code: 40,
             });
+        }
+
+        if matches!(
+            request.service,
+            BacnetServerRpcService::DeviceCommunicationControl
+                | BacnetServerRpcService::ReinitializeDevice
+        ) {
+            let Some(handler) = self.device_handler.as_mut() else {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            };
+            return dispatch_device_handler(handler, runtime, request, &principal);
         }
 
         if matches!(
@@ -793,6 +891,182 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             }),
             Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
         }
+    }
+}
+
+
+fn device_audit_event(
+    request: &BacnetServerRpcRequest,
+    principal: &BacnetWritePrincipal,
+    operation: &str,
+    outcome: &str,
+    reason: String,
+) -> BacnetDeviceAuditEvent {
+    BacnetDeviceAuditEvent {
+        generation: request.station_generation,
+        principal_id: principal.principal_id.clone(),
+        peer_id: format!("{}:{}", request.source, request.source_port),
+        operation: operation.to_owned(),
+        outcome: outcome.to_owned(),
+        reason,
+    }
+}
+
+fn device_handler_error_outcome(error: &BacnetDeviceHandlerError) -> BacnetServerRpcOutcome {
+    match error {
+        BacnetDeviceHandlerError::Unauthorized(_) => BacnetServerRpcOutcome::Error {
+            error_class: 2,
+            error_code: 40,
+        },
+        BacnetDeviceHandlerError::InvalidDuration => BacnetServerRpcOutcome::Reject { reason: 6 },
+        BacnetDeviceHandlerError::CommunicationDisabled
+        | BacnetDeviceHandlerError::InvalidTransition => BacnetServerRpcOutcome::Error {
+            error_class: 5,
+            error_code: 0,
+        },
+        BacnetDeviceHandlerError::StaleGeneration
+        | BacnetDeviceHandlerError::InvalidIdentity
+        | BacnetDeviceHandlerError::AuditFailed(_) => BacnetServerRpcOutcome::Abort { reason: 0 },
+    }
+}
+
+fn dispatch_device_handler(
+    handler: &mut DeviceHandlerRuntime,
+    runtime: &StationRuntime,
+    request: &BacnetServerRpcRequest,
+    principal: &BacnetWritePrincipal,
+) -> BacnetServerRpcResponse {
+    let response = |outcome| BacnetServerRpcResponse {
+        schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+        rpc_id: request.rpc_id.clone(),
+        invoke_id: request.invoke_id,
+        service: request.service,
+        station_generation: request.station_generation,
+        worker_epoch: request.worker_epoch,
+        outcome,
+    };
+    if handler.state.generation != runtime.generation() {
+        return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+    }
+    let peer_id = format!("{}:{}", request.source, request.source_port);
+    let now = match (handler.clock)() {
+        Ok(value) => value,
+        Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+    };
+    let previous = handler.state.clone();
+    let mut audit_event = None;
+    let transition;
+    let operation_name;
+    let intent;
+    match request.service {
+        BacnetServerRpcService::DeviceCommunicationControl => {
+            let decoded = match serde_json::from_value::<DeviceCommunicationControlApduRequest>(
+                request.decoded_request.clone(),
+            ) {
+                Ok(value) => value,
+                Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+            };
+            operation_name = match decoded.mode {
+                BacnetDeviceCommunicationMode::Enable => "device_communication_enable",
+                BacnetDeviceCommunicationMode::Disable => "device_communication_disable",
+                BacnetDeviceCommunicationMode::DisableInitiation => {
+                    "device_communication_disable_initiation"
+                }
+            };
+            if let Err(reason) =
+                (handler.verify_password)(principal, decoded.password.as_deref())
+            {
+                let event = device_audit_event(request, principal, operation_name, "denied", reason);
+                if (handler.commit)(principal, &handler.state, &event, None).is_err() {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 2,
+                    error_code: 26,
+                });
+            }
+            transition = handler.state.apply_communication_control(
+                BacnetDeviceRequestContext {
+                    generation: runtime.generation(),
+                    principal_id: &principal.principal_id,
+                    peer_id: &peer_id,
+                },
+                BacnetDeviceCommunicationControlRequest {
+                    mode: decoded.mode,
+                    duration_minutes: decoded.duration_minutes,
+                },
+                now,
+                |authorization| (handler.authorize)(principal, authorization),
+                |event| {
+                    audit_event = Some(event.clone());
+                    Ok(())
+                },
+            );
+            intent = None;
+        }
+        BacnetServerRpcService::ReinitializeDevice => {
+            let decoded = match serde_json::from_value::<ReinitializeDeviceApduRequest>(
+                request.decoded_request.clone(),
+            ) {
+                Ok(value) => value,
+                Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+            };
+            operation_name = match decoded.operation {
+                BacnetReinitializeOperation::ColdStart => "device_cold_restart",
+                BacnetReinitializeOperation::WarmStart => "device_warm_restart",
+                BacnetReinitializeOperation::StartBackup => "device_backup_start",
+                BacnetReinitializeOperation::EndBackup => "device_backup_end",
+                BacnetReinitializeOperation::StartRestore => "device_restore_start",
+                BacnetReinitializeOperation::EndRestore => "device_restore_end",
+                BacnetReinitializeOperation::AbortRestore => "device_restore_abort",
+                BacnetReinitializeOperation::ActivateChanges => "device_activate_changes",
+            };
+            if let Err(reason) =
+                (handler.verify_password)(principal, decoded.password.as_deref())
+            {
+                let event = device_audit_event(request, principal, operation_name, "denied", reason);
+                if (handler.commit)(principal, &handler.state, &event, None).is_err() {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 2,
+                    error_code: 26,
+                });
+            }
+            transition = handler.state.reinitialize(
+                BacnetDeviceRequestContext {
+                    generation: runtime.generation(),
+                    principal_id: &principal.principal_id,
+                    peer_id: &peer_id,
+                },
+                decoded.operation,
+                |authorization| (handler.authorize)(principal, authorization),
+                |event| {
+                    audit_event = Some(event.clone());
+                    Ok(())
+                },
+            );
+            intent = transition.as_ref().ok().copied();
+        }
+        _ => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+    }
+    let event = audit_event.unwrap_or_else(|| {
+        let reason = transition
+            .as_ref()
+            .err()
+            .map(|error| format!("{error:?}"))
+            .unwrap_or_else(|| "BACnet DeviceHandler transition".to_owned());
+        device_audit_event(request, principal, operation_name, "denied", reason)
+    });
+    if (handler.commit)(principal, &handler.state, &event, intent).is_err() {
+        handler.state = previous;
+        return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+    }
+    match transition {
+        Ok(_) => response(BacnetServerRpcOutcome::Ack {
+            encoded_value: serde_json::json!({}),
+        }),
+        Err(error) => response(device_handler_error_outcome(&error)),
     }
 }
 

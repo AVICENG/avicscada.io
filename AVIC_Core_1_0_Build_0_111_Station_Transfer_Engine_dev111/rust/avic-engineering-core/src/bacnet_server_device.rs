@@ -68,6 +68,7 @@ impl BacnetDeviceCommunicationState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(u32)]
 pub enum BacnetReinitializeOperation {
     ColdStart = 0,
@@ -77,6 +78,7 @@ pub enum BacnetReinitializeOperation {
     StartRestore = 4,
     EndRestore = 5,
     AbortRestore = 6,
+    ActivateChanges = 7,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -303,6 +305,7 @@ impl BacnetDeviceHandlerState {
             BacnetReinitializeOperation::StartRestore => "device_restore_start",
             BacnetReinitializeOperation::EndRestore => "device_restore_end",
             BacnetReinitializeOperation::AbortRestore => "device_restore_abort",
+            BacnetReinitializeOperation::ActivateChanges => "device_activate_changes",
         };
         let authorization = BacnetDeviceAuthorization {
             generation,
@@ -389,6 +392,10 @@ impl BacnetDeviceHandlerState {
             (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::WarmStart) => (
                 BacnetBackupRestorePhase::Idle,
                 BacnetDeviceIntent::WarmRestart,
+            ),
+            (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::ActivateChanges) => (
+                BacnetBackupRestorePhase::Idle,
+                BacnetDeviceIntent::ActivateChanges,
             ),
             _ => return Err(BacnetDeviceHandlerError::InvalidTransition),
         };
