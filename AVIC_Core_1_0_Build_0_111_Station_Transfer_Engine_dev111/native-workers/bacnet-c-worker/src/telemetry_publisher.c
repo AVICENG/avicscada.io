@@ -307,6 +307,49 @@ fail:
 }
 
 
+/* Rust serializes BacnetServerRpcOutcome as a tagged enum nested in the
+ * response's "outcome" field. The APDU service handlers consume the normalized
+ * flat form: {"outcome":"ack","encoded_value":...}. Keep this compatibility
+ * translation at the single C/Rust transport boundary so every service
+ * (Read/Write, RPM/WPM, File, Device and COV) observes the same contract. */
+static int flatten_bacnet_server_outcome(json_t **response_io)
+{
+    json_t *response, *nested, *tag, *normalized;
+    const char *tag_value;
+    const char *key;
+    json_t *value;
+
+    if (!response_io || !json_is_object(*response_io)) return 0;
+    response = *response_io;
+    nested = json_object_get(response, "outcome");
+    if (json_is_string(nested)) return 1; /* legacy flat response */
+    if (!json_is_object(nested)) return 0;
+    tag = json_object_get(nested, "outcome");
+    if (!json_is_string(tag)) return 0;
+    tag_value = json_string_value(tag);
+
+    normalized = json_deep_copy(response);
+    if (!normalized) return 0;
+    json_object_del(normalized, "outcome");
+    if (json_object_set_new(normalized, "outcome", json_string(tag_value)) != 0) {
+        json_decref(normalized);
+        return 0;
+    }
+    json_object_foreach(nested, key, value) {
+        if (strcmp(key, "outcome") == 0) continue;
+        /* Never let an outcome payload overwrite authenticated RPC metadata. */
+        if (json_object_get(normalized, key) != NULL ||
+            json_object_set(normalized, key, value) != 0) {
+            json_decref(normalized);
+            return 0;
+        }
+    }
+
+    json_decref(response);
+    *response_io = normalized;
+    return 1;
+}
+
 static int worker_rpc_exchange(
     avic_bacnet_telemetry_publisher *publisher,
     const json_t *request,
@@ -368,7 +411,8 @@ static int worker_rpc_exchange(
         goto fail;
     if (request_kind == AVIC_WORKER_BACNET_SERVER_REQUEST) {
         if (!json_equal(json_object_get(response, "invoke_id"), json_object_get((json_t *)request, "invoke_id"))
-            || !json_equal(json_object_get(response, "service"), json_object_get((json_t *)request, "service")))
+            || !json_equal(json_object_get(response, "service"), json_object_get((json_t *)request, "service"))
+            || !flatten_bacnet_server_outcome(&response))
             goto fail;
     } else if (!json_equal(json_object_get(response, "action"), json_object_get((json_t *)request, "action"))) {
         goto fail;
