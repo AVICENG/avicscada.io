@@ -5324,9 +5324,6 @@ impl HostControlRequest {
                 "service": HOST_CONTROL_CONTRACT,
                 "api_version": version,
                 "driver_instance_provisioning_configured": provisioning_deps.is_some(),
-                "discovery_persistence_configured": provisioning_deps
-                    .and_then(|deps| deps.discovery_sink.as_ref())
-                    .is_some()
             })),
             HostControlOperation::ListWorkers => {
                 if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
@@ -6907,7 +6904,6 @@ pub(crate) mod provisioning_fault_injection_tests {
                 committed: Mutex::new(Vec::new()),
             }),
             runtime_client: Box::new(RuntimeClient(calls)),
-            discovery_sink: None,
         }
     }
 
@@ -8342,7 +8338,6 @@ pub(crate) mod provisioning_fault_injection_tests {
                 trace: trace.clone(),
                 fail_activate: true,
             }),
-            discovery_sink: None,
         };
         provision(&mut table, &mut ledger, &dependencies).unwrap();
 
@@ -8542,8 +8537,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     trace: trace.clone(),
                     fail_activate: false,
                 }),
-                discovery_sink: None,
-            };
+                };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
             let mut supervisor = crate::WorkerSupervisor::new();
             let mut transaction = StagedStartDriverInstance::begin(
@@ -8773,8 +8767,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     trace: trace.clone(),
                     fail_activate: false,
                 }),
-                discovery_sink: None,
-            };
+                };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
             let mut supervisor = crate::WorkerSupervisor::new();
             let mut transaction = StagedStartDriverInstance::begin(
