@@ -3198,10 +3198,7 @@ fn discovery_observation_protocol_for_driver(driver_id: &str) -> Option<&'static
     }
 }
 
-fn stamp_discovery_observation_time(
-    observations: &mut [Value],
-    observed_at_unix_ms: u64,
-) {
+fn stamp_discovery_observation_time(observations: &mut [Value], observed_at_unix_ms: u64) {
     for observation in observations {
         if let Some(fields) = observation.as_object_mut() {
             fields.insert(
