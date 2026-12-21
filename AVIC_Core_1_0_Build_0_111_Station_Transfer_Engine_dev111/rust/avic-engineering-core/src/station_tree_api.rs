@@ -1369,6 +1369,7 @@ mod tests {
         let project = project_fixture();
         let driver_id =
             "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a";
+        let device_folder_id = format!("{driver_id}/devices");
         for (origin, expected) in [
             (crate::station_model::DeviceOrigin::Simulator, "simulator"),
             (
@@ -1382,7 +1383,7 @@ mod tests {
                 &project,
                 std::slice::from_ref(&station),
                 &TreeQuery {
-                    parent_id: driver_id.into(),
+                    parent_id: device_folder_id.clone(),
                     offset: 0,
                     limit: 20,
                 },
