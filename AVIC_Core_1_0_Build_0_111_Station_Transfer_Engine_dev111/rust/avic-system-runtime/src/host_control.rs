@@ -177,9 +177,10 @@ pub trait TrustedManifestResolver: Send + Sync {
     ) -> Result<ResolvedPointManifest, &'static str>;
 }
 
-/// Production admission authority. Implementations must derive evidence from
-/// the trusted WorkerRegistry and current production CI/release evidence;
-/// test-only evidence constructors are not valid implementations.
+/// Production admission authority. Implementations must derive driver
+/// provisioning evidence from the trusted WorkerRegistry and current production
+/// CI/release evidence. Physical point writes additionally require a fresh
+/// LEASE/ARB/VALID context; the default command-admission method denies writes.
 #[derive(Clone, Debug)]
 pub struct PointCommandAdmissionRequest {
     pub command_id: String,
