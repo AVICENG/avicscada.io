@@ -16,7 +16,8 @@ use avic_engineering_core::bacnet_server_cov::{
     BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
 };
 use avic_engineering_core::bacnet_server_device::{
-    BacnetDeviceAuditEvent, BacnetDeviceAuthorization, BacnetDeviceCommunicationControlRequest,
+    BacnetBackupRestorePhase, BacnetDeviceAuditEvent, BacnetDeviceAuthorization,
+    BacnetDeviceCommunicationControlRequest,
     BacnetDeviceCommunicationMode, BacnetDeviceHandlerError, BacnetDeviceHandlerState,
     BacnetDeviceIntent, BacnetDeviceRequestContext, BacnetReinitializeOperation,
 };
@@ -721,6 +722,11 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     Ok(snapshot) => snapshot,
                     Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
                 };
+                if let Some(handler) = self.device_handler.as_mut() {
+                    if note_backup_file_communication(handler, request, &principal).is_err() {
+                        return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                    }
+                }
                 return match read_file(&self.device, &snapshot, file_request) {
                     Ok(ack) => match serde_json::to_value(ack) {
                         Ok(value) => response(BacnetServerRpcOutcome::Ack {
@@ -757,6 +763,11 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     || snapshot.binding.generation != runtime.generation()
                 {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+                if let Some(handler) = self.device_handler.as_mut() {
+                    if note_backup_file_communication(handler, request, &principal).is_err() {
+                        return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                    }
                 }
                 let file_request = match apdu_request {
                     AtomicWriteFileApduRequest::Stream {
@@ -1064,6 +1075,39 @@ fn device_audit_event(
         outcome: outcome.to_owned(),
         reason,
     }
+}
+
+fn note_backup_file_communication(
+    handler: &mut DeviceHandlerRuntime,
+    request: &BacnetServerRpcRequest,
+    principal: &BacnetWritePrincipal,
+) -> Result<(), String> {
+    let Some(object) = backup_file_object(request) else {
+        return Ok(());
+    };
+    if handler.state.backup_file_id != Some(object)
+        || matches!(handler.state.backup_restore, BacnetBackupRestorePhase::Idle)
+    {
+        return Ok(());
+    }
+    let now = (handler.clock)()?;
+    let previous = handler.state.clone();
+    if !handler.state.note_backup_file_communication(object, now) {
+        return Ok(());
+    }
+    let event = device_audit_event(
+        request,
+        principal,
+        "backup_file_communication",
+        "accepted",
+        "Configured backup File object accessed during an active backup/restore session"
+            .to_owned(),
+    );
+    if let Err(error) = (handler.commit)(&handler.state, &event, None) {
+        handler.state = previous;
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn device_handler_error_outcome(error: &BacnetDeviceHandlerError) -> BacnetServerRpcOutcome {
