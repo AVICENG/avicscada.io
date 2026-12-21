@@ -51,6 +51,9 @@ impl StationRuntimeNode {
                     "Station COV journal initialization failed: {error:?}"
                 ))
             })?;
+        runtime.start().map_err(|error| {
+            io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+        })?;
         Self::start_uds_with_dispatcher(runtime, clock, config, dispatcher)
     }
 
@@ -79,6 +82,9 @@ impl StationRuntimeNode {
                     "Station COV journal initialization failed: {error:?}"
                 ))
             })?;
+        runtime.start().map_err(|error| {
+            io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+        })?;
         Self::start_uds(runtime, clock, config)
     }
 
@@ -106,6 +112,9 @@ impl StationRuntimeNode {
                     "Station COV journal initialization failed: {error:?}"
                 ))
             })?;
+        runtime.start().map_err(|error| {
+            io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+        })?;
         Self::start_named_pipe_with_dispatcher(runtime, clock, config, dispatcher)
     }
 
@@ -132,6 +141,9 @@ impl StationRuntimeNode {
                     "Station COV journal initialization failed: {error:?}"
                 ))
             })?;
+        runtime.start().map_err(|error| {
+            io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+        })?;
         Self::start_named_pipe(runtime, clock, config)
     }
 
