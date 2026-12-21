@@ -21,6 +21,7 @@
 #endif
 
 #include "bacnet/bacdef.h"
+#include "bacnet/dcc.h"
 #include "bacnet/bacstr.h"
 #include "bacnet/iam.h"
 #include "value_codec.h"
