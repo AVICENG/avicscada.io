@@ -2,16 +2,15 @@
 //! proxy metadata (objectId, propertyId, propertyArrayIndex, dataType).
 //!
 //! This is an AVIC-native contract. It does not import or execute Niagara Java.
-//! The canonical Station Point stores the versioned encoding in
-//! PointOwner::Physical::source_binding; consumers must decode and validate it
-//! before constructing a C-worker read request.
+//! The canonical Station Point remains the existing Station model with
+//! BacnetProxyExt. This type is a validated discovery/worker DTO only; it is
+//! never stored as a second point address or substituted for ProxyExt.
 
-use crate::station_model::{Point, PointOwner, ScalarType};
+use crate::station_model::{BacnetProxyExt, Point, PointOwner, ScalarType};
 use serde::{Deserialize, Serialize};
 
-pub const BACNET_POINT_BINDING_PREFIX: &str = "bacnet-point:v1:";
 pub const MAX_BACNET_OBJECT_INSTANCE: u32 = 4_194_302;
-pub const MAX_BACNET_OBJECT_TYPE: u16 = 1023;
+pub const MAX_BACNET_OBJECT_TYPE: u16 = 63;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,7 +31,7 @@ pub struct BacnetPointBinding {
     /// BACnet Device object instance of the owning device.
     pub device_instance: u32,
     /// BACnet object type number, kept numeric to preserve vendor object types.
-    pub object_type: u16,
+    pub object_type: u32,
     /// Instance number within the BACnet object type.
     pub object_instance: u32,
     /// BACnet property identifier (standard or vendor-specific).
@@ -64,27 +63,34 @@ impl BacnetPointBinding {
         if self.object_instance > MAX_BACNET_OBJECT_INSTANCE {
             return Err(BacnetPointBindingError::InvalidObjectInstance);
         }
-        if self.property_id > u16::MAX as u32 {
+        if self.property_id > 4_194_303 {
+            return Err(BacnetPointBindingError::InvalidPropertyId);
+        }
+        if self.array_index.is_some_and(|index| index > 4_194_303) {
             return Err(BacnetPointBindingError::InvalidPropertyId);
         }
         Ok(())
     }
 
-    pub fn encode(&self) -> Result<String, BacnetPointBindingError> {
+    /// Project the transient discovery DTO onto Niagara's canonical ProxyExt.
+    /// Array index zero is the array-length probe, never a configured point.
+    pub fn to_proxy_ext(&self, write_priority: u8) -> Result<BacnetProxyExt, BacnetPointBindingError> {
         self.validate()?;
-        let json =
-            serde_json::to_string(self).map_err(|_| BacnetPointBindingError::InvalidEncoding)?;
-        Ok(format!("{BACNET_POINT_BINDING_PREFIX}{json}"))
-    }
-
-    pub fn decode(value: &str) -> Result<Self, BacnetPointBindingError> {
-        let json = value
-            .strip_prefix(BACNET_POINT_BINDING_PREFIX)
-            .ok_or(BacnetPointBindingError::InvalidEncoding)?;
-        let binding: Self =
-            serde_json::from_str(json).map_err(|_| BacnetPointBindingError::InvalidEncoding)?;
-        binding.validate()?;
-        Ok(binding)
+        if self.array_index == Some(0) {
+            return Err(BacnetPointBindingError::InvalidPropertyId);
+        }
+        let proxy = BacnetProxyExt {
+            device_instance: self.device_instance,
+            object_type: self.object_type,
+            object_instance: self.object_instance,
+            property_id: self.property_id,
+            array_index: self.array_index,
+            write_priority,
+        };
+        if !proxy.is_valid() {
+            return Err(BacnetPointBindingError::InvalidPropertyId);
+        }
+        Ok(proxy)
     }
 
     /// Check that the address belongs to the exact canonical Station device
@@ -102,13 +108,15 @@ impl BacnetPointBinding {
                 network_id,
                 driver_id,
                 device_id,
-                source_binding,
+                ..
             } if network_id == expected_network_id
                 && driver_id == expected_driver_id
                 && device_id == expected_device_id =>
             {
-                let stored = Self::decode(source_binding)?;
-                if stored != *self {
+                let expected_proxy = self.to_proxy_ext(
+                    point.bacnet_proxy.as_ref().map_or(16, |proxy| proxy.write_priority),
+                )?;
+                if point.bacnet_proxy.as_ref() != Some(&expected_proxy) {
                     return Err(BacnetPointBindingError::InvalidPointOwner);
                 }
             }
@@ -138,7 +146,7 @@ mod tests {
         PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics, UnitDimension,
     };
 
-    fn point(binding: String) -> Point {
+    fn point(proxy: BacnetProxyExt) -> Point {
         Point {
             id: "zone-temp".into(),
             name: "Zone Temperature".into(),
@@ -154,10 +162,10 @@ mod tests {
                 network_id: "bacnet-net".into(),
                 driver_id: "bacnet-ip".into(),
                 device_id: "ahu-1".into(),
-                source_binding: binding,
+                source_binding: "bacnet-proxy".into(),
             },
             quality_semantics: QualitySemantics::ReportedBySource,
-            bacnet_proxy: None,
+            bacnet_proxy: Some(proxy),
         }
     }
 
@@ -171,10 +179,9 @@ mod tests {
             array_index: Some(0),
             data_type: BacnetDataType::Real,
         };
-        let encoded = binding.encode().unwrap();
-        assert_eq!(BacnetPointBinding::decode(&encoded).unwrap(), binding);
+        let proxy = binding.to_proxy_ext(16).unwrap();
         binding
-            .validate_for_point(&point(encoded), "bacnet-net", "bacnet-ip", "ahu-1")
+            .validate_for_point(&point(proxy), "bacnet-net", "bacnet-ip", "ahu-1")
             .unwrap();
     }
 
@@ -188,8 +195,7 @@ mod tests {
             array_index: None,
             data_type: BacnetDataType::Real,
         };
-        let encoded = binding.encode().unwrap();
-        let p = point(encoded);
+        let p = point(binding.to_proxy_ext(16).unwrap());
         assert_eq!(
             binding.validate_for_point(&p, "other-network", "bacnet-ip", "ahu-1"),
             Err(BacnetPointBindingError::InvalidPointOwner)
