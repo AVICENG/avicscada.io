@@ -247,14 +247,30 @@ pub struct BacnetScheduleTime {
     pub minute: u8,
     pub second: u8,
     pub hundredths: u8,
+    #[serde(default)]
+    pub unspecified: bool,
 }
 
 impl BacnetScheduleTime {
     pub fn is_valid(&self) -> bool {
-        self.hour <= 23 && self.minute <= 59 && self.second <= 59 && self.hundredths <= 99
+        let all_unspecified = self.hour == u8::MAX
+            && self.minute == u8::MAX
+            && self.second == u8::MAX
+            && self.hundredths == u8::MAX;
+        if self.unspecified {
+            return all_unspecified;
+        }
+        !all_unspecified
+            && self.hour <= 23
+            && self.minute <= 59
+            && self.second <= 59
+            && self.hundredths <= 99
     }
 
     fn key(&self) -> u32 {
+        if self.unspecified {
+            return u32::MAX;
+        }
         (((u32::from(self.hour) * 60 + u32::from(self.minute)) * 60 + u32::from(self.second)) * 100)
             + u32::from(self.hundredths)
     }
