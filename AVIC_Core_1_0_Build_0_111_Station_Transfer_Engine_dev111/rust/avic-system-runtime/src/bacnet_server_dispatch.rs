@@ -70,6 +70,20 @@ type WriteAuthorizer =
     Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>;
 type DurableModelAuditCommit =
     Box<dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send>;
+/// Must route every point write through LEASE -> ARB -> VALID, reserve the
+/// Station command ledger, dispatch to the owning (non-server) Worker, and
+/// validate DEVICE_ACK plus independent Present_Value READBACK before success.
+type PointWriteDispatcher = Box<
+    dyn FnMut(
+            &mut StationRuntime,
+            &TrustedWorkerIngressBinding,
+            &BacnetServerRpcRequest,
+            &BacnetServerDevice,
+            &[BacnetWriteAuditEvent],
+            &BacnetWritePrincipal,
+        ) -> Result<(), String>
+        + Send,
+>;
 type FileWriteAuthorizer =
     Box<dyn FnMut(&BacnetWritePrincipal, BacnetObjectId) -> Result<(), String> + Send>;
 type FileSnapshotResolver =
@@ -192,6 +206,7 @@ pub struct BacnetServerRuntimeDispatcher {
     authorize_peer: PeerAuthorizer,
     authorize_write: WriteAuthorizer,
     durable_commit: DurableModelAuditCommit,
+    point_write_dispatcher: Option<PointWriteDispatcher>,
     file_snapshot: Option<FileSnapshotResolver>,
     authorize_file_write: Option<FileWriteAuthorizer>,
     file_write_commit: Option<AtomicFileWriteCommitter>,
@@ -232,6 +247,7 @@ impl BacnetServerRuntimeDispatcher {
             authorize_peer: Box::new(authorize_peer),
             authorize_write: Box::new(authorize_write),
             durable_commit: Box::new(durable_commit),
+            point_write_dispatcher: None,
             file_snapshot: None,
             authorize_file_write: None,
             file_write_commit: None,
@@ -243,6 +259,26 @@ impl BacnetServerRuntimeDispatcher {
 
     pub fn device(&self) -> &BacnetServerDevice {
         &self.device
+    }
+
+    /// Install the only permitted point-write path. Without this gateway,
+    /// WriteProperty/WPM fail closed with Abort: a Server export-model mutation
+    /// alone is never treated as a successful physical point command.
+    pub fn with_point_write_dispatcher<Dispatch>(mut self, dispatch: Dispatch) -> Self
+    where
+        Dispatch: FnMut(
+                &mut StationRuntime,
+                &TrustedWorkerIngressBinding,
+                &BacnetServerRpcRequest,
+                &BacnetServerDevice,
+                &[BacnetWriteAuditEvent],
+                &BacnetWritePrincipal,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        self.point_write_dispatcher = Some(Box::new(dispatch));
+        self
     }
 
     /// Attach the Station-owned FileStore snapshot resolver. The callback must
@@ -1015,7 +1051,22 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         update_live_trend_log_rpm_values(&mut ack, runtime);
 
         if is_write {
-            if audit_events.is_empty() || (self.durable_commit)(&candidate, &audit_events).is_err()
+            if audit_events.is_empty() {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            }
+            let Some(dispatch_point_write) = self.point_write_dispatcher.as_mut() else {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            };
+            if dispatch_point_write(
+                runtime,
+                binding,
+                request,
+                &candidate,
+                &audit_events,
+                &principal,
+            )
+            .is_err()
+                || (self.durable_commit)(&candidate, &audit_events).is_err()
             {
                 return response(BacnetServerRpcOutcome::Abort { reason: 0 });
             }
