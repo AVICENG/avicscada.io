@@ -2284,6 +2284,17 @@ fn run_bacnet_point_write_command(
         .monotonic_now_ms()
         .map_err(|_| "station_runtime_clock_unavailable")?;
     let now_ns = now_ms.saturating_mul(1_000_000);
+    let command_budget_ns = u64::try_from(
+        bacnet_worker_command_timeout(
+            "write_point",
+            &serde_json::json!({"timeout_ms": timeout_ms}),
+        )
+        .as_nanos(),
+    )
+    .unwrap_or(u64::MAX);
+    let deadline_monotonic_ns = now_ns
+        .saturating_add(command_budget_ns)
+        .saturating_add(5_000_000_000);
     let admission_request = PointCommandAdmissionRequest {
         command_id: request_id.to_owned(),
         installation_id: installation_id.to_owned(),
@@ -2337,17 +2348,6 @@ fn run_bacnet_point_write_command(
     {
         return Err("bacnet_point_command_admission_scope_mismatch");
     }
-    let command_budget_ns = u64::try_from(
-        bacnet_worker_command_timeout(
-            "write_point",
-            &serde_json::json!({"timeout_ms": timeout_ms}),
-        )
-        .as_nanos(),
-    )
-    .unwrap_or(u64::MAX);
-    let deadline_monotonic_ns = now_ns
-        .saturating_add(command_budget_ns)
-        .saturating_add(5_000_000_000);
     let trusted_binding = TrustedCommandBinding {
         worker_id: worker_id.clone(),
         driver_instance_id: record
