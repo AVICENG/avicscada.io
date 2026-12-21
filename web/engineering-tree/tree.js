@@ -1,7 +1,7 @@
 import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
 const $ = (id) => document.getElementById(id);
 const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
-const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",calendar:"▦",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
+const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",bacnet_network:"⌁",bacnet_device_folder:"▤",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",calendar:"▦",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
   $("status-message").textContent = message;
@@ -181,36 +181,21 @@ function nodePath(node) {
 }
 async function discoverBacnetFromManager(node) {
   const networkNodeId=node.parent_id||"";
-  const match=networkNodeId.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)$/);
+  const match=networkNodeId.match(/^application\\/([^/]+)\\/station\\/([^/]+)\\/networks\\/network\\/([^/]+)\\/driver\\/([^/]+)$/);
   if(!match || !node.node_id.endsWith("/manager/bacnet-device-manager")) {
-    throw new Error("Не удалось определить Network для BACnet Device Manager.");
+    throw new Error("Не удалось определить BACnetNetwork для Device Manager.");
   }
   const projectId=state.projectId;
-  const appId=match[1], stationId=match[2], networkId=match[3];
-  const drivers=[];
-  let offset=0;
-  while(true) {
-    const page=await getJson(makeTreeUrl(networkNodeId,offset));
-    for(const child of page.nodes||[]) if(child.kind==="driver_instance") drivers.push(child);
-    offset+=(page.nodes||[]).length;
-    if(offset>=page.total || !(page.nodes||[]).length) break;
+  const [,appId,stationId,networkId,driverId]=match;
+  const detailUrl="/api/v1/projects/"+encodeURIComponent(projectId)
+    +"/applications/"+encodeURIComponent(appId)
+    +"/stations/"+encodeURIComponent(stationId)
+    +"/networks/"+encodeURIComponent(networkId)
+    +"/drivers/"+encodeURIComponent(driverId);
+  const detail=await getJson(detailUrl);
+  if(detail.manifest?.protocol!=="bacnet" || detail.driver?.transport?.kind!=="ip") {
+    throw new Error("Device Manager разрешён только для канонического BACnet/IP Driver.");
   }
-  const bacnetDrivers=[];
-  for(const driverNode of drivers) {
-    const driverId=driverNode.node_id.split("/driver/").pop();
-    const detailUrl="/api/v1/projects/"+encodeURIComponent(projectId)
-      +"/applications/"+encodeURIComponent(appId)
-      +"/stations/"+encodeURIComponent(stationId)
-      +"/networks/"+encodeURIComponent(networkId)
-      +"/drivers/"+encodeURIComponent(driverId);
-    const detail=await getJson(detailUrl);
-    if(detail.manifest?.protocol==="bacnet" && detail.driver?.transport?.kind==="ip") {
-      bacnetDrivers.push({driverId:detail.driver.id});
-    }
-  }
-  if(bacnetDrivers.length===0) throw new Error("В Network не найден BACnet/IP Driver.");
-  if(bacnetDrivers.length!==1) throw new Error("В Network несколько BACnet/IP Drivers. Откройте нужный Driver Interface для выбора.");
-  const driverId=bacnetDrivers[0].driverId;
   const transactionId=globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID()
     :("discovery-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2));
   const result=await postJson(
@@ -1799,12 +1784,25 @@ function addMeta(container, entries) {
   }
   container.append(dl);
 }
+function renderNiagaraEvidence(container,node) {
+  const componentTypes=node.niagara_component_type_ids||[];
+  if(componentTypes.length) addMeta(container,[["Niagara component types",componentTypes.join(", ")]]);
+  const extensions=node.niagara_extensions||[];
+  if(!extensions.length) return;
+  const title=document.createElement("h3");title.className="section-title";title.textContent="Niagara XML manager registrations";container.append(title);
+  const note=document.createElement("p");note.className="notice";note.textContent="Источник: agent/on в модульных XML Niagara. Это происхождение регистрации, не разрешение AVIC RBAC и не подтверждение готовности команды.";container.append(note);
+  for(const extension of extensions) {
+    const heading=document.createElement("h4");heading.textContent=extension.manager_name;container.append(heading);
+    addMeta(container,[["Module",extension.module_id+(extension.module_version?" "+extension.module_version:"")],["Class",extension.class_name],["Niagara permission metadata",extension.required_permissions],["Source",extension.source_path],["Source blob",extension.source_blob_sha]]);
+  }
+}
 function renderInspector(node) {
   const host=$("inspector-content");host.replaceChildren();
   const dl=document.createElement("dl");dl.className="meta-grid";
   const entries=[["Name",node.display_name],["Type",node.kind],["Node ID",node.node_id],["Parent",node.parent_id],["Revision",node.object_revision],["State",node.config_state],["Device origin",node.device_origin]];
   for(const [key,value] of entries){const dt=document.createElement("dt");dt.textContent=key;const dd=document.createElement("dd");dd.textContent=value===null||value===undefined?"—":String(value);dl.append(dt,dd);}
   host.append(dl);
+  renderNiagaraEvidence(host,node);
 }
 function renderNodeDetails(node) {
   const host=$("detail-content");host.replaceChildren();
@@ -1813,6 +1811,7 @@ function renderNodeDetails(node) {
   const titles=document.createElement("div");const h=document.createElement("h2");h.textContent=node.display_name;
   const p=document.createElement("p");p.textContent=labelFor(node.kind);titles.append(h,p);heading.append(icon,titles);host.append(heading);
   addMeta(host,[["Node ID",node.node_id],["Parent ID",node.parent_id],["Kind",node.kind],["Object revision",node.object_revision],["Project revision",node.project_revision],["Configuration",node.config_state],["Device origin",node.device_origin],["Capabilities",(node.capabilities||[]).join(", ")]]);
+  renderNiagaraEvidence(host,node);
   if(node.kind==="station") {
     const key=stationKey(node.node_id);
     const cached=key?state.runtimeByStation.get(key):null;
@@ -1827,6 +1826,10 @@ function renderNodeDetails(node) {
   if(node.kind==="network") {
     const title=document.createElement("h3"); title.className="section-title"; title.textContent="Network Interface"; host.append(title);
     const note=document.createElement("p"); note.className="notice"; note.textContent="Драйверы и устройства отображаются только если они сохранены в Station-модели. Параметры транспорта и состояние канала показываются после подключения соответствующего Rust API."; host.append(note);
+  }
+  if(node.kind==="bacnet_network") {
+    const title=document.createElement("h3");title.className="section-title";title.textContent="BACnet Network";host.append(title);
+    const note=document.createElement("p");note.className="notice";note.textContent="Иерархия Niagara: BACnetNetwork → Devices → Device → Points. Общий Station Network остаётся внутренним контекстом транспорта и конфигурации.";host.append(note);
   }
   if(node.kind==="bacnet_manager") addBacnetManagerDetails(node,host);
   if(node.kind==="discovery_observation") renderDiscoveryObservation(node,host);
