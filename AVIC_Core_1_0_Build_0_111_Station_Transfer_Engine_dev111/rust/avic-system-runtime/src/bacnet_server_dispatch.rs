@@ -1102,8 +1102,11 @@ fn device_handler_error_outcome(error: &BacnetDeviceHandlerError) -> BacnetServe
             error_code: 40,
         },
         BacnetDeviceHandlerError::InvalidDuration => BacnetServerRpcOutcome::Reject { reason: 6 },
-        BacnetDeviceHandlerError::CommunicationDisabled
-        | BacnetDeviceHandlerError::InvalidTransition => BacnetServerRpcOutcome::Error {
+        BacnetDeviceHandlerError::CommunicationDisabled => BacnetServerRpcOutcome::Error {
+            error_class: 5,
+            error_code: 83,
+        },
+        BacnetDeviceHandlerError::InvalidTransition => BacnetServerRpcOutcome::Error {
             error_class: 5,
             error_code: 0,
         },
@@ -1786,6 +1789,17 @@ mod tests {
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].2, None);
         assert_eq!(commits[0].1, "device_communication_disable_initiation");
+    }
+
+    #[test]
+    fn niagara_disabled_communication_maps_to_service_request_denied_code_83() {
+        assert_eq!(
+            device_handler_error_outcome(&BacnetDeviceHandlerError::CommunicationDisabled),
+            BacnetServerRpcOutcome::Error {
+                error_class: 5,
+                error_code: 83,
+            }
+        );
     }
 
     #[test]
