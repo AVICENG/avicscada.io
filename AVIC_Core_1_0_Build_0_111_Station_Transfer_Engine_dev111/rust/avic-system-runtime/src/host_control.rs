@@ -8537,7 +8537,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     trace: trace.clone(),
                     fail_activate: false,
                 }),
-                };
+            };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
             let mut supervisor = crate::WorkerSupervisor::new();
             let mut transaction = StagedStartDriverInstance::begin(
@@ -8767,7 +8767,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     trace: trace.clone(),
                     fail_activate: false,
                 }),
-                };
+            };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
             let mut supervisor = crate::WorkerSupervisor::new();
             let mut transaction = StagedStartDriverInstance::begin(
