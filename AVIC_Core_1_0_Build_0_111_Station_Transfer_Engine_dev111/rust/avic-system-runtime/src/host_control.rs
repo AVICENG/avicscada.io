@@ -5147,10 +5147,9 @@ mod tests {
         assert!(HostControlRequest::parse(&serde_json::to_vec(&relinquish).unwrap()).is_ok());
         let mut invalid_relinquish = relinquish.clone();
         invalid_relinquish["payload"]["object_type"] = Value::from(0);
-        assert!(HostControlRequest::parse(
-            &serde_json::to_vec(&invalid_relinquish).unwrap()
-        )
-        .is_err());
+        assert!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid_relinquish).unwrap()).is_err()
+        );
         let mut out_of_range_priority = write_point.clone();
         out_of_range_priority["payload"]["priority"] = Value::from(17);
         assert_eq!(
@@ -6902,7 +6901,9 @@ pub(crate) mod provisioning_fault_injection_tests {
                     principal_id: request.principal_id.clone(),
                     station_id: request.station_id.clone(),
                     point_scope: [request.point_id.clone()].into_iter().collect(),
-                    operations: [CommandOperation::Write, CommandOperation::Relinquish].into_iter().collect(),
+                    operations: [CommandOperation::Write, CommandOperation::Relinquish]
+                        .into_iter()
+                        .collect(),
                     allowed_bacnet_priorities: (1..=16).collect(),
                     expires_at_ns: request.deadline_ns,
                     revoked: false,
