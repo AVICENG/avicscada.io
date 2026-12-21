@@ -384,3 +384,98 @@ impl BacnetDeviceHandlerJournalStore {
         Ok(())
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn journal_path() -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        std::env::temp_dir().join(format!(
+            "avic-bacnet-device-handler-{}-{}.journal",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ))
+    }
+
+    fn audit(generation: u64, operation: &str) -> BacnetDeviceAuditEvent {
+        BacnetDeviceAuditEvent {
+            generation,
+            principal_id: "operator-test".to_owned(),
+            peer_id: "127.0.0.1:47808".to_owned(),
+            operation: operation.to_owned(),
+            outcome: "accepted".to_owned(),
+            reason: "test transition".to_owned(),
+        }
+    }
+
+    #[test]
+    fn transition_and_intent_survive_restart_until_explicit_settlement() {
+        let path = journal_path();
+        let intent_sequence;
+        {
+            let mut store = BacnetDeviceHandlerJournalStore::open(&path, "station-test", 7)
+                .unwrap();
+            let mut state = store.state().clone();
+            state.pending_restart = Some(
+                avic_engineering_core::bacnet_server_device::BacnetReinitializeOperation::WarmStart,
+            );
+            store.commit(
+                &state,
+                &audit(7, "device_warm_restart"),
+                Some(BacnetDeviceIntent::WarmRestart),
+            ).unwrap();
+            intent_sequence = store.pending_intents()[0].0;
+        }
+        {
+            let mut recovered =
+                BacnetDeviceHandlerJournalStore::open(&path, "station-test", 7).unwrap();
+            assert_eq!(recovered.state().pending_restart,
+                Some(avic_engineering_core::bacnet_server_device::BacnetReinitializeOperation::WarmStart));
+            assert_eq!(recovered.pending_intents(),
+                &[(intent_sequence, BacnetDeviceIntent::WarmRestart)]);
+            recovered.acknowledge_intent(intent_sequence).unwrap();
+        }
+        {
+            let recovered =
+                BacnetDeviceHandlerJournalStore::open(&path, "station-test", 7).unwrap();
+            assert!(recovered.pending_intents().is_empty());
+        }
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn generation_change_is_explicit_and_fences_old_device_handler_state() {
+        let path = journal_path();
+        {
+            let store = BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 4)
+                .unwrap();
+            let mut state = store.state().clone();
+            state.communication = avic_engineering_core::bacnet_server_device::
+                BacnetDeviceCommunicationState::Disabled { until_unix_ms: None };
+            drop(store);
+            let mut store = BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 4)
+                .unwrap();
+            store.commit(&state, &audit(4, "device_communication_disable"), None).unwrap();
+        }
+        {
+            let mut store = BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 5)
+                .unwrap();
+            assert_eq!(store.state().generation, 4);
+            store.activate_generation(5, &audit(5, "device_generation_activated")).unwrap();
+            assert_eq!(store.state().generation, 5);
+            assert_eq!(store.state().communication,
+                avic_engineering_core::bacnet_server_device::BacnetDeviceCommunicationState::Enabled);
+        }
+        {
+            let recovered = BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 5)
+                .unwrap();
+            assert_eq!(recovered.state().generation, 5);
+            assert_eq!(recovered.state().communication,
+                avic_engineering_core::bacnet_server_device::BacnetDeviceCommunicationState::Enabled);
+        }
+        let _ = fs::remove_file(path);
+    }
+}
