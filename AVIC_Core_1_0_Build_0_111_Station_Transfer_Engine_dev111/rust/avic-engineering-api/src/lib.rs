@@ -8736,41 +8736,72 @@ mod real_http_e2e {
         for item in properties {
             let object = &item["object"];
             let key = (
-                object["object_type"].as_u64().expect("property object type"),
-                object["object_instance"].as_u64().expect("property object instance"),
+                object["object_type"]
+                    .as_u64()
+                    .expect("property object type"),
+                object["object_instance"]
+                    .as_u64()
+                    .expect("property object instance"),
             );
-            assert!(object_keys.contains(&key),
-                "discovery property references an unknown object: {key:?}");
+            assert!(
+                object_keys.contains(&key),
+                "discovery property references an unknown object: {key:?}"
+            );
             let property_id = item["property_id"].as_u64().expect("discovery property id");
-            let array_index = item["array_index"].as_u64().expect("discovery property array index");
-            assert!(property_keys.insert((key.0, key.1, property_id, array_index)),
-                "duplicate discovery property row: {key:?}, property {property_id}");
+            let array_index = item["array_index"]
+                .as_u64()
+                .expect("discovery property array index");
+            assert!(
+                property_keys.insert((key.0, key.1, property_id, array_index)),
+                "duplicate discovery property row: {key:?}, property {property_id}"
+            );
         }
-        assert!(properties.iter().any(|item|
-            item["object"]["object_type"].as_u64() == Some(8)
-                && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
-                && item["property_id"].as_u64() == Some(28)
-                && item["status"].as_str() == Some("success")
-        ), "Device Description must be present in the Niagara discovery-property phase");
+        assert!(
+            properties
+                .iter()
+                .any(|item| item["object"]["object_type"].as_u64() == Some(8)
+                    && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
+                    && item["property_id"].as_u64() == Some(28)
+                    && item["status"].as_str() == Some("success")),
+            "Device Description must be present in the Niagara discovery-property phase"
+        );
 
         let requests = client.requests.lock().unwrap().clone();
-        assert!(!requests.is_empty(), "HTTP Learn must reach the real C Worker");
-        assert!(requests.iter().all(|(_, limit, _)| (1..=40).contains(limit)),
-            "all page sizes must remain bounded to 1..=40: {requests:?}");
+        assert!(
+            !requests.is_empty(),
+            "HTTP Learn must reach the real C Worker"
+        );
+        assert!(
+            requests
+                .iter()
+                .all(|(_, limit, _)| (1..=40).contains(limit)),
+            "all page sizes must remain bounded to 1..=40: {requests:?}"
+        );
         for window in requests.windows(2) {
             let (previous_offset, previous_limit, _) = window[0];
             let (offset, limit, _) = window[1];
             if offset == previous_offset {
-                assert!(limit < previous_limit,
-                    "same-cursor retry must strictly reduce page size: {requests:?}");
+                assert!(
+                    limit < previous_limit,
+                    "same-cursor retry must strictly reduce page size: {requests:?}"
+                );
             } else {
-                assert_eq!(offset, previous_offset + previous_limit,
-                    "successful pages must advance contiguously: {requests:?}");
+                assert_eq!(
+                    offset,
+                    previous_offset + previous_limit,
+                    "successful pages must advance contiguously: {requests:?}"
+                );
             }
         }
-        assert!(requests.iter().any(|(_, _, bytes)| *bytes > MAX_HOST_CONTROL_RESPONSE_BYTES),
-            "fixture must exercise the real Host Control 64 KiB replacement path");
-        assert!(requests.iter().any(|(_, limit, _)| *limit < 40),
-            "fixture must exercise adaptive Learn page backoff");
+        assert!(
+            requests
+                .iter()
+                .any(|(_, _, bytes)| *bytes > MAX_HOST_CONTROL_RESPONSE_BYTES),
+            "fixture must exercise the real Host Control 64 KiB replacement path"
+        );
+        assert!(
+            requests.iter().any(|(_, limit, _)| *limit < 40),
+            "fixture must exercise adaptive Learn page backoff"
+        );
     }
 }
