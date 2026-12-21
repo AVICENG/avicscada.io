@@ -905,6 +905,58 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           }
         });
         cell.append(document.createTextNode(" "),write);
+        const relinquish=document.createElement("button");relinquish.type="button";
+        relinquish.className="secondary-button";relinquish.textContent="Relinquish";
+        relinquish.title="BACnet WriteProperty NULL · relinquish selected Priority_Array slot";
+        relinquish.addEventListener("click",async event=>{
+          event.stopPropagation();
+          const priorityText=window.prompt(
+            "Relinquish BACnet priority slot 1..16 (1 highest, 16 lowest)",
+            "16"
+          );
+          if(priorityText===null) return;
+          if(!/^(?:[1-9]|1[0-6])$/.test(priorityText.trim())) {
+            setStatus("BACnet priority must be an integer from 1 to 16.");
+            return;
+          }
+          const priority=Number(priorityText.trim());
+          relinquish.disabled=true;relinquish.textContent="Relinquishing…";
+          try {
+            const context=entry.context;
+            const result=await postJson(
+              "/api/v1/projects/"+encodeURIComponent(context.projectId)
+                +"/applications/"+encodeURIComponent(context.appId)
+                +"/stations/"+encodeURIComponent(context.stationId)
+                +"/drivers/"+encodeURIComponent(context.driverId)+"/points/write",
+              {
+                point_id:point.point_id,
+                device_instance:context.deviceInstance,
+                object_type:point.object_type,
+                object_instance:point.object_instance,
+                priority,
+                value:{kind:"null",value:null}
+              }
+            );
+            const readback=result.result?.readback;
+            if(result.result?.acknowledged!==true||!readback) {
+              throw new Error("BACnet relinquish did not return ACK and independent readback");
+            }
+            setStatus("BACnet priority "+priority+" relinquished · "+String(point.name||point.point_id)
+              +" · Present_Value = "+String(readback.value)+" · Station Runtime updated",true);
+            const snapshot=await getJson(
+              "/api/v1/projects/"+encodeURIComponent(context.projectId)
+                +"/applications/"+encodeURIComponent(context.appId)
+                +"/stations/"+encodeURIComponent(context.stationId)+"/runtime/points"
+            );
+            state.runtimeByStation.set(context.appId+"::"+context.stationId,snapshot);
+            if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+          } catch(error) {
+            setStatus("BACnet Relinquish: "+error.message);
+          } finally {
+            relinquish.disabled=false;relinquish.textContent="Relinquish";
+          }
+        });
+        cell.append(document.createTextNode(" "),relinquish);
       }
       if(column.id==="name") {
         const open=document.createElement("button");open.type="button";
