@@ -191,7 +191,8 @@ pub struct PointCommandAdmissionRequest {
     pub principal_id: String,
     pub worker_id: String,
     pub artifact_id: String,
-    pub lease_id: String,
+    /// Ephemeral authenticated Worker session; distinct from the operator AccessLease.
+    pub worker_session_id: String,
     pub generation: u64,
     pub fencing_epoch: u64,
     pub point_id: String,
@@ -2310,7 +2311,7 @@ fn run_bacnet_point_write_command(
         principal_id: principal_id.to_owned(),
         worker_id: worker_id.clone(),
         artifact_id: manifest.manifest_id.clone(),
-        lease_id: active.session_id.clone(),
+        worker_session_id: active.session_id.clone(),
         generation: record.prepared.artifact_generation,
         fencing_epoch: active.epoch,
         point_id: point_id.to_owned(),
@@ -2347,7 +2348,10 @@ fn run_bacnet_point_write_command(
         now_ns,
     )
     .map_err(|_| "bacnet_point_command_admission_denied")?;
-    if admitted.lease_id != active.session_id
+    // AccessLease.lease_id identifies the operator's authorization lease.
+    // active.session_id is the separate ephemeral Worker session fence used by
+    // TrustedCommandBinding and the command transport below.
+    if admitted.lease_id.trim().is_empty()
         || admitted.station_id != station_id
         || admitted.point_id != point_id
         || admitted.generation != record.prepared.artifact_generation
@@ -6836,7 +6840,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             };
             Ok(PointCommandAdmissionContext {
                 lease: AccessLease {
-                    lease_id: request.lease_id.clone(),
+                    lease_id: format!("test-access-lease:{}", request.command_id),
                     principal_id: request.principal_id.clone(),
                     station_id: request.station_id.clone(),
                     point_scope: [request.point_id.clone()].into_iter().collect(),
