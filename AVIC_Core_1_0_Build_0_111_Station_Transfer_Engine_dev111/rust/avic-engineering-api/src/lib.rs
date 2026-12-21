@@ -6111,6 +6111,13 @@ mod tests {
         fixture_router_with_protocol(supervisors, "modbus")
     }
 
+    pub(super) fn fixture_router_with_protocol_for_e2e(
+        supervisors: SupervisorWorkerRegistry,
+        protocol: &str,
+    ) -> (Router, TempDir) {
+        fixture_router_with_protocol(supervisors, protocol)
+    }
+
     fn fixture_router_with_protocol(
         supervisors: SupervisorWorkerRegistry,
         protocol: &str,
@@ -8380,5 +8387,390 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+}
+
+
+
+#[cfg(all(test, unix))]
+mod real_http_e2e {
+    use super::tests::fixture_router_with_protocol_for_e2e;
+    use super::*;
+    use avic_system_runtime::driver_instance::DriverInstanceDescriptor;
+    use avic_system_runtime::host_control::{
+        HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION, MAX_HOST_CONTROL_RESPONSE_BYTES,
+    };
+    use avic_system_runtime::ipc::IpcEnvelope;
+    use avic_system_runtime::worker_registry::WorkerRegistry;
+    use avic_system_runtime::{WorkerState, WorkerSupervisor};
+    use axum::body::{to_bytes, Body};
+    use axum::http::{Request as HttpRequest, StatusCode};
+    use serde_json::{json, Value};
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    use std::io;
+    use std::net::UdpSocket;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command, Stdio};
+    use std::sync::Mutex;
+    use std::thread;
+    use std::time::{Duration, Instant};
+    use tempfile::TempDir;
+    use tower::ServiceExt;
+
+    const DEVICE_INSTANCE: u64 = 123;
+
+    struct ChildGuard(Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    struct PrivateStateDir {
+        _dir: TempDir,
+        worker_root: PathBuf,
+    }
+
+    impl Drop for PrivateStateDir {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(
+                &self.worker_root,
+                fs::Permissions::from_mode(0o700),
+            );
+        }
+    }
+
+    fn wait_until_running(supervisor: &mut WorkerSupervisor, worker_id: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let events = supervisor.watchdog_tick();
+            if let Some(event) = events.iter().find(|event| {
+                event.worker_id == worker_id
+                    && matches!(
+                        event.action,
+                        avic_system_runtime::WatchdogAction::Fault
+                            | avic_system_runtime::WatchdogAction::RestartLimitReached
+                    )
+            }) {
+                panic!("Supervisor rejected BACnet Worker startup: {:?}", event.detail);
+            }
+            let status = supervisor.status(worker_id).expect("Worker status");
+            match status.state {
+                WorkerState::Running => return,
+                WorkerState::Exited | WorkerState::Quarantined
+                | WorkerState::RestartLimitReached | WorkerState::Stopped => {
+                    panic!("BACnet Worker failed startup: {status:?}");
+                }
+                WorkerState::Starting | WorkerState::Ready | WorkerState::Backoff => {}
+            }
+            assert!(Instant::now() < deadline, "Worker startup timed out: {status:?}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn start_real_worker(
+        worker_path: PathBuf,
+        simulator_path: PathBuf,
+        interface_name: &str,
+    ) -> (WorkerSupervisor, String, ChildGuard, PrivateStateDir) {
+        let simulator = ChildGuard(
+            Command::new(simulator_path)
+                .arg(DEVICE_INSTANCE.to_string())
+                .env("BACNET_IFACE", interface_name)
+                .env("BACNET_IP_PORT", "47808")
+                .env("BACNET_IP_BROADCAST_PORT", "47808")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("start pinned BACnet/IP simulator"),
+        );
+
+        // Keep the UDP port reserved until the worker has been configured.
+        let port_guard = UdpSocket::bind(("127.0.0.1", 0)).expect("reserve BACnet client port");
+        let local_port = port_guard.local_addr().unwrap().port();
+
+        let state_dir = tempfile::tempdir().expect("private worker state directory");
+        let worker_root = state_dir.path().join("workers");
+        fs::create_dir_all(&worker_root).unwrap();
+        set_mode(state_dir.path(), 0o700);
+        let worker_name = "avic-bacnet-c-worker";
+        let trusted_executable = worker_root.join(worker_name);
+        fs::copy(&worker_path, &trusted_executable).expect("copy C Worker into trusted root");
+        set_mode(&trusted_executable, 0o500);
+        set_mode(&worker_root, 0o500);
+        let executable_sha256 = format!(
+            "{:x}",
+            Sha256::digest(fs::read(&trusted_executable).expect("read C Worker"))
+        );
+
+        drop(port_guard);
+        let registry_document = json!({
+            "contract": "avic.runtime.worker-registry",
+            "version": 2,
+            "worker_root": "workers",
+            "workers": [{
+                "id": "bacnet-ip-template",
+                "runtime_profile": "native_c",
+                "executable": worker_name,
+                "executable_sha256": executable_sha256,
+                "args": [],
+                "autostart": false,
+                "critical": false,
+                "worker_config": {
+                    "protocol": "bacnet-ip", "host": "127.0.0.1",
+                    "port": 47808, "local_port": local_port,
+                    "device_instance": 4194303, "timeout_ms": 10000
+                },
+                "scope": {
+                    "installation_id": "template-install", "project_id": "template-project",
+                    "station_id": "template-station", "driver_instance_id": "template-driver",
+                    "worker_id": "a1111111-b222-4333-8444-555555555555"
+                },
+                "identity": {
+                    "driver_id": "bacnet-ip", "package_version": "0.1.0",
+                    "package_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "ipc_contract_version": "1.0",
+                    "capabilities": ["point.read", "point.write", "point.poll_batch", "history.read",
+                        "schedule.discover", "schedule.details.read", "schedule.calendar.read",
+                        "diagnostics.read"]
+                },
+                "restart": {"max_restarts": 0, "initial_backoff_ms": 100, "maximum_backoff_ms": 500}
+            }],
+            "profiles": [{
+                "profile_id": "bacnet-ip-v1", "template_worker_id": "bacnet-ip-template",
+                "driver_id": "bacnet-ip", "config_schema_version": 1,
+                "config_schema": {
+                    "protocol": "string", "host": "string", "port": "unsigned_integer",
+                    "local_port": "unsigned_integer", "device_instance": "unsigned_integer",
+                    "timeout_ms": "unsigned_integer"
+                }
+            }]
+        });
+        let registry_bytes = serde_json::to_vec(&registry_document).unwrap();
+        let registry_path = state_dir.path().join("worker-registry.json");
+        fs::write(&registry_path, &registry_bytes).unwrap();
+        set_mode(&registry_path, 0o600);
+        let registry_digest = format!("{:x}", Sha256::digest(&registry_bytes));
+        let registry = WorkerRegistry::load(&registry_path, &registry_digest).unwrap();
+        let descriptor = DriverInstanceDescriptor::parse(&json!({
+            "profile_id": "bacnet-ip-v1",
+            "installation_id": "install-bacnet-learn-e2e",
+            "project_id": "project-bacnet-learn-e2e",
+            "station_id": "station-bacnet-learn-e2e",
+            "driver_instance_id": "driver-bacnet-learn-e2e",
+            "generation": 1,
+            "config_schema_version": 1,
+            "config": {
+                "protocol": "bacnet-ip", "host": "127.0.0.1", "port": 47808,
+                "local_port": local_port, "device_instance": 4194303, "timeout_ms": 10000
+            }
+        })).unwrap();
+        let prepared = registry.prepare_instance(&descriptor).unwrap();
+        let worker_id = prepared.spec.id.clone();
+        let mut supervisor = WorkerSupervisor::new();
+        supervisor.start(prepared.spec).expect("start real C Worker");
+        wait_until_running(&mut supervisor, &worker_id);
+        let state_dir = PrivateStateDir { _dir: state_dir, worker_root };
+        (supervisor, worker_id, simulator, state_dir)
+    }
+
+    struct RealWorkerHostClient {
+        supervisor: Mutex<WorkerSupervisor>,
+        worker_id: String,
+        requests: Mutex<Vec<(u64, u64, usize)>>,
+    }
+
+    impl HostControlRequestClient for RealWorkerHostClient {
+        fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
+            let request: Value = serde_json::from_slice(&body).map_err(io::Error::other)?;
+            if request["operation"] != "learn_bacnet_points" {
+                return Err(io::Error::other("unexpected Host Control operation"));
+            }
+            let request_id = request["request_id"].as_str().unwrap_or_default().to_owned();
+            let payload = &request["payload"];
+            let worker_payload = json!({
+                "device_instance": payload["device_instance"],
+                "timeout_ms": payload["timeout_ms"],
+                "offset": payload["offset"],
+                "limit": payload["limit"]
+            });
+            let frame = self.supervisor.lock().unwrap().request_worker_command(
+                &self.worker_id, "enumerate_point_objects", worker_payload, Duration::from_secs(17)
+            ).map_err(|error| io::Error::other(format!("{error:?}")))?;
+            let envelope = IpcEnvelope::parse(&frame)
+                .map_err(|error| io::Error::other(format!("{error:?}")))?;
+            let response = json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_MUTATION_VERSION,
+                "request_id": request_id,
+                "ok": true,
+                "result": {
+                    "worker_id": self.worker_id,
+                    "runtime_generation": 1,
+                    "result": envelope.payload
+                }
+            });
+            let encoded = serde_json::to_vec(&response).map_err(io::Error::other)?;
+            let offset = payload["offset"].as_u64().unwrap_or(0);
+            let limit = payload["limit"].as_u64().unwrap_or(0);
+            self.requests.lock().unwrap().push((offset, limit, encoded.len()));
+            if encoded.len() > MAX_HOST_CONTROL_RESPONSE_BYTES {
+                return serde_json::to_vec(&json!({
+                    "contract": HOST_CONTROL_CONTRACT,
+                    "version": HOST_CONTROL_MUTATION_VERSION,
+                    "request_id": request_id,
+                    "ok": false,
+                    "error": {"code": "response_too_large"}
+                })).map_err(io::Error::other);
+            }
+            Ok(encoded)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "requires pinned BACnet simulator, C Worker and a Linux BACnet interface"]
+    async fn http_tree_to_real_c_worker_paged_learn() {
+        let worker_path = PathBuf::from(std::env::var_os("AVIC_BACNET_C_WORKER_PATH").unwrap());
+        let simulator_path = PathBuf::from(std::env::var_os("AVIC_BACNET_SIMULATOR_PATH").unwrap());
+        let interface_name = std::env::var("AVIC_BACNET_INTERFACE").unwrap();
+        let (mut supervisor, worker_id, _simulator, _state_dir) =
+            start_real_worker(worker_path, simulator_path, &interface_name);
+
+        let discover_frame = supervisor.request_worker_command(
+            &worker_id, "discover",
+            json!({"low_device_instance": DEVICE_INSTANCE, "high_device_instance": DEVICE_INSTANCE,
+                "timeout_ms": 5000, "max_devices": 16}),
+            Duration::from_secs(12)
+        ).expect("BACnet Device Manager discovery");
+        let discovery = IpcEnvelope::parse(&discover_frame).unwrap();
+        assert_eq!(discovery.kind, "discover_result");
+        let devices = discovery.payload["devices"].as_array().expect("Device Manager records");
+        let device = devices.iter().find(|entry| entry["device_instance"] == DEVICE_INSTANCE)
+            .expect("Discover must return the requested device instance");
+        let expected_count = device["properties"]["object_list_count"]["value"]
+            .as_u64().expect("Object_List count from Device Manager");
+
+        let client = Arc::new(RealWorkerHostClient {
+            supervisor: Mutex::new(supervisor),
+            worker_id: worker_id.clone(),
+            requests: Mutex::new(Vec::new()),
+        });
+        let supervisors = SupervisorWorkerRegistry::new();
+        supervisors.register(
+            SupervisorStationKey {
+                project_id: "site-a".into(), application_id: "scada-app".into(),
+                station_id: "station-a".into()
+            },
+            "host-a",
+            client.clone()
+        ).unwrap();
+        let (app, _root) = fixture_router_with_protocol_for_e2e(supervisors, "bacnet");
+        let principal = EngineeringPrincipal::new_scoped(
+            "learn-engineer", [DRIVER_CONFIGURE_SCOPE.to_owned()],
+            ["host-a".to_owned()], ["site-a".to_owned()],
+            [("site-a".to_owned(), "station-a".to_owned())]
+        );
+        let response = app.layer(Extension(principal)).oneshot(
+            HttpRequest::builder()
+                .method("POST")
+                .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/points/learn")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"device_instance": DEVICE_INSTANCE}).to_string()))
+                .unwrap()
+        ).await.unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), 2 * 1024 * 1024).await.unwrap();
+        assert_eq!(status, StatusCode::OK, "HTTP Learn response: {}", String::from_utf8_lossy(&body));
+        let learned: Value = serde_json::from_slice(&body).unwrap();
+        let result = &learned["worker"]["result"];
+        let objects = result["objects"].as_array().expect("complete Object_List");
+        let names = result["object_names"].as_array().expect("Object_Name phase");
+        let properties = result["object_properties"].as_array().expect("Learn properties");
+        assert_eq!(objects.len() as u64, expected_count, "no Object_List omissions");
+        assert_eq!(names.len(), objects.len(), "one Object_Name result per object");
+        assert_eq!(result["object_count"].as_u64(), Some(expected_count));
+        assert_eq!(objects.len() as u64, expected_count);
+        assert!(objects.iter().any(|object|
+            object["object_type"].as_u64() == Some(8)
+                && object["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
+        ), "the discovered Device object must remain in Object_List");
+        for (index, object) in objects.iter().enumerate() {
+            assert_eq!(
+                object["array_index"].as_u64(),
+                Some(index as u64 + 1),
+                "Object_List array indexes must be contiguous and ordered"
+            );
+        }
+        assert_eq!(result["complete"].as_bool(), Some(true));
+        assert!(result["pages_collected"].as_u64().unwrap_or(0) >= 1);
+
+        let mut object_keys = BTreeSet::new();
+        for object in objects {
+            let key = (object["object_type"].as_u64().unwrap(), object["object_instance"].as_u64().unwrap());
+            assert!(object_keys.insert(key), "duplicate BACnet object identifier: {key:?}");
+        }
+        let mut name_keys = BTreeSet::new();
+        for item in names {
+            let object = &item["object"];
+            let key = (object["object_type"].as_u64().unwrap(), object["object_instance"].as_u64().unwrap());
+            assert!(name_keys.insert(key), "duplicate Object_Name result: {key:?}");
+            assert!(object_keys.contains(&key), "Object_Name references an unknown object: {key:?}");
+            assert_eq!(item["property_id"].as_u64(), Some(77));
+            assert_eq!(item["array_index"].as_u64(), Some(4294967295));
+            assert_eq!(item["status"].as_str(), Some("success"));
+            assert!(item["typed_value"]["value"].as_str().is_some(),
+                "every learned Object_Name must be a typed string");
+        }
+        assert_eq!(name_keys.len(), object_keys.len(), "Object_Name coverage must be exact");
+
+        let mut property_keys = BTreeSet::new();
+        for item in properties {
+            let object = &item["object"];
+            let key = (
+                object["object_type"].as_u64().expect("property object type"),
+                object["object_instance"].as_u64().expect("property object instance"),
+            );
+            assert!(object_keys.contains(&key),
+                "discovery property references an unknown object: {key:?}");
+            let property_id = item["property_id"].as_u64().expect("discovery property id");
+            let array_index = item["array_index"].as_u64().expect("discovery property array index");
+            assert!(property_keys.insert((key.0, key.1, property_id, array_index)),
+                "duplicate discovery property row: {key:?}, property {property_id}");
+        }
+        assert!(properties.iter().any(|item|
+            item["object"]["object_type"].as_u64() == Some(8)
+                && item["object"]["object_instance"].as_u64() == Some(DEVICE_INSTANCE)
+                && item["property_id"].as_u64() == Some(28)
+                && item["status"].as_str() == Some("success")
+        ), "Device Description must be present in the Niagara discovery-property phase");
+
+        let requests = client.requests.lock().unwrap().clone();
+        assert!(!requests.is_empty(), "HTTP Learn must reach the real C Worker");
+        assert!(requests.iter().all(|(_, limit, _)| (1..=40).contains(limit)),
+            "all page sizes must remain bounded to 1..=40: {requests:?}");
+        for window in requests.windows(2) {
+            let (previous_offset, previous_limit, _) = window[0];
+            let (offset, limit, _) = window[1];
+            if offset == previous_offset {
+                assert!(limit < previous_limit,
+                    "same-cursor retry must strictly reduce page size: {requests:?}");
+            } else {
+                assert_eq!(offset, previous_offset + previous_limit,
+                    "successful pages must advance contiguously: {requests:?}");
+            }
+        }
+        assert!(requests.iter().any(|(_, _, bytes)| *bytes > MAX_HOST_CONTROL_RESPONSE_BYTES),
+            "fixture must exercise the real Host Control 64 KiB replacement path");
+        assert!(requests.iter().any(|(_, limit, _)| *limit < 40),
+            "fixture must exercise adaptive Learn page backoff");
     }
 }
