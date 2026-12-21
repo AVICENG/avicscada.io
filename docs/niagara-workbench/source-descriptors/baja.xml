@@ -1,0 +1,470 @@
+<module name="baja" bajaVersion="0" vendor="Tridium" vendorVersion="4.7.110.32" description="Niagara Framework" preferredSymbol="b" nre="true" autoload="true" installable="true" buildMillis="1554410694657" buildHost="HIC011192.dc.honeywell.com" moduleName="baja" runtimeProfile="rt" releaseDate="2018-10-09">
+<dirs/>
+<installation>
+<dependencies>
+<nre name="nre-core-*" version="4.7.110.32" desc="NRE core" solvers="commissioning"/>
+</dependencies>
+</installation>
+<types>
+<type class="javax.baja.agent.BAbstractPxView" name="AbstractPxView"/>
+<type class="javax.baja.agent.BDynamicPxView" name="DynamicPxView"/>
+<type class="javax.baja.agent.BIAgent" name="IAgent"/>
+<type class="javax.baja.agent.BPxView" name="PxView"/>
+<type class="javax.baja.authn.BAuthenticationScheme" name="AuthenticationScheme"/>
+<type class="javax.baja.authn.BPasswordAuthenticationScheme" name="PasswordAuthenticationScheme"/>
+<type class="javax.baja.authn.BSSOAuthenticationScheme" name="SSOAuthenticationScheme">
+<agent>
+<on type="baja:AuthenticationScheme"/>
+</agent>
+</type>
+<type class="javax.baja.category.BAbstractCategory" name="AbstractCategory"/>
+<type class="javax.baja.category.BCategory" name="Category"/>
+<type class="javax.baja.category.BCategoryMask" name="CategoryMask"/>
+<type class="javax.baja.category.BCategoryMode" name="CategoryMode"/>
+<type class="javax.baja.category.BCategoryService" name="CategoryService"/>
+<type class="javax.baja.category.BICategorizable" name="ICategorizable"/>
+<type class="javax.baja.category.BOrdToCategoryMap" name="OrdToCategoryMap"/>
+<type class="javax.baja.collection.BIRandomAccessTable" name="IRandomAccessTable"/>
+<type class="javax.baja.collection.BITable" name="ITable"/>
+<type class="javax.baja.collection.BInMemoryTable" name="InMemoryTable"/>
+<type class="javax.baja.data.BIDataTable" name="IDataTable"/>
+<type class="javax.baja.data.BIDataValue" name="IDataValue"/>
+<type class="javax.baja.dataRecovery.BIDataRecoveryService" name="IDataRecoveryService"/>
+<type class="javax.baja.dataRecovery.BIDataRecoverySource" name="IDataRecoverySource"/>
+<type class="javax.baja.dataRecovery.BIDataRecoverySourceService" name="IDataRecoverySourceService"/>
+<type class="javax.baja.file.BAbstractFile" name="AbstractFile"/>
+<type class="javax.baja.file.BAbstractFileStore" name="AbstractFileStore"/>
+<type class="javax.baja.file.BDataFile" name="DataFile"/>
+<type class="javax.baja.file.BDirectory" name="Directory"/>
+<type class="javax.baja.file.BExporter" name="Exporter"/>
+<type class="javax.baja.file.BFileScheme" name="FileScheme" ordScheme="file"/>
+<type class="javax.baja.file.BFileSpace" name="FileSpace"/>
+<type class="javax.baja.file.BFileSystem" name="FileSystem">
+<agent>
+<on type="baja:LocalHost"/>
+</agent>
+</type>
+<type class="javax.baja.file.BIDeployable" name="IDeployable"/>
+<type class="javax.baja.file.BIComponentFile" name="IComponentFile"/>
+<type class="javax.baja.file.BIDataFile" name="IDataFile"/>
+<type class="javax.baja.file.BIDirectory" name="IDirectory"/>
+<type class="javax.baja.file.BIFile" name="IFile"/>
+<type class="javax.baja.file.BIFileSpace" name="IFileSpace"/>
+<type class="javax.baja.file.BIFileStore" name="IFileStore"/>
+<type class="javax.baja.file.BIScopedFileSpace" name="IScopedFileSpace"/>
+<type class="javax.baja.file.BLocalFileStore" name="LocalFileStore"/>
+<type class="javax.baja.file.BMemoryFileStore" name="MemoryFileStore"/>
+<type class="javax.baja.file.BScopedFileSpace" name="ScopedFileSpace"/>
+<type class="javax.baja.file.BSubSpaceFile" name="SubSpaceFile"/>
+<type class="javax.baja.file.BITemplate" name="ITemplate"/>
+<type class="javax.baja.file.zip.BZipFile" name="ZipFile">
+<file>
+<ext name="zip"/>
+</file>
+</type>
+<type class="javax.baja.file.zip.BZipFileDirectory" name="ZipFileDirectory"/>
+<type class="javax.baja.file.zip.BZipFileEntry" name="ZipFileEntry"/>
+<type class="javax.baja.file.zip.BZipScheme" name="ZipScheme" ordScheme="zip"/>
+<type class="javax.baja.file.zip.BZipSpace" name="ZipSpace"/>
+<type class="javax.baja.file.zip.BZipZipSpace" name="ZipZipSpace"/>
+<type class="javax.baja.io.BIContextEncodable" name="IContextEncodable"/>
+<type class="javax.baja.io.BIEncodable" name="IEncodable"/>
+<type class="javax.baja.job.BIJobService" name="IJobService"/>
+<type class="javax.baja.job.BJob" name="Job"/>
+<type class="javax.baja.job.BJobService" name="JobService"/>
+<type class="javax.baja.job.BJobState" name="JobState"/>
+<type class="javax.baja.job.BRunnableJob" name="RunnableJob"/>
+<type class="javax.baja.job.BSimpleJob" name="SimpleJob"/>
+<type class="javax.baja.job.BJobLogSequence" name="JobLogSequence"/>
+<type class="javax.baja.license.BILicensed" name="ILicensed"/>
+<type class="javax.baja.naming.BHost" name="Host"/>
+<type class="javax.baja.naming.BIAlias" name="IAlias"/>
+<type class="javax.baja.naming.BISession" name="ISession"/>
+<type class="javax.baja.naming.BIpHost" name="IpHost"/>
+<type class="javax.baja.naming.BIpScheme" name="IpScheme" ordScheme="ip"/>
+<type class="javax.baja.naming.BLocalHost" name="LocalHost"/>
+<type class="javax.baja.naming.BLocalScheme" name="LocalScheme" ordScheme="local"/>
+<type class="javax.baja.naming.BModuleScheme" name="ModuleScheme" ordScheme="module"/>
+<type class="javax.baja.naming.BOrd" name="Ord"/>
+<type class="javax.baja.naming.BOrdList" name="OrdList"/>
+<type class="javax.baja.naming.BOrdScheme" name="OrdScheme"/>
+<type class="javax.baja.naming.BResolveScheme" name="ResolveScheme" ordScheme="resolve"/>
+<type class="javax.baja.naming.BServiceScheme" name="ServiceScheme" ordScheme="service"/>
+<type class="javax.baja.naming.BSession" name="Session"/>
+<type class="javax.baja.naming.BSlotScheme" name="SlotScheme" ordScheme="slot"/>
+<type class="javax.baja.naming.BStationSessionScheme" name="StationSessionScheme"/>
+<type class="javax.baja.naming.BViewScheme" name="ViewScheme" ordScheme="view"/>
+<type class="javax.baja.naming.BTypeScheme" name="TypeScheme" ordScheme="type"/>
+<type class="javax.baja.nav.BIIndirectNavNode" name="IIndirectNavNode"/>
+<type class="javax.baja.nav.BINavContainer" name="INavContainer"/>
+<type class="javax.baja.nav.BINavNode" name="INavNode"/>
+<type class="javax.baja.nav.BNavContainer" name="NavContainer"/>
+<type class="javax.baja.nav.BNavFileNode" name="NavFileNode"/>
+<type class="javax.baja.nav.BNavFileSpace" name="NavFileSpace"/>
+<type class="javax.baja.nav.BNavRoot" name="NavRoot"/>
+<type class="javax.baja.nav.BRootScheme" name="RootScheme" ordScheme="root"/>
+<type class="javax.baja.query.BIQueryHandler" name="IQueryHandler"/>
+<type class="javax.baja.query.BQueryResult" name="QueryResult"/>
+<type class="javax.baja.query.BQueryScheme" name="QueryScheme"/>
+<type class="javax.baja.security.BAbstractPasswordEncoder" name="AbstractPasswordEncoder"/>
+<type class="javax.baja.security.BAes256PasswordEncoder" name="Aes256PasswordEncoder">
+<agent>
+<on type="baja:Password"/>
+</agent>
+</type>
+<type class="javax.baja.security.BHttpFoxCredentials" name="HttpFoxCredentials">
+<agent>
+<on type="baja:ClientCredentials"/>
+</agent>
+</type>
+<type class="javax.baja.security.BICredentials" name="ICredentials"/>
+<type class="javax.baja.security.BIProtected" name="IProtected"/>
+<type class="javax.baja.security.BIUserCredentials" name="IUserCredentials"/>
+<type class="javax.baja.security.BNullPasswordEncoder" name="NullPasswordEncoder">
+<agent>
+<on type="baja:Password"/>
+</agent>
+</type>
+<type class="javax.baja.security.BPassword" name="Password"/>
+<type class="javax.baja.security.BPasswordHistory" name="PasswordHistory"/>
+<type class="javax.baja.security.BPbkdf2HmacSha256PasswordEncoder" name="Pbkdf2HmacSha256PasswordEncoder">
+<agent>
+<on type="baja:Password"/>
+</agent>
+</type>
+<type class="javax.baja.security.BPermissions" name="Permissions"/>
+<type class="javax.baja.security.BPermissionsMap" name="PermissionsMap"/>
+<type class="javax.baja.security.BPlainPasswordEncoder" name="PlainPasswordEncoder">
+<agent>
+<on type="baja:Password"/>
+</agent>
+</type>
+<type class="javax.baja.security.BUsernameAndPassword" name="UsernameAndPassword">
+<agent>
+<on type="baja:ClientCredentials"/>
+</agent>
+</type>
+<type class="javax.baja.security.BX509Certificate" name="X509Certificate"/>
+<type class="javax.baja.security.BX509CertificateCredential" name="X509CertificateCredential">
+<agent>
+<on type="baja:ClientCredentials"/>
+</agent>
+</type>
+<type class="javax.baja.security.BUsernameCredential" name="UsernameCredential"/>
+<type class="javax.baja.security.BAbstractAuthenticator" name="AbstractAuthenticator"/>
+<type class="javax.baja.security.BBlankAuthenticator" name="BlankAuthenticator"/>
+<type class="javax.baja.security.BPasswordAuthenticator" name="PasswordAuthenticator"/>
+<type class="javax.baja.security.BPasswordCache" name="PasswordCache"/>
+<type class="javax.baja.security.BClientCredentials" name="ClientCredentials"/>
+<type class="javax.baja.security.BIPasswordValidator" name="IPasswordValidator"/>
+<type class="javax.baja.security.BReversiblePasswordEncoder" name="ReversiblePasswordEncoder"/>
+<type class="javax.baja.security.BIDeferOwnership" name="IDeferOwnership"/>
+<type class="javax.baja.security.crypto.BSslTlsEnum" name="SslTlsEnum"/>
+<type class="javax.baja.security.crypto.BTlsCipherSuiteGroup" name="TlsCipherSuiteGroup"/>
+<type class="javax.baja.security.kerberos.BKerberosCredentials" name="KerberosCredentials"/>
+<type class="javax.baja.space.BComponentSpace" name="ComponentSpace"/>
+<type class="javax.baja.space.BHandleScheme" name="HandleScheme" ordScheme="h"/>
+<type class="javax.baja.space.BISpace" name="ISpace"/>
+<type class="javax.baja.space.BISpaceContainer" name="ISpaceContainer"/>
+<type class="javax.baja.space.BISpaceNode" name="ISpaceNode"/>
+<type class="javax.baja.space.BSpace" name="Space"/>
+<type class="javax.baja.space.BSpaceScheme" name="SpaceScheme"/>
+<type class="javax.baja.spy.BSpy" name="Spy"/>
+<type class="javax.baja.spy.BSpyScheme" name="SpyScheme" ordScheme="spy"/>
+<type class="javax.baja.spy.BSpySpace" name="SpySpace"/>
+<type class="javax.baja.status.BIStatus" name="IStatus"/>
+<type class="javax.baja.status.BIStatusValue" name="IStatusValue"/>
+<type class="javax.baja.status.BStatus" name="Status"/>
+<type class="javax.baja.status.BStatusBoolean" name="StatusBoolean"/>
+<type class="javax.baja.status.BStatusEnum" name="StatusEnum"/>
+<type class="javax.baja.status.BStatusNumeric" name="StatusNumeric"/>
+<type class="javax.baja.status.BStatusString" name="StatusString"/>
+<type class="javax.baja.status.BStatusValue" name="StatusValue"/>
+<type class="javax.baja.sync.BProxyComponentSpace" name="ProxyComponentSpace"/>
+<type class="javax.baja.sys.BAbsTime" name="AbsTime"/>
+<type class="javax.baja.sys.BAbstractService" name="AbstractService"/>
+<type class="javax.baja.sys.BAction" name="Action"/>
+<type class="javax.baja.sys.BBitString" name="BitString"/>
+<type class="javax.baja.sys.BBlob" name="Blob"/>
+<type class="javax.baja.sys.BBoolean" name="Boolean"/>
+<type class="javax.baja.sys.BComplex" name="Complex"/>
+<type class="javax.baja.sys.BComponent" name="Component"/>
+<type class="javax.baja.sys.BComponentEvent" name="ComponentEvent"/>
+<type class="javax.baja.sys.BComponentEventMask" name="ComponentEventMask"/>
+<type class="javax.baja.sys.BConversionLink" name="ConversionLink"/>
+<type class="javax.baja.sys.BDate" name="Date"/>
+<type class="javax.baja.sys.BDouble" name="Double"/>
+<type class="javax.baja.sys.BDynamicEnum" name="DynamicEnum"/>
+<type class="javax.baja.sys.BEnum" name="Enum"/>
+<type class="javax.baja.sys.BEnumRange" name="EnumRange"/>
+<type class="javax.baja.sys.BFacets" name="Facets"/>
+<type class="javax.baja.sys.BFloat" name="Float"/>
+<type class="javax.baja.sys.BFrozenEnum" name="FrozenEnum"/>
+<type class="javax.baja.sys.BIBoolean" name="IBoolean"/>
+<type class="javax.baja.sys.BIComparable" name="IComparable"/>
+<type class="javax.baja.sys.BIDate" name="IDate"/>
+<type class="javax.baja.sys.BIEnum" name="IEnum"/>
+<type class="javax.baja.sys.BIMixIn" name="IMixIn"/>
+<type class="javax.baja.sys.BINumeric" name="INumeric"/>
+<type class="javax.baja.sys.BIObject" name="IObject"/>
+<type class="javax.baja.sys.BIPropertyContainer" name="IPropertyContainer"/>
+<type class="javax.baja.sys.BIPropertySpace" name="IPropertySpace"/>
+<type class="javax.baja.sys.BIService" name="IService"/>
+<type class="javax.baja.sys.BITime" name="ITime"/>
+<type class="javax.baja.sys.BIUnlinkable" name="IUnlinkable"/>
+<type class="javax.baja.sys.BIUnlinkableSource" name="IUnlinkableSource"/>
+<type class="javax.baja.sys.BIUnlinkableTarget" name="IUnlinkableTarget"/>
+<type class="javax.baja.sys.BIcon" name="Icon"/>
+<type class="javax.baja.sys.BInteger" name="Integer"/>
+<type class="javax.baja.sys.BInterface" name="Interface"/>
+<type class="javax.baja.sys.BLink" name="Link"/>
+<type class="javax.baja.sys.BLong" name="Long"/>
+<type class="javax.baja.sys.BMarker" name="Marker"/>
+<type class="javax.baja.sys.BModule" name="Module"/>
+<type class="javax.baja.sys.BModuleDirectory" name="ModuleDirectory"/>
+<type class="javax.baja.sys.BModuleSpace" name="ModuleSpace"/>
+<type class="javax.baja.sys.BMonth" name="Month"/>
+<type class="javax.baja.sys.BNamespace" name="Namespace"/>
+<type class="javax.baja.sys.BNumber" name="Number"/>
+<type class="javax.baja.sys.BObject" name="Object"/>
+<type class="javax.baja.sys.BRelTime" name="RelTime"/>
+<type class="javax.baja.sys.BSimple" name="Simple"/>
+<type class="javax.baja.sys.BSingleton" name="Singleton"/>
+<type class="javax.baja.sys.BStation" name="Station"/>
+<type class="javax.baja.sys.BString" name="String"/>
+<type class="javax.baja.sys.BStruct" name="Struct"/>
+<type class="javax.baja.sys.BTime" name="Time"/>
+<type class="javax.baja.sys.BTopic" name="Topic"/>
+<type class="javax.baja.sys.BValue" name="Value"/>
+<type class="javax.baja.sys.BVector" name="Vector"/>
+<type class="javax.baja.sys.BWeekday" name="Weekday"/>
+<type class="javax.baja.tag.BIEntity" name="IEntity"/>
+<type class="javax.baja.tag.BIEntitySpace" name="IEntitySpace"/>
+<type class="javax.baja.tag.BIDataPolicy" name="IDataPolicy"/>
+<type class="javax.baja.sys.BRelation" name="Relation"/>
+<type class="javax.baja.timezone.BTimeZone" name="TimeZone"/>
+<type class="javax.baja.units.BDimension" name="Dimension"/>
+<type class="javax.baja.units.BUnit" name="Unit"/>
+<type class="javax.baja.units.BUnitConversion" name="UnitConversion"/>
+<type class="javax.baja.role.BAbstractRole" name="AbstractRole"/>
+<type class="javax.baja.role.BRole" name="Role"/>
+<type class="javax.baja.role.BAdminRole" name="AdminRole"/>
+<type class="javax.baja.role.BIRole" name="IRole"/>
+<type class="javax.baja.role.BRoleService" name="RoleService"/>
+<type class="javax.baja.role.BIRoleService" name="IRoleService"/>
+<type class="javax.baja.role.BIRoleListener" name="IRoleListener"/>
+<type class="javax.baja.user.BPasswordStrength" name="PasswordStrength"/>
+<type class="javax.baja.user.BUser" name="User"/>
+<type class="javax.baja.user.BUserEvent" name="UserEvent"/>
+<type class="javax.baja.user.BUserPrototypes" name="UserPrototypes"/>
+<type class="javax.baja.user.BUserService" name="UserService"/>
+<type class="javax.baja.user.BAutoLogoffSettings" name="AutoLogoffSettings"/>
+<type class="javax.baja.user.BUserPrototype" name="UserPrototype"/>
+<type class="javax.baja.user.BUserPrototypeProperty" name="UserPrototypeProperty"/>
+<type class="javax.baja.util.BAbsTimeRange" name="AbsTimeRange"/>
+<type class="javax.baja.util.BBitSet" name="BitSet"/>
+<type class="javax.baja.util.BClassSpec" name="ClassSpec"/>
+<type class="javax.baja.util.BCompositeAction" name="CompositeAction"/>
+<type class="javax.baja.util.BCompositeTopic" name="CompositeTopic"/>
+<type class="javax.baja.util.BConverter" name="Converter"/>
+<type class="javax.baja.util.BDataSet" name="DataSet"/>
+<type class="javax.baja.util.BDaysOfWeekBits" name="DaysOfWeekBits"/>
+<type class="javax.baja.util.BEnumSet" name="EnumSet"/>
+<type class="javax.baja.util.BFacetsMap" name="FacetsMap"/>
+<type class="javax.baja.util.BFolder" name="Folder"/>
+<type class="javax.baja.util.BFormat" name="Format"/>
+<type class="javax.baja.util.BIFormatPropertyHandler" name="IFormatPropertyHandler"/>
+<type class="javax.baja.util.BIRestrictedComponent" name="IRestrictedComponent"/>
+<type class="javax.baja.util.BIValidator" name="IValidator"/>
+<type class="javax.baja.util.BNameList" name="NameList"/>
+<type class="javax.baja.util.BNameMap" name="NameMap"/>
+<type class="javax.baja.util.BNotification" name="Notification"/>
+<type class="javax.baja.util.BNullConverter" name="NullConverter"/>
+<type class="javax.baja.util.BServiceContainer" name="ServiceContainer"/>
+<type class="javax.baja.util.BStationNameValidator" name="StationNameValidator"/>
+<type class="javax.baja.util.BStreetAddress" name="StreetAddress"/>
+<type class="javax.baja.util.BThreadPoolWorker" name="ThreadPoolWorker"/>
+<type class="javax.baja.util.BTimeRange" name="TimeRange"/>
+<type class="javax.baja.util.BTypeConfig" name="TypeConfig"/>
+<type class="javax.baja.util.BTypeSpec" name="TypeSpec"/>
+<type class="javax.baja.util.BUnrestrictedFolder" name="UnrestrictedFolder"/>
+<type class="javax.baja.util.BUuid" name="Uuid"/>
+<type class="javax.baja.util.BVersionValidator" name="VersionValidator"/>
+<type class="javax.baja.util.BWorker" name="Worker"/>
+<type class="javax.baja.util.BWsAnnotation" name="WsAnnotation"/>
+<type class="javax.baja.util.BWsTextBlock" name="WsTextBlock"/>
+<type class="javax.baja.virtual.BVirtualComponent" name="VirtualComponent"/>
+<type class="javax.baja.virtual.BVirtualComponentSpace" name="VirtualComponentSpace"/>
+<type class="javax.baja.virtual.BVirtualGateway" name="VirtualGateway"/>
+<type class="javax.baja.virtual.BVirtualScheme" name="VirtualScheme" ordScheme="virtual"/>
+<type class="javax.baja.firewall.BIpProtocolEnum" name="IpProtocolEnum"/>
+<type class="javax.baja.firewall.BServerPort" name="ServerPort"/>
+<type class="com.tridium.agent.BILoadablePxView" name="ILoadablePxView"/>
+<type class="com.tridium.authn.BAuthenticationService" name="AuthenticationService"/>
+<type class="com.tridium.authn.BAuthenticationSchemeFolder" name="AuthenticationSchemeFolder"/>
+<type class="com.tridium.authn.BDigestAuthenticationScheme" name="DigestAuthenticationScheme">
+<agent>
+<on type="baja:AuthenticationScheme"/>
+</agent>
+</type>
+<type class="com.tridium.authn.BLegacyDigestAuthenticationScheme" name="LegacyDigestAuthenticationScheme">
+<agent>
+<on type="baja:AuthenticationScheme"/>
+</agent>
+</type>
+<type class="com.tridium.authn.BLegacyBasicAuthenticationScheme" name="LegacyBasicAuthenticationScheme">
+<agent>
+<on type="baja:AuthenticationScheme"/>
+</agent>
+</type>
+<type class="com.tridium.authn.BSessionIdAuthenticationScheme" name="SessionIdAuthenticationScheme">
+<agent>
+<on type="baja:AuthenticationScheme"/>
+</agent>
+</type>
+<type class="com.tridium.authn.BHTTPBasicAuthenticationScheme" name="HTTPBasicAuthenticationScheme">
+<agent>
+<on type="baja:AuthenticationScheme"/>
+</agent>
+</type>
+<type class="com.tridium.authn.BCallbackHandler" name="CallbackHandler"/>
+<type class="com.tridium.authn.BSSOConfiguration" name="SSOConfiguration"/>
+<type class="com.tridium.collection.BCellScheme" name="CellScheme" ordScheme="cell"/>
+<type class="com.tridium.collection.BEmptyTable" name="EmptyTable"/>
+<type class="com.tridium.collection.BFilteredTable" name="FilteredTable"/>
+<type class="com.tridium.collection.BGenericTable" name="GenericTable"/>
+<type class="com.tridium.collection.BListTable" name="ListTable"/>
+<type class="com.tridium.data.BDataRow" name="DataRow"/>
+<type class="com.tridium.data.BDataTable" name="DataTable"/>
+<type class="com.tridium.data.BToDataTable" name="ToDataTable"/>
+<type class="com.tridium.dataRecovery.BDataRecoveryComponentEvent" name="DataRecoveryComponentEvent"/>
+<type class="com.tridium.dataRecovery.BDataRecoveryComponentRecorder" name="DataRecoveryComponentRecorder">
+<agent>
+<on type="baja:IDataRecoveryService"/>
+</agent>
+</type>
+<type class="com.tridium.expressions.BIExprFactory" name="IExprFactory"/>
+<type class="com.tridium.logging.BILoggingService" name="ILoggingService"/>
+<type class="com.tridium.logging.BLoggingService" name="LoggingService"/>
+<type class="com.tridium.nav.BIAliasNavNode" name="IAliasNavNode"/>
+<type class="com.tridium.rpc.BNavMonitorRpc" name="NavMonitorRpc"/>
+<type class="com.tridium.rpc.BFormatRpc" name="FormatRpc"/>
+<type class="com.tridium.space.BGateway" name="Gateway"/>
+<type class="com.tridium.space.BIGatewaySpace" name="IGatewaySpace"/>
+<type class="com.tridium.sys.BIPlatform" name="IPlatform"/>
+<type class="com.tridium.sys.BNullPlatform" name="NullPlatform"/>
+<type class="com.tridium.sys.metrics.BISubLicenseable" name="ISubLicenseable"/>
+<type class="com.tridium.sys.module.BModuleFile" name="ModuleFile">
+<file>
+<ext name="jar"/>
+</file>
+</type>
+<type class="com.tridium.sys.module.BModuleNavNode" name="ModuleNavNode"/>
+<type class="com.tridium.sys.module.BModuleTypesContainer" name="ModuleTypesContainer"/>
+<type class="com.tridium.sys.module.BSyntheticModuleFile" name="SyntheticModuleFile">
+<file>
+<ext name="sjar"/>
+</file>
+</type>
+<type class="com.tridium.sys.module.BTypeNavNode" name="TypeNavNode"/>
+<type class="com.tridium.sys.module.BModulePaletteNode" name="ModulePaletteNode"/>
+<type class="com.tridium.sys.service.BServiceEvent" name="ServiceEvent"/>
+<type class="com.tridium.sys.station.BStationSaveJob" name="StationSaveJob"/>
+<type class="com.tridium.sys.station.BStationScheme" name="StationScheme" ordScheme="station"/>
+<type class="com.tridium.sys.tag.BEntityObjectWrapper" name="EntityObjectWrapper"/>
+<type class="com.tridium.user.BRetrievePasswordCredential" name="RetrievePasswordCredential"/>
+<type class="com.tridium.user.BUserPasswordConfiguration" name="UserPasswordConfiguration"/>
+<type class="com.tridium.user.BGlobalPasswordConfiguration" name="GlobalPasswordConfiguration"/>
+<type class="com.tridium.util.BRetryableAction" name="RetryableAction"/>
+<type class="com.tridium.util.BSessionInfo" name="SessionInfo"/>
+<type class="com.tridium.util.BTempUnrestrictedFolder" name="TempUnrestrictedFolder"/>
+<type class="com.tridium.util.BIStationTheme" name="IStationTheme"/>
+<type class="com.tridium.security.BPermissionGroupInfo" name="PermissionGroupInfo"/>
+<type class="com.tridium.security.BISecurityService" name="ISecurityService"/>
+<type class="com.tridium.security.BISecurityInfoSource" name="ISecurityInfoSource"/>
+<type class="com.tridium.security.BSecurityInfo" name="SecurityInfo"/>
+<type class="javax.baja.security.BAliasedAes256PasswordEncoder" name="AliasedAes256PasswordEncoder">
+<agent>
+<on type="baja:Password"/>
+</agent>
+</type>
+<type class="javax.baja.security.BAbstractAes256PasswordEncoder" name="AbstractAes256PasswordEncoder"/>
+<type class="com.tridium.sys.license.BSMANotificationSettings" name="SMANotificationSettings"/>
+<type class="com.tridium.virtual.BUnresolvedVirtualHandler" name="UnresolvedVirtualHandler"/>
+</types>
+<permissions>
+<java-permissions type="all">
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${niagara.home}"/>
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${niagara.home}${/}-"/>
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${niagara.user.home}"/>
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${niagara.user.home}${/}/-"/>
+<java-permission class="java.util.logging.LoggingPermission" name="control"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.sun.util.logging.resources"/>
+<java-permission class="com.tridium.nre.security.NiagaraBasicPermission$AllBasicPermissions"/>
+<java-permission class="com.tridium.nre.security.KeyRingPermission" name="*"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.sun.reflect"/>
+<java-permission class="java.lang.RuntimePermission" name="getProtectionDomain"/>
+<java-permission class="java.lang.RuntimePermission" name="createClassLoader"/>
+<java-permission class="java.lang.RuntimePermission" name="setContextClassLoader"/>
+<java-permission class="java.lang.RuntimePermission" name="exitVM.*"/>
+<java-permission class="java.lang.RuntimePermission" name="loadLibrary.nre"/>
+<java-permission class="java.lang.RuntimePermission" name="setIO"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.sun.misc"/>
+<java-permission action="read,write" class="java.util.PropertyPermission" name="*"/>
+<java-permission class="java.net.NetPermission" name="getNetworkInformation"/>
+<java-permission class="java.lang.reflect.ReflectPermission" name="suppressAccessChecks"/>
+<java-permission action="read" class="java.util.PropertyPermission" name="*"/>
+<java-permission class="org.bouncycastle.crypto.CryptoServicesPermission" name="exportPrivateKey" action="[exportPrivateKey]"/>
+<java-permission class="com.tridium.nre.di.NreSupplierPermission" name="com.tridium.nre.security.ISecurityInitializer"/>
+<java-permission class="com.tridium.nre.di.NreInstancePermission" name="com.tridium.nre.security.ISecurityInitializer"/>
+<java-permission class="com.tridium.nre.security.NiagaraBasicPermission" name="GET_MANAGER"/>
+<java-permission class="com.tridium.nre.security.NiagaraBasicPermission" name="MODIFY_SESSION_IDS"/>
+<java-permission class="com.tridium.nre-security.NiagaraBasicPermission" name="GET_AUTHENTICATED_USER"/>
+</java-permissions>
+<java-permissions type="workbench">
+<java-permission action="delete" class="java.io.FilePermission" name="<<ALL FILES>>"/>
+<java-permission class="java.lang.RuntimePermission" name="modifyThread"/>
+<java-permission class="java.lang.RuntimePermission" name="modifyThreadGroup"/>
+<java-permission class="java.lang.RuntimePermission" name="getenv.*"/>
+<java-permission class="java.lang.RuntimePermission" name="getClassLoader"/>
+<java-permission class="java.awt.AWTPermission" name="accessClipboard"/>
+<java-permission class="java.awt.AWTPermission" name="showWindowWithoutWarningBanner"/>
+<java-permission class="java.net.NetPermission" name="specifyStreamHandler"/>
+<java-permission action="accept,connect,listen,resolve" class="com.tridium.nre.security.NiagaraSocketPermission" name="*:1-100000"/>
+<java-permission class="java.lang.RuntimePermission" name="exitVM.*"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.sun.util.logging.resources"/>
+<java-permission action="connect,resolve" class="com.tridium.nre.security.NiagaraSocketPermission" name="*:1-100000"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.sun.net.www.protocol.https"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.com.sun.javafx.scene.web"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.sun.awt"/>
+</java-permissions>
+<java-permissions type="station">
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.sun.misc"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.sun.security.provider"/>
+<java-permission class="java.lang.RuntimePermission" name="accessClassInPackage.*"/>
+<java-permission class="java.net.NetPermission" name="specifyStreamHandler"/>
+<java-permission class="javax.security.auth.AuthPermission" name="modifyPrincipals"/>
+<java-permission class="javax.security.auth.AuthPermission" name="setReadOnly"/>
+<java-permission action="read" class="java.io.FilePermission" name="<<ALL FILES>>"/>
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${/}mnt${/}crypt${/}wifi"/>
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${/}mnt${/}crypt${/}wifi${/}-"/>
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${protected.station.home}"/>
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${protected.station.home}${/}-"/>
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${niagara.alternative.archive.path}${/}history"/>
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${niagara.alternative.archive.path}${/}-"/>
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${niagara.alternative.archive.path}${/}alarm"/>
+<java-permission action="read,write,delete" class="java.io.FilePermission" name="${niagara.alternative.archive.path}${/}-"/>
+<java-permission class="java.lang.RuntimePermission" name="getenv.niagara_dev_home"/>
+<java-permission action="read,write" class="java.io.FilePermission" name="${niagara.user.home}${/}logging"/>
+<java-permission action="read,write" class="java.io.FilePermission" name="${niagara.user.home}${/}logging${/}-"/>
+<java-permission action="accept,connect,listen,resolve" class="com.tridium.nre.security.NiagaraSocketPermission" name="*:1-100000"/>
+<java-permission class="java.lang.RuntimePermission" name="setIO"/>
+<java-permission class="java.lang.RuntimePermission" name="modifyThread"/>
+<java-permission class="java.lang.RuntimePermission" name="modifyThreadGroup"/>
+<java-permission class="java.lang.RuntimePermission" name="shutdownHooks"/>
+<java-permission class="java.lang.RuntimePermission" name="getenv.NRE_CONSOLE"/>
+<java-permission class="java.security.SecurityPermission" name="getProperty.niagara.hsm.engine"/>
+<java-permission class="com.tridium.hsm.provider.HsmSigningPermission" name="*"/>
+</java-permissions>
+</permissions>
+</module>
