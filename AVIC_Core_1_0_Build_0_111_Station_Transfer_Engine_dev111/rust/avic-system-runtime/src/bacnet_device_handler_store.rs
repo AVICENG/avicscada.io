@@ -373,7 +373,7 @@ impl BacnetDeviceHandlerJournalStore {
         record.checksum = checksum(&record.payload)?;
         let mut bytes = serde_json::to_vec(&record)
             .map_err(|_| BacnetDeviceHandlerStoreError::CorruptRecord)?;
-        bytes.push(b'\\n');
+        bytes.push(b'\n');
         self.file.seek(SeekFrom::End(0)).and_then(|_| self.file.write_all(&bytes))
             .and_then(|_| self.file.sync_all()).map_err(|error| {
                 self.poisoned = true;
