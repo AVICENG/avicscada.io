@@ -31,6 +31,8 @@ pub enum TreeNodeKind {
     Station,
     NetworksFolder,
     Network,
+    BacnetNetwork,
+    BacnetDeviceFolder,
     BacnetManager,
     DriverInstance,
     Device,
@@ -64,6 +66,15 @@ pub enum ConfigState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TreeNode {
+    /// Exact Niagara component type established by source descriptors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub niagara_component_type_id: Option<String>,
+    /// All exact Niagara component/extension types composed on this node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub niagara_component_type_ids: Vec<String>,
+    /// Source-declared agent/on registrations; these are evidence, not actions or RBAC grants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub niagara_extensions: Vec<NiagaraTreeExtension>,
     pub node_id: String,
     pub parent_id: Option<String>,
     pub kind: TreeNodeKind,
@@ -79,6 +90,22 @@ pub struct TreeNode {
     pub project_revision: u64,
     pub config_state: ConfigState,
     pub capabilities: Vec<TreeCapability>,
+}
+
+
+/// A Niagara agent/on registration projected as read-only source evidence.
+/// It is not an executable AVIC command and grants no AVIC permission.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NiagaraTreeExtension {
+    pub stable_id: String,
+    pub module_id: String,
+    pub module_version: Option<String>,
+    pub manager_name: String,
+    pub class_name: Option<String>,
+    pub required_permissions: Option<String>,
+    pub source_path: Option<String>,
+    pub source_blob_sha: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -313,6 +340,9 @@ fn node(
         node_id,
         parent_id,
         kind,
+        niagara_component_type_id: None,
+        niagara_component_type_ids: Vec::new(),
+        niagara_extensions: Vec::new(),
         device_origin: None,
         protocol_address: None,
         display_name,
