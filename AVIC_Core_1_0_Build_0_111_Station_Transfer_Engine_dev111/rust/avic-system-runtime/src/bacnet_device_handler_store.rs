@@ -265,9 +265,15 @@ impl BacnetDeviceHandlerJournalStore {
             station_id: self.station_id.clone(), state: state.clone(),
             audit: audit.clone(), intent: intent.clone(), settled_intent_sequence: None,
         };
-        let sequence = self.sequence.checked_add(1)
+        let sequence = self
+            .sequence
+            .checked_add(1)
             .ok_or(BacnetDeviceHandlerStoreError::SequenceExhausted)?;
-        let mut record = Record { sequence, payload, checksum: String::new() };
+        let mut record = Record {
+            sequence,
+            payload,
+            checksum: String::new(),
+        };
         record.checksum = checksum(&record.payload)?;
         let mut bytes = serde_json::to_vec(&record)
             .map_err(|_| BacnetDeviceHandlerStoreError::CorruptRecord)?;
@@ -301,7 +307,8 @@ impl BacnetDeviceHandlerJournalStore {
     ) -> Result<(), BacnetDeviceHandlerStoreError> {
         if generation <= self.generation {
             return Err(BacnetDeviceHandlerStoreError::GenerationMismatch {
-                expected: self.generation.saturating_add(1), received: generation,
+                expected: self.generation.saturating_add(1),
+                received: generation,
             });
         }
         let mut next = self.state.clone();
@@ -310,27 +317,43 @@ impl BacnetDeviceHandlerJournalStore {
                 expected: self.generation.saturating_add(1), received: generation,
             })?;
         let payload = RecordPayload {
-            station_id: self.station_id.clone(), state: next.clone(),
-            audit: audit.clone(), intent: None, settled_intent_sequence: None,
+            station_id: self.station_id.clone(),
+            state: next.clone(),
+            audit: audit.clone(),
+            intent: None,
+            settled_intent_sequence: None,
         };
         if audit.generation != generation {
             return Err(BacnetDeviceHandlerStoreError::GenerationMismatch {
                 expected: generation, received: audit.generation,
             });
         }
-        let sequence = self.sequence.checked_add(1)
+        let sequence = self
+            .sequence
+            .checked_add(1)
             .ok_or(BacnetDeviceHandlerStoreError::SequenceExhausted)?;
-        let mut record = Record { sequence, payload, checksum: String::new() };
+        let mut record = Record {
+            sequence,
+            payload,
+            checksum: String::new(),
+        };
         record.checksum = checksum(&record.payload)?;
         let mut bytes = serde_json::to_vec(&record)
             .map_err(|_| BacnetDeviceHandlerStoreError::CorruptRecord)?;
         bytes.push(b'\n');
-        let current_len = self.file.metadata().map_err(|error| ioerr("metadata_settle", error))?.len();
+        let current_len = self
+            .file
+            .metadata()
+            .map_err(|error| ioerr("metadata_generation", error))?
+            .len();
         if current_len.saturating_add(bytes.len() as u64) > MAX_JOURNAL_BYTES {
             return Err(BacnetDeviceHandlerStoreError::JournalTooLarge);
         }
-        self.file.seek(SeekFrom::End(0)).and_then(|_| self.file.write_all(&bytes))
-            .and_then(|_| self.file.sync_all()).map_err(|error| {
+        self.file
+            .seek(SeekFrom::End(0))
+            .and_then(|_| self.file.write_all(&bytes))
+            .and_then(|_| self.file.sync_all())
+            .map_err(|error| {
                 self.poisoned = true;
                 ioerr("generation_sync", error)
             })?;
@@ -351,8 +374,14 @@ impl BacnetDeviceHandlerJournalStore {
         &mut self,
         intent_sequence: u64,
     ) -> Result<(), BacnetDeviceHandlerStoreError> {
-        if self.poisoned { return Err(BacnetDeviceHandlerStoreError::Poisoned); }
-        if !self.pending_intents.iter().any(|(sequence, _)| *sequence == intent_sequence) {
+        if self.poisoned {
+            return Err(BacnetDeviceHandlerStoreError::Poisoned);
+        }
+        if !self
+            .pending_intents
+            .iter()
+            .any(|(sequence, _)| *sequence == intent_sequence)
+        {
             return Err(BacnetDeviceHandlerStoreError::CorruptRecord);
         }
         let audit = BacnetDeviceAuditEvent {
@@ -383,11 +412,11 @@ impl BacnetDeviceHandlerJournalStore {
                 ioerr("settle_intent_sync", error)
             })?;
         self.sequence = sequence;
-        self.pending_intents.retain(|(pending, _)| *pending != intent_sequence);
+        self.pending_intents
+            .retain(|(pending, _)| *pending != intent_sequence);
         Ok(())
     }
 }
-
 
 #[cfg(test)]
 mod tests {
