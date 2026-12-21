@@ -420,7 +420,6 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
             activate_calls: activate_calls.clone(),
             release_after_prepare_timeout,
         }),
-        discovery_sink: None,
     };
 
     let mut supervisor = crate::WorkerSupervisor::new();
