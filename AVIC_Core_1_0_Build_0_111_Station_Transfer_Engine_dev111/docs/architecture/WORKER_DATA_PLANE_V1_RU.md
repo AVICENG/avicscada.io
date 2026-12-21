@@ -385,7 +385,7 @@ This is the first actual C-client ↔ Rust-endpoint integration test. It is Linu
 - Windows C client ↔ Rust `WorkerNamedPipeEndpoint` end-to-end acceptance now PASS: Rust CI builds the C helper with MSVC/CMake, starts it as a separate child process, binds the pipe to its real PID and TokenUser SID, receives telemetry, sends ACK, and verifies Point publication in StationRuntime.
 - Dedicated deployed Worker service-account/SID provisioning and Windows process DACL acceptance (including Host process token query rights under the final service accounts) remain pending.
 - No durable ACK receipt across Host restart, automatic reconnect/backoff policy, or real field-device acceptance.
-- Production BACnet/Modbus C Workers have not migrated; legacy stdio Host Control remains the active path. Never run both owners for the same Worker.
+- BACnet C Worker command/control requests still use legacy stdio Host Control; only telemetry and BACnet Server/COV application RPCs use the authenticated Worker Data Plane. This is a partial migration, not closure of the command path. Modbus TCP/RTU and all non-BACnet drivers are Rust-owned; no production Modbus C Worker belongs in the target architecture. The remaining BACnet gate is to migrate command/control without creating a second owner, then prove durable ACK receipts, reconnect/backoff and field-device acceptance.
 
 
 ### Windows C ↔ Rust end-to-end acceptance — PASS
