@@ -96,3 +96,17 @@
 - `tests/test_object_type_metadata.c` — `a96c5f1a9b9ffbe17749b7939612957eff8a99f2`.
 
 Целевой CMakeLists включает соответствующие test targets, RPM/Schedule plan sources и RPM fuzzer. Значит, эти тесты и реализации уже подключены в #285; перенос не требуется. Это проверка подключения в сборку, а не утверждение, что тесты прошли на текущем HEAD.
+
+
+## Проверка уникальных BACnet manager contracts из #270
+
+Дополнительно раскрыты исходники `niagara_point_manager_contract.rs`, `niagara_manager_contract.rs`, `bacnet_manager_contract.rs` и `station_tree_api.rs`.
+
+1. `niagara_point_manager_contract.rs` из #270 — смешанный BACnet + Modbus контракт. Его BACnet-часть (ASN tag mapping, PointLearn.toTypes ordering, binary Present_Value special case, array index > 0, полный ключ ObjectType/ObjectInstance/Property/ArrayIndex) уже реализована внутри канонического `bacnet_manager_contract.rs` в #285. Там же уже присутствуют Learn row defaults, identity match, default naming, facets и Point Manager columns. Поэтому переносить модуль целиком нельзя: это создаст второй контракт и вернёт Modbus semantics в BACnet-specific слой.
+2. `niagara_manager_contract.rs` из #270 — общий каталог manager facets/operations для нескольких протоколов. Каноническая ветка уже имеет более специализированный `bacnet_manager_contract.rs`, а Station Tree строит BACnet manager nodes через BACnet descriptors. Общий модуль не переносить в BACnet ветку.
+3. `bacnet_manager_contract.rs` #285 новее исходника #270 (201004 против 190078 символов); в #270 обнаружен старый одиночный `FILE_OWNER = BacnetFileFolder`, тогда как целевой контракт уже использует `FILE_OWNERS = [BacnetExportTable, BacnetExportFolder]` и расширенный Schedule export lifecycle. Сохранить целевую версию; не откатывать старую семантику.
+4. `station_tree_api.rs` #270 содержит отдельный тест `bacnet_devices_are_projected_under_protocol_network_and_device_folder`; его ключевые проверки уже присутствуют в #285 под новым тестом: BACnetNetwork component type, Device Manager node, Devices folder, BacnetPointDeviceExt, Point Manager и Niagara manager extensions. Перенос теста целиком не нужен.
+5. Единственный BACnet-named Rust файл из #270, которого нет в целевой ветке, — `bacnet_point_binding_contract.rs`. Он определяет отдельную модель `BacnetPointBinding` поверх `PointOwner::Physical::source_binding`. Это ранее выявленный дубликат: канонический Station Point уже использует `BacnetProxyExt` и его версионированное binding-представление. Файл намеренно не переносить и не подключать.
+6. `bacnet_port_contract.rs` и BACnet C fuzz/plan test files проверены по blob SHA: уже идентичны в #270 и #285.
+
+Итог этого прохода: новых BACnet реализаций для копирования из #270 не найдено. Все обнаруженные различия либо уже реализованы в более полном целевом контракте, либо являются дублирующей моделью/смешанным общепротокольным кодом. Сведение означает сохранить каноническую реализацию и зафиксировать исключённые дубли, а не механически увеличивать diff.
