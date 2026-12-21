@@ -784,7 +784,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
                 Duration::from_secs(3),
             ) {
                 Ok((_, header, count)) => {
-                    if header.kind == WorkerFrameKind::BacnetCovDeliveryRequest && count == 1 {
+                    if header.kind == WorkerFrameKind::AppRequest2 && count == 1 {
                         let observed = thread_dispatched.fetch_add(1, Ordering::AcqRel) + 1;
                         if observed <= 4 {
                             eprintln!(
