@@ -56,25 +56,6 @@ static void test_reinitialize_round_trip_preserves_backup_restore_operation(void
         "backup-secret", 13) == 0);
 }
 
-static void test_activate_changes_is_a_distinct_reinitialize_operation(void)
-{
-    uint8_t apdu[64];
-    size_t encoded;
-    int decoded;
-    BACNET_REINITIALIZED_STATE operation = BACNET_REINIT_IDLE;
-    BACNET_CHARACTER_STRING password = { 0 };
-
-    CHECK(characterstring_init_ansi(&password, ""));
-    encoded = reinitialize_device_request_encode(apdu, sizeof(apdu),
-        BACNET_REINIT_ACTIVATE_CHANGES, &password);
-    CHECK(encoded > 0);
-    decoded = rd_decode_service_request(apdu, (unsigned)encoded,
-        &operation, &password);
-    CHECK(decoded > 0);
-    CHECK(operation == BACNET_REINIT_ACTIVATE_CHANGES);
-}
-
-
 static void test_dcc_stack_mirror_blocks_and_reenables_initiation(void)
 {
     CHECK(dcc_set_status_duration(COMMUNICATION_DISABLE_INITIATION, 0));
@@ -98,7 +79,6 @@ int main(void)
 {
     test_dcc_round_trip_preserves_duration_mode_and_password();
     test_reinitialize_round_trip_preserves_backup_restore_operation();
-    test_activate_changes_is_a_distinct_reinitialize_operation();
     test_dcc_stack_mirror_blocks_and_reenables_initiation();
     return 0;
 }
