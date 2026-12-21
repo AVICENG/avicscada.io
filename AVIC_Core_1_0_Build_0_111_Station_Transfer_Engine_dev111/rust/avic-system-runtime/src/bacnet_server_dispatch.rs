@@ -712,7 +712,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                             encoded_value: value,
                         }),
                         Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
-                    }
+                    },
                     Err(error) => response(map_file_read_error(error)),
                 };
             }
