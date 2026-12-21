@@ -224,6 +224,9 @@ pub enum BacnetServerRpcOutcome {
     Abort {
         reason: u8,
     },
+    /// BACnet DCC fully disabled: standard requires silence for all services
+    /// except DeviceCommunicationControl and ReinitializeDevice.
+    Silence,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

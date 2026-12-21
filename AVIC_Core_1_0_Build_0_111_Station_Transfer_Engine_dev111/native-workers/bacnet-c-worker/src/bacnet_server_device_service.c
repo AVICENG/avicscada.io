@@ -91,6 +91,10 @@ static int encode_rpc_outcome(
         return 0;
     outcome = json_object_get(response, "outcome");
     if (json_is_string(outcome)
+        && strcmp(json_string_value(outcome), "silence") == 0) {
+        return 0;
+    }
+    if (json_is_string(outcome)
         && strcmp(json_string_value(outcome), "ack") == 0) {
         apdu[0] = PDU_TYPE_SIMPLE_ACK;
         apdu[1] = invoke_id;

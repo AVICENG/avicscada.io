@@ -113,6 +113,9 @@ static void handle_file_request(
     } else {
         outcome = json_object_get(rpc_response, "outcome");
         if (json_is_string(outcome)
+            && strcmp(json_string_value(outcome), "silence") == 0) {
+            encoded_length = 0;
+        } else if (json_is_string(outcome)
             && strcmp(json_string_value(outcome), "error") == 0) {
             json_t *class_value = json_object_get(rpc_response, "error_class");
             json_t *code_value = json_object_get(rpc_response, "error_code");

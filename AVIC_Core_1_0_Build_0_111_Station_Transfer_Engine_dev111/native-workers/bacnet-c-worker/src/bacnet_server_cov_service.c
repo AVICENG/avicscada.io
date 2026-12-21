@@ -131,7 +131,9 @@ static void handle_cov_subscribe(
         goto internal_error;
 
     outcome = json_object_get(response, "outcome");
-    if (json_is_string(outcome) && strcmp(json_string_value(outcome), "ack") == 0) {
+    if (json_is_string(outcome) && strcmp(json_string_value(outcome), "silence") == 0) {
+        response_length = 0;
+    } else if (json_is_string(outcome) && strcmp(json_string_value(outcome), "ack") == 0) {
         response_apdu[0] = PDU_TYPE_SIMPLE_ACK;
         response_apdu[1] = service_data->invoke_id;
         response_apdu[2] = service_choice;

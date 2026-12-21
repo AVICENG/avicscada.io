@@ -441,6 +441,36 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             });
         }
 
+        if let Some(handler) = self.device_handler.as_mut() {
+            let previous = handler.state.clone();
+            let now = match (handler.clock)() {
+                Ok(value) => value,
+                Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+            };
+            if handler.state.expire_communication_control(now) {
+                let event = device_audit_event(
+                    request,
+                    &principal,
+                    "device_communication_auto_enable",
+                    "accepted",
+                    "DCC duration elapsed; communications re-enabled".to_owned(),
+                );
+                if (handler.commit)(&principal, &handler.state, &event, None).is_err() {
+                    handler.state = previous;
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+            }
+            if !handler.state.communication.permits_communication()
+                && !matches!(
+                    request.service,
+                    BacnetServerRpcService::DeviceCommunicationControl
+                        | BacnetServerRpcService::ReinitializeDevice
+                )
+            {
+                return response(BacnetServerRpcOutcome::Silence);
+            }
+        }
+
         if matches!(
             request.service,
             BacnetServerRpcService::DeviceCommunicationControl
