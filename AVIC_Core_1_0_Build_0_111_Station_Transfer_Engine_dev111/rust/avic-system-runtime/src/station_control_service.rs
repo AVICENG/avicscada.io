@@ -1969,8 +1969,20 @@ mod tests {
             schedule_exports: BacnetScheduleExportTable::default(),
             history_exports: BacnetHistoryExportTable::default(),
         };
-        let commits = Arc::new(Mutex::new(Vec::new()));
-        let committed = Arc::clone(&commits);
+        use crate::bacnet_device_handler_store::BacnetDeviceHandlerJournalStore;
+        let journal_path = std::env::temp_dir().join(format!(
+            "avic-device-handler-owner-{}.journal",
+            std::process::id(),
+        ));
+        let _ = std::fs::remove_file(&journal_path);
+        let device_handler_store = Arc::new(Mutex::new(
+            BacnetDeviceHandlerJournalStore::open(
+                &journal_path,
+                &context.station_id,
+                context.generation,
+            )
+            .unwrap(),
+        ));
         let principal_station_id = context.station_id.clone();
         let principal_generation = context.generation;
         let principal_epoch = context.epoch;
@@ -1988,8 +2000,8 @@ mod tests {
             |_| Ok(()),
             |_, _| Ok(()),
         )
-        .with_device_handler(
-            BacnetDeviceHandlerState::new(context.generation),
+        .with_device_handler_journal(
+            Arc::clone(&device_handler_store),
             |_, _| Ok(()),
             |_, password| {
                 if password == Some("secret") {
@@ -1998,15 +2010,9 @@ mod tests {
                     Err("invalid DeviceCommunicationControl password".to_owned())
                 }
             },
-            move |state, event, intent| {
-                committed
-                    .lock()
-                    .unwrap()
-                    .push((state.clone(), event.clone(), intent));
-                Ok(())
-            },
             || Ok(1_000),
-        );
+        )
+        .unwrap();
 
         let mut runtime =
             StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
@@ -2067,23 +2073,19 @@ mod tests {
             response.outcome,
             BacnetServerRpcOutcome::Ack { .. }
         ));
-        let commits = commits.lock().unwrap();
-        assert_eq!(commits.len(), 1);
+        let persisted = device_handler_store.lock().unwrap();
         assert_eq!(
-            commits[0].0.communication,
+            persisted.state().communication,
             BacnetDeviceCommunicationState::DisableInitiation {
                 until_unix_ms: Some(301_000),
             }
         );
+        assert_eq!(persisted.pending_intents().len(), 1);
         assert_eq!(
-            commits[0].1.operation,
-            "device_communication_disable_initiation"
+            persisted.pending_intents()[0].1,
+            BacnetDeviceIntent::CommunicationControlChanged
         );
-        assert_eq!(
-            commits[0].2,
-            Some(BacnetDeviceIntent::CommunicationControlChanged)
-        );
-        drop(commits);
+        drop(persisted);
 
         crate::host_control::StationRuntimeControlClient::revoke_binding(
             &adapter,
