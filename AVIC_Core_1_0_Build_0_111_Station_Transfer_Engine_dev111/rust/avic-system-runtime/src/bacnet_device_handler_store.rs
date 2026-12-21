@@ -534,6 +534,7 @@ mod tests {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed),
         ));
+        let _ = fs::remove_dir_all(&directory);
         fs::create_dir(&directory).unwrap();
         #[cfg(unix)]
         {
