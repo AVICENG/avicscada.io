@@ -491,7 +491,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             if (handler.commit)(
                 &handler.state,
                 &event,
-                Some(BacnetDeviceIntent::CommunicationControlChanged),
+                None,
             )
             .is_err()
             {
@@ -1164,7 +1164,7 @@ fn dispatch_device_handler(
                     Ok(())
                 },
             );
-            intent = Some(BacnetDeviceIntent::CommunicationControlChanged);
+            intent = None;
         }
         BacnetServerRpcService::ReinitializeDevice => {
             let decoded = match serde_json::from_value::<ReinitializeDeviceApduRequest>(
@@ -1696,7 +1696,7 @@ mod tests {
         assert_eq!(commits.len(), 1);
         assert_eq!(
             commits[0].2,
-            Some(BacnetDeviceIntent::CommunicationControlChanged)
+            None
         );
         assert_eq!(commits[0].1, "device_communication_disable_initiation");
     }
