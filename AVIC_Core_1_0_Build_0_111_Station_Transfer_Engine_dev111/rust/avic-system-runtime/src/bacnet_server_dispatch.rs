@@ -1614,8 +1614,13 @@ mod tests {
             &device_handler_test_principal(),
         );
 
-        assert!(matches!(response.outcome, BacnetServerRpcOutcome::Ack { .. }));
-        assert!(!runtime.bacnet_device_communication_state().permits_initiation());
+        assert!(matches!(
+            response.outcome,
+            BacnetServerRpcOutcome::Ack { .. }
+        ));
+        assert!(!runtime
+            .bacnet_device_communication_state()
+            .permits_initiation());
         let commits = commits.lock().unwrap();
         assert_eq!(commits.len(), 1);
         assert_eq!(
@@ -1651,16 +1656,17 @@ mod tests {
             &device_handler_test_principal(),
         );
 
-        assert_eq!(response.outcome, BacnetServerRpcOutcome::Abort { reason: 0 });
+        assert_eq!(
+            response.outcome,
+            BacnetServerRpcOutcome::Abort { reason: 0 }
+        );
         assert_eq!(
             handler.state.communication,
             avic_engineering_core::bacnet_server_device::BacnetDeviceCommunicationState::Enabled
         );
-        assert!(
-            runtime
-                .bacnet_device_communication_state()
-                .permits_initiation()
-        );
+        assert!(runtime
+            .bacnet_device_communication_state()
+            .permits_initiation());
     }
 
     #[test]
@@ -1694,7 +1700,10 @@ mod tests {
             &device_handler_test_principal(),
         );
 
-        assert!(matches!(response.outcome, BacnetServerRpcOutcome::Ack { .. }));
+        assert!(matches!(
+            response.outcome,
+            BacnetServerRpcOutcome::Ack { .. }
+        ));
         assert!(matches!(
             handler.state.backup_restore,
             avic_engineering_core::bacnet_server_device::BacnetBackupRestorePhase::BackupStarted { .. }
@@ -1704,5 +1713,4 @@ mod tests {
             &[Some(BacnetDeviceIntent::BeginBackup)]
         );
     }
-
 }
