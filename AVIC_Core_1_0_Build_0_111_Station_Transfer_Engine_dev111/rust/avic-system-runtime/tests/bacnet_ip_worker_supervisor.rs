@@ -292,6 +292,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     use avic_system_runtime::station_control_service::{
         HostStationRuntimeControlAdapter, StationMonotonicClock, StationRuntimeControlService,
     };
+    use avic_system_runtime::station_runtime::StationRuntime;
     use avic_system_runtime::worker_contract::WorkerFrameKind;
     use avic_system_runtime::worker_uds::{PeerIdentity, WorkerUdsEndpoint};
     use std::fs::OpenOptions;
