@@ -131,6 +131,7 @@ pub enum AdmissionStage {
 pub enum AdmissionDenial {
     InvalidRequest,
     LeaseMissing,
+    LeaseMalformed,
     LeaseRevoked,
     LeaseExpired,
     LeasePrincipalMismatch,
@@ -198,6 +199,14 @@ pub fn admit_command(
         Some(lease) => lease,
         None => return deny(AdmissionStage::Lease, AdmissionDenial::LeaseMissing),
     };
+    if lease.lease_id.trim().is_empty()
+        || lease.principal_id.trim().is_empty()
+        || lease.station_id.trim().is_empty()
+        || lease.point_scope.is_empty()
+        || lease.operations.is_empty()
+    {
+        return deny(AdmissionStage::Lease, AdmissionDenial::LeaseMalformed);
+    }
     if lease.revoked {
         return deny(AdmissionStage::Lease, AdmissionDenial::LeaseRevoked);
     }
@@ -216,7 +225,7 @@ pub fn admit_command(
     if !lease.operations.contains(&request.operation) {
         return deny(AdmissionStage::Lease, AdmissionDenial::LeaseOperationDenied);
     }
-    if request.deadline_ns <= now_ns {
+    if request.deadline_ns <= now_ns || request.deadline_ns > lease.expires_at_ns {
         return deny(AdmissionStage::Lease, AdmissionDenial::DeadlineExpired);
     }
 
@@ -381,6 +390,25 @@ mod tests {
         assert_eq!(admitted.lease_id, "lease-001");
         assert_eq!(admitted.generation, 9);
         assert_eq!(admitted.fencing_epoch, 4);
+    }
+
+    #[test]
+    fn rejects_malformed_lease_and_command_deadline_outliving_lease() {
+        let (request, mut lease, arbitration, point) = fixture();
+        lease.lease_id.clear();
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10)
+                .unwrap_err().reason,
+            AdmissionDenial::LeaseMalformed
+        );
+
+        let (mut request, lease, arbitration, point) = fixture();
+        request.deadline_ns = lease.expires_at_ns + 1;
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10)
+                .unwrap_err().reason,
+            AdmissionDenial::DeadlineExpired
+        );
     }
 
     #[test]
