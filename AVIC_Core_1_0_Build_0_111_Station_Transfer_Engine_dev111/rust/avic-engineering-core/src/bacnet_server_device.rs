@@ -418,10 +418,7 @@ impl BacnetDeviceHandlerState {
                 // Niagara acknowledges EndRestore before the asynchronous
                 // StartRestore task has created its File object, but does not
                 // finish the restore session until that object exists.
-                (
-                    self.backup_restore.clone(),
-                    BacnetDeviceIntent::None,
-                )
+                (self.backup_restore.clone(), BacnetDeviceIntent::None)
             }
             (
                 BacnetBackupRestorePhase::RestoreStarted {
