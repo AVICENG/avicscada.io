@@ -696,12 +696,19 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     }
                 }
                 return match read_file(&self.device, &snapshot, file_request) {
-                    Ok(ack) => match serde_json::to_value(ack) {
-                        Ok(value) => response(BacnetServerRpcOutcome::Ack {
-                            encoded_value: value,
-                        }),
-                        Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
-                    },
+                    Ok(ack) => {
+                        if let Some(handler) = self.device_handler.as_mut() {
+                            if note_backup_file_communication(handler, request, &principal).is_err() {
+                                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                            }
+                        }
+                        match serde_json::to_value(ack) {
+                            Ok(value) => response(BacnetServerRpcOutcome::Ack {
+                                encoded_value: value,
+                            }),
+                            Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                        }
+                    }
                     Err(error) => response(map_file_read_error(error)),
                 };
             }
