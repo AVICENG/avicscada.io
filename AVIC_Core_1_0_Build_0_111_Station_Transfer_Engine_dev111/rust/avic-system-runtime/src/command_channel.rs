@@ -227,12 +227,12 @@ impl CommandDispatchFrame {
                 let value_matches_object = match (object_type, value) {
                     (1 | 2, BacnetWriteValue::Real(value)) => value.is_finite(),
                     (4 | 5, BacnetWriteValue::Boolean(_)) => true,
-                    (14 | 19, BacnetWriteValue::Enumerated(_)) => true,
+                    (14 | 19, BacnetWriteValue::Enumerated(value)) => *value > 0,
                     (1 | 2 | 4 | 5 | 14 | 19, BacnetWriteValue::Null) => true,
                     _ => false,
                 };
-                if *device_instance > 4_194_303
-                    || *object_instance > 4_194_303
+                if *device_instance > 4_194_302
+                    || *object_instance > 4_194_302
                     || !matches!(*object_type, 1 | 2 | 4 | 5 | 14 | 19)
                     || *property_id != 85
                     || array_index.is_some()
@@ -586,6 +586,22 @@ mod tests {
             array_index: None,
             priority: 8,
             value: BacnetWriteValue::Unsigned(2),
+        });
+        assert_eq!(
+            f.validate(&binding(), 100),
+            Err(CommandChannelError::InvalidBacnetWrite)
+        );
+    }
+    #[test]
+    fn bacnet_multistate_present_value_rejects_zero_state() {
+        let f = frame(ProtocolWrite::BacnetWriteProperty {
+            device_instance: 10,
+            object_type: 19,
+            object_instance: 3,
+            property_id: 85,
+            array_index: None,
+            priority: 8,
+            value: BacnetWriteValue::Enumerated(0),
         });
         assert_eq!(
             f.validate(&binding(), 100),
