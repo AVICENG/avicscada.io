@@ -260,16 +260,16 @@ mod tests {
 
     #[test]
     fn accepts_monotonic_sequence_and_reports_gaps() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
         assert_eq!(
-            guard.accept(&frame("bacnet-a", 7, 1)),
+            guard.accept(&frame("worker-a", 7, 1)),
             Ok(SequenceAcceptance {
                 gap: None,
                 duplicate: false
             })
         );
         assert_eq!(
-            guard.accept(&frame("bacnet-a", 7, 4)),
+            guard.accept(&frame("worker-a", 7, 4)),
             Ok(SequenceAcceptance {
                 gap: Some(SequenceGap {
                     first_missing: 2,
@@ -296,9 +296,9 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_and_out_of_order_frames() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
-        guard.accept(&frame("bacnet-a", 7, 3)).unwrap();
-        let mut changed_retry = frame("bacnet-a", 7, 3);
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        guard.accept(&frame("worker-a", 7, 3)).unwrap();
+        let mut changed_retry = frame("worker-a", 7, 3);
         changed_retry.correlation_id = 9999;
         assert_eq!(
             guard.accept(&changed_retry),
@@ -308,15 +308,15 @@ mod tests {
             })
         );
         assert!(matches!(
-            guard.accept(&frame("bacnet-a", 7, 2)),
+            guard.accept(&frame("worker-a", 7, 2)),
             Err(WorkerSessionError::ReplayOrOutOfOrder { .. })
         ));
     }
 
     #[test]
     fn exact_retry_of_last_telemetry_frame_is_idempotently_accepted() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
-        let mut original = frame("bacnet-a", 7, 1);
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        let mut original = frame("worker-a", 7, 1);
         original.correlation_id = 9001;
         let payload = br#"{"items":[{"point_id":"AI-1","value":21.5}]}"#;
         assert_eq!(
@@ -344,7 +344,7 @@ mod tests {
             guard.preview_with_payload(&original, br#"{"items":[]}"#),
             Err(WorkerSessionError::CorrelationIdPayloadMismatch)
         );
-        let mut reused_correlation = frame("bacnet-a", 7, 1);
+        let mut reused_correlation = frame("worker-a", 7, 1);
         reused_correlation.correlation_id = 9002;
         assert!(matches!(
             guard.preview_with_payload(&reused_correlation, payload),
@@ -357,8 +357,8 @@ mod tests {
 
     #[test]
     fn accepts_station_cov_delivery_rpc_with_monotonic_sequence_and_rejects_replay() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
-        let mut first = frame("bacnet-a", 7, 1);
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        let mut first = frame("worker-a", 7, 1);
         first.kind = WorkerFrameKind::AppRequest2;
         assert_eq!(
             guard.accept(&first),
@@ -367,7 +367,7 @@ mod tests {
                 duplicate: false,
             })
         );
-        let mut second = frame("bacnet-a", 7, 2);
+        let mut second = frame("worker-a", 7, 2);
         second.kind = WorkerFrameKind::AppRequest2;
         assert_eq!(
             guard.accept(&second),
@@ -388,8 +388,8 @@ mod tests {
 
     #[test]
     fn rejects_non_telemetry_frames_before_sequence_mutation() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
-        let mut ready = frame("bacnet-a", 7, 1);
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        let mut ready = frame("worker-a", 7, 1);
         ready.kind = WorkerFrameKind::Ready;
         assert_eq!(
             guard.accept(&ready),
@@ -401,13 +401,13 @@ mod tests {
 
     #[test]
     fn rejects_wrong_worker_and_stale_generation() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
         assert!(matches!(
-            guard.accept(&frame("modbus-b", 7, 1)),
+            guard.accept(&frame("worker-b", 7, 1)),
             Err(WorkerSessionError::WorkerIdentityMismatch { .. })
         ));
         assert_eq!(
-            guard.accept(&frame("bacnet-a", 6, 1)),
+            guard.accept(&frame("worker-a", 6, 1)),
             Err(WorkerSessionError::StaleGeneration {
                 expected: 7,
                 actual: 6
@@ -417,8 +417,8 @@ mod tests {
 
     #[test]
     fn generation_advance_resets_sequence_and_fences_old_frames() {
-        let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
-        guard.accept(&frame("bacnet-a", 7, 12)).unwrap();
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        guard.accept(&frame("worker-a", 7, 12)).unwrap();
         guard.advance_generation(8).unwrap();
         assert_eq!(guard.last_sequence(), 0);
         assert_eq!(guard.diagnostics().generation, 8);
@@ -426,11 +426,11 @@ mod tests {
         assert_eq!(guard.diagnostics().frame_gap_events, 0);
         assert_eq!(guard.diagnostics().last_gap, None);
         assert!(matches!(
-            guard.accept(&frame("bacnet-a", 7, 13)),
+            guard.accept(&frame("worker-a", 7, 13)),
             Err(WorkerSessionError::StaleGeneration { .. })
         ));
         assert_eq!(
-            guard.accept(&frame("bacnet-a", 8, 1)),
+            guard.accept(&frame("worker-a", 8, 1)),
             Ok(SequenceAcceptance {
                 gap: None,
                 duplicate: false,
