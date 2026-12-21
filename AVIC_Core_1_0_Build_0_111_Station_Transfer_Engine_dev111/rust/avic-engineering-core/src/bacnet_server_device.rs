@@ -910,7 +910,12 @@ mod tests {
             ),
             Ok(BacnetDeviceIntent::BeginRestore)
         );
+        assert!(state.set_backup_file_id(Some(BacnetObjectId {
+            object_type: 10,
+            instance: 4,
+        })));
         state.activate_generation(8).unwrap();
+        assert!(state.backup_file_id.is_none());
         assert_eq!(
             state.reinitialize(
                 BacnetDeviceRequestContext {
