@@ -58,6 +58,11 @@ pub struct BacnetCovDeliveryQueue {
     /// cannot inherit an old endpoint's failure backoff.
     #[serde(default)]
     retry_state: BTreeMap<String, BacnetCovRetryState>,
+    /// Bounded idempotency receipts for settlement retries after a lost RPC reply.
+    #[serde(default)]
+    terminal_deliveries: BTreeMap<u64, BacnetCovTerminalDelivery>,
+    #[serde(default)]
+    terminal_order: VecDeque<u64>,
     next_delivery_id: u64,
 }
 
@@ -68,6 +73,21 @@ struct BacnetCovRetryState {
     not_before_ms: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetCovSettlement {
+    Complete,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetCovTerminalDelivery {
+    station_generation: u64,
+    settlement: BacnetCovSettlement,
+}
+
+const MAX_TERMINAL_DELIVERIES: usize = 4_096;
 const BACNET_COV_RETRY_INITIAL_MS: u64 = 25;
 const BACNET_COV_RETRY_MAX_MS: u64 = 5_000;
 
@@ -101,6 +121,8 @@ impl Default for BacnetCovDeliveryQueue {
             queues: BTreeMap::new(),
             in_flight: BTreeMap::new(),
             retry_state: BTreeMap::new(),
+            terminal_deliveries: BTreeMap::new(),
+            terminal_order: VecDeque::new(),
             next_delivery_id: 1,
         }
     }
@@ -116,6 +138,8 @@ impl BacnetCovDeliveryQueue {
             queues: BTreeMap::new(),
             in_flight: BTreeMap::new(),
             retry_state: BTreeMap::new(),
+            terminal_deliveries: BTreeMap::new(),
+            terminal_order: VecDeque::new(),
             next_delivery_id: 1,
         })
     }
@@ -258,6 +282,32 @@ impl BacnetCovDeliveryQueue {
 
     /// Return a claimed item to pending after a failed send. The retry delay is
     /// supplied by Station policy; the candidate and source revision are preserved.
+    fn remember_terminal(
+        &mut self,
+        delivery_id: u64,
+        station_generation: u64,
+        settlement: BacnetCovSettlement,
+    ) {
+        self.terminal_deliveries.insert(
+            delivery_id,
+            BacnetCovTerminalDelivery { station_generation, settlement },
+        );
+        self.terminal_order.push_back(delivery_id);
+        while self.terminal_order.len() > MAX_TERMINAL_DELIVERIES {
+            if let Some(expired) = self.terminal_order.pop_front() {
+                self.terminal_deliveries.remove(&expired);
+            }
+        }
+    }
+
+    /// Return the bounded terminal receipt for a delivery ID. StationRuntime
+    /// checks its generation and settlement action before acknowledging a retry.
+    pub fn terminal_outcome(&self, delivery_id: u64) -> Option<(u64, BacnetCovSettlement)> {
+        self.terminal_deliveries
+            .get(&delivery_id)
+            .map(|receipt| (receipt.station_generation, receipt.settlement))
+    }
+
     pub fn return_failed(
         &mut self,
         delivery_id: u64,
@@ -284,6 +334,7 @@ impl BacnetCovDeliveryQueue {
             queue.push_back(lease.candidate.clone());
         }
         let retry_key = Self::retry_key(&lease.candidate);
+        self.remember_terminal(delivery_id, lease.candidate.station_generation, BacnetCovSettlement::Failed);
         let attempts = lease.attempt;
         let shift = attempts.saturating_sub(1).min(16);
         let delay = BACNET_COV_RETRY_INITIAL_MS
@@ -303,6 +354,7 @@ impl BacnetCovDeliveryQueue {
     pub fn complete(&mut self, delivery_id: u64) -> Option<BacnetCovDeliveryCandidate> {
         let lease = self.in_flight.remove(&delivery_id)?;
         self.retry_state.remove(&Self::retry_key(&lease.candidate));
+        self.remember_terminal(delivery_id, lease.candidate.station_generation, BacnetCovSettlement::Complete);
         Some(lease.candidate)
     }
 
@@ -388,6 +440,10 @@ impl BacnetCovDeliveryQueue {
             .collect();
         self.retry_state
             .retain(|key, _| active_retry_keys.contains(key));
+        self.terminal_deliveries
+            .retain(|_, receipt| receipt.station_generation == active_generation);
+        self.terminal_order
+            .retain(|id| self.terminal_deliveries.contains_key(id));
         removed
     }
 
@@ -407,6 +463,15 @@ impl BacnetCovDeliveryQueue {
             .collect();
         if self.max_queue_size_per_endpoint == 0
             || self.next_delivery_id == 0
+            || self.terminal_order.len() > MAX_TERMINAL_DELIVERIES
+            || self.terminal_order.iter().copied().collect::<BTreeSet<_>>().len()
+                != self.terminal_order.len()
+            || self.terminal_order.iter().any(|id| {
+                *id == 0 || *id >= self.next_delivery_id || !self.terminal_deliveries.contains_key(id)
+            })
+            || self.terminal_deliveries.iter().any(|(id, receipt)| {
+                *id == 0 || *id >= self.next_delivery_id || receipt.station_generation == 0
+            })
             || self.in_flight.iter().any(|(id, lease)| {
                 *id != lease.delivery_id
                     || *id == 0
