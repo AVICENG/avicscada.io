@@ -1156,7 +1156,7 @@ mod tests {
             exception_events: vec![],
             reference_list: None,
         });
-        let manager_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a/manager/bacnet-schedule-import";
+        let manager_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/devices/device/device-a/manager/bacnet-schedule-import";
         let children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
@@ -1215,7 +1215,7 @@ mod tests {
     fn bacnet_device_projects_only_its_extension_managers() {
         let project = project_fixture();
         let station = station_fixture();
-        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
+        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/devices/device/device-a";
         let children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
@@ -1335,7 +1335,7 @@ mod tests {
     fn physical_virtual_and_derived_points_keep_one_canonical_identity() {
         let project = project_fixture();
         let station = station_fixture();
-        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
+        let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/devices/device/device-a";
         let device_points = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
