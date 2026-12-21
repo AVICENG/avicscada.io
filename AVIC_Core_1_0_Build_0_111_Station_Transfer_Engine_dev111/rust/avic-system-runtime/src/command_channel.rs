@@ -565,6 +565,22 @@ mod tests {
         );
     }
     #[test]
+    fn bacnet_null_is_a_valid_priority_array_relinquish_value() {
+        let f = frame(ProtocolWrite::BacnetWriteProperty {
+            device_instance: 10,
+            object_type: 2,
+            object_instance: 3,
+            property_id: 85,
+            array_index: None,
+            priority: 8,
+            value: BacnetWriteValue::Null,
+        });
+        assert_eq!(f.validate(&binding(), 100), Ok(()));
+        let encoded = f.encode().unwrap();
+        let decoded = CommandDispatchFrame::decode(&encoded).unwrap();
+        assert_eq!(decoded, f);
+    }
+    #[test]
     fn stale_deadline_and_wrong_generation_fail_closed() {
         let f = frame(ProtocolWrite::Modbus {
             unit_id: 1,
