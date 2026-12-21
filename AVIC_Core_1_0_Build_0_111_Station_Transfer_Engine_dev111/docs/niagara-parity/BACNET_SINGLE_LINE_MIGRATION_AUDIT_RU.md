@@ -70,3 +70,17 @@
 Итог: отсутствие перечисленных файлов в списке изменённых файлов PR #285 не означает отсутствие их в целевой ветке. Все шесть проверенных компонентов уже присутствуют; копирование из #270 создало бы дубли или откатило бы более новую конфигурацию.
 
 В #270 также есть 51 путь, которого нет в списке файлов PR #285. Это не список недостающих BACnet функций: туда входят общие файлы, KNX/SNMP/Modbus и файлы, унаследованные базовой веткой #271. Каждый кандидат должен быть проверен по содержимому и Niagara BACnet семантике до переноса. Следующий предметный проход — BACnet-only Navigator/HTML5 actions и тесты; generic protocol contracts и чужие драйверы не переносить.
+
+
+## Повторная сверка Niagara Navigator / HTML5 (#270 → #285)
+
+Сопоставлен `web/engineering-tree/tree.js` по содержимому:
+
+- #270: blob `6e7383ed917492c6c0ab35fb6d025e72272a6aa1`, около 36 KB; содержит общий discovery flow, но только несколько BACnet-специфичных упоминаний.
+- #285: blob `a8730d39d4c9700b04d95faeff5ef42f3fafbbb5`, около 138 KB; содержит BACnet Device Manager / Point Manager, Discover, Learn, facets, ARRAY→ELEMENT, Priority_Array, пакетный импорт в Station, Schedule/Calendar и WriteProperty с ACK + удалённым readback.
+
+Решение: старый `tree.js` из #270 не переносить. Это не пропущенная часть, а более ранняя и существенно менее полная версия. Каноническая UI-реализация остаётся в #285; дальше проверять её по Niagara manager lifecycle и acceptance tests, не создавать второй Navigator или второй Learn flow.
+
+## CI после аудиторского коммита
+
+Для коммита `f86f0d540bf6c4d8c603d571f2000b5e4e579d35` созданы exact-commit PR workflows. На момент проверки: Architecture Gate — PASS; Rust-only Release Guard — PASS; HTML5 Engineering Tree, BACnet/IP C Worker, Rust Supervisor, Worker Data Plane и Modbus/KNX jobs — ещё выполняются. Это статус на момент проверки, не итоговый PASS.
