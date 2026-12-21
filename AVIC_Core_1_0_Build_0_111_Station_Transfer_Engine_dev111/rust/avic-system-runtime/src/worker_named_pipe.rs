@@ -351,8 +351,8 @@ impl WorkerNamedPipeEndpoint {
                 || !matches!(
                     parsed.kind,
                     WorkerFrameKind::TelemetryBatch
-                        | WorkerFrameKind::BacnetServerRequest
-                        | WorkerFrameKind::BacnetCovDeliveryRequest
+                        | WorkerFrameKind::AppRequest1
+                        | WorkerFrameKind::AppRequest2
                 )
             {
                 write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 2, deadline)?;
@@ -448,7 +448,7 @@ impl WorkerNamedPipeEndpoint {
                 return Ok((actual_pid, parsed, acceptance, count));
             }
 
-            if parsed.kind == WorkerFrameKind::BacnetCovDeliveryRequest {
+            if parsed.kind == WorkerFrameKind::AppRequest2 {
                 if acceptance.duplicate {
                     write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
                     return Err(io::Error::new(
@@ -456,7 +456,7 @@ impl WorkerNamedPipeEndpoint {
                         "duplicate BACnet COV delivery RPC rejected",
                     ));
                 }
-                let request: crate::bacnet_server_rpc::BacnetCovDeliveryRequest =
+                let request: crate::bacnet_server_rpc::AppRequest2 =
                     serde_json::from_slice(payload).map_err(|error| {
                         io::Error::new(io::ErrorKind::InvalidData, error.to_string())
                     })?;
@@ -512,7 +512,7 @@ impl WorkerNamedPipeEndpoint {
                         None
                     }
                 };
-                let response = crate::bacnet_server_rpc::BacnetCovDeliveryResponse {
+                let response = crate::bacnet_server_rpc::AppResponse2 {
                     schema_version:
                         crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
                     rpc_id: request.rpc_id.clone(),
@@ -539,7 +539,7 @@ impl WorkerNamedPipeEndpoint {
                 reply[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
                 reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
                 reply[10..12].copy_from_slice(
-                    &(WorkerFrameKind::BacnetCovDeliveryResponse as u16).to_be_bytes(),
+                    &(WorkerFrameKind::AppResponse2 as u16).to_be_bytes(),
                 );
                 reply[16..20].copy_from_slice(&(response_payload.len() as u32).to_be_bytes());
                 reply[20..20 + parsed.worker_id.len()].copy_from_slice(parsed.worker_id.as_bytes());
@@ -606,7 +606,7 @@ impl WorkerNamedPipeEndpoint {
             reply[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
             reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
             reply[10..12]
-                .copy_from_slice(&(WorkerFrameKind::BacnetServerResponse as u16).to_be_bytes());
+                .copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
             reply[16..20].copy_from_slice(&(response_payload.len() as u32).to_be_bytes());
             reply[20..20 + parsed.worker_id.len()].copy_from_slice(parsed.worker_id.as_bytes());
             reply[84..92].copy_from_slice(&parsed.station_generation.to_be_bytes());
