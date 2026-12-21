@@ -225,7 +225,7 @@ async function resolveBacnetDeviceContext(managerNode) {
   }
   const deviceMatch=deviceNode.protocol_address.match(/^(?:device:|.*\/device-instance\/)(\d+)$/);
   const driverMatch=(deviceNode.parent_id||"").match(
-    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)\/devices$/
   );
   if(!deviceMatch || !driverMatch) {
     throw new Error("Не удалось определить BACnet Device Instance и Driver из Station-дерева.");
