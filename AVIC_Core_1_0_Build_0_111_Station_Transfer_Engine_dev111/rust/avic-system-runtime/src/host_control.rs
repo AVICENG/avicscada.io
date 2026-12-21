@@ -588,13 +588,16 @@ pub trait DiscoveryObservationSink: Send + Sync {
 
 /// Production sink backed by the canonical transactional Engineering Store.
 pub struct TransactionalDiscoveryObservationSink {
-    store: Arc<avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore>,
+    store:
+        Arc<avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore>,
     registry: Arc<avic_engineering_core::BlockTypeRegistry>,
 }
 
 impl TransactionalDiscoveryObservationSink {
     pub fn new(
-        store: Arc<avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore>,
+        store: Arc<
+            avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore,
+        >,
         registry: Arc<avic_engineering_core::BlockTypeRegistry>,
     ) -> Self {
         Self { store, registry }
