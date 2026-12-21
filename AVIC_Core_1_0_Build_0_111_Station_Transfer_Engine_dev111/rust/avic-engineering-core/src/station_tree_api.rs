@@ -1053,52 +1053,66 @@ mod tests {
     }
 
     #[test]
-    fn bacnet_device_manager_is_projected_under_its_network_from_manifest_protocol() {
+    fn bacnet_network_uses_niagara_protocol_tree_and_source_manager_bindings() {
         let project = project_fixture();
         let station = station_fixture();
-        let network_id = "application/scada-a/station/station-a/networks/network/network-a";
+        let networks_id = "application/scada-a/station/station-a/networks";
         let children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
-            &TreeQuery {
-                parent_id: network_id.into(),
-                offset: 0,
-                limit: 20,
-            },
-        )
-        .unwrap();
-        let manager = children
-            .nodes
-            .iter()
-            .find(|node| node.kind == TreeNodeKind::BacnetManager)
-            .expect("BACnet network must expose its Niagara Device Manager");
-        let driver = children
-            .nodes
-            .iter()
-            .find(|node| node.kind == TreeNodeKind::DriverInstance)
-            .expect("BACnet network must expose its canonical Driver node");
-        let driver_children = children_with_station_resources(
+            &TreeQuery { parent_id: networks_id.into(), offset: 0, limit: 20 },
+        ).unwrap();
+        let bacnet_network = children.nodes.iter()
+            .find(|node| node.kind == TreeNodeKind::BacnetNetwork)
+            .expect("Niagara exposes BACnetNetwork directly under Station/Networks");
+        let network_id = "application/scada-a/station/station-a/networks/network/network-a";
+        let expected_driver_id = format!("{network_id}/driver/driver-a");
+        assert_eq!(bacnet_network.node_id, expected_driver_id);
+        assert_eq!(bacnet_network.parent_id.as_deref(), Some(networks_id));
+        assert_eq!(bacnet_network.niagara_component_type_id.as_deref(), Some("bacnet:BacnetNetwork"));
+        assert!(bacnet_network.niagara_component_type_ids.contains(&"bacnet:BacnetNetwork".to_owned()));
+        let network_manager = bacnet_network.niagara_extensions.iter()
+            .map(|extension| extension.manager_name.as_str()).collect::<Vec<_>>();
+        assert!(network_manager.contains(&"BacnetDeviceManager"));
+        assert!(network_manager.contains(&"BacnetDeviceUxManager"));
+
+        let network_children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
-            &TreeQuery {
-                parent_id: driver.node_id.clone(),
-                offset: 0,
-                limit: 20,
-            },
-        )
-        .unwrap();
-        let device = driver_children
-            .nodes
-            .iter()
+            &TreeQuery { parent_id: bacnet_network.node_id.clone(), offset: 0, limit: 20 },
+        ).unwrap();
+        let manager = network_children.nodes.iter()
+            .find(|node| node.kind == TreeNodeKind::BacnetManager)
+            .expect("AVIC manager command entry must be attached to the canonical BACnetNetwork");
+        assert_eq!(manager.node_id, format!("{expected_driver_id}/manager/bacnet-device-manager"));
+        let folder = network_children.nodes.iter()
+            .find(|node| node.kind == TreeNodeKind::BacnetDeviceFolder)
+            .expect("Niagara BACnetNetwork must expose its Devices folder");
+        assert_eq!(folder.display_name, "Devices");
+        assert_eq!(folder.parent_id.as_deref(), Some(expected_driver_id.as_str()));
+        assert!(folder.niagara_component_type_ids.contains(&"bacnet:BacnetDeviceFolder".to_owned()));
+        assert!(folder.niagara_component_type_ids.contains(&"bacnet:BacnetConfigFolder".to_owned()));
+        let folder_managers = folder.niagara_extensions.iter()
+            .map(|extension| extension.manager_name.as_str()).collect::<Vec<_>>();
+        assert!(folder_managers.contains(&"BacnetDeviceManager"));
+        assert!(folder_managers.contains(&"BacnetConfigManager"));
+
+        let devices = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery { parent_id: folder.node_id.clone(), offset: 0, limit: 20 },
+        ).unwrap();
+        let device = devices.nodes.iter()
             .find(|node| node.kind == TreeNodeKind::Device)
-            .expect("BACnet driver must expose its canonical Device node");
+            .expect("BACnet Devices folder must contain the canonical Device");
         assert_eq!(device.protocol_address.as_deref(), Some("device:1001"));
-        assert_eq!(
-            manager.node_id,
-            format!("{network_id}/manager/bacnet-device-manager")
-        );
-        assert_eq!(manager.display_name, "Device Manager");
-        assert!(!manager.capabilities.contains(&TreeCapability::Open));
+        assert!(device.niagara_component_type_ids.contains(&"bacnet:BacnetPointDeviceExt".to_owned()));
+        assert!(device.niagara_component_type_ids.contains(&"bacnet:BacnetConfigDeviceExt".to_owned()));
+        let device_managers = device.niagara_extensions.iter()
+            .map(|extension| extension.manager_name.as_str()).collect::<Vec<_>>();
+        assert!(device_managers.contains(&"BacnetPointManager"));
+        assert!(device_managers.contains(&"BacnetPointUxManager"));
+        assert!(device_managers.contains(&"BacnetConfigManager"));
     }
 
     #[test]
