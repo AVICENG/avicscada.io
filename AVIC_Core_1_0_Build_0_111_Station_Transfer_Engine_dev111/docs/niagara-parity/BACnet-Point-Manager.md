@@ -116,27 +116,29 @@ The inspected `BBacnetProxyExt.write(Context)` bytecode:
 - posts a WRITE_POINT `PointCmd` to the BACnet network's asynchronous write queue;
 - catches failures and sets write-failure status.
 
-The protocol execution, ACK/error handling and actual priority encoding must be mapped from the runtime stack classes before implementing the AVIC C Worker. Presence of WriteProperty request classes alone is not proof of AVIC write support.
+The inspected bytecode establishes the Niagara scheduling and relinquish semantics. AVIC now has a concrete outbound command implementation: the API/Point Manager submits a typed request; Host Control verifies the signed Station Artifact binding, asks the command-admission authority for LEASE/ARB/VALID evidence, durably reserves the command, and dispatches through the authenticated Worker command channel. The C Worker sends BACnet WriteProperty, waits for the correlated SimpleACK/error/timeout, then performs an independent Present_Value read and publishes that value into Station Runtime.
 
-## 5. Confirmed AVIC parity gaps at audit time
+For a relinquish, AVIC encodes BACnet application NULL at the selected priority 1..16. It then independently reads Priority_Array at that exact one-based slot and requires the returned value to be NULL before accepting the relinquish result. Present_Value is read separately after that check; it may now reflect a lower-priority command or the relinquish default, so it must not be compared to the NULL request value.
 
-Observed in AVIC source on `work/bacnet-manager-contracts`:
-- `avic-engineering-api/src/lib.rs`: candidate validation maps only `BNumericPoint`, `BBooleanPoint`, `BEnumPoint`, `BStringPoint`; writable Niagara candidate names are rejected.
-- The import/store path creates physical points as Input / ReadOnly.
-- Point Manager's write-value cell is disabled.
-- Host Control rejects write payloads.
-- BACnet C Worker `main.c` advertises read capabilities only, reports `write_supported=false`, and explicitly returns `WRITE_DISABLED` for `write` and `write_point`.
+## 5. Current AVIC implementation status
 
-Therefore do not turn on the UI write cell or mark station points ReadWrite until the complete path exists:
-HTML/Point Manager -> authenticated Rust command + Authority/OWN/Lease/Priority/Fencing -> Worker IPC -> C BACnet WriteProperty -> correlated ACK/error -> Station Runtime readback/status/audit.
+The following pieces are implemented in the canonical BACnet line:
+- The HTML Point Manager exposes Write and Relinquish actions only for imported ReadWrite Present_Value points with verified Priority_Array support.
+- The Engineering API validates the authenticated principal's point-write scope, project/station access, BACnet object type, priority and typed scalar/NULL value.
+- Host Control verifies that the exact point/object/property tuple belongs to the provisioned signed Station Artifact and that the Worker session, generation and fencing epoch are current.
+- LEASE → ARB → VALID admission is performed before the durable Station command reservation.
+- The C Worker encodes supported scalar values and BACnet NULL, sends WriteProperty at the selected priority, checks the protocol result, reads the selected Priority_Array slot for relinquish, then independently reads Present_Value and publishes the readback to Station Runtime.
+- The API returns success only when it receives a correlated ACK and a readback; the UI refreshes the Station Runtime snapshot instead of trusting the pre-command Learn cache.
 
-## 6. Required AVIC implementation and test cases
+**Production gate still open:** `DriverAdmissionAuthority::point_command_admission` has a fail-closed default. The current concrete admission provider is test-only; the Linux provisioning composition accepts an authority from its startup caller, but the runtime-host executable does not yet construct a production provider from persisted users/roles/grants, operator leases, live arbitration and canonical Point Contracts. Consequently the protocol path is implemented, but production writes must remain denied until that provider and its durable audit decision are wired. Do not replace it with a permissive fallback or test authority.
 
-1. Port the Learn type matrix above exactly, including order and array-index behavior.
-2. Keep candidate availability separate from confirmed writability.
-3. Validate writable candidate/property compatibility and output/value object rules on import.
-4. Persist the correct writable engineering point type and BACnet proxy metadata only when the command path is implemented; never silently downgrade a requested Writable type to ReadOnly.
-5. Implement WriteProperty value encoding for supported scalar types, priority 1..16, relinquish semantics, confirmed ACK/error/timeout, and readback reconciliation in the C Worker/Rust runtime boundary.
-6. Gate writes through AVIC command ownership, authority, lease, fencing/generation, role permissions, and audit.
-7. Test input/output/value objects, supported/unsupported Priority_Array, each scalar ASN type, invalid type/value pairs, priority writes, relinquish, device error, timeout, stale generation, lease loss, and readback mismatch.
-8. Verify Point Manager's 18 data columns and Learn's seven columns separately; don't conflate the two tables.
+The separate incoming BACnet Server WriteProperty dispatcher also remains fail-closed until its point-write gateway is connected without blocking the Station owner thread or re-entering the same Worker command loop.
+
+## 6. Remaining implementation and test gates
+
+1. Build the production command-admission provider from trusted persisted identity/role/grant data, expiring operator leases, live arbitration/OWN state and canonical Point Contracts; persist allow/deny audit by command ID.
+2. Connect that provider in the actual Runtime Host production composition. Do not use caller-supplied principal/role strings as proof of authorization.
+3. Preserve Niagara's asynchronous WRITE_POINT behavior and command coalescing; keep Station owner threads free of physical protocol waits.
+4. Test supported/unsupported Priority_Array, scalar ASN/object compatibility, BACnet NULL relinquish at each priority, slot readback still non-NULL, independent Present_Value readback, device error, timeout, stale generation, lease loss and duplicate command IDs.
+5. Complete the separate incoming BACnet Server WriteProperty/WPM bridge with correlation, durable pending state, timeout/restart behavior and no same-worker deadlock.
+6. Verify Point Manager's 18 data columns and Learn's seven columns separately; don't conflate the two tables.
