@@ -1261,7 +1261,10 @@ fn dispatch_device_handler(
                     Ok(())
                 },
             );
-            intent = reinitialize.as_ref().ok().cloned();
+            intent = match reinitialize.as_ref() {
+                Ok(BacnetDeviceIntent::None) | Err(_) => None,
+                Ok(intent) => Some(intent.clone()),
+            };
             transition = reinitialize.map(|_| ());
         }
         _ => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
