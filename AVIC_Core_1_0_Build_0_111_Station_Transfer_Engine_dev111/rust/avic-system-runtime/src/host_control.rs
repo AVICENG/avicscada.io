@@ -4128,7 +4128,7 @@ impl HostControlRequest {
                         }
                         4 | 5 => kind == Some("boolean") && typed_value.is_boolean(),
                         14 | 19 => {
-                            matches!(kind, Some("unsigned" | "enumerated"))
+                            kind == Some("enumerated")
                                 && typed_value.as_u64().is_some_and(|number| number > 0)
                         }
                         _ => false,
