@@ -45,7 +45,10 @@ struct DriverTreeContext<'a> {
     document: &'a StationDomainDocument,
     station: &'a Station,
     network: &'a Network,
+    /// Visible Navigator parent; generic Network remains hidden for BACnet.
     parent: &'a str,
+    /// Canonical identity scope retained even when the Network node is hidden.
+    identity_parent: &'a str,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -370,39 +373,34 @@ impl TreeIndex {
         parent: &str,
     ) {
         let network_id = format!("{parent}/network/{}", network.id);
-        self.add(make_node(
-            network_id.clone(),
-            Some(parent.into()),
-            TreeNodeKind::Network,
-            network.name.clone(),
-            !network.drivers.is_empty(),
-            network.revision,
-            project.revision,
-            ConfigState::Configured,
-        ));
-        let is_bacnet_network = network.drivers.iter().any(|driver| {
-            document.driver_catalog.iter().any(|manifest| {
+        let has_non_bacnet_driver = network.drivers.iter().any(|driver| {
+            !document.driver_catalog.iter().any(|manifest| {
                 manifest.id == driver.manifest_id
                     && manifest.version == driver.manifest_version
                     && manifest.protocol.0 == "bacnet"
             })
         });
-        if is_bacnet_network {
-            for descriptor in manager_descriptors_for(BacnetManagerOwner::BacnetNetwork) {
-                let (_, label) = bacnet_manager_tree_identity(descriptor.id);
-                self.add(make_node(
-                    format!("{network_id}/manager/bacnet-device-manager"),
-                    Some(network_id.clone()),
-                    TreeNodeKind::BacnetManager,
-                    label.into(),
-                    false,
-                    network.revision,
-                    project.revision,
-                    ConfigState::Structural,
-                ));
-            }
+        // Niagara exposes BACnetNetwork directly under Station → Networks.
+        // The generic Network remains an internal transport/configuration scope
+        // and stays embedded in stable IDs, not as an extra Navigator node.
+        if has_non_bacnet_driver {
+            self.add(make_node(
+                network_id.clone(),
+                Some(parent.into()),
+                TreeNodeKind::Network,
+                network.name.clone(),
+                true,
+                network.revision,
+                project.revision,
+                ConfigState::Configured,
+            ));
         }
         for driver in &network.drivers {
+            let is_bacnet = document.driver_catalog.iter().any(|manifest| {
+                manifest.id == driver.manifest_id
+                    && manifest.version == driver.manifest_version
+                    && manifest.protocol.0 == "bacnet"
+            });
             self.add_driver(
                 DriverTreeContext {
                     project,
@@ -410,7 +408,8 @@ impl TreeIndex {
                     document,
                     station,
                     network,
-                    parent: &network_id,
+                    parent: if is_bacnet { parent } else { &network_id },
+                    identity_parent: &network_id,
                 },
                 driver,
             );
@@ -425,30 +424,71 @@ impl TreeIndex {
             station,
             network,
             parent,
+            identity_parent,
         } = context;
-        let driver_id = format!("{parent}/driver/{}", driver.id);
+        let driver_id = format!("{identity_parent}/driver/{}", driver.id);
         let has_points = station.points.iter().any(|point| {
             matches!(
                 &point.owner,
                 PointOwner::Physical { driver_id: owner_driver, .. } if owner_driver == &driver.id
             )
         });
-        self.add(make_node(
+        let is_bacnet_driver = document.driver_catalog.iter().any(|manifest| {
+            manifest.id == driver.manifest_id
+                && manifest.version == driver.manifest_version
+                && manifest.protocol.0 == "bacnet"
+        });
+        let mut driver_node = make_node(
             driver_id.clone(),
             Some(parent.into()),
-            TreeNodeKind::DriverInstance,
+            if is_bacnet_driver { TreeNodeKind::BacnetNetwork } else { TreeNodeKind::DriverInstance },
             driver.name.clone(),
-            !driver.devices.is_empty() || has_points,
+            !driver.devices.is_empty() || has_points || is_bacnet_driver,
             driver.revision,
             project.revision,
             ConfigState::Configured,
-        ));
+        );
+        if is_bacnet_driver {
+            attach_niagara_extensions(&mut driver_node, "bacnet:BacnetNetwork");
+        }
+        self.add(driver_node);
+
+        if is_bacnet_driver {
+            for descriptor in manager_descriptors_for(BacnetManagerOwner::BacnetNetwork) {
+                let (_, label) = bacnet_manager_tree_identity(descriptor.id);
+                self.add(make_node(
+                    format!("{driver_id}/manager/bacnet-device-manager"),
+                    Some(driver_id.clone()),
+                    TreeNodeKind::BacnetManager,
+                    label.into(),
+                    false,
+                    driver.revision,
+                    project.revision,
+                    ConfigState::Structural,
+                ));
+            }
+        }
+
+        let device_parent = if is_bacnet_driver {
+            let folder_id = format!("{driver_id}/devices");
+            let mut folder_node = make_node(
+                folder_id.clone(),
+                Some(driver_id.clone()),
+                TreeNodeKind::BacnetDeviceFolder,
+                "Devices".into(),
+                !driver.devices.is_empty(),
+                driver.revision,
+                project.revision,
+                ConfigState::Structural,
+            );
+            attach_niagara_extensions(&mut folder_node, "bacnet:BacnetDeviceFolder");
+            attach_niagara_extensions(&mut folder_node, "bacnet:BacnetConfigFolder");
+            self.add(folder_node);
+            folder_id
+        } else {
+            driver_id.clone()
+        };
         for device in &driver.devices {
-            let is_bacnet_driver = document.driver_catalog.iter().any(|manifest| {
-                manifest.id == driver.manifest_id
-                    && manifest.version == driver.manifest_version
-                    && manifest.protocol.0 == "bacnet"
-            });
             self.add_device(
                 project,
                 app,
@@ -457,7 +497,7 @@ impl TreeIndex {
                 driver,
                 device,
                 is_bacnet_driver,
-                &driver_id,
+                &device_parent,
             );
         }
     }
@@ -494,6 +534,10 @@ impl TreeIndex {
         );
         device_node.device_origin = Some(device.origin);
         device_node.protocol_address = Some(device.protocol_address.clone());
+        if is_bacnet_driver {
+            attach_niagara_extensions(&mut device_node, "bacnet:BacnetPointDeviceExt");
+            attach_niagara_extensions(&mut device_node, "bacnet:BacnetConfigDeviceExt");
+        }
         self.add(device_node);
 
         // Niagara exposes these managers on BACnet device extensions. AVIC's
@@ -561,7 +605,7 @@ impl TreeIndex {
             // Niagara BACnet hierarchy is Device → Points Folder → Point.
             // The folder is structural; each Point remains the canonical Station Point.
             let points_folder_id = format!("{device_id}/points");
-            self.add(make_node(
+            let mut points_folder = make_node(
                 points_folder_id.clone(),
                 Some(device_id.clone()),
                 TreeNodeKind::PointsFolder,
@@ -570,7 +614,9 @@ impl TreeIndex {
                 device.revision,
                 project.revision,
                 ConfigState::Structural,
-            ));
+            );
+            attach_niagara_extensions(&mut points_folder, "bacnet:BacnetPointFolder");
+            self.add(points_folder);
             points_folder_id
         } else {
             device_id.clone()
@@ -643,6 +689,7 @@ fn make_node(
         TreeNodeKind::Application
             | TreeNodeKind::Station
             | TreeNodeKind::Network
+            | TreeNodeKind::BacnetNetwork
             | TreeNodeKind::DriverInstance
             | TreeNodeKind::Device
             | TreeNodeKind::Point
@@ -661,6 +708,9 @@ fn make_node(
         node_id,
         parent_id,
         kind,
+        niagara_component_type_id: None,
+        niagara_component_type_ids: Vec::new(),
+        niagara_extensions: Vec::new(),
         device_origin: None,
         protocol_address: None,
         display_name,
@@ -669,6 +719,37 @@ fn make_node(
         project_revision,
         config_state,
         capabilities,
+    }
+}
+
+
+fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
+    let registry = crate::niagara_agent_registry::NiagaraAgentRegistry::embedded()
+        .expect("embedded Niagara agent catalog must validate");
+    if node.niagara_component_type_id.is_none() {
+        node.niagara_component_type_id = Some(component_type_id.to_owned());
+    }
+    if !node.niagara_component_type_ids.iter().any(|id| id == component_type_id) {
+        node.niagara_component_type_ids.push(component_type_id.to_owned());
+    }
+    let additions: Vec<crate::tree_api::NiagaraTreeExtension> = registry
+        .candidates_for_target(component_type_id)
+        .into_iter()
+        .map(|candidate| crate::tree_api::NiagaraTreeExtension {
+            stable_id: candidate.binding.stable_id(candidate.module_id),
+            module_id: candidate.module_id.to_owned(),
+            module_version: candidate.module_version.map(str::to_owned),
+            manager_name: candidate.binding.name.clone(),
+            class_name: candidate.binding.class_name.clone(),
+            required_permissions: candidate.binding.required_permissions.clone(),
+            source_path: candidate.source_path.map(str::to_owned),
+            source_blob_sha: candidate.source_blob_sha.map(str::to_owned),
+        })
+        .collect();
+    for extension in additions {
+        if !node.niagara_extensions.iter().any(|existing| existing.stable_id == extension.stable_id) {
+            node.niagara_extensions.push(extension);
+        }
     }
 }
 
