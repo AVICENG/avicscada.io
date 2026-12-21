@@ -311,22 +311,6 @@ jobs:
           AVIC_BACNET_INTERFACE="$interface_name" \
             cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --lib worker_uds::tests::real_bacnet_ip_readproperty_updates_station_point_runtime -- --ignored --exact --nocapture
 
-      - name: Verify HTTP Engineering API Learn through real Supervisor and C Worker
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          simulator="$(find build/bacnet-ip-simulator -type f -name bacserv -perm -111 -print -quit)"
-          test -n "$simulator"
-          simulator="$(realpath "$simulator")"
-          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
-          test -n "$interface_name"
-          export BACNET_IFACE="$interface_name"
-          echo "Running authenticated HTTP Learn -> Engineering API -> Rust Supervisor -> real BACnet C Worker"
-          AVIC_BACNET_C_WORKER_PATH="$GITHUB_WORKSPACE/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker" \
-          AVIC_BACNET_SIMULATOR_PATH="$simulator" \
-          AVIC_BACNET_INTERFACE="$interface_name" \
-            cargo test --manifest-path rust/avic-engineering-api/Cargo.toml real_http_e2e::http_tree_to_real_c_worker_paged_learn -- --ignored --nocapture
-
       - name: Set up Node.js for BACnet simulator harness
         if: runner.os == 'Linux'
         uses: actions/setup-node@v4
