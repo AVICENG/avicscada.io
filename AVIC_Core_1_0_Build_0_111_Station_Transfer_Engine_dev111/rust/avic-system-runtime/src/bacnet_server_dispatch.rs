@@ -1172,7 +1172,7 @@ fn dispatch_device_handler(
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 }
                 return response(BacnetServerRpcOutcome::Error {
-                    error_class: 2,
+                    error_class: 4,
                     error_code: 26,
                 });
             }
@@ -1786,6 +1786,54 @@ mod tests {
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].2, None);
         assert_eq!(commits[0].1, "device_communication_disable_initiation");
+    }
+
+    #[test]
+    fn niagara_wrong_device_handler_password_maps_to_security_error() {
+        let commits = Arc::new(Mutex::new(Vec::new()));
+        let committed = Arc::clone(&commits);
+        let mut handler = DeviceHandlerRuntime {
+            state: BacnetDeviceHandlerState::new(13),
+            authorize: Box::new(|_, _| Ok(())),
+            verify_password: Box::new(|_, _| Err("invalid BACnet password".to_owned())),
+            commit: Box::new(move |state, event, intent| {
+                committed
+                    .lock()
+                    .unwrap()
+                    .push((state.clone(), event.clone(), intent.clone()));
+                Ok(())
+            }),
+            clock: Box::new(|| Ok(1_000)),
+            warm_restart_supported: false,
+        };
+        let mut runtime = StationRuntime::new("station-a", 13).unwrap();
+        runtime.start().unwrap();
+        let request = device_handler_test_request(
+            BacnetServerRpcService::DeviceCommunicationControl,
+            serde_json::json!({
+                "mode": "disable",
+                "duration_minutes": 5,
+                "password": "wrong"
+            }),
+        );
+
+        let response = dispatch_device_handler(
+            &mut handler,
+            &mut runtime,
+            &request,
+            &device_handler_test_principal(),
+        );
+        assert_eq!(
+            response.outcome,
+            BacnetServerRpcOutcome::Error {
+                error_class: 4,
+                error_code: 26,
+            }
+        );
+        let commits = commits.lock().unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].1.outcome, "denied");
+        assert!(commits[0].1.reason.contains("invalid BACnet password"));
     }
 
     #[test]
