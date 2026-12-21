@@ -1972,14 +1972,17 @@ mod tests {
         };
         let commits = Arc::new(Mutex::new(Vec::new()));
         let committed = Arc::clone(&commits);
+        let principal_station_id = context.station_id.clone();
+        let principal_generation = context.generation;
+        let principal_epoch = context.epoch;
         let dispatcher = BacnetServerRuntimeDispatcher::new(
             device,
             move |_, _| {
                 Ok(BacnetWritePrincipal {
                     principal_id: "operator-1".into(),
-                    station_id: context.station_id.clone(),
-                    expected_station_generation: context.generation,
-                    lease_epoch: context.epoch,
+                    station_id: principal_station_id.clone(),
+                    expected_station_generation: principal_generation,
+                    lease_epoch: principal_epoch,
                 })
             },
             |_, _| Ok(()),
