@@ -502,7 +502,7 @@ impl BacnetCovDeliveryJournalStore {
                     return Err(error);
                 }
 
-                let replacement = open_journal_file(&self.path)
+                let mut replacement = open_journal_file(&self.path)
                     .map_err(|error| ioerr("reopen_replaced_journal", error))?;
                 FileExt::try_lock_exclusive(&replacement)
                     .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
