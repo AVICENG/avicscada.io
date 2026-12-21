@@ -58,7 +58,7 @@ static int device_send_response(
         (uint16_t)((size_t)npdu_length + apdu_length)) > 0;
 }
 
-static int set_password(json_t *payload, const BACNET_CHARACTER_STRING *password)
+static int set_password(json_t *payload, BACNET_CHARACTER_STRING *password)
 {
     size_t length;
     const char *value;
