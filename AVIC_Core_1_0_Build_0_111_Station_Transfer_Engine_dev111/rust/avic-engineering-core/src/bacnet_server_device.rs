@@ -309,6 +309,23 @@ impl BacnetDeviceHandlerState {
         &mut self,
         context: BacnetDeviceRequestContext<'_>,
         operation: BacnetReinitializeOperation,
+        authorize: Authorize,
+        audit: Audit,
+    ) -> Result<BacnetDeviceIntent, BacnetDeviceHandlerError>
+    where
+        Authorize: FnMut(&BacnetDeviceAuthorization) -> Result<(), String>,
+        Audit: FnMut(&BacnetDeviceAuditEvent) -> Result<(), String>,
+    {
+        self.reinitialize_with_warm_restart_support(context, operation, true, authorize, audit)
+    }
+
+    /// Niagara DeviceHandler uses WarmStart only when the platform permits a
+    /// warm station restart; otherwise it executes the ColdStart path.
+    pub fn reinitialize_with_warm_restart_support<Authorize, Audit>(
+        &mut self,
+        context: BacnetDeviceRequestContext<'_>,
+        operation: BacnetReinitializeOperation,
+        warm_restart_supported: bool,
         mut authorize: Authorize,
         mut audit: Audit,
     ) -> Result<BacnetDeviceIntent, BacnetDeviceHandlerError>
@@ -445,9 +462,14 @@ impl BacnetDeviceHandlerState {
             (_, BacnetReinitializeOperation::ColdStart) => {
                 (self.backup_restore.clone(), BacnetDeviceIntent::ColdRestart)
             }
-            (_, BacnetReinitializeOperation::WarmStart) => {
-                (self.backup_restore.clone(), BacnetDeviceIntent::WarmRestart)
-            }
+            (_, BacnetReinitializeOperation::WarmStart) => (
+                self.backup_restore.clone(),
+                if warm_restart_supported {
+                    BacnetDeviceIntent::WarmRestart
+                } else {
+                    BacnetDeviceIntent::ColdRestart
+                },
+            )
             _ => return Err(BacnetDeviceHandlerError::InvalidTransition),
         };
 
@@ -461,12 +483,11 @@ impl BacnetDeviceHandlerState {
         };
         audit(&event).map_err(BacnetDeviceHandlerError::AuditFailed)?;
         self.backup_restore = next_phase;
-        if matches!(
-            intent,
-            BacnetDeviceIntent::ColdRestart | BacnetDeviceIntent::WarmRestart
-        ) {
-            self.pending_restart = Some(operation);
-        }
+        self.pending_restart = match intent {
+            BacnetDeviceIntent::ColdRestart => Some(BacnetReinitializeOperation::ColdStart),
+            BacnetDeviceIntent::WarmRestart => Some(BacnetReinitializeOperation::WarmStart),
+            _ => None,
+        };
         Ok(intent)
     }
 
