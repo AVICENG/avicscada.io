@@ -106,6 +106,14 @@ pub struct HostGenerationLedger {
     poisoned: bool,
 }
 
+impl Drop for HostGenerationLedger {
+    fn drop(&mut self) {
+        // Release the exclusive writer lease at the ledger object's lifetime
+        // boundary, even if a platform keeps another descriptor reference alive.
+        let _ = FileExt::unlock(&self.file);
+    }
+}
+
 impl HostGenerationLedger {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, GenerationLedgerError> {
         let path = path.as_ref().to_path_buf();
