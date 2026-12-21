@@ -487,10 +487,11 @@ mod tests {
             AdmissionDenial::LeaseRevoked
         );
         lease.revoked = false;
-        lease.point_scope = ["ahu.return_fan.enable".into()].into_iter().collect();
+        let mut out_of_scope_request = request.clone();
+        out_of_scope_request.point_id = "ahu.return_fan.enable".into();
         assert_eq!(
             admit_command(
-                &request,
+                &out_of_scope_request,
                 Some(&lease),
                 &arbitration,
                 &point,
