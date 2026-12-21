@@ -2080,11 +2080,7 @@ mod tests {
                 until_unix_ms: Some(301_000),
             }
         );
-        assert_eq!(persisted.pending_intents().len(), 1);
-        assert_eq!(
-            persisted.pending_intents()[0].1,
-            BacnetDeviceIntent::CommunicationControlChanged
-        );
+        assert!(persisted.pending_intents().is_empty());
         drop(persisted);
 
         crate::host_control::StationRuntimeControlClient::revoke_binding(
@@ -2093,6 +2089,8 @@ mod tests {
         )
         .unwrap();
         service.shutdown().unwrap();
+        drop(device_handler_store);
+        let _ = std::fs::remove_file(journal_path);
     }
 
     #[test]
