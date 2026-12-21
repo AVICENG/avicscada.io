@@ -419,17 +419,19 @@ mod tests {
         let path = journal_path();
         let intent_sequence;
         {
-            let mut store = BacnetDeviceHandlerJournalStore::open(&path, "station-test", 7)
-                .unwrap();
+            let mut store =
+                BacnetDeviceHandlerJournalStore::open(&path, "station-test", 7).unwrap();
             let mut state = store.state().clone();
             state.pending_restart = Some(
                 avic_engineering_core::bacnet_server_device::BacnetReinitializeOperation::WarmStart,
             );
-            store.commit(
-                &state,
-                &audit(7, "device_warm_restart"),
-                Some(BacnetDeviceIntent::WarmRestart),
-            ).unwrap();
+            store
+                .commit(
+                    &state,
+                    &audit(7, "device_warm_restart"),
+                    Some(BacnetDeviceIntent::WarmRestart),
+                )
+                .unwrap();
             intent_sequence = store.pending_intents()[0].0;
         }
         {
@@ -437,8 +439,10 @@ mod tests {
                 BacnetDeviceHandlerJournalStore::open(&path, "station-test", 7).unwrap();
             assert_eq!(recovered.state().pending_restart,
                 Some(avic_engineering_core::bacnet_server_device::BacnetReinitializeOperation::WarmStart));
-            assert_eq!(recovered.pending_intents(),
-                &[(intent_sequence, BacnetDeviceIntent::WarmRestart)]);
+            assert_eq!(
+                recovered.pending_intents(),
+                &[(intent_sequence, BacnetDeviceIntent::WarmRestart)]
+            );
             recovered.acknowledge_intent(intent_sequence).unwrap();
         }
         {
@@ -453,28 +457,32 @@ mod tests {
     fn generation_change_is_explicit_and_fences_old_device_handler_state() {
         let path = journal_path();
         {
-            let store = BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 4)
-                .unwrap();
+            let store =
+                BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 4).unwrap();
             let mut state = store.state().clone();
             state.communication = avic_engineering_core::bacnet_server_device::
                 BacnetDeviceCommunicationState::Disabled { until_unix_ms: None };
             drop(store);
-            let mut store = BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 4)
+            let mut store =
+                BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 4).unwrap();
+            store
+                .commit(&state, &audit(4, "device_communication_disable"), None)
                 .unwrap();
-            store.commit(&state, &audit(4, "device_communication_disable"), None).unwrap();
         }
         {
-            let mut store = BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 5)
-                .unwrap();
+            let mut store =
+                BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 5).unwrap();
             assert_eq!(store.state().generation, 4);
-            store.activate_generation(5, &audit(5, "device_generation_activated")).unwrap();
+            store
+                .activate_generation(5, &audit(5, "device_generation_activated"))
+                .unwrap();
             assert_eq!(store.state().generation, 5);
             assert_eq!(store.state().communication,
                 avic_engineering_core::bacnet_server_device::BacnetDeviceCommunicationState::Enabled);
         }
         {
-            let recovered = BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 5)
-                .unwrap();
+            let recovered =
+                BacnetDeviceHandlerJournalStore::open(&path, "station-generation", 5).unwrap();
             assert_eq!(recovered.state().generation, 5);
             assert_eq!(recovered.state().communication,
                 avic_engineering_core::bacnet_server_device::BacnetDeviceCommunicationState::Enabled);
