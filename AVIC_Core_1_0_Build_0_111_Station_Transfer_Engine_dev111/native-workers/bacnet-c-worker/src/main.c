@@ -2476,6 +2476,7 @@ static json_t *do_read_schedule_details(
         if (weekly) json_decref(weekly);
         if (present_value) json_decref(present_value);
         if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule_Default value");
@@ -2498,6 +2499,7 @@ static json_t *do_read_schedule_details(
         json_decref(default_record); json_decref(weekly_record); json_decref(events);
         if (present_value) json_decref(present_value);
         if (effective_period) json_decref(effective_period);
+        if (references) json_decref(references);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Weekly_Schedule value");
     }
