@@ -284,6 +284,10 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     use avic_system_runtime::session_auth::{
         create_runtime_proof, verify_runtime_proof, SessionContext,
     };
+    use avic_system_runtime::control_sync::BindingDescriptor;
+    use avic_system_runtime::session_auth::{
+        create_runtime_proof, verify_runtime_proof, SessionContext,
+    };
     use avic_system_runtime::bacnet_server_rpc::{
         BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
         BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
@@ -292,16 +296,16 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         BacnetServerRpcDispatcher, HostStationRuntimeControlAdapter, StationMonotonicClock,
         StationRuntimeControlService,
     };
-    use avic_system_runtime::worker_ingress::TrustedWorkerIngressBinding;
-    use avic_system_runtime::station_runtime::StationRuntime;
-    use std::net::SocketAddr;
-    use std::sync::Mutex;
     use avic_system_runtime::station_runtime::StationRuntime;
     use avic_system_runtime::worker_contract::WorkerFrameKind;
+    use avic_system_runtime::worker_ingress::TrustedWorkerIngressBinding;
     use avic_system_runtime::worker_uds::{PeerIdentity, WorkerUdsEndpoint};
+    use std::net::SocketAddr;
     use std::net::UdpSocket;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::sync::Mutex;
     use std::sync::Arc;
 
     let Some(executable) = std::env::var_os("AVIC_BACNET_C_WORKER_PATH") else {
@@ -493,7 +497,10 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         let (length, source) = client.recv_from(&mut response).unwrap();
         assert_eq!(source, target, "response must come from the BACnet Worker");
         assert_eq!(&response[0..2], &[0x81, 0x0a]);
-        assert_eq!(u16::from_be_bytes([response[2], response[3]]) as usize, length);
+        assert_eq!(
+            u16::from_be_bytes([response[2], response[3]]) as usize,
+            length
+        );
         assert_eq!(response[4], 0x01);
         response[6..length].to_vec()
     }
@@ -807,7 +814,9 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     // Exercise the real inbound APDU path: BACnet/IP UDP -> C APDU handler
     // -> authenticated Worker UDS -> Station owner dispatcher -> C ACK encoder.
     let bacnet_client = UdpSocket::bind((local_ip, 0)).unwrap();
-    bacnet_client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    bacnet_client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
     let worker_address = SocketAddr::new(local_ip, local_port);
     assert!((read_present_value(&bacnet_client, worker_address, 41) - 23.0).abs() < 0.001);
 
@@ -817,13 +826,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     write_request.extend_from_slice(&[0x19, 85, 0x3e, 0x44]);
     write_request.extend_from_slice(&42.5f32.to_be_bytes());
     write_request.extend_from_slice(&[0x3f, 0x49, 16]); // Priority 16.
-    let write_response = send_confirmed(
-        &bacnet_client,
-        worker_address,
-        42,
-        15,
-        &write_request,
-    );
+    let write_response = send_confirmed(&bacnet_client, worker_address, 42, 15, &write_request);
     assert_eq!(
         &write_response[..3],
         &[0x20, 42, 15],
