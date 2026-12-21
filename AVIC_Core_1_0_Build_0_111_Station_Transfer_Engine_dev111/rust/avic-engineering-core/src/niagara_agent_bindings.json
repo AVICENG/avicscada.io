@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
   "source_catalog_path": "docs/niagara-workbench/niagara-module-descriptor-catalog.json",
-  "source_catalog_blob_sha": "684234ee3959607a9896ee9cb4b9760bc1cf8617",
-  "description": "Niagara agent/on bindings extracted from preserved raw module descriptors. These are candidate UI/type extensions only; they are not AVIC RBAC grants or executable actions.",
+  "source_catalog_blob_sha": "3f0a1bc180762d200f328dca74bde18bce730e65",
+  "description": "Niagara agent/on bindings extracted from saved module XML text extracts. These are candidate UI/type extensions only; they are not AVIC RBAC grants or executable actions.",
   "modules": [
     {
       "module_id": "bacnet-rt",
       "vendor": "Tridium",
       "vendor_version": "4.7.110.26",
       "source_path": "docs/niagara-workbench/source-descriptors/bacnet-rt.xml",
-      "source_blob_sha": "ae4123487cbfc10dc99af6fec5dcfde95dd8c8de",
-      "evidence": "raw_xml_extracted",
+      "source_blob_sha": "51f5301e793725fc842a88c51351421a976d4a07",
+      "evidence": "saved_library_xml_text_extract",
       "bindings": [
         {
           "name": "BacnetIntegerValueDescriptor",
@@ -251,8 +251,8 @@
       "vendor": "Tridium",
       "vendor_version": "4.7.110.32",
       "source_path": "docs/niagara-workbench/source-descriptors/bacnet-ux.xml",
-      "source_blob_sha": "d46bf16a99c3aa0450ca98e647cb731d55e1ff68",
-      "evidence": "raw_xml_extracted",
+      "source_blob_sha": "39ae8264b5bfe8ec643ab36af7a35653ffed79af",
+      "evidence": "saved_library_xml_text_extract",
       "bindings": [
         {
           "name": "BacnetObjectTypeExt",
@@ -600,8 +600,8 @@
       "vendor": "Tridium",
       "vendor_version": "4.7.110.26",
       "source_path": "docs/niagara-workbench/source-descriptors/bacnet-wb.xml",
-      "source_blob_sha": "4531d2b8b3c8bfdf37310ec162b7731cfdea2df3",
-      "evidence": "raw_xml_extracted",
+      "source_blob_sha": "a1442c906ace6e2d0a45c421781b8fde603c3af0",
+      "evidence": "saved_library_xml_text_extract",
       "bindings": [
         {
           "name": "BacnetConfigManager",
@@ -863,9 +863,9 @@
       "module_id": "baja",
       "vendor": "Tridium",
       "vendor_version": "4.7.110.32",
-      "source_path": "docs/niagara-workbench/source-descriptors/baja-rt.xml",
-      "source_blob_sha": "1bf17dc55b8dede8fb027d949d011f696701d7f2",
-      "evidence": "raw_xml_extracted",
+      "source_path": "docs/niagara-workbench/source-descriptors/baja.xml",
+      "source_blob_sha": "ddb89c57fedbe5e10de42d549155e1a08fbc5808",
+      "evidence": "saved_library_xml_text_extract",
       "bindings": [
         {
           "name": "SSOAuthenticationScheme",
@@ -1002,8 +1002,8 @@
       "vendor": "Tridium",
       "vendor_version": "4.7.110.32",
       "source_path": "docs/niagara-workbench/source-descriptors/bajaui-wb.xml",
-      "source_blob_sha": "09850efd47011079bef01e35006cbcd4df39fe90",
-      "evidence": "raw_xml_extracted",
+      "source_blob_sha": "46071e98fe0105c617a97393e233a1936ad08edd",
+      "evidence": "saved_library_xml_text_extract",
       "bindings": [
         {
           "name": "ValueBinding",
