@@ -154,8 +154,8 @@ impl BacnetDeviceHandlerJournalStore {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let metadata = fs::symlink_metadata(parent)
-                    .map_err(|error| ioerr("inspect_parent", error))?;
+                let metadata =
+                    fs::symlink_metadata(parent).map_err(|error| ioerr("inspect_parent", error))?;
                 if !metadata.is_dir() || metadata.file_type().is_symlink() {
                     return Err(BacnetDeviceHandlerStoreError::Io {
                         operation: "secure_parent",
@@ -590,7 +590,9 @@ mod tests {
                 BacnetDeviceHandlerJournalStore::open(&path, "station-test", 7).unwrap();
             assert!(recovered.pending_intents().is_empty());
         }
-        if let Some(parent) = path.parent() { let _ = fs::remove_dir_all(parent); }
+        if let Some(parent) = path.parent() {
+            let _ = fs::remove_dir_all(parent);
+        }
     }
 
     #[test]
