@@ -41,7 +41,7 @@ static void test_shared_golden_vector(void) {
 
     const uint8_t payload[] = { 0x7b, 0x7d };
     avic_worker_frame_fields fields = {
-        AVIC_WORKER_TELEMETRY_BATCH, 0, "bacnet01", 7, 42, 99
+        AVIC_WORKER_TELEMETRY_BATCH, 0, "worker01", 7, 42, 99
     };
     uint8_t encoded[sizeof(expected)];
     size_t written = 0;
@@ -56,7 +56,7 @@ static void test_shared_golden_vector(void) {
           == AVIC_WORKER_FRAME_OK);
     CHECK(view.message_kind == AVIC_WORKER_TELEMETRY_BATCH);
     CHECK(view.flags == 0);
-    CHECK(strcmp(view.worker_id, "bacnet01") == 0);
+    CHECK(strcmp(view.worker_id, "worker01") == 0);
     CHECK(view.station_generation == 7);
     CHECK(view.sequence == 42);
     CHECK(view.correlation_id == 99);
@@ -68,7 +68,7 @@ static void test_encode_rejects_invalid_inputs(void) {
     uint8_t output[AVIC_WORKER_HEADER_SIZE + 16];
     size_t written = 123;
     avic_worker_frame_fields fields = {
-        AVIC_WORKER_TELEMETRY_BATCH, 0, "bacnet01", 7, 1, 9
+        AVIC_WORKER_TELEMETRY_BATCH, 0, "worker01", 7, 1, 9
     };
     CHECK(avic_worker_frame_encode(output, 1, &fields, NULL, 0, &written)
           == AVIC_WORKER_FRAME_BUFFER_TOO_SMALL);
@@ -78,7 +78,7 @@ static void test_encode_rejects_invalid_inputs(void) {
     fields.worker_id = "bad worker";
     CHECK(avic_worker_frame_encode(output, sizeof(output), &fields, NULL, 0, &written)
           == AVIC_WORKER_FRAME_INVALID_WORKER_ID);
-    fields.worker_id = "bacnet01";
+    fields.worker_id = "worker01";
     fields.station_generation = 0;
     CHECK(avic_worker_frame_encode(output, sizeof(output), &fields, NULL, 0, &written)
           == AVIC_WORKER_FRAME_INVALID_GENERATION);
@@ -187,7 +187,7 @@ static void test_application_rpc_extension_frame_kinds(void) {
     size_t written = 0;
     avic_worker_frame_view view;
     avic_worker_frame_fields fields = {
-        AVIC_WORKER_APP_REQUEST_1, 0, "bacnet01", 7, 1, 901
+        AVIC_WORKER_APP_REQUEST_1, 0, "worker01", 7, 1, 901
     };
     CHECK(avic_worker_frame_encode(frame, sizeof(frame), &fields,
                                    payload, sizeof(payload), &written)
@@ -227,7 +227,7 @@ static void test_maximum_payload_and_empty_control_frame(void) {
     if (!payload || !frame) { free(payload); free(frame); return; }
 
     avic_worker_frame_fields fields = {
-        AVIC_WORKER_TELEMETRY_BATCH, 0, "modbus01", 3, 1, 7
+        AVIC_WORKER_TELEMETRY_BATCH, 0, "worker02", 3, 1, 7
     };
     size_t written = 0;
     CHECK(avic_worker_frame_encode(frame, AVIC_WORKER_MAX_FRAME_BYTES, &fields,
