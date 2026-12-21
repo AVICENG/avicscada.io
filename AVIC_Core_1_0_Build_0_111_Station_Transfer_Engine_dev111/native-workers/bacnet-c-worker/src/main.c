@@ -4247,12 +4247,14 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
         avic_bacnet_cov_transport_tick();
         if (w->telemetry && !avic_bacnet_cov_worker_pump(
                 w->telemetry, w->device_instance, now_ms)) return 0;
-        *maintenance_ms += delta_ms;
-        while (*maintenance_ms >= 1000u) {
-            datalink_maintenance_timer(1u);
-            dcc_timer_seconds(1u);
-            *maintenance_ms -= 1000u;
-        }
+    }
+    *maintenance_ms += delta_ms;
+    while (*maintenance_ms >= 1000u) {
+        if (w->started) datalink_maintenance_timer(1u);
+        /* DCC duration is a Station-issued mirror and continues while the
+         * Worker is stopped, so a finite disable cannot become permanent. */
+        dcc_timer_seconds(1u);
+        *maintenance_ms -= 1000u;
     }
     *previous_ms = now_ms;
     return 1;
