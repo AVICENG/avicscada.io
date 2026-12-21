@@ -456,7 +456,7 @@ impl WorkerNamedPipeEndpoint {
                         "duplicate BACnet COV delivery RPC rejected",
                     ));
                 }
-                let request: crate::bacnet_server_rpc::AppRequest2 =
+                let request: crate::bacnet_server_rpc::BacnetCovDeliveryRequest =
                     serde_json::from_slice(payload).map_err(|error| {
                         io::Error::new(io::ErrorKind::InvalidData, error.to_string())
                     })?;
@@ -512,7 +512,7 @@ impl WorkerNamedPipeEndpoint {
                         None
                     }
                 };
-                let response = crate::bacnet_server_rpc::AppResponse2 {
+                let response = crate::bacnet_server_rpc::BacnetCovDeliveryResponse {
                     schema_version:
                         crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
                     rpc_id: request.rpc_id.clone(),
