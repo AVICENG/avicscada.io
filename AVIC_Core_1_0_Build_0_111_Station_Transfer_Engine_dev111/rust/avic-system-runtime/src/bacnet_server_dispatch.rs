@@ -361,7 +361,6 @@ impl BacnetServerRuntimeDispatcher {
         VerifyPassword:
             FnMut(&BacnetWritePrincipal, Option<&str>) -> Result<(), String> + Send + 'static,
         Commit: FnMut(
-                &BacnetWritePrincipal,
                 &BacnetDeviceHandlerState,
                 &BacnetDeviceAuditEvent,
                 Option<BacnetDeviceIntent>,
@@ -397,6 +396,40 @@ impl BacnetServerRuntimeDispatcher {
 }
 
 impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
+    fn tick(&mut self, runtime: &mut StationRuntime) {
+        let Some(handler) = self.device_handler.as_mut() else {
+            return;
+        };
+        if handler.state.generation != runtime.generation() {
+            return;
+        }
+        let previous = handler.state.clone();
+        let now = match (handler.clock)() {
+            Ok(value) => value,
+            Err(_) => return,
+        };
+        if handler.state.expire_communication_control(now) {
+            let event = BacnetDeviceAuditEvent {
+                generation: runtime.generation(),
+                principal_id: "station-runtime".to_owned(),
+                peer_id: "local".to_owned(),
+                operation: "device_communication_auto_enable".to_owned(),
+                outcome: "accepted".to_owned(),
+                reason: "DCC duration elapsed; communications re-enabled".to_owned(),
+            };
+            if (handler.commit)(
+                &handler.state,
+                &event,
+                Some(BacnetDeviceIntent::CommunicationControlChanged),
+            )
+            .is_err()
+            {
+                handler.state = previous;
+            }
+        }
+        runtime.set_bacnet_device_communication_state(handler.state.communication.clone());
+    }
+
     fn dispatch(
         &mut self,
         runtime: &mut StationRuntime,
@@ -421,6 +454,8 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         {
             return response(BacnetServerRpcOutcome::Abort { reason: 0 });
         }
+
+        self.tick(runtime);
 
         // Resolve a BACnet/IP source endpoint to a configured Station principal.
         // The resolver must check the current peer map and Supervisor lease.
@@ -455,7 +490,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     "accepted",
                     "DCC duration elapsed; communications re-enabled".to_owned(),
                 );
-                if (handler.commit)(&principal, &handler.state, &event, None).is_err() {
+                if (handler.commit)(&handler.state, &event, Some(BacnetDeviceIntent::CommunicationControlChanged)).is_err() {
                     handler.state = previous;
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 }
@@ -961,7 +996,7 @@ fn device_handler_error_outcome(error: &BacnetDeviceHandlerError) -> BacnetServe
 
 fn dispatch_device_handler(
     handler: &mut DeviceHandlerRuntime,
-    runtime: &StationRuntime,
+    runtime: &mut StationRuntime,
     request: &BacnetServerRpcRequest,
     principal: &BacnetWritePrincipal,
 ) -> BacnetServerRpcResponse {
@@ -1005,7 +1040,7 @@ fn dispatch_device_handler(
             if let Err(reason) = (handler.verify_password)(principal, decoded.password.as_deref()) {
                 let event =
                     device_audit_event(request, principal, operation_name, "denied", reason);
-                if (handler.commit)(principal, &handler.state, &event, None).is_err() {
+                if (handler.commit)(&handler.state, &event, None).is_err() {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 }
                 return response(BacnetServerRpcOutcome::Error {
@@ -1030,7 +1065,7 @@ fn dispatch_device_handler(
                     Ok(())
                 },
             );
-            intent = None;
+            intent = Some(BacnetDeviceIntent::CommunicationControlChanged);
         }
         BacnetServerRpcService::ReinitializeDevice => {
             let decoded = match serde_json::from_value::<ReinitializeDeviceApduRequest>(
@@ -1086,10 +1121,11 @@ fn dispatch_device_handler(
             .unwrap_or_else(|| "BACnet DeviceHandler transition".to_owned());
         device_audit_event(request, principal, operation_name, "denied", reason)
     });
-    if (handler.commit)(principal, &handler.state, &event, intent).is_err() {
+    if (handler.commit)(&handler.state, &event, intent).is_err() {
         handler.state = previous;
         return response(BacnetServerRpcOutcome::Abort { reason: 0 });
     }
+    runtime.set_bacnet_device_communication_state(handler.state.communication.clone());
     match transition {
         Ok(_) => response(BacnetServerRpcOutcome::Ack {
             encoded_value: serde_json::json!({}),

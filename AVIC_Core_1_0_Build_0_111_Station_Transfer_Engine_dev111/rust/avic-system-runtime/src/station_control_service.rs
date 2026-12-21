@@ -386,6 +386,9 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
 /// Station security context, and durably commit write + audit before returning
 /// an ACK outcome. A Worker packet never supplies the principal or lease.
 pub trait BacnetServerRpcDispatcher: Send {
+    /// Periodic Station-owner maintenance for DCC expiry and related DeviceHandler timers.
+    fn tick(&mut self, _runtime: &mut StationRuntime) {}
+
     fn dispatch(
         &mut self,
         runtime: &mut StationRuntime,
@@ -1308,6 +1311,9 @@ fn run_owner(
         let command = match receiver.recv_timeout(wait) {
             Ok(command) => command,
             Err(RecvTimeoutError::Timeout) => {
+                if let Some(dispatcher) = bacnet_server_dispatcher.as_mut() {
+                    dispatcher.tick(&mut runtime);
+                }
                 drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
                 run_due_fbd_scan(&mut runtime);
                 pump_due_bacnet_polls(&mut runtime, &pending_bacnet_polls, clock.now_ms());
