@@ -23,10 +23,14 @@ use crate::BlockTypeRegistry;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const SNAPSHOT_SCHEMA_VERSION: u16 = 1;
 const PROJECT_RESOURCE: &str = "project";
 const MAX_BINDINGS: usize = 100_000;
+const MAX_DISCOVERY_INBOX_OBSERVATIONS: usize = 10_000;
+static DISCOVERY_TRANSACTION_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -370,6 +374,201 @@ impl TransactionalEngineeringStore {
                 .cmp(&(&right.application_id, &right.station_id))
         });
         Ok(Some(compiled))
+    }
+
+    /// Append validated protocol observations to one Station Inbox and publish
+    /// them as a new immutable configuration generation. Duplicate observation
+    /// IDs are idempotent. The expected-parent commit is the concurrency fence:
+    /// if another engineering writer commits first, this operation fails closed
+    /// and the caller must reload and reconcile rather than overwrite that edit.
+    pub fn append_discovery_observations(
+        &self,
+        project_id: &str,
+        application_id: &str,
+        station_id: &str,
+        observations: &[DiscoveryObservation],
+        registry: &BlockTypeRegistry,
+    ) -> Result<String, EngineeringSnapshotStoreError> {
+        if observations.is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox append requires at least one observation".into(),
+            ));
+        }
+        if observations.len() > MAX_DISCOVERY_INBOX_OBSERVATIONS {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox batch exceeds its bounded limit".into(),
+            ));
+        }
+        let (parent, mut snapshot, _previous_actor) =
+            self.load_current(registry)?.ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery Inbox requires an existing committed configuration".into(),
+                )
+            })?;
+        let document = snapshot
+            .stations
+            .iter_mut()
+            .find(|document| {
+                document.project_id == project_id && document.application_id == application_id
+            })
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery Inbox Station document does not exist".into(),
+                )
+            })?;
+        let station = document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery Inbox Station does not exist".into(),
+                )
+            })?;
+        // Never allow a caller to attach observations to an unrelated or
+        // merely syntactically valid DriverInstance ID. The source must be a
+        // configured driver in this exact Station and its protocol must match
+        // the Station's versioned driver manifest.
+        for observation in observations {
+            let driver = station
+                .networks
+                .iter()
+                .flat_map(|network| network.drivers.iter())
+                .find(|driver| driver.id == observation.source_driver_id)
+                .ok_or_else(|| {
+                    EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Discovery observation source DriverInstance does not belong to Station"
+                            .into(),
+                    )
+                })?;
+            let manifest = document
+                .driver_catalog
+                .iter()
+                .find(|manifest| {
+                    manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
+                })
+                .ok_or_else(|| {
+                    EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Discovery observation source DriverInstance manifest is missing".into(),
+                    )
+                })?;
+            if manifest.protocol != observation.protocol {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Discovery observation protocol does not match source DriverInstance".into(),
+                ));
+            }
+        }
+        let mut inserted = 0usize;
+        for observation in observations {
+            if let Some(existing) = document
+                .discovery_inbox
+                .iter()
+                .find(|existing| existing.id == observation.id)
+            {
+                if existing != observation {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Discovery observation ID was reused with different evidence".into(),
+                    ));
+                }
+                continue;
+            }
+            document.discovery_inbox.push(observation.clone());
+            inserted += 1;
+        }
+        if inserted == 0 {
+            return Ok(parent);
+        }
+        if document.discovery_inbox.len() > MAX_DISCOVERY_INBOX_OBSERVATIONS {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox capacity reached; explicit retention is required".into(),
+            ));
+        }
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station document revision overflow".into(),
+            )
+        })?;
+        let station_document_revision = document.revision;
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == project_id
+                && binding.application_id == application_id
+                && binding.station_id == station_id
+        }) {
+            binding.station_document_revision = station_document_revision;
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station binding revision overflow".into(),
+                )
+            })?;
+        }
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "system clock is before Unix epoch".into(),
+                )
+            })?
+            .as_millis();
+        let sequence = DISCOVERY_TRANSACTION_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let process_id = std::process::id();
+        let transaction_id = format!("discovery-{now_ms}-{process_id}-{sequence}");
+        let manifest = self.commit(
+            &transaction_id,
+            Some(&parent),
+            &snapshot,
+            "runtime-discovery-ingest",
+            registry,
+        )?;
+        Ok(manifest.transaction_id)
+    }
+
+    /// Resolve the Application from the canonical Project + Station snapshot.
+    /// Host WorkerScope intentionally carries Project/Station/Driver identity,
+    /// not an API-supplied Application ID; this prevents the caller from
+    /// selecting a different Application when persisting validated evidence.
+    pub fn append_discovery_observations_for_station(
+        &self,
+        project_id: &str,
+        station_id: &str,
+        observations: &[DiscoveryObservation],
+        registry: &BlockTypeRegistry,
+    ) -> Result<String, EngineeringSnapshotStoreError> {
+        let (_, snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox requires an existing committed configuration".into(),
+            )
+        })?;
+        let mut application_id: Option<String> = None;
+        for document in snapshot
+            .stations
+            .iter()
+            .filter(|document| document.project_id == project_id)
+        {
+            if document
+                .stations
+                .iter()
+                .any(|station| station.id == station_id)
+                && application_id
+                    .replace(document.application_id.clone())
+                    .is_some()
+            {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station ID is ambiguous within Project".into(),
+                ));
+            }
+        }
+        let application_id = application_id.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Discovery Inbox Station does not exist".into(),
+            )
+        })?;
+        self.append_discovery_observations(
+            project_id,
+            &application_id,
+            station_id,
+            observations,
+            registry,
+        )
     }
 
     /// Persist raw discovery observations in the Station inbox as one
