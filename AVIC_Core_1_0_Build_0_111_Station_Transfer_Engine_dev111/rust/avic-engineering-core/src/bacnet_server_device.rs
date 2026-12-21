@@ -900,4 +900,22 @@ mod tests {
         );
         assert_eq!(state.backup_restore, BacnetBackupRestorePhase::Idle);
     }
+
+    #[test]
+    fn activate_changes_emits_its_own_intent_without_scheduling_restart() {
+        let mut state = BacnetDeviceHandlerState::new(12);
+        let result = state.reinitialize(
+            BacnetDeviceRequestContext {
+                generation: 12,
+                principal_id: "admin",
+                peer_id: "udp:peer",
+            },
+            BacnetReinitializeOperation::ActivateChanges,
+            allow,
+            |_| Ok(()),
+        );
+        assert_eq!(result, Ok(BacnetDeviceIntent::ActivateChanges));
+        assert_eq!(state.pending_restart, None);
+        assert_eq!(state.backup_restore, BacnetBackupRestorePhase::Idle);
+    }
 }

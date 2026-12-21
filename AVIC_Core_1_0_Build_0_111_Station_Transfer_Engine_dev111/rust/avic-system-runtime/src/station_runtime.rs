@@ -3989,4 +3989,30 @@ mod tests {
         );
         assert!(runtime.deployment_identity().is_none());
     }
+
+    #[test]
+    fn dcc_disable_initiation_pauses_station_poll_lists_until_reenabled() {
+        let mut runtime = StationRuntime::new("station-a", 5).unwrap();
+        runtime
+            .configure_bacnet_poll_bucket(
+                NiagaraPollFrequency::Normal,
+                vec![bacnet_poll_list(1001, "normal-point")],
+            )
+            .unwrap();
+        runtime.start().unwrap();
+
+        runtime.set_bacnet_device_communication_state(
+            BacnetDeviceCommunicationState::DisableInitiation {
+                until_unix_ms: Some(60_000),
+            },
+        );
+        assert!(runtime.bacnet_device_communication_state().permits_communication());
+        assert!(!runtime.bacnet_device_communication_state().permits_initiation());
+        assert!(runtime.take_due_bacnet_poll_lists(0).unwrap().is_empty());
+
+        runtime.set_bacnet_device_communication_state(BacnetDeviceCommunicationState::Enabled);
+        let due = runtime.take_due_bacnet_poll_lists(0).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].1.entries[0].point_id, "normal-point");
+    }
 }
