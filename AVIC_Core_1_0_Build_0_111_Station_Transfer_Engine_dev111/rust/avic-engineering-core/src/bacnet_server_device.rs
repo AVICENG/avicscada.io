@@ -424,12 +424,12 @@ impl BacnetDeviceHandlerState {
                 BacnetBackupRestorePhase::Idle,
                 BacnetDeviceIntent::AbortRestore,
             ),
-            (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::ColdStart) => (
-                BacnetBackupRestorePhase::Idle,
+            (_, BacnetReinitializeOperation::ColdStart) => (
+                self.backup_restore.clone(),
                 BacnetDeviceIntent::ColdRestart,
             ),
-            (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::WarmStart) => (
-                BacnetBackupRestorePhase::Idle,
+            (_, BacnetReinitializeOperation::WarmStart) => (
+                self.backup_restore.clone(),
                 BacnetDeviceIntent::WarmRestart,
             ),
             _ => return Err(BacnetDeviceHandlerError::InvalidTransition),
@@ -781,6 +781,43 @@ mod tests {
                 audit,
             ),
             Ok(BacnetDeviceIntent::FinishBackup)
+        );
+    }
+
+    #[test]
+    fn restart_is_not_blocked_by_an_active_backup_restore_session() {
+        let mut state = BacnetDeviceHandlerState::new(14);
+        assert_eq!(
+            state.reinitialize(
+                BacnetDeviceRequestContext {
+                    generation: 14,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
+                BacnetReinitializeOperation::StartBackup,
+                allow,
+                audit,
+            ),
+            Ok(BacnetDeviceIntent::BeginBackup)
+        );
+        let phase_before_restart = state.backup_restore.clone();
+        assert_eq!(
+            state.reinitialize(
+                BacnetDeviceRequestContext {
+                    generation: 14,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
+                BacnetReinitializeOperation::WarmStart,
+                allow,
+                audit,
+            ),
+            Ok(BacnetDeviceIntent::WarmRestart)
+        );
+        assert_eq!(state.backup_restore, phase_before_restart);
+        assert_eq!(
+            state.pending_restart,
+            Some(BacnetReinitializeOperation::WarmStart)
         );
     }
 
