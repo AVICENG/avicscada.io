@@ -259,10 +259,7 @@ mod tests {
             41,
         );
         let parsed_response = validate_worker_frame(&response).unwrap();
-        assert_eq!(
-            parsed_response.kind,
-            WorkerFrameKind::AppResponse2
-        );
+        assert_eq!(parsed_response.kind, WorkerFrameKind::AppResponse2);
         assert_eq!(parsed_response.sequence, 1);
         assert_eq!(parsed_response.correlation_id, 41);
     }
