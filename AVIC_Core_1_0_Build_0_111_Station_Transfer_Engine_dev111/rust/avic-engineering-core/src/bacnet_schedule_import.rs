@@ -1351,5 +1351,55 @@ mod tests {
             schedule_import_row_name("1st/Floor – Süd", 1),
             "$31st$2eFloor$20$u2013$20S$fcd"
         );
+        assert_eq!(schedule_import_row_name("2nd/Shift", 0), "$32nd$2eShift");
+        assert_eq!(schedule_import_row_name("Plant Room", 0), "Plant$20Room");
+        assert_eq!(
+            schedule_import_row_name("Котельная", 0),
+            "$u041a$u043e$u0442$u0435$u043b$u044c$u043d$u0430$u044f"
+        );
+        assert_eq!(schedule_import_row_name("$literal", 0), "$24literal");
+    }
+
+    #[test]
+    fn calendar_candidate_enforces_niagara_identity_and_entry_bound() {
+        let candidate = BacnetCalendarImportCandidate {
+            binding: BacnetScheduleImportBinding {
+                device_instance: 10,
+                object_type: 6,
+                object_instance: 3,
+            },
+            object_name: "Holiday/Calendar".into(),
+            description: Some("Plant holidays".into()),
+            entries: vec![BacnetCalendarEntry::Date(date(126, 12, 25, 5))],
+        };
+        assert_eq!(candidate.validate(), Ok(()));
+        assert_eq!(
+            schedule_import_row_name(&candidate.object_name, 3),
+            "Holiday$2eCalendar"
+        );
+
+        let invalid_identity = BacnetCalendarImportCandidate {
+            binding: BacnetScheduleImportBinding {
+                object_type: 17,
+                ..candidate.binding.clone()
+            },
+            ..candidate.clone()
+        };
+        assert_eq!(
+            invalid_identity.validate(),
+            Err(CalendarEntryError::InvalidCalendarIdentity)
+        );
+
+        let oversized = BacnetCalendarImportCandidate {
+            entries: vec![
+                BacnetCalendarEntry::Date(date(126, 12, 25, 5));
+                MAX_CALENDAR_ENTRIES + 1
+            ],
+            ..candidate
+        };
+        assert_eq!(
+            oversized.validate(),
+            Err(CalendarEntryError::TooManyEntries)
+        );
     }
 }
