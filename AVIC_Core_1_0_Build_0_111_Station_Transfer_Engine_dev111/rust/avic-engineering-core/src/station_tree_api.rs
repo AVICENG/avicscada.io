@@ -1354,6 +1354,11 @@ mod tests {
         assert_eq!(points_folder.display_name, "Points");
         assert_eq!(points_folder.parent_id.as_deref(), Some(device_id));
         assert_eq!(points_folder.config_state, ConfigState::Structural);
+        assert!(points_folder.niagara_component_type_ids.contains(&"bacnet:BacnetPointFolder".to_owned()));
+        let point_folder_managers = points_folder.niagara_extensions.iter()
+            .map(|extension| extension.manager_name.as_str()).collect::<Vec<_>>();
+        assert!(point_folder_managers.contains(&"BacnetPointManager"));
+        assert!(point_folder_managers.contains(&"BacnetPointUxManager"));
         assert!(!device_points.nodes.iter().any(|node| node.kind == TreeNodeKind::Point));
         let physical_points = children_with_station_resources(
             &project,
