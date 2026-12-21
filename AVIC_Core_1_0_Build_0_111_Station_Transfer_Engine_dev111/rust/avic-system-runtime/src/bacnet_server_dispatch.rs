@@ -77,7 +77,6 @@ type DevicePasswordVerifier =
     Box<dyn FnMut(&BacnetWritePrincipal, Option<&str>) -> Result<(), String> + Send>;
 type DeviceTransitionCommitter = Box<
     dyn FnMut(
-            &BacnetWritePrincipal,
             &BacnetDeviceHandlerState,
             &BacnetDeviceAuditEvent,
             Option<BacnetDeviceIntent>,
@@ -476,25 +475,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             });
         }
 
-        if let Some(handler) = self.device_handler.as_mut() {
-            let previous = handler.state.clone();
-            let now = match (handler.clock)() {
-                Ok(value) => value,
-                Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
-            };
-            if handler.state.expire_communication_control(now) {
-                let event = device_audit_event(
-                    request,
-                    &principal,
-                    "device_communication_auto_enable",
-                    "accepted",
-                    "DCC duration elapsed; communications re-enabled".to_owned(),
-                );
-                if (handler.commit)(&handler.state, &event, Some(BacnetDeviceIntent::CommunicationControlChanged)).is_err() {
-                    handler.state = previous;
-                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
-                }
-            }
+        if let Some(handler) = self.device_handler.as_ref() {
             if !handler.state.communication.permits_communication()
                 && !matches!(
                     request.service,
@@ -1087,7 +1068,7 @@ fn dispatch_device_handler(
             if let Err(reason) = (handler.verify_password)(principal, decoded.password.as_deref()) {
                 let event =
                     device_audit_event(request, principal, operation_name, "denied", reason);
-                if (handler.commit)(principal, &handler.state, &event, None).is_err() {
+                if (handler.commit)(&handler.state, &event, None).is_err() {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 }
                 return response(BacnetServerRpcOutcome::Error {
