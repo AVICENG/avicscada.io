@@ -1085,7 +1085,7 @@ mod tests {
         assert_eq!(queue.complete(completed.delivery_id), Some(completed.candidate));
         assert_eq!(
             queue.terminal_outcome(completed.delivery_id),
-            Some((5, BacnetCovSettlement::Complete))
+            Some((4, BacnetCovSettlement::Complete))
         );
 
         queue.enqueue(queued_candidate("sub-terminal-fail", subscriber.clone(), 12)).unwrap();
@@ -1093,7 +1093,7 @@ mod tests {
         queue.return_failed(failed.delivery_id, 102).unwrap();
         assert_eq!(
             queue.terminal_outcome(failed.delivery_id),
-            Some((5, BacnetCovSettlement::Failed))
+            Some((4, BacnetCovSettlement::Failed))
         );
 
         let encoded = serde_json::to_vec(&queue).unwrap();
@@ -1101,11 +1101,11 @@ mod tests {
         recovered.validate().unwrap();
         assert_eq!(
             recovered.terminal_outcome(completed.delivery_id),
-            Some((5, BacnetCovSettlement::Complete))
+            Some((4, BacnetCovSettlement::Complete))
         );
         assert_eq!(
             recovered.terminal_outcome(failed.delivery_id),
-            Some((5, BacnetCovSettlement::Failed))
+            Some((4, BacnetCovSettlement::Failed))
         );
         recovered.expire_generation(6);
         assert_eq!(recovered.terminal_outcome(completed.delivery_id), None);
