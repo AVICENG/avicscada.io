@@ -2338,7 +2338,7 @@ fn run_bacnet_point_write_command(
         principal_id: principal_id.to_owned(),
         station_id: station_id.to_owned(),
         point_id: point_id.to_owned(),
-        operation: if matches!(protocol_value, BacnetWriteValue::Null) {
+        operation: if matches!(&protocol_value, BacnetWriteValue::Null) {
             CommandOperation::Relinquish
         } else {
             CommandOperation::Write
@@ -5139,6 +5139,10 @@ mod tests {
                 HostControlRequest::parse(&serde_json::to_vec(&valid_priority).unwrap()).is_ok()
             );
         }
+        let mut relinquish = write_point.clone();
+        relinquish["payload"]["value"]["kind"] = Value::String("null".into());
+        relinquish["payload"]["value"]["value"] = Value::Null;
+        assert!(HostControlRequest::parse(&serde_json::to_vec(&relinquish).unwrap()).is_ok());
         let mut out_of_range_priority = write_point.clone();
         out_of_range_priority["payload"]["priority"] = Value::from(17);
         assert_eq!(
