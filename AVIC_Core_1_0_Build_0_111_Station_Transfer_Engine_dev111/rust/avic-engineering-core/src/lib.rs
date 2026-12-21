@@ -14,6 +14,8 @@ pub mod bacnet_manager_contract;
 pub mod bacnet_niagara_property_catalog;
 /// BACnet/IP and MS/TP link ports under one shared BACnet network.
 pub mod bacnet_port_contract;
+/// Typed BACnet object/property address bound to the canonical Station Point.
+pub mod bacnet_point_binding_contract;
 pub mod bacnet_schedule_import;
 /// Niagara-derived BACnet Calendar descriptors and CalendarEntry semantics.
 pub mod bacnet_server_calendar;
