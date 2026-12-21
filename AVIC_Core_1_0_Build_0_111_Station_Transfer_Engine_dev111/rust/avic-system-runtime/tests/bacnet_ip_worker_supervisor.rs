@@ -620,7 +620,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             let exported = candidate
                 .export_table
                 .get(event.object)
-                .ok_or_else(|| "candidate BACnet export object missing".to_owned())?;
+                .map_err(|_| "candidate BACnet export object missing".to_owned())?;
             if readback != requested || exported.present_value != readback {
                 return Err("test controller independent readback mismatch".to_owned());
             }
