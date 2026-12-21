@@ -20,7 +20,8 @@ use avic_engineering_core::{
         BacnetScheduleValueKind as InferredBacnetScheduleValueKind,
     },
     bacnet_schedule_import::{
-        schedule_value_matches_component, BacnetCalendarImportAccumulator,
+        normalize_schedule_primitive_value, schedule_value_matches_component,
+        BacnetCalendarImportAccumulator,
         BacnetScheduleComponentKind, BacnetScheduleDetailsAccumulator, BacnetScheduleImportBinding,
         BacnetSchedulePrimitiveValue,
     },
@@ -2835,7 +2836,7 @@ async fn import_bacnet_schedule(
             &reference_asn_types,
             weekly_schedule.as_ref(),
             first_exception_value,
-            !reference_asn_types.is_empty(),
+            reference_list.is_some(),
         );
         let component_kind = match inferred.value_kind {
             InferredBacnetScheduleValueKind::Boolean => {
@@ -2862,6 +2863,8 @@ async fn import_bacnet_schedule(
             .flatten()
         {
             let primitive = BacnetSchedulePrimitiveValue::from_worker_value(value)
+                .map_err(|_| ApiError::BadRequest("Invalid BACnet Schedule primitive value"))?;
+            let primitive = normalize_schedule_primitive_value(component_kind, primitive)
                 .map_err(|_| ApiError::BadRequest("Invalid BACnet Schedule primitive value"))?;
             if !schedule_value_matches_component(component_kind, &primitive) {
                 return Err(ApiError::BadRequest(
