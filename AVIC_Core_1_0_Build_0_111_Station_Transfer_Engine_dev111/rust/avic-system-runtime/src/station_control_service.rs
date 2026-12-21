@@ -2101,7 +2101,7 @@ mod tests {
         .unwrap();
         service.shutdown().unwrap();
         drop(device_handler_store);
-        let _ = std::fs::remove_file(journal_path);
+        let _ = std::fs::remove_dir_all(journal_directory);
     }
 
     #[test]
