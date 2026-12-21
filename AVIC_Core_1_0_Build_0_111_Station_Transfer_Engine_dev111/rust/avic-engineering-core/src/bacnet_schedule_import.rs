@@ -544,6 +544,24 @@ impl BacnetCalendarImportCandidate {
     }
 }
 
+pub fn normalize_schedule_primitive_value(
+    component_kind: BacnetScheduleComponentKind,
+    value: BacnetSchedulePrimitiveValue,
+) -> Result<BacnetSchedulePrimitiveValue, CalendarEntryError> {
+    match (component_kind, value) {
+        (BacnetScheduleComponentKind::BooleanSchedule, BacnetSchedulePrimitiveValue::Enumerated(0)) => {
+            Ok(BacnetSchedulePrimitiveValue::Boolean(false))
+        }
+        (BacnetScheduleComponentKind::BooleanSchedule, BacnetSchedulePrimitiveValue::Enumerated(1)) => {
+            Ok(BacnetSchedulePrimitiveValue::Boolean(true))
+        }
+        (BacnetScheduleComponentKind::BooleanSchedule, BacnetSchedulePrimitiveValue::Enumerated(_)) => {
+            Err(CalendarEntryError::InvalidScheduleValue)
+        }
+        (_, value) => Ok(value),
+    }
+}
+
 pub fn schedule_value_matches_component(
     component_kind: BacnetScheduleComponentKind,
     value: &BacnetSchedulePrimitiveValue,
@@ -635,11 +653,19 @@ impl BacnetScheduleDetailsAccumulator {
         {
             return Err(CalendarEntryError::MissingValue);
         }
-        let parsed_weekly = BacnetWeeklySchedule::from_worker_typed_value(
+        let mut parsed_weekly = BacnetWeeklySchedule::from_worker_typed_value(
             weekly
                 .get("typed_value")
                 .ok_or(CalendarEntryError::MissingValue)?,
         )?;
+        for day in &mut parsed_weekly.days {
+            for item in day {
+                item.value = normalize_schedule_primitive_value(
+                    self.component_kind,
+                    item.value.clone(),
+                )?;
+            }
+        }
         if self
             .weekly_schedule
             .as_ref()
@@ -688,10 +714,16 @@ impl BacnetScheduleDetailsAccumulator {
             if row.get("status").and_then(Value::as_str) != Some("success") {
                 return Err(CalendarEntryError::MissingValue);
             }
-            let event = BacnetSpecialEvent::from_worker_typed_value(
+            let mut event = BacnetSpecialEvent::from_worker_typed_value(
                 row.get("typed_value")
                     .ok_or(CalendarEntryError::MissingValue)?,
             )?;
+            for item in &mut event.time_values {
+                item.value = normalize_schedule_primitive_value(
+                    self.component_kind,
+                    item.value.clone(),
+                )?;
+            }
             self.exception_events.push(event);
         }
         self.weekly_schedule = Some(parsed_weekly);
@@ -986,6 +1018,38 @@ mod tests {
             BacnetScheduleComponentKind::BooleanSchedule,
             &value
         ));
+    }
+
+    #[test]
+    fn normalizes_binary_enumerated_schedule_values_after_reference_inference() {
+        assert_eq!(
+            normalize_schedule_primitive_value(
+                BacnetScheduleComponentKind::BooleanSchedule,
+                BacnetSchedulePrimitiveValue::Enumerated(0),
+            ),
+            Ok(BacnetSchedulePrimitiveValue::Boolean(false))
+        );
+        assert_eq!(
+            normalize_schedule_primitive_value(
+                BacnetScheduleComponentKind::BooleanSchedule,
+                BacnetSchedulePrimitiveValue::Enumerated(1),
+            ),
+            Ok(BacnetSchedulePrimitiveValue::Boolean(true))
+        );
+        assert_eq!(
+            normalize_schedule_primitive_value(
+                BacnetScheduleComponentKind::BooleanSchedule,
+                BacnetSchedulePrimitiveValue::Enumerated(2),
+            ),
+            Err(CalendarEntryError::InvalidScheduleValue)
+        );
+        assert_eq!(
+            normalize_schedule_primitive_value(
+                BacnetScheduleComponentKind::EnumSchedule,
+                BacnetSchedulePrimitiveValue::Enumerated(1),
+            ),
+            Ok(BacnetSchedulePrimitiveValue::Enumerated(1))
+        );
     }
 
     #[test]
