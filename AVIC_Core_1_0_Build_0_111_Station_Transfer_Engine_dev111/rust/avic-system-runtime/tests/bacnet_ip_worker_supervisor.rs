@@ -509,7 +509,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     .unwrap();
     server_device.export_table.insert(exported_object).unwrap();
 
-    let durable_journal_path = directory.join("bacnet-server-write-audit.jsonl");
+    let durable_journal_path = root.join("bacnet-server-write-audit.jsonl");
     let durable_journal = Arc::new(Mutex::new(
         OpenOptions::new()
             .create_new(true)
@@ -576,7 +576,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
                     .map_err(|_| "BACnet Server durable journal lock poisoned".to_owned())?;
                 journal
                     .write_all(&bytes)
-                    .and_then(|_| journal.write_all(b"\\n"))
+                    .and_then(|_| journal.write_all(b"\n"))
                     .and_then(|_| journal.sync_all())
                     .map_err(|error| format!("persist BACnet Server model/audit: {error}"))?;
                 *model.lock().map_err(|_| "committed model lock poisoned".to_owned())? =
