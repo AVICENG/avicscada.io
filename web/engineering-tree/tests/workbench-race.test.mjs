@@ -614,7 +614,7 @@ async function expectText(locator, pattern) {
 
 
 test("BACnet Device Manager reuses the authenticated Rust discovery inbox route", async () => {
-  const networkId = "application/app-1/station/station-1/networks/network/network-1";
+  const networkId = "application/app-1/station/station-1/networks/network/network-1/driver/bacnet-1";
   const manager = {
     node_id: networkId + "/manager/bacnet-device-manager",
     parent_id: networkId,
@@ -657,21 +657,6 @@ test("BACnet Device Manager reuses the authenticated Rust discovery inbox route"
       const parentId = url.searchParams.get("parent_id");
       if (parentId === "project/site-a") {
         send(200, { parent_id: parentId, offset: 0, limit: 100, total: 1, nodes: [manager] });
-      } else if (parentId === networkId) {
-        send(200, {
-          parent_id: parentId, offset: 0, limit: 100, total: 1,
-          nodes: [{
-            node_id: networkId + "/driver/bacnet-1",
-            parent_id: networkId,
-            kind: "driver_instance",
-            display_name: "BACnet/IP",
-            has_children: false,
-            object_revision: 2,
-            project_revision: 7,
-            config_state: "configured",
-            capabilities: ["select", "inspect", "open"],
-          }],
-        });
       } else send(200, { parent_id: parentId, offset: 0, limit: 100, total: 0, nodes: [] });
       return;
     }
