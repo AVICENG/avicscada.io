@@ -614,7 +614,7 @@ impl WorkerUdsEndpoint {
                     self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
                     return Err(WorkerUdsError::DuplicateAppRequest1);
                 }
-                let request: crate::bacnet_server_rpc::AppRequest2 =
+                let request: crate::bacnet_server_rpc::BacnetCovDeliveryRequest =
                     match serde_json::from_slice(&frame[WORKER_HEADER_SIZE..]) {
                         Ok(value) => value,
                         Err(error) => {
@@ -664,7 +664,7 @@ impl WorkerUdsEndpoint {
                         None
                     }
                 };
-                let response = crate::bacnet_server_rpc::AppResponse2 {
+                let response = crate::bacnet_server_rpc::BacnetCovDeliveryResponse {
                     schema_version:
                         crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
                     rpc_id: request.rpc_id.clone(),
