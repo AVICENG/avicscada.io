@@ -19,6 +19,8 @@ pub mod bacnet_schedule_import;
 pub mod bacnet_server_calendar;
 /// Niagara-derived BACnet Server object export and writable-slot arbitration.
 pub mod bacnet_server_contract;
+/// Niagara-derived BACnet DeviceHandler DCC and ReinitializeDevice state machine.
+pub mod bacnet_server_device;
 /// Rust-owned BACnet COV subscription lifecycle and generation fencing.
 pub mod bacnet_server_cov;
 /// Rust-owned BACnet COV change evaluation and delivery acknowledgement.
