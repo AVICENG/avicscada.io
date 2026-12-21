@@ -2036,6 +2036,13 @@ static json_t *calendar_entry_worker_value(const json_t *decoded)
     return result;
 }
 
+static int schedule_reference_list_is_present(const json_t *value)
+{
+    if (json_is_array(value)) return 1;
+    return json_is_object(value) &&
+        json_is_array(json_object_get(value, "value"));
+}
+
 static json_t *read_schedule_wire_property(
     const discovery_entry_t *entry, uint32_t object_type,
     uint32_t object_instance, uint32_t property_id,
@@ -2371,7 +2378,7 @@ static json_t *do_read_schedule_details(
          * Preserve enumerated wire values here; the Rust importer resolves the
          * component type from the ordered reference list and normalizes binary
          * enumerations to Boolean only after that evidence is known. */
-        if (json_is_array(references)) {
+        if (schedule_reference_list_is_present(references)) {
             schedule_kind = AVIC_BACNET_SCHEDULE_KIND_ENUM;
         } else {
             if (schedule_default) json_decref(schedule_default);
