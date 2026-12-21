@@ -9,13 +9,13 @@
 use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
+use avic_engineering_core::bacnet_server_cov::{
+    BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
+};
 use avic_engineering_core::bacnet_server_device::{
     BacnetDeviceAuditEvent, BacnetDeviceAuthorization, BacnetDeviceCommunicationControlRequest,
     BacnetDeviceCommunicationMode, BacnetDeviceHandlerError, BacnetDeviceHandlerState,
     BacnetDeviceIntent, BacnetDeviceRequestContext, BacnetReinitializeOperation,
-};
-use avic_engineering_core::bacnet_server_cov::{
-    BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
 };
 use avic_engineering_core::bacnet_server_file::{
     commit_write_file, prepare_write_file, read_file, BacnetFileContentSnapshot,
@@ -71,9 +71,8 @@ type FileSnapshotResolver =
     Box<dyn FnMut(BacnetObjectId) -> Result<BacnetFileContentSnapshot, String> + Send>;
 type FileModificationClock =
     Box<dyn FnMut() -> Result<(BacnetCalendarDate, BacnetTime), String> + Send>;
-type DeviceHandlerAuthorizer = Box<
-    dyn FnMut(&BacnetWritePrincipal, &BacnetDeviceAuthorization) -> Result<(), String> + Send,
->;
+type DeviceHandlerAuthorizer =
+    Box<dyn FnMut(&BacnetWritePrincipal, &BacnetDeviceAuthorization) -> Result<(), String> + Send>;
 type DevicePasswordVerifier =
     Box<dyn FnMut(&BacnetWritePrincipal, Option<&str>) -> Result<(), String> + Send>;
 type DeviceTransitionCommitter = Box<
@@ -359,9 +358,8 @@ impl BacnetServerRuntimeDispatcher {
         Authorize: FnMut(&BacnetWritePrincipal, &BacnetDeviceAuthorization) -> Result<(), String>
             + Send
             + 'static,
-        VerifyPassword: FnMut(&BacnetWritePrincipal, Option<&str>) -> Result<(), String>
-            + Send
-            + 'static,
+        VerifyPassword:
+            FnMut(&BacnetWritePrincipal, Option<&str>) -> Result<(), String> + Send + 'static,
         Commit: FnMut(
                 &BacnetWritePrincipal,
                 &BacnetDeviceHandlerState,
@@ -894,7 +892,6 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
     }
 }
 
-
 fn device_audit_event(
     request: &BacnetServerRpcRequest,
     principal: &BacnetWritePrincipal,
@@ -973,10 +970,9 @@ fn dispatch_device_handler(
                     "device_communication_disable_initiation"
                 }
             };
-            if let Err(reason) =
-                (handler.verify_password)(principal, decoded.password.as_deref())
-            {
-                let event = device_audit_event(request, principal, operation_name, "denied", reason);
+            if let Err(reason) = (handler.verify_password)(principal, decoded.password.as_deref()) {
+                let event =
+                    device_audit_event(request, principal, operation_name, "denied", reason);
                 if (handler.commit)(principal, &handler.state, &event, None).is_err() {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 }
@@ -1021,10 +1017,9 @@ fn dispatch_device_handler(
                 BacnetReinitializeOperation::AbortRestore => "device_restore_abort",
                 BacnetReinitializeOperation::ActivateChanges => "device_activate_changes",
             };
-            if let Err(reason) =
-                (handler.verify_password)(principal, decoded.password.as_deref())
-            {
-                let event = device_audit_event(request, principal, operation_name, "denied", reason);
+            if let Err(reason) = (handler.verify_password)(principal, decoded.password.as_deref()) {
+                let event =
+                    device_audit_event(request, principal, operation_name, "denied", reason);
                 if (handler.commit)(principal, &handler.state, &event, None).is_err() {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 }

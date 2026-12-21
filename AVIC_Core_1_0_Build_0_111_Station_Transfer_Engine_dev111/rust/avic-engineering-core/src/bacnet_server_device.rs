@@ -109,6 +109,7 @@ pub enum BacnetDeviceIntent {
     AbortRestore,
     ColdRestart,
     WarmRestart,
+    ActivateChanges,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
