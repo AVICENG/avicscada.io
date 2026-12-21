@@ -554,17 +554,17 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
                 let audit_rows = events
                     .iter()
                     .map(|event| json!({
-                        "principal_id": event.principal_id,
-                        "station_id": event.station_id,
+                        "principal_id": &event.principal_id,
+                        "station_id": &event.station_id,
                         "station_generation": event.station_generation,
                         "lease_epoch": event.lease_epoch,
                         "object": event.object,
-                        "point_id": event.point_id,
+                        "point_id": &event.point_id,
                         "property_id": event.property_id,
                         "priority": event.priority.0,
-                        "requested_value": event.requested_value,
-                        "previous_value": event.previous_value,
-                        "resulting_value": event.resulting_value,
+                        "requested_value": &event.requested_value,
+                        "previous_value": &event.previous_value,
+                        "resulting_value": &event.resulting_value,
                         "resulting_revision": event.resulting_revision
                     }))
                     .collect::<Vec<_>>();
