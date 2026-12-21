@@ -6111,6 +6111,7 @@ mod tests {
         fixture_router_with_protocol(supervisors, "modbus")
     }
 
+    #[cfg(unix)]
     pub(super) fn fixture_router_with_protocol_for_e2e(
         supervisors: SupervisorWorkerRegistry,
         protocol: &str,
