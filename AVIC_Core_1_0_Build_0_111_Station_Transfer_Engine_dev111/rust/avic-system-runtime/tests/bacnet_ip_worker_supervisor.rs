@@ -521,8 +521,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     ));
     let committed_model = Arc::new(Mutex::new(None::<BacnetServerDevice>));
     let committed_audit = Arc::new(Mutex::new(Vec::<BacnetWriteAuditEvent>::new()));
-    let simulated_controller_value =
-        Arc::new(Mutex::new(BacnetServerValue::Real(23.0)));
+    let simulated_controller_value = Arc::new(Mutex::new(BacnetServerValue::Real(23.0)));
     let controller_write_count = Arc::new(AtomicUsize::new(0));
     let dispatcher = BacnetServerRuntimeDispatcher::new(
         server_device,
@@ -611,8 +610,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             let requested = event.requested_value.clone();
             *controller_value
                 .lock()
-                .map_err(|_| "test controller value lock poisoned".to_owned())? =
-                requested.clone();
+                .map_err(|_| "test controller value lock poisoned".to_owned())? = requested.clone();
             let readback = controller_value
                 .lock()
                 .map_err(|_| "test controller value lock poisoned".to_owned())?
