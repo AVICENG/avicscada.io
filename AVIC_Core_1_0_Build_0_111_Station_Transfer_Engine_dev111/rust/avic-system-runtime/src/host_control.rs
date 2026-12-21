@@ -5111,10 +5111,9 @@ mod tests {
         for priority in [1, 8, 16] {
             let mut valid_priority = write_point.clone();
             valid_priority["payload"]["priority"] = Value::from(priority);
-            assert!(HostControlRequest::parse(
-                &serde_json::to_vec(&valid_priority).unwrap()
-            )
-            .is_ok());
+            assert!(
+                HostControlRequest::parse(&serde_json::to_vec(&valid_priority).unwrap()).is_ok()
+            );
         }
         let mut out_of_range_priority = write_point.clone();
         out_of_range_priority["payload"]["priority"] = Value::from(17);
