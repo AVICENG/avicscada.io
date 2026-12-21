@@ -62,10 +62,10 @@ typedef struct avic_worker_retry_policy {
  *
  * ACK means Host ingress admission only. It does not mean field I/O/readback.
  */
-/* Synchronous single-request RPC for inbound BACnet APDU handling.
- * The request must be BACNET_SERVER_REQUEST; the response buffer receives
- * one correlated BACNET_SERVER_RESPONSE frame. No automatic retry is allowed:
- * confirmed BACnet requests must not be replayed after an uncertain timeout. */
+/* Synchronous single-request application RPC over the authenticated Worker channel.
+ * The request must use an application request extension kind; the response
+ * must use its matching response extension kind. No automatic retry is allowed
+ * after an uncertain outcome; the application owns idempotency and replay policy. */
 avic_worker_uds_status avic_worker_uds_exchange_rpc(
     const avic_worker_uds_config *config,
     const uint8_t *request_frame,
