@@ -409,6 +409,26 @@ impl BacnetDeviceHandlerState {
                     generation: active,
                 },
                 BacnetReinitializeOperation::EndRestore,
+            ) if *active == generation
+                && owner == principal_id
+                && owner_peer == peer_id
+                && self.backup_file_id.is_none() =>
+            {
+                // Niagara acknowledges EndRestore before the asynchronous
+                // StartRestore task has created its File object, but does not
+                // finish the restore session until that object exists.
+                (
+                    self.backup_restore.clone(),
+                    BacnetDeviceIntent::None,
+                )
+            }
+            (
+                BacnetBackupRestorePhase::RestoreStarted {
+                    principal_id: owner,
+                    peer_id: owner_peer,
+                    generation: active,
+                },
+                BacnetReinitializeOperation::EndRestore,
             ) if *active == generation && owner == principal_id && owner_peer == peer_id => (
                 BacnetBackupRestorePhase::Idle,
                 BacnetDeviceIntent::FinishRestore,
@@ -902,6 +922,53 @@ mod tests {
                 audit
             ),
             Err(BacnetDeviceHandlerError::StaleGeneration)
+        );
+        assert_eq!(state.backup_restore, BacnetBackupRestorePhase::Idle);
+    }
+
+    #[test]
+    fn end_restore_before_async_backup_file_creation_is_acknowledged_without_finishing() {
+        let context = BacnetDeviceRequestContext {
+            generation: 15,
+            principal_id: "admin",
+            peer_id: "udp:peer",
+        };
+        let mut state = BacnetDeviceHandlerState::new(15);
+        assert_eq!(
+            state.reinitialize(
+                context,
+                BacnetReinitializeOperation::StartRestore,
+                allow,
+                audit,
+            ),
+            Ok(BacnetDeviceIntent::BeginRestore)
+        );
+        assert_eq!(
+            state.reinitialize(
+                context,
+                BacnetReinitializeOperation::EndRestore,
+                allow,
+                audit,
+            ),
+            Ok(BacnetDeviceIntent::None)
+        );
+        assert!(matches!(
+            state.backup_restore,
+            BacnetBackupRestorePhase::RestoreStarted { .. }
+        ));
+
+        assert!(state.set_backup_file_id(Some(BacnetObjectId {
+            object_type: 10,
+            instance: 9,
+        })));
+        assert_eq!(
+            state.reinitialize(
+                context,
+                BacnetReinitializeOperation::EndRestore,
+                allow,
+                audit,
+            ),
+            Ok(BacnetDeviceIntent::FinishRestore)
         );
         assert_eq!(state.backup_restore, BacnetBackupRestorePhase::Idle);
     }
