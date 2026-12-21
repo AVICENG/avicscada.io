@@ -373,6 +373,7 @@ mod linux_tests {
         let result = StationRuntimeNode::start_endpoint(
             runtime,
             StationMonotonicClock::new(),
+            None,
             |_client, _shutdown, _replay_guard| Ok(()),
         );
         assert!(matches!(
