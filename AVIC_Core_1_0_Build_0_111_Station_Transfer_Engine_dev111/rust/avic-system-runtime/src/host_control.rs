@@ -2190,6 +2190,7 @@ fn run_bacnet_point_write_command(
     project_id: &str,
     station_id: &str,
     driver_instance_id: &str,
+    principal_id: &str,
     point_id: &str,
     device_instance: u64,
     object_type: u64,
@@ -5072,6 +5073,7 @@ mod tests {
                 "project_id": "project-1",
                 "station_id": "station-1",
                 "driver_instance_id": "bacnet-ip-main",
+                "principal_id": "operator-1",
                 "point_id": "plant.ao-1000",
                 "device_instance": 123,
                 "object_type": 1,
@@ -5909,8 +5911,8 @@ impl HostControlRequest {
                 }
             }
             HostControlOperation::WriteBacnetPoint {
-                installation_id, project_id, station_id, driver_instance_id, point_id,
-                device_instance, object_type, object_instance, property_id,
+                installation_id, project_id, station_id, driver_instance_id, principal_id,
+                point_id, device_instance, object_type, object_instance, property_id,
                 array_index, priority, value, timeout_ms,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
@@ -5927,6 +5929,7 @@ impl HostControlRequest {
                         &project_id,
                         &station_id,
                         &driver_instance_id,
+                        &principal_id,
                         &point_id,
                         device_instance,
                         object_type,
