@@ -2172,9 +2172,26 @@ static json_t *do_read_schedule_details(
             (uint32_t)object_value, PROP_SCHEDULE_DEFAULT,
             (unsigned)timeout_value)
         : NULL;
-    json_t *weekly = read_schedule_discovery_property(
+    json_t *present_value = read_schedule_discovery_property(
         entry, OBJECT_SCHEDULE, (uint32_t)object_value,
-        PROP_WEEKLY_SCHEDULE, (unsigned)timeout_value);
+        PROP_PRESENT_VALUE, (unsigned)timeout_value);
+    avic_bacnet_schedule_kind_t schedule_kind;
+    if (!schedule_kind_from_typed_value(schedule_default, &schedule_kind) &&
+        !schedule_kind_from_typed_value(present_value, &schedule_kind)) {
+        if (schedule_default) json_decref(schedule_default);
+        if (present_value) json_decref(present_value);
+        *kind = "schedule_details_error";
+        return error_payload("SCHEDULE_VALUE_TYPE_UNRESOLVED",
+            "Schedule_Default and Present_Value do not identify a Niagara Schedule value type");
+    }
+    json_t *weekly = read_schedule_wire_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_WEEKLY_SCHEDULE, BACNET_ARRAY_ALL, (unsigned)timeout_value,
+        schedule_kind);
+    json_t *effective_period = read_schedule_wire_property(
+        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
+        PROP_EFFECTIVE_PERIOD, BACNET_ARRAY_ALL, (unsigned)timeout_value,
+        schedule_kind);
     json_t *exception_count_value = read_object_property(entry,
         OBJECT_SCHEDULE, (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
         0u, (unsigned)timeout_value);
@@ -2215,8 +2232,22 @@ static json_t *do_read_schedule_details(
                 (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
                 (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
                 raw, sizeof(raw), &raw_length)) {
-            typed = avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
-            if (typed && json_is_object(typed)) json_object_del(typed, "raw_hex");
+            typed = read_schedule_wire_property(entry, OBJECT_SCHEDULE,
+                (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
+                (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value, schedule_kind);
+            if (typed) {
+                json_t *decoded_events = json_object_get(typed, "events");
+                if (json_is_array(decoded_events) &&
+                    json_array_size(decoded_events) == 1u) {
+                    json_t *event_value = json_deep_copy(
+                        json_array_get(decoded_events, 0u));
+                    json_decref(typed);
+                    typed = event_value;
+                } else {
+                    json_decref(typed);
+                    typed = NULL;
+                }
+            }
         }
         json_t *event = json_pack("{s:i,s:s}",
             "array_index", (int)index,
@@ -2271,9 +2302,6 @@ static json_t *do_read_schedule_details(
         return error_payload("OUT_OF_MEMORY", "Unable to attach Weekly_Schedule value");
     }
 
-    json_t *present_value = read_schedule_discovery_property(
-        entry, OBJECT_SCHEDULE, (uint32_t)object_value,
-        PROP_PRESENT_VALUE, (unsigned)timeout_value);
     json_t *present_record = json_pack("{s:i,s:s}",
         "property_id", (int)PROP_PRESENT_VALUE,
         "status", present_value ? "success" : "read_error");
@@ -2330,9 +2358,23 @@ static json_t *do_read_schedule_details(
         json_decref(weekly_record);
         json_decref(reference_record);
         json_decref(events);
+        if (effective_period) json_decref(effective_period);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to build Schedule detail response");
     }
+    if (effective_period) {
+        if (json_object_set_new(result, "effective_period", effective_period) != 0) {
+            json_decref(result);
+            *kind = "schedule_details_error";
+            return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule Effective_Period");
+        }
+    } else {
+        json_object_set_new(result, "effective_period", json_null());
+    }
+    json_object_set_new(result, "schedule_kind",
+        json_string(schedule_kind == AVIC_BACNET_SCHEDULE_KIND_BOOLEAN ? "boolean" :
+            schedule_kind == AVIC_BACNET_SCHEDULE_KIND_NUMERIC ? "numeric" :
+            schedule_kind == AVIC_BACNET_SCHEDULE_KIND_ENUM ? "enum" : "string"));
     *kind = "schedule_details_result";
     return result;
 }
