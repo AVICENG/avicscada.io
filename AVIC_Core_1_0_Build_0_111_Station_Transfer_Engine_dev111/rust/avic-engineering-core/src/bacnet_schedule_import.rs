@@ -720,10 +720,8 @@ impl BacnetScheduleDetailsAccumulator {
                     .ok_or(CalendarEntryError::MissingValue)?,
             )?;
             for item in &mut event.time_values {
-                item.value = normalize_schedule_primitive_value(
-                    self.component_kind,
-                    item.value.clone(),
-                )?;
+                item.value =
+                    normalize_schedule_primitive_value(self.component_kind, item.value.clone())?;
             }
             self.exception_events.push(event);
         }
