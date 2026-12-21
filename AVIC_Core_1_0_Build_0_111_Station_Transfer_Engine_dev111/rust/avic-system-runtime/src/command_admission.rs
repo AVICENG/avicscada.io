@@ -26,6 +26,8 @@ pub enum CommandOperation {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CommandValue {
+    /// BACnet NULL used to relinquish one Priority_Array slot.
+    Null,
     Boolean(bool),
     Signed(i64),
     Unsigned(u64),
@@ -41,12 +43,13 @@ pub enum PointDataType {
 }
 
 impl CommandValue {
-    fn data_type(self) -> PointDataType {
+    fn data_type(self) -> Option<PointDataType> {
         match self {
-            Self::Boolean(_) => PointDataType::Boolean,
-            Self::Signed(_) => PointDataType::Signed,
-            Self::Unsigned(_) => PointDataType::Unsigned,
-            Self::Number(_) => PointDataType::Number,
+            Self::Null => None,
+            Self::Boolean(_) => Some(PointDataType::Boolean),
+            Self::Signed(_) => Some(PointDataType::Signed),
+            Self::Unsigned(_) => Some(PointDataType::Unsigned),
+            Self::Number(_) => Some(PointDataType::Number),
         }
     }
 
@@ -55,7 +58,7 @@ impl CommandValue {
             Self::Signed(value) => Some(value as f64),
             Self::Unsigned(value) => Some(value as f64),
             Self::Number(value) if value.is_finite() => Some(value),
-            Self::Boolean(_) | Self::Number(_) => None,
+            Self::Null | Self::Boolean(_) | Self::Number(_) => None,
         }
     }
 }
@@ -276,7 +279,10 @@ pub fn admit_command(
             AdmissionDenial::InterlockNotPermissive,
         );
     }
-    if request.value.data_type() != point.data_type {
+    let relinquish = request.operation == CommandOperation::Relinquish;
+    if relinquish != matches!(request.value, CommandValue::Null)
+        || (!relinquish && request.value.data_type() != Some(point.data_type))
+    {
         return deny(
             AdmissionStage::Validation,
             AdmissionDenial::DataTypeMismatch,
