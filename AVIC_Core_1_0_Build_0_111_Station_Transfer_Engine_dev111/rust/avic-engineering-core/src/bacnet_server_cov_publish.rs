@@ -442,8 +442,10 @@ impl BacnetCovDeliveryQueue {
             .retain(|key, _| active_retry_keys.contains(key));
         self.terminal_deliveries
             .retain(|_, receipt| receipt.station_generation == active_generation);
+        let retained_terminal_ids: BTreeSet<u64> =
+            self.terminal_deliveries.keys().copied().collect();
         self.terminal_order
-            .retain(|id| self.terminal_deliveries.contains_key(id));
+            .retain(|id| retained_terminal_ids.contains(id));
         removed
     }
 
@@ -464,6 +466,7 @@ impl BacnetCovDeliveryQueue {
         if self.max_queue_size_per_endpoint == 0
             || self.next_delivery_id == 0
             || self.terminal_order.len() > MAX_TERMINAL_DELIVERIES
+            || self.terminal_order.len() != self.terminal_deliveries.len()
             || self.terminal_order.iter().copied().collect::<BTreeSet<_>>().len()
                 != self.terminal_order.len()
             || self.terminal_order.iter().any(|id| {
@@ -1067,5 +1070,46 @@ mod tests {
         assert_eq!(queue.queued_for(&subscriber), 0);
         assert_eq!(queue.queued_for(&other_endpoint), 0);
         queue.validate().unwrap();
+    }
+
+    #[test]
+    fn terminal_settlement_receipts_survive_serialization_and_are_generation_scoped() {
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.82".into(),
+            port: 47_808,
+            process_id: 14,
+        };
+        let mut queue = BacnetCovDeliveryQueue::with_capacity(2).unwrap();
+        queue.enqueue(queued_candidate("sub-terminal-ok", subscriber.clone(), 11)).unwrap();
+        let completed = queue.claim_next(&subscriber, 100, 1_000).unwrap();
+        assert_eq!(queue.complete(completed.delivery_id), Some(completed.candidate));
+        assert_eq!(
+            queue.terminal_outcome(completed.delivery_id),
+            Some((5, BacnetCovSettlement::Complete))
+        );
+
+        queue.enqueue(queued_candidate("sub-terminal-fail", subscriber.clone(), 12)).unwrap();
+        let failed = queue.claim_next(&subscriber, 101, 1_000).unwrap();
+        queue.return_failed(failed.delivery_id, 102).unwrap();
+        assert_eq!(
+            queue.terminal_outcome(failed.delivery_id),
+            Some((5, BacnetCovSettlement::Failed))
+        );
+
+        let encoded = serde_json::to_vec(&queue).unwrap();
+        let mut recovered: BacnetCovDeliveryQueue = serde_json::from_slice(&encoded).unwrap();
+        recovered.validate().unwrap();
+        assert_eq!(
+            recovered.terminal_outcome(completed.delivery_id),
+            Some((5, BacnetCovSettlement::Complete))
+        );
+        assert_eq!(
+            recovered.terminal_outcome(failed.delivery_id),
+            Some((5, BacnetCovSettlement::Failed))
+        );
+        recovered.expire_generation(6);
+        assert_eq!(recovered.terminal_outcome(completed.delivery_id), None);
+        assert_eq!(recovered.terminal_outcome(failed.delivery_id), None);
+        recovered.validate().unwrap();
     }
 }
