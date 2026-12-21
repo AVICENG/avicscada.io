@@ -2382,7 +2382,7 @@ static json_t *do_read_schedule_details(
     }
     json_int_t exception_count = json_integer_value(exception_count_json);
     json_decref(exception_count_value);
-    if (exception_count < 0 || exception_count > 512 ||
+    if (exception_count < 0 || exception_count > 128 ||
         exception_offset > exception_count) {
         if (schedule_default) json_decref(schedule_default);
         if (present_value) json_decref(present_value);
@@ -2433,7 +2433,9 @@ static json_t *do_read_schedule_details(
             : (schedule_default ? "success" : "read_error"));
     if (!default_record) {
         if (schedule_default) json_decref(schedule_default);
+        if (present_value) json_decref(present_value);
         if (weekly) json_decref(weekly);
+        if (effective_period) json_decref(effective_period);
         json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule_Default record");
@@ -2442,6 +2444,8 @@ static json_t *do_read_schedule_details(
         json_object_set_new(default_record, "typed_value", schedule_default) != 0) {
         json_decref(default_record);
         if (weekly) json_decref(weekly);
+        if (present_value) json_decref(present_value);
+        if (effective_period) json_decref(effective_period);
         json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule_Default value");
@@ -2453,12 +2457,16 @@ static json_t *do_read_schedule_details(
     if (!weekly_record) {
         json_decref(default_record);
         if (weekly) json_decref(weekly);
+        if (present_value) json_decref(present_value);
+        if (effective_period) json_decref(effective_period);
         json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Weekly_Schedule record");
     }
     if (weekly && json_object_set_new(weekly_record, "typed_value", weekly) != 0) {
         json_decref(default_record); json_decref(weekly_record); json_decref(events);
+        if (present_value) json_decref(present_value);
+        if (effective_period) json_decref(effective_period);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Weekly_Schedule value");
     }
@@ -2468,6 +2476,7 @@ static json_t *do_read_schedule_details(
         "status", present_value ? "success" : "read_error");
     if (!present_record) {
         if (present_value) json_decref(present_value);
+        if (effective_period) json_decref(effective_period);
         json_decref(default_record); json_decref(weekly_record); json_decref(events);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule Present_Value record");
@@ -2476,6 +2485,7 @@ static json_t *do_read_schedule_details(
         json_object_set_new(present_record, "typed_value", present_value) != 0) {
         json_decref(present_record); json_decref(default_record);
         json_decref(weekly_record); json_decref(events);
+        if (effective_period) json_decref(effective_period);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule Present_Value");
     }
@@ -2490,6 +2500,7 @@ static json_t *do_read_schedule_details(
         if (references) json_decref(references);
         json_decref(default_record); json_decref(weekly_record);
         json_decref(present_record); json_decref(events);
+        if (effective_period) json_decref(effective_period);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Schedule reference-list record");
     }
@@ -2497,6 +2508,7 @@ static json_t *do_read_schedule_details(
         json_object_set_new(reference_record, "typed_value", references) != 0) {
         json_decref(reference_record); json_decref(default_record);
         json_decref(weekly_record); json_decref(present_record); json_decref(events);
+        if (effective_period) json_decref(effective_period);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to attach Schedule reference list");
     }
