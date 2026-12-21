@@ -244,10 +244,7 @@ mod tests {
             41,
         );
         let parsed_request = validate_worker_frame(&request).unwrap();
-        assert_eq!(
-            parsed_request.kind,
-            WorkerFrameKind::AppRequest2
-        );
+        assert_eq!(parsed_request.kind, WorkerFrameKind::AppRequest2);
         assert_eq!(parsed_request.sequence, 1);
         assert_eq!(parsed_request.correlation_id, 41);
 
