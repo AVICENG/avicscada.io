@@ -2199,7 +2199,9 @@ static json_t *do_read_schedule_details(
         ? json_object_get(exception_count_value, "value") : NULL;
     if (!json_is_integer(exception_count_json)) {
         if (schedule_default) json_decref(schedule_default);
+        if (present_value) json_decref(present_value);
         if (weekly) json_decref(weekly);
+        if (effective_period) json_decref(effective_period);
         if (exception_count_value) json_decref(exception_count_value);
         *kind = "schedule_details_error";
         return error_payload("EXCEPTION_SCHEDULE_COUNT_READ_FAILED",
@@ -2210,7 +2212,9 @@ static json_t *do_read_schedule_details(
     if (exception_count < 0 || exception_count > 512 ||
         exception_offset > exception_count) {
         if (schedule_default) json_decref(schedule_default);
+        if (present_value) json_decref(present_value);
         if (weekly) json_decref(weekly);
+        if (effective_period) json_decref(effective_period);
         *kind = "schedule_details_error";
         return error_payload("EXCEPTION_SCHEDULE_COUNT_OUT_OF_RANGE",
             "Exception_Schedule count or requested offset exceeds the bounded range");
@@ -2218,7 +2222,9 @@ static json_t *do_read_schedule_details(
     json_t *events = json_array();
     if (!events) {
         if (schedule_default) json_decref(schedule_default);
+        if (present_value) json_decref(present_value);
         if (weekly) json_decref(weekly);
+        if (effective_period) json_decref(effective_period);
         *kind = "schedule_details_error";
         return error_payload("OUT_OF_MEMORY", "Unable to allocate Exception_Schedule page");
     }
@@ -2236,6 +2242,11 @@ static json_t *do_read_schedule_details(
                     json_array_get(decoded_events, 0u));
                 json_decref(typed);
                 typed = event_value;
+                if (typed && json_object_set_new(typed, "source_index",
+                        json_integer((json_int_t)(index - 1))) != 0) {
+                    json_decref(typed);
+                    typed = NULL;
+                }
             } else {
                 json_decref(typed);
                 typed = NULL;
@@ -2252,7 +2263,9 @@ static json_t *do_read_schedule_details(
         if (!event || json_array_append_new(events, event) != 0) {
             if (event) json_decref(event);
             if (schedule_default) json_decref(schedule_default);
+            if (present_value) json_decref(present_value);
             if (weekly) json_decref(weekly);
+            if (effective_period) json_decref(effective_period);
             json_decref(events);
             *kind = "schedule_details_error";
             return error_payload("OUT_OF_MEMORY", "Unable to append Exception_Schedule event");
