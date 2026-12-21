@@ -382,6 +382,73 @@ mod linux_tests {
         ));
     }
 
+    struct TickObservedDispatcher(Arc<AtomicBool>);
+
+    impl BacnetServerRpcDispatcher for TickObservedDispatcher {
+        fn tick(&mut self, _runtime: &mut StationRuntime) {
+            self.0.store(true, Ordering::Release);
+        }
+
+        fn dispatch(
+            &mut self,
+            _runtime: &mut StationRuntime,
+            _request: &crate::station_control_service::BacnetServerRpcRequest,
+            _binding: &crate::station_control_service::TrustedWorkerIngressBinding,
+        ) -> crate::station_control_service::BacnetServerRpcResponse {
+            unreachable!("the Node wiring test only observes owner-thread maintenance")
+        }
+    }
+
+    #[test]
+    fn node_runs_injected_bacnet_server_dispatcher_on_station_owner() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "avic-station-node-bacnet-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let gid = unsafe { libc::getegid() };
+        let config = StationControlUdsConfig {
+            socket_path: directory.join("station-control.sock"),
+            host_uid: uid,
+            allowed_peers: vec![StationUdsPeerPolicy {
+                uid,
+                gid,
+                expected_pid: None,
+            }],
+            credentials: Arc::new(RejectAllCredentials),
+            connection_workers: 1,
+            request_timeout: std::time::Duration::from_secs(2),
+        };
+        let observed = Arc::new(AtomicBool::new(false));
+        let node = StationRuntimeNode::start_uds_with_cov_journal_and_bacnet_server_dispatcher(
+            test_runtime(),
+            StationMonotonicClock::new(),
+            config,
+            directory.join("cov-delivery.journal"),
+            Box::new(TickObservedDispatcher(Arc::clone(&observed))),
+        )
+        .unwrap();
+
+        for _ in 0..100 {
+            if observed.load(Ordering::Acquire) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            observed.load(Ordering::Acquire),
+            "BACnet server dispatcher must be ticked by the exclusive Station owner"
+        );
+        node.shutdown().unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn node_starts_and_stops_separate_uds_endpoint_and_runtime_owner() {
         let nonce = SystemTime::now()
