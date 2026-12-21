@@ -2328,6 +2328,11 @@ fn run_bacnet_point_write_command(
         .admission_authority
         .point_command_admission(&admission_request)
         .map_err(|_| "bacnet_point_command_admission_unavailable")?;
+    let bacnet_priority = u8::try_from(priority)
+        .map_err(|_| "bacnet_write_priority_invalid")?;
+    if !admission.lease.allowed_bacnet_priorities.contains(&bacnet_priority) {
+        return Err("bacnet_write_priority_not_authorized");
+    }
     let command_request = CommandRequest {
         command_id: request_id.to_owned(),
         principal_id: principal_id.to_owned(),
@@ -4114,7 +4119,7 @@ impl HostControlRequest {
                     || object_instance > 4_194_302
                     || property_id != 85
                     || array_index != u64::from(u32::MAX)
-                    || priority != 16
+                    || !(1..=16).contains(&priority)
                     || !valid_value
                     || value.as_object().is_none_or(|fields| fields.len() != 2)
                 {
@@ -6845,6 +6850,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     station_id: request.station_id.clone(),
                     point_scope: [request.point_id.clone()].into_iter().collect(),
                     operations: [CommandOperation::Write].into_iter().collect(),
+                    allowed_bacnet_priorities: (1..=16).collect(),
                     expires_at_ns: request.deadline_ns,
                     revoked: false,
                 },
