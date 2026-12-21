@@ -989,6 +989,43 @@ mod tests {
     }
 
     #[test]
+    fn accepts_only_the_bacnet_unspecified_time_sentinel() {
+        let valid = json!({
+            "value_type": "weekly_schedule",
+            "value": [[{
+                "time": {
+                    "hour": 255,
+                    "minute": 255,
+                    "second": 255,
+                    "hundredths": 255,
+                    "unspecified": true
+                },
+                "value": {"value_type": "null", "value": null}
+            }], [], [], [], [], [], []]
+        });
+        let parsed = BacnetWeeklySchedule::from_worker_typed_value(&valid).unwrap();
+        assert!(parsed.is_valid());
+
+        let invalid = json!({
+            "value_type": "weekly_schedule",
+            "value": [[{
+                "time": {
+                    "hour": 255,
+                    "minute": 255,
+                    "second": 255,
+                    "hundredths": 255,
+                    "unspecified": false
+                },
+                "value": {"value_type": "null", "value": null}
+            }], [], [], [], [], [], []]
+        });
+        assert_eq!(
+            BacnetWeeklySchedule::from_worker_typed_value(&invalid),
+            Err(CalendarEntryError::InvalidScheduleValue)
+        );
+    }
+
+    #[test]
     fn decodes_weekly_schedule_and_special_event_worker_shapes() {
         let weekly =
             BacnetWeeklySchedule::from_worker_typed_value(&worker_weekly_schedule()).unwrap();
