@@ -471,7 +471,7 @@ mod tests {
             AdmissionDenial::LeaseRevoked
         );
         lease.revoked = false;
-        lease.point_scope.clear();
+        lease.point_scope = ["ahu.return_fan.enable".into()].into_iter().collect();
         assert_eq!(
             admit_command(
                 &request,
