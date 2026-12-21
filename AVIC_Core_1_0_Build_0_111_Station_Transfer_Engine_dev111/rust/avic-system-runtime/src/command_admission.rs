@@ -67,6 +67,9 @@ pub struct AccessLease {
     pub station_id: String,
     pub point_scope: BTreeSet<String>,
     pub operations: BTreeSet<CommandOperation>,
+    /// BACnet Priority Array slots explicitly delegated by this lease (1..=16).
+    /// Empty means no BACnet priority is authorized.
+    pub allowed_bacnet_priorities: BTreeSet<u8>,
     pub expires_at_ns: u64,
     pub revoked: bool,
 }
@@ -319,6 +322,7 @@ mod tests {
             station_id: "station-a".into(),
             point_scope: ["ahu.supply_fan.enable".into()].into_iter().collect(),
             operations: [CommandOperation::Write].into_iter().collect(),
+            allowed_bacnet_priorities: (1..=16).collect(),
             expires_at_ns: 100_000,
             revoked: false,
         };
