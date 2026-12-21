@@ -5108,6 +5108,20 @@ mod tests {
                 ..
             } if array_index == u64::from(u32::MAX)
         ));
+        for priority in [1, 8, 16] {
+            let mut valid_priority = write_point.clone();
+            valid_priority["payload"]["priority"] = Value::from(priority);
+            assert!(HostControlRequest::parse(
+                &serde_json::to_vec(&valid_priority).unwrap()
+            )
+            .is_ok());
+        }
+        let mut out_of_range_priority = write_point.clone();
+        out_of_range_priority["payload"]["priority"] = Value::from(17);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&out_of_range_priority).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
         let mut invalid_write = write_point.clone();
         invalid_write["payload"]["priority"] = Value::from(0);
         assert_eq!(
