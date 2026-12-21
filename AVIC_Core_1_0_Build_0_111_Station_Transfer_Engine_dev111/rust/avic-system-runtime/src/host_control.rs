@@ -3198,6 +3198,20 @@ fn discovery_observation_protocol_for_driver(driver_id: &str) -> Option<&'static
     }
 }
 
+fn stamp_discovery_observation_time(
+    observations: &mut [Value],
+    observed_at_unix_ms: u64,
+) {
+    for observation in observations {
+        if let Some(fields) = observation.as_object_mut() {
+            fields.insert(
+                "observed_at_unix_ms".to_owned(),
+                Value::from(observed_at_unix_ms),
+            );
+        }
+    }
+}
+
 fn stamp_discovery_observation_origin(
     observations: &[Value],
     origin: DeviceOrigin,
@@ -5496,14 +5510,10 @@ impl HostControlRequest {
                                                                                 .ok_or("discovery_observation_clock_unavailable");
                                                                             match observed_at_unix_ms {
                                                                                 Ok(observed_at_unix_ms) => {
-                                                                                    for observation in &mut trusted_observations {
-                                                                                        if let Some(fields) = observation.as_object_mut() {
-                                                                                            fields.insert(
-                                                                                                "observed_at_unix_ms".to_owned(),
-                                                                                                Value::from(observed_at_unix_ms),
-                                                                                            );
-                                                                                        }
-                                                                                    }
+                                                                                    stamp_discovery_observation_time(
+                                                                                        &mut trusted_observations,
+                                                                                        observed_at_unix_ms,
+                                                                                    );
                                                                                     Ok(serde_json::json!({
                                                                                         "worker_id": worker_id,
                                                                                         "runtime_generation": binding.generation,
@@ -8995,6 +9005,13 @@ mod discovery_provenance_tests {
             stamp_discovery_observation_origin(&[worker_observation()], DeviceOrigin::Simulator)
                 .unwrap();
         assert_eq!(stamped[0]["origin"], "simulator");
+    }
+
+    #[test]
+    fn host_stamps_discovery_observation_time_at_trusted_ingress() {
+        let mut observations = vec![worker_observation()];
+        stamp_discovery_observation_time(&mut observations, 123_456);
+        assert_eq!(observations[0]["observed_at_unix_ms"], 123_456);
     }
 
     #[test]
