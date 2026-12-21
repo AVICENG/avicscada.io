@@ -163,7 +163,6 @@ static void handle_device_request(
         goto internal_error;
 
     if (!reinitialize) {
-        uint16_t duration_minutes = 0;
         const char *mode_name;
         decode_status = dcc_decode_service_request(
             service_request, service_length, &dcc_duration_minutes, &dcc_mode, &password);
