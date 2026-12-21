@@ -10,6 +10,7 @@
 
 #define AVIC_BACNET_SCHEDULE_WIRE_MAX_BYTES 65536u
 #define AVIC_BACNET_SCHEDULE_WIRE_MAX_TIME_VALUES 512u
+#define AVIC_BACNET_SCHEDULE_WIRE_MAX_DAILY_VALUES 64u
 
 static const char *application_value_type(uint8_t tag)
 {
@@ -181,7 +182,8 @@ static json_t *decode_daily_schedule(
 
         offset += (size_t)value_length;
         ++(*total_time_values);
-        if (*total_time_values > AVIC_BACNET_SCHEDULE_WIRE_MAX_TIME_VALUES) {
+        if (*total_time_values > AVIC_BACNET_SCHEDULE_WIRE_MAX_TIME_VALUES ||
+            json_array_size(values) > AVIC_BACNET_SCHEDULE_WIRE_MAX_DAILY_VALUES) {
             json_decref(values);
             return NULL;
         }
