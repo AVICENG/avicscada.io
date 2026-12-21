@@ -6,6 +6,9 @@
 //! durable transaction callback. The live model is swapped only after that
 //! callback confirms the combined model + audit commit.
 
+use crate::bacnet_device_handler_store::{
+    BacnetDeviceHandlerJournalStore, BacnetDeviceHandlerStoreError,
+};
 use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
@@ -41,9 +44,6 @@ use avic_engineering_core::bacnet_server_write::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::{Arc, Mutex, OnceLock};
-use crate::bacnet_device_handler_store::{
-    BacnetDeviceHandlerJournalStore, BacnetDeviceHandlerStoreError,
-};
 use std::time::Instant;
 use zeroize::Zeroize;
 
@@ -396,9 +396,8 @@ impl BacnetServerRuntimeDispatcher {
         Authorize: FnMut(&BacnetWritePrincipal, &BacnetDeviceAuthorization) -> Result<(), String>
             + Send
             + 'static,
-        VerifyPassword: FnMut(&BacnetWritePrincipal, Option<&str>) -> Result<(), String>
-            + Send
-            + 'static,
+        VerifyPassword:
+            FnMut(&BacnetWritePrincipal, Option<&str>) -> Result<(), String> + Send + 'static,
         Clock: FnMut() -> Result<u64, String> + Send + 'static,
     {
         let state = store
@@ -461,14 +460,15 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 peer_id: "local".to_owned(),
                 operation: "device_handler_generation_activated".to_owned(),
                 outcome: "accepted".to_owned(),
-                reason: "Station generation advanced; stale communication and backup sessions fenced".to_owned(),
+                reason:
+                    "Station generation advanced; stale communication and backup sessions fenced"
+                        .to_owned(),
             };
-            if handler.state.activate_generation(runtime.generation()).is_err()
-                || (handler.commit)(
-                    &handler.state,
-                    &event,
-                    None,
-                ).is_err()
+            if handler
+                .state
+                .activate_generation(runtime.generation())
+                .is_err()
+                || (handler.commit)(&handler.state, &event, None).is_err()
             {
                 handler.state = previous;
                 return;
