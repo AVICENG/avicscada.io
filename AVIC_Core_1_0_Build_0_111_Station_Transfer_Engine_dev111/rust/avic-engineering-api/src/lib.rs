@@ -4305,8 +4305,7 @@ async fn write_bacnet_point(
             1 | 2 => kind == Some("real") && value.as_f64().is_some_and(f64::is_finite),
             4 | 5 => kind == Some("boolean") && value.is_boolean(),
             14 | 19 => {
-                kind == Some("enumerated")
-                    && value.as_u64().is_some_and(|number| number > 0)
+                kind == Some("enumerated") && value.as_u64().is_some_and(|number| number > 0)
             }
             _ => false,
         };
