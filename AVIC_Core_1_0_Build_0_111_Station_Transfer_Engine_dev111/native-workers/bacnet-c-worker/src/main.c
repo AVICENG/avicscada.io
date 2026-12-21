@@ -1864,7 +1864,8 @@ static int schedule_kind_from_typed_value(
     return 1;
 }
 
-static json_t *schedule_time_worker_value(const json_t *row)
+static json_t *schedule_time_worker_value(
+    const json_t *row, avic_bacnet_schedule_kind_t schedule_kind)
 {
     const json_t *time = json_object_get(row, "time");
     const json_t *typed_value = json_object_get(row, "typed_value");
@@ -1876,7 +1877,17 @@ static json_t *schedule_time_worker_value(const json_t *row)
         "hundredths", (int)json_integer_value(json_object_get(time, "hundredths")),
         "unspecified", json_is_true(json_object_get(time, "unspecified")));
     if (!time_value) return NULL;
-    json_t *value_copy = json_deep_copy(typed_value);
+    json_t *value_copy = NULL;
+    if (schedule_kind == AVIC_BACNET_SCHEDULE_KIND_BOOLEAN &&
+        json_string_value(json_object_get(typed_value, "value_type")) &&
+        strcmp(json_string_value(json_object_get(typed_value, "value_type")),
+            "enumerated") == 0) {
+        value_copy = json_pack("{s:s,s:o}",
+            "value_type", "boolean",
+            "value", json_deep_copy(json_object_get(row, "value")));
+    } else {
+        value_copy = json_deep_copy(typed_value);
+    }
     json_t *result = json_object();
     if (!value_copy || !result ||
         json_object_set_new(result, "time", time_value) != 0 ||
@@ -1889,7 +1900,8 @@ static json_t *schedule_time_worker_value(const json_t *row)
     return result;
 }
 
-static json_t *schedule_weekly_worker_value(const json_t *decoded)
+static json_t *schedule_weekly_worker_value(
+    const json_t *decoded, avic_bacnet_schedule_kind_t schedule_kind)
 {
     const json_t *days = json_object_get(decoded, "days");
     if (!json_is_array(days) || json_array_size(days) != 7u) return NULL;
@@ -1908,7 +1920,7 @@ static json_t *schedule_weekly_worker_value(const json_t *decoded)
             return NULL;
         }
         for (size_t row_index = 0u; row_index < json_array_size(rows); ++row_index) {
-            json_t *row = schedule_time_worker_value(json_array_get(rows, row_index));
+            json_t *row = schedule_time_worker_value(json_array_get(rows, row_index), schedule_kind);
             if (!row || json_array_append_new(day_values, row) != 0) {
                 if (row) json_decref(row);
                 json_decref(day_values);
@@ -1933,7 +1945,8 @@ static json_t *schedule_weekly_worker_value(const json_t *decoded)
     return result;
 }
 
-static json_t *schedule_event_worker_value(const json_t *event)
+static json_t *schedule_event_worker_value(
+    const json_t *event, avic_bacnet_schedule_kind_t schedule_kind)
 {
     const json_t *period = json_object_get(event, "period");
     const json_t *rows = json_object_get(event, "time_values");
@@ -1973,7 +1986,7 @@ static json_t *schedule_event_worker_value(const json_t *event)
         return NULL;
     }
     for (size_t index = 0u; index < json_array_size(rows); ++index) {
-        json_t *row = schedule_time_worker_value(json_array_get(rows, index));
+        json_t *row = schedule_time_worker_value(json_array_get(rows, index), schedule_kind);
         if (!row || json_array_append_new(time_values, row) != 0) {
             if (row) json_decref(row);
             json_decref(period_envelope);
@@ -2039,7 +2052,7 @@ static json_t *read_schedule_wire_property(
         json_t *decoded = avic_bacnet_decode_weekly_schedule(
             raw, raw_length, schedule_kind);
         json_t *worker_value = decoded
-            ? schedule_weekly_worker_value(decoded) : NULL;
+            ? schedule_weekly_worker_value(decoded, schedule_kind) : NULL;
         if (decoded) json_decref(decoded);
         return worker_value;
     }
@@ -2053,7 +2066,7 @@ static json_t *read_schedule_wire_property(
             raw, raw_length, schedule_kind);
         const json_t *events = decoded ? json_object_get(decoded, "events") : NULL;
         json_t *worker_value = json_is_array(events) && json_array_size(events) == 1u
-            ? schedule_event_worker_value(json_array_get(events, 0u)) : NULL;
+            ? schedule_event_worker_value(json_array_get(events, 0u), schedule_kind) : NULL;
         if (decoded) json_decref(decoded);
         return worker_value;
     }
