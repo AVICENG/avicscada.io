@@ -1965,6 +1965,7 @@ static json_t *schedule_event_worker_value(const json_t *event)
     if (!period_value) return NULL;
     json_t *period_envelope = json_pack("{s:s,s:o}",
         "kind", kind, "value", period_value);
+    json_decref(period_value);
     json_t *time_values = json_array();
     if (!period_envelope || !time_values) {
         if (period_envelope) json_decref(period_envelope);
@@ -1983,14 +1984,12 @@ static json_t *schedule_event_worker_value(const json_t *event)
     json_t *body = json_pack("{s:o,s:o,s:i}",
         "period", period_envelope, "time_values", time_values,
         "priority", (int)json_integer_value(priority));
-    if (!body) {
-        json_decref(period_envelope);
-        json_decref(time_values);
-        return NULL;
-    }
+    json_decref(period_envelope);
+    json_decref(time_values);
+    if (!body) return NULL;
     json_t *result = json_pack("{s:s,s:o}",
         "value_type", "special_event", "value", body);
-    if (!result) json_decref(body);
+    json_decref(body);
     return result;
 }
 
@@ -2016,13 +2015,11 @@ static json_t *calendar_entry_worker_value(const json_t *decoded)
     }
     if (!value) return NULL;
     json_t *choice = json_pack("{s:s,s:o}", "kind", kind, "value", value);
-    if (!choice) {
-        json_decref(value);
-        return NULL;
-    }
+    json_decref(value);
+    if (!choice) return NULL;
     json_t *result = json_pack("{s:s,s:o}",
         "value_type", "calendar_entry", "value", choice);
-    if (!result) json_decref(choice);
+    json_decref(choice);
     return result;
 }
 
@@ -2410,24 +2407,7 @@ static json_t *do_read_schedule_details(
         json_t *typed = read_schedule_wire_property(entry, OBJECT_SCHEDULE,
             (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
             (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value, schedule_kind);
-        if (typed) {
-            json_t *decoded_events = json_object_get(typed, "events");
-            if (json_is_array(decoded_events) &&
-                json_array_size(decoded_events) == 1u) {
-                json_t *event_value = json_deep_copy(
-                    json_array_get(decoded_events, 0u));
-                json_decref(typed);
-                typed = event_value;
-                if (typed && json_object_set_new(typed, "source_index",
-                        json_integer((json_int_t)(index - 1))) != 0) {
-                    json_decref(typed);
-                    typed = NULL;
-                }
-            } else {
-                json_decref(typed);
-                typed = NULL;
-            }
-        }
+
         json_t *event = json_pack("{s:i,s:s}",
             "array_index", (int)index,
             "status", typed ? "success" : "read_error");
