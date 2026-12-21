@@ -4,6 +4,7 @@
 #undef NDEBUG
 #endif
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 
 static avic_schedule_value_t boolean_value(int value)
@@ -78,11 +79,38 @@ static void test_invalid_intervals_and_capacity(void)
         NULL, output, 0u, &count) == AVIC_SCHEDULE_PLAN_OUTPUT_TOO_SMALL);
 }
 
+static void test_rejects_invalid_typed_values(void)
+{
+    avic_schedule_transition_t output[4];
+    size_t count = 0u;
+    const avic_schedule_interval_t invalid_boolean[] = {
+        { 10u, 20u, { .kind = AVIC_SCHEDULE_VALUE_BOOLEAN,
+            .value.boolean_value = 2 } }
+    };
+    assert(avic_bacnet_schedule_normalize_day(invalid_boolean, 1u,
+        NULL, output, 4u, &count) == AVIC_SCHEDULE_PLAN_INVALID_ARGUMENT);
+
+    const avic_schedule_interval_t non_finite_numeric[] = {
+        { 10u, 20u, { .kind = AVIC_SCHEDULE_VALUE_NUMERIC,
+            .value.numeric_value = NAN } }
+    };
+    assert(avic_bacnet_schedule_normalize_day(non_finite_numeric, 1u,
+        NULL, output, 4u, &count) == AVIC_SCHEDULE_PLAN_INVALID_ARGUMENT);
+
+    const avic_schedule_interval_t infinite_numeric[] = {
+        { 10u, 20u, { .kind = AVIC_SCHEDULE_VALUE_NUMERIC,
+            .value.numeric_value = INFINITY } }
+    };
+    assert(avic_bacnet_schedule_normalize_day(infinite_numeric, 1u,
+        NULL, output, 4u, &count) == AVIC_SCHEDULE_PLAN_INVALID_ARGUMENT);
+}
+
 int main(void)
 {
     test_gaps_and_day_boundaries();
     test_sort_adjacency_and_empty_day();
     test_invalid_intervals_and_capacity();
+    test_rejects_invalid_typed_values();
     puts("BACnet Niagara Schedule plan tests passed");
     return 0;
 }
