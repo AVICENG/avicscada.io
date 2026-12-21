@@ -21,8 +21,8 @@ use avic_engineering_core::{
     },
     bacnet_schedule_import::{
         normalize_schedule_primitive_value, schedule_value_matches_component,
-        BacnetCalendarImportAccumulator,
-        BacnetScheduleComponentKind, BacnetScheduleDetailsAccumulator, BacnetScheduleImportBinding,
+        BacnetCalendarImportAccumulator, BacnetScheduleComponentKind,
+        BacnetScheduleDetailsAccumulator, BacnetScheduleImportBinding,
         BacnetSchedulePrimitiveValue,
     },
     durable_project_store::DurableProjectStoreError,
