@@ -501,7 +501,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     }
 
     fn read_present_value(client: &UdpSocket, target: SocketAddr, invoke_id: u8) -> f32 {
-        let object_id = 90u32; // Analog Input, instance 90.
+        let object_id = (1u32 << 22) | 90u32; // Analog Output, instance 90.
         let mut request = vec![0x0c];
         request.extend_from_slice(&object_id.to_be_bytes());
         request.extend_from_slice(&[0x19, 85]); // Present_Value.
@@ -815,7 +815,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     let worker_address = SocketAddr::new(local_ip, local_port);
     assert!((read_present_value(&bacnet_client, worker_address, 41) - 23.0).abs() < 0.001);
 
-    let object_id = 90u32;
+    let object_id = (1u32 << 22) | 90u32;
     let mut write_request = vec![0x0c];
     write_request.extend_from_slice(&object_id.to_be_bytes());
     write_request.extend_from_slice(&[0x19, 85, 0x3e, 0x44]);
