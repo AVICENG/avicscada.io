@@ -92,7 +92,6 @@ pub struct TreeNode {
     pub capabilities: Vec<TreeCapability>,
 }
 
-
 /// A Niagara agent/on registration projected as read-only source evidence.
 /// It is not an executable AVIC command and grants no AVIC permission.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
