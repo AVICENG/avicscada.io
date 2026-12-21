@@ -17,9 +17,9 @@ use avic_engineering_core::bacnet_server_cov::{
 };
 use avic_engineering_core::bacnet_server_device::{
     BacnetBackupRestorePhase, BacnetDeviceAuditEvent, BacnetDeviceAuthorization,
-    BacnetDeviceCommunicationControlRequest,
-    BacnetDeviceCommunicationMode, BacnetDeviceHandlerError, BacnetDeviceHandlerState,
-    BacnetDeviceIntent, BacnetDeviceRequestContext, BacnetReinitializeOperation,
+    BacnetDeviceCommunicationControlRequest, BacnetDeviceCommunicationMode,
+    BacnetDeviceHandlerError, BacnetDeviceHandlerState, BacnetDeviceIntent,
+    BacnetDeviceRequestContext, BacnetReinitializeOperation,
 };
 use avic_engineering_core::bacnet_server_file::{
     commit_write_file, prepare_write_file, read_file, BacnetFileContentSnapshot,
@@ -1097,8 +1097,7 @@ fn note_backup_file_communication(
         principal,
         "backup_file_communication",
         "accepted",
-        "Configured backup File object accessed during an active backup/restore session"
-            .to_owned(),
+        "Configured backup File object accessed during an active backup/restore session".to_owned(),
     );
     if let Err(error) = (handler.commit)(&handler.state, &event, None) {
         handler.state = previous;
@@ -1727,12 +1726,8 @@ mod tests {
             }),
         );
 
-        note_backup_file_communication(
-            &mut handler,
-            &request,
-            &device_handler_test_principal(),
-        )
-        .unwrap();
+        note_backup_file_communication(&mut handler, &request, &device_handler_test_principal())
+            .unwrap();
 
         assert_eq!(
             handler.state.last_backup_communication_unix_ms(),
