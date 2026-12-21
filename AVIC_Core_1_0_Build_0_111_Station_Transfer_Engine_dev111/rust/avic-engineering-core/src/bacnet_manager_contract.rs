@@ -5551,6 +5551,20 @@ mod niagara_schedule_reference_catalog_tests {
     }
 
     #[test]
+    fn present_but_unresolved_reference_list_remains_reference_list_evidence() {
+        let inference = infer_bacnet_schedule_value_kind_with_references(
+            None,
+            None,
+            &[],
+            None,
+            None,
+            true,
+        );
+        assert_eq!(inference.value_kind, BacnetScheduleValueKind::Unknown);
+        assert_eq!(inference.evidence, BacnetScheduleTypeEvidence::ReferenceList);
+    }
+
+    #[test]
     fn resolved_reference_asn_precedes_weekly_schedule_fallback() {
         let references = json!([
             {"value_type":"device_object_property_reference","value":{"object_type":3,"property_id":85}}
