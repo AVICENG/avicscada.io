@@ -2823,9 +2823,12 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
     json_t *value = json_object_get(payload, "value");
     uint8_t encoded[MAX_VALUE_BYTES];
     uint8_t readback_raw[MAX_VALUE_BYTES];
+    uint8_t priority_slot_raw[MAX_VALUE_BYTES];
     size_t readback_length = 0u;
+    size_t priority_slot_length = 0u;
     int encoded_length;
     json_t *readback = NULL;
+    json_t *priority_slot = NULL;
 
     if (!valid_bacnet_write_keys(payload) ||
         !intval(payload, "device_instance", &device_value) ||
@@ -2967,6 +2970,33 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
                 "reject_reason", (int)write_reject_reason);
         return error_payload(write_state == -5 ? "WRITE_TIMEOUT" : "WRITE_ACK_MISSING",
             "WriteProperty did not receive a valid SimpleACK before its deadline");
+    }
+
+    /* Niagara relinquish semantics are a NULL write to one selected
+     * Priority_Array slot. A device ACK is not enough: independently read
+     * that exact slot and require BACnet NULL before reporting success. */
+    if (json_is_string(json_object_get(value, "kind")) &&
+        strcmp(json_string_value(json_object_get(value, "kind")), "null") == 0) {
+        if (!read_object_property_raw(
+                entry, (uint32_t)type_value, (uint32_t)instance_value,
+                87u, (uint32_t)priority_value, (unsigned)timeout_value,
+                priority_slot_raw, sizeof(priority_slot_raw), &priority_slot_length)) {
+            *kind = "write_error";
+            return error_payload("RELINQUISH_SLOT_READBACK_FAILED",
+                "WriteProperty was acknowledged but the selected Priority_Array slot could not be read");
+        }
+        priority_slot = avic_bacnet_decode_application_value_or_sequence(
+            priority_slot_raw, priority_slot_length);
+        if (!priority_slot ||
+            json_string_value(json_object_get(priority_slot, "value_type")) == NULL ||
+            strcmp(json_string_value(json_object_get(priority_slot, "value_type")), "null") != 0) {
+            if (priority_slot) json_decref(priority_slot);
+            *kind = "write_error";
+            return error_payload("RELINQUISH_SLOT_NOT_EMPTY",
+                "WriteProperty was acknowledged but the selected Priority_Array slot is not NULL");
+        }
+        json_decref(priority_slot);
+        priority_slot = NULL;
     }
 
     if (!read_object_property_raw(
