@@ -26,6 +26,20 @@ pub struct LinuxStationRuntimeOwner {
     server_join: Option<JoinHandle<io::Result<()>>>,
 }
 
+/// Attach the same durable command ledger used by the Station Node before
+/// activation. Linux owner entrypoints must not silently fall back to an
+/// in-memory command ledger when they enable BACnet command processing.
+fn attach_command_ledger(
+    runtime: &mut StationRuntime,
+    journal_path: impl AsRef<std::path::Path>,
+) -> io::Result<()> {
+    let command_ledger_path = journal_path.as_ref().with_file_name("command-ledger.log");
+    runtime.attach_command_ledger(&command_ledger_path).map_err(|error| {
+        io::Error::other(format!("Station command ledger initialization failed: {error:?}"))
+    })?;
+    Ok(())
+}
+
 impl LinuxStationRuntimeOwner {
     /// Start the production Station owner with its durable COV journal
     /// opened and recovered before the Runtime owner thread is created.
@@ -36,6 +50,7 @@ impl LinuxStationRuntimeOwner {
         shutdown: Arc<AtomicBool>,
         journal_path: impl AsRef<std::path::Path>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        attach_command_ledger(&mut runtime, &journal_path)?;
         runtime
             .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
             .map_err(|error| {
@@ -72,6 +87,7 @@ impl LinuxStationRuntimeOwner {
         dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
         journal_path: impl AsRef<std::path::Path>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        attach_command_ledger(&mut runtime, &journal_path)?;
         runtime
             .attach_bacnet_cov_delivery_journal(journal_path, clock.now_ms())
             .map_err(|error| {
@@ -114,6 +130,7 @@ impl LinuxStationRuntimeOwner {
             + Send
             + 'static,
     {
+        attach_command_ledger(&mut runtime, &cov_journal_path)?;
         runtime
             .attach_bacnet_cov_delivery_journal(cov_journal_path, clock.now_ms())
             .map_err(|error| {
@@ -306,6 +323,7 @@ mod tests {
 
         assert!(socket_path.exists());
         assert!(cov_journal_path.exists());
+        assert!(root.join("command-ledger.log").exists());
         assert!(adapter.monotonic_now_ms().is_ok());
         owner.shutdown().unwrap();
         assert!(shutdown.load(Ordering::Acquire));
