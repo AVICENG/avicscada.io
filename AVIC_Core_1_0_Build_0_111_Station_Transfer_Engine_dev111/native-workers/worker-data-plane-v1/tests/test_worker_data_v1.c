@@ -253,7 +253,7 @@ int main(void) {
     test_encode_rejects_invalid_inputs();
     test_decode_rejects_malformed_frames();
     test_maximum_payload_and_empty_control_frame();
-    test_bacnet_server_rpc_frame_kinds();
+    test_application_rpc_extension_frame_kinds();
     if (failures) {
         fprintf(stderr, "Worker Data Plane v1 tests failed: %d\n", failures);
         return 1;
