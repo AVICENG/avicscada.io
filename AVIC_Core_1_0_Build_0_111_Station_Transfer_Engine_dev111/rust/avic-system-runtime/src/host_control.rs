@@ -26,7 +26,10 @@ use avic_engineering_core::bacnet_schedule_import::{
 };
 use avic_engineering_core::station_model::DeviceOrigin;
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
 pub const HOST_CONTROL_VERSION: u64 = 1;
@@ -5484,11 +5487,32 @@ impl HostControlRequest {
                                                                 });
                                                                 if valid {
                                                                     match stamp_discovery_observation_origin(observations, device_origin) {
-                                                                        Ok(trusted_observations) => Ok(serde_json::json!({
-                                                                            "worker_id": worker_id,
-                                                                            "runtime_generation": binding.generation,
-                                                                            "observations": trusted_observations
-                                                                        })),
+                                                                        Ok(mut trusted_observations) => {
+                                                                            let observed_at_unix_ms = SystemTime::now()
+                                                                                .duration_since(UNIX_EPOCH)
+                                                                                .ok()
+                                                                                .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+                                                                                .filter(|value| *value > 0)
+                                                                                .ok_or("discovery_observation_clock_unavailable");
+                                                                            match observed_at_unix_ms {
+                                                                                Ok(observed_at_unix_ms) => {
+                                                                                    for observation in &mut trusted_observations {
+                                                                                        if let Some(fields) = observation.as_object_mut() {
+                                                                                            fields.insert(
+                                                                                                "observed_at_unix_ms".to_owned(),
+                                                                                                Value::from(observed_at_unix_ms),
+                                                                                            );
+                                                                                        }
+                                                                                    }
+                                                                                    Ok(serde_json::json!({
+                                                                                        "worker_id": worker_id,
+                                                                                        "runtime_generation": binding.generation,
+                                                                                        "observations": trusted_observations
+                                                                                    }))
+                                                                                }
+                                                                                Err(error) => Err(error),
+                                                                            }
+                                                                        },
                                                                         Err(error) => Err(error),
                                                                     }
                                                                 } else {
