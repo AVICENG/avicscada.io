@@ -181,7 +181,7 @@ function nodePath(node) {
 }
 async function discoverBacnetFromManager(node) {
   const networkNodeId=node.parent_id||"";
-  const match=networkNodeId.match(/^application\\/([^/]+)\\/station\\/([^/]+)\\/networks\\/network\\/([^/]+)\\/driver\\/([^/]+)$/);
+  const match=networkNodeId.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/);
   if(!match || !node.node_id.endsWith("/manager/bacnet-device-manager")) {
     throw new Error("Не удалось определить BACnetNetwork для Device Manager.");
   }
