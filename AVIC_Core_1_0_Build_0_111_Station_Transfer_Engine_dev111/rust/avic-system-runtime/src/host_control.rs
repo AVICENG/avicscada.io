@@ -2328,9 +2328,7 @@ fn run_bacnet_point_write_command(
         .admission_authority
         .point_command_admission(&admission_request)
         .map_err(|_| "bacnet_point_command_admission_unavailable")?;
-    let bacnet_priority = u8::try_from(priority)
-        .map_err(|_| "bacnet_write_priority_invalid")?;
-    if !admission.lease.allowed_bacnet_priorities.contains(&bacnet_priority) {
+    if !crate::command_admission::lease_allows_bacnet_priority(&admission.lease, priority) {
         return Err("bacnet_write_priority_not_authorized");
     }
     let command_request = CommandRequest {
