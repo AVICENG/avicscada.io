@@ -49,7 +49,10 @@ struct Record {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BacnetDeviceHandlerStoreError {
-    Io { operation: &'static str, kind: io::ErrorKind },
+    Io {
+        operation: &'static str,
+        kind: io::ErrorKind,
+    },
     LockUnavailable,
     NotRegularFile,
     JournalTooLarge,
@@ -57,7 +60,10 @@ pub enum BacnetDeviceHandlerStoreError {
     CorruptRecord,
     UnsupportedVersion,
     StationMismatch,
-    GenerationMismatch { expected: u64, received: u64 },
+    GenerationMismatch {
+        expected: u64,
+        received: u64,
+    },
     SequenceExhausted,
     Poisoned,
 }
@@ -70,7 +76,10 @@ impl std::fmt::Display for BacnetDeviceHandlerStoreError {
 impl std::error::Error for BacnetDeviceHandlerStoreError {}
 
 fn ioerr(operation: &'static str, error: io::Error) -> BacnetDeviceHandlerStoreError {
-    BacnetDeviceHandlerStoreError::Io { operation, kind: error.kind() }
+    BacnetDeviceHandlerStoreError::Io {
+        operation,
+        kind: error.kind(),
+    }
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -83,8 +92,8 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 fn checksum<T: Serialize>(value: &T) -> Result<String, BacnetDeviceHandlerStoreError> {
-    let bytes = serde_json::to_vec(value)
-        .map_err(|_| BacnetDeviceHandlerStoreError::CorruptRecord)?;
+    let bytes =
+        serde_json::to_vec(value).map_err(|_| BacnetDeviceHandlerStoreError::CorruptRecord)?;
     Ok(digest(&bytes))
 }
 
@@ -94,7 +103,9 @@ fn open_file(path: &Path) -> Result<File, BacnetDeviceHandlerStoreError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
     }
     #[cfg(windows)]
     {
@@ -107,9 +118,12 @@ fn open_file(path: &Path) -> Result<File, BacnetDeviceHandlerStoreError> {
 fn sync_parent(path: &Path) -> Result<(), BacnetDeviceHandlerStoreError> {
     #[cfg(unix)]
     {
-        let parent = path.parent().filter(|p| !p.as_os_str().is_empty())
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        File::open(parent).and_then(|file| file.sync_all())
+        File::open(parent)
+            .and_then(|file| file.sync_all())
             .map_err(|error| ioerr("sync_parent", error))?;
     }
     #[cfg(windows)]
@@ -145,7 +159,11 @@ impl BacnetDeviceHandlerJournalStore {
             }
         }
         let file = open_file(&path)?;
-        if !file.metadata().map_err(|error| ioerr("metadata", error))?.is_file() {
+        if !file
+            .metadata()
+            .map_err(|error| ioerr("metadata", error))?
+            .is_file()
+        {
             return Err(BacnetDeviceHandlerStoreError::NotRegularFile);
         }
         FileExt::try_lock_exclusive(&file)
@@ -158,11 +176,20 @@ impl BacnetDeviceHandlerJournalStore {
         }
 
         let mut store = Self {
-            path, file, station_id: station_id.to_owned(), generation,
-            sequence: 0, state: BacnetDeviceHandlerState::new(generation),
-            pending_intents: Vec::new(), poisoned: false,
+            path,
+            file,
+            station_id: station_id.to_owned(),
+            generation,
+            sequence: 0,
+            state: BacnetDeviceHandlerState::new(generation),
+            pending_intents: Vec::new(),
+            poisoned: false,
         };
-        let length = store.file.metadata().map_err(|error| ioerr("metadata_locked", error))?.len();
+        let length = store
+            .file
+            .metadata()
+            .map_err(|error| ioerr("metadata_locked", error))?
+            .len();
         if length > MAX_JOURNAL_BYTES {
             return Err(BacnetDeviceHandlerStoreError::JournalTooLarge);
         }
@@ -173,21 +200,46 @@ impl BacnetDeviceHandlerJournalStore {
         }
 
         let mut bytes = Vec::with_capacity(length as usize);
-        store.file.seek(SeekFrom::Start(0)).map_err(|error| ioerr("seek_recovery", error))?;
-        store.file.read_to_end(&mut bytes).map_err(|error| ioerr("read_recovery", error))?;
+        store
+            .file
+            .seek(SeekFrom::Start(0))
+            .map_err(|error| ioerr("seek_recovery", error))?;
+        store
+            .file
+            .read_to_end(&mut bytes)
+            .map_err(|error| ioerr("read_recovery", error))?;
         if !bytes.ends_with(b"\n") {
-            let valid = bytes.iter().rposition(|byte| *byte == b'\n')
-                .map(|index| index + 1).unwrap_or(0);
-            store.file.set_len(valid as u64).map_err(|error| ioerr("truncate_torn_tail", error))?;
-            store.file.sync_all().map_err(|error| ioerr("sync_torn_tail", error))?;
+            let valid = bytes
+                .iter()
+                .rposition(|byte| *byte == b'\n')
+                .map(|index| index + 1)
+                .unwrap_or(0);
+            store
+                .file
+                .set_len(valid as u64)
+                .map_err(|error| ioerr("truncate_torn_tail", error))?;
+            store
+                .file
+                .sync_all()
+                .map_err(|error| ioerr("sync_torn_tail", error))?;
             bytes.truncate(valid);
         }
-        let mut lines = bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty());
-        let header_line = lines.next().ok_or(BacnetDeviceHandlerStoreError::CorruptRecord)?;
+        let mut lines = bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty());
+        let header_line = lines
+            .next()
+            .ok_or(BacnetDeviceHandlerStoreError::CorruptRecord)?;
         let header: Header = serde_json::from_slice(header_line)
             .map_err(|_| BacnetDeviceHandlerStoreError::CorruptRecord)?;
-        if header.magic != MAGIC || header.station_id != store.station_id
-            || checksum(&(header.magic.as_str(), header.version, header.station_id.as_str()))? != header.checksum {
+        if header.magic != MAGIC
+            || header.station_id != store.station_id
+            || checksum(&(
+                header.magic.as_str(),
+                header.version,
+                header.station_id.as_str(),
+            ))? != header.checksum
+        {
             return Err(BacnetDeviceHandlerStoreError::StationMismatch);
         }
         if header.version != VERSION {
@@ -201,13 +253,17 @@ impl BacnetDeviceHandlerJournalStore {
             }
             let record: Record = serde_json::from_slice(line)
                 .map_err(|_| BacnetDeviceHandlerStoreError::CorruptRecord)?;
-            if record.sequence != store.sequence.checked_add(1)
-                .ok_or(BacnetDeviceHandlerStoreError::SequenceExhausted)?
+            if record.sequence
+                != store
+                    .sequence
+                    .checked_add(1)
+                    .ok_or(BacnetDeviceHandlerStoreError::SequenceExhausted)?
                 || checksum(&record.payload)? != record.checksum
                 || record.payload.station_id != store.station_id
                 || record.payload.state.generation > generation
                 || record.payload.state.generation < recovered_generation && recovered_any
-                || record.payload.audit.generation != record.payload.state.generation {
+                || record.payload.audit.generation != record.payload.state.generation
+            {
                 return Err(BacnetDeviceHandlerStoreError::CorruptRecord);
             }
             if recovered_any && record.payload.state.generation > recovered_generation {
@@ -221,26 +277,39 @@ impl BacnetDeviceHandlerJournalStore {
                 store.pending_intents.push((record.sequence, intent));
             }
             if let Some(settled) = record.payload.settled_intent_sequence {
-                store.pending_intents.retain(|(sequence, _)| *sequence != settled);
+                store
+                    .pending_intents
+                    .retain(|(sequence, _)| *sequence != settled);
             }
         }
         if recovered_any {
             store.generation = recovered_generation;
         }
-        store.file.seek(SeekFrom::End(0)).map_err(|error| ioerr("seek_append", error))?;
+        store
+            .file
+            .seek(SeekFrom::End(0))
+            .map_err(|error| ioerr("seek_append", error))?;
         Ok(store)
     }
 
     fn append_header(&mut self) -> Result<(), BacnetDeviceHandlerStoreError> {
         let mut header = Header {
-            magic: MAGIC.to_owned(), version: VERSION,
-            station_id: self.station_id.clone(), checksum: String::new(),
+            magic: MAGIC.to_owned(),
+            version: VERSION,
+            station_id: self.station_id.clone(),
+            checksum: String::new(),
         };
-        header.checksum = checksum(&(header.magic.as_str(), header.version, header.station_id.as_str()))?;
+        header.checksum = checksum(&(
+            header.magic.as_str(),
+            header.version,
+            header.station_id.as_str(),
+        ))?;
         let mut bytes = serde_json::to_vec(&header)
             .map_err(|_| BacnetDeviceHandlerStoreError::CorruptRecord)?;
         bytes.push(b'\n');
-        self.file.write_all(&bytes).and_then(|_| self.file.sync_all())
+        self.file
+            .write_all(&bytes)
+            .and_then(|_| self.file.sync_all())
             .map_err(|error| ioerr("write_header", error))
     }
 
@@ -413,9 +482,15 @@ impl BacnetDeviceHandlerJournalStore {
             intent: None,
             settled_intent_sequence: Some(intent_sequence),
         };
-        let sequence = self.sequence.checked_add(1)
+        let sequence = self
+            .sequence
+            .checked_add(1)
             .ok_or(BacnetDeviceHandlerStoreError::SequenceExhausted)?;
-        let mut record = Record { sequence, payload, checksum: String::new() };
+        let mut record = Record {
+            sequence,
+            payload,
+            checksum: String::new(),
+        };
         record.checksum = checksum(&record.payload)?;
         let mut bytes = serde_json::to_vec(&record)
             .map_err(|_| BacnetDeviceHandlerStoreError::CorruptRecord)?;
