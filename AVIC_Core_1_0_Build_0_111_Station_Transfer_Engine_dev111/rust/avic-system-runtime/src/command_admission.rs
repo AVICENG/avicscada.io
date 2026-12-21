@@ -410,6 +410,22 @@ mod tests {
             AdmissionDenial::LeaseMalformed
         );
 
+        let (request, mut lease, arbitration, point) = fixture();
+        lease.point_scope.clear();
+        assert_eq!(
+            admit_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                10,
+            )
+            .unwrap_err()
+            .reason,
+            AdmissionDenial::LeaseMalformed
+        );
+
         let (mut request, lease, arbitration, point) = fixture();
         request.deadline_ns = lease.expires_at_ns + 1;
         assert_eq!(
