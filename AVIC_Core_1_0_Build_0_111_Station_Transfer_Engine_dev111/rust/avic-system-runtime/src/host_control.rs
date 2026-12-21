@@ -5489,7 +5489,7 @@ impl HostControlRequest {
                                                                             "runtime_generation": binding.generation,
                                                                             "observations": trusted_observations
                                                                         })),
-Err(error) => Err(error),
+                                                                        Err(error) => Err(error),
                                                                     }
                                                                 } else {
                                                                     Err("driver_discovery_observation_contract_invalid")
