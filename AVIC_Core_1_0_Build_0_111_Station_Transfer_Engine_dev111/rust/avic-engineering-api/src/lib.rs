@@ -142,6 +142,12 @@ impl EngineeringPrincipal {
         if principal.permissions.contains("point.read") || principal.permissions.contains("*") {
             scopes.insert(RUNTIME_READ_SCOPE.to_owned());
         }
+        if principal.permissions.contains("point.write")
+            || principal.permissions.contains("engineering.point.write")
+            || principal.permissions.contains("*")
+        {
+            scopes.insert(POINT_WRITE_SCOPE.to_owned());
+        }
         if principal.permissions.contains("driver.read")
             || principal.permissions.contains("driver.configure")
             || principal.permissions.contains("driver.install")
@@ -7930,6 +7936,29 @@ mod tests {
         assert!(principal.can_read_station("site-a", "station-a"));
         assert!(!principal.can_read_station("site-a", "station-b"));
         assert!(!principal.can_read_station("site-b", "station-a"));
+    }
+
+    #[test]
+    fn security_core_point_write_permission_maps_to_explicit_point_write_scope() {
+        let security_principal = avic_security_core::rbac::Principal::from_roles_and_grants(
+            "station-operator",
+            Vec::<String>::new(),
+            [avic_security_core::rbac::Grant {
+                permission_id: "point.write".to_owned(),
+                installation_id: None,
+                project_id: Some("site-a".to_owned()),
+                station_id: Some("station-a".to_owned()),
+            }],
+        )
+        .unwrap();
+        let principal =
+            EngineeringPrincipal::from_security_principal("station-operator", &security_principal);
+        assert!(principal.scopes.contains(POINT_WRITE_SCOPE));
+        assert!(!principal.scopes.contains(DRIVER_CONFIGURE_SCOPE));
+        assert!(!principal.scopes.contains(TREE_READ_SCOPE));
+        assert!(!principal.can_read_project("site-a"));
+        assert!(principal.can_read_station("site-a", "station-a"));
+        assert!(!principal.can_read_station("site-a", "station-b"));
     }
 
     #[tokio::test]
