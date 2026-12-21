@@ -295,6 +295,21 @@ jobs:
           AVIC_BACNET_EXPECT_LONG_DESCRIPTION=1 \
             cargo test --manifest-path rust/avic-system-runtime/Cargo.toml --test bacnet_point_learn_paging -- --ignored --nocapture
 
+      - name: Verify HTTP Engineering Tree Learn reaches real C Worker
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          simulator="$(find build/bacnet-ip-simulator -type f -name bacserv -perm -111 -print -quit)"
+          test -n "$simulator"
+          simulator="$(realpath "$simulator")"
+          interface_name="$(ip -o route get 1.1.1.1 | awk '{print $5; exit}')"
+          test -n "$interface_name"
+          AVIC_BACNET_C_WORKER_PATH="$GITHUB_WORKSPACE/AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/build/bacnet-ip-worker/avic-bacnet-c-worker" \
+          AVIC_BACNET_SIMULATOR_PATH="$simulator" \
+          AVIC_BACNET_INTERFACE="$interface_name" \
+            cargo test --manifest-path rust/avic-engineering-api/Cargo.toml --lib real_http_e2e::http_tree_to_real_c_worker_paged_learn -- --ignored --exact --nocapture
+
+
 
       - name: Verify ReadProperty telemetry reaches Station Point Runtime
         if: runner.os == 'Linux'
