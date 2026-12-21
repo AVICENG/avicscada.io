@@ -1904,7 +1904,7 @@ mod tests {
             BacnetServerDevice, BacnetServerExportFolderTable, BacnetServerFileDescriptorTable,
         };
         use avic_engineering_core::bacnet_server_device::{
-            BacnetDeviceCommunicationState, BacnetDeviceHandlerState, BacnetDeviceIntent,
+            BacnetDeviceCommunicationState, BacnetDeviceHandlerState,
         };
         use avic_engineering_core::bacnet_server_events::{
             BacnetEventEnrollmentTable, BacnetNotificationClassTable,
