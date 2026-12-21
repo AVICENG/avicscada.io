@@ -441,7 +441,11 @@ impl TreeIndex {
         let mut driver_node = make_node(
             driver_id.clone(),
             Some(parent.into()),
-            if is_bacnet_driver { TreeNodeKind::BacnetNetwork } else { TreeNodeKind::DriverInstance },
+            if is_bacnet_driver {
+                TreeNodeKind::BacnetNetwork
+            } else {
+                TreeNodeKind::DriverInstance
+            },
             driver.name.clone(),
             !driver.devices.is_empty() || has_points || is_bacnet_driver,
             driver.revision,
@@ -722,15 +726,19 @@ fn make_node(
     }
 }
 
-
 fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
     let registry = crate::niagara_agent_registry::NiagaraAgentRegistry::embedded()
         .expect("embedded Niagara agent catalog must validate");
     if node.niagara_component_type_id.is_none() {
         node.niagara_component_type_id = Some(component_type_id.to_owned());
     }
-    if !node.niagara_component_type_ids.iter().any(|id| id == component_type_id) {
-        node.niagara_component_type_ids.push(component_type_id.to_owned());
+    if !node
+        .niagara_component_type_ids
+        .iter()
+        .any(|id| id == component_type_id)
+    {
+        node.niagara_component_type_ids
+            .push(component_type_id.to_owned());
     }
     let additions: Vec<crate::tree_api::NiagaraTreeExtension> = registry
         .candidates_for_target(component_type_id)
@@ -747,7 +755,11 @@ fn attach_niagara_extensions(node: &mut TreeNode, component_type_id: &str) {
         })
         .collect();
     for extension in additions {
-        if !node.niagara_extensions.iter().any(|existing| existing.stable_id == extension.stable_id) {
+        if !node
+            .niagara_extensions
+            .iter()
+            .any(|existing| existing.stable_id == extension.stable_id)
+        {
             node.niagara_extensions.push(extension);
         }
     }
@@ -1060,58 +1072,114 @@ mod tests {
         let children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
-            &TreeQuery { parent_id: networks_id.into(), offset: 0, limit: 20 },
-        ).unwrap();
-        let bacnet_network = children.nodes.iter()
+            &TreeQuery {
+                parent_id: networks_id.into(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let bacnet_network = children
+            .nodes
+            .iter()
             .find(|node| node.kind == TreeNodeKind::BacnetNetwork)
             .expect("Niagara exposes BACnetNetwork directly under Station/Networks");
-        assert!(!children.nodes.iter().any(|node| node.kind == TreeNodeKind::Network),
-            "generic Network is transport/configuration scope, not a Niagara Navigator node for a BACnet-only network");
+        assert!(
+            !children
+                .nodes
+                .iter()
+                .any(|node| node.kind == TreeNodeKind::Network),
+            "generic Network is transport/configuration scope, not a Niagara Navigator node for a BACnet-only network"
+        );
         let network_id = "application/scada-a/station/station-a/networks/network/network-a";
         let expected_driver_id = format!("{network_id}/driver/driver-a");
         assert_eq!(bacnet_network.node_id, expected_driver_id);
         assert_eq!(bacnet_network.parent_id.as_deref(), Some(networks_id));
-        assert_eq!(bacnet_network.niagara_component_type_id.as_deref(), Some("bacnet:BacnetNetwork"));
-        assert!(bacnet_network.niagara_component_type_ids.contains(&"bacnet:BacnetNetwork".to_owned()));
-        let network_manager = bacnet_network.niagara_extensions.iter()
-            .map(|extension| extension.manager_name.as_str()).collect::<Vec<_>>();
+        assert_eq!(
+            bacnet_network.niagara_component_type_id.as_deref(),
+            Some("bacnet:BacnetNetwork")
+        );
+        assert!(bacnet_network
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetNetwork".to_owned()));
+        let network_manager = bacnet_network
+            .niagara_extensions
+            .iter()
+            .map(|extension| extension.manager_name.as_str())
+            .collect::<Vec<_>>();
         assert!(network_manager.contains(&"BacnetDeviceManager"));
         assert!(network_manager.contains(&"BacnetDeviceUxManager"));
 
         let network_children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
-            &TreeQuery { parent_id: bacnet_network.node_id.clone(), offset: 0, limit: 20 },
-        ).unwrap();
-        let manager = network_children.nodes.iter()
+            &TreeQuery {
+                parent_id: bacnet_network.node_id.clone(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let manager = network_children
+            .nodes
+            .iter()
             .find(|node| node.kind == TreeNodeKind::BacnetManager)
             .expect("AVIC manager command entry must be attached to the canonical BACnetNetwork");
-        assert_eq!(manager.node_id, format!("{expected_driver_id}/manager/bacnet-device-manager"));
-        let folder = network_children.nodes.iter()
+        assert_eq!(
+            manager.node_id,
+            format!("{expected_driver_id}/manager/bacnet-device-manager")
+        );
+        let folder = network_children
+            .nodes
+            .iter()
             .find(|node| node.kind == TreeNodeKind::BacnetDeviceFolder)
             .expect("Niagara BACnetNetwork must expose its Devices folder");
         assert_eq!(folder.display_name, "Devices");
-        assert_eq!(folder.parent_id.as_deref(), Some(expected_driver_id.as_str()));
-        assert!(folder.niagara_component_type_ids.contains(&"bacnet:BacnetDeviceFolder".to_owned()));
-        assert!(folder.niagara_component_type_ids.contains(&"bacnet:BacnetConfigFolder".to_owned()));
-        let folder_managers = folder.niagara_extensions.iter()
-            .map(|extension| extension.manager_name.as_str()).collect::<Vec<_>>();
+        assert_eq!(
+            folder.parent_id.as_deref(),
+            Some(expected_driver_id.as_str())
+        );
+        assert!(folder
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetDeviceFolder".to_owned()));
+        assert!(folder
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetConfigFolder".to_owned()));
+        let folder_managers = folder
+            .niagara_extensions
+            .iter()
+            .map(|extension| extension.manager_name.as_str())
+            .collect::<Vec<_>>();
         assert!(folder_managers.contains(&"BacnetDeviceManager"));
         assert!(folder_managers.contains(&"BacnetConfigManager"));
 
         let devices = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
-            &TreeQuery { parent_id: folder.node_id.clone(), offset: 0, limit: 20 },
-        ).unwrap();
-        let device = devices.nodes.iter()
+            &TreeQuery {
+                parent_id: folder.node_id.clone(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let device = devices
+            .nodes
+            .iter()
             .find(|node| node.kind == TreeNodeKind::Device)
             .expect("BACnet Devices folder must contain the canonical Device");
         assert_eq!(device.protocol_address.as_deref(), Some("device:1001"));
-        assert!(device.niagara_component_type_ids.contains(&"bacnet:BacnetPointDeviceExt".to_owned()));
-        assert!(device.niagara_component_type_ids.contains(&"bacnet:BacnetConfigDeviceExt".to_owned()));
-        let device_managers = device.niagara_extensions.iter()
-            .map(|extension| extension.manager_name.as_str()).collect::<Vec<_>>();
+        assert!(device
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetPointDeviceExt".to_owned()));
+        assert!(device
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetConfigDeviceExt".to_owned()));
+        let device_managers = device
+            .niagara_extensions
+            .iter()
+            .map(|extension| extension.manager_name.as_str())
+            .collect::<Vec<_>>();
         assert!(device_managers.contains(&"BacnetPointManager"));
         assert!(device_managers.contains(&"BacnetPointUxManager"));
         assert!(device_managers.contains(&"BacnetConfigManager"));
@@ -1356,12 +1424,20 @@ mod tests {
         assert_eq!(points_folder.display_name, "Points");
         assert_eq!(points_folder.parent_id.as_deref(), Some(device_id));
         assert_eq!(points_folder.config_state, ConfigState::Structural);
-        assert!(points_folder.niagara_component_type_ids.contains(&"bacnet:BacnetPointFolder".to_owned()));
-        let point_folder_managers = points_folder.niagara_extensions.iter()
-            .map(|extension| extension.manager_name.as_str()).collect::<Vec<_>>();
+        assert!(points_folder
+            .niagara_component_type_ids
+            .contains(&"bacnet:BacnetPointFolder".to_owned()));
+        let point_folder_managers = points_folder
+            .niagara_extensions
+            .iter()
+            .map(|extension| extension.manager_name.as_str())
+            .collect::<Vec<_>>();
         assert!(point_folder_managers.contains(&"BacnetPointManager"));
         assert!(point_folder_managers.contains(&"BacnetPointUxManager"));
-        assert!(!device_points.nodes.iter().any(|node| node.kind == TreeNodeKind::Point));
+        assert!(!device_points
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::Point));
         let physical_points = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
@@ -1378,8 +1454,14 @@ mod tests {
             .find(|node| node.kind == TreeNodeKind::Point)
             .expect("canonical Station Point must be below BACnet Points folder");
         assert_eq!(physical_points.nodes.len(), 1);
-        assert_eq!(physical_point.node_id, "point/scada-a/station-a/physical-temp");
-        assert_eq!(physical_point.parent_id.as_deref(), Some(points_folder.node_id.as_str()));
+        assert_eq!(
+            physical_point.node_id,
+            "point/scada-a/station-a/physical-temp"
+        );
+        assert_eq!(
+            physical_point.parent_id.as_deref(),
+            Some(points_folder.node_id.as_str())
+        );
 
         let virtual_id = "application/scada-a/station/station-a/points/virtual";
         let virtual_points = children_with_station_resources(
