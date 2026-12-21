@@ -4300,15 +4300,16 @@ async fn write_bacnet_point(
         .value
         .get("value")
         .ok_or(ApiError::BadRequest("BACnet write value is missing"))?;
-    let valid_value = match request.object_type {
-        1 | 2 => kind == Some("real") && value.as_f64().is_some_and(f64::is_finite),
-        4 | 5 => kind == Some("boolean") && value.is_boolean(),
-        14 | 19 => {
-            matches!(kind, Some("unsigned" | "enumerated"))
-                && value.as_u64().is_some_and(|number| number > 0)
-        }
-        _ => false,
-    };
+    let valid_value = (kind == Some("null") && value.is_null())
+        || match request.object_type {
+            1 | 2 => kind == Some("real") && value.as_f64().is_some_and(f64::is_finite),
+            4 | 5 => kind == Some("boolean") && value.is_boolean(),
+            14 | 19 => {
+                matches!(kind, Some("unsigned" | "enumerated"))
+                    && value.as_u64().is_some_and(|number| number > 0)
+            }
+            _ => false,
+        };
     if request
         .value
         .as_object()
