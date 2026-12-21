@@ -1904,7 +1904,7 @@ mod tests {
             BacnetServerDevice, BacnetServerExportFolderTable, BacnetServerFileDescriptorTable,
         };
         use avic_engineering_core::bacnet_server_device::{
-            BacnetDeviceCommunicationState, BacnetDeviceHandlerState,
+            BacnetDeviceCommunicationState,
         };
         use avic_engineering_core::bacnet_server_events::{
             BacnetEventEnrollmentTable, BacnetNotificationClassTable,
@@ -1970,11 +1970,22 @@ mod tests {
             history_exports: BacnetHistoryExportTable::default(),
         };
         use crate::bacnet_device_handler_store::BacnetDeviceHandlerJournalStore;
-        let journal_path = std::env::temp_dir().join(format!(
-            "avic-device-handler-owner-{}.journal",
+        let journal_directory = std::env::temp_dir().join(format!(
+            "avic-device-handler-owner-{}",
             std::process::id(),
         ));
-        let _ = std::fs::remove_file(&journal_path);
+        let _ = std::fs::remove_dir_all(&journal_directory);
+        std::fs::create_dir(&journal_directory).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                &journal_directory,
+                std::fs::Permissions::from_mode(0o700),
+            )
+            .unwrap();
+        }
+        let journal_path = journal_directory.join("device-handler.journal");
         let device_handler_store = Arc::new(Mutex::new(
             BacnetDeviceHandlerJournalStore::open(
                 &journal_path,
