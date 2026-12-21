@@ -52,3 +52,21 @@
 Отдельно должны быть доказаны: Client и Server interoperability, COV durable idempotent settlement, Read/Write priority arbitration, History/ReadRange, Schedule/Calendar, Atomic File, discovery/Learn, restart/recovery, security/fencing и Niagara ZIP global parity.
 
 До выполнения этих критериев BACnet остаётся в работе; наличие всех модулей в одной ветке не означает продуктовую готовность.
+
+
+## Повторная сверка #270 → #285 (2026-12-21)
+
+Сверены исходники BACnet C Worker по точным blob SHA между head #270 (`f50deff77e4827799934778e01e6609494cf7578`) и канонической веткой #285:
+
+| Файл | Результат | Решение |
+|---|---|---|
+| `src/bacnet_rpm_plan.c` / `.h` | Blob SHA совпадает | Уже перенесено; повторно не копировать. |
+| `src/bacnet_schedule_plan.c` / `.h` | Blob SHA совпадает | Уже перенесено; повторно не копировать. |
+| `src/bacnet_object_type_metadata.h` | Blob SHA совпадает | Уже перенесено; повторно не копировать. |
+| `src/value_codec.h` | Blob SHA совпадает | Уже перенесено; повторно не копировать. |
+| `cmake/ApplyBacnetSegmentedAckPatch.cmake` | Blob SHA совпадает | Уже перенесено; не создавать второй патч. |
+| `native-workers/bacnet-c-worker/CMakeLists.txt` | Отличается только тем, что целевая версия дополнительно подключает Schedule CharacterString patch | Сохранить целевую версию #285. |
+
+Итог: отсутствие перечисленных файлов в списке изменённых файлов PR #285 не означает отсутствие их в целевой ветке. Все шесть проверенных компонентов уже присутствуют; копирование из #270 создало бы дубли или откатило бы более новую конфигурацию.
+
+В #270 также есть 51 путь, которого нет в списке файлов PR #285. Это не список недостающих BACnet функций: туда входят общие файлы, KNX/SNMP/Modbus и файлы, унаследованные базовой веткой #271. Каждый кандидат должен быть проверен по содержимому и Niagara BACnet семантике до переноса. Следующий предметный проход — BACnet-only Navigator/HTML5 actions и тесты; generic protocol contracts и чужие драйверы не переносить.
