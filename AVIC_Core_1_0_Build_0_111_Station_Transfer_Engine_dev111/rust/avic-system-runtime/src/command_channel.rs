@@ -217,15 +217,27 @@ impl CommandDispatchFrame {
             }
             ProtocolWrite::BacnetWriteProperty {
                 device_instance,
+                object_type,
                 object_instance,
+                property_id,
+                array_index,
                 priority,
                 value,
-                ..
             } => {
+                let value_matches_object = match (object_type, value) {
+                    (1 | 2, BacnetWriteValue::Real(value)) => value.is_finite(),
+                    (4 | 5, BacnetWriteValue::Boolean(_)) => true,
+                    (14 | 19, BacnetWriteValue::Enumerated(_)) => true,
+                    (1 | 2 | 4 | 5 | 14 | 19, BacnetWriteValue::Null) => true,
+                    _ => false,
+                };
                 if *device_instance > 4_194_303
                     || *object_instance > 4_194_303
+                    || !matches!(*object_type, 1 | 2 | 4 | 5 | 14 | 19)
+                    || *property_id != 85
+                    || array_index.is_some()
                     || !(1..=16).contains(priority)
-                    || matches!(value, BacnetWriteValue::Real(v) if !v.is_finite())
+                    || !value_matches_object
                 {
                     return Err(CommandChannelError::InvalidBacnetWrite);
                 }
@@ -558,6 +570,22 @@ mod tests {
             array_index: None,
             priority: 8,
             value: BacnetWriteValue::Real(f64::NAN),
+        });
+        assert_eq!(
+            f.validate(&binding(), 100),
+            Err(CommandChannelError::InvalidBacnetWrite)
+        );
+    }
+    #[test]
+    fn bacnet_write_rejects_nonmatching_present_value_application_tags() {
+        let f = frame(ProtocolWrite::BacnetWriteProperty {
+            device_instance: 10,
+            object_type: 19,
+            object_instance: 3,
+            property_id: 85,
+            array_index: None,
+            priority: 8,
+            value: BacnetWriteValue::Unsigned(2),
         });
         assert_eq!(
             f.validate(&binding(), 100),
