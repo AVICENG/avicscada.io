@@ -553,20 +553,22 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             move |candidate, events| {
                 let audit_rows = events
                     .iter()
-                    .map(|event| json!({
-                        "principal_id": &event.principal_id,
-                        "station_id": &event.station_id,
-                        "station_generation": event.station_generation,
-                        "lease_epoch": event.lease_epoch,
-                        "object": event.object,
-                        "point_id": &event.point_id,
-                        "property_id": event.property_id,
-                        "priority": event.priority.0,
-                        "requested_value": &event.requested_value,
-                        "previous_value": &event.previous_value,
-                        "resulting_value": &event.resulting_value,
-                        "resulting_revision": event.resulting_revision
-                    }))
+                    .map(|event| {
+                        json!({
+                            "principal_id": &event.principal_id,
+                            "station_id": &event.station_id,
+                            "station_generation": event.station_generation,
+                            "lease_epoch": event.lease_epoch,
+                            "object": event.object,
+                            "point_id": &event.point_id,
+                            "property_id": event.property_id,
+                            "priority": event.priority.0,
+                            "requested_value": &event.requested_value,
+                            "previous_value": &event.previous_value,
+                            "resulting_value": &event.resulting_value,
+                            "resulting_revision": event.resulting_revision
+                        })
+                    })
                     .collect::<Vec<_>>();
                 let record = json!({"model": candidate, "audit": audit_rows});
                 let bytes = serde_json::to_vec(&record)
@@ -579,10 +581,13 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
                     .and_then(|_| journal.write_all(b"\n"))
                     .and_then(|_| journal.sync_all())
                     .map_err(|error| format!("persist BACnet Server model/audit: {error}"))?;
-                *model.lock().map_err(|_| "committed model lock poisoned".to_owned())? =
+                *model
+                    .lock()
+                    .map_err(|_| "committed model lock poisoned".to_owned())? =
                     Some(candidate.clone());
-                *audit.lock().map_err(|_| "committed audit lock poisoned".to_owned())? =
-                    events.to_vec();
+                *audit
+                    .lock()
+                    .map_err(|_| "committed audit lock poisoned".to_owned())? = events.to_vec();
                 Ok(())
             }
         },
@@ -902,7 +907,10 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             instance: 90,
         })
         .unwrap();
-    assert_eq!(committed_object.present_value, BacnetServerValue::Real(42.5));
+    assert_eq!(
+        committed_object.present_value,
+        BacnetServerValue::Real(42.5)
+    );
     assert_eq!(committed_object.active_priority().unwrap().0, 16);
     assert_eq!(committed_object.value_revision, 2);
     let audit = committed_audit.lock().unwrap();
