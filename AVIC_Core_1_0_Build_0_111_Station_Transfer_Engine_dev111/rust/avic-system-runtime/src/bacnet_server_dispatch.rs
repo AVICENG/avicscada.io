@@ -1854,6 +1854,63 @@ mod tests {
     }
 
     #[test]
+    fn niagara_reinitialize_checks_license_then_password_then_reinitialize_policy() {
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let authorize_order = Arc::clone(&order);
+        let password_order = Arc::clone(&order);
+        let mut handler = DeviceHandlerRuntime {
+            state: BacnetDeviceHandlerState::new(13),
+            authorize: Box::new(move |_, authorization| {
+                let step = if authorization.requires_export_license {
+                    "export_license"
+                } else if authorization.requires_reinitialize_allowed {
+                    "reinitialize_allowed"
+                } else {
+                    "operation_authorization"
+                };
+                authorize_order.lock().unwrap().push(step);
+                Ok(())
+            }),
+            verify_password: Box::new(move |_, _| {
+                password_order.lock().unwrap().push("password");
+                Ok(())
+            }),
+            commit: Box::new(|_, _, _| Ok(())),
+            clock: Box::new(|| Ok(1_000)),
+            warm_restart_supported: false,
+        };
+        let mut runtime = StationRuntime::new("station-a", 13).unwrap();
+        runtime.start().unwrap();
+        let request = device_handler_test_request(
+            BacnetServerRpcService::ReinitializeDevice,
+            serde_json::json!({
+                "operation": "start_backup",
+                "password": "secret"
+            }),
+        );
+
+        let response = dispatch_device_handler(
+            &mut handler,
+            &mut runtime,
+            &request,
+            &device_handler_test_principal(),
+        );
+        assert!(matches!(
+            response.outcome,
+            BacnetServerRpcOutcome::Ack { .. }
+        ));
+        assert_eq!(
+            *order.lock().unwrap(),
+            vec![
+                "export_license",
+                "password",
+                "reinitialize_allowed",
+                "operation_authorization"
+            ]
+        );
+    }
+
+    #[test]
     fn niagara_wrong_device_handler_password_maps_to_security_error() {
         let commits = Arc::new(Mutex::new(Vec::new()));
         let committed = Arc::clone(&commits);
