@@ -40,6 +40,10 @@
 | 4 RESERVED | — | Зарезервировано; Worker Data Plane v1 обязан отклонять kind 4 |
 | 5 ACK | Runtime → Worker | Подтверждение конкретного correlation_id |
 | 6 NACK | Runtime → Worker | Отказ конкретного запроса/кадра с correlation_id |
+| 7 APP_REQUEST_1 / 8 APP_RESPONSE_1 | Worker ↔ Runtime | Первая application-defined RPC extension pair; payload schema принадлежит приложению |
+| 9 APP_REQUEST_2 / 10 APP_RESPONSE_2 | Worker ↔ Runtime | Вторая application-defined RPC extension pair; payload schema принадлежит приложению |
+
+Кадры 7–10 — нейтральные extension slots общего транспорта. Их числовые значения, framing, sequence и correlation проверяются SDK; семантику payload и распределение слотов определяет application layer. В `worker-data-plane-v1` запрещены имена и ветвления по BACnet/Modbus/KNX. Текущий BACnet Worker использует пары 7/8 для Server RPC и 9/10 для COV settlement; это назначение находится в BACnet publisher/runtime adapter, а не в общем протоколе.
 
 Process heartbeat не передаётся по Worker Data Plane: единственный владелец process heartbeat/watchdog — Rust Supervisor через свой Worker lifecycle control stream (не Python Core ↔ Supervisor Host Control IPC и не Worker Data Plane). Data Plane health наблюдается по аутентифицированным соединениям, telemetry admission и freshness конкретных точек; эти сигналы не заменяют процессный watchdog. Kind 4 зарезервирован и отклоняется одинаково в Rust и C SDK.
 
