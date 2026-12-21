@@ -161,9 +161,12 @@ impl StationRuntimeNode {
         dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
     ) -> io::Result<Self> {
         let server = crate::station_control_uds::StationControlUdsServer::bind(config)?;
-        Self::start_endpoint(runtime, clock, dispatcher, move |client, shutdown, replay_guard| {
-            server.run(client, shutdown, replay_guard)
-        })
+        Self::start_endpoint(
+            runtime,
+            clock,
+            dispatcher,
+            move |client, shutdown, replay_guard| server.run(client, shutdown, replay_guard),
+        )
     }
 
     #[cfg(target_os = "linux")]
@@ -228,11 +231,9 @@ impl StationRuntimeNode {
             ));
         }
         let service = match dispatcher {
-            Some(dispatcher) => {
-                StationRuntimeControlService::start_with_bacnet_server_dispatcher(
-                    runtime, clock, dispatcher,
-                )?
-            }
+            Some(dispatcher) => StationRuntimeControlService::start_with_bacnet_server_dispatcher(
+                runtime, clock, dispatcher,
+            )?,
             None => StationRuntimeControlService::start(runtime, clock)?,
         };
         let client = service.client();
