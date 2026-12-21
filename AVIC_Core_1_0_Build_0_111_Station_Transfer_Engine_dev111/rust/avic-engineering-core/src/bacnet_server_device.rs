@@ -28,7 +28,7 @@ pub struct BacnetDeviceCommunicationControlRequest {
     pub mode: BacnetDeviceCommunicationMode,
     /// BACnet duration is expressed in minutes. None means no automatic
     /// re-enable; this requires the caller's explicit indefinite-control grant.
-    pub duration_minutes: Option<u16>,
+    pub duration_minutes: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,6 +246,9 @@ impl BacnetDeviceHandlerState {
     {
         self.check_generation(generation)?;
         validate_identity(principal_id, peer_id)?;
+        if self.pending_restart.is_some() {
+            return Err(BacnetDeviceHandlerError::InvalidTransition);
+        }
         let requires_communication_enabled = matches!(
             operation,
             BacnetReinitializeOperation::StartBackup
@@ -371,7 +374,6 @@ pub enum BacnetDeviceHandlerError {
     StaleGeneration,
     InvalidIdentity,
     InvalidDuration,
-    DurationNotAllowedForEnable,
     Unauthorized(String),
     AuditFailed(String),
     CommunicationDisabled,
@@ -453,6 +455,27 @@ mod tests {
             }, 0, allow, audit,
         ).unwrap();
         assert!(state.communication.permits_communication());
+    }
+
+    #[test]
+    fn reinitialize_gates_match_niagara_service_semantics() {
+        let mut state = BacnetDeviceHandlerState::new(11);
+        state.apply_communication_control(
+            11, "admin", "udp:peer", BacnetDeviceCommunicationControlRequest {
+                mode: BacnetDeviceCommunicationMode::Disable, duration_minutes: None,
+            }, 0, allow, audit,
+        ).unwrap();
+
+        // Cold/warm restart is not blocked by DCC's communication-execution gate.
+        assert_eq!(
+            state.reinitialize(11, "admin", "udp:peer", BacnetReinitializeOperation::ColdStart, allow, audit),
+            Ok(BacnetDeviceIntent::ColdRestart)
+        );
+        // StartBackup is blocked while BACnet communication execution is disabled.
+        assert_eq!(
+            state.reinitialize(11, "admin", "udp:peer", BacnetReinitializeOperation::StartBackup, allow, audit),
+            Err(BacnetDeviceHandlerError::CommunicationDisabled)
+        );
     }
 
     #[test]
