@@ -40,7 +40,10 @@ use avic_engineering_core::bacnet_server_write::{
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
+use crate::bacnet_device_handler_store::{
+    BacnetDeviceHandlerJournalStore, BacnetDeviceHandlerStoreError,
+};
 use std::time::Instant;
 use zeroize::Zeroize;
 
@@ -377,6 +380,46 @@ impl BacnetServerRuntimeDispatcher {
             clock: Box::new(clock),
         });
         self
+    }
+
+    /// Attach the Station-owned durable DeviceHandler journal. Recovery is
+    /// completed before this dispatcher can receive Server requests; every
+    /// transition/audit/outbox record is synced before its BACnet response.
+    pub fn with_device_handler_journal<Authorize, VerifyPassword, Clock>(
+        self,
+        store: Arc<Mutex<BacnetDeviceHandlerJournalStore>>,
+        authorize: Authorize,
+        verify_password: VerifyPassword,
+        clock: Clock,
+    ) -> Result<Self, BacnetDeviceHandlerStoreError>
+    where
+        Authorize: FnMut(&BacnetWritePrincipal, &BacnetDeviceAuthorization) -> Result<(), String>
+            + Send
+            + 'static,
+        VerifyPassword: FnMut(&BacnetWritePrincipal, Option<&str>) -> Result<(), String>
+            + Send
+            + 'static,
+        Clock: FnMut() -> Result<u64, String> + Send + 'static,
+    {
+        let state = store
+            .lock()
+            .map_err(|_| BacnetDeviceHandlerStoreError::Poisoned)?
+            .state()
+            .clone();
+        let durable_store = Arc::clone(&store);
+        Ok(self.with_device_handler(
+            state,
+            authorize,
+            verify_password,
+            move |state, event, intent| {
+                durable_store
+                    .lock()
+                    .map_err(|_| "Station DeviceHandler journal lock poisoned".to_owned())?
+                    .commit(state, event, intent)
+                    .map_err(|error| error.to_string())
+            },
+            clock,
+        ))
     }
 
     pub fn with_atomic_file_write_committer<Commit>(mut self, commit: Commit) -> Self
