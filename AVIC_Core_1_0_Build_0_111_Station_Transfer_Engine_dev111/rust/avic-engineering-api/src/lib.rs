@@ -2239,7 +2239,6 @@ async fn discover_bacnet_point(
     let client = supervisor_entry.client;
     let installation_id = supervisor_entry.installation_id;
     let request_id = next_supervisor_request_id();
-    let principal_id = principal.subject.clone();
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
@@ -4331,6 +4330,7 @@ async fn write_bacnet_point(
     let client = supervisor_entry.client.clone();
     let installation_id = supervisor_entry.installation_id.clone();
     let request_id = next_supervisor_request_id();
+    let principal_id = principal.subject.clone();
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
