@@ -2039,7 +2039,12 @@ static json_t *calendar_entry_worker_value(const json_t *decoded)
 static int schedule_reference_list_is_present(const json_t *value)
 {
     if (json_is_array(value)) return 1;
-    return json_is_object(value) &&
+    if (!json_is_object(value)) return 0;
+    const char *value_type = json_string_value(json_object_get(value, "value_type"));
+    if (value_type && strcmp(value_type, "device_object_property_reference") == 0) {
+        return 1;
+    }
+    return value_type && strcmp(value_type, "sequence") == 0 &&
         json_is_array(json_object_get(value, "value"));
 }
 
