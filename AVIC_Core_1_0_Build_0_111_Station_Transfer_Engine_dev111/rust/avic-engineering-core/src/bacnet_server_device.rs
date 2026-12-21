@@ -469,7 +469,7 @@ impl BacnetDeviceHandlerState {
                 } else {
                     BacnetDeviceIntent::ColdRestart
                 },
-            )
+            ),
             _ => return Err(BacnetDeviceHandlerError::InvalidTransition),
         };
 
