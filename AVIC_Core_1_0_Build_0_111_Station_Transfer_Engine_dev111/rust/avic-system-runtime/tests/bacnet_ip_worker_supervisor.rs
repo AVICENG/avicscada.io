@@ -284,10 +284,6 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     use avic_system_runtime::session_auth::{
         create_runtime_proof, verify_runtime_proof, SessionContext,
     };
-    use avic_system_runtime::control_sync::BindingDescriptor;
-    use avic_system_runtime::session_auth::{
-        create_runtime_proof, verify_runtime_proof, SessionContext,
-    };
     use avic_system_runtime::bacnet_server_rpc::{
         BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
         BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
@@ -306,7 +302,6 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::Arc;
 
     let Some(executable) = std::env::var_os("AVIC_BACNET_C_WORKER_PATH") else {
         eprintln!("skipped: AVIC_BACNET_C_WORKER_PATH is not set (BACnet CI sets it)");
