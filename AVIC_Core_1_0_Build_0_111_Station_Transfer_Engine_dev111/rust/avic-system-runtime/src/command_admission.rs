@@ -399,6 +399,44 @@ mod tests {
     }
 
     #[test]
+    fn admits_priority_array_relinquish_without_changing_point_data_type() {
+        let (mut request, mut lease, arbitration, point) = fixture();
+        request.operation = CommandOperation::Relinquish;
+        request.value = CommandValue::Null;
+        lease.operations.insert(CommandOperation::Relinquish);
+        let admitted = admit_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .unwrap();
+        assert_eq!(admitted.value, CommandValue::Null);
+        assert_eq!(admitted.point_id, request.point_id);
+    }
+
+    #[test]
+    fn rejects_null_value_on_write_and_scalar_value_on_relinquish() {
+        let (mut request, mut lease, arbitration, point) = fixture();
+        request.value = CommandValue::Null;
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10)
+                .unwrap_err().reason,
+            AdmissionDenial::DataTypeMismatch
+        );
+        request.operation = CommandOperation::Relinquish;
+        request.value = CommandValue::Boolean(false);
+        lease.operations.insert(CommandOperation::Relinquish);
+        assert_eq!(
+            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10)
+                .unwrap_err().reason,
+            AdmissionDenial::DataTypeMismatch
+        );
+    }
+
+    #[test]
     fn rejects_malformed_lease_and_command_deadline_outliving_lease() {
         let (request, mut lease, arbitration, point) = fixture();
         lease.lease_id.clear();
