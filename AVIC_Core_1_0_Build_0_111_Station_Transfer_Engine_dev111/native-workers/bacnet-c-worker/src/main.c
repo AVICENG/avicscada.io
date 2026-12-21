@@ -2225,28 +2225,20 @@ static json_t *do_read_schedule_details(
     json_int_t exception_end = exception_offset + exception_limit;
     if (exception_end > exception_count) exception_end = exception_count;
     for (json_int_t index = exception_offset + 1; index <= exception_end; ++index) {
-        uint8_t raw[MAX_VALUE_BYTES];
-        size_t raw_length = 0u;
-        json_t *typed = NULL;
-        if (read_object_property_raw(entry, OBJECT_SCHEDULE,
-                (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
-                (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
-                raw, sizeof(raw), &raw_length)) {
-            typed = read_schedule_wire_property(entry, OBJECT_SCHEDULE,
-                (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
-                (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value, schedule_kind);
-            if (typed) {
-                json_t *decoded_events = json_object_get(typed, "events");
-                if (json_is_array(decoded_events) &&
-                    json_array_size(decoded_events) == 1u) {
-                    json_t *event_value = json_deep_copy(
-                        json_array_get(decoded_events, 0u));
-                    json_decref(typed);
-                    typed = event_value;
-                } else {
-                    json_decref(typed);
-                    typed = NULL;
-                }
+        json_t *typed = read_schedule_wire_property(entry, OBJECT_SCHEDULE,
+            (uint32_t)object_value, PROP_EXCEPTION_SCHEDULE,
+            (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value, schedule_kind);
+        if (typed) {
+            json_t *decoded_events = json_object_get(typed, "events");
+            if (json_is_array(decoded_events) &&
+                json_array_size(decoded_events) == 1u) {
+                json_t *event_value = json_deep_copy(
+                    json_array_get(decoded_events, 0u));
+                json_decref(typed);
+                typed = event_value;
+            } else {
+                json_decref(typed);
+                typed = NULL;
             }
         }
         json_t *event = json_pack("{s:i,s:s}",
@@ -2447,16 +2439,10 @@ static json_t *do_read_calendar_details(
     json_int_t end_index = offset_value + limit_value;
     if (end_index > entry_count) end_index = entry_count;
     for (json_int_t index = offset_value + 1; index <= end_index; ++index) {
-        uint8_t raw[MAX_VALUE_BYTES];
-        size_t raw_length = 0u;
-        json_t *typed = NULL;
-        if (read_object_property_raw(entry, OBJECT_CALENDAR,
-                (uint32_t)object_value, PROP_DATE_LIST,
-                (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
-                raw, sizeof(raw), &raw_length)) {
-            typed = avic_bacnet_decode_application_value(raw, raw_length);
-            if (typed && json_is_object(typed)) json_object_del(typed, "raw_hex");
-        }
+        json_t *typed = read_schedule_wire_property(entry, OBJECT_CALENDAR,
+            (uint32_t)object_value, PROP_DATE_LIST,
+            (BACNET_ARRAY_INDEX)index, (unsigned)timeout_value,
+            AVIC_BACNET_SCHEDULE_KIND_BOOLEAN);
         json_t *record = json_pack("{s:i,s:s}",
             "array_index", (int)index,
             "status", typed ? "success" : "read_error");
