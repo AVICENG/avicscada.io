@@ -1541,4 +1541,168 @@ mod tests {
             }
         );
     }
+
+    fn device_handler_test_request(
+        service: BacnetServerRpcService,
+        decoded_request: serde_json::Value,
+    ) -> BacnetServerRpcRequest {
+        BacnetServerRpcRequest {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: "9f3c6b7a-8d21-4a56-b789-1234567890ab".to_owned(),
+            invoke_id: 7,
+            transport: BacnetServerRpcTransport::BacnetIp,
+            source: "192.0.2.10".to_owned(),
+            source_port: 47_808,
+            station_generation: 13,
+            worker_epoch: 9,
+            deadline_budget_ms: 1_000,
+            service,
+            decoded_request,
+        }
+    }
+
+    fn device_handler_test_principal() -> BacnetWritePrincipal {
+        BacnetWritePrincipal {
+            principal_id: "admin".to_owned(),
+            station_id: "station-a".to_owned(),
+            expected_station_generation: 13,
+            lease_epoch: 9,
+        }
+    }
+
+    #[test]
+    fn dcc_dispatch_commits_state_audit_and_runtime_gate_before_ack() {
+        use std::sync::{Arc, Mutex};
+
+        let commits = Arc::new(Mutex::new(Vec::new()));
+        let committed = Arc::clone(&commits);
+        let mut handler = DeviceHandlerRuntime {
+            state: BacnetDeviceHandlerState::new(13),
+            authorize: Box::new(|_, _| Ok(())),
+            verify_password: Box::new(|_, password| {
+                if password == Some("secret") {
+                    Ok(())
+                } else {
+                    Err("invalid DeviceCommunicationControl password".to_owned())
+                }
+            }),
+            commit: Box::new(move |state, event, intent| {
+                committed.lock().unwrap().push((
+                    state.communication.clone(),
+                    event.operation.clone(),
+                    intent,
+                ));
+                Ok(())
+            }),
+            clock: Box::new(|| Ok(1_000)),
+        };
+        let mut runtime = StationRuntime::new("station-a", 13).unwrap();
+        runtime.start().unwrap();
+        let request = device_handler_test_request(
+            BacnetServerRpcService::DeviceCommunicationControl,
+            serde_json::json!({
+                "mode": "disable_initiation",
+                "duration_minutes": 5,
+                "password": "secret"
+            }),
+        );
+
+        let response = dispatch_device_handler(
+            &mut handler,
+            &mut runtime,
+            &request,
+            &device_handler_test_principal(),
+        );
+
+        assert!(matches!(response.outcome, BacnetServerRpcOutcome::Ack { .. }));
+        assert!(!runtime.bacnet_device_communication_state().permits_initiation());
+        let commits = commits.lock().unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(
+            commits[0].2,
+            Some(BacnetDeviceIntent::CommunicationControlChanged)
+        );
+        assert_eq!(commits[0].1, "device_communication_disable_initiation");
+    }
+
+    #[test]
+    fn device_handler_does_not_ack_when_durable_transition_commit_fails() {
+        let mut handler = DeviceHandlerRuntime {
+            state: BacnetDeviceHandlerState::new(13),
+            authorize: Box::new(|_, _| Ok(())),
+            verify_password: Box::new(|_, _| Ok(())),
+            commit: Box::new(|_, _, _| Err("durable Station commit failed".to_owned())),
+            clock: Box::new(|| Ok(1_000)),
+        };
+        let mut runtime = StationRuntime::new("station-a", 13).unwrap();
+        runtime.start().unwrap();
+        let request = device_handler_test_request(
+            BacnetServerRpcService::DeviceCommunicationControl,
+            serde_json::json!({
+                "mode": "disable",
+                "duration_minutes": 0
+            }),
+        );
+
+        let response = dispatch_device_handler(
+            &mut handler,
+            &mut runtime,
+            &request,
+            &device_handler_test_principal(),
+        );
+
+        assert_eq!(response.outcome, BacnetServerRpcOutcome::Abort { reason: 0 });
+        assert_eq!(
+            handler.state.communication,
+            avic_engineering_core::bacnet_server_device::BacnetDeviceCommunicationState::Enabled
+        );
+        assert!(
+            runtime
+                .bacnet_device_communication_state()
+                .permits_initiation()
+        );
+    }
+
+    #[test]
+    fn reinitialize_backup_is_a_durable_outbox_intent_not_a_fake_ack() {
+        use std::sync::{Arc, Mutex};
+
+        let intents = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&intents);
+        let mut handler = DeviceHandlerRuntime {
+            state: BacnetDeviceHandlerState::new(13),
+            authorize: Box::new(|_, _| Ok(())),
+            verify_password: Box::new(|_, _| Ok(())),
+            commit: Box::new(move |_, event, intent| {
+                assert_eq!(event.operation, "device_backup_start");
+                recorded.lock().unwrap().push(intent);
+                Ok(())
+            }),
+            clock: Box::new(|| Ok(1_000)),
+        };
+        let mut runtime = StationRuntime::new("station-a", 13).unwrap();
+        runtime.start().unwrap();
+        let request = device_handler_test_request(
+            BacnetServerRpcService::ReinitializeDevice,
+            serde_json::json!({ "operation": "start_backup" }),
+        );
+
+        let response = dispatch_device_handler(
+            &mut handler,
+            &mut runtime,
+            &request,
+            &device_handler_test_principal(),
+        );
+
+        assert!(matches!(response.outcome, BacnetServerRpcOutcome::Ack { .. }));
+        assert!(matches!(
+            handler.state.backup_restore,
+            avic_engineering_core::bacnet_server_device::BacnetBackupRestorePhase::BackupStarted { .. }
+        ));
+        assert_eq!(
+            intents.lock().unwrap().as_slice(),
+            &[Some(BacnetDeviceIntent::BeginBackup)]
+        );
+    }
+
 }
