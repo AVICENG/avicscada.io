@@ -1185,7 +1185,6 @@ fn dispatch_device_handler(
                 BacnetReinitializeOperation::StartRestore => "device_restore_start",
                 BacnetReinitializeOperation::EndRestore => "device_restore_end",
                 BacnetReinitializeOperation::AbortRestore => "device_restore_abort",
-                BacnetReinitializeOperation::ActivateChanges => "device_activate_changes",
             };
             let password_result = (handler.verify_password)(principal, password.as_deref());
             if let Some(secret) = password.as_mut() {
