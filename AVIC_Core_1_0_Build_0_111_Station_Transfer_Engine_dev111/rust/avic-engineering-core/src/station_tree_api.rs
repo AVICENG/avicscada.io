@@ -557,8 +557,26 @@ impl TreeIndex {
                 ));
             }
         }
+        let point_parent = if is_bacnet_driver && !points.is_empty() {
+            // Niagara BACnet hierarchy is Device → Points Folder → Point.
+            // The folder is structural; each Point remains the canonical Station Point.
+            let points_folder_id = format!("{device_id}/points");
+            self.add(make_node(
+                points_folder_id.clone(),
+                Some(device_id.clone()),
+                TreeNodeKind::PointsFolder,
+                "Points".into(),
+                true,
+                device.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+            points_folder_id
+        } else {
+            device_id.clone()
+        };
         for point in points {
-            self.add_point(project, app, station, point, &device_id);
+            self.add_point(project, app, station, point, &point_parent);
         }
     }
 
@@ -1233,16 +1251,33 @@ mod tests {
             },
         )
         .unwrap();
-        let physical_points: Vec<&TreeNode> = device_points
+        let points_folder = device_points
             .nodes
             .iter()
-            .filter(|node| node.kind == TreeNodeKind::Point)
-            .collect();
-        assert_eq!(physical_points.len(), 1);
-        assert_eq!(
-            physical_points[0].node_id,
-            "point/scada-a/station-a/physical-temp"
-        );
+            .find(|node| node.kind == TreeNodeKind::PointsFolder)
+            .expect("Niagara BACnet Device must contain a structural Points folder");
+        assert_eq!(points_folder.display_name, "Points");
+        assert_eq!(points_folder.parent_id.as_deref(), Some(device_id));
+        assert_eq!(points_folder.config_state, ConfigState::Structural);
+        assert!(!device_points.nodes.iter().any(|node| node.kind == TreeNodeKind::Point));
+        let physical_points = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: points_folder.node_id.clone(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let physical_point = physical_points
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::Point)
+            .expect("canonical Station Point must be below BACnet Points folder");
+        assert_eq!(physical_points.nodes.len(), 1);
+        assert_eq!(physical_point.node_id, "point/scada-a/station-a/physical-temp");
+        assert_eq!(physical_point.parent_id.as_deref(), Some(points_folder.node_id.as_str()));
 
         let virtual_id = "application/scada-a/station/station-a/points/virtual";
         let virtual_points = children_with_station_resources(
