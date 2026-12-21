@@ -84,8 +84,16 @@ pub enum BacnetReinitializeOperation {
 #[serde(rename_all = "snake_case", tag = "phase")]
 pub enum BacnetBackupRestorePhase {
     Idle,
-    BackupStarted { principal_id: String, peer_id: String, generation: u64 },
-    RestoreStarted { principal_id: String, peer_id: String, generation: u64 },
+    BackupStarted {
+        principal_id: String,
+        peer_id: String,
+        generation: u64,
+    },
+    RestoreStarted {
+        principal_id: String,
+        peer_id: String,
+        generation: u64,
+    },
 }
 
 impl Default for BacnetBackupRestorePhase {
@@ -176,7 +184,9 @@ impl BacnetDeviceHandlerState {
         // duration, but both are indefinite. A positive duration schedules
         // re-enable; Enable always cancels the existing ticket.
         let indefinite = request.mode != BacnetDeviceCommunicationMode::Enable
-            && request.duration_minutes.is_none_or(|duration| duration == 0);
+            && request
+                .duration_minutes
+                .is_none_or(|duration| duration == 0);
         let authorization = BacnetDeviceAuthorization {
             generation,
             principal_id: principal_id.to_owned(),
@@ -184,8 +194,11 @@ impl BacnetDeviceHandlerState {
             operation: match request.mode {
                 BacnetDeviceCommunicationMode::Enable => "device_communication_enable",
                 BacnetDeviceCommunicationMode::Disable => "device_communication_disable",
-                BacnetDeviceCommunicationMode::DisableInitiation => "device_communication_disable_initiation",
-            }.to_owned(),
+                BacnetDeviceCommunicationMode::DisableInitiation => {
+                    "device_communication_disable_initiation"
+                }
+            }
+            .to_owned(),
             requires_indefinite_grant: indefinite,
             requires_export_license: false,
             requires_reinitialize_allowed: false,
@@ -208,15 +221,26 @@ impl BacnetDeviceHandlerState {
         let deadline = if request.mode == BacnetDeviceCommunicationMode::Enable {
             None
         } else {
-            request.duration_minutes.filter(|minutes| *minutes > 0)
-                .map(|minutes| now_unix_ms.checked_add(u64::from(minutes) * 60_000)
-                    .ok_or(BacnetDeviceHandlerError::InvalidDuration))
+            request
+                .duration_minutes
+                .filter(|minutes| *minutes > 0)
+                .map(|minutes| {
+                    now_unix_ms
+                        .checked_add(u64::from(minutes) * 60_000)
+                        .ok_or(BacnetDeviceHandlerError::InvalidDuration)
+                })
                 .transpose()?
         };
         let next = match request.mode {
             BacnetDeviceCommunicationMode::Enable => BacnetDeviceCommunicationState::Enabled,
-            BacnetDeviceCommunicationMode::Disable => BacnetDeviceCommunicationState::Disabled { until_unix_ms: deadline },
-            BacnetDeviceCommunicationMode::DisableInitiation => BacnetDeviceCommunicationState::DisableInitiation { until_unix_ms: deadline },
+            BacnetDeviceCommunicationMode::Disable => BacnetDeviceCommunicationState::Disabled {
+                until_unix_ms: deadline,
+            },
+            BacnetDeviceCommunicationMode::DisableInitiation => {
+                BacnetDeviceCommunicationState::DisableInitiation {
+                    until_unix_ms: deadline,
+                }
+            }
         };
         let event = BacnetDeviceAuditEvent {
             generation,
@@ -224,7 +248,11 @@ impl BacnetDeviceHandlerState {
             peer_id: peer_id.to_owned(),
             operation: authorization.operation,
             outcome: "accepted".to_owned(),
-            reason: if indefinite { "indefinite control explicitly authorized".to_owned() } else { "BACnet DCC".to_owned() },
+            reason: if indefinite {
+                "indefinite control explicitly authorized".to_owned()
+            } else {
+                "BACnet DCC".to_owned()
+            },
         };
         audit(&event).map_err(BacnetDeviceHandlerError::AuditFailed)?;
         self.communication = next;
@@ -299,30 +327,61 @@ impl BacnetDeviceHandlerState {
 
         let (next_phase, intent) = match (&self.backup_restore, operation) {
             (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::StartBackup) => (
-                BacnetBackupRestorePhase::BackupStarted { principal_id: principal_id.to_owned(), peer_id: peer_id.to_owned(), generation },
+                BacnetBackupRestorePhase::BackupStarted {
+                    principal_id: principal_id.to_owned(),
+                    peer_id: peer_id.to_owned(),
+                    generation,
+                },
                 BacnetDeviceIntent::BeginBackup,
             ),
-            (BacnetBackupRestorePhase::BackupStarted { principal_id: owner, peer_id: owner_peer, generation: active }, BacnetReinitializeOperation::EndBackup)
-                if *active == generation && owner == principal_id && owner_peer == peer_id => (
-                BacnetBackupRestorePhase::Idle, BacnetDeviceIntent::FinishBackup,
+            (
+                BacnetBackupRestorePhase::BackupStarted {
+                    principal_id: owner,
+                    peer_id: owner_peer,
+                    generation: active,
+                },
+                BacnetReinitializeOperation::EndBackup,
+            ) if *active == generation && owner == principal_id && owner_peer == peer_id => (
+                BacnetBackupRestorePhase::Idle,
+                BacnetDeviceIntent::FinishBackup,
             ),
             (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::StartRestore) => (
-                BacnetBackupRestorePhase::RestoreStarted { principal_id: principal_id.to_owned(), peer_id: peer_id.to_owned(), generation },
+                BacnetBackupRestorePhase::RestoreStarted {
+                    principal_id: principal_id.to_owned(),
+                    peer_id: peer_id.to_owned(),
+                    generation,
+                },
                 BacnetDeviceIntent::BeginRestore,
             ),
-            (BacnetBackupRestorePhase::RestoreStarted { principal_id: owner, peer_id: owner_peer, generation: active }, BacnetReinitializeOperation::EndRestore)
-                if *active == generation && owner == principal_id && owner_peer == peer_id => (
-                BacnetBackupRestorePhase::Idle, BacnetDeviceIntent::FinishRestore,
+            (
+                BacnetBackupRestorePhase::RestoreStarted {
+                    principal_id: owner,
+                    peer_id: owner_peer,
+                    generation: active,
+                },
+                BacnetReinitializeOperation::EndRestore,
+            ) if *active == generation && owner == principal_id && owner_peer == peer_id => (
+                BacnetBackupRestorePhase::Idle,
+                BacnetDeviceIntent::FinishRestore,
             ),
-            (BacnetBackupRestorePhase::RestoreStarted { principal_id: owner, peer_id: owner_peer, generation: active }, BacnetReinitializeOperation::AbortRestore)
-                if *active == generation && owner == principal_id && owner_peer == peer_id => (
-                BacnetBackupRestorePhase::Idle, BacnetDeviceIntent::AbortRestore,
+            (
+                BacnetBackupRestorePhase::RestoreStarted {
+                    principal_id: owner,
+                    peer_id: owner_peer,
+                    generation: active,
+                },
+                BacnetReinitializeOperation::AbortRestore,
+            ) if *active == generation && owner == principal_id && owner_peer == peer_id => (
+                BacnetBackupRestorePhase::Idle,
+                BacnetDeviceIntent::AbortRestore,
             ),
             (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::ColdStart) => (
-                BacnetBackupRestorePhase::Idle, BacnetDeviceIntent::ColdRestart,
+                BacnetBackupRestorePhase::Idle,
+                BacnetDeviceIntent::ColdRestart,
             ),
             (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::WarmStart) => (
-                BacnetBackupRestorePhase::Idle, BacnetDeviceIntent::WarmRestart,
+                BacnetBackupRestorePhase::Idle,
+                BacnetDeviceIntent::WarmRestart,
             ),
             _ => return Err(BacnetDeviceHandlerError::InvalidTransition),
         };
@@ -337,13 +396,19 @@ impl BacnetDeviceHandlerState {
         };
         audit(&event).map_err(BacnetDeviceHandlerError::AuditFailed)?;
         self.backup_restore = next_phase;
-        if matches!(intent, BacnetDeviceIntent::ColdRestart | BacnetDeviceIntent::WarmRestart) {
+        if matches!(
+            intent,
+            BacnetDeviceIntent::ColdRestart | BacnetDeviceIntent::WarmRestart
+        ) {
             self.pending_restart = Some(operation);
         }
         Ok(intent)
     }
 
-    pub fn acknowledge_restart_intent(&mut self, generation: u64) -> Result<Option<BacnetReinitializeOperation>, BacnetDeviceHandlerError> {
+    pub fn acknowledge_restart_intent(
+        &mut self,
+        generation: u64,
+    ) -> Result<Option<BacnetReinitializeOperation>, BacnetDeviceHandlerError> {
         self.check_generation(generation)?;
         Ok(self.pending_restart.take())
     }
@@ -381,27 +446,46 @@ pub enum BacnetDeviceHandlerError {
 }
 
 fn validate_identity(principal_id: &str, peer_id: &str) -> Result<(), BacnetDeviceHandlerError> {
-    let valid = |value: &str| !value.is_empty()
-        && value.len() <= BACNET_DEVICE_REASON_MAX_BYTES
-        && !value.chars().any(char::is_control);
-    if valid(principal_id) && valid(peer_id) { Ok(()) } else { Err(BacnetDeviceHandlerError::InvalidIdentity) }
+    let valid = |value: &str| {
+        !value.is_empty()
+            && value.len() <= BACNET_DEVICE_REASON_MAX_BYTES
+            && !value.chars().any(char::is_control)
+    };
+    if valid(principal_id) && valid(peer_id) {
+        Ok(())
+    } else {
+        Err(BacnetDeviceHandlerError::InvalidIdentity)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn allow(_: &BacnetDeviceAuthorization) -> Result<(), String> { Ok(()) }
-    fn audit(_: &BacnetDeviceAuditEvent) -> Result<(), String> { Ok(()) }
+    fn allow(_: &BacnetDeviceAuthorization) -> Result<(), String> {
+        Ok(())
+    }
+    fn audit(_: &BacnetDeviceAuditEvent) -> Result<(), String> {
+        Ok(())
+    }
 
     #[test]
     fn dcc_disable_expires_and_reenables_automatically() {
         let mut state = BacnetDeviceHandlerState::new(4);
-        state.apply_communication_control(
-            4, "operator", "udp:10.0.0.2", BacnetDeviceCommunicationControlRequest {
-                mode: BacnetDeviceCommunicationMode::Disable, duration_minutes: Some(2),
-            }, 1_000, allow, audit,
-        ).unwrap();
+        state
+            .apply_communication_control(
+                4,
+                "operator",
+                "udp:10.0.0.2",
+                BacnetDeviceCommunicationControlRequest {
+                    mode: BacnetDeviceCommunicationMode::Disable,
+                    duration_minutes: Some(2),
+                },
+                1_000,
+                allow,
+                audit,
+            )
+            .unwrap();
         assert!(!state.communication.permits_communication());
         assert!(!state.expire_communication_control(120_999));
         assert!(state.expire_communication_control(121_000));
@@ -412,68 +496,149 @@ mod tests {
     fn indefinite_dcc_requires_explicit_authorization_and_audit_before_mutation() {
         let mut state = BacnetDeviceHandlerState::new(1);
         let denied = state.apply_communication_control(
-            1, "operator", "udp:peer", BacnetDeviceCommunicationControlRequest {
-                mode: BacnetDeviceCommunicationMode::Disable, duration_minutes: None,
-            }, 0,
-            |auth| if auth.requires_indefinite_grant { Err("indefinite DCC denied".into()) } else { Ok(()) },
+            1,
+            "operator",
+            "udp:peer",
+            BacnetDeviceCommunicationControlRequest {
+                mode: BacnetDeviceCommunicationMode::Disable,
+                duration_minutes: None,
+            },
+            0,
+            |auth| {
+                if auth.requires_indefinite_grant {
+                    Err("indefinite DCC denied".into())
+                } else {
+                    Ok(())
+                }
+            },
             audit,
         );
-        assert!(matches!(denied, Err(BacnetDeviceHandlerError::Unauthorized(_))));
+        assert!(matches!(
+            denied,
+            Err(BacnetDeviceHandlerError::Unauthorized(_))
+        ));
         assert_eq!(state.communication, BacnetDeviceCommunicationState::Enabled);
         let audit_failed = state.apply_communication_control(
-            1, "admin", "udp:peer", BacnetDeviceCommunicationControlRequest {
-                mode: BacnetDeviceCommunicationMode::Disable, duration_minutes: None,
-            }, 0, allow, |_| Err("journal unavailable".into()),
+            1,
+            "admin",
+            "udp:peer",
+            BacnetDeviceCommunicationControlRequest {
+                mode: BacnetDeviceCommunicationMode::Disable,
+                duration_minutes: None,
+            },
+            0,
+            allow,
+            |_| Err("journal unavailable".into()),
         );
-        assert!(matches!(audit_failed, Err(BacnetDeviceHandlerError::AuditFailed(_))));
+        assert!(matches!(
+            audit_failed,
+            Err(BacnetDeviceHandlerError::AuditFailed(_))
+        ));
         assert_eq!(state.communication, BacnetDeviceCommunicationState::Enabled);
     }
 
     #[test]
     fn dcc_enable_is_immediate_and_cancels_the_existing_duration() {
         let mut state = BacnetDeviceHandlerState::new(2);
-        state.apply_communication_control(
-            2, "admin", "udp:peer", BacnetDeviceCommunicationControlRequest {
-                mode: BacnetDeviceCommunicationMode::Disable, duration_minutes: Some(5),
-            }, 0, allow, audit,
-        ).unwrap();
+        state
+            .apply_communication_control(
+                2,
+                "admin",
+                "udp:peer",
+                BacnetDeviceCommunicationControlRequest {
+                    mode: BacnetDeviceCommunicationMode::Disable,
+                    duration_minutes: Some(5),
+                },
+                0,
+                allow,
+                audit,
+            )
+            .unwrap();
         let result = state.apply_communication_control(
-            2, "admin", "udp:peer", BacnetDeviceCommunicationControlRequest {
-                mode: BacnetDeviceCommunicationMode::Enable, duration_minutes: Some(1),
-            }, 0, allow, audit,
+            2,
+            "admin",
+            "udp:peer",
+            BacnetDeviceCommunicationControlRequest {
+                mode: BacnetDeviceCommunicationMode::Enable,
+                duration_minutes: Some(1),
+            },
+            0,
+            allow,
+            audit,
         );
         assert_eq!(result, Ok(()));
         assert_eq!(state.communication, BacnetDeviceCommunicationState::Enabled);
-        state.apply_communication_control(
-            2, "admin", "udp:peer", BacnetDeviceCommunicationControlRequest {
-                mode: BacnetDeviceCommunicationMode::Disable, duration_minutes: Some(1),
-            }, 0, allow, audit,
-        ).unwrap();
-        state.apply_communication_control(
-            2, "admin", "udp:peer", BacnetDeviceCommunicationControlRequest {
-                mode: BacnetDeviceCommunicationMode::Enable, duration_minutes: None,
-            }, 0, allow, audit,
-        ).unwrap();
+        state
+            .apply_communication_control(
+                2,
+                "admin",
+                "udp:peer",
+                BacnetDeviceCommunicationControlRequest {
+                    mode: BacnetDeviceCommunicationMode::Disable,
+                    duration_minutes: Some(1),
+                },
+                0,
+                allow,
+                audit,
+            )
+            .unwrap();
+        state
+            .apply_communication_control(
+                2,
+                "admin",
+                "udp:peer",
+                BacnetDeviceCommunicationControlRequest {
+                    mode: BacnetDeviceCommunicationMode::Enable,
+                    duration_minutes: None,
+                },
+                0,
+                allow,
+                audit,
+            )
+            .unwrap();
         assert!(state.communication.permits_communication());
     }
 
     #[test]
     fn reinitialize_gates_match_niagara_service_semantics() {
         let mut state = BacnetDeviceHandlerState::new(11);
-        state.apply_communication_control(
-            11, "admin", "udp:peer", BacnetDeviceCommunicationControlRequest {
-                mode: BacnetDeviceCommunicationMode::Disable, duration_minutes: None,
-            }, 0, allow, audit,
-        ).unwrap();
+        state
+            .apply_communication_control(
+                11,
+                "admin",
+                "udp:peer",
+                BacnetDeviceCommunicationControlRequest {
+                    mode: BacnetDeviceCommunicationMode::Disable,
+                    duration_minutes: None,
+                },
+                0,
+                allow,
+                audit,
+            )
+            .unwrap();
 
         // StartBackup is blocked while BACnet communication execution is disabled.
         assert_eq!(
-            state.reinitialize(11, "admin", "udp:peer", BacnetReinitializeOperation::StartBackup, allow, audit),
+            state.reinitialize(
+                11,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::StartBackup,
+                allow,
+                audit
+            ),
             Err(BacnetDeviceHandlerError::CommunicationDisabled)
         );
         // Cold/warm restart is not blocked by DCC's communication-execution gate.
         assert_eq!(
-            state.reinitialize(11, "admin", "udp:peer", BacnetReinitializeOperation::ColdStart, allow, audit),
+            state.reinitialize(
+                11,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::ColdStart,
+                allow,
+                audit
+            ),
             Ok(BacnetDeviceIntent::ColdRestart)
         );
     }
@@ -481,13 +646,73 @@ mod tests {
     #[test]
     fn backup_restore_are_ordered_sessions_and_generation_fenced() {
         let mut state = BacnetDeviceHandlerState::new(7);
-        assert_eq!(state.reinitialize(7, "admin", "udp:peer", BacnetReinitializeOperation::EndBackup, allow, audit), Err(BacnetDeviceHandlerError::InvalidTransition));
-        assert_eq!(state.reinitialize(7, "admin", "udp:peer", BacnetReinitializeOperation::StartBackup, allow, audit), Ok(BacnetDeviceIntent::BeginBackup));
-        assert_eq!(state.reinitialize(7, "admin", "udp:peer", BacnetReinitializeOperation::StartRestore, allow, audit), Err(BacnetDeviceHandlerError::InvalidTransition));
-        assert_eq!(state.reinitialize(7, "admin", "udp:peer", BacnetReinitializeOperation::EndBackup, allow, audit), Ok(BacnetDeviceIntent::FinishBackup));
-        assert_eq!(state.reinitialize(7, "admin", "udp:peer", BacnetReinitializeOperation::StartRestore, allow, audit), Ok(BacnetDeviceIntent::BeginRestore));
+        assert_eq!(
+            state.reinitialize(
+                7,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::EndBackup,
+                allow,
+                audit
+            ),
+            Err(BacnetDeviceHandlerError::InvalidTransition)
+        );
+        assert_eq!(
+            state.reinitialize(
+                7,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::StartBackup,
+                allow,
+                audit
+            ),
+            Ok(BacnetDeviceIntent::BeginBackup)
+        );
+        assert_eq!(
+            state.reinitialize(
+                7,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::StartRestore,
+                allow,
+                audit
+            ),
+            Err(BacnetDeviceHandlerError::InvalidTransition)
+        );
+        assert_eq!(
+            state.reinitialize(
+                7,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::EndBackup,
+                allow,
+                audit
+            ),
+            Ok(BacnetDeviceIntent::FinishBackup)
+        );
+        assert_eq!(
+            state.reinitialize(
+                7,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::StartRestore,
+                allow,
+                audit
+            ),
+            Ok(BacnetDeviceIntent::BeginRestore)
+        );
         state.activate_generation(8).unwrap();
-        assert_eq!(state.reinitialize(7, "admin", "udp:peer", BacnetReinitializeOperation::EndRestore, allow, audit), Err(BacnetDeviceHandlerError::StaleGeneration));
+        assert_eq!(
+            state.reinitialize(
+                7,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::EndRestore,
+                allow,
+                audit
+            ),
+            Err(BacnetDeviceHandlerError::StaleGeneration)
+        );
         assert_eq!(state.backup_restore, BacnetBackupRestorePhase::Idle);
     }
 
@@ -495,15 +720,36 @@ mod tests {
     fn abort_restore_is_a_distinct_terminal_transition() {
         let mut state = BacnetDeviceHandlerState::new(5);
         assert_eq!(
-            state.reinitialize(5, "admin", "udp:peer", BacnetReinitializeOperation::AbortRestore, allow, audit),
+            state.reinitialize(
+                5,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::AbortRestore,
+                allow,
+                audit
+            ),
             Err(BacnetDeviceHandlerError::InvalidTransition)
         );
         assert_eq!(
-            state.reinitialize(5, "admin", "udp:peer", BacnetReinitializeOperation::StartRestore, allow, audit),
+            state.reinitialize(
+                5,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::StartRestore,
+                allow,
+                audit
+            ),
             Ok(BacnetDeviceIntent::BeginRestore)
         );
         assert_eq!(
-            state.reinitialize(5, "admin", "udp:peer", BacnetReinitializeOperation::AbortRestore, allow, audit),
+            state.reinitialize(
+                5,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::AbortRestore,
+                allow,
+                audit
+            ),
             Ok(BacnetDeviceIntent::AbortRestore)
         );
         assert_eq!(state.backup_restore, BacnetBackupRestorePhase::Idle);
@@ -512,13 +758,36 @@ mod tests {
     #[test]
     fn backup_restore_end_must_match_the_starting_principal_and_peer() {
         let mut state = BacnetDeviceHandlerState::new(6);
-        state.reinitialize(6, "admin", "udp:peer-a", BacnetReinitializeOperation::StartBackup, allow, audit).unwrap();
+        state
+            .reinitialize(
+                6,
+                "admin",
+                "udp:peer-a",
+                BacnetReinitializeOperation::StartBackup,
+                allow,
+                audit,
+            )
+            .unwrap();
         assert_eq!(
-            state.reinitialize(6, "admin", "udp:peer-b", BacnetReinitializeOperation::EndBackup, allow, audit),
+            state.reinitialize(
+                6,
+                "admin",
+                "udp:peer-b",
+                BacnetReinitializeOperation::EndBackup,
+                allow,
+                audit
+            ),
             Err(BacnetDeviceHandlerError::InvalidTransition)
         );
         assert_eq!(
-            state.reinitialize(6, "admin", "udp:peer-a", BacnetReinitializeOperation::EndBackup, allow, audit),
+            state.reinitialize(
+                6,
+                "admin",
+                "udp:peer-a",
+                BacnetReinitializeOperation::EndBackup,
+                allow,
+                audit
+            ),
             Ok(BacnetDeviceIntent::FinishBackup)
         );
     }
@@ -526,9 +795,25 @@ mod tests {
     #[test]
     fn reset_is_only_audited_intent_and_never_executed_inside_handler() {
         let mut state = BacnetDeviceHandlerState::new(3);
-        assert_eq!(state.reinitialize(3, "admin", "udp:peer", BacnetReinitializeOperation::WarmStart, allow, audit), Ok(BacnetDeviceIntent::WarmRestart));
-        assert_eq!(state.pending_restart, Some(BacnetReinitializeOperation::WarmStart));
-        assert_eq!(state.acknowledge_restart_intent(3), Ok(Some(BacnetReinitializeOperation::WarmStart)));
+        assert_eq!(
+            state.reinitialize(
+                3,
+                "admin",
+                "udp:peer",
+                BacnetReinitializeOperation::WarmStart,
+                allow,
+                audit
+            ),
+            Ok(BacnetDeviceIntent::WarmRestart)
+        );
+        assert_eq!(
+            state.pending_restart,
+            Some(BacnetReinitializeOperation::WarmStart)
+        );
+        assert_eq!(
+            state.acknowledge_restart_intent(3),
+            Ok(Some(BacnetReinitializeOperation::WarmStart))
+        );
         assert_eq!(state.pending_restart, None);
     }
 
@@ -536,10 +821,19 @@ mod tests {
     fn failed_audit_does_not_advance_backup_restore_phase() {
         let mut state = BacnetDeviceHandlerState::new(9);
         let result = state.reinitialize(
-            9, "admin", "udp:peer", BacnetReinitializeOperation::StartBackup,
-            allow, |_| Err("audit storage offline".into()),
+            9,
+            "admin",
+            "udp:peer",
+            BacnetReinitializeOperation::StartBackup,
+            allow,
+            |_| Err("audit storage offline".into()),
         );
-        assert_eq!(result, Err(BacnetDeviceHandlerError::AuditFailed("audit storage offline".into())));
+        assert_eq!(
+            result,
+            Err(BacnetDeviceHandlerError::AuditFailed(
+                "audit storage offline".into()
+            ))
+        );
         assert_eq!(state.backup_restore, BacnetBackupRestorePhase::Idle);
     }
 }
