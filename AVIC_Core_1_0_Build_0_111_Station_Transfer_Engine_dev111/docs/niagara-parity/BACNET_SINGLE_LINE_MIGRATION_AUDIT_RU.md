@@ -84,3 +84,15 @@
 ## CI после аудиторского коммита
 
 Для коммита `f86f0d540bf6c4d8c603d571f2000b5e4e579d35` созданы exact-commit PR workflows. На момент проверки: Architecture Gate — PASS; Rust-only Release Guard — PASS; HTML5 Engineering Tree, BACnet/IP C Worker, Rust Supervisor, Worker Data Plane и Modbus/KNX jobs — ещё выполняются. Это статус на момент проверки, не итоговый PASS.
+
+
+### Проверка C Worker test targets из #270
+
+Четыре файла, которые отсутствовали в списке изменённых файлов #285, проверены по blob SHA и оказались идентичными между #270 и целевой веткой:
+
+- `tests/test_bacnet_rpm_plan.c` — `cdb367ee8721f5d1b568562c1a246dfbba3de8bd`;
+- `tests/test_bacnet_schedule_plan.c` — `03b0ab87dcc000b61a9e3fdf146b80f91ff4ab75`;
+- `tests/test_bacnet_segmented_ack.c` — `7fdd98a8d5e9cb4e8fed2168edb6feecdeff1ae8`;
+- `tests/test_object_type_metadata.c` — `a96c5f1a9b9ffbe17749b7939612957eff8a99f2`.
+
+Целевой CMakeLists включает соответствующие test targets, RPM/Schedule plan sources и RPM fuzzer. Значит, эти тесты и реализации уже подключены в #285; перенос не требуется. Это проверка подключения в сборку, а не утверждение, что тесты прошли на текущем HEAD.
