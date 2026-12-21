@@ -31,18 +31,13 @@ pub struct BacnetDeviceCommunicationControlRequest {
     pub duration_minutes: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetDeviceCommunicationState {
+    #[default]
     Enabled,
     Disabled { until_unix_ms: Option<u64> },
     DisableInitiation { until_unix_ms: Option<u64> },
-}
-
-impl Default for BacnetDeviceCommunicationState {
-    fn default() -> Self {
-        Self::Enabled
-    }
 }
 
 impl BacnetDeviceCommunicationState {
@@ -80,9 +75,10 @@ pub enum BacnetReinitializeOperation {
     AbortRestore = 6,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "phase")]
 pub enum BacnetBackupRestorePhase {
+    #[default]
     Idle,
     BackupStarted {
         principal_id: String,
@@ -94,12 +90,6 @@ pub enum BacnetBackupRestorePhase {
         peer_id: String,
         generation: u64,
     },
-}
-
-impl Default for BacnetBackupRestorePhase {
-    fn default() -> Self {
-        Self::Idle
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +126,13 @@ pub struct BacnetDeviceHandlerState {
     pub pending_restart: Option<BacnetReinitializeOperation>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BacnetDeviceRequestContext<'a> {
+    pub generation: u64,
+    pub principal_id: &'a str,
+    pub peer_id: &'a str,
+}
+
 impl BacnetDeviceHandlerState {
     pub fn new(generation: u64) -> Self {
         Self {
@@ -166,9 +163,7 @@ impl BacnetDeviceHandlerState {
 
     pub fn apply_communication_control<Authorize, Audit>(
         &mut self,
-        generation: u64,
-        principal_id: &str,
-        peer_id: &str,
+        context: BacnetDeviceRequestContext<'_>,
         request: BacnetDeviceCommunicationControlRequest,
         now_unix_ms: u64,
         mut authorize: Authorize,
@@ -178,6 +173,11 @@ impl BacnetDeviceHandlerState {
         Authorize: FnMut(&BacnetDeviceAuthorization) -> Result<(), String>,
         Audit: FnMut(&BacnetDeviceAuditEvent) -> Result<(), String>,
     {
+        let BacnetDeviceRequestContext {
+            generation,
+            principal_id,
+            peer_id,
+        } = context;
         self.check_generation(generation)?;
         validate_identity(principal_id, peer_id)?;
         // Niagara distinguishes an omitted duration from a supplied zero
@@ -261,9 +261,7 @@ impl BacnetDeviceHandlerState {
 
     pub fn reinitialize<Authorize, Audit>(
         &mut self,
-        generation: u64,
-        principal_id: &str,
-        peer_id: &str,
+        context: BacnetDeviceRequestContext<'_>,
         operation: BacnetReinitializeOperation,
         mut authorize: Authorize,
         mut audit: Audit,
@@ -272,6 +270,11 @@ impl BacnetDeviceHandlerState {
         Authorize: FnMut(&BacnetDeviceAuthorization) -> Result<(), String>,
         Audit: FnMut(&BacnetDeviceAuditEvent) -> Result<(), String>,
     {
+        let BacnetDeviceRequestContext {
+            generation,
+            principal_id,
+            peer_id,
+        } = context;
         self.check_generation(generation)?;
         validate_identity(principal_id, peer_id)?;
         if self.pending_restart.is_some() {
@@ -474,9 +477,11 @@ mod tests {
         let mut state = BacnetDeviceHandlerState::new(4);
         state
             .apply_communication_control(
-                4,
-                "operator",
-                "udp:10.0.0.2",
+                BacnetDeviceRequestContext {
+                    generation: 4,
+                    principal_id: "operator",
+                    peer_id: "udp:10.0.0.2",
+                },
                 BacnetDeviceCommunicationControlRequest {
                     mode: BacnetDeviceCommunicationMode::Disable,
                     duration_minutes: Some(2),
@@ -496,9 +501,11 @@ mod tests {
     fn indefinite_dcc_requires_explicit_authorization_and_audit_before_mutation() {
         let mut state = BacnetDeviceHandlerState::new(1);
         let denied = state.apply_communication_control(
-            1,
-            "operator",
-            "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 1,
+                    principal_id: "operator",
+                    peer_id: "udp:peer",
+                },
             BacnetDeviceCommunicationControlRequest {
                 mode: BacnetDeviceCommunicationMode::Disable,
                 duration_minutes: None,
@@ -519,9 +526,11 @@ mod tests {
         ));
         assert_eq!(state.communication, BacnetDeviceCommunicationState::Enabled);
         let audit_failed = state.apply_communication_control(
-            1,
-            "admin",
-            "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 1,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
             BacnetDeviceCommunicationControlRequest {
                 mode: BacnetDeviceCommunicationMode::Disable,
                 duration_minutes: None,
@@ -542,9 +551,11 @@ mod tests {
         let mut state = BacnetDeviceHandlerState::new(2);
         state
             .apply_communication_control(
-                2,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 2,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetDeviceCommunicationControlRequest {
                     mode: BacnetDeviceCommunicationMode::Disable,
                     duration_minutes: Some(5),
@@ -555,9 +566,11 @@ mod tests {
             )
             .unwrap();
         let result = state.apply_communication_control(
-            2,
-            "admin",
-            "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 2,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
             BacnetDeviceCommunicationControlRequest {
                 mode: BacnetDeviceCommunicationMode::Enable,
                 duration_minutes: Some(1),
@@ -570,9 +583,11 @@ mod tests {
         assert_eq!(state.communication, BacnetDeviceCommunicationState::Enabled);
         state
             .apply_communication_control(
-                2,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 2,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetDeviceCommunicationControlRequest {
                     mode: BacnetDeviceCommunicationMode::Disable,
                     duration_minutes: Some(1),
@@ -584,9 +599,11 @@ mod tests {
             .unwrap();
         state
             .apply_communication_control(
-                2,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 2,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetDeviceCommunicationControlRequest {
                     mode: BacnetDeviceCommunicationMode::Enable,
                     duration_minutes: None,
@@ -604,9 +621,11 @@ mod tests {
         let mut state = BacnetDeviceHandlerState::new(11);
         state
             .apply_communication_control(
-                11,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 11,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetDeviceCommunicationControlRequest {
                     mode: BacnetDeviceCommunicationMode::Disable,
                     duration_minutes: None,
@@ -620,9 +639,11 @@ mod tests {
         // StartBackup is blocked while BACnet communication execution is disabled.
         assert_eq!(
             state.reinitialize(
-                11,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 11,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::StartBackup,
                 allow,
                 audit
@@ -632,9 +653,11 @@ mod tests {
         // Cold/warm restart is not blocked by DCC's communication-execution gate.
         assert_eq!(
             state.reinitialize(
-                11,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 11,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::ColdStart,
                 allow,
                 audit
@@ -648,9 +671,11 @@ mod tests {
         let mut state = BacnetDeviceHandlerState::new(7);
         assert_eq!(
             state.reinitialize(
-                7,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 7,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::EndBackup,
                 allow,
                 audit
@@ -659,9 +684,11 @@ mod tests {
         );
         assert_eq!(
             state.reinitialize(
-                7,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 7,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::StartBackup,
                 allow,
                 audit
@@ -670,9 +697,11 @@ mod tests {
         );
         assert_eq!(
             state.reinitialize(
-                7,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 7,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::StartRestore,
                 allow,
                 audit
@@ -681,9 +710,11 @@ mod tests {
         );
         assert_eq!(
             state.reinitialize(
-                7,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 7,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::EndBackup,
                 allow,
                 audit
@@ -692,9 +723,11 @@ mod tests {
         );
         assert_eq!(
             state.reinitialize(
-                7,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 7,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::StartRestore,
                 allow,
                 audit
@@ -704,9 +737,11 @@ mod tests {
         state.activate_generation(8).unwrap();
         assert_eq!(
             state.reinitialize(
-                7,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 7,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::EndRestore,
                 allow,
                 audit
@@ -721,9 +756,11 @@ mod tests {
         let mut state = BacnetDeviceHandlerState::new(5);
         assert_eq!(
             state.reinitialize(
-                5,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 5,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::AbortRestore,
                 allow,
                 audit
@@ -732,9 +769,11 @@ mod tests {
         );
         assert_eq!(
             state.reinitialize(
-                5,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 5,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::StartRestore,
                 allow,
                 audit
@@ -743,9 +782,11 @@ mod tests {
         );
         assert_eq!(
             state.reinitialize(
-                5,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 5,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::AbortRestore,
                 allow,
                 audit
@@ -760,9 +801,11 @@ mod tests {
         let mut state = BacnetDeviceHandlerState::new(6);
         state
             .reinitialize(
-                6,
-                "admin",
-                "udp:peer-a",
+                BacnetDeviceRequestContext {
+                    generation: 6,
+                    principal_id: "admin",
+                    peer_id: "udp:peer-a",
+                },
                 BacnetReinitializeOperation::StartBackup,
                 allow,
                 audit,
@@ -770,9 +813,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             state.reinitialize(
-                6,
-                "admin",
-                "udp:peer-b",
+                BacnetDeviceRequestContext {
+                    generation: 6,
+                    principal_id: "admin",
+                    peer_id: "udp:peer-b",
+                },
                 BacnetReinitializeOperation::EndBackup,
                 allow,
                 audit
@@ -781,9 +826,11 @@ mod tests {
         );
         assert_eq!(
             state.reinitialize(
-                6,
-                "admin",
-                "udp:peer-a",
+                BacnetDeviceRequestContext {
+                    generation: 6,
+                    principal_id: "admin",
+                    peer_id: "udp:peer-a",
+                },
                 BacnetReinitializeOperation::EndBackup,
                 allow,
                 audit
@@ -797,9 +844,11 @@ mod tests {
         let mut state = BacnetDeviceHandlerState::new(3);
         assert_eq!(
             state.reinitialize(
-                3,
-                "admin",
-                "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 3,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
                 BacnetReinitializeOperation::WarmStart,
                 allow,
                 audit
@@ -821,9 +870,11 @@ mod tests {
     fn failed_audit_does_not_advance_backup_restore_phase() {
         let mut state = BacnetDeviceHandlerState::new(9);
         let result = state.reinitialize(
-            9,
-            "admin",
-            "udp:peer",
+                BacnetDeviceRequestContext {
+                    generation: 9,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
             BacnetReinitializeOperation::StartBackup,
             allow,
             |_| Err("audit storage offline".into()),
