@@ -188,9 +188,12 @@ impl StationRuntimeNode {
     ) -> io::Result<Self> {
         let server =
             crate::station_control_named_pipe::StationControlNamedPipeServer::bind(config)?;
-        Self::start_endpoint(runtime, clock, dispatcher, move |client, shutdown, replay_guard| {
-            server.run(client, shutdown, replay_guard)
-        })
+        Self::start_endpoint(
+            runtime,
+            clock,
+            dispatcher,
+            move |client, shutdown, replay_guard| server.run(client, shutdown, replay_guard),
+        )
     }
 
     #[cfg(windows)]
