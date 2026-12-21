@@ -1,6 +1,7 @@
 #include "value_codec.h"
 
 #include "bacnet/bacapp.h"
+#include "bacnet/calendar_entry.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -223,6 +224,53 @@ static int expect_weekly_schedule_character_string_decode(void)
     return ok;
 }
 
+/* Exercise the exact Date_List choices consumed by Rust Calendar Learn. */
+static int expect_calendar_entry_roundtrip(
+    const BACNET_CALENDAR_ENTRY *entry, const char *expected_kind)
+{
+    uint8_t raw[256] = { 0 };
+    int encoded = bacnet_calendar_entry_encode(raw, entry);
+    if (encoded <= 0) return 0;
+    json_t *result = avic_bacnet_decode_calendar_entry_value(raw, (size_t)encoded);
+    json_t *typed_value = result ? json_object_get(result, "value") : NULL;
+    json_t *kind = typed_value ? json_object_get(typed_value, "kind") : NULL;
+    int ok = json_is_string(kind)
+        && strcmp(json_string_value(kind), expected_kind) == 0;
+    if (result) json_decref(result);
+    return ok;
+}
+
+static int expect_calendar_entry_values(void)
+{
+    BACNET_CALENDAR_ENTRY entry = { 0 };
+    entry.tag = BACNET_CALENDAR_DATE;
+    entry.type.Date.year = 255u;
+    entry.type.Date.month = 12u;
+    entry.type.Date.day = 25u;
+    entry.type.Date.wday = 255u;
+    if (!expect_calendar_entry_roundtrip(&entry, "date")) return 0;
+
+    memset(&entry, 0, sizeof(entry));
+    entry.tag = BACNET_CALENDAR_DATE_RANGE;
+    entry.type.DateRange.startdate.year = 2026u;
+    entry.type.DateRange.startdate.month = 12u;
+    entry.type.DateRange.startdate.day = 24u;
+    entry.type.DateRange.startdate.wday = 4u;
+    entry.type.DateRange.enddate.year = 2026u;
+    entry.type.DateRange.enddate.month = 12u;
+    entry.type.DateRange.enddate.day = 31u;
+    entry.type.DateRange.enddate.wday = 4u;
+    if (!expect_calendar_entry_roundtrip(&entry, "date_range")) return 0;
+
+    memset(&entry, 0, sizeof(entry));
+    entry.tag = BACNET_CALENDAR_WEEK_N_DAY;
+    entry.type.WeekNDay.month = 3u;
+    entry.type.WeekNDay.weekofmonth = 2u;
+    entry.type.WeekNDay.dayofweek = 1u;
+    return expect_calendar_entry_roundtrip(&entry, "week_n_day");
+}
+
+
 static int expect_invalid(const char *name, const uint8_t *bytes, size_t length)
 {
     json_t *result = avic_bacnet_decode_application_value(bytes, length);
@@ -341,6 +389,7 @@ int main(void)
     failures += !expect_unsigned_sequence();
     failures += !expect_weekly_schedule_decode();
     failures += !expect_weekly_schedule_character_string_decode();
+    failures += !expect_calendar_entry_values();
     failures += !expect_invalid("array-as-scalar", unsigned_array, sizeof(unsigned_array));
 
     if (failures) {
