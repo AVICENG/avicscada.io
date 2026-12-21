@@ -391,7 +391,7 @@ static int worker_rpc_exchange(
     if (avic_worker_frame_encode(frame, frame_length, &fields,
             (const uint8_t *)payload, payload_length, &written) != AVIC_WORKER_FRAME_OK
         || written != frame_length) goto fail;
-    status = avic_worker_uds_exchange_bacnet_server(
+    status = avic_worker_uds_exchange_rpc(
         &publisher->transport, frame, frame_length, reply,
         AVIC_WORKER_MAX_FRAME_BYTES, &reply_length);
     if (status != AVIC_WORKER_UDS_OK
@@ -409,7 +409,7 @@ static int worker_rpc_exchange(
         || !json_equal(json_object_get(response, "station_generation"), json_object_get((json_t *)request, "station_generation"))
         || !json_equal(json_object_get(response, "worker_epoch"), json_object_get((json_t *)request, "worker_epoch")))
         goto fail;
-    if (request_kind == AVIC_WORKER_BACNET_SERVER_REQUEST) {
+    if (request_kind == AVIC_WORKER_APP_REQUEST_1) {
         if (!json_equal(json_object_get(response, "invoke_id"), json_object_get((json_t *)request, "invoke_id"))
             || !json_equal(json_object_get(response, "service"), json_object_get((json_t *)request, "service"))
             || !flatten_bacnet_server_outcome(&response))
@@ -439,8 +439,8 @@ int avic_bacnet_server_rpc_exchange(
 {
     return worker_rpc_exchange(
         publisher, request,
-        AVIC_WORKER_BACNET_SERVER_REQUEST,
-        AVIC_WORKER_BACNET_SERVER_RESPONSE,
+        AVIC_WORKER_APP_REQUEST_1,
+        AVIC_WORKER_APP_RESPONSE_1,
         response_out);
 }
 
@@ -562,8 +562,8 @@ int avic_bacnet_cov_delivery_rpc(
     }
     int status = worker_rpc_exchange(
         publisher, request,
-        AVIC_WORKER_BACNET_COV_DELIVERY_REQUEST,
-        AVIC_WORKER_BACNET_COV_DELIVERY_RESPONSE,
+        AVIC_WORKER_APP_REQUEST_2,
+        AVIC_WORKER_APP_RESPONSE_2,
         response_out);
     json_decref(request);
     if (status != 1) return status;
