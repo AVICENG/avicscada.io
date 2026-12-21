@@ -53,3 +53,35 @@ Keep object-level and property-level subscriptions distinct. Subscriber identity
 - Windows `compaction_keeps_latest_snapshot_and_stable_single_writer_lock` exposed `MoveFileExW` returning Access Denied while the source temp inode was byte-range locked. Commit `6ea5e05a80835f6dfed0ccf1adab25191bb1ac71` releases that temp lock immediately around replacement and reacquires it before returning, while retaining the stable sidecar lock. This is a targeted platform correction, not yet a Windows durability PASS.
 - Fresh exact-head CI for `6ea5e05a80835f6dfed0ccf1adab25191bb1ac71`: Architecture Gate passed; Rust runtime Linux/Windows, BACnet Worker Linux/Windows/fuzz, Rust-only Release Guard and the remaining worker matrices were still running at the last poll. No full CI PASS is claimed.
 - The real C Worker crash/restart test is included in the Rust Supervisor matrix, but remains unverified until the exact-head Linux and Windows runtime jobs complete.
+
+
+## Consolidated single-line re-audit — 2026-12-20, HEAD d89272f80999a47508bd9572f107a552de458490
+
+This section supersedes earlier statements in this file where they describe the COV RPC pump or server APDU registration as not yet present. The consolidated implementation is in PR #285; source PRs are provenance, not parallel implementation targets.
+
+### Verified current wiring
+- BACnet Worker startup installs the inbound File/Read/Write/RPM/ReadRange handlers through `avic_bacnet_server_file_service_register()` and inbound SubscribeCOV/SubscribeCOVProperty handlers through `avic_bacnet_server_cov_service_register()`.
+- C Worker COV pump calls the Station lease RPC for claim/complete/fail, validates lease contents, transmits confirmed/unconfirmed COV Notification through the BACnet/IP datalink, and retains a settlement event until Station returns success.
+- Rust UDS and Windows Named Pipe paths dispatch the COV delivery RPC into Station owner-thread claim/complete/fail operations with generation and Worker-epoch checks.
+- Exact consolidated HEAD CI: BACnet/IP C Worker Linux + Windows and libFuzzer/ASan/UBSan PASS (workflow 50663373247); Rust Engineering API/Core/Host/Security and Station Runtime Linux + Windows PASS (workflow 50663373253); Architecture Gate, Rust-only Release Guard and HTML5 Engineering Tree PASS. These are CI results, not physical-peer acceptance.
+
+### Confirmed remaining correctness gap: settlement must be idempotent after a lost response
+The current queue removes an in-flight delivery ID on `complete()`; a repeated completion for that ID then returns no candidate. `StationRuntime::complete_bacnet_cov_delivery()` currently maps that to `StaleCandidate`. The C Worker intentionally retains its settlement event until it receives a successful RPC response. If Station commits completion but the response is lost, the Worker can retry the same delivery ID on a new frame sequence; Station rejects the retry even though the baseline and queue mutation already committed. The event then cannot be cleared by a success response.
+
+The failure path has the analogous ambiguity: `return_failed()` removes the old lease and requeues the candidate under a future delivery ID; a repeated fail for the old ID must acknowledge the original terminal outcome without changing the new queue entry or lease.
+
+Required correction:
+1. Persist a bounded, generation-scoped terminal-delivery ledger (delivery ID → Complete or Failed outcome) in the same durable COV snapshot as queue and publisher baseline.
+2. Commit terminal outcome atomically with baseline/queue mutation before replying to the Worker.
+3. Treat a repeated terminal RPC for the same ID and same action as an idempotent success; reject a conflicting action or an ID outside the known generation/window.
+4. Ensure recovery preserves terminal outcomes and cannot apply a stale settlement to a replacement lease.
+5. Add fault-injection tests for Station commit followed by dropped response, Worker retry, Station restart, duplicate Complete, duplicate Fail, Complete-vs-Fail conflict, and stale old ID after redelivery.
+
+This is a product blocker. Do not describe COV delivery as fully closed until these tests pass on Linux UDS and Windows Named Pipe.
+
+### Remaining COV acceptance
+- Exercise the complete Station → Worker RPC → UDP peer → protocol response → Station durable settlement path, not only the C UDP loopback.
+- Confirmed notification response matrix: SimpleACK, Error, Reject, Abort and TSM timeout, with exact Invoke-ID and delivery-ID correlation.
+- Kill Worker after lease claim and after UDP send but before Station settlement; verify at-least-once redelivery and idempotent terminal settlement.
+- Validate journal attachment through production deployment/lifecycle composition on both operating systems, including Windows ACL/owner verification, torn tail, complete-record corruption, disk-full, lock contention and compaction crash boundaries.
+- Keep physical third-party controller interoperability separate from pinned-simulator evidence.
