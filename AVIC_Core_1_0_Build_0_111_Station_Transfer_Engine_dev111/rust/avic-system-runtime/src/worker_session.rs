@@ -105,8 +105,8 @@ impl WorkerSessionGuard {
         if !matches!(
             frame.kind,
             crate::worker_contract::WorkerFrameKind::TelemetryBatch
-                | crate::worker_contract::WorkerFrameKind::BacnetServerRequest
-                | crate::worker_contract::WorkerFrameKind::BacnetCovDeliveryRequest
+                | crate::worker_contract::WorkerFrameKind::AppRequest1
+                | crate::worker_contract::WorkerFrameKind::AppRequest2
         ) {
             return Err(WorkerSessionError::UnsupportedFrameKind);
         }
@@ -359,7 +359,7 @@ mod tests {
     fn accepts_station_cov_delivery_rpc_with_monotonic_sequence_and_rejects_replay() {
         let mut guard = WorkerSessionGuard::new("bacnet-a", 7).unwrap();
         let mut first = frame("bacnet-a", 7, 1);
-        first.kind = WorkerFrameKind::BacnetCovDeliveryRequest;
+        first.kind = WorkerFrameKind::AppRequest2;
         assert_eq!(
             guard.accept(&first),
             Ok(SequenceAcceptance {
@@ -368,7 +368,7 @@ mod tests {
             })
         );
         let mut second = frame("bacnet-a", 7, 2);
-        second.kind = WorkerFrameKind::BacnetCovDeliveryRequest;
+        second.kind = WorkerFrameKind::AppRequest2;
         assert_eq!(
             guard.accept(&second),
             Ok(SequenceAcceptance {
