@@ -1071,7 +1071,7 @@ fn dispatch_device_handler(
                     Ok(())
                 },
             );
-            intent = transition.as_ref().ok().copied();
+            intent = transition.as_ref().ok().cloned();
         }
         _ => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
     }
