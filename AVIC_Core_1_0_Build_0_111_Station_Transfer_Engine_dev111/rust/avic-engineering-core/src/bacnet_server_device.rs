@@ -29,7 +29,7 @@ pub struct BacnetDeviceCommunicationControlRequest {
     pub mode: BacnetDeviceCommunicationMode,
     /// BACnet duration is expressed in minutes. None means no automatic
     /// re-enable; this requires the caller's explicit indefinite-control grant.
-    pub duration_minutes: Option<u32>,
+    pub duration_minutes: Option<u16>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
