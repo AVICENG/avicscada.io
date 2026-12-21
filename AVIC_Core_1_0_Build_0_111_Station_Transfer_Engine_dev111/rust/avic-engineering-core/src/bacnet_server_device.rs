@@ -10,6 +10,7 @@
 //! multi-step session, not a one-shot file operation. Physical reset and file
 //! transfer are emitted as intents for the Station/Worker orchestration layer.
 
+use avic_engineering_core::bacnet_server_contract::BacnetObjectId;
 use serde::{Deserialize, Serialize};
 
 pub const BACNET_DEVICE_REASON_MAX_BYTES: usize = 256;
@@ -130,6 +131,12 @@ pub struct BacnetDeviceHandlerState {
     pub generation: u64,
     pub communication: BacnetDeviceCommunicationState,
     pub backup_restore: BacnetBackupRestorePhase,
+    /// Niagara DeviceHandler backupFileId; only this configured File object
+    /// updates lastBackupCommunicationTime while backup/restore is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_file_id: Option<BacnetObjectId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_backup_communication_unix_ms: Option<u64>,
     /// A reset intent is recorded but never executed by this state machine.
     pub pending_restart: Option<BacnetReinitializeOperation>,
 }
@@ -147,6 +154,8 @@ impl BacnetDeviceHandlerState {
             generation,
             communication: BacnetDeviceCommunicationState::Enabled,
             backup_restore: BacnetBackupRestorePhase::Idle,
+            backup_file_id: None,
+            last_backup_communication_unix_ms: None,
             pending_restart: None,
         }
     }
@@ -161,8 +170,34 @@ impl BacnetDeviceHandlerState {
         self.generation = generation;
         self.communication = BacnetDeviceCommunicationState::Enabled;
         self.backup_restore = BacnetBackupRestorePhase::Idle;
+        self.last_backup_communication_unix_ms = None;
         self.pending_restart = None;
         Ok(())
+    }
+
+    pub fn set_backup_file_id(&mut self, file_id: Option<BacnetObjectId>) {
+        self.backup_file_id = file_id;
+    }
+
+    pub fn last_backup_communication_unix_ms(&self) -> Option<u64> {
+        self.last_backup_communication_unix_ms
+    }
+
+    /// Niagara FileHandler updates this timestamp only when the configured
+    /// backup File object is accessed during an active backup/restore session.
+    pub fn note_backup_file_communication(
+        &mut self,
+        file_id: BacnetObjectId,
+        now_unix_ms: u64,
+    ) -> bool {
+        if self.backup_file_id == Some(file_id)
+            && self.backup_restore != BacnetBackupRestorePhase::Idle
+        {
+            self.last_backup_communication_unix_ms = Some(now_unix_ms);
+            true
+        } else {
+            false
+        }
     }
 
     pub fn expire_communication_control(&mut self, now_unix_ms: u64) -> bool {
@@ -917,5 +952,50 @@ mod tests {
         assert_eq!(result, Ok(BacnetDeviceIntent::ActivateChanges));
         assert_eq!(state.pending_restart, None);
         assert_eq!(state.backup_restore, BacnetBackupRestorePhase::Idle);
+    }
+
+    #[test]
+    fn backup_file_communication_timestamp_matches_niagara_file_handler_gate() {
+        let mut state = BacnetDeviceHandlerState::new(13);
+        let backup_file = BacnetObjectId {
+            object_type: 10,
+            instance: 9,
+        };
+        let other_file = BacnetObjectId {
+            object_type: 10,
+            instance: 10,
+        };
+        state.set_backup_file_id(Some(backup_file));
+        assert_eq!(
+            state.reinitialize(
+                BacnetDeviceRequestContext {
+                    generation: 13,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
+                BacnetReinitializeOperation::StartBackup,
+                allow,
+                |_| Ok(()),
+            ),
+            Ok(BacnetDeviceIntent::BeginBackup)
+        );
+        assert!(state.note_backup_file_communication(backup_file, 123_000));
+        assert_eq!(state.last_backup_communication_unix_ms(), Some(123_000));
+        assert!(!state.note_backup_file_communication(other_file, 124_000));
+        assert_eq!(state.last_backup_communication_unix_ms(), Some(123_000));
+        assert_eq!(
+            state.reinitialize(
+                BacnetDeviceRequestContext {
+                    generation: 13,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
+                BacnetReinitializeOperation::EndBackup,
+                allow,
+                |_| Ok(()),
+            ),
+            Ok(BacnetDeviceIntent::FinishBackup)
+        );
+        assert!(!state.note_backup_file_communication(backup_file, 125_000));
     }
 }

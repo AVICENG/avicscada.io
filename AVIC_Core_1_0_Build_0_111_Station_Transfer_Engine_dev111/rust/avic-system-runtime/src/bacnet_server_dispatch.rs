@@ -600,6 +600,32 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             };
         }
 
+        if let Some(file_id) = backup_file_object(request) {
+            if let Some(handler) = self.device_handler.as_mut() {
+                let previous = handler.state.clone();
+                let now = match (handler.clock)() {
+                    Ok(value) => value,
+                    Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                };
+                if handler.state.note_backup_file_communication(file_id, now) {
+                    let event = device_audit_event(
+                        request,
+                        &principal,
+                        "backup_file_communication",
+                        "accepted",
+                        format!(
+                            "Niagara backupFileId {}:{} accessed",
+                            file_id.object_type, file_id.instance
+                        ),
+                    );
+                    if (handler.commit)(&handler.state, &event, None).is_err() {
+                        handler.state = previous;
+                        return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                    }
+                }
+            }
+        }
+
         let service_name = match request.service {
             BacnetServerRpcService::ReadProperty => "read_property",
             BacnetServerRpcService::ReadPropertyMultiple => "read_property_multiple",
@@ -938,6 +964,32 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             }),
             Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
         }
+    }
+}
+
+fn backup_file_object(request: &BacnetServerRpcRequest) -> Option<BacnetObjectId> {
+    match request.service {
+        BacnetServerRpcService::AtomicReadFile => {
+            let file_request = serde_json::from_value::<BacnetFileReadRequest>(
+                request.decoded_request.clone(),
+            )
+            .ok()?;
+            Some(match file_request {
+                BacnetFileReadRequest::Stream { object, .. }
+                | BacnetFileReadRequest::Record { object, .. } => object,
+            })
+        }
+        BacnetServerRpcService::AtomicWriteFile => {
+            let file_request = serde_json::from_value::<AtomicWriteFileApduRequest>(
+                request.decoded_request.clone(),
+            )
+            .ok()?;
+            Some(match file_request {
+                AtomicWriteFileApduRequest::Stream { object, .. }
+                | AtomicWriteFileApduRequest::Record { object, .. } => object,
+            })
+        }
+        _ => None,
     }
 }
 
