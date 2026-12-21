@@ -6,6 +6,7 @@
 #include <stdlib.h>
 
 #include "bacnet/bacapp.h"
+#include "bacnet/calendar_entry.h"
 #include "bacnet/bacstr.h"
 
 #define MAX_VALUE_BYTES 4096u
@@ -200,9 +201,10 @@ static json_t *schedule_application_value(const BACNET_APPLICATION_DATA_VALUE *d
 }
 
 /* Decode exactly one BACnet application value; never infer a type from bytes. */
-static json_t *application_value_to_json(
+static json_t *decode_application_value_decoded(
     const BACNET_APPLICATION_DATA_VALUE *decoded,
-    const uint8_t *raw, size_t raw_length)
+    const uint8_t *raw,
+    size_t raw_length)
 {
     switch (decoded->tag) {
         case BACNET_APPLICATION_TAG_NULL:
@@ -325,25 +327,28 @@ static json_t *application_value_to_json(
         default:
             return NULL;
     }
-
 }
 
 json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_length)
 {
-    BACNET_APPLICATION_DATA_VALUE *decoded;
-    json_t *result;
-    int consumed;
     if (!raw || raw_length == 0u || raw_length > MAX_VALUE_BYTES ||
-        raw_length > UINT32_MAX) return NULL;
-    decoded = calloc(1u, sizeof(*decoded));
+        raw_length > UINT32_MAX) {
+        return NULL;
+    }
+    /* BACNET_APPLICATION_DATA_VALUE includes a full WeeklySchedule with
+     * fixed-capacity CharacterStrings. Never put this hundreds-of-KiB union
+     * on the Windows Worker/test stack, including nested array decoding. */
+    BACNET_APPLICATION_DATA_VALUE *decoded =
+        calloc(1u, sizeof(*decoded));
     if (!decoded) return NULL;
-    consumed = bacapp_decode_application_data(raw, (uint32_t)raw_length, decoded);
+    int consumed = bacapp_decode_application_data(
+        raw, (uint32_t)raw_length, decoded);
     if (consumed <= 0 || (size_t)consumed != raw_length ||
         decoded->context_specific) {
         free(decoded);
         return NULL;
     }
-    result = application_value_to_json(decoded, raw, raw_length);
+    json_t *result = decode_application_value_decoded(decoded, raw, raw_length);
     free(decoded);
     return result;
 }
@@ -352,6 +357,27 @@ json_t *avic_bacnet_decode_application_value(const uint8_t *raw, size_t raw_leng
 /* Weekly_Schedule is a constructed BACnet property value. It is not
  * an application-tagged scalar, so decode it with the object/property-aware
  * stack path rather than bacapp_decode_application_data(). */
+json_t *avic_bacnet_decode_calendar_entry_value(
+    const uint8_t *raw, size_t raw_length)
+{
+    if (!raw || raw_length == 0u || raw_length > MAX_VALUE_BYTES ||
+        raw_length > UINT32_MAX) {
+        return NULL;
+    }
+    BACNET_CALENDAR_ENTRY *entry = calloc(1u, sizeof(*entry));
+    if (!entry) return NULL;
+    int consumed = bacnet_calendar_entry_decode(
+        raw, (uint32_t)raw_length, entry);
+    if (consumed <= 0 || (size_t)consumed != raw_length) {
+        free(entry);
+        return NULL;
+    }
+    json_t *value = schedule_calendar_entry(entry);
+    free(entry);
+    if (!value) return NULL;
+    return typed_value("calendar_entry", value, raw, raw_length);
+}
+
 json_t *avic_bacnet_decode_weekly_schedule_property(
     const uint8_t *raw, size_t raw_length)
 {
@@ -394,12 +420,11 @@ json_t *avic_bacnet_decode_application_value_or_sequence(
     while (offset < raw_length) {
         BACNET_APPLICATION_DATA_VALUE *decoded =
             calloc(1u, sizeof(*decoded));
-        int consumed;
         if (!decoded) {
             json_decref(values);
             return NULL;
         }
-        consumed = bacapp_decode_application_data(
+        int consumed = bacapp_decode_application_data(
             raw + offset, (uint32_t)(raw_length - offset), decoded);
         if (consumed <= 0 || (size_t)consumed > raw_length - offset ||
             decoded->context_specific) {
