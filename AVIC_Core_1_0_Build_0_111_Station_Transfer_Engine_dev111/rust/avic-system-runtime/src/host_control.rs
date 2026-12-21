@@ -2341,7 +2341,7 @@ fn bacnet_write_readback_matches(kind: &str, requested: &Value, readback: &Value
                 && readback.is_finite()
                 && requested_wire.is_finite()
                 && readback_wire.is_finite()
-                && requested_wire == readback_wire
+                && requested_wire.to_bits() == readback_wire.to_bits()
         }
         "boolean" => requested.as_bool().is_some() && requested == readback,
         "unsigned" | "enumerated" => {
