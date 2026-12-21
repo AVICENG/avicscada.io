@@ -41,6 +41,7 @@ use crate::worker_ingress::TrustedWorkerIngressBinding;
 use avic_engineering_core::bacnet_manager_contract::{
     NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
 };
+use avic_engineering_core::bacnet_server_device::BacnetDeviceCommunicationState;
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovError, BacnetCovSubscribeRequest, BacnetCovSubscriber, BacnetCovSubscription,
     BacnetCovSubscriptionTable,
@@ -299,6 +300,8 @@ pub struct StationRuntime {
     fbd_scheduler: Option<FbdScanScheduler>,
     /// Niagara-compatible BACnet PollList queues; the Station Runtime is the single owner.
     bacnet_poll_scheduler: NiagaraPollScheduler,
+    /// Station-owned execution gate mirrored from the durable Niagara DeviceHandler state.
+    bacnet_device_communication: BacnetDeviceCommunicationState,
     /// Station-owned bounded TrendLog buffers, configured from the validated Niagara Log Export table.
     bacnet_history: BacnetHistoryRuntimeTable,
     /// Station-owned COV subscriptions, last-delivered baselines and recipient queues.
@@ -359,6 +362,7 @@ impl StationRuntime {
             fbd_engine: None,
             fbd_scheduler: None,
             bacnet_poll_scheduler: NiagaraPollScheduler::default(),
+            bacnet_device_communication: BacnetDeviceCommunicationState::Enabled,
             bacnet_history: BacnetHistoryRuntimeTable::default(),
             bacnet_cov_subscriptions: BacnetCovSubscriptionTable::default(),
             bacnet_cov_publisher_state: BacnetCovPublisherStateTable::default(),
@@ -480,6 +484,19 @@ impl StationRuntime {
             .map(|result| Some((decision.skipped_periods, result)))
     }
 
+    /// Apply the durable DeviceHandler communication state to Station acquisition.
+    /// The DeviceHandler dispatcher calls this only after its state + audit commit.
+    pub fn set_bacnet_device_communication_state(
+        &mut self,
+        state: BacnetDeviceCommunicationState,
+    ) {
+        self.bacnet_device_communication = state;
+    }
+
+    pub fn bacnet_device_communication_state(&self) -> &BacnetDeviceCommunicationState {
+        &self.bacnet_device_communication
+    }
+
     /// Replace one Niagara BACnet polling bucket while the Station is prepared.
     /// PollList identity is already device-scoped and validated by the compiler.
     pub fn configure_bacnet_poll_bucket(
@@ -529,6 +546,9 @@ impl StationRuntime {
     ) -> Result<Vec<(Option<NiagaraPollFrequency>, NiagaraPollList)>, StationFbdError> {
         if self.state != StationRuntimeState::Running {
             return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        if !self.bacnet_device_communication.permits_initiation() {
+            return Ok(Vec::new());
         }
         let mut due = Vec::new();
         // Niagara BBacnetMultiPoll defaults maxDibsPolls to five per pass.
@@ -893,6 +913,7 @@ impl StationRuntime {
         self.fbd_engine = None;
         self.fbd_scheduler = None;
         self.bacnet_poll_scheduler = NiagaraPollScheduler::default();
+        self.bacnet_device_communication = BacnetDeviceCommunicationState::Enabled;
         self.bacnet_history = BacnetHistoryRuntimeTable::default();
         self.clear_bacnet_cov_state();
         self.fbd_output_bindings.clear();
@@ -1785,6 +1806,9 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
+        if !self.bacnet_device_communication.permits_initiation() {
+            return Ok(None);
+        }
         self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         while let Some(lease) =
             self.bacnet_cov_delivery_queue
@@ -1818,6 +1842,9 @@ impl StationRuntime {
     ) -> Result<Option<BacnetCovDeliveryLease>, StationCovError> {
         if self.state != StationRuntimeState::Running {
             return Err(StationCovError::InvalidRuntimeState(self.state));
+        }
+        if !self.bacnet_device_communication.permits_initiation() {
+            return Ok(None);
         }
         self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
         while let Some(mut lease) = self
