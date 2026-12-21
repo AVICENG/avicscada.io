@@ -244,7 +244,7 @@ static int test_reject_invalid_typed_values(void)
     uint8_t buffer[MAX_APDU];
     BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
     int null_length = encode_json(
-        "{\\"kind\\":\\"null\\",\\"value\\":null}",
+        "{\"kind\":\"null\",\"value\":null}",
         buffer, sizeof(buffer));
     CHECK(null_length > 0);
     CHECK(bacapp_decode_application_data(
