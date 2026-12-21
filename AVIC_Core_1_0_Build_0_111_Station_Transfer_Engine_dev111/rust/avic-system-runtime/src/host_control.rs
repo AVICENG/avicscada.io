@@ -4119,7 +4119,9 @@ impl HostControlRequest {
                     .ok_or(HostControlError::InvalidPayload)?;
                 let kind = value.get("kind").and_then(Value::as_str);
                 let typed_value = value.get("value").ok_or(HostControlError::InvalidPayload)?;
-                let valid_value = (kind == Some("null") && typed_value.is_null())
+                let valid_value = (kind == Some("null")
+                    && typed_value.is_null()
+                    && matches!(object_type, 1 | 2 | 4 | 5 | 14 | 19))
                     || match object_type {
                         1 | 2 => {
                             kind == Some("real") && typed_value.as_f64().is_some_and(f64::is_finite)
@@ -5143,6 +5145,12 @@ mod tests {
         relinquish["payload"]["value"]["kind"] = Value::String("null".into());
         relinquish["payload"]["value"]["value"] = Value::Null;
         assert!(HostControlRequest::parse(&serde_json::to_vec(&relinquish).unwrap()).is_ok());
+        let mut invalid_relinquish = relinquish.clone();
+        invalid_relinquish["payload"]["object_type"] = Value::from(0);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&invalid_relinquish).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
         let mut out_of_range_priority = write_point.clone();
         out_of_range_priority["payload"]["priority"] = Value::from(17);
         assert_eq!(
