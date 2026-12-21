@@ -4030,6 +4030,12 @@ static int valid_heartbeat_nonce(json_t *nonce) {
     }
     return 1;
 }
+static int bacnet_initiation_blocked(void)
+{
+    return dcc_communication_disabled()
+        || dcc_communication_initiation_disabled();
+}
+
 static int process(worker_t *w,json_t *r) {
     const char *kind=strval(r,"kind"),*contract=strval(r,"contract");
     json_int_t version,seq;json_t *p=json_object_get(r,"payload");
@@ -4098,54 +4104,67 @@ static int process(worker_t *w,json_t *r) {
         else{w->started=1;out_kind="status";out=json_pack("{s:s,s:b}","state","RUNNING","write_supported",1);}
     } else if(!strcmp(kind,"discover")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover(w,p,&out_kind);
     } else if(!strcmp(kind,"read")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read(w,p,&out_kind);
     } else if(!strcmp(kind,"write_point")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_write_point(w,p,&out_kind);
     } else if(!strcmp(kind,"discover_schedules")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_schedules(w,p,&out_kind);
     } else if(!strcmp(kind,"read_schedule_details")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read_schedule_details(w,p,&out_kind);
     } else if(!strcmp(kind,"read_calendar_details")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read_calendar_details(w,p,&out_kind);
     } else if(!strcmp(kind,"poll_batch")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_poll_batch(w,p,&out_kind);
     } else if(!strcmp(kind,"enumerate_point_objects")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_enumerate_point_objects(w,p,&out_kind);
     } else if(!strcmp(kind,"discover_point_properties")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_properties(w,p,&out_kind);
     } else if(!strcmp(kind,"read_history")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read_history(w,p,&out_kind);
     } else if(!strcmp(kind,"discover_point_array_elements")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_array_elements(w,p,&out_kind);
     } else if(!strcmp(kind,"discover_point_facets")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_discover_point_facets(w,p,&out_kind);
     } else if(!strcmp(kind,"check_point_priority_array")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_check_point_priority_array(w,p,&out_kind);
     } else if(!strcmp(kind,"stop")){

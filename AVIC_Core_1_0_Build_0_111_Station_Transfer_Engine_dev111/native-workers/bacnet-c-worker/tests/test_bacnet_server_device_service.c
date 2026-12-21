@@ -74,10 +74,31 @@ static void test_activate_changes_is_a_distinct_reinitialize_operation(void)
     CHECK(operation == BACNET_REINIT_ACTIVATE_CHANGES);
 }
 
+
+static void test_dcc_stack_mirror_blocks_and_reenables_initiation(void)
+{
+    CHECK(dcc_set_status_duration(COMMUNICATION_DISABLE_INITIATION, 0));
+    CHECK(dcc_communication_initiation_disabled());
+    CHECK(!dcc_communication_disabled());
+
+    CHECK(dcc_set_status_duration(COMMUNICATION_DISABLE, 0));
+    CHECK(dcc_communication_disabled());
+
+    CHECK(dcc_set_status_duration(COMMUNICATION_ENABLE, 0));
+    CHECK(!dcc_communication_disabled());
+    CHECK(!dcc_communication_initiation_disabled());
+
+    CHECK(dcc_set_status_duration(COMMUNICATION_DISABLE_INITIATION, 1));
+    CHECK(dcc_communication_initiation_disabled());
+    dcc_timer_seconds(60);
+    CHECK(!dcc_communication_initiation_disabled());
+}
+
 int main(void)
 {
     test_dcc_round_trip_preserves_duration_mode_and_password();
     test_reinitialize_round_trip_preserves_backup_restore_operation();
     test_activate_changes_is_a_distinct_reinitialize_operation();
+    test_dcc_stack_mirror_blocks_and_reenables_initiation();
     return 0;
 }
