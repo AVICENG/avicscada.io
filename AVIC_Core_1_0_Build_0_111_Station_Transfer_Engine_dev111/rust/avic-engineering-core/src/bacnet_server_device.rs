@@ -483,7 +483,7 @@ impl BacnetDeviceHandlerState {
         };
         audit(&event).map_err(BacnetDeviceHandlerError::AuditFailed)?;
         self.backup_restore = next_phase;
-        self.pending_restart = match intent {
+        self.pending_restart = match &intent {
             BacnetDeviceIntent::ColdRestart => Some(BacnetReinitializeOperation::ColdStart),
             BacnetDeviceIntent::WarmRestart => Some(BacnetReinitializeOperation::WarmStart),
             _ => None,
