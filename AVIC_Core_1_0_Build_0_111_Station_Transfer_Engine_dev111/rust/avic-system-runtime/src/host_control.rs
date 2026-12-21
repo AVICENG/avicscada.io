@@ -2253,6 +2253,7 @@ fn run_bacnet_point_write_command(
         .ok_or("bacnet_write_value_kind_missing")?;
     let raw_value = value.get("value").ok_or("bacnet_write_value_missing")?;
     let protocol_value = match kind {
+        "null" if raw_value.is_null() => BacnetWriteValue::Null,
         "real" => BacnetWriteValue::Real(
             raw_value
                 .as_f64()
@@ -2279,6 +2280,7 @@ fn run_bacnet_point_write_command(
         _ => return Err("bacnet_write_value_kind_unsupported"),
     };
     let admission_value = match &protocol_value {
+        BacnetWriteValue::Null => CommandValue::Null,
         BacnetWriteValue::Real(value) => CommandValue::Number(*value),
         BacnetWriteValue::Boolean(value) => CommandValue::Boolean(*value),
         BacnetWriteValue::Signed(value) => CommandValue::Signed(*value),
@@ -2336,7 +2338,11 @@ fn run_bacnet_point_write_command(
         principal_id: principal_id.to_owned(),
         station_id: station_id.to_owned(),
         point_id: point_id.to_owned(),
-        operation: CommandOperation::Write,
+        operation: if matches!(protocol_value, BacnetWriteValue::Null) {
+            CommandOperation::Relinquish
+        } else {
+            CommandOperation::Write
+        },
         generation: record.prepared.artifact_generation,
         fencing_epoch: active.epoch,
         value: admission_value,
@@ -2532,6 +2538,30 @@ fn run_bacnet_point_worker_write_command(
         .get("value")
         .and_then(|value| value.get("value"));
     let readback_value = readback.and_then(|value| value.get("value"));
+    let readback_valid = readback.is_some_and(|value| {
+        let actual_kind = value.get("value_type").and_then(Value::as_str);
+        let has_value = value.get("value").is_some();
+        if value_kind == "null" {
+            let expected_kind = match expected_object.0 {
+                1 | 2 => actual_kind == Some("real"),
+                4 | 5 => actual_kind == Some("boolean"),
+                14 | 19 => matches!(actual_kind, Some("unsigned" | "enumerated")),
+                _ => false,
+            };
+            has_value && expected_kind
+        } else {
+            has_value && actual_kind == Some(value_kind)
+        }
+    });
+    let readback_matches = if value_kind == "null" {
+        true
+    } else {
+        requested_value
+            .zip(readback_value)
+            .is_some_and(|(requested, actual)| {
+                bacnet_write_readback_matches(value_kind, requested, actual)
+            })
+    };
     if payload.get("command_id").and_then(Value::as_str) != Some(command_id)
         || payload.get("reservation_sequence").and_then(Value::as_u64) != Some(reservation_sequence)
         || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
@@ -2540,15 +2570,8 @@ fn run_bacnet_point_worker_write_command(
         || payload.get("property_id").and_then(Value::as_u64) != Some(property_id)
         || payload.get("priority").and_then(Value::as_u64) != Some(priority)
         || payload.get("acknowledged").and_then(Value::as_bool) != Some(true)
-        || readback.is_none_or(|value| {
-            value.get("value_type").and_then(Value::as_str) != Some(value_kind)
-                || value.get("value").is_none()
-        })
-        || !requested_value
-            .zip(readback_value)
-            .is_some_and(|(requested, actual)| {
-                bacnet_write_readback_matches(value_kind, requested, actual)
-            })
+        || !readback_valid
+        || !readback_matches
         || !matches!(
             payload.get("telemetry_delivery").and_then(Value::as_str),
             Some("ingress_admitted" | "disabled" | "unmapped")
@@ -4096,17 +4119,18 @@ impl HostControlRequest {
                     .ok_or(HostControlError::InvalidPayload)?;
                 let kind = value.get("kind").and_then(Value::as_str);
                 let typed_value = value.get("value").ok_or(HostControlError::InvalidPayload)?;
-                let valid_value = match object_type {
-                    1 | 2 => {
-                        kind == Some("real") && typed_value.as_f64().is_some_and(f64::is_finite)
-                    }
-                    4 | 5 => kind == Some("boolean") && typed_value.is_boolean(),
-                    14 | 19 => {
-                        matches!(kind, Some("unsigned" | "enumerated"))
-                            && typed_value.as_u64().is_some_and(|number| number > 0)
-                    }
-                    _ => false,
-                };
+                let valid_value = (kind == Some("null") && typed_value.is_null())
+                    || match object_type {
+                        1 | 2 => {
+                            kind == Some("real") && typed_value.as_f64().is_some_and(f64::is_finite)
+                        }
+                        4 | 5 => kind == Some("boolean") && typed_value.is_boolean(),
+                        14 | 19 => {
+                            matches!(kind, Some("unsigned" | "enumerated"))
+                                && typed_value.as_u64().is_some_and(|number| number > 0)
+                        }
+                        _ => false,
+                    };
                 validate_bacnet_point_probe(
                     device_instance,
                     timeout_ms,
@@ -6849,6 +6873,12 @@ pub(crate) mod provisioning_fault_injection_tests {
             request: &PointCommandAdmissionRequest,
         ) -> Result<PointCommandAdmissionContext, &'static str> {
             let data_type = match request.value {
+                CommandValue::Null => match request.object_type {
+                    1 | 2 => crate::command_admission::PointDataType::Number,
+                    4 | 5 => crate::command_admission::PointDataType::Boolean,
+                    14 | 19 => crate::command_admission::PointDataType::Unsigned,
+                    _ => return Err("unsupported BACnet relinquish object type"),
+                },
                 CommandValue::Boolean(_) => crate::command_admission::PointDataType::Boolean,
                 CommandValue::Signed(_) => crate::command_admission::PointDataType::Signed,
                 CommandValue::Unsigned(_) => crate::command_admission::PointDataType::Unsigned,
@@ -6860,7 +6890,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     principal_id: request.principal_id.clone(),
                     station_id: request.station_id.clone(),
                     point_scope: [request.point_id.clone()].into_iter().collect(),
-                    operations: [CommandOperation::Write].into_iter().collect(),
+                    operations: [CommandOperation::Write, CommandOperation::Relinquish].into_iter().collect(),
                     allowed_bacnet_priorities: (1..=16).collect(),
                     expires_at_ns: request.deadline_ns,
                     revoked: false,
