@@ -12,7 +12,6 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const BACNET_DCC_MAX_DURATION_MINUTES: u16 = u16::MAX;
 pub const BACNET_DEVICE_REASON_MAX_BYTES: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,10 +172,6 @@ impl BacnetDeviceHandlerState {
     {
         self.check_generation(generation)?;
         validate_identity(principal_id, peer_id)?;
-        if request.duration_minutes.is_some_and(|duration| duration > BACNET_DCC_MAX_DURATION_MINUTES) {
-            return Err(BacnetDeviceHandlerError::InvalidDuration);
-        }
-
         // Niagara distinguishes an omitted duration from a supplied zero
         // duration, but both are indefinite. A positive duration schedules
         // re-enable; Enable always cancels the existing ticket.
@@ -240,7 +235,14 @@ impl BacnetDeviceHandlerState {
     {
         self.check_generation(generation)?;
         validate_identity(principal_id, peer_id)?;
-        if !self.communication.permits_communication() {
+        let requires_communication_enabled = matches!(
+            operation,
+            BacnetReinitializeOperation::StartBackup
+                | BacnetReinitializeOperation::StartRestore
+                | BacnetReinitializeOperation::EndRestore
+                | BacnetReinitializeOperation::AbortRestore
+        );
+        if requires_communication_enabled && !self.communication.permits_communication() {
             return Err(BacnetDeviceHandlerError::CommunicationDisabled);
         }
 
@@ -261,13 +263,7 @@ impl BacnetDeviceHandlerState {
             requires_indefinite_grant: false,
             requires_export_license: true,
             requires_reinitialize_allowed: true,
-            requires_communication_enabled: matches!(
-                operation,
-                BacnetReinitializeOperation::StartBackup
-                    | BacnetReinitializeOperation::StartRestore
-                    | BacnetReinitializeOperation::EndRestore
-                    | BacnetReinitializeOperation::AbortRestore
-            ),
+            requires_communication_enabled,
             requires_operational_device: matches!(
                 operation,
                 BacnetReinitializeOperation::StartBackup
@@ -410,14 +406,20 @@ mod tests {
     }
 
     #[test]
-    fn dcc_enable_is_immediate_and_rejects_duration() {
+    fn dcc_enable_is_immediate_and_cancels_the_existing_duration() {
         let mut state = BacnetDeviceHandlerState::new(2);
+        state.apply_communication_control(
+            2, "admin", "udp:peer", BacnetDeviceCommunicationControlRequest {
+                mode: BacnetDeviceCommunicationMode::Disable, duration_minutes: Some(5),
+            }, 0, allow, audit,
+        ).unwrap();
         let result = state.apply_communication_control(
             2, "admin", "udp:peer", BacnetDeviceCommunicationControlRequest {
                 mode: BacnetDeviceCommunicationMode::Enable, duration_minutes: Some(1),
             }, 0, allow, audit,
         );
-        assert_eq!(result, Err(BacnetDeviceHandlerError::DurationNotAllowedForEnable));
+        assert_eq!(result, Ok(()));
+        assert_eq!(state.communication, BacnetDeviceCommunicationState::Enabled);
         state.apply_communication_control(
             2, "admin", "udp:peer", BacnetDeviceCommunicationControlRequest {
                 mode: BacnetDeviceCommunicationMode::Disable, duration_minutes: Some(1),
