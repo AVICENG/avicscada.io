@@ -59,9 +59,9 @@ pub struct BacnetCovDeliveryQueue {
     #[serde(default)]
     retry_state: BTreeMap<String, BacnetCovRetryState>,
     /// Bounded idempotency receipts for settlement retries after a lost RPC reply.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     terminal_deliveries: BTreeMap<u64, BacnetCovTerminalDelivery>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
     terminal_order: VecDeque<u64>,
     next_delivery_id: u64,
 }
