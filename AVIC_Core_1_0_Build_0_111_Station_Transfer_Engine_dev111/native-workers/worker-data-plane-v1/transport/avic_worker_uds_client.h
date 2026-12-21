@@ -66,7 +66,7 @@ typedef struct avic_worker_retry_policy {
  * The request must be BACNET_SERVER_REQUEST; the response buffer receives
  * one correlated BACNET_SERVER_RESPONSE frame. No automatic retry is allowed:
  * confirmed BACnet requests must not be replayed after an uncertain timeout. */
-avic_worker_uds_status avic_worker_uds_exchange_bacnet_server(
+avic_worker_uds_status avic_worker_uds_exchange_rpc(
     const avic_worker_uds_config *config,
     const uint8_t *request_frame,
     size_t request_length,
