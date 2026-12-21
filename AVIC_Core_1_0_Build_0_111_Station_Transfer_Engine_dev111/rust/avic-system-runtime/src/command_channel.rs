@@ -38,6 +38,8 @@ pub enum ModbusWriteValue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum BacnetWriteValue {
+    /// BACnet NULL relinquishes the selected Priority_Array slot.
+    Null,
     Boolean(bool),
     Signed(i64),
     Unsigned(u64),
