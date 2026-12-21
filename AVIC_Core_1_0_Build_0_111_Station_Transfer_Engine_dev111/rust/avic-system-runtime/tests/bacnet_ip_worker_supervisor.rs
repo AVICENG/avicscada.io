@@ -285,6 +285,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     use avic_engineering_core::bacnet_server_cov_publish::BacnetCovSourceSnapshot;
     use avic_engineering_core::bacnet_server_write::{BacnetWriteAuditEvent, BacnetWritePrincipal};
     use avic_system_runtime::bacnet_server_dispatch::BacnetServerRuntimeDispatcher;
+    use avic_system_runtime::bacnet_server_rpc::BacnetServerRpcService;
     use avic_system_runtime::control_sync::BindingDescriptor;
     use avic_system_runtime::session_auth::{
         create_runtime_proof, verify_runtime_proof, SessionContext,
@@ -520,6 +521,9 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     ));
     let committed_model = Arc::new(Mutex::new(None::<BacnetServerDevice>));
     let committed_audit = Arc::new(Mutex::new(Vec::<BacnetWriteAuditEvent>::new()));
+    let simulated_controller_value =
+        Arc::new(Mutex::new(BacnetServerValue::Real(23.0)));
+    let controller_write_count = Arc::new(AtomicUsize::new(0));
     let dispatcher = BacnetServerRuntimeDispatcher::new(
         server_device,
         {
@@ -592,7 +596,38 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
                 Ok(())
             }
         },
-    );
+    )
+    .with_point_write_dispatcher({
+        let controller_value = Arc::clone(&simulated_controller_value);
+        let write_count = Arc::clone(&controller_write_count);
+        move |_runtime, _binding, request, candidate, events, principal| {
+            if request.service != BacnetServerRpcService::WriteProperty
+                || principal.principal_id != "integration-admin"
+                || events.len() != 1
+            {
+                return Err("test controller command admission rejected".to_owned());
+            }
+            let event = &events[0];
+            let requested = event.requested_value.clone();
+            *controller_value
+                .lock()
+                .map_err(|_| "test controller value lock poisoned".to_owned())? =
+                requested.clone();
+            let readback = controller_value
+                .lock()
+                .map_err(|_| "test controller value lock poisoned".to_owned())?
+                .clone();
+            let exported = candidate
+                .export_table
+                .get(event.object)
+                .ok_or_else(|| "candidate BACnet export object missing".to_owned())?;
+            if readback != requested || exported.present_value != readback {
+                return Err("test controller independent readback mismatch".to_owned());
+            }
+            write_count.fetch_add(1, Ordering::AcqRel);
+            Ok(())
+        }
+    });
     let service = StationRuntimeControlService::start_with_bacnet_server_dispatcher(
         runtime,
         clock,
@@ -919,6 +954,11 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     assert_eq!(audit[0].principal_id, "integration-admin");
     assert_eq!(audit[0].requested_value, BacnetServerValue::Real(42.5));
     drop(audit);
+    assert_eq!(
+        *simulated_controller_value.lock().unwrap(),
+        BacnetServerValue::Real(42.5)
+    );
+    assert_eq!(controller_write_count.load(Ordering::Acquire), 1);
     let durable_line = fs::read_to_string(&durable_journal_path).unwrap();
     let durable_record: Value = serde_json::from_str(durable_line.trim()).unwrap();
     assert_eq!(durable_record["audit"].as_array().unwrap().len(), 1);
