@@ -47,8 +47,8 @@ use avic_engineering_core::bacnet_server_cov::{
 };
 use avic_engineering_core::bacnet_server_cov_publish::{
     acknowledge_cov_delivery, evaluate_cov_change, BacnetCovDeliveryLease, BacnetCovDeliveryQueue,
-    BacnetCovPublishError, BacnetCovPublisherStateTable, BacnetCovQueueError,
-    BacnetCovSettlement, BacnetCovSourceSnapshot,
+    BacnetCovPublishError, BacnetCovPublisherStateTable, BacnetCovQueueError, BacnetCovSettlement,
+    BacnetCovSourceSnapshot,
 };
 use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryBufferStatus, BacnetHistoryError, BacnetHistoryReadRangeAck,
@@ -2273,27 +2273,80 @@ mod tests {
     fn station_cov_settlement_retries_are_idempotent_and_conflicts_are_rejected() {
         let mut runtime = StationRuntime::new("station-cov-settlement", 2).unwrap();
         runtime.start().unwrap();
-        let subscriber = BacnetCovSubscriber { address: "192.0.2.83".into(), port: 47_808, process_id: 15 };
-        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId { object_type: 2, instance: 83 };
-        let property = avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
-        runtime.subscribe_bacnet_cov(BacnetCovSubscribeRequest { subscriber: subscriber.clone(), monitored_object: object, monitored_property: property, confirmed_notifications: true, lifetime_seconds: 120, cov_increment: None }, 1_000).unwrap();
-        let mut source = BacnetCovSourceSnapshot { object, property, value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(24.0), source_revision: 1, station_generation: 2 };
+        let subscriber = BacnetCovSubscriber {
+            address: "192.0.2.83".into(),
+            port: 47_808,
+            process_id: 15,
+        };
+        let object = avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+            object_type: 2,
+            instance: 83,
+        };
+        let property =
+            avic_engineering_core::bacnet_server_cov::BacnetCovPropertyReference::PRESENT_VALUE;
+        runtime
+            .subscribe_bacnet_cov(
+                BacnetCovSubscribeRequest {
+                    subscriber: subscriber.clone(),
+                    monitored_object: object,
+                    monitored_property: property,
+                    confirmed_notifications: true,
+                    lifetime_seconds: 120,
+                    cov_increment: None,
+                },
+                1_000,
+            )
+            .unwrap();
+        let mut source = BacnetCovSourceSnapshot {
+            object,
+            property,
+            value: avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(24.0),
+            source_revision: 1,
+            station_generation: 2,
+        };
         runtime.publish_bacnet_cov_source(&source, 1_001).unwrap();
-        let completed = runtime.claim_next_bacnet_cov_delivery(&subscriber, 1_002, 50).unwrap().unwrap();
-        runtime.complete_bacnet_cov_delivery(completed.delivery_id, 1_003).unwrap();
-        runtime.complete_bacnet_cov_delivery(completed.delivery_id, 1_004).unwrap();
-        assert_eq!(runtime.fail_bacnet_cov_delivery(completed.delivery_id, 1_004), Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate)));
+        let completed = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 1_002, 50)
+            .unwrap()
+            .unwrap();
+        runtime
+            .complete_bacnet_cov_delivery(completed.delivery_id, 1_003)
+            .unwrap();
+        runtime
+            .complete_bacnet_cov_delivery(completed.delivery_id, 1_004)
+            .unwrap();
+        assert_eq!(
+            runtime.fail_bacnet_cov_delivery(completed.delivery_id, 1_004),
+            Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))
+        );
         source.source_revision = 2;
         source.value = avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(24.5);
         runtime.publish_bacnet_cov_source(&source, 1_005).unwrap();
-        let failed = runtime.claim_next_bacnet_cov_delivery(&subscriber, 1_006, 50).unwrap().unwrap();
-        runtime.fail_bacnet_cov_delivery(failed.delivery_id, 1_007).unwrap();
-        runtime.fail_bacnet_cov_delivery(failed.delivery_id, 1_008).unwrap();
-        assert_eq!(runtime.complete_bacnet_cov_delivery(failed.delivery_id, 1_008), Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate)));
-        let retry = runtime.claim_next_bacnet_cov_delivery(&subscriber, 1_032, 50).unwrap().unwrap();
+        let failed = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 1_006, 50)
+            .unwrap()
+            .unwrap();
+        runtime
+            .fail_bacnet_cov_delivery(failed.delivery_id, 1_007)
+            .unwrap();
+        runtime
+            .fail_bacnet_cov_delivery(failed.delivery_id, 1_008)
+            .unwrap();
+        assert_eq!(
+            runtime.complete_bacnet_cov_delivery(failed.delivery_id, 1_008),
+            Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))
+        );
+        let retry = runtime
+            .claim_next_bacnet_cov_delivery(&subscriber, 1_032, 50)
+            .unwrap()
+            .unwrap();
         assert_eq!(retry.attempt, 2);
-        runtime.complete_bacnet_cov_delivery(retry.delivery_id, 1_033).unwrap();
-        runtime.complete_bacnet_cov_delivery(retry.delivery_id, 1_034).unwrap();
+        runtime
+            .complete_bacnet_cov_delivery(retry.delivery_id, 1_033)
+            .unwrap();
+        runtime
+            .complete_bacnet_cov_delivery(retry.delivery_id, 1_034)
+            .unwrap();
     }
 
     #[test]
