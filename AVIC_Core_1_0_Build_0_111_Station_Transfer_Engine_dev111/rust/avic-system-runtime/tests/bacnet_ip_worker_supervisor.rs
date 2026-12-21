@@ -275,33 +275,32 @@ fn kill_worker_process(pid: u32) {
 #[cfg(target_os = "linux")]
 #[test]
 fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
-    use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerValue};
+    use avic_engineering_core::bacnet_server_contract::{
+        BacnetExportObject, BacnetExportObjectType, BacnetObjectId, BacnetPointBinding,
+        BacnetSegmentationSupport, BacnetServerDevice, BacnetServerValue,
+    };
     use avic_engineering_core::bacnet_server_cov::{
         BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
     };
     use avic_engineering_core::bacnet_server_cov_publish::BacnetCovSourceSnapshot;
-    use avic_system_runtime::bacnet_server_rpc::{
-        BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
-        BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
-    };
+    use avic_engineering_core::bacnet_server_write::{BacnetWriteAuditEvent, BacnetWritePrincipal};
+    use avic_system_runtime::bacnet_server_dispatch::BacnetServerRuntimeDispatcher;
     use avic_system_runtime::control_sync::BindingDescriptor;
     use avic_system_runtime::session_auth::{
         create_runtime_proof, verify_runtime_proof, SessionContext,
     };
     use avic_system_runtime::station_control_service::{
-        BacnetServerRpcDispatcher, HostStationRuntimeControlAdapter, StationMonotonicClock,
-        StationRuntimeControlService,
+        HostStationRuntimeControlAdapter, StationMonotonicClock, StationRuntimeControlService,
     };
-    use avic_system_runtime::station_runtime::StationRuntime;
     use avic_system_runtime::worker_contract::WorkerFrameKind;
-    use avic_system_runtime::worker_ingress::TrustedWorkerIngressBinding;
     use avic_system_runtime::worker_uds::{PeerIdentity, WorkerUdsEndpoint};
+    use std::fs::OpenOptions;
+    use std::io::Write;
     use std::net::SocketAddr;
     use std::net::UdpSocket;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::Arc;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     let Some(executable) = std::env::var_os("AVIC_BACNET_C_WORKER_PATH") else {
         eprintln!("skipped: AVIC_BACNET_C_WORKER_PATH is not set (BACnet CI sets it)");
@@ -423,50 +422,6 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         "Station must enqueue the next COV revision after committing the preflight baseline"
     );
 
-    struct LoopbackBacnetDispatcher {
-        present_value: Arc<Mutex<f64>>,
-        requests: Arc<AtomicUsize>,
-    }
-    impl BacnetServerRpcDispatcher for LoopbackBacnetDispatcher {
-        fn dispatch(
-            &mut self,
-            _runtime: &mut StationRuntime,
-            request: &BacnetServerRpcRequest,
-            _binding: &TrustedWorkerIngressBinding,
-        ) -> BacnetServerRpcResponse {
-            self.requests.fetch_add(1, Ordering::AcqRel);
-            let outcome = match request.service {
-                BacnetServerRpcService::ReadProperty => {
-                    let value = *self.present_value.lock().unwrap();
-                    BacnetServerRpcOutcome::Ack {
-                        encoded_value: json!({
-                            "value": {"kind": "real", "value": value}
-                        }),
-                    }
-                }
-                BacnetServerRpcService::WriteProperty => {
-                    let value = request.decoded_request["value"]["value"]
-                        .as_f64()
-                        .expect("C Worker must decode BACnet REAL WriteProperty");
-                    *self.present_value.lock().unwrap() = value;
-                    BacnetServerRpcOutcome::Ack {
-                        encoded_value: json!({}),
-                    }
-                }
-                _ => BacnetServerRpcOutcome::Abort { reason: 0 },
-            };
-            BacnetServerRpcResponse {
-                schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
-                rpc_id: request.rpc_id.clone(),
-                invoke_id: request.invoke_id,
-                service: request.service,
-                station_generation: request.station_generation,
-                worker_epoch: request.worker_epoch,
-                outcome,
-            }
-        }
-    }
-
     fn send_confirmed(
         client: &UdpSocket,
         target: SocketAddr,
@@ -516,15 +471,126 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         f32::from_be_bytes(response[offset + 1..offset + 5].try_into().unwrap())
     }
 
-    let server_value = Arc::new(Mutex::new(23.0));
-    let server_requests = Arc::new(AtomicUsize::new(0));
+    let mut server_device = BacnetServerDevice {
+        device_instance: 1234,
+        object_name: "AVIC BACnet Server".into(),
+        vendor_identifier: 999,
+        vendor_name: "AVIC".into(),
+        model_name: "Station".into(),
+        firmware_revision: "1".into(),
+        application_software_version: "1".into(),
+        protocol_revision: 24,
+        max_apdu_length_accepted: 1476,
+        segmentation_supported: BacnetSegmentationSupport::None,
+        export_table: Default::default(),
+        auxiliary_objects: Default::default(),
+        export_folders: Default::default(),
+        file_descriptors: Default::default(),
+        notification_classes: Default::default(),
+        event_enrollments: Default::default(),
+        calendars: Default::default(),
+        schedule_exports: Default::default(),
+        history_exports: Default::default(),
+    };
+    let exported_object = BacnetExportObject::new(
+        BacnetObjectId {
+            object_type: 1,
+            instance: 90,
+        },
+        BacnetExportObjectType::AnalogOutput,
+        "ao-90".into(),
+        BacnetPointBinding {
+            station_id: station_id.into(),
+            point_id: "ahu.ao90".into(),
+            generation,
+        },
+        BacnetServerValue::Real(23.0),
+    )
+    .unwrap();
+    server_device.export_table.insert(exported_object).unwrap();
+
+    let durable_journal_path = directory.join("bacnet-server-write-audit.jsonl");
+    let durable_journal = Arc::new(Mutex::new(
+        OpenOptions::new()
+            .create_new(true)
+            .append(true)
+            .open(&durable_journal_path)
+            .unwrap(),
+    ));
+    let committed_model = Arc::new(Mutex::new(None::<BacnetServerDevice>));
+    let committed_audit = Arc::new(Mutex::new(Vec::<BacnetWriteAuditEvent>::new()));
+    let dispatcher = BacnetServerRuntimeDispatcher::new(
+        server_device,
+        {
+            let station_id = station_id.to_owned();
+            move |request, binding| {
+                Ok(BacnetWritePrincipal {
+                    principal_id: "integration-admin".to_owned(),
+                    station_id: station_id.clone(),
+                    expected_station_generation: request.station_generation,
+                    lease_epoch: binding.epoch(),
+                })
+            }
+        },
+        |principal, _request| {
+            if principal.principal_id == "integration-admin" {
+                Ok(())
+            } else {
+                Err("untrusted integration principal".to_owned())
+            }
+        },
+        |authorization| {
+            if authorization.priority.0 == 16 && authorization.point_id == "ahu.ao90" {
+                Ok(())
+            } else {
+                Err("BACnet WriteProperty authorization rejected".to_owned())
+            }
+        },
+        {
+            let journal = Arc::clone(&durable_journal);
+            let model = Arc::clone(&committed_model);
+            let audit = Arc::clone(&committed_audit);
+            move |candidate, events| {
+                let audit_rows = events
+                    .iter()
+                    .map(|event| json!({
+                        "principal_id": event.principal_id,
+                        "station_id": event.station_id,
+                        "station_generation": event.station_generation,
+                        "lease_epoch": event.lease_epoch,
+                        "object": event.object,
+                        "point_id": event.point_id,
+                        "property_id": event.property_id,
+                        "priority": event.priority.0,
+                        "requested_value": event.requested_value,
+                        "previous_value": event.previous_value,
+                        "resulting_value": event.resulting_value,
+                        "resulting_revision": event.resulting_revision
+                    }))
+                    .collect::<Vec<_>>();
+                let record = json!({"model": candidate, "audit": audit_rows});
+                let bytes = serde_json::to_vec(&record)
+                    .map_err(|error| format!("serialize BACnet Server commit: {error}"))?;
+                let mut journal = journal
+                    .lock()
+                    .map_err(|_| "BACnet Server durable journal lock poisoned".to_owned())?;
+                journal
+                    .write_all(&bytes)
+                    .and_then(|_| journal.write_all(b"\\n"))
+                    .and_then(|_| journal.sync_all())
+                    .map_err(|error| format!("persist BACnet Server model/audit: {error}"))?;
+                *model.lock().map_err(|_| "committed model lock poisoned".to_owned())? =
+                    Some(candidate.clone());
+                *audit.lock().map_err(|_| "committed audit lock poisoned".to_owned())? =
+                    events.to_vec();
+                Ok(())
+            }
+        },
+    );
     let service = StationRuntimeControlService::start_with_bacnet_server_dispatcher(
         runtime,
         clock,
-        Box::new(LoopbackBacnetDispatcher {
-            present_value: Arc::clone(&server_value),
-            requests: Arc::clone(&server_requests),
-        }),
+        Box::new(dispatcher),
     )
     .unwrap();
     let adapter =
@@ -828,10 +894,33 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         "WriteProperty must return SimpleACK only after Station dispatcher acceptance"
     );
     assert!((read_present_value(&bacnet_client, worker_address, 43) - 42.5).abs() < 0.001);
+    let committed = committed_model.lock().unwrap().clone().unwrap();
+    let committed_object = committed
+        .export_table
+        .get(BacnetObjectId {
+            object_type: 1,
+            instance: 90,
+        })
+        .unwrap();
+    assert_eq!(committed_object.present_value, BacnetServerValue::Real(42.5));
+    assert_eq!(committed_object.active_priority().unwrap().0, 16);
+    assert_eq!(committed_object.value_revision, 2);
+    let audit = committed_audit.lock().unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0].principal_id, "integration-admin");
+    assert_eq!(audit[0].requested_value, BacnetServerValue::Real(42.5));
+    drop(audit);
+    let durable_line = fs::read_to_string(&durable_journal_path).unwrap();
+    let durable_record: Value = serde_json::from_str(durable_line.trim()).unwrap();
+    assert_eq!(durable_record["audit"].as_array().unwrap().len(), 1);
     assert_eq!(
-        server_requests.load(Ordering::Acquire),
-        3,
-        "ReadProperty -> WriteProperty -> ReadProperty must all cross the Station owner"
+        durable_record["model"]["export_table"]["objects"]
+            .as_object()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()["present_value"]["value"],
+        42.5
     );
 
     supervisor.stop(worker_id).expect("stop actual C Worker");
