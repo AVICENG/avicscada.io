@@ -715,6 +715,78 @@ mod tests {
     }
 
     #[test]
+    fn end_backup_obeys_niagara_communication_execution_gate() {
+        let context = BacnetDeviceRequestContext {
+            generation: 12,
+            principal_id: "admin",
+            peer_id: "udp:peer",
+        };
+        let mut disabled = BacnetDeviceHandlerState::new(12);
+        assert_eq!(
+            disabled.reinitialize(
+                context,
+                BacnetReinitializeOperation::StartBackup,
+                allow,
+                audit,
+            ),
+            Ok(BacnetDeviceIntent::BeginBackup)
+        );
+        disabled
+            .apply_communication_control(
+                context,
+                BacnetDeviceCommunicationControlRequest {
+                    mode: BacnetDeviceCommunicationMode::Disable,
+                    duration_minutes: None,
+                },
+                0,
+                allow,
+                audit,
+            )
+            .unwrap();
+        assert_eq!(
+            disabled.reinitialize(
+                context,
+                BacnetReinitializeOperation::EndBackup,
+                allow,
+                audit,
+            ),
+            Err(BacnetDeviceHandlerError::CommunicationDisabled)
+        );
+
+        let mut initiation_disabled = BacnetDeviceHandlerState::new(12);
+        assert_eq!(
+            initiation_disabled.reinitialize(
+                context,
+                BacnetReinitializeOperation::StartBackup,
+                allow,
+                audit,
+            ),
+            Ok(BacnetDeviceIntent::BeginBackup)
+        );
+        initiation_disabled
+            .apply_communication_control(
+                context,
+                BacnetDeviceCommunicationControlRequest {
+                    mode: BacnetDeviceCommunicationMode::DisableInitiation,
+                    duration_minutes: None,
+                },
+                0,
+                allow,
+                audit,
+            )
+            .unwrap();
+        assert_eq!(
+            initiation_disabled.reinitialize(
+                context,
+                BacnetReinitializeOperation::EndBackup,
+                allow,
+                audit,
+            ),
+            Ok(BacnetDeviceIntent::FinishBackup)
+        );
+    }
+
+    #[test]
     fn backup_restore_are_ordered_sessions_and_generation_fenced() {
         let mut state = BacnetDeviceHandlerState::new(7);
         assert_eq!(
