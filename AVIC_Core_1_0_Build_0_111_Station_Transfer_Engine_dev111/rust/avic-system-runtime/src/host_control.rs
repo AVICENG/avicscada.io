@@ -2545,7 +2545,7 @@ fn run_bacnet_point_worker_write_command(
             let expected_kind = match expected_object.0 {
                 1 | 2 => actual_kind == Some("real"),
                 4 | 5 => actual_kind == Some("boolean"),
-                14 | 19 => matches!(actual_kind, Some("unsigned" | "enumerated")),
+                14 | 19 => actual_kind == Some("enumerated"),
                 _ => false,
             };
             has_value && expected_kind
