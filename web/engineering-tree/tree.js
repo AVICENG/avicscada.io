@@ -824,7 +824,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           && (point.array_index===null||point.array_index===undefined)) {
         const write=document.createElement("button");write.type="button";
         write.className="secondary-button";write.textContent="Write";
-        write.title="BACnet WriteProperty · priority 16 · ACK + remote readback";
+        write.title="BACnet WriteProperty · selectable priority 1..16 · ACK + remote readback";
         write.addEventListener("click",async event=>{
           event.stopPropagation();
           const scalar=String(point.point_scalar||"");
@@ -837,10 +837,20 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           }
           const current=runtimeValue(point);
           const entered=window.prompt(
-            "Write "+String(point.name||point.point_id)+" · BACnet priority 16",
+            "Write "+String(point.name||point.point_id)+" · BACnet Present_Value",
             current===null||current===undefined?"":String(current)
           );
           if(entered===null) return;
+          const priorityText=window.prompt(
+            "BACnet priority 1..16 (1 highest, 16 lowest)",
+            "16"
+          );
+          if(priorityText===null) return;
+          if(!/^(?:[1-9]|1[0-6])$/.test(priorityText.trim())) {
+            setStatus("BACnet priority must be an integer from 1 to 16.");
+            return;
+          }
+          const priority=Number(priorityText.trim());
           let typed;
           if(kind==="boolean") {
             if(!["true","false"].includes(entered.trim().toLowerCase())) {
@@ -871,7 +881,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
                 device_instance:context.deviceInstance,
                 object_type:point.object_type,
                 object_instance:point.object_instance,
-                priority:16,
+                priority, 
                 value:typed
               }
             );
@@ -879,7 +889,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
             if(result.result?.acknowledged!==true||!readback) {
               throw new Error("BACnet WriteProperty did not return ACK and readback");
             }
-            setStatus("BACnet WriteProperty ACK · "+String(point.name||point.point_id)
+            setStatus("BACnet WriteProperty ACK · priority "+priority+" · "+String(point.name||point.point_id)
               +" = "+String(readback.value)+" · Station Runtime updated",true);
             const snapshot=await getJson(
               "/api/v1/projects/"+encodeURIComponent(context.projectId)
