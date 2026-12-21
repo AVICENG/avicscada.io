@@ -2665,6 +2665,7 @@ impl WorkerSupervisor {
                 value,
             } => {
                 let typed = match value {
+                    BacnetWriteValue::Null => serde_json::json!({"kind":"null","value":null}),
                     BacnetWriteValue::Boolean(value) => {
                         serde_json::json!({"kind":"boolean","value":value})
                     }
