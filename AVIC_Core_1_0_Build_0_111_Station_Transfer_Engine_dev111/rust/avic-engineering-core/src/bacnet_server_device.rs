@@ -859,6 +859,49 @@ mod tests {
     }
 
     #[test]
+    fn warm_start_falls_back_to_cold_start_when_platform_disallows_station_restart() {
+        let mut state = BacnetDeviceHandlerState::new(14);
+        let intent = state
+            .reinitialize_with_warm_restart_support(
+                BacnetDeviceRequestContext {
+                    generation: 14,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
+                BacnetReinitializeOperation::WarmStart,
+                false,
+                allow,
+                audit,
+            )
+            .unwrap();
+        assert_eq!(intent, BacnetDeviceIntent::ColdRestart);
+        assert_eq!(
+            state.pending_restart,
+            Some(BacnetReinitializeOperation::ColdStart)
+        );
+
+        let mut warm_capable = BacnetDeviceHandlerState::new(15);
+        let intent = warm_capable
+            .reinitialize_with_warm_restart_support(
+                BacnetDeviceRequestContext {
+                    generation: 15,
+                    principal_id: "admin",
+                    peer_id: "udp:peer",
+                },
+                BacnetReinitializeOperation::WarmStart,
+                true,
+                allow,
+                audit,
+            )
+            .unwrap();
+        assert_eq!(intent, BacnetDeviceIntent::WarmRestart);
+        assert_eq!(
+            warm_capable.pending_restart,
+            Some(BacnetReinitializeOperation::WarmStart)
+        );
+    }
+
+    #[test]
     fn backup_restore_are_ordered_sessions_and_generation_fenced() {
         let mut state = BacnetDeviceHandlerState::new(7);
         assert_eq!(
