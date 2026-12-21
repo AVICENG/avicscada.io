@@ -175,8 +175,12 @@ impl BacnetDeviceHandlerState {
         Ok(())
     }
 
-    pub fn set_backup_file_id(&mut self, file_id: Option<BacnetObjectId>) {
+    pub fn set_backup_file_id(&mut self, file_id: Option<BacnetObjectId>) -> bool {
+        if file_id.is_some_and(|object| object.object_type != 10) {
+            return false;
+        }
         self.backup_file_id = file_id;
+        true
     }
 
     pub fn last_backup_communication_unix_ms(&self) -> Option<u64> {
@@ -190,7 +194,8 @@ impl BacnetDeviceHandlerState {
         file_id: BacnetObjectId,
         now_unix_ms: u64,
     ) -> bool {
-        if self.backup_file_id == Some(file_id)
+        if file_id.object_type == 10
+            && self.backup_file_id == Some(file_id)
             && self.backup_restore != BacnetBackupRestorePhase::Idle
         {
             self.last_backup_communication_unix_ms = Some(now_unix_ms);
@@ -965,7 +970,12 @@ mod tests {
             object_type: 10,
             instance: 10,
         };
-        state.set_backup_file_id(Some(backup_file));
+        let non_file_object = BacnetObjectId {
+            object_type: 8,
+            instance: 9,
+        };
+        assert!(!state.set_backup_file_id(Some(non_file_object)));
+        assert!(state.set_backup_file_id(Some(backup_file)));
         assert_eq!(
             state.reinitialize(
                 BacnetDeviceRequestContext {
