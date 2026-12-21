@@ -2936,7 +2936,10 @@ fn run_bacnet_point_worker_command(
                 let reference_asn_types = reference_value
                     .map(bacnet_schedule_reference_property_asn_types)
                     .unwrap_or_default();
-                let references_present = !reference_asn_types.is_empty();
+                // Niagara distinguishes an absent reference list from a present list
+                // whose entries have no PropertyInfo metadata. Keep that evidence
+                // even when every referenced (object, property) pair is unresolved.
+                let references_present = reference_value.is_some();
                 let inferred = infer_bacnet_schedule_value_kind_with_references(
                     property_value(174),
                     property_value(85),
