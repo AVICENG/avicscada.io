@@ -397,16 +397,32 @@ mod tests {
         let (request, mut lease, arbitration, point) = fixture();
         lease.lease_id.clear();
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10)
-                .unwrap_err().reason,
+            admit_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                10,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::LeaseMalformed
         );
 
         let (mut request, lease, arbitration, point) = fixture();
         request.deadline_ns = lease.expires_at_ns + 1;
         assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10)
-                .unwrap_err().reason,
+            admit_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                10,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::DeadlineExpired
         );
     }
