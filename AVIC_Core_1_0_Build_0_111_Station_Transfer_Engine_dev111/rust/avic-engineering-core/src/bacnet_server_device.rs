@@ -79,7 +79,6 @@ pub enum BacnetReinitializeOperation {
     StartRestore = 4,
     EndRestore = 5,
     AbortRestore = 6,
-    ActivateChanges = 7,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -332,6 +331,7 @@ impl BacnetDeviceHandlerState {
             operation,
             BacnetReinitializeOperation::StartBackup
                 | BacnetReinitializeOperation::StartRestore
+                | BacnetReinitializeOperation::EndBackup
                 | BacnetReinitializeOperation::EndRestore
                 | BacnetReinitializeOperation::AbortRestore
         );
@@ -347,7 +347,6 @@ impl BacnetDeviceHandlerState {
             BacnetReinitializeOperation::StartRestore => "device_restore_start",
             BacnetReinitializeOperation::EndRestore => "device_restore_end",
             BacnetReinitializeOperation::AbortRestore => "device_restore_abort",
-            BacnetReinitializeOperation::ActivateChanges => "device_activate_changes",
         };
         let authorization = BacnetDeviceAuthorization {
             generation,
@@ -434,10 +433,6 @@ impl BacnetDeviceHandlerState {
             (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::WarmStart) => (
                 BacnetBackupRestorePhase::Idle,
                 BacnetDeviceIntent::WarmRestart,
-            ),
-            (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::ActivateChanges) => (
-                BacnetBackupRestorePhase::Idle,
-                BacnetDeviceIntent::ActivateChanges,
             ),
             _ => return Err(BacnetDeviceHandlerError::InvalidTransition),
         };
@@ -938,24 +933,6 @@ mod tests {
                 "audit storage offline".into()
             ))
         );
-        assert_eq!(state.backup_restore, BacnetBackupRestorePhase::Idle);
-    }
-
-    #[test]
-    fn activate_changes_emits_its_own_intent_without_scheduling_restart() {
-        let mut state = BacnetDeviceHandlerState::new(12);
-        let result = state.reinitialize(
-            BacnetDeviceRequestContext {
-                generation: 12,
-                principal_id: "admin",
-                peer_id: "udp:peer",
-            },
-            BacnetReinitializeOperation::ActivateChanges,
-            allow,
-            |_| Ok(()),
-        );
-        assert_eq!(result, Ok(BacnetDeviceIntent::ActivateChanges));
-        assert_eq!(state.pending_restart, None);
         assert_eq!(state.backup_restore, BacnetBackupRestorePhase::Idle);
     }
 
