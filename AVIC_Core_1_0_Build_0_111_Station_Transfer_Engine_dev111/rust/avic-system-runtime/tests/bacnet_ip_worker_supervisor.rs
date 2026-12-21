@@ -284,9 +284,18 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     use avic_system_runtime::session_auth::{
         create_runtime_proof, verify_runtime_proof, SessionContext,
     };
-    use avic_system_runtime::station_control_service::{
-        HostStationRuntimeControlAdapter, StationMonotonicClock, StationRuntimeControlService,
+    use avic_system_runtime::bacnet_server_rpc::{
+        BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
+        BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
     };
+    use avic_system_runtime::station_control_service::{
+        BacnetServerRpcDispatcher, HostStationRuntimeControlAdapter, StationMonotonicClock,
+        StationRuntimeControlService,
+    };
+    use avic_system_runtime::worker_ingress::TrustedWorkerIngressBinding;
+    use avic_system_runtime::station_runtime::StationRuntime;
+    use std::net::SocketAddr;
+    use std::sync::Mutex;
     use avic_system_runtime::station_runtime::StationRuntime;
     use avic_system_runtime::worker_contract::WorkerFrameKind;
     use avic_system_runtime::worker_uds::{PeerIdentity, WorkerUdsEndpoint};
@@ -415,7 +424,107 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         "Station must enqueue the next COV revision after committing the preflight baseline"
     );
 
-    let service = StationRuntimeControlService::start(runtime, clock).unwrap();
+    struct LoopbackBacnetDispatcher {
+        present_value: Arc<Mutex<f64>>,
+        requests: Arc<AtomicUsize>,
+    }
+    impl BacnetServerRpcDispatcher for LoopbackBacnetDispatcher {
+        fn dispatch(
+            &mut self,
+            _runtime: &mut StationRuntime,
+            request: &BacnetServerRpcRequest,
+            _binding: &TrustedWorkerIngressBinding,
+        ) -> BacnetServerRpcResponse {
+            self.requests.fetch_add(1, Ordering::AcqRel);
+            let outcome = match request.service {
+                BacnetServerRpcService::ReadProperty => {
+                    let value = *self.present_value.lock().unwrap();
+                    BacnetServerRpcOutcome::Ack {
+                        encoded_value: json!({
+                            "value": {"kind": "real", "value": value}
+                        }),
+                    }
+                }
+                BacnetServerRpcService::WriteProperty => {
+                    let value = request.decoded_request["value"]["value"]
+                        .as_f64()
+                        .expect("C Worker must decode BACnet REAL WriteProperty");
+                    *self.present_value.lock().unwrap() = value;
+                    BacnetServerRpcOutcome::Ack {
+                        encoded_value: json!({}),
+                    }
+                }
+                _ => BacnetServerRpcOutcome::Abort { reason: 0 },
+            };
+            BacnetServerRpcResponse {
+                schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+                rpc_id: request.rpc_id.clone(),
+                invoke_id: request.invoke_id,
+                service: request.service,
+                station_generation: request.station_generation,
+                worker_epoch: request.worker_epoch,
+                outcome,
+            }
+        }
+    }
+
+    fn send_confirmed(
+        client: &UdpSocket,
+        target: SocketAddr,
+        invoke_id: u8,
+        service_choice: u8,
+        service_request: &[u8],
+    ) -> Vec<u8> {
+        let apdu_length = 4 + service_request.len();
+        let frame_length = 6 + apdu_length;
+        let mut frame = vec![0u8; frame_length];
+        frame[0] = 0x81;
+        frame[1] = 0x0a;
+        frame[2..4].copy_from_slice(&(frame_length as u16).to_be_bytes());
+        frame[4] = 0x01;
+        frame[5] = 0x04;
+        frame[6] = 0x00;
+        frame[7] = 0x05;
+        frame[8] = invoke_id;
+        frame[9] = service_choice;
+        frame[10..].copy_from_slice(service_request);
+        client.send_to(&frame, target).unwrap();
+        let mut response = [0u8; 2048];
+        let (length, source) = client.recv_from(&mut response).unwrap();
+        assert_eq!(source, target, "response must come from the BACnet Worker");
+        assert_eq!(&response[0..2], &[0x81, 0x0a]);
+        assert_eq!(u16::from_be_bytes([response[2], response[3]]) as usize, length);
+        assert_eq!(response[4], 0x01);
+        response[6..length].to_vec()
+    }
+
+    fn read_present_value(client: &UdpSocket, target: SocketAddr, invoke_id: u8) -> f32 {
+        let object_id = 90u32; // Analog Input, instance 90.
+        let mut request = vec![0x0c];
+        request.extend_from_slice(&object_id.to_be_bytes());
+        request.extend_from_slice(&[0x19, 85]); // Present_Value.
+        let response = send_confirmed(client, target, invoke_id, 12, &request);
+        assert_eq!(response[0], 0x30, "ReadProperty must return ComplexACK");
+        assert_eq!(response[1], invoke_id);
+        assert_eq!(response[2], 12);
+        let offset = response
+            .windows(5)
+            .position(|window| window[0] == 0x44)
+            .expect("ReadProperty response must contain application REAL");
+        f32::from_be_bytes(response[offset + 1..offset + 5].try_into().unwrap())
+    }
+
+    let server_value = Arc::new(Mutex::new(23.0));
+    let server_requests = Arc::new(AtomicUsize::new(0));
+    let service = StationRuntimeControlService::start_with_bacnet_server_dispatcher(
+        runtime,
+        clock,
+        Box::new(LoopbackBacnetDispatcher {
+            present_value: Arc::clone(&server_value),
+            requests: Arc::clone(&server_requests),
+        }),
+    )
+    .unwrap();
     let adapter =
         HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(3)).unwrap();
 
@@ -694,6 +803,38 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         );
         thread::sleep(Duration::from_millis(10));
     }
+
+    // Exercise the real inbound APDU path: BACnet/IP UDP -> C APDU handler
+    // -> authenticated Worker UDS -> Station owner dispatcher -> C ACK encoder.
+    let bacnet_client = UdpSocket::bind((local_ip, 0)).unwrap();
+    bacnet_client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let worker_address = SocketAddr::new(local_ip, local_port);
+    assert!((read_present_value(&bacnet_client, worker_address, 41) - 23.0).abs() < 0.001);
+
+    let object_id = 90u32;
+    let mut write_request = vec![0x0c];
+    write_request.extend_from_slice(&object_id.to_be_bytes());
+    write_request.extend_from_slice(&[0x19, 85, 0x3e, 0x44]);
+    write_request.extend_from_slice(&42.5f32.to_be_bytes());
+    write_request.extend_from_slice(&[0x3f, 0x49, 16]); // Priority 16.
+    let write_response = send_confirmed(
+        &bacnet_client,
+        worker_address,
+        42,
+        15,
+        &write_request,
+    );
+    assert_eq!(
+        &write_response[..3],
+        &[0x20, 42, 15],
+        "WriteProperty must return SimpleACK only after Station dispatcher acceptance"
+    );
+    assert!((read_present_value(&bacnet_client, worker_address, 43) - 42.5).abs() < 0.001);
+    assert_eq!(
+        server_requests.load(Ordering::Acquire),
+        3,
+        "ReadProperty -> WriteProperty -> ReadProperty must all cross the Station owner"
+    );
 
     supervisor.stop(worker_id).expect("stop actual C Worker");
     stop_endpoint.store(true, Ordering::Release);
