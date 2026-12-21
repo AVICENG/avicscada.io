@@ -968,29 +968,14 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
 }
 
 fn backup_file_object(request: &BacnetServerRpcRequest) -> Option<BacnetObjectId> {
-    match request.service {
-        BacnetServerRpcService::AtomicReadFile => {
-            let file_request = serde_json::from_value::<BacnetFileReadRequest>(
-                request.decoded_request.clone(),
-            )
-            .ok()?;
-            Some(match file_request {
-                BacnetFileReadRequest::Stream { object, .. }
-                | BacnetFileReadRequest::Record { object, .. } => object,
-            })
-        }
-        BacnetServerRpcService::AtomicWriteFile => {
-            let file_request = serde_json::from_value::<AtomicWriteFileApduRequest>(
-                request.decoded_request.clone(),
-            )
-            .ok()?;
-            Some(match file_request {
-                AtomicWriteFileApduRequest::Stream { object, .. }
-                | AtomicWriteFileApduRequest::Record { object, .. } => object,
-            })
-        }
-        _ => None,
+    if !matches!(
+        request.service,
+        BacnetServerRpcService::AtomicReadFile | BacnetServerRpcService::AtomicWriteFile
+    ) {
+        return None;
     }
+    let object = request.decoded_request.get("object")?.clone();
+    serde_json::from_value::<BacnetObjectId>(object).ok()
 }
 
 fn device_audit_event(

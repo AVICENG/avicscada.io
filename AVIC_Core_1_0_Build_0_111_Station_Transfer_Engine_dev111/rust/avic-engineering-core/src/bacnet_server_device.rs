@@ -10,7 +10,7 @@
 //! multi-step session, not a one-shot file operation. Physical reset and file
 //! transfer are emitted as intents for the Station/Worker orchestration layer.
 
-use avic_engineering_core::bacnet_server_contract::BacnetObjectId;
+use crate::bacnet_server_contract::BacnetObjectId;
 use serde::{Deserialize, Serialize};
 
 pub const BACNET_DEVICE_REASON_MAX_BYTES: usize = 256;
