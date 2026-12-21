@@ -1065,6 +1065,8 @@ mod tests {
         let bacnet_network = children.nodes.iter()
             .find(|node| node.kind == TreeNodeKind::BacnetNetwork)
             .expect("Niagara exposes BACnetNetwork directly under Station/Networks");
+        assert!(!children.nodes.iter().any(|node| node.kind == TreeNodeKind::Network),
+            "generic Network is transport/configuration scope, not a Niagara Navigator node for a BACnet-only network");
         let network_id = "application/scada-a/station/station-a/networks/network/network-a";
         let expected_driver_id = format!("{network_id}/driver/driver-a");
         assert_eq!(bacnet_network.node_id, expected_driver_id);
