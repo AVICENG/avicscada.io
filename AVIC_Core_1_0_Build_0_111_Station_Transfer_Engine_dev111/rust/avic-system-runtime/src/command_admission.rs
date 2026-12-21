@@ -74,6 +74,14 @@ pub struct AccessLease {
     pub revoked: bool,
 }
 
+/// Checks a requested BACnet Priority Array slot against the operator's
+/// explicit lease delegation. Out-of-range and non-delegated slots fail closed.
+pub fn lease_allows_bacnet_priority(lease: &AccessLease, priority: u64) -> bool {
+    u8::try_from(priority).ok().is_some_and(|slot| {
+        (1..=16).contains(&slot) && lease.allowed_bacnet_priorities.contains(&slot)
+    })
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommandRequest {
     pub command_id: String,
@@ -341,6 +349,20 @@ mod tests {
             maximum: None,
         };
         (request, lease, arbitration, point)
+    }
+
+    #[test]
+    fn bacnet_priority_slots_are_explicitly_scoped_by_access_lease() {
+        let (_, lease, _, _) = fixture();
+        assert!(lease_allows_bacnet_priority(&lease, 1));
+        assert!(lease_allows_bacnet_priority(&lease, 16));
+        assert!(!lease_allows_bacnet_priority(&lease, 0));
+        assert!(!lease_allows_bacnet_priority(&lease, 17));
+
+        let mut restricted = lease.clone();
+        restricted.allowed_bacnet_priorities.remove(&1);
+        assert!(!lease_allows_bacnet_priority(&restricted, 1));
+        assert!(lease_allows_bacnet_priority(&restricted, 8));
     }
 
     #[test]
