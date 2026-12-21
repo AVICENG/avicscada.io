@@ -34,9 +34,13 @@ fn attach_command_ledger(
     journal_path: impl AsRef<std::path::Path>,
 ) -> io::Result<()> {
     let command_ledger_path = journal_path.as_ref().with_file_name("command-ledger.log");
-    runtime.attach_command_ledger(&command_ledger_path).map_err(|error| {
-        io::Error::other(format!("Station command ledger initialization failed: {error:?}"))
-    })?;
+    runtime
+        .attach_command_ledger(&command_ledger_path)
+        .map_err(|error| {
+            io::Error::other(format!(
+                "Station command ledger initialization failed: {error:?}"
+            ))
+        })?;
     Ok(())
 }
 
