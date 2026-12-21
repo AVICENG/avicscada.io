@@ -33,6 +33,7 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet_server_file_service.h"
 #include "bacnet_server_cov_service.h"
 #include "bacnet_server_device_service.h"
+#include "bacnet_schedule_wire.h"
 #include "bacnet_server_cov_transport.h"
 #include "bacnet_server_cov_worker.h"
 #include "bacnet/rp.h"
@@ -1836,6 +1837,58 @@ static json_t *read_schedule_discovery_property(
     }
     if (decoded && json_is_object(decoded)) json_object_del(decoded, "raw_hex");
     return decoded;
+}
+
+static int schedule_kind_from_typed_value(
+    const json_t *typed_value,
+    avic_bacnet_schedule_kind_t *schedule_kind)
+{
+    const json_t *type_value = typed_value
+        ? json_object_get(typed_value, "value_type") : NULL;
+    const char *type_name = json_is_string(type_value)
+        ? json_string_value(type_value) : NULL;
+    if (!type_name || !schedule_kind) return 0;
+    if (strcmp(type_name, "boolean") == 0) {
+        *schedule_kind = AVIC_BACNET_SCHEDULE_KIND_BOOLEAN;
+    } else if (strcmp(type_name, "real") == 0) {
+        *schedule_kind = AVIC_BACNET_SCHEDULE_KIND_NUMERIC;
+    } else if (strcmp(type_name, "unsigned") == 0 ||
+        strcmp(type_name, "signed") == 0 ||
+        strcmp(type_name, "enumerated") == 0) {
+        *schedule_kind = AVIC_BACNET_SCHEDULE_KIND_ENUM;
+    } else if (strcmp(type_name, "character_string") == 0) {
+        *schedule_kind = AVIC_BACNET_SCHEDULE_KIND_STRING;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+static json_t *read_schedule_wire_property(
+    const discovery_entry_t *entry, uint32_t object_type,
+    uint32_t object_instance, uint32_t property_id, unsigned timeout_ms,
+    avic_bacnet_schedule_kind_t schedule_kind)
+{
+    uint8_t raw[MAX_VALUE_BYTES];
+    size_t raw_length = 0u;
+    BACNET_ARRAY_INDEX array_index = property_id == PROP_WEEKLY_SCHEDULE
+        || property_id == PROP_EFFECTIVE_PERIOD
+        ? BACNET_ARRAY_ALL : BACNET_ARRAY_ALL;
+    if (!read_object_property_raw(entry, object_type, object_instance,
+            property_id, array_index, timeout_ms,
+            raw, sizeof(raw), &raw_length)) return NULL;
+    if (object_type == OBJECT_SCHEDULE &&
+        property_id == PROP_WEEKLY_SCHEDULE) {
+        return avic_bacnet_decode_weekly_schedule(raw, raw_length, schedule_kind);
+    }
+    if (object_type == OBJECT_SCHEDULE &&
+        property_id == PROP_EFFECTIVE_PERIOD) {
+        return avic_bacnet_decode_effective_period(raw, raw_length);
+    }
+    if (object_type == OBJECT_CALENDAR && property_id == PROP_DATE_LIST) {
+        return avic_bacnet_decode_calendar_date_list(raw, raw_length);
+    }
+    return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
 }
 
 static json_t *do_discover_schedules(
