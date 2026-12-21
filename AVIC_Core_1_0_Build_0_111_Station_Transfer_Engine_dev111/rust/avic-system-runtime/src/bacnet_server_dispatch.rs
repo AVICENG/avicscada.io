@@ -101,7 +101,7 @@ struct DeviceHandlerRuntime {
 #[serde(deny_unknown_fields)]
 struct DeviceCommunicationControlApduRequest {
     mode: BacnetDeviceCommunicationMode,
-    duration_minutes: Option<u32>,
+    duration_minutes: Option<u16>,
     #[serde(default)]
     password: Option<String>,
 }
