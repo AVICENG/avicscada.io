@@ -420,6 +420,24 @@ if(BUILD_TESTING)
   add_test(NAME bacnet-server-value-codec
     COMMAND avic-bacnet-server-value-codec-tests)
 
+  add_executable(avic-bacnet-server-device-service-tests
+    tests/test_bacnet_server_device_service.c)
+  target_link_libraries(avic-bacnet-server-device-service-tests PRIVATE bacnet-stack)
+  if(MSVC)
+    target_compile_options(avic-bacnet-server-device-service-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-server-device-service-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  if(AVIC_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(avic-bacnet-server-device-service-tests PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(avic-bacnet-server-device-service-tests PRIVATE
+      -fsanitize=address,undefined)
+  endif()
+  add_test(NAME bacnet-server-device-service
+    COMMAND avic-bacnet-server-device-service-tests)
+
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(avic-bacnet-server-cov-udp-loopback-tests
       tests/test_bacnet_server_cov_udp_loopback.c
