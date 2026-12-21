@@ -2420,7 +2420,7 @@ static json_t *do_read_schedule_details(
     }
     json_int_t exception_count = json_integer_value(exception_count_json);
     json_decref(exception_count_value);
-    if (exception_count < 0 || exception_count > 128 ||
+    if (exception_count < 0 || exception_count > 512 ||
         exception_offset > exception_count) {
         if (schedule_default) json_decref(schedule_default);
         if (present_value) json_decref(present_value);
