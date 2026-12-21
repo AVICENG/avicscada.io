@@ -8849,6 +8849,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     trace: trace.clone(),
                     fail_activate: false,
                 }),
+                discovery_sink: None,
             };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
             let mut supervisor = crate::WorkerSupervisor::new();
