@@ -109,7 +109,6 @@ pub enum BacnetDeviceIntent {
     AbortRestore,
     ColdRestart,
     WarmRestart,
-    ActivateChanges,
     CommunicationControlChanged,
 }
 
