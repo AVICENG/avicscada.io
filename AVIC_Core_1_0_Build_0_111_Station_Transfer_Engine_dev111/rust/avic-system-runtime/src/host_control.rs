@@ -3,6 +3,10 @@
 //! DEV340-B starts with read-only operations. Mutations are gated until the
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
+use crate::command_admission::{
+    admit_command, AccessLease, AdmissionFailure, ArbitrationSnapshot, CommandOperation,
+    CommandPriority, CommandRequest, CommandValue, PointContract, PointDataType,
+};
 use crate::command_channel::{
     BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
     COMMAND_CHANNEL_MAJOR, COMMAND_CHANNEL_MINOR,
@@ -176,12 +180,53 @@ pub trait TrustedManifestResolver: Send + Sync {
 /// Production admission authority. Implementations must derive evidence from
 /// the trusted WorkerRegistry and current production CI/release evidence;
 /// test-only evidence constructors are not valid implementations.
+#[derive(Clone, Debug)]
+pub struct PointCommandAdmissionRequest {
+    pub command_id: String,
+    pub installation_id: String,
+    pub project_id: String,
+    pub station_id: String,
+    pub driver_instance_id: String,
+    pub worker_id: String,
+    pub artifact_id: String,
+    pub lease_id: String,
+    pub generation: u64,
+    pub fencing_epoch: u64,
+    pub point_id: String,
+    pub device_instance: u64,
+    pub object_type: u64,
+    pub object_instance: u64,
+    pub property_id: u64,
+    pub bacnet_priority: u64,
+    pub value: CommandValue,
+    pub deadline_ns: u64,
+    pub now_ns: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointCommandAdmissionContext {
+    pub lease: AccessLease,
+    pub arbitration: ArbitrationSnapshot,
+    pub point: PointContract,
+    pub trusted_priority: CommandPriority,
+}
+
 pub trait DriverAdmissionAuthority: Send + Sync {
     fn approve(
         &self,
         prepared: &PreparedWorkerInstance,
         protocol: &DriverProtocol,
     ) -> Result<DriverAdmissionApproval, &'static str>;
+
+    /// Resolve the trusted LEASE, ARB and VALID evidence for one physical point
+    /// command. The default is fail-closed: driver provisioning approval alone
+    /// never grants permission to write a Station Point.
+    fn point_command_admission(
+        &self,
+        _request: &PointCommandAdmissionRequest,
+    ) -> Result<PointCommandAdmissionContext, &'static str> {
+        Err("point_command_admission_not_configured")
+    }
 }
 
 /// A mutually authenticated Supervisor <-> Station Runtime session. The
@@ -2227,12 +2272,71 @@ fn run_bacnet_point_write_command(
         ),
         _ => return Err("bacnet_write_value_kind_unsupported"),
     };
+    let admission_value = match &protocol_value {
+        BacnetWriteValue::Real(value) => CommandValue::Number(*value),
+        BacnetWriteValue::Boolean(value) => CommandValue::Boolean(*value),
+        BacnetWriteValue::Unsigned(value) => CommandValue::Unsigned(*value),
+        BacnetWriteValue::Enumerated(value) => CommandValue::Unsigned(u64::from(*value)),
+    };
 
     let now_ms = deps
         .runtime_client
         .monotonic_now_ms()
         .map_err(|_| "station_runtime_clock_unavailable")?;
     let now_ns = now_ms.saturating_mul(1_000_000);
+    let admission_request = PointCommandAdmissionRequest {
+        command_id: request_id.to_owned(),
+        installation_id: installation_id.to_owned(),
+        project_id: project_id.to_owned(),
+        station_id: station_id.to_owned(),
+        driver_instance_id: driver_instance_id.to_owned(),
+        worker_id: worker_id.clone(),
+        artifact_id: manifest.manifest_id.clone(),
+        lease_id: active.session_id.clone(),
+        generation: record.prepared.artifact_generation,
+        fencing_epoch: active.epoch,
+        point_id: point_id.to_owned(),
+        device_instance,
+        object_type,
+        object_instance,
+        property_id,
+        bacnet_priority: priority,
+        value: admission_value,
+        deadline_ns: deadline_monotonic_ns,
+        now_ns,
+    };
+    let admission = deps
+        .admission_authority
+        .point_command_admission(&admission_request)
+        .map_err(|_| "bacnet_point_command_admission_unavailable")?;
+    let command_request = CommandRequest {
+        command_id: request_id.to_owned(),
+        principal_id: admission.lease.principal_id.clone(),
+        station_id: station_id.to_owned(),
+        point_id: point_id.to_owned(),
+        operation: CommandOperation::Write,
+        generation: record.prepared.artifact_generation,
+        fencing_epoch: active.epoch,
+        value: admission_value,
+        deadline_ns: deadline_monotonic_ns,
+    };
+    let admitted = admit_command(
+        &command_request,
+        Some(&admission.lease),
+        &admission.arbitration,
+        &admission.point,
+        admission.trusted_priority,
+        now_ns,
+    )
+    .map_err(|_| "bacnet_point_command_admission_denied")?;
+    if admitted.lease_id != active.session_id
+        || admitted.station_id != station_id
+        || admitted.point_id != point_id
+        || admitted.generation != record.prepared.artifact_generation
+        || admitted.fencing_epoch != active.epoch
+    {
+        return Err("bacnet_point_command_admission_scope_mismatch");
+    }
     let command_budget_ns = u64::try_from(
         bacnet_worker_command_timeout(
             "write_point",
@@ -6707,6 +6811,44 @@ pub(crate) mod provisioning_fault_injection_tests {
                 test_complete_evidence(),
             )
             .map_err(|_| "test admission failed")
+        }
+
+        fn point_command_admission(
+            &self,
+            request: &PointCommandAdmissionRequest,
+        ) -> Result<PointCommandAdmissionContext, &'static str> {
+            let data_type = match request.value {
+                CommandValue::Boolean(_) => PointDataType::Boolean,
+                CommandValue::Signed(_) => PointDataType::Signed,
+                CommandValue::Unsigned(_) => PointDataType::Unsigned,
+                CommandValue::Number(_) => PointDataType::Number,
+            };
+            Ok(PointCommandAdmissionContext {
+                lease: AccessLease {
+                    lease_id: request.lease_id.clone(),
+                    principal_id: "test-host-control".into(),
+                    station_id: request.station_id.clone(),
+                    point_scope: [request.point_id.clone()].into_iter().collect(),
+                    operations: [CommandOperation::Write].into_iter().collect(),
+                    expires_at_ns: request.deadline_ns,
+                    revoked: false,
+                },
+                arbitration: ArbitrationSnapshot {
+                    active_generation: request.generation,
+                    active_fencing_epoch: request.fencing_epoch,
+                    owner: None,
+                },
+                point: PointContract {
+                    data_type,
+                    writable: true,
+                    quality_good: true,
+                    fresh: true,
+                    interlocks_permissive: true,
+                    minimum: None,
+                    maximum: None,
+                },
+                trusted_priority: CommandPriority::Operator,
+            })
         }
     }
 
