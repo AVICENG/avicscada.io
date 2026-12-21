@@ -48,7 +48,7 @@ use avic_engineering_core::bacnet_server_cov::{
 use avic_engineering_core::bacnet_server_cov_publish::{
     acknowledge_cov_delivery, evaluate_cov_change, BacnetCovDeliveryLease, BacnetCovDeliveryQueue,
     BacnetCovPublishError, BacnetCovPublisherStateTable, BacnetCovQueueError,
-    BacnetCovSourceSnapshot,
+    BacnetCovSettlement, BacnetCovSourceSnapshot,
 };
 use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryBufferStatus, BacnetHistoryError, BacnetHistoryReadRangeAck,
@@ -1863,6 +1863,15 @@ impl StationRuntime {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
         self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        if let Some((generation, settlement)) =
+            self.bacnet_cov_delivery_queue.terminal_outcome(delivery_id)
+        {
+            return if generation == self.generation && settlement == BacnetCovSettlement::Complete {
+                Ok(())
+            } else {
+                Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))
+            };
+        }
         let candidate = self
             .bacnet_cov_delivery_queue
             .candidate_for_delivery(delivery_id)
@@ -1894,6 +1903,15 @@ impl StationRuntime {
             return Err(StationCovError::InvalidRuntimeState(self.state));
         }
         self.bacnet_cov_last_monotonic_ms = now_monotonic_ms;
+        if let Some((generation, settlement)) =
+            self.bacnet_cov_delivery_queue.terminal_outcome(delivery_id)
+        {
+            return if generation == self.generation && settlement == BacnetCovSettlement::Failed {
+                Ok(())
+            } else {
+                Err(StationCovError::Queue(BacnetCovQueueError::StaleCandidate))
+            };
+        }
         self.bacnet_cov_delivery_queue
             .return_failed(delivery_id, now_monotonic_ms)
             .ok_or(StationCovError::Queue(BacnetCovQueueError::Full))?;
