@@ -181,7 +181,7 @@ static void test_decode_rejects_malformed_frames(void) {
           == AVIC_WORKER_FRAME_UNKNOWN_KIND);
 }
 
-static void test_bacnet_server_rpc_frame_kinds(void) {
+static void test_application_rpc_extension_frame_kinds(void) {
     const uint8_t payload[] = { '{', '}' };
     uint8_t frame[AVIC_WORKER_HEADER_SIZE + sizeof(payload)];
     size_t written = 0;
