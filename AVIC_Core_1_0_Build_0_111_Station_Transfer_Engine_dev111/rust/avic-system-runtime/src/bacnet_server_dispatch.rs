@@ -1218,6 +1218,29 @@ fn dispatch_device_handler(
                 BacnetReinitializeOperation::EndRestore => "device_restore_end",
                 BacnetReinitializeOperation::AbortRestore => "device_restore_abort",
             };
+            // Niagara checks the BACnet export license before password validation.
+            let export_authorization = BacnetDeviceAuthorization {
+                generation: runtime.generation(),
+                principal_id: principal.principal_id.clone(),
+                peer_id: peer_id.clone(),
+                operation: operation_name.to_owned(),
+                requires_indefinite_grant: false,
+                requires_export_license: true,
+                requires_reinitialize_allowed: false,
+                requires_communication_enabled: false,
+                requires_operational_device: false,
+            };
+            if let Err(reason) = (handler.authorize)(principal, &export_authorization) {
+                let event =
+                    device_audit_event(request, principal, operation_name, "denied", reason);
+                if (handler.commit)(&handler.state, &event, None).is_err() {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 5,
+                    error_code: 45,
+                });
+            }
             let password_result = (handler.verify_password)(principal, password.as_deref());
             if let Some(secret) = password.as_mut() {
                 secret.zeroize();
@@ -1229,8 +1252,31 @@ fn dispatch_device_handler(
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 }
                 return response(BacnetServerRpcOutcome::Error {
-                    error_class: 2,
+                    error_class: 4,
                     error_code: 26,
+                });
+            }
+            // Niagara checks ReinitializeAllowed only after password validation.
+            let reinitialize_authorization = BacnetDeviceAuthorization {
+                generation: runtime.generation(),
+                principal_id: principal.principal_id.clone(),
+                peer_id: peer_id.clone(),
+                operation: operation_name.to_owned(),
+                requires_indefinite_grant: false,
+                requires_export_license: false,
+                requires_reinitialize_allowed: true,
+                requires_communication_enabled: false,
+                requires_operational_device: false,
+            };
+            if let Err(reason) = (handler.authorize)(principal, &reinitialize_authorization) {
+                let event =
+                    device_audit_event(request, principal, operation_name, "denied", reason);
+                if (handler.commit)(&handler.state, &event, None).is_err() {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 5,
+                    error_code: 29,
                 });
             }
             let reinitialize = handler.state.reinitialize_with_warm_restart_support(
@@ -1241,7 +1287,12 @@ fn dispatch_device_handler(
                 },
                 operation,
                 handler.warm_restart_supported,
-                |authorization| (handler.authorize)(principal, authorization),
+                |authorization| {
+                    let mut remaining = authorization.clone();
+                    remaining.requires_export_license = false;
+                    remaining.requires_reinitialize_allowed = false;
+                    (handler.authorize)(principal, &remaining)
+                },
                 |event| {
                     audit_event = Some(event.clone());
                     Ok(())
