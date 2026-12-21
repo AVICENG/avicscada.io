@@ -8390,8 +8390,6 @@ mod tests {
     }
 }
 
-
-
 #[cfg(all(test, unix))]
 mod real_http_e2e {
     use super::tests::fixture_router_with_protocol_for_e2e;
