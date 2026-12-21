@@ -41,7 +41,6 @@ use crate::worker_ingress::TrustedWorkerIngressBinding;
 use avic_engineering_core::bacnet_manager_contract::{
     NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
 };
-use avic_engineering_core::bacnet_server_device::BacnetDeviceCommunicationState;
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovError, BacnetCovSubscribeRequest, BacnetCovSubscriber, BacnetCovSubscription,
     BacnetCovSubscriptionTable,
@@ -51,6 +50,7 @@ use avic_engineering_core::bacnet_server_cov_publish::{
     BacnetCovPublishError, BacnetCovPublisherStateTable, BacnetCovQueueError, BacnetCovSettlement,
     BacnetCovSourceSnapshot,
 };
+use avic_engineering_core::bacnet_server_device::BacnetDeviceCommunicationState;
 use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryBufferStatus, BacnetHistoryError, BacnetHistoryReadRangeAck,
     BacnetHistoryReadRangeRequest, BacnetHistoryRuntimeTable, BacnetHistorySample,
@@ -486,10 +486,7 @@ impl StationRuntime {
 
     /// Apply the durable DeviceHandler communication state to Station acquisition.
     /// The DeviceHandler dispatcher calls this only after its state + audit commit.
-    pub fn set_bacnet_device_communication_state(
-        &mut self,
-        state: BacnetDeviceCommunicationState,
-    ) {
+    pub fn set_bacnet_device_communication_state(&mut self, state: BacnetDeviceCommunicationState) {
         self.bacnet_device_communication = state;
     }
 
@@ -4006,8 +4003,12 @@ mod tests {
                 until_unix_ms: Some(60_000),
             },
         );
-        assert!(runtime.bacnet_device_communication_state().permits_communication());
-        assert!(!runtime.bacnet_device_communication_state().permits_initiation());
+        assert!(runtime
+            .bacnet_device_communication_state()
+            .permits_communication());
+        assert!(!runtime
+            .bacnet_device_communication_state()
+            .permits_initiation());
         assert!(runtime.take_due_bacnet_poll_lists(0).unwrap().is_empty());
 
         runtime.set_bacnet_device_communication_state(BacnetDeviceCommunicationState::Enabled);

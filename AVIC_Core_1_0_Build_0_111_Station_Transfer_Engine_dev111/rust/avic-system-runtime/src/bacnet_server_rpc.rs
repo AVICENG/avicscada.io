@@ -153,7 +153,6 @@ pub struct BacnetServerRpcRequest {
     pub decoded_request: Value,
 }
 
-
 impl std::fmt::Debug for BacnetServerRpcRequest {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut decoded_request = self.decoded_request.clone();
