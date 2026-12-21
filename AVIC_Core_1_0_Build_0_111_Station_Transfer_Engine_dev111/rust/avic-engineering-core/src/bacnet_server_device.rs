@@ -466,15 +466,15 @@ mod tests {
             }, 0, allow, audit,
         ).unwrap();
 
-        // Cold/warm restart is not blocked by DCC's communication-execution gate.
-        assert_eq!(
-            state.reinitialize(11, "admin", "udp:peer", BacnetReinitializeOperation::ColdStart, allow, audit),
-            Ok(BacnetDeviceIntent::ColdRestart)
-        );
         // StartBackup is blocked while BACnet communication execution is disabled.
         assert_eq!(
             state.reinitialize(11, "admin", "udp:peer", BacnetReinitializeOperation::StartBackup, allow, audit),
             Err(BacnetDeviceHandlerError::CommunicationDisabled)
+        );
+        // Cold/warm restart is not blocked by DCC's communication-execution gate.
+        assert_eq!(
+            state.reinitialize(11, "admin", "udp:peer", BacnetReinitializeOperation::ColdStart, allow, audit),
+            Ok(BacnetDeviceIntent::ColdRestart)
         );
     }
 
