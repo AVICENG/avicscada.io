@@ -188,6 +188,7 @@ pub struct PointCommandAdmissionRequest {
     pub project_id: String,
     pub station_id: String,
     pub driver_instance_id: String,
+    pub principal_id: String,
     pub worker_id: String,
     pub artifact_id: String,
     pub lease_id: String,
@@ -1837,6 +1838,7 @@ pub enum HostControlOperation {
         project_id: String,
         station_id: String,
         driver_instance_id: String,
+        principal_id: String,
         point_id: String,
         device_instance: u64,
         object_type: u64,
@@ -2303,6 +2305,7 @@ fn run_bacnet_point_write_command(
         project_id: project_id.to_owned(),
         station_id: station_id.to_owned(),
         driver_instance_id: driver_instance_id.to_owned(),
+        principal_id: principal_id.to_owned(),
         worker_id: worker_id.clone(),
         artifact_id: manifest.manifest_id.clone(),
         lease_id: active.session_id.clone(),
@@ -2324,7 +2327,7 @@ fn run_bacnet_point_write_command(
         .map_err(|_| "bacnet_point_command_admission_unavailable")?;
     let command_request = CommandRequest {
         command_id: request_id.to_owned(),
-        principal_id: admission.lease.principal_id.clone(),
+        principal_id: principal_id.to_owned(),
         station_id: station_id.to_owned(),
         point_id: point_id.to_owned(),
         operation: CommandOperation::Write,
@@ -4033,12 +4036,13 @@ impl HostControlRequest {
             }
             "write_bacnet_point"
                 if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 13
+                    && payload.len() == 14
                     && [
                         "installation_id",
                         "project_id",
                         "station_id",
                         "driver_instance_id",
+                        "principal_id",
                         "point_id",
                         "device_instance",
                         "object_type",
@@ -4115,6 +4119,7 @@ impl HostControlRequest {
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
                     driver_instance_id: identifier("driver_instance_id")?,
+                    principal_id: identifier("principal_id")?,
                     point_id: identifier("point_id")?,
                     device_instance,
                     object_type,
@@ -6828,7 +6833,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             Ok(PointCommandAdmissionContext {
                 lease: AccessLease {
                     lease_id: request.lease_id.clone(),
-                    principal_id: "test-host-control".into(),
+                    principal_id: request.principal_id.clone(),
                     station_id: request.station_id.clone(),
                     point_scope: [request.point_id.clone()].into_iter().collect(),
                     operations: [CommandOperation::Write].into_iter().collect(),
