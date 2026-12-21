@@ -330,7 +330,7 @@ mod linux_tests {
     use crate::station_control_uds::{StationControlUdsConfig, StationUdsPeerPolicy};
     use crate::station_deployment_identity::StationDeploymentIdentity;
     use std::sync::Arc;
-    fn test_runtime() -> StationRuntime {
+    fn test_runtime_prepared() -> StationRuntime {
         let points = vec!["test.point".to_owned()];
         let digest = "a".repeat(64);
         let identity = StationDeploymentIdentity::from_verified_manifest_set(
@@ -350,7 +350,11 @@ mod linux_tests {
         let identity = identity
             .with_verified_station_artifact_id(&format!("sta-{}", "a".repeat(64)))
             .unwrap();
-        let mut runtime = StationRuntime::new_with_deployment_identity(identity).unwrap();
+        StationRuntime::new_with_deployment_identity(identity).unwrap()
+    }
+
+    fn test_runtime() -> StationRuntime {
+        let mut runtime = test_runtime_prepared();
         runtime.start().unwrap();
         runtime
     }
@@ -431,7 +435,7 @@ mod linux_tests {
         };
         let observed = Arc::new(AtomicBool::new(false));
         let node = StationRuntimeNode::start_uds_with_cov_journal_and_bacnet_server_dispatcher(
-            test_runtime(),
+            test_runtime_prepared(),
             StationMonotonicClock::new(),
             config,
             directory.join("cov-delivery.journal"),
