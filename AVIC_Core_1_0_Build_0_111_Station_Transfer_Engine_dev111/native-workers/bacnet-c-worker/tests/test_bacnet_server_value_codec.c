@@ -242,6 +242,14 @@ static int test_schedule_exception_and_target_reference(void)
 static int test_reject_invalid_typed_values(void)
 {
     uint8_t buffer[MAX_APDU];
+    BACNET_APPLICATION_DATA_VALUE decoded = { 0 };
+    int null_length = encode_json(
+        "{\\"kind\\":\\"null\\",\\"value\\":null}",
+        buffer, sizeof(buffer));
+    CHECK(null_length > 0);
+    CHECK(bacapp_decode_application_data(
+        buffer, (uint32_t)null_length, &decoded) == null_length);
+    CHECK(decoded.tag == BACNET_APPLICATION_TAG_NULL);
     CHECK(encode_json(
         "{\"kind\":\"date_time\",\"value\":{"
         "\"date\":{\"year\":256,\"month\":1,\"day\":1,\"weekday\":1},"
