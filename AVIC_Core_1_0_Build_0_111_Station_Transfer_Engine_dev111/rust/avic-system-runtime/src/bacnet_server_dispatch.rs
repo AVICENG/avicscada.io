@@ -697,11 +697,6 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 }
                 return match read_file(&self.device, &snapshot, file_request) {
                     Ok(ack) => {
-                        if let Some(handler) = self.device_handler.as_mut() {
-                            if note_backup_file_communication(handler, request, &principal).is_err() {
-                                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
-                            }
-                        }
                         match serde_json::to_value(ack) {
                             Ok(value) => response(BacnetServerRpcOutcome::Ack {
                                 encoded_value: value,
@@ -738,6 +733,13 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     || snapshot.binding.generation != runtime.generation()
                 {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
+                // Niagara updates backup communication after resolving the
+                // configured File object and before validating access/range.
+                if let Some(handler) = self.device_handler.as_mut() {
+                    if note_backup_file_communication(handler, request, &principal).is_err() {
+                        return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                    }
                 }
                 let file_request = match apdu_request {
                     AtomicWriteFileApduRequest::Stream {
@@ -814,11 +816,6 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 };
                 *current = committed.descriptor.clone();
-                if let Some(handler) = self.device_handler.as_mut() {
-                    if note_backup_file_communication(handler, request, &principal).is_err() {
-                        return response(BacnetServerRpcOutcome::Abort { reason: 0 });
-                    }
-                }
                 let ack = serde_json::json!({
                     "object": object,
                     "file_start_position": start_position,
