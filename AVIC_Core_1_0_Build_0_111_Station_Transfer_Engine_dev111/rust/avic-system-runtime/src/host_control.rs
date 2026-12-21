@@ -5538,7 +5538,7 @@ impl HostControlRequest {
                                                                 });
                                                                 if valid {
                                                                     match stamp_discovery_observation_origin(observations, device_origin) {
-                                                                        Ok(trusted_observations) => {
+                                                                        Ok(trusted_observations) => (|| {
                                                                             let sink = provisioning_deps
                                                                                 .and_then(|deps| deps.discovery_sink.as_deref())
                                                                                 .ok_or("discovery_persistence_unavailable")?;
@@ -5564,7 +5564,7 @@ impl HostControlRequest {
                                                                                 "observations": trusted_observations,
                                                                                 "persisted_observations": typed_observations.len()
                                                                             }))
-                                                                        },
+                                                                        })(),
 Err(error) => Err(error),
                                                                     }
                                                                 } else {
