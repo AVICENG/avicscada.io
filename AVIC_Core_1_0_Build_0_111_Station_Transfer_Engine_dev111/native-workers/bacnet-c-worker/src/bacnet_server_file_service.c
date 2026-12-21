@@ -257,6 +257,52 @@ static void handler_read_range_rust(
 #include "bacnet/bacstr.h"
 
 
+/* Decode the concrete Rust BacnetServerServiceAck::ReadProperty envelope.
+ * Keep accepting the former compact {value:{kind,value}} fixture shape while
+ * validating object/property/array identity on the production envelope. */
+static json_t *read_property_ack_value(
+    const json_t *encoded,
+    const BACNET_READ_PROPERTY_DATA *request)
+{
+    json_t *service_ack, *ack, *object, *object_type, *instance;
+    json_t *property_id, *array_index, *value;
+
+    if (!json_is_object((json_t *)encoded) || !request) return NULL;
+    service_ack = json_object_get((json_t *)encoded, "service_ack");
+    ack = json_object_get((json_t *)encoded, "value");
+
+    if (!json_is_string(service_ack)) {
+        /* Backward-compatible compact value used by older transport fixtures. */
+        return json_is_object(ack) &&
+            json_is_string(json_object_get(ack, "kind")) ? ack : NULL;
+    }
+    if (strcmp(json_string_value(service_ack), "read_property") != 0 ||
+        !json_is_object(ack)) return NULL;
+
+    object = json_object_get(ack, "object");
+    object_type = json_is_object(object)
+        ? json_object_get(object, "object_type") : NULL;
+    instance = json_is_object(object)
+        ? json_object_get(object, "instance") : NULL;
+    property_id = json_object_get(ack, "property_id");
+    array_index = json_object_get(ack, "array_index");
+    value = json_object_get(ack, "value");
+
+    if (!json_is_integer(object_type) ||
+        json_integer_value(object_type) != (json_int_t)request->object_type ||
+        !json_is_integer(instance) ||
+        json_integer_value(instance) != (json_int_t)request->object_instance ||
+        !json_is_integer(property_id) ||
+        json_integer_value(property_id) != (json_int_t)request->object_property ||
+        (request->array_index == BACNET_ARRAY_ALL
+            ? !json_is_null(array_index)
+            : (!json_is_integer(array_index) ||
+               json_integer_value(array_index) != (json_int_t)request->array_index)) ||
+        !json_is_object(value) ||
+        !json_is_string(json_object_get(value, "kind"))) return NULL;
+    return value;
+}
+
 static void handler_read_property_rust(
     uint8_t *service_request, uint16_t service_length,
     BACNET_ADDRESS *source, BACNET_CONFIRMED_SERVICE_DATA *service_data)
@@ -326,7 +372,7 @@ static void handler_read_property_rust(
                 json_is_integer(field) ? (uint8_t)json_integer_value(field) : REJECT_REASON_OTHER);
         } else if (json_is_string(outcome) && strcmp(json_string_value(outcome), "ack") == 0) {
             encoded = json_object_get(response, "encoded_value");
-            value = encoded ? json_object_get(encoded, "value") : NULL;
+            value = read_property_ack_value(encoded, &request);
             apdu_length = rp_ack_encode_apdu_init(apdu, service_data->invoke_id, &request);
             if (apdu_length > 0 && (size_t)apdu_length < sizeof(apdu)) {
                 request.application_data = apdu + apdu_length;
