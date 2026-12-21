@@ -1866,14 +1866,12 @@ static int schedule_kind_from_typed_value(
 
 static json_t *read_schedule_wire_property(
     const discovery_entry_t *entry, uint32_t object_type,
-    uint32_t object_instance, uint32_t property_id, unsigned timeout_ms,
+    uint32_t object_instance, uint32_t property_id,
+    BACNET_ARRAY_INDEX array_index, unsigned timeout_ms,
     avic_bacnet_schedule_kind_t schedule_kind)
 {
     uint8_t raw[MAX_VALUE_BYTES];
     size_t raw_length = 0u;
-    BACNET_ARRAY_INDEX array_index = property_id == PROP_WEEKLY_SCHEDULE
-        || property_id == PROP_EFFECTIVE_PERIOD
-        ? BACNET_ARRAY_ALL : BACNET_ARRAY_ALL;
     if (!read_object_property_raw(entry, object_type, object_instance,
             property_id, array_index, timeout_ms,
             raw, sizeof(raw), &raw_length)) return NULL;
@@ -1884,6 +1882,10 @@ static json_t *read_schedule_wire_property(
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_EFFECTIVE_PERIOD) {
         return avic_bacnet_decode_effective_period(raw, raw_length);
+    }
+    if (object_type == OBJECT_SCHEDULE &&
+        property_id == PROP_EXCEPTION_SCHEDULE) {
+        return avic_bacnet_decode_exception_schedule(raw, raw_length, schedule_kind);
     }
     if (object_type == OBJECT_CALENDAR && property_id == PROP_DATE_LIST) {
         return avic_bacnet_decode_calendar_date_list(raw, raw_length);
