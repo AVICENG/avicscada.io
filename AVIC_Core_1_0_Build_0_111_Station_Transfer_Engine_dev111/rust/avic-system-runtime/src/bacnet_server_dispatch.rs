@@ -489,13 +489,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 outcome: "accepted".to_owned(),
                 reason: "DCC duration elapsed; communications re-enabled".to_owned(),
             };
-            if (handler.commit)(
-                &handler.state,
-                &event,
-                None,
-            )
-            .is_err()
-            {
+            if (handler.commit)(&handler.state, &event, None).is_err() {
                 handler.state = previous;
             }
         }
@@ -1744,10 +1738,7 @@ mod tests {
             .permits_initiation());
         let commits = commits.lock().unwrap();
         assert_eq!(commits.len(), 1);
-        assert_eq!(
-            commits[0].2,
-            None
-        );
+        assert_eq!(commits[0].2, None);
         assert_eq!(commits[0].1, "device_communication_disable_initiation");
     }
 
