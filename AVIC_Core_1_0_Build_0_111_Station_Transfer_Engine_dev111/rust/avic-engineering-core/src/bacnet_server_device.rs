@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const BACNET_DCC_MAX_DURATION_MINUTES: u16 = 24 * 60;
+pub const BACNET_DCC_MAX_DURATION_MINUTES: u16 = u16::MAX;
 pub const BACNET_DEVICE_REASON_MAX_BYTES: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +78,7 @@ pub enum BacnetReinitializeOperation {
     EndBackup = 3,
     StartRestore = 4,
     EndRestore = 5,
+    AbortRestore = 6,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +103,7 @@ pub enum BacnetDeviceIntent {
     FinishBackup,
     BeginRestore,
     FinishRestore,
+    AbortRestore,
     ColdRestart,
     WarmRestart,
 }
@@ -171,17 +173,15 @@ impl BacnetDeviceHandlerState {
     {
         self.check_generation(generation)?;
         validate_identity(principal_id, peer_id)?;
-        if let Some(duration) = request.duration_minutes {
-            if duration == 0 || duration > BACNET_DCC_MAX_DURATION_MINUTES {
-                return Err(BacnetDeviceHandlerError::InvalidDuration);
-            }
-        }
-        if request.mode == BacnetDeviceCommunicationMode::Enable && request.duration_minutes.is_some() {
-            return Err(BacnetDeviceHandlerError::DurationNotAllowedForEnable);
+        if request.duration_minutes.is_some_and(|duration| duration > BACNET_DCC_MAX_DURATION_MINUTES) {
+            return Err(BacnetDeviceHandlerError::InvalidDuration);
         }
 
+        // Niagara distinguishes an omitted duration from a supplied zero
+        // duration, but both are indefinite. A positive duration schedules
+        // re-enable; Enable always cancels the existing ticket.
         let indefinite = request.mode != BacnetDeviceCommunicationMode::Enable
-            && request.duration_minutes.is_none();
+            && request.duration_minutes.is_none_or(|duration| duration == 0);
         let authorization = BacnetDeviceAuthorization {
             generation,
             principal_id: principal_id.to_owned(),
@@ -192,13 +192,21 @@ impl BacnetDeviceHandlerState {
                 BacnetDeviceCommunicationMode::DisableInitiation => "device_communication_disable_initiation",
             }.to_owned(),
             requires_indefinite_grant: indefinite,
+            requires_export_license: false,
+            requires_reinitialize_allowed: false,
+            requires_communication_enabled: false,
+            requires_operational_device: false,
         };
         authorize(&authorization).map_err(BacnetDeviceHandlerError::Unauthorized)?;
 
-        let deadline = request.duration_minutes
-            .map(|minutes| now_unix_ms.checked_add(u64::from(minutes) * 60_000)
-                .ok_or(BacnetDeviceHandlerError::InvalidDuration))
-            .transpose()?;
+        let deadline = if request.mode == BacnetDeviceCommunicationMode::Enable {
+            None
+        } else {
+            request.duration_minutes.filter(|minutes| *minutes > 0)
+                .map(|minutes| now_unix_ms.checked_add(u64::from(minutes) * 60_000)
+                    .ok_or(BacnetDeviceHandlerError::InvalidDuration))
+                .transpose()?
+        };
         let next = match request.mode {
             BacnetDeviceCommunicationMode::Enable => BacnetDeviceCommunicationState::Enabled,
             BacnetDeviceCommunicationMode::Disable => BacnetDeviceCommunicationState::Disabled { until_unix_ms: deadline },
@@ -243,6 +251,7 @@ impl BacnetDeviceHandlerState {
             BacnetReinitializeOperation::EndBackup => "device_backup_end",
             BacnetReinitializeOperation::StartRestore => "device_restore_start",
             BacnetReinitializeOperation::EndRestore => "device_restore_end",
+            BacnetReinitializeOperation::AbortRestore => "device_restore_abort",
         };
         let authorization = BacnetDeviceAuthorization {
             generation,
@@ -250,6 +259,20 @@ impl BacnetDeviceHandlerState {
             peer_id: peer_id.to_owned(),
             operation: operation_name.to_owned(),
             requires_indefinite_grant: false,
+            requires_export_license: true,
+            requires_reinitialize_allowed: true,
+            requires_communication_enabled: matches!(
+                operation,
+                BacnetReinitializeOperation::StartBackup
+                    | BacnetReinitializeOperation::StartRestore
+                    | BacnetReinitializeOperation::EndRestore
+                    | BacnetReinitializeOperation::AbortRestore
+            ),
+            requires_operational_device: matches!(
+                operation,
+                BacnetReinitializeOperation::StartBackup
+                    | BacnetReinitializeOperation::StartRestore
+            ),
         };
         authorize(&authorization).map_err(BacnetDeviceHandlerError::Unauthorized)?;
 
@@ -258,15 +281,21 @@ impl BacnetDeviceHandlerState {
                 BacnetBackupRestorePhase::BackupStarted { principal_id: principal_id.to_owned(), peer_id: peer_id.to_owned(), generation },
                 BacnetDeviceIntent::BeginBackup,
             ),
-            (BacnetBackupRestorePhase::BackupStarted { generation: active, .. }, BacnetReinitializeOperation::EndBackup) if *active == generation => (
+            (BacnetBackupRestorePhase::BackupStarted { principal_id: owner, peer_id: owner_peer, generation: active }, BacnetReinitializeOperation::EndBackup)
+                if *active == generation && owner == principal_id && owner_peer == peer_id => (
                 BacnetBackupRestorePhase::Idle, BacnetDeviceIntent::FinishBackup,
             ),
             (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::StartRestore) => (
                 BacnetBackupRestorePhase::RestoreStarted { principal_id: principal_id.to_owned(), peer_id: peer_id.to_owned(), generation },
                 BacnetDeviceIntent::BeginRestore,
             ),
-            (BacnetBackupRestorePhase::RestoreStarted { generation: active, .. }, BacnetReinitializeOperation::EndRestore) if *active == generation => (
+            (BacnetBackupRestorePhase::RestoreStarted { principal_id: owner, peer_id: owner_peer, generation: active }, BacnetReinitializeOperation::EndRestore)
+                if *active == generation && owner == principal_id && owner_peer == peer_id => (
                 BacnetBackupRestorePhase::Idle, BacnetDeviceIntent::FinishRestore,
+            ),
+            (BacnetBackupRestorePhase::RestoreStarted { principal_id: owner, peer_id: owner_peer, generation: active }, BacnetReinitializeOperation::AbortRestore)
+                if *active == generation && owner == principal_id && owner_peer == peer_id => (
+                BacnetBackupRestorePhase::Idle, BacnetDeviceIntent::AbortRestore,
             ),
             (BacnetBackupRestorePhase::Idle, BacnetReinitializeOperation::ColdStart) => (
                 BacnetBackupRestorePhase::Idle, BacnetDeviceIntent::ColdRestart,
@@ -313,6 +342,10 @@ pub struct BacnetDeviceAuthorization {
     pub peer_id: String,
     pub operation: String,
     pub requires_indefinite_grant: bool,
+    pub requires_export_license: bool,
+    pub requires_reinitialize_allowed: bool,
+    pub requires_communication_enabled: bool,
+    pub requires_operational_device: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
