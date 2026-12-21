@@ -619,6 +619,8 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             }
             BacnetServerRpcService::SubscribeCov => unreachable!("handled above"),
             BacnetServerRpcService::SubscribeCovProperty => unreachable!("handled above"),
+            BacnetServerRpcService::DeviceCommunicationControl => unreachable!("handled above"),
+            BacnetServerRpcService::ReinitializeDevice => unreachable!("handled above"),
             BacnetServerRpcService::AtomicWriteFile => {
                 let apdu_request = match serde_json::from_value::<AtomicWriteFileApduRequest>(
                     request.decoded_request.clone(),
@@ -982,9 +984,9 @@ fn dispatch_device_handler(
     };
     let previous = handler.state.clone();
     let mut audit_event = None;
-    let transition;
+    let transition: Result<(), BacnetDeviceHandlerError>;
     let operation_name;
-    let intent;
+    let intent: Option<BacnetDeviceIntent>;
     match request.service {
         BacnetServerRpcService::DeviceCommunicationControl => {
             let decoded = match serde_json::from_value::<DeviceCommunicationControlApduRequest>(
@@ -1058,7 +1060,7 @@ fn dispatch_device_handler(
                     error_code: 26,
                 });
             }
-            transition = handler.state.reinitialize(
+            let reinitialize = handler.state.reinitialize(
                 BacnetDeviceRequestContext {
                     generation: runtime.generation(),
                     principal_id: &principal.principal_id,
@@ -1071,7 +1073,8 @@ fn dispatch_device_handler(
                     Ok(())
                 },
             );
-            intent = transition.as_ref().ok().cloned();
+            intent = reinitialize.as_ref().ok().cloned();
+            transition = reinitialize.map(|_| ());
         }
         _ => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
     }
