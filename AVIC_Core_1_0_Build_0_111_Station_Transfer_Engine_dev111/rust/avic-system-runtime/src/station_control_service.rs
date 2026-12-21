@@ -1904,8 +1904,7 @@ mod tests {
             BacnetServerDevice, BacnetServerExportFolderTable, BacnetServerFileDescriptorTable,
         };
         use avic_engineering_core::bacnet_server_device::{
-            BacnetDeviceCommunicationState, BacnetDeviceHandlerState,
-            BacnetDeviceIntent,
+            BacnetDeviceCommunicationState, BacnetDeviceHandlerState, BacnetDeviceIntent,
         };
         use avic_engineering_core::bacnet_server_events::{
             BacnetEventEnrollmentTable, BacnetNotificationClassTable,
@@ -2000,11 +1999,10 @@ mod tests {
                 }
             },
             move |state, event, intent| {
-                committed.lock().unwrap().push((
-                    state.clone(),
-                    event.clone(),
-                    intent,
-                ));
+                committed
+                    .lock()
+                    .unwrap()
+                    .push((state.clone(), event.clone(), intent));
                 Ok(())
             },
             || Ok(1_000),
@@ -2024,9 +2022,7 @@ mod tests {
                 .unwrap();
 
         crate::host_control::StationRuntimeControlClient::prepare_binding(
-            &adapter,
-            descriptor,
-            verified,
+            &adapter, descriptor, verified,
         )
         .unwrap();
         crate::host_control::StationRuntimeControlClient::worker_ready(
@@ -2067,7 +2063,10 @@ mod tests {
             .dispatch_bacnet_server_rpc(request, binding, Duration::from_secs(2))
             .unwrap();
 
-        assert!(matches!(response.outcome, BacnetServerRpcOutcome::Ack { .. }));
+        assert!(matches!(
+            response.outcome,
+            BacnetServerRpcOutcome::Ack { .. }
+        ));
         let commits = commits.lock().unwrap();
         assert_eq!(commits.len(), 1);
         assert_eq!(
