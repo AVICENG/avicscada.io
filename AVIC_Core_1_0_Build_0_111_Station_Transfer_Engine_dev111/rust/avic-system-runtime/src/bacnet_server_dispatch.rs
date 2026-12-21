@@ -1085,8 +1085,11 @@ fn note_backup_file_communication(
     let Some(object) = backup_file_object(request) else {
         return Ok(());
     };
-    if handler.state.backup_file_id != Some(object)
-        || matches!(handler.state.backup_restore, BacnetBackupRestorePhase::Idle)
+    if handler.state.backup_file_id.as_ref() != Some(&object)
+        || matches!(
+            &handler.state.backup_restore,
+            &BacnetBackupRestorePhase::Idle
+        )
     {
         return Ok(());
     }
