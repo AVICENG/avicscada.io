@@ -421,19 +421,29 @@ mod tests {
     fn rejects_null_value_on_write_and_scalar_value_on_relinquish() {
         let (mut request, mut lease, arbitration, point) = fixture();
         request.value = CommandValue::Null;
-        assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10)
-                .unwrap_err().reason,
-            AdmissionDenial::DataTypeMismatch
-        );
+        let denied = admit_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .unwrap_err();
+        assert_eq!(denied.reason, AdmissionDenial::DataTypeMismatch);
         request.operation = CommandOperation::Relinquish;
         request.value = CommandValue::Boolean(false);
         lease.operations.insert(CommandOperation::Relinquish);
-        assert_eq!(
-            admit_command(&request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10)
-                .unwrap_err().reason,
-            AdmissionDenial::DataTypeMismatch
-        );
+        let denied = admit_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .unwrap_err();
+        assert_eq!(denied.reason, AdmissionDenial::DataTypeMismatch);
     }
 
     #[test]
