@@ -42,6 +42,9 @@ jobs:
 
       - name: Install Clang and native dependencies
         run: |
+          # GitHub-hosted images may carry an unrelated Microsoft apt source that
+          # intermittently returns 403. BACnet CI uses only Ubuntu packages here.
+          sudo grep -lR 'packages.microsoft.com' /etc/apt/sources.list.d /etc/apt/sources.list 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libjansson-dev uuid-dev
 
@@ -81,6 +84,9 @@ jobs:
       - name: Install Linux native dependencies
         if: runner.os == 'Linux'
         run: |
+          # GitHub-hosted images may carry an unrelated Microsoft apt source that
+          # intermittently returns 403. BACnet CI uses only Ubuntu packages here.
+          sudo grep -lR 'packages.microsoft.com' /etc/apt/sources.list.d /etc/apt/sources.list 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config libjansson-dev uuid-dev iproute2
 
