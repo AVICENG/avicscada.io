@@ -665,7 +665,7 @@ try {
     object_instance: arrayPoint.object_instance,
     property_id: 85,
     array_index: 4294967295,
-    priority: 16,
+    priority: 8,
     value: { kind: "real", value: 27.5 },
     timeout_ms: 10000
   }, 7, 12000);
@@ -677,7 +677,7 @@ try {
       || response.payload?.object_type !== arrayPoint.object_type
       || response.payload?.object_instance !== arrayPoint.object_instance
       || response.payload?.property_id !== 85
-      || response.payload?.priority !== 16
+      || response.payload?.priority !== 8
       || response.payload?.acknowledged !== true
       || writeReadback?.value_type !== "real"
       || Math.abs(Number(writeReadback?.value) - 27.5) > 0.001
