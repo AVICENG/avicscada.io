@@ -90,7 +90,7 @@ ACK подтверждает только атомарное помещение 
 
 ## 8. Обязательная изоляция каналов и проверка каждого драйвера
 
-Общее PointValue schema и общий IPC/Data Plane envelope — это общий контракт, а не одна общая очередь или один общий исполнительный канал для всех драйверов. Все протокольные драйверы, включая KNXnet/IP, являются отдельными C Worker processes и используют C SDK после прохождения admission gate. Для каждого Worker создаётся отдельная аутентифицированная session/channel и отдельная bounded ingress lane; общего исполнительного канала нет. Python DriverManager не владеет протокольными процессами и не содержит Python fallback.
+Общее PointValue schema и общий IPC/Data Plane envelope — нейтральные контракты, а не указание на единый язык реализации драйверов. BACnet/IP и BACnet MS/TP остаются C protocol Workers под управлением Rust Supervisor. Modbus TCP/RTU и все остальные драйверы (включая KNXnet/IP, MQTT, SNMP, OPC UA и Siemens S7) реализуются на Rust; новые C Workers для них не добавляются. C SDK этого раздела предназначен для BACnet Worker, а не для переноса остальных драйверов в C. Для каждого активного драйвера сохраняются отдельные generation/session fences, bounded ingress и изоляция ошибок. Python DriverManager и Python fallback запрещены.
 
 Обязательные правила для каждого Driver Instance / Worker:
 - отдельная аутентифицированная IPC session/channel, привязанная к trusted Worker Registry и OS process identity;
@@ -104,7 +104,7 @@ ACK подтверждает только атомарное помещение 
 
 ### Обязательный Driver Admission Gate — без исключений
 
-Ни один протокольный драйвер (включая BACnet/IP, BACnet MS/TP, Modbus TCP/RTU, KNXnet/IP, MQTT, SNMP, OPC UA, Siemens S7 и любой будущий протокол) не допускается к production enablement, пока для его конкретного отдельного C Worker не пройдены все проверки. Исключений по языку нет: KNXnet/IP — C Worker и проходит тот же C SDK / OS identity / generation / quality / fault-isolation admission gate. Python/xknx legacy path остаётся NON-EXECUTING и не может быть fallback. Для каждого C Worker действует единая acceptance matrix:
+Ни один драйвер не допускается к production enablement без собственного admission и acceptance gate. Для BACnet C Worker обязательны C SDK, OS process identity, generation/session fencing, quality и fault-isolation проверки из этой матрицы. Для Modbus TCP/RTU и остальных Rust-драйверов применяются соответствующие Rust release, security, runtime и protocol tests; создавать для них C Workers ради повторного использования этого SDK запрещено. Существующий legacy KNX C Worker не является целевой архитектурой и не должен расширяться или включаться как production-драйвер; его регрессионный CI не меняет Rust ownership policy. Python/xknx legacy path остаётся NON-EXECUTING и не может быть fallback. Для BACnet C Worker действует следующая acceptance matrix:
 
 1. Registry binding: уникальные Worker ID, Station/Driver Instance binding и source_id; frame identity не считается аутентификацией.
 2. OS isolation: отдельная transport session и проверка OS peer identity / Named Pipe token+ACL.
