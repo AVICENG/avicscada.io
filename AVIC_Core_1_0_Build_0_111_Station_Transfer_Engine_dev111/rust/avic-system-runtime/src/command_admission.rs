@@ -1,10 +1,10 @@
 //! Deterministic, side-effect-free LEASE → ARB → VALID admission primitives.
 //!
 //! This module does not dispatch commands, mutate Point Runtime, or perform
-//! protocol writes. It is the first independently testable layer of the
-//! Command Engine described by ADR_COMMAND_ENGINE_WORKER_DISPATCH_V1_RU.md.
-//! Physical write remains disabled until the separate command channel,
-//! DEVICE_ACK and independent READBACK acceptance gates are implemented.
+//! protocol writes. Host Control invokes these LEASE → ARB → VALID gates before
+//! it reserves a durable command and dispatches through the authenticated
+//! Worker command channel. DEVICE_ACK and independent READBACK are validated
+//! after the protocol worker returns; this module never treats admission as ACK.
 
 use std::collections::BTreeSet;
 
