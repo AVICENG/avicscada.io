@@ -739,11 +739,6 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 }
-                if let Some(handler) = self.device_handler.as_mut() {
-                    if note_backup_file_communication(handler, request, &principal).is_err() {
-                        return response(BacnetServerRpcOutcome::Abort { reason: 0 });
-                    }
-                }
                 let file_request = match apdu_request {
                     AtomicWriteFileApduRequest::Stream {
                         object,
@@ -819,6 +814,11 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 };
                 *current = committed.descriptor.clone();
+                if let Some(handler) = self.device_handler.as_mut() {
+                    if note_backup_file_communication(handler, request, &principal).is_err() {
+                        return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                    }
+                }
                 let ack = serde_json::json!({
                     "object": object,
                     "file_start_position": start_position,
