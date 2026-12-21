@@ -1818,8 +1818,8 @@ function renderNodeDetails(node) {
     if(cached) renderRuntime(host,cached);
     else {const note=document.createElement("p");note.className="notice";note.textContent="Runtime ещё не запрошен. Нажмите «Обновить Runtime». Для чтения необходимы engineering.tree.read и engineering.runtime.read.";host.append(note);}
   }
-  if(node.kind==="driver_instance") {
-    const title=document.createElement("h3"); title.className="section-title"; title.textContent="Driver Interface"; host.append(title);
+  if(node.kind==="driver_instance" || node.kind==="bacnet_network") {
+    const title=document.createElement("h3"); title.className="section-title"; title.textContent=node.kind==="bacnet_network"?"BACnet Network Interface":"Driver Interface"; host.append(title);
     const note=document.createElement("p"); note.className="notice"; note.textContent="Загрузка канонической конфигурации драйвера из Rust Engineering API…"; host.append(note);
     loadDriverInterface(node,host,note);
   }
