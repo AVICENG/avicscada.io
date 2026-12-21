@@ -79,6 +79,19 @@ static int set_password(json_t *payload, BACNET_CHARACTER_STRING *password)
     return 1;
 }
 
+
+static void clear_payload_password(json_t *payload)
+{
+    json_t *value = payload ? json_object_get(payload, "password") : NULL;
+    if (json_is_string(value)) {
+        const char *secret = json_string_value(value);
+        size_t length = json_string_length(value);
+        volatile char *cursor = (volatile char *)(uintptr_t)secret;
+        while (secret && length-- > 0)
+            *cursor++ = 0;
+    }
+}
+
 static int encode_rpc_outcome(
     uint8_t invoke_id,
     uint8_t service_choice,
@@ -166,6 +179,11 @@ static void handle_device_request(
         const char *mode_name;
         decode_status = dcc_decode_service_request(
             service_request, service_length, &dcc_duration_minutes, &dcc_mode, &password);
+        if (decode_status == BACNET_STATUS_REJECT) {
+            response_length = reject_encode_apdu(response_apdu,
+                service_data->invoke_id, REJECT_REASON_PARAMETER_OUT_OF_RANGE);
+            goto send;
+        }
         if (decode_status < 0)
             goto malformed;
         switch (dcc_mode) {
@@ -243,6 +261,7 @@ send:
     if (response_length > 0)
         (void)device_send_response(source, service_data, response_apdu,
             (size_t)response_length);
+    clear_payload_password(payload);
     json_decref(payload);
     json_decref(response);
     memset(&password, 0, sizeof(password));

@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use zeroize::Zeroize;
+use serde_json::Value;
 
 pub const BACNET_SERVER_RPC_SCHEMA_VERSION: u16 = 1;
 pub const BACNET_SERVER_RPC_MAX_DEADLINE_MS: u32 = 30_000;
@@ -132,7 +134,7 @@ pub enum BacnetServerRpcService {
     ReinitializeDevice,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetServerRpcRequest {
     pub schema_version: u16,
@@ -150,6 +152,39 @@ pub struct BacnetServerRpcRequest {
     pub service: BacnetServerRpcService,
     /// Strictly decoded BACnet service fields. Contains no principal or authority.
     pub decoded_request: Value,
+}
+
+
+impl std::fmt::Debug for BacnetServerRpcRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut decoded_request = self.decoded_request.clone();
+        if let Some(Value::String(secret)) = decoded_request.get_mut("password") {
+            secret.zeroize();
+            *secret = "[REDACTED]".to_owned();
+        }
+        formatter
+            .debug_struct("BacnetServerRpcRequest")
+            .field("schema_version", &self.schema_version)
+            .field("rpc_id", &self.rpc_id)
+            .field("invoke_id", &self.invoke_id)
+            .field("transport", &self.transport)
+            .field("source", &self.source)
+            .field("source_port", &self.source_port)
+            .field("station_generation", &self.station_generation)
+            .field("worker_epoch", &self.worker_epoch)
+            .field("deadline_budget_ms", &self.deadline_budget_ms)
+            .field("service", &self.service)
+            .field("decoded_request", &decoded_request)
+            .finish()
+    }
+}
+
+impl Drop for BacnetServerRpcRequest {
+    fn drop(&mut self) {
+        if let Some(Value::String(secret)) = self.decoded_request.get_mut("password") {
+            secret.zeroize();
+        }
+    }
 }
 
 impl BacnetServerRpcRequest {

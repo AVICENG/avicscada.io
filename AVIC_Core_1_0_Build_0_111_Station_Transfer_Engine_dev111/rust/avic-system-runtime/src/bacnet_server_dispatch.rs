@@ -39,6 +39,7 @@ use avic_engineering_core::bacnet_server_write::{
     BacnetWriteAuthorizationRequest, BacnetWritePrincipal,
 };
 use serde::Deserialize;
+use zeroize::Zeroize;
 use serde_json::Value;
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -1011,14 +1012,23 @@ fn dispatch_device_handler(
                 Ok(value) => value,
                 Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
             };
-            operation_name = match decoded.mode {
+            let DeviceCommunicationControlApduRequest {
+                mode,
+                duration_minutes,
+                mut password,
+            } = decoded;
+            operation_name = match mode {
                 BacnetDeviceCommunicationMode::Enable => "device_communication_enable",
                 BacnetDeviceCommunicationMode::Disable => "device_communication_disable",
                 BacnetDeviceCommunicationMode::DisableInitiation => {
                     "device_communication_disable_initiation"
                 }
             };
-            if let Err(reason) = (handler.verify_password)(principal, decoded.password.as_deref()) {
+            let password_result = (handler.verify_password)(principal, password.as_deref());
+            if let Some(secret) = password.as_mut() {
+                secret.zeroize();
+            }
+            if let Err(reason) = password_result {
                 let event =
                     device_audit_event(request, principal, operation_name, "denied", reason);
                 if (handler.commit)(&handler.state, &event, None).is_err() {
@@ -1036,8 +1046,8 @@ fn dispatch_device_handler(
                     peer_id: &peer_id,
                 },
                 BacnetDeviceCommunicationControlRequest {
-                    mode: decoded.mode,
-                    duration_minutes: decoded.duration_minutes,
+                    mode,
+                    duration_minutes,
                 },
                 now,
                 |authorization| (handler.authorize)(principal, authorization),
@@ -1055,7 +1065,11 @@ fn dispatch_device_handler(
                 Ok(value) => value,
                 Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
             };
-            operation_name = match decoded.operation {
+            let ReinitializeDeviceApduRequest {
+                operation,
+                mut password,
+            } = decoded;
+            operation_name = match operation {
                 BacnetReinitializeOperation::ColdStart => "device_cold_restart",
                 BacnetReinitializeOperation::WarmStart => "device_warm_restart",
                 BacnetReinitializeOperation::StartBackup => "device_backup_start",
@@ -1065,7 +1079,11 @@ fn dispatch_device_handler(
                 BacnetReinitializeOperation::AbortRestore => "device_restore_abort",
                 BacnetReinitializeOperation::ActivateChanges => "device_activate_changes",
             };
-            if let Err(reason) = (handler.verify_password)(principal, decoded.password.as_deref()) {
+            let password_result = (handler.verify_password)(principal, password.as_deref());
+            if let Some(secret) = password.as_mut() {
+                secret.zeroize();
+            }
+            if let Err(reason) = password_result {
                 let event =
                     device_audit_event(request, principal, operation_name, "denied", reason);
                 if (handler.commit)(&handler.state, &event, None).is_err() {
@@ -1082,7 +1100,7 @@ fn dispatch_device_handler(
                     principal_id: &principal.principal_id,
                     peer_id: &peer_id,
                 },
-                decoded.operation,
+                operation,
                 |authorization| (handler.authorize)(principal, authorization),
                 |event| {
                     audit_event = Some(event.clone());
