@@ -1864,6 +1864,168 @@ static int schedule_kind_from_typed_value(
     return 1;
 }
 
+static json_t *schedule_time_worker_value(const json_t *row)
+{
+    const json_t *time = json_object_get(row, "time");
+    const json_t *typed_value = json_object_get(row, "typed_value");
+    if (!json_is_object(time) || !json_is_object(typed_value)) return NULL;
+    json_t *time_value = json_pack("{s:i,s:i,s:i,s:i,s:b}",
+        "hour", (int)json_integer_value(json_object_get(time, "hour")),
+        "minute", (int)json_integer_value(json_object_get(time, "minute")),
+        "second", (int)json_integer_value(json_object_get(time, "second")),
+        "hundredths", (int)json_integer_value(json_object_get(time, "hundredths")),
+        "unspecified", json_is_true(json_object_get(time, "unspecified")));
+    if (!time_value) return NULL;
+    json_t *value_copy = json_deep_copy(typed_value);
+    json_t *result = json_object();
+    if (!value_copy || !result ||
+        json_object_set_new(result, "time", time_value) != 0 ||
+        json_object_set_new(result, "value", value_copy) != 0) {
+        if (value_copy) json_decref(value_copy);
+        if (result) json_decref(result);
+        else json_decref(time_value);
+        return NULL;
+    }
+    return result;
+}
+
+static json_t *schedule_weekly_worker_value(const json_t *decoded)
+{
+    const json_t *days = json_object_get(decoded, "days");
+    if (!json_is_array(days) || json_array_size(days) != 7u) return NULL;
+    json_t *week = json_array();
+    if (!week) return NULL;
+    for (size_t day_index = 0u; day_index < 7u; ++day_index) {
+        const json_t *day = json_array_get(days, day_index);
+        const json_t *rows = json_object_get(day, "time_values");
+        if (!json_is_array(rows) || json_array_size(rows) > 512u) {
+            json_decref(week);
+            return NULL;
+        }
+        json_t *day_values = json_array();
+        if (!day_values) {
+            json_decref(week);
+            return NULL;
+        }
+        for (size_t row_index = 0u; row_index < json_array_size(rows); ++row_index) {
+            json_t *row = schedule_time_worker_value(json_array_get(rows, row_index));
+            if (!row || json_array_append_new(day_values, row) != 0) {
+                if (row) json_decref(row);
+                json_decref(day_values);
+                json_decref(week);
+                return NULL;
+            }
+        }
+        if (json_array_append_new(week, day_values) != 0) {
+            json_decref(day_values);
+            json_decref(week);
+            return NULL;
+        }
+    }
+    json_t *result = json_object();
+    if (!result ||
+        json_object_set_new(result, "value_type", json_string("weekly_schedule")) != 0 ||
+        json_object_set_new(result, "value", week) != 0) {
+        if (result) json_decref(result);
+        else json_decref(week);
+        return NULL;
+    }
+    return result;
+}
+
+static json_t *schedule_event_worker_value(const json_t *event)
+{
+    const json_t *period = json_object_get(event, "period");
+    const json_t *rows = json_object_get(event, "time_values");
+    const json_t *priority = json_object_get(event, "priority");
+    const char *period_kind = json_string_value(json_object_get(event, "period_kind"));
+    if (!json_is_object(period) || !json_is_array(rows) ||
+        !json_is_integer(priority) || !period_kind) return NULL;
+
+    json_t *period_value = NULL;
+    const char *kind = period_kind;
+    if (strcmp(period_kind, "calendar_reference") == 0) {
+        period_value = json_deep_copy(period);
+    } else if (strcmp(period_kind, "calendar_entry") == 0) {
+        kind = json_string_value(json_object_get(period, "kind"));
+        if (!kind) return NULL;
+        if (strcmp(kind, "date") == 0) {
+            period_value = json_deep_copy(json_object_get(period, "date"));
+        } else if (strcmp(kind, "date_range") == 0) {
+            period_value = json_pack("{s:o,s:o}",
+                "start", json_deep_copy(json_object_get(period, "start")),
+                "end", json_deep_copy(json_object_get(period, "end")));
+        } else if (strcmp(kind, "week_n_day") == 0) {
+            period_value = json_pack("{s:i,s:i,s:i}",
+                "month", (int)json_integer_value(json_object_get(period, "month")),
+                "week_of_month", (int)json_integer_value(json_object_get(period, "week_of_month")),
+                "day_of_week", (int)json_integer_value(json_object_get(period, "day_of_week")));
+        }
+    }
+    if (!period_value) return NULL;
+    json_t *period_envelope = json_pack("{s:s,s:o}",
+        "kind", kind, "value", period_value);
+    json_t *time_values = json_array();
+    if (!period_envelope || !time_values) {
+        if (period_envelope) json_decref(period_envelope);
+        if (time_values) json_decref(time_values);
+        return NULL;
+    }
+    for (size_t index = 0u; index < json_array_size(rows); ++index) {
+        json_t *row = schedule_time_worker_value(json_array_get(rows, index));
+        if (!row || json_array_append_new(time_values, row) != 0) {
+            if (row) json_decref(row);
+            json_decref(period_envelope);
+            json_decref(time_values);
+            return NULL;
+        }
+    }
+    json_t *body = json_pack("{s:o,s:o,s:i}",
+        "period", period_envelope, "time_values", time_values,
+        "priority", (int)json_integer_value(priority));
+    if (!body) {
+        json_decref(period_envelope);
+        json_decref(time_values);
+        return NULL;
+    }
+    json_t *result = json_pack("{s:s,s:o}",
+        "value_type", "special_event", "value", body);
+    if (!result) json_decref(body);
+    return result;
+}
+
+static json_t *calendar_entry_worker_value(const json_t *decoded)
+{
+    const json_t *entries = json_object_get(decoded, "entries");
+    const json_t *entry = json_is_array(entries) && json_array_size(entries) == 1u
+        ? json_array_get(entries, 0u) : NULL;
+    const char *kind = json_string_value(json_object_get(entry, "kind"));
+    if (!kind) return NULL;
+    json_t *value = NULL;
+    if (strcmp(kind, "date") == 0) {
+        value = json_deep_copy(json_object_get(entry, "date"));
+    } else if (strcmp(kind, "date_range") == 0) {
+        value = json_pack("{s:o,s:o}",
+            "start", json_deep_copy(json_object_get(entry, "start")),
+            "end", json_deep_copy(json_object_get(entry, "end")));
+    } else if (strcmp(kind, "week_n_day") == 0) {
+        value = json_pack("{s:i,s:i,s:i}",
+            "month", (int)json_integer_value(json_object_get(entry, "month")),
+            "week_of_month", (int)json_integer_value(json_object_get(entry, "week_of_month")),
+            "day_of_week", (int)json_integer_value(json_object_get(entry, "day_of_week")));
+    }
+    if (!value) return NULL;
+    json_t *choice = json_pack("{s:s,s:o}", "kind", kind, "value", value);
+    if (!choice) {
+        json_decref(value);
+        return NULL;
+    }
+    json_t *result = json_pack("{s:s,s:o}",
+        "value_type", "calendar_entry", "value", choice);
+    if (!result) json_decref(choice);
+    return result;
+}
+
 static json_t *read_schedule_wire_property(
     const discovery_entry_t *entry, uint32_t object_type,
     uint32_t object_instance, uint32_t property_id,
@@ -1877,7 +2039,12 @@ static json_t *read_schedule_wire_property(
             raw, sizeof(raw), &raw_length)) return NULL;
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_WEEKLY_SCHEDULE) {
-        return avic_bacnet_decode_weekly_schedule(raw, raw_length, schedule_kind);
+        json_t *decoded = avic_bacnet_decode_weekly_schedule(
+            raw, raw_length, schedule_kind);
+        json_t *worker_value = decoded
+            ? schedule_weekly_worker_value(decoded) : NULL;
+        if (decoded) json_decref(decoded);
+        return worker_value;
     }
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_EFFECTIVE_PERIOD) {
@@ -1885,10 +2052,19 @@ static json_t *read_schedule_wire_property(
     }
     if (object_type == OBJECT_SCHEDULE &&
         property_id == PROP_EXCEPTION_SCHEDULE) {
-        return avic_bacnet_decode_exception_schedule(raw, raw_length, schedule_kind);
+        json_t *decoded = avic_bacnet_decode_exception_schedule(
+            raw, raw_length, schedule_kind);
+        const json_t *events = decoded ? json_object_get(decoded, "events") : NULL;
+        json_t *worker_value = json_is_array(events) && json_array_size(events) == 1u
+            ? schedule_event_worker_value(json_array_get(events, 0u)) : NULL;
+        if (decoded) json_decref(decoded);
+        return worker_value;
     }
     if (object_type == OBJECT_CALENDAR && property_id == PROP_DATE_LIST) {
-        return avic_bacnet_decode_calendar_date_list(raw, raw_length);
+        json_t *decoded = avic_bacnet_decode_calendar_date_list(raw, raw_length);
+        json_t *worker_value = decoded ? calendar_entry_worker_value(decoded) : NULL;
+        if (decoded) json_decref(decoded);
+        return worker_value;
     }
     return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
 }
