@@ -476,30 +476,39 @@ impl BacnetCovDeliveryJournalStore {
             #[cfg(windows)]
             {
                 FileExt::unlock(&temp).map_err(|error| ioerr("unlock_compaction_temp", error))?;
-                // The sidecar lock is the durable single-writer authority.
-                // Close every handle to the old destination before replacement:
-                // Windows can still reject ReplaceFileW/MoveFileExW with sharing
-                // enabled when an old journal handle remains open.
                 FileExt::unlock(&self.file)
                     .map_err(|error| ioerr("unlock_current_journal", error))?;
-                let mut replacement_handle = open_journal_file(&temp_path)
-                    .map_err(|error| ioerr("open_compaction_replacement", error))?;
-                replacement_handle
-                    .seek(SeekFrom::End(0))
-                    .map_err(|error| ioerr("seek_compaction_replacement", error))?;
-                self.file = replacement_handle;
+
+                // Windows replacement must run with *no open handle* to either
+                // the old destination or the temporary source. Merely granting
+                // FILE_SHARE_DELETE is insufficient on all supported filesystems.
+                // Keep the stable sidecar lock alive in a temporary field slot
+                // while both data-file handles are closed.
+                let sidecar_handle = self
+                    ._lock_file
+                    .try_clone()
+                    .map_err(|error| ioerr("clone_stable_lock_for_compaction", error))?;
+                let old_journal = std::mem::replace(&mut self.file, sidecar_handle);
+                drop(old_journal);
                 drop(temp);
+
                 if let Err(error) = atomic_replace(&temp_path, &self.path) {
-                    let restored = open_journal_file(&self.path).map_err(|restore| {
-                        ioerr("reopen_journal_after_replace_failure", restore)
-                    })?;
+                    let restored = open_journal_file(&self.path)
+                        .map_err(|restore| ioerr("reopen_journal_after_replace_failure", restore))?;
                     FileExt::try_lock_exclusive(&restored)
                         .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
                     self.file = restored;
                     return Err(error);
                 }
-                FileExt::try_lock_exclusive(&self.file)
+
+                let replacement = open_journal_file(&self.path)
+                    .map_err(|error| ioerr("reopen_replaced_journal", error))?;
+                FileExt::try_lock_exclusive(&replacement)
                     .map_err(|_| BacnetCovDeliveryStoreError::LockUnavailable)?;
+                replacement
+                    .seek(SeekFrom::End(0))
+                    .map_err(|error| ioerr("seek_replaced_journal", error))?;
+                self.file = replacement;
             }
             #[cfg(not(windows))]
             {
