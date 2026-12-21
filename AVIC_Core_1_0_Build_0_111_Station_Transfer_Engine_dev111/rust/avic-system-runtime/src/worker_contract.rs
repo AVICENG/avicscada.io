@@ -235,10 +235,10 @@ mod tests {
     }
 
     #[test]
-    fn accepts_cov_delivery_request_and_response_frames() {
+    fn accepts_application_rpc_extension_request_and_response_frames() {
         let request = frame(
             WorkerFrameKind::AppRequest2,
-            b"{\"action\":\"claim\"}",
+            b"{\"operation\":\"sample\"}",
             7,
             1,
             41,
@@ -253,7 +253,7 @@ mod tests {
 
         let response = frame(
             WorkerFrameKind::AppResponse2,
-            b"{\"lease\":null}",
+            b"{\"status\":\"ok\"}",
             7,
             1,
             41,
