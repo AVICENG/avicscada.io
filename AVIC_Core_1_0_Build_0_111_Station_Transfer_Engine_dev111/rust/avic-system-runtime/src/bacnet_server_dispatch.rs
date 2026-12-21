@@ -1390,6 +1390,7 @@ fn map_service_error(error: BacnetServerServiceError) -> BacnetServerRpcOutcome 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bacnet_server_rpc::BacnetServerRpcTransport;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
