@@ -222,7 +222,10 @@ static void handle_device_request(
             case BACNET_REINIT_STARTRESTORE: operation_name = "start_restore"; break;
             case BACNET_REINIT_ENDRESTORE: operation_name = "end_restore"; break;
             case BACNET_REINIT_ABORTRESTORE: operation_name = "abort_restore"; break;
-            case BACNET_REINIT_ACTIVATE_CHANGES: operation_name = "activate_changes"; break;
+            /* Niagara 4.7 DeviceHandler accepts ReinitializeDevice states 0..6.
+             * The newer stack's Activate_Changes extension is not part of this
+             * Niagara-compatible service contract. */
+            case BACNET_REINIT_ACTIVATE_CHANGES:
             default:
                 response_length = reject_encode_apdu(response_apdu,
                     service_data->invoke_id, REJECT_REASON_UNDEFINED_ENUMERATION);
