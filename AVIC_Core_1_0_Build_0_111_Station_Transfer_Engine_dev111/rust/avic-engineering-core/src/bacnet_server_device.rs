@@ -36,8 +36,12 @@ pub struct BacnetDeviceCommunicationControlRequest {
 pub enum BacnetDeviceCommunicationState {
     #[default]
     Enabled,
-    Disabled { until_unix_ms: Option<u64> },
-    DisableInitiation { until_unix_ms: Option<u64> },
+    Disabled {
+        until_unix_ms: Option<u64>,
+    },
+    DisableInitiation {
+        until_unix_ms: Option<u64>,
+    },
 }
 
 impl BacnetDeviceCommunicationState {
@@ -501,11 +505,11 @@ mod tests {
     fn indefinite_dcc_requires_explicit_authorization_and_audit_before_mutation() {
         let mut state = BacnetDeviceHandlerState::new(1);
         let denied = state.apply_communication_control(
-                BacnetDeviceRequestContext {
-                    generation: 1,
-                    principal_id: "operator",
-                    peer_id: "udp:peer",
-                },
+            BacnetDeviceRequestContext {
+                generation: 1,
+                principal_id: "operator",
+                peer_id: "udp:peer",
+            },
             BacnetDeviceCommunicationControlRequest {
                 mode: BacnetDeviceCommunicationMode::Disable,
                 duration_minutes: None,
@@ -526,11 +530,11 @@ mod tests {
         ));
         assert_eq!(state.communication, BacnetDeviceCommunicationState::Enabled);
         let audit_failed = state.apply_communication_control(
-                BacnetDeviceRequestContext {
-                    generation: 1,
-                    principal_id: "admin",
-                    peer_id: "udp:peer",
-                },
+            BacnetDeviceRequestContext {
+                generation: 1,
+                principal_id: "admin",
+                peer_id: "udp:peer",
+            },
             BacnetDeviceCommunicationControlRequest {
                 mode: BacnetDeviceCommunicationMode::Disable,
                 duration_minutes: None,
@@ -566,11 +570,11 @@ mod tests {
             )
             .unwrap();
         let result = state.apply_communication_control(
-                BacnetDeviceRequestContext {
-                    generation: 2,
-                    principal_id: "admin",
-                    peer_id: "udp:peer",
-                },
+            BacnetDeviceRequestContext {
+                generation: 2,
+                principal_id: "admin",
+                peer_id: "udp:peer",
+            },
             BacnetDeviceCommunicationControlRequest {
                 mode: BacnetDeviceCommunicationMode::Enable,
                 duration_minutes: Some(1),
@@ -870,11 +874,11 @@ mod tests {
     fn failed_audit_does_not_advance_backup_restore_phase() {
         let mut state = BacnetDeviceHandlerState::new(9);
         let result = state.reinitialize(
-                BacnetDeviceRequestContext {
-                    generation: 9,
-                    principal_id: "admin",
-                    peer_id: "udp:peer",
-                },
+            BacnetDeviceRequestContext {
+                generation: 9,
+                principal_id: "admin",
+                peer_id: "udp:peer",
+            },
             BacnetReinitializeOperation::StartBackup,
             allow,
             |_| Err("audit storage offline".into()),
