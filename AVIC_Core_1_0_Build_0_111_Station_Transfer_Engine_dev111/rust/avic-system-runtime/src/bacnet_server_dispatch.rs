@@ -96,6 +96,7 @@ struct DeviceHandlerRuntime {
     verify_password: DevicePasswordVerifier,
     commit: DeviceTransitionCommitter,
     clock: DeviceClock,
+    warm_restart_supported: bool,
 }
 
 #[derive(Deserialize)]
@@ -379,7 +380,17 @@ impl BacnetServerRuntimeDispatcher {
             verify_password: Box::new(verify_password),
             commit: Box::new(commit),
             clock: Box::new(clock),
+            warm_restart_supported: false,
         });
+        self
+    }
+
+    /// Configure Niagara's platform capability used by DeviceHandler WarmStart.
+    /// The safe default is false: WarmStart then follows Niagara's ColdStart fallback.
+    pub fn with_warm_restart_support(mut self, supported: bool) -> Self {
+        if let Some(handler) = self.device_handler.as_mut() {
+            handler.warm_restart_supported = supported;
+        }
         self
     }
 
@@ -1219,13 +1230,14 @@ fn dispatch_device_handler(
                     error_code: 26,
                 });
             }
-            let reinitialize = handler.state.reinitialize(
+            let reinitialize = handler.state.reinitialize_with_warm_restart_support(
                 BacnetDeviceRequestContext {
                     generation: runtime.generation(),
                     principal_id: &principal.principal_id,
                     peer_id: &peer_id,
                 },
                 operation,
+                handler.warm_restart_supported,
                 |authorization| (handler.authorize)(principal, authorization),
                 |event| {
                     audit_event = Some(event.clone());
@@ -1693,6 +1705,7 @@ mod tests {
                 Ok(())
             }),
             clock: Box::new(|| Ok(123_000)),
+            warm_restart_supported: false,
         };
         let request = device_handler_test_request(
             BacnetServerRpcService::AtomicReadFile,
@@ -1742,6 +1755,7 @@ mod tests {
                 Ok(())
             }),
             clock: Box::new(|| Ok(1_000)),
+            warm_restart_supported: false,
         };
         let mut runtime = StationRuntime::new("station-a", 13).unwrap();
         runtime.start().unwrap();
@@ -1782,6 +1796,7 @@ mod tests {
             verify_password: Box::new(|_, _| Ok(())),
             commit: Box::new(|_, _, _| Err("durable Station commit failed".to_owned())),
             clock: Box::new(|| Ok(1_000)),
+            warm_restart_supported: false,
         };
         let mut runtime = StationRuntime::new("station-a", 13).unwrap();
         runtime.start().unwrap();
@@ -1829,6 +1844,7 @@ mod tests {
                 Ok(())
             }),
             clock: Box::new(|| Ok(1_000)),
+            warm_restart_supported: false,
         };
         let mut runtime = StationRuntime::new("station-a", 13).unwrap();
         runtime.start().unwrap();
