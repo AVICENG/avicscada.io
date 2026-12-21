@@ -65,19 +65,17 @@ This section supersedes earlier statements in this file where they describe the 
 - Rust UDS and Windows Named Pipe paths dispatch the COV delivery RPC into Station owner-thread claim/complete/fail operations with generation and Worker-epoch checks.
 - Exact consolidated HEAD CI: BACnet/IP C Worker Linux + Windows and libFuzzer/ASan/UBSan PASS (workflow 50663373247); Rust Engineering API/Core/Host/Security and Station Runtime Linux + Windows PASS (workflow 50663373253); Architecture Gate, Rust-only Release Guard and HTML5 Engineering Tree PASS. These are CI results, not physical-peer acceptance.
 
-### Confirmed remaining correctness gap: settlement must be idempotent after a lost response
-The current queue removes an in-flight delivery ID on `complete()`; a repeated completion for that ID then returns no candidate. `StationRuntime::complete_bacnet_cov_delivery()` currently maps that to `StaleCandidate`. The C Worker intentionally retains its settlement event until it receives a successful RPC response. If Station commits completion but the response is lost, the Worker can retry the same delivery ID on a new frame sequence; Station rejects the retry even though the baseline and queue mutation already committed. The event then cannot be cleared by a success response.
+### Settlement idempotency — implemented in the canonical line
 
-The failure path has the analogous ambiguity: `return_failed()` removes the old lease and requeues the candidate under a future delivery ID; a repeated fail for the old ID must acknowledge the original terminal outcome without changing the new queue entry or lease.
+The earlier statement that repeated terminal settlement was rejected is superseded by the implementation now present in this branch.
 
-Required correction:
-1. Persist a bounded, generation-scoped terminal-delivery ledger (delivery ID → Complete or Failed outcome) in the same durable COV snapshot as queue and publisher baseline.
-2. Commit terminal outcome atomically with baseline/queue mutation before replying to the Worker.
-3. Treat a repeated terminal RPC for the same ID and same action as an idempotent success; reject a conflicting action or an ID outside the known generation/window.
-4. Ensure recovery preserves terminal outcomes and cannot apply a stale settlement to a replacement lease.
-5. Add fault-injection tests for Station commit followed by dropped response, Worker retry, Station restart, duplicate Complete, duplicate Fail, Complete-vs-Fail conflict, and stale old ID after redelivery.
+- `BacnetCovDeliveryQueue` stores a bounded terminal receipt ledger (maximum 4,096 delivery IDs) with the Station generation and the terminal outcome (`Complete` or `Failed`). The ledger is serialized with the queue snapshot and validated for key/order/generation consistency.
+- A successful `complete()` or `return_failed()` records its terminal receipt in the same queue state mutation as the baseline/queue change.
+- `StationRuntime::complete_bacnet_cov_delivery()` and `fail_bacnet_cov_delivery()` consult the receipt before attempting a live-lease mutation. A repeated same-outcome settlement in the same generation is idempotent; a conflicting outcome or stale generation is rejected.
+- Unit coverage verifies serialization/recovery, generation scoping, duplicate Complete, duplicate Fail, Complete-vs-Fail conflict, and stale old delivery IDs after reissue. A compatibility test verifies that empty receipt fields do not change the legacy serialized snapshot encoding.
+- Exact consolidated HEAD `bfe27240b6d3ddd522909d2eb30d619a9b587424`: Rust Supervisor Linux/Windows jobs, BACnet/IP C Worker Linux/Windows and sanitizer/fuzzer jobs, Worker Data Plane SDK, HTML5, Architecture Gate and Rust-only Release Guard all report PASS. This is CI evidence for that exact commit, not independent controller interoperability.
 
-This is a product blocker. Do not describe COV delivery as fully closed until these tests pass on Linux UDS and Windows Named Pipe.
+This closes the previously documented **terminal-settlement idempotency implementation gap** at the code/unit/CI level. It does not by itself prove the complete crash window across a live C Worker, dropped RPC response, Station process restart and redelivery on both UDS and Named Pipe; retain that as an end-to-end acceptance item until a fault-injected composition test demonstrates it.
 
 ### Remaining COV acceptance
 - Exercise the complete Station → Worker RPC → UDP peer → protocol response → Station durable settlement path, not only the C UDP loopback.
