@@ -2326,6 +2326,27 @@ fn run_bacnet_point_write_command(
     )
 }
 
+fn bacnet_write_readback_matches(kind: &str, requested: &Value, readback: &Value) -> bool {
+    match kind {
+        "real" => {
+            let Some(requested) = requested.as_f64() else {
+                return false;
+            };
+            let Some(readback) = readback.as_f64() else {
+                return false;
+            };
+            requested.is_finite()
+                && readback.is_finite()
+                && (requested as f32) == (readback as f32)
+        }
+        "boolean" => requested.as_bool().is_some() && requested == readback,
+        "unsigned" | "enumerated" => {
+            requested.as_u64().is_some() && requested.as_u64() == readback.as_u64()
+        }
+        _ => false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_worker_write_command(
     supervisor: &mut crate::WorkerSupervisor,
@@ -2385,6 +2406,10 @@ fn run_bacnet_point_worker_write_command(
         .and_then(Value::as_str)
         .ok_or("bacnet_write_value_kind_missing")?;
     let readback = payload.get("readback");
+    let requested_value = worker_payload
+        .get("value")
+        .and_then(|value| value.get("value"));
+    let readback_value = readback.and_then(|value| value.get("value"));
     if payload.get("command_id").and_then(Value::as_str) != Some(command_id)
         || payload.get("reservation_sequence").and_then(Value::as_u64) != Some(reservation_sequence)
         || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
@@ -2397,6 +2422,11 @@ fn run_bacnet_point_worker_write_command(
             value.get("value_type").and_then(Value::as_str) != Some(value_kind)
                 || value.get("value").is_none()
         })
+        || !requested_value
+            .zip(readback_value)
+            .is_some_and(|(requested, actual)| {
+                bacnet_write_readback_matches(value_kind, requested, actual)
+            })
         || !matches!(
             payload.get("telemetry_delivery").and_then(Value::as_str),
             Some("ingress_admitted" | "disabled" | "unmapped")
@@ -9185,5 +9215,22 @@ mod bacnet_mstp_serial_manifest_tests {
         assert_eq!(bacnet_learn_primary_value_property_id(25), 141);
         assert_eq!(bacnet_learn_primary_value_property_id(27), 141);
         assert_eq!(bacnet_learn_primary_value_property_id(29), 208);
+    }
+}
+
+#[cfg(test)]
+mod bacnet_write_readback_tests {
+    use super::bacnet_write_readback_matches;
+    use serde_json::json;
+
+    #[test]
+    fn write_result_requires_the_requested_value_in_independent_readback() {
+        assert!(bacnet_write_readback_matches("real", &json!(27.5000001), &json!(27.5)));
+        assert!(!bacnet_write_readback_matches("real", &json!(27.5), &json!(23.0)));
+        assert!(bacnet_write_readback_matches("boolean", &json!(true), &json!(true)));
+        assert!(!bacnet_write_readback_matches("boolean", &json!(true), &json!(false)));
+        assert!(bacnet_write_readback_matches("unsigned", &json!(4), &json!(4)));
+        assert!(!bacnet_write_readback_matches("enumerated", &json!(4), &json!(5)));
+        assert!(!bacnet_write_readback_matches("real", &json!(27.5), &json!("27.5")));
     }
 }
