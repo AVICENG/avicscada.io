@@ -36,7 +36,7 @@ pub struct BacnetPointBinding {
     pub object_instance: u32,
     /// BACnet property identifier (standard or vendor-specific).
     pub property_id: u32,
-    /// None means the whole property; Some(0) is array element zero.
+    /// None means the whole property; Some(0) is the array-length probe and is not a Point.
     pub array_index: Option<u32>,
     pub data_type: BacnetDataType,
 }
@@ -57,7 +57,7 @@ impl BacnetPointBinding {
         if self.device_instance > MAX_BACNET_OBJECT_INSTANCE {
             return Err(BacnetPointBindingError::InvalidDeviceInstance);
         }
-        if self.object_type > MAX_BACNET_OBJECT_TYPE {
+        if self.object_type > u32::from(MAX_BACNET_OBJECT_TYPE) {
             return Err(BacnetPointBindingError::InvalidObjectType);
         }
         if self.object_instance > MAX_BACNET_OBJECT_INSTANCE {
@@ -170,13 +170,13 @@ mod tests {
     }
 
     #[test]
-    fn versioned_binding_round_trips_array_index_and_property() {
+    fn binding_projects_exact_proxy_array_index_and_property() {
         let binding = BacnetPointBinding {
             device_instance: 1201,
             object_type: 0,
             object_instance: 7,
             property_id: 85,
-            array_index: Some(0),
+            array_index: Some(1),
             data_type: BacnetDataType::Real,
         };
         let proxy = binding.to_proxy_ext(16).unwrap();
