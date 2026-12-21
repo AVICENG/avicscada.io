@@ -297,6 +297,7 @@ jobs:
 
       - name: Verify HTTP Engineering Tree Learn reaches real C Worker
         if: runner.os == 'Linux'
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           simulator="$(find build/bacnet-ip-simulator -type f -name bacserv -perm -111 -print -quit)"
