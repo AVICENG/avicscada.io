@@ -4,8 +4,8 @@
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
 use crate::command_admission::{
-    admit_command, AccessLease, AdmissionFailure, ArbitrationSnapshot, CommandOperation,
-    CommandPriority, CommandRequest, CommandValue, PointContract, PointDataType,
+    admit_command, AccessLease, ArbitrationSnapshot, CommandOperation, CommandPriority,
+    CommandRequest, CommandValue, PointContract,
 };
 use crate::command_channel::{
     BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
@@ -6819,10 +6819,10 @@ pub(crate) mod provisioning_fault_injection_tests {
             request: &PointCommandAdmissionRequest,
         ) -> Result<PointCommandAdmissionContext, &'static str> {
             let data_type = match request.value {
-                CommandValue::Boolean(_) => PointDataType::Boolean,
-                CommandValue::Signed(_) => PointDataType::Signed,
-                CommandValue::Unsigned(_) => PointDataType::Unsigned,
-                CommandValue::Number(_) => PointDataType::Number,
+                CommandValue::Boolean(_) => crate::command_admission::PointDataType::Boolean,
+                CommandValue::Signed(_) => crate::command_admission::PointDataType::Signed,
+                CommandValue::Unsigned(_) => crate::command_admission::PointDataType::Unsigned,
+                CommandValue::Number(_) => crate::command_admission::PointDataType::Number,
             };
             Ok(PointCommandAdmissionContext {
                 lease: AccessLease {
