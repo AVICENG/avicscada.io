@@ -129,6 +129,7 @@ if(BUILD_TESTING)
       -fsanitize=address,undefined)
   endif()
   add_test(NAME bacnet-value-codec COMMAND avic-bacnet-value-codec-tests)
+  set_tests_properties(bacnet-value-codec PROPERTIES TIMEOUT 45)
 
   add_executable(avic-bacnet-object-type-metadata-tests
     tests/test_object_type_metadata.c)
