@@ -412,11 +412,18 @@ impl BacnetServerRuntimeDispatcher {
             authorize,
             verify_password,
             move |state, event, intent| {
-                durable_store
+                let mut journal = durable_store
                     .lock()
-                    .map_err(|_| "Station DeviceHandler journal lock poisoned".to_owned())?
-                    .commit(state, event, intent)
-                    .map_err(|error| error.to_string())
+                    .map_err(|_| "Station DeviceHandler journal lock poisoned".to_owned())?;
+                if state.generation > journal.state().generation {
+                    journal
+                        .activate_generation(state.generation, event)
+                        .map_err(|error| error.to_string())
+                } else {
+                    journal
+                        .commit(state, event, intent)
+                        .map_err(|error| error.to_string())
+                }
             },
             clock,
         ))
@@ -443,8 +450,29 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         let Some(handler) = self.device_handler.as_mut() else {
             return;
         };
-        if handler.state.generation != runtime.generation() {
+        if handler.state.generation > runtime.generation() {
             return;
+        }
+        if handler.state.generation < runtime.generation() {
+            let previous = handler.state.clone();
+            let event = BacnetDeviceAuditEvent {
+                generation: runtime.generation(),
+                principal_id: "station-runtime".to_owned(),
+                peer_id: "local".to_owned(),
+                operation: "device_handler_generation_activated".to_owned(),
+                outcome: "accepted".to_owned(),
+                reason: "Station generation advanced; stale communication and backup sessions fenced".to_owned(),
+            };
+            if handler.state.activate_generation(runtime.generation()).is_err()
+                || (handler.commit)(
+                    &handler.state,
+                    &event,
+                    None,
+                ).is_err()
+            {
+                handler.state = previous;
+                return;
+            }
         }
         let previous = handler.state.clone();
         let now = match (handler.clock)() {
