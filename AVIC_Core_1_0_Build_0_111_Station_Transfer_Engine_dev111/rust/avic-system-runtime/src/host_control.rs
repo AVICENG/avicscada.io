@@ -24,7 +24,7 @@ use avic_engineering_core::bacnet_manager_contract::{
 use avic_engineering_core::bacnet_schedule_import::{
     BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
 };
-use avic_engineering_core::station_model::DeviceOrigin;
+use avic_engineering_core::station_model::{DeviceOrigin, DiscoveryObservation};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 
@@ -576,6 +576,55 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
 /// Dependencies are constructed by the Runtime Host owner thread and never
 /// supplied by a Host Control IPC caller.
+/// Durable sink for validated protocol discovery evidence.
+pub trait DiscoveryObservationSink: Send + Sync {
+    fn append(
+        &self,
+        project_id: &str,
+        station_id: &str,
+        observations: &[DiscoveryObservation],
+    ) -> Result<(), &'static str>;
+}
+
+/// Production sink backed by the canonical transactional Engineering Store.
+pub struct TransactionalDiscoveryObservationSink {
+    store: Arc<avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore>,
+    registry: Arc<avic_engineering_core::BlockTypeRegistry>,
+}
+
+impl TransactionalDiscoveryObservationSink {
+    pub fn new(
+        store: Arc<avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore>,
+        registry: Arc<avic_engineering_core::BlockTypeRegistry>,
+    ) -> Self {
+        Self { store, registry }
+    }
+}
+
+impl DiscoveryObservationSink for TransactionalDiscoveryObservationSink {
+    fn append(
+        &self,
+        project_id: &str,
+        station_id: &str,
+        observations: &[DiscoveryObservation],
+    ) -> Result<(), &'static str> {
+        if observations.is_empty() {
+            return Ok(());
+        }
+        self.store
+            .append_discovery_observations_for_station(
+                project_id,
+                station_id,
+                observations,
+                &self.registry,
+            )
+            .map(|_| ())
+            .map_err(|_| "discovery_inbox_commit_failed")
+    }
+}
+
+/// Dependencies are constructed by the Runtime Host owner thread and never
+/// supplied by a Host Control IPC caller.
 pub struct HostControlProvisioningDeps {
     pub manifest_resolver: Box<dyn TrustedManifestResolver>,
     pub admission_authority: Box<dyn DriverAdmissionAuthority>,
@@ -583,9 +632,15 @@ pub struct HostControlProvisioningDeps {
     pub handshake_authority: Arc<dyn SessionHandshakeAuthority>,
     pub endpoint_manager: Box<dyn DataPlaneEndpointManager>,
     pub runtime_client: Box<dyn StationRuntimeControlClient>,
+    /// Discovery is disabled until the canonical transactional sink is installed.
+    pub discovery_sink: Option<Arc<dyn DiscoveryObservationSink>>,
 }
 
 impl HostControlProvisioningDeps {
+    pub fn with_discovery_sink(mut self, sink: Arc<dyn DiscoveryObservationSink>) -> Self {
+        self.discovery_sink = Some(sink);
+        self
+    }
     /// Build production provisioning dependencies with the service-pinned
     /// filesystem trust store. The TrustStoreConfig is created by the Host
     /// startup path and is never accepted from an IPC request.
@@ -604,6 +659,7 @@ impl HostControlProvisioningDeps {
             handshake_authority,
             endpoint_manager,
             runtime_client,
+            discovery_sink: None,
         })
     }
 }
@@ -6902,6 +6958,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 committed: Mutex::new(Vec::new()),
             }),
             runtime_client: Box::new(RuntimeClient(calls)),
+            discovery_sink: None,
         }
     }
 
@@ -8336,6 +8393,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 trace: trace.clone(),
                 fail_activate: true,
             }),
+            discovery_sink: None,
         };
         provision(&mut table, &mut ledger, &dependencies).unwrap();
 
@@ -8535,6 +8593,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     trace: trace.clone(),
                     fail_activate: false,
                 }),
+                discovery_sink: None,
             };
             provision(&mut table, &mut ledger, &dependencies).unwrap();
             let mut supervisor = crate::WorkerSupervisor::new();
