@@ -1686,6 +1686,65 @@ mod tests {
     }
 
     #[test]
+    fn niagara_backup_file_access_timestamp_is_durably_committed() {
+        use avic_engineering_core::bacnet_server_device::BacnetBackupRestorePhase;
+        use std::sync::{Arc, Mutex};
+
+        let backup_file = BacnetObjectId {
+            object_type: 10,
+            instance: 41,
+        };
+        let mut state = BacnetDeviceHandlerState::new(13);
+        assert!(state.set_backup_file_id(Some(backup_file)));
+        state.backup_restore = BacnetBackupRestorePhase::BackupStarted {
+            principal_id: "admin".to_owned(),
+            peer_id: "192.0.2.10:47808".to_owned(),
+            generation: 13,
+        };
+
+        let commits = Arc::new(Mutex::new(Vec::new()));
+        let committed = Arc::clone(&commits);
+        let mut handler = DeviceHandlerRuntime {
+            state,
+            authorize: Box::new(|_, _| Ok(())),
+            verify_password: Box::new(|_, _| Ok(())),
+            commit: Box::new(move |state, event, intent| {
+                committed
+                    .lock()
+                    .unwrap()
+                    .push((state.clone(), event.clone(), intent.clone()));
+                Ok(())
+            }),
+            clock: Box::new(|| Ok(123_000)),
+        };
+        let request = device_handler_test_request(
+            BacnetServerRpcService::AtomicReadFile,
+            serde_json::json!({
+                "access": "stream",
+                "object": {"object_type": 10, "instance": 41},
+                "start_position": 0,
+                "requested_octet_count": 32
+            }),
+        );
+
+        note_backup_file_communication(
+            &mut handler,
+            &request,
+            &device_handler_test_principal(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            handler.state.last_backup_communication_unix_ms(),
+            Some(123_000)
+        );
+        let commits = commits.lock().unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].1.operation, "backup_file_communication");
+        assert_eq!(commits[0].2, None);
+    }
+
+    #[test]
     fn dcc_dispatch_commits_state_audit_and_runtime_gate_before_ack() {
         use std::sync::{Arc, Mutex};
 
