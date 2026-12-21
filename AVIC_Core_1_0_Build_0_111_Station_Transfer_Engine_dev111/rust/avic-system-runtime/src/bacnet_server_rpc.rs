@@ -8,7 +8,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zeroize::Zeroize;
-use serde_json::Value;
 
 pub const BACNET_SERVER_RPC_SCHEMA_VERSION: u16 = 1;
 pub const BACNET_SERVER_RPC_MAX_DEADLINE_MS: u32 = 30_000;

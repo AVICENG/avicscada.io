@@ -1,5 +1,6 @@
 #include "bacnet_server_device_service.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
