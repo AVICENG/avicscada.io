@@ -5377,7 +5377,10 @@ impl HostControlRequest {
             HostControlOperation::Ping => Ok(serde_json::json!({
                 "service": HOST_CONTROL_CONTRACT,
                 "api_version": version,
-                "driver_instance_provisioning_configured": provisioning_deps.is_some()
+                "driver_instance_provisioning_configured": provisioning_deps.is_some(),
+                "discovery_persistence_configured": provisioning_deps
+                    .and_then(|deps| deps.discovery_sink.as_ref())
+                    .is_some()
             })),
             HostControlOperation::ListWorkers => {
                 if supervisor.worker_count() > MAX_HOST_CONTROL_WORKERS_PER_RESPONSE {
