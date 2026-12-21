@@ -194,7 +194,7 @@ pub enum WorkerUdsError {
     /// A previously committed BACnet RPC sequence was replayed. The request is
     /// rejected rather than executing a Station write a second time; response
     /// replay caching is a separate future enhancement.
-    DuplicateBacnetServerRequest,
+    DuplicateAppRequest1,
 }
 
 impl From<io::Error> for WorkerUdsError {
@@ -364,8 +364,8 @@ impl WorkerUdsEndpoint {
         if !matches!(
             parsed.kind,
             WorkerFrameKind::TelemetryBatch
-                | WorkerFrameKind::BacnetServerRequest
-                | WorkerFrameKind::BacnetCovDeliveryRequest
+                | WorkerFrameKind::AppRequest1
+                | WorkerFrameKind::AppRequest2
         ) {
             return Err(WorkerUdsError::UnsupportedFrameKind);
         }
@@ -465,7 +465,7 @@ impl WorkerUdsEndpoint {
             .lock()
             .map_err(|_| WorkerUdsError::Io("Worker receive lock poisoned".into()))?;
         let (mut stream, peer, header, sequence, frame) = self.receive_one_unlocked()?;
-        if header.kind != WorkerFrameKind::BacnetServerRequest {
+        if header.kind != WorkerFrameKind::AppRequest1 {
             self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 4)?;
             return Err(WorkerUdsError::UnsupportedFrameKind);
         }
@@ -474,7 +474,7 @@ impl WorkerUdsEndpoint {
         // response was lost, fail closed until a bounded response cache exists.
         if sequence.duplicate {
             self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
-            return Err(WorkerUdsError::DuplicateBacnetServerRequest);
+            return Err(WorkerUdsError::DuplicateAppRequest1);
         }
         let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
             Ok(Some(binding)) => binding,
@@ -522,7 +522,7 @@ impl WorkerUdsEndpoint {
         reply[6..8].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
         reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
         reply[10..12]
-            .copy_from_slice(&(WorkerFrameKind::BacnetServerResponse as u16).to_be_bytes());
+            .copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
         reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
         reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
         reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
@@ -609,12 +609,12 @@ impl WorkerUdsEndpoint {
                 self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Ack, 0)?;
                 Ok((peer, header, count))
             }
-            WorkerFrameKind::BacnetCovDeliveryRequest => {
+            WorkerFrameKind::AppRequest2 => {
                 if sequence.duplicate {
                     self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
-                    return Err(WorkerUdsError::DuplicateBacnetServerRequest);
+                    return Err(WorkerUdsError::DuplicateAppRequest1);
                 }
-                let request: crate::bacnet_server_rpc::BacnetCovDeliveryRequest =
+                let request: crate::bacnet_server_rpc::AppRequest2 =
                     match serde_json::from_slice(&frame[WORKER_HEADER_SIZE..]) {
                         Ok(value) => value,
                         Err(error) => {
@@ -664,7 +664,7 @@ impl WorkerUdsEndpoint {
                         None
                     }
                 };
-                let response = crate::bacnet_server_rpc::BacnetCovDeliveryResponse {
+                let response = crate::bacnet_server_rpc::AppResponse2 {
                     schema_version:
                         crate::bacnet_server_rpc::BACNET_COV_DELIVERY_RPC_SCHEMA_VERSION,
                     rpc_id: request.rpc_id.clone(),
@@ -693,7 +693,7 @@ impl WorkerUdsEndpoint {
                     .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
                 reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
                 reply[10..12].copy_from_slice(
-                    &(WorkerFrameKind::BacnetCovDeliveryResponse as u16).to_be_bytes(),
+                    &(WorkerFrameKind::AppResponse2 as u16).to_be_bytes(),
                 );
                 reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
                 reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
@@ -707,13 +707,13 @@ impl WorkerUdsEndpoint {
                 stream.write_all(&reply)?;
                 Ok((peer, header, 1))
             }
-            WorkerFrameKind::BacnetServerRequest => {
+            WorkerFrameKind::AppRequest1 => {
                 // A duplicate mutation is never re-executed. Until the
                 // durable response cache exists, fail closed rather than
                 // risk a second Station FileStore commit.
                 if sequence.duplicate {
                     self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
-                    return Err(WorkerUdsError::DuplicateBacnetServerRequest);
+                    return Err(WorkerUdsError::DuplicateAppRequest1);
                 }
                 let request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
                     match serde_json::from_slice(&frame[WORKER_HEADER_SIZE..]) {
@@ -767,7 +767,7 @@ impl WorkerUdsEndpoint {
                     .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
                 reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
                 reply[10..12]
-                    .copy_from_slice(&(WorkerFrameKind::BacnetServerResponse as u16).to_be_bytes());
+                    .copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
                 reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
                 reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
                 reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
