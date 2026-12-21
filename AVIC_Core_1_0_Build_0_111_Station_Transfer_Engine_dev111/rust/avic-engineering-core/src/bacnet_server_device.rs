@@ -445,14 +445,12 @@ impl BacnetDeviceHandlerState {
                 BacnetBackupRestorePhase::Idle,
                 BacnetDeviceIntent::AbortRestore,
             ),
-            (_, BacnetReinitializeOperation::ColdStart) => (
-                self.backup_restore.clone(),
-                BacnetDeviceIntent::ColdRestart,
-            ),
-            (_, BacnetReinitializeOperation::WarmStart) => (
-                self.backup_restore.clone(),
-                BacnetDeviceIntent::WarmRestart,
-            ),
+            (_, BacnetReinitializeOperation::ColdStart) => {
+                (self.backup_restore.clone(), BacnetDeviceIntent::ColdRestart)
+            }
+            (_, BacnetReinitializeOperation::WarmStart) => {
+                (self.backup_restore.clone(), BacnetDeviceIntent::WarmRestart)
+            }
             _ => return Err(BacnetDeviceHandlerError::InvalidTransition),
         };
 
