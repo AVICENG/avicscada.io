@@ -216,7 +216,7 @@ mod tests {
         bytes[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
         bytes[10..12].copy_from_slice(&(kind as u16).to_be_bytes());
         bytes[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
-        bytes[20..28].copy_from_slice(b"bacnet01");
+        bytes[20..28].copy_from_slice(b"worker01");
         bytes[84..92].copy_from_slice(&generation.to_be_bytes());
         bytes[92..100].copy_from_slice(&sequence.to_be_bytes());
         bytes[100..108].copy_from_slice(&correlation.to_be_bytes());
@@ -228,7 +228,7 @@ mod tests {
     fn accepts_valid_telemetry_frame() {
         let bytes = frame(WorkerFrameKind::TelemetryBatch, b"{}", 7, 42, 99);
         let parsed = validate_worker_frame(&bytes).unwrap();
-        assert_eq!(parsed.worker_id, "bacnet01");
+        assert_eq!(parsed.worker_id, "worker01");
         assert_eq!(parsed.station_generation, 7);
         assert_eq!(parsed.sequence, 42);
         assert_eq!(parsed.payload_len, 2);
@@ -347,7 +347,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_bacnet_server_request_and_response_frames() {
+    fn accepts_application_rpc_extension_frames() {
         let request = frame(WorkerFrameKind::AppRequest1, b"{}", 7, 1, 901);
         assert_eq!(
             validate_worker_frame(&request).unwrap().kind,
@@ -372,7 +372,7 @@ mod tests {
             .collect();
         let parsed = validate_worker_frame(&bytes).unwrap();
         assert_eq!(parsed.kind, WorkerFrameKind::TelemetryBatch);
-        assert_eq!(parsed.worker_id, "bacnet01");
+        assert_eq!(parsed.worker_id, "worker01");
         assert_eq!(parsed.station_generation, 7);
         assert_eq!(parsed.sequence, 42);
         assert_eq!(parsed.correlation_id, 99);
