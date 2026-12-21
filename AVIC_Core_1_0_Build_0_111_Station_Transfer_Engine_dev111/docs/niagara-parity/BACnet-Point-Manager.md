@@ -116,6 +116,14 @@ The inspected `BBacnetProxyExt.write(Context)` bytecode:
 - posts a WRITE_POINT `PointCmd` to the BACnet network's asynchronous write queue;
 - catches failures and sets write-failure status.
 
+The source archive was re-opened directly for this implementation: `bacnet-rt.jar` (`BBacnetProxyExt.write(Context)` and `PointCmd`) plus `bacnet-ux.jar` (`BacnetPointManagerModel.js` and `BacnetPointLearnModel.js`). The important sequencing details are:
+- `BBacnetProxyExt.write(Context)` treats active-level sentinel 17 plus a NULL status value as a relinquish request only when the point is a Priority_Array point (or the configured prioritized-present-value exception applies).
+- It posts `WRITE_POINT` to `BBacnetNetwork.postWrite`; protocol I/O is not performed inline in the property-change callback.
+- `PointCmd` coalesces pending writes for the same proxy command, sends a new scalar value at the new level 1..16, then clears the previous `lastWriteLevel` with BACnet NULL when that level differs.
+- On success it calls `writeOk` and sets writeStatus to OK; protocol exceptions go through `writeFail`.
+
+AVIC's current API exposes explicit slot write/relinquish operations. It now verifies a relinquished slot independently, but it does not yet persist Niagara's per-proxy `lastWriteLevel` or coalesce queued writes per point. Automatic clearing of the previous AVIC-owned slot when switching priorities, plus durable/restart-safe ownership of that slot, remains an explicit parity gate.
+
 The inspected bytecode establishes the Niagara scheduling and relinquish semantics. AVIC now has a concrete outbound command implementation: the API/Point Manager submits a typed request; Host Control verifies the signed Station Artifact binding, asks the command-admission authority for LEASE/ARB/VALID evidence, durably reserves the command, and dispatches through the authenticated Worker command channel. The C Worker sends BACnet WriteProperty, waits for the correlated SimpleACK/error/timeout, then performs an independent Present_Value read and publishes that value into Station Runtime.
 
 For a relinquish, AVIC encodes BACnet application NULL at the selected priority 1..16. It then independently reads Priority_Array at that exact one-based slot and requires the returned value to be NULL before accepting the relinquish result. Present_Value is read separately after that check; it may now reflect a lower-priority command or the relinquish default, so it must not be compared to the NULL request value.
@@ -138,7 +146,7 @@ The separate incoming BACnet Server WriteProperty dispatcher also remains fail-c
 
 1. Build the production command-admission provider from trusted persisted identity/role/grant data, expiring operator leases, live arbitration/OWN state and canonical Point Contracts; persist allow/deny audit by command ID.
 2. Connect that provider in the actual Runtime Host production composition. Do not use caller-supplied principal/role strings as proof of authorization.
-3. Preserve Niagara's asynchronous WRITE_POINT behavior and command coalescing; keep Station owner threads free of physical protocol waits.
+3. Preserve Niagara's asynchronous WRITE_POINT behavior, per-proxy lastWriteLevel transition (new priority write followed by NULL clear of the previous priority), and per-point command coalescing; keep Station owner threads free of physical protocol waits.
 4. Test supported/unsupported Priority_Array, scalar ASN/object compatibility, BACnet NULL relinquish at each priority, slot readback still non-NULL, independent Present_Value readback, device error, timeout, stale generation, lease loss and duplicate command IDs.
 5. Complete the separate incoming BACnet Server WriteProperty/WPM bridge with correlation, durable pending state, timeout/restart behavior and no same-worker deadlock.
 6. Verify Point Manager's 18 data columns and Learn's seven columns separately; don't conflate the two tables.
