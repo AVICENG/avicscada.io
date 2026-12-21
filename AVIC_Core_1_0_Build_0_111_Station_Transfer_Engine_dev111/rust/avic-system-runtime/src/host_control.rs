@@ -221,8 +221,9 @@ pub trait DriverAdmissionAuthority: Send + Sync {
     ) -> Result<DriverAdmissionApproval, &'static str>;
 
     /// Resolve the trusted LEASE, ARB and VALID evidence for one physical point
-    /// command. The default is fail-closed: driver provisioning approval alone
-    /// never grants permission to write a Station Point.
+    /// command. Implementations must bind the authenticated principal and persist
+    /// an audit decision keyed by command_id before returning. The default is
+    /// fail-closed: driver provisioning approval alone never grants point-write access.
     fn point_command_admission(
         &self,
         _request: &PointCommandAdmissionRequest,
