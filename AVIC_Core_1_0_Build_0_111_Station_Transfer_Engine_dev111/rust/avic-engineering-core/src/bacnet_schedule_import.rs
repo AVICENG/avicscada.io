@@ -549,15 +549,18 @@ pub fn normalize_schedule_primitive_value(
     value: BacnetSchedulePrimitiveValue,
 ) -> Result<BacnetSchedulePrimitiveValue, CalendarEntryError> {
     match (component_kind, value) {
-        (BacnetScheduleComponentKind::BooleanSchedule, BacnetSchedulePrimitiveValue::Enumerated(0)) => {
-            Ok(BacnetSchedulePrimitiveValue::Boolean(false))
-        }
-        (BacnetScheduleComponentKind::BooleanSchedule, BacnetSchedulePrimitiveValue::Enumerated(1)) => {
-            Ok(BacnetSchedulePrimitiveValue::Boolean(true))
-        }
-        (BacnetScheduleComponentKind::BooleanSchedule, BacnetSchedulePrimitiveValue::Enumerated(_)) => {
-            Err(CalendarEntryError::InvalidScheduleValue)
-        }
+        (
+            BacnetScheduleComponentKind::BooleanSchedule,
+            BacnetSchedulePrimitiveValue::Enumerated(0),
+        ) => Ok(BacnetSchedulePrimitiveValue::Boolean(false)),
+        (
+            BacnetScheduleComponentKind::BooleanSchedule,
+            BacnetSchedulePrimitiveValue::Enumerated(1),
+        ) => Ok(BacnetSchedulePrimitiveValue::Boolean(true)),
+        (
+            BacnetScheduleComponentKind::BooleanSchedule,
+            BacnetSchedulePrimitiveValue::Enumerated(_),
+        ) => Err(CalendarEntryError::InvalidScheduleValue),
         (_, value) => Ok(value),
     }
 }
@@ -660,10 +663,8 @@ impl BacnetScheduleDetailsAccumulator {
         )?;
         for day in &mut parsed_weekly.days {
             for item in day {
-                item.value = normalize_schedule_primitive_value(
-                    self.component_kind,
-                    item.value.clone(),
-                )?;
+                item.value =
+                    normalize_schedule_primitive_value(self.component_kind, item.value.clone())?;
             }
         }
         if self
