@@ -290,7 +290,10 @@ impl BacnetCovDeliveryQueue {
     ) {
         self.terminal_deliveries.insert(
             delivery_id,
-            BacnetCovTerminalDelivery { station_generation, settlement },
+            BacnetCovTerminalDelivery {
+                station_generation,
+                settlement,
+            },
         );
         self.terminal_order.push_back(delivery_id);
         while self.terminal_order.len() > MAX_TERMINAL_DELIVERIES {
@@ -334,7 +337,11 @@ impl BacnetCovDeliveryQueue {
             queue.push_back(lease.candidate.clone());
         }
         let retry_key = Self::retry_key(&lease.candidate);
-        self.remember_terminal(delivery_id, lease.candidate.station_generation, BacnetCovSettlement::Failed);
+        self.remember_terminal(
+            delivery_id,
+            lease.candidate.station_generation,
+            BacnetCovSettlement::Failed,
+        );
         let attempts = lease.attempt;
         let shift = attempts.saturating_sub(1).min(16);
         let delay = BACNET_COV_RETRY_INITIAL_MS
@@ -354,7 +361,11 @@ impl BacnetCovDeliveryQueue {
     pub fn complete(&mut self, delivery_id: u64) -> Option<BacnetCovDeliveryCandidate> {
         let lease = self.in_flight.remove(&delivery_id)?;
         self.retry_state.remove(&Self::retry_key(&lease.candidate));
-        self.remember_terminal(delivery_id, lease.candidate.station_generation, BacnetCovSettlement::Complete);
+        self.remember_terminal(
+            delivery_id,
+            lease.candidate.station_generation,
+            BacnetCovSettlement::Complete,
+        );
         Some(lease.candidate)
     }
 
@@ -467,10 +478,17 @@ impl BacnetCovDeliveryQueue {
             || self.next_delivery_id == 0
             || self.terminal_order.len() > MAX_TERMINAL_DELIVERIES
             || self.terminal_order.len() != self.terminal_deliveries.len()
-            || self.terminal_order.iter().copied().collect::<BTreeSet<_>>().len()
+            || self
+                .terminal_order
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .len()
                 != self.terminal_order.len()
             || self.terminal_order.iter().any(|id| {
-                *id == 0 || *id >= self.next_delivery_id || !self.terminal_deliveries.contains_key(id)
+                *id == 0
+                    || *id >= self.next_delivery_id
+                    || !self.terminal_deliveries.contains_key(id)
             })
             || self.terminal_deliveries.iter().any(|(id, receipt)| {
                 *id == 0 || *id >= self.next_delivery_id || receipt.station_generation == 0
@@ -1080,15 +1098,26 @@ mod tests {
             process_id: 14,
         };
         let mut queue = BacnetCovDeliveryQueue::with_capacity(2).unwrap();
-        queue.enqueue(queued_candidate("sub-terminal-ok", subscriber.clone(), 11)).unwrap();
+        queue
+            .enqueue(queued_candidate("sub-terminal-ok", subscriber.clone(), 11))
+            .unwrap();
         let completed = queue.claim_next(&subscriber, 100, 1_000).unwrap();
-        assert_eq!(queue.complete(completed.delivery_id), Some(completed.candidate));
+        assert_eq!(
+            queue.complete(completed.delivery_id),
+            Some(completed.candidate)
+        );
         assert_eq!(
             queue.terminal_outcome(completed.delivery_id),
             Some((4, BacnetCovSettlement::Complete))
         );
 
-        queue.enqueue(queued_candidate("sub-terminal-fail", subscriber.clone(), 12)).unwrap();
+        queue
+            .enqueue(queued_candidate(
+                "sub-terminal-fail",
+                subscriber.clone(),
+                12,
+            ))
+            .unwrap();
         let failed = queue.claim_next(&subscriber, 101, 1_000).unwrap();
         queue.return_failed(failed.delivery_id, 102).unwrap();
         assert_eq!(
