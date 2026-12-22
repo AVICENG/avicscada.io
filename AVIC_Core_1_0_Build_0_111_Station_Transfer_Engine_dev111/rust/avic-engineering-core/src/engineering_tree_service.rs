@@ -514,7 +514,8 @@ mod tests {
             name: "Building LAN".into(),
             revision: 4,
             kind: NetworkKind::Ip,
-            drivers: vec![DriverInstance {
+            configuration: None,
+drivers: vec![DriverInstance {
                 id: "bacnet-main".into(),
                 name: "BACnet/IP".into(),
                 revision: 2,
