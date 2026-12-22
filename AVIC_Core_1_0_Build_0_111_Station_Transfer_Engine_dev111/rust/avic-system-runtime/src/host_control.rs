@@ -9704,12 +9704,12 @@ mod bacnet_write_readback_tests {
         let null_slot = json!({"value_type": "null", "value": null});
         assert!(bacnet_priority_slot_matches(
             "null",
-            Some(&Value::Null),
+            Some(&serde_json::Value::Null),
             Some(&null_slot)
         ));
         assert!(!bacnet_priority_slot_matches(
             "null",
-            Some(&Value::Null),
+            Some(&serde_json::Value::Null),
             Some(&json!({"value_type": "real", "value": 0.0}))
         ));
     }
