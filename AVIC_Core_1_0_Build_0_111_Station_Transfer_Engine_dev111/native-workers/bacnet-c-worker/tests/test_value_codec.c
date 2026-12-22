@@ -334,6 +334,40 @@ static int expect_large_character_string(void)
     return ok;
 }
 
+static int expect_priority_slot_match(const char *kind, json_t *requested_value,
+                                      const char *slot_type, json_t *slot_value,
+                                      int expected)
+{
+    json_t *requested = json_pack("{s:s,s:o}", "kind", kind, "value", requested_value);
+    json_t *slot = json_pack("{s:s,s:o}", "value_type", slot_type, "value", slot_value);
+    if (!requested || !slot) {
+        if (requested) json_decref(requested);
+        if (slot) json_decref(slot);
+        return 0;
+    }
+    int actual = avic_bacnet_priority_slot_matches_write_value(slot, requested);
+    json_decref(requested);
+    json_decref(slot);
+    if (actual != expected) {
+        fprintf(stderr, "priority-slot %s: expected %d got %d\\n", kind, expected, actual);
+        return 0;
+    }
+    return 1;
+}
+
+static int expect_priority_slot_comparisons(void)
+{
+    int ok = 1;
+    ok &= expect_priority_slot_match("real", json_real(27.5000001), "real", json_real(27.5), 1);
+    ok &= expect_priority_slot_match("boolean", json_true(), "boolean", json_true(), 1);
+    ok &= expect_priority_slot_match("signed", json_integer(-2), "signed", json_integer(-2), 1);
+    ok &= expect_priority_slot_match("unsigned", json_integer(2), "unsigned", json_integer(2), 1);
+    ok &= expect_priority_slot_match("enumerated", json_integer(3), "enumerated", json_integer(3), 1);
+    ok &= expect_priority_slot_match("null", json_null(), "null", json_null(), 1);
+    ok &= expect_priority_slot_match("real", json_real(27.5), "real", json_real(28.0), 0);
+    ok &= expect_priority_slot_match("enumerated", json_integer(3), "signed", json_integer(3), 0);
+    return ok;
+}
 int main(void)
 {
     int failures = 0;
@@ -366,6 +400,7 @@ int main(void)
     const uint8_t object_id[] = { 0xc4, 0x00, 0x00, 0x00, 0x2a };
     const uint8_t unsigned_array[] = { 0x21, 0x01, 0x21, 0x02 };
 
+    failures += !expect_priority_slot_comparisons();
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
     failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
     failures += !expect_boolean("boolean-value", boolean_true, sizeof(boolean_true), 1);
