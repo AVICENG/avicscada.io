@@ -516,6 +516,51 @@ mod tests {
     }
 
     #[test]
+    fn explicit_create_object_instance_is_preserved_and_never_reallocated() {
+        let device = device();
+        assert_eq!(
+            resolve_create_object_id(&device, 6, Some(77)),
+            Ok(BacnetObjectId { object_type: 6, instance: 77 })
+        );
+    }
+
+    #[test]
+    fn explicit_create_object_instance_rejects_out_of_range() {
+        let device = device();
+        assert_eq!(
+            resolve_create_object_id(&device, 6, Some(BACNET_MAX_OBJECT_INSTANCE + 1)),
+            Err(BacnetObjectLifecycleError::Model(
+                BacnetServerError::ObjectInstanceOutOfRange
+            ))
+        );
+    }
+
+    #[test]
+    fn explicit_create_object_instance_rejects_existing_object_list_entry() {
+        let mut device = device();
+        let id = BacnetObjectId { object_type: 6, instance: 77 };
+        device.calendars.insert(BacnetCalendarDescriptor {
+            id,
+            object_name: "ExistingCalendar".into(),
+            description: String::new(),
+            component: BacnetServerComponentBinding {
+                station_id: "station-1".into(),
+                component_id: "calendar-1".into(),
+                generation: 1,
+            },
+            date_list: Vec::new(),
+            folder_id: None,
+            revision: 1,
+        }).unwrap();
+        assert_eq!(
+            resolve_create_object_id(&device, 6, Some(77)),
+            Err(BacnetObjectLifecycleError::Model(
+                BacnetServerError::DuplicateObjectId
+            ))
+        );
+    }
+
+    #[test]
     fn create_and_delete_gates_default_to_disabled() {
         let policy = BacnetObjectLifecyclePolicy::default();
         assert_eq!(
