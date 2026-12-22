@@ -485,15 +485,39 @@ impl TransactionalEngineeringStore {
             });
         }
         let snapshot = decode_snapshot(&current, registry)?;
-        let station_exists = snapshot.stations.iter().any(|document| {
-            document
-                .stations
+        let station = snapshot
+            .stations
+            .iter()
+            .flat_map(|document| document.stations.iter())
+            .find(|station| station.id == station_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server lifecycle Station does not exist".into(),
+                )
+            })?;
+        // A Server projection is not allowed to attach itself to an arbitrary
+        // Station ID: its Device Object instance must belong to a configured
+        // BACnet Device under that Station's BACnet driver.
+        let configured_device_matches = snapshot.stations.iter().any(|document| {
+            let bacnet_driver_ids: BTreeSet<&str> = document
+                .driver_catalog
                 .iter()
-                .any(|station| station.id == station_id)
+                .filter(|manifest| manifest.protocol.0 == "bacnet")
+                .map(|manifest| manifest.id.as_str())
+                .collect();
+            station.networks.iter().any(|network| {
+                network.drivers.iter().any(|driver| {
+                    bacnet_driver_ids.contains(driver.manifest_id.as_str())
+                        && driver.devices.iter().any(|device| {
+                            bacnet_device_instance_from_protocol_address(&device.protocol_address)
+                                == Some(candidate.device_instance)
+                        })
+                })
+            })
         });
-        if !station_exists {
+        if !configured_device_matches {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server lifecycle Station does not exist".into(),
+                "BACnet Server Device instance is not configured under this Station".into(),
             ));
         }
         let next_generation = expected_station_generation.checked_add(1).ok_or_else(|| {
