@@ -278,11 +278,13 @@ mod tests {
 
     #[test]
     fn built_in_creator_registry_matches_niagara_object_handler() {
-        let supported = [(6, BacnetObjectCreatorKind::Calendar),
+        let supported = [
+            (6, BacnetObjectCreatorKind::Calendar),
             (9, BacnetObjectCreatorKind::EventEnrollment),
             (15, BacnetObjectCreatorKind::NotificationClass),
             (17, BacnetObjectCreatorKind::Schedule),
-            (20, BacnetObjectCreatorKind::TrendLog)];
+            (20, BacnetObjectCreatorKind::TrendLog),
+        ];
         for (object_type, expected) in supported {
             assert_eq!(resolve_creator(enabled(), object_type), Ok(expected));
         }
@@ -345,11 +347,14 @@ mod tests {
                     component_id: "calendar-9".into(),
                     generation: 1,
                 },
-                date_list: vec![BacnetCalendarEntry::Date(BacnetCalendarDate {
-                    year: 2026,
-                    month: 12,
-                    day: 22,
-                })],
+                date_list: vec![BacnetCalendarEntry::Date {
+                    date: BacnetCalendarDate {
+                        year: 126,
+                        month: 12,
+                        day: 22,
+                        weekday: 255,
+                    },
+                }],
                 folder_id: None,
                 revision: 1,
             })
@@ -413,6 +418,6 @@ mod tests {
                 BacnetServerError::UnknownObject
             ))
         );
-        assert!(model.object_list().is_empty() == false);
+        assert_eq!(model.object_list().len(), 1);
     }
 }
