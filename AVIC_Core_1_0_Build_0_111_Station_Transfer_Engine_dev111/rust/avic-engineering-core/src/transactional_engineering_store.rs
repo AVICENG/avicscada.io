@@ -588,6 +588,22 @@ impl TransactionalEngineeringStore {
                 "BACnet Server Device instance must resolve to exactly one configured Device under this Station".into(),
             ));
         }
+        // Niagara's export manager publishes Station components, not arbitrary
+        // peer-supplied names. Resolve every exported point binding against the
+        // owning Station before the projection can become durable.
+        for exported in candidate.export_table.objects.values() {
+            if exported.point.station_id != station_id
+                || !station
+                    .points
+                    .iter()
+                    .any(|point| point.id == exported.point.point_id)
+            {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet export point binding must resolve to a point owned by this Station"
+                        .into(),
+                ));
+            }
+        }
         // A BACnet Server lifecycle operation changes the Station's engineering
         // model. Advance both owning revisions in the same manifest transaction
         // as the projection and audit record so compiled artifacts and clients
@@ -3477,7 +3493,7 @@ mod tests {
                     "SupplyTemperature".into(),
                     crate::bacnet_server_contract::BacnetPointBinding {
                         station_id: "s".into(),
-                        point_id: "supply-temperature".into(),
+                        point_id: "space.temp".into(),
                         generation: 1,
                     },
                     crate::bacnet_server_contract::BacnetServerValue::Real(21.5),
