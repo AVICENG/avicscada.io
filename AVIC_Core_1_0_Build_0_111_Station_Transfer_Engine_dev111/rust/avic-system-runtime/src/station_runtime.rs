@@ -4135,3 +4135,58 @@ mod tests {
         assert_eq!(due[0].1.entries[0].point_id, "normal-point");
     }
 }
+
+
+#[cfg(test)]
+mod bacnet_priority_station_wal_tests {
+    use super::*;
+    use crate::bacnet_priority::PriorityTransitionError;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn ledger_path() -> std::path::PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "avic-station-command-ledger-{}-{nonce}.wal",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn last_write_level_and_uncertain_transition_survive_station_restart() {
+        let ledger_path = ledger_path();
+        let priority_path = ledger_path.with_extension("bacnet-priority.wal");
+
+        let mut runtime = StationRuntime::new("station-priority-wal", 1).unwrap();
+        runtime.attach_command_ledger(&ledger_path).unwrap();
+        runtime.start().unwrap();
+
+        let first = runtime.begin_bacnet_priority_write("ahu.supply", 8).unwrap();
+        let completed = runtime
+            .confirm_bacnet_priority_new_slot(first.token)
+            .unwrap();
+        assert_eq!(completed.phase, crate::bacnet_priority::TransitionPhase::Complete);
+        assert_eq!(runtime.bacnet_last_write_level("ahu.supply"), Some(8));
+
+        let uncertain = runtime.begin_bacnet_priority_write("ahu.supply", 10).unwrap();
+        runtime.mark_bacnet_priority_uncertain(uncertain.token).unwrap();
+        drop(runtime);
+
+        let mut recovered = StationRuntime::new("station-priority-wal", 2).unwrap();
+        recovered.attach_command_ledger(&ledger_path).unwrap();
+        assert_eq!(recovered.bacnet_last_write_level("ahu.supply"), Some(8));
+        recovered.start().unwrap();
+        assert_eq!(
+            recovered.begin_bacnet_priority_write("ahu.supply", 11),
+            Err(PriorityTransitionError::PointNeedsReconciliation)
+        );
+        recovered.reconcile_bacnet_priority("ahu.supply", Some(10)).unwrap();
+        assert_eq!(recovered.bacnet_last_write_level("ahu.supply"), Some(10));
+        drop(recovered);
+
+        let _ = std::fs::remove_file(ledger_path);
+        let _ = std::fs::remove_file(priority_path);
+    }
+}
