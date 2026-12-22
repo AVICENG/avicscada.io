@@ -42,21 +42,11 @@ pub struct PriorityTransition {
     pub phase: TransitionPhase,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct PointOwnership {
     last_write_level: Option<u8>,
     in_flight: Option<PriorityTransition>,
     needs_reconciliation: bool,
-}
-
-impl Default for PointOwnership {
-    fn default() -> Self {
-        Self {
-            last_write_level: None,
-            in_flight: None,
-            needs_reconciliation: false,
-        }
-    }
 }
 
 /// Serializes Niagara-style lastWriteLevel transitions per canonical Point ID.
