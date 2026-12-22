@@ -1090,6 +1090,9 @@ impl TransactionalEngineeringStore {
                     "BACnet export owner Station disappeared during validation".into(),
                 )
             })?;
+        // Point binding generation records the generation in which that
+        // binding was established. It remains valid across later unrelated
+        // object lifecycle commits, but a future-generation binding is fenced.
         for exported in candidate.export_table.objects.values() {
             if exported.point.station_id != station_id
                 || exported.point.generation > expected_station_generation
@@ -4058,6 +4061,30 @@ mod tests {
             Err(EngineeringSnapshotStoreError::InvalidSnapshot(message))
                 if message.contains("export point binding")
         ));
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
+        let mut future_binding_candidate = candidate.clone();
+        future_binding_candidate
+            .export_table
+            .objects
+            .values_mut()
+            .next()
+            .unwrap()
+            .point
+            .generation = 2;
+        assert!(store
+            .commit_bacnet_server_lifecycle(
+                "bacnet-future-point-binding",
+                1,
+                "s",
+                &future_binding_candidate,
+                &event,
+                "engineer",
+                &registry,
+            )
+            .is_err());
         assert_eq!(
             store.load_current(&registry).unwrap().unwrap().0,
             "generation-1"
