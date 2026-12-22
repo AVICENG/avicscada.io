@@ -132,6 +132,7 @@ pub enum BacnetServerRpcService {
     DeviceCommunicationControl,
     ReinitializeDevice,
     DeleteObject,
+    CreateObject,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
