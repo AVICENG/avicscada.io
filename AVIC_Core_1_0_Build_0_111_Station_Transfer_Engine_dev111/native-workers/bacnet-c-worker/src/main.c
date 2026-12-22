@@ -376,6 +376,45 @@ static int valid_bacnet_point_write_value(
     }
 }
 
+/* Compare the independently decoded Priority_Array slot with the
+ * requested application value. Present_Value is not authoritative here:
+ * a higher-priority writer may legitimately determine the effective value. */
+static int priority_slot_matches_write_value(
+    const json_t *slot, const json_t *requested)
+{
+    const char *kind;
+    const char *slot_type;
+    const json_t *requested_value;
+    const json_t *slot_value;
+
+    if (!json_is_object(slot) || !json_is_object(requested)) return 0;
+    kind = json_string_value(json_object_get((json_t *)requested, "kind"));
+    slot_type = json_string_value(json_object_get((json_t *)slot, "value_type"));
+    requested_value = json_object_get((json_t *)requested, "value");
+    slot_value = json_object_get((json_t *)slot, "value");
+    if (!kind || !slot_type || !requested_value || !slot_value) return 0;
+
+    if (strcmp(kind, "null") == 0)
+        return strcmp(slot_type, "null") == 0 && json_is_null(slot_value);
+    if (strcmp(kind, "real") == 0) {
+        return strcmp(slot_type, "real") == 0 &&
+            json_is_number(requested_value) && json_is_number(slot_value) &&
+            (float)json_number_value(requested_value) ==
+                (float)json_number_value(slot_value);
+    }
+    if (strcmp(kind, "boolean") == 0) {
+        return strcmp(slot_type, "boolean") == 0 &&
+            json_is_boolean(requested_value) && json_is_boolean(slot_value) &&
+            json_is_true(requested_value) == json_is_true(slot_value);
+    }
+    if (strcmp(kind, "enumerated") == 0) {
+        return strcmp(slot_type, "enumerated") == 0 &&
+            json_is_integer(requested_value) && json_is_integer(slot_value) &&
+            json_integer_value(requested_value) == json_integer_value(slot_value);
+    }
+    return 0;
+}
+
 static int valid_schedule_discovery_keys(json_t *payload) {
     static const char *const allowed[] = {
         "device_instance", "timeout_ms", "offset", "limit"
@@ -2971,31 +3010,29 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             "WriteProperty did not receive a valid SimpleACK before its deadline");
     }
 
-    /* Niagara relinquish semantics are a NULL write to one selected
-     * Priority_Array slot. A device ACK is not enough: independently read
-     * that exact slot and require BACnet NULL before reporting success. */
-    if (json_is_string(json_object_get(value, "kind")) &&
-        strcmp(json_string_value(json_object_get(value, "kind")), "null") == 0) {
-        if (!read_object_property_raw(
-                entry, (uint32_t)type_value, (uint32_t)instance_value,
-                87u, (uint32_t)priority_value, (unsigned)timeout_value,
-                priority_slot_raw, sizeof(priority_slot_raw), &priority_slot_length)) {
-            *kind = "write_error";
-            return error_payload("RELINQUISH_SLOT_READBACK_FAILED",
-                "WriteProperty was acknowledged but the selected Priority_Array slot could not be read");
-        }
-        priority_slot = avic_bacnet_decode_application_value_or_sequence(
-            priority_slot_raw, priority_slot_length);
-        if (!priority_slot ||
-            json_string_value(json_object_get(priority_slot, "value_type")) == NULL ||
-            strcmp(json_string_value(json_object_get(priority_slot, "value_type")), "null") != 0) {
-            if (priority_slot) json_decref(priority_slot);
-            *kind = "write_error";
-            return error_payload("RELINQUISH_SLOT_NOT_EMPTY",
-                "WriteProperty was acknowledged but the selected Priority_Array slot is not NULL");
-        }
+    /* Verify the exact commanded Priority_Array slot for every write.
+     * Present_Value may legitimately differ when a higher-priority slot owns
+     * the effective value; for relinquish, the selected slot must be BACnet NULL. */
+    if (!read_object_property_raw(
+            entry, (uint32_t)type_value, (uint32_t)instance_value,
+            87u, (uint32_t)priority_value, (unsigned)timeout_value,
+            priority_slot_raw, sizeof(priority_slot_raw), &priority_slot_length)) {
+        *kind = "write_error";
+        return error_payload("PRIORITY_SLOT_READBACK_FAILED",
+            "WriteProperty was acknowledged but the selected Priority_Array slot could not be read");
+    }
+    priority_slot = avic_bacnet_decode_application_value_or_sequence(
+        priority_slot_raw, priority_slot_length);
+    if (!priority_slot) {
+        *kind = "write_error";
+        return error_payload("PRIORITY_SLOT_READBACK_DECODE_FAILED",
+            "WriteProperty was acknowledged but the selected Priority_Array slot could not be decoded");
+    }
+    if (!priority_slot_matches_write_value(priority_slot, value)) {
         json_decref(priority_slot);
-        priority_slot = NULL;
+        *kind = "write_error";
+        return error_payload("PRIORITY_SLOT_VALUE_MISMATCH",
+            "WriteProperty was acknowledged but the selected Priority_Array slot does not contain the requested value");
     }
 
     if (!read_object_property_raw(
@@ -3025,7 +3062,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             "WriteProperty succeeded but Station Runtime rejected the readback value");
     }
 
-    json_t *result = json_pack("{s:s,s:I,s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:s}",
+    json_t *result = json_pack("{s:s,s:I,s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:o,s:s}",
         "command_id", strval(payload, "command_id"),
         "reservation_sequence", (json_int_t)reservation_sequence,
         "device_instance", (int)device_value,
@@ -3034,6 +3071,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
         "property_id", PROP_PRESENT_VALUE,
         "priority", (int)priority_value,
         "acknowledged", 1,
+        "priority_slot", priority_slot,
         "readback", readback,
         "telemetry_delivery",
         delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped"));
