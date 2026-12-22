@@ -847,7 +847,7 @@ impl TransactionalEngineeringStore {
                         })?
                         .unwrap_or_default();
                     let reference_list = program.map(|program| {
-                        program
+                        let mut references = program
                             .list_of_object_property_references
                             .iter()
                             .map(|reference| {
@@ -858,7 +858,27 @@ impl TransactionalEngineeringStore {
                                     "array_index": reference.array_index
                                 })
                             })
-                            .collect::<Vec<_>>()
+                            .collect::<Vec<_>>();
+                        if let Some(instance) = program.calendar_reference {
+                            references.push(serde_json::json!({
+                                "object_type": 6,
+                                "instance": instance
+                            }));
+                        }
+                        for exception in &program.exception_schedule {
+                            for date in &exception.dates {
+                                if let crate::bacnet_server_schedule::ScheduleExceptionDate::CalendarReference {
+                                    instance,
+                                } = date
+                                {
+                                    references.push(serde_json::json!({
+                                        "object_type": 6,
+                                        "instance": instance
+                                    }));
+                                }
+                            }
+                        }
+                        references
                     });
                     let station = snapshot
                         .stations
@@ -877,6 +897,29 @@ impl TransactionalEngineeringStore {
                                 "Schedule owner Station disappeared during projection".into(),
                             )
                         })?;
+                    let calendar_identities: BTreeSet<(String, String, u32)> = station
+                        .bacnet_calendars
+                        .iter()
+                        .map(|calendar| {
+                            (
+                                calendar.driver_id.clone(),
+                                calendar.device_id.clone(),
+                                calendar.object_instance,
+                            )
+                        })
+                        .collect();
+                    if reference_list.as_ref().is_some_and(|references| {
+                        !bacnet_reference_list_calendar_references_resolve(
+                            &serde_json::Value::Array(references.clone()),
+                            &server_driver_id,
+                            &server_device_id,
+                            &calendar_identities,
+                        )
+                    }) {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Schedule CalendarReference does not resolve on the same Device".into(),
+                        ));
+                    }
                     if station.bacnet_schedules.iter().any(|item| {
                         item.id == descriptor.binding.schedule_id
                             || (item.device_instance == candidate.device_instance
