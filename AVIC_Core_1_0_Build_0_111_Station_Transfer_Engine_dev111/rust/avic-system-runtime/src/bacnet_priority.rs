@@ -391,6 +391,23 @@ impl BacnetPriorityOwnership {
                 .as_ref()
                 .is_some_and(|value| value.matches_slot(&slot.typed_value))
         });
+
+        // When the requested priority is already AVIC's lastWriteLevel, the
+        // old and new slot are the same Priority_Array element. If recovery
+        // observes the previous value there, the attempted replacement did
+        // not take effect; retain ownership and clear the interrupted flight.
+        let same_slot_still_has_previous_value = transition.previous_priority
+            == Some(transition.requested_priority)
+            && point
+                .last_write_value
+                .as_ref()
+                .is_some_and(|value| value.matches_slot(&requested_slot.typed_value));
+        if !new_matches && same_slot_still_has_previous_value {
+            point.last_write_level = transition.previous_priority;
+            point.in_flight = None;
+            point.needs_reconciliation = false;
+            return Ok(None);
+        }
         let old_is_null = previous_slot
             .is_none_or(|slot| BacnetPriorityWriteValue::is_null_slot(&slot.typed_value));
         let new_is_null = BacnetPriorityWriteValue::is_null_slot(&requested_slot.typed_value);
@@ -829,6 +846,43 @@ mod tests {
             .unwrap();
         assert_eq!(pending.phase, TransitionPhase::ReconciliationRequired);
         assert!(pending.requested_value.kind.is_empty());
+    }
+
+    #[test]
+    fn interrupted_same_priority_write_keeps_previous_owned_value_when_replacement_never_landed() {
+        let mut ownership = BacnetPriorityOwnership::default();
+        ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
+
+        let started = ownership
+            .begin_write(
+                "ahu.supply",
+                "same-priority-replacement",
+                8,
+                write_value("real", json!(27.5)),
+            )
+            .unwrap();
+        ownership.mark_uncertain(started.token).unwrap();
+
+        assert_eq!(
+            ownership
+                .reconcile_from_slots("ahu.supply", &[observed(8, "real", json!(20.0))])
+                .unwrap(),
+            None
+        );
+        assert_eq!(ownership.last_write_level("ahu.supply"), Some(8));
+        assert!(ownership.pending_transition("ahu.supply").is_none());
+
+        // The point is usable again, and the recovered old ownership remains
+        // the predecessor of the next replacement.
+        let next = ownership
+            .begin_write(
+                "ahu.supply",
+                "next-replacement",
+                10,
+                write_value("real", json!(30.0)),
+            )
+            .unwrap();
+        assert_eq!(next.previous_priority, Some(8));
     }
 
     #[test]
