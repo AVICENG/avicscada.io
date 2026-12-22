@@ -4118,17 +4118,17 @@ mod tests {
             .insert(
                 crate::bacnet_server_contract::BacnetExportObject::new(
                     crate::bacnet_server_contract::BacnetObjectId {
-                        object_type: 0,
+                        object_type: 5,
                         instance: 2,
                     },
-                    crate::bacnet_server_contract::BacnetExportObjectType::AnalogInput,
+                    crate::bacnet_server_contract::BacnetExportObjectType::BinaryValue,
                     "SupplyTemperature".into(),
                     crate::bacnet_server_contract::BacnetPointBinding {
                         station_id: "s".into(),
                         point_id: "space.temp".into(),
                         generation: 1,
                     },
-                    crate::bacnet_server_contract::BacnetServerValue::Real(21.5),
+                    crate::bacnet_server_contract::BacnetServerValue::Boolean(false),
                 )
                 .unwrap(),
             )
@@ -4227,7 +4227,7 @@ mod tests {
                     schedule_default: crate::bacnet_server_schedule::ScheduleValue::Boolean(false),
                     list_of_object_property_references: vec![
                         crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
-                            object_type: 0,
+                            object_type: 5,
                             object_instance: 2,
                             property_id: 85,
                             array_index: None,
