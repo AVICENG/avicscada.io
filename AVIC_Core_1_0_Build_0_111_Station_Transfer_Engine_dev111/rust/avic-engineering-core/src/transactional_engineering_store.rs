@@ -4178,6 +4178,69 @@ mod tests {
         assert_eq!(station.bacnet_schedules.len(), 1);
         assert_eq!(station.bacnet_schedules[0].id, "schedule.occupied");
         assert_eq!(station.bacnet_schedules[0].object_instance, 7);
+
+        candidate.schedule_exports.descriptors.remove(&7).unwrap();
+        let schedule_delete = BacnetObjectLifecycleAuditEvent {
+            principal_id: "engineer".into(),
+            station_id: "s".into(),
+            station_generation: 3,
+            lease_epoch: 7,
+            peer_id: "bacnet-peer-1".into(),
+            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete,
+            object: crate::bacnet_server_contract::BacnetObjectId {
+                object_type: 17,
+                instance: 7,
+            },
+            outcome: "accepted".into(),
+            reason: "Station Schedule Manager delete".into(),
+        };
+        store
+            .commit_bacnet_server_lifecycle(
+                "bacnet-schedule-delete",
+                3,
+                "s",
+                &candidate,
+                &schedule_delete,
+                "engineer",
+                &registry,
+            )
+            .unwrap();
+
+        candidate.calendars.descriptors.remove("6:4").unwrap();
+        let calendar_delete = BacnetObjectLifecycleAuditEvent {
+            principal_id: "engineer".into(),
+            station_id: "s".into(),
+            station_generation: 4,
+            lease_epoch: 7,
+            peer_id: "bacnet-peer-1".into(),
+            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete,
+            object: crate::bacnet_server_contract::BacnetObjectId {
+                object_type: 6,
+                instance: 4,
+            },
+            outcome: "accepted".into(),
+            reason: "Station Calendar Manager delete".into(),
+        };
+        store
+            .commit_bacnet_server_lifecycle(
+                "bacnet-calendar-delete",
+                4,
+                "s",
+                &candidate,
+                &calendar_delete,
+                "engineer",
+                &registry,
+            )
+            .unwrap();
+
+        let (_, committed, _) = store.load_current(&registry).unwrap().unwrap();
+        let document = &committed.stations[0];
+        let station = &document.stations[0];
+        assert!(station.bacnet_calendars.is_empty());
+        assert!(station.bacnet_schedules.is_empty());
+        assert_eq!(document.revision, 5);
+        assert_eq!(station.revision, 5);
+        assert_eq!(committed.bindings[0].revision, 5);
         fs::remove_dir_all(root).unwrap();
     }
 
