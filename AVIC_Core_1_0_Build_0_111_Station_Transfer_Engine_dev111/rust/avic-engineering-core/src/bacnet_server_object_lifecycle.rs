@@ -222,7 +222,7 @@ pub fn resolve_create_object_id(
     if let Some(instance) = requested_instance {
         if instance > BACNET_MAX_OBJECT_INSTANCE {
             return Err(BacnetObjectLifecycleError::Model(
-                BacnetServerError::InvalidObjectId,
+                BacnetServerError::ObjectInstanceOutOfRange,
             ));
         }
         let id = BacnetObjectId { object_type, instance };
