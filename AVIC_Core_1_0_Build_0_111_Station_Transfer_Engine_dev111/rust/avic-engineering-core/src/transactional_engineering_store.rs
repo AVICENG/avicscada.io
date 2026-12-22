@@ -450,7 +450,7 @@ impl TransactionalEngineeringStore {
             || event.station_generation != expected_station_generation
             || event.principal_id.trim().is_empty()
             || event.peer_id.trim().is_empty()
-            || event.outcome != "committed"
+            || event.outcome != "accepted"
         {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "invalid BACnet Server lifecycle audit context".into(),
@@ -521,7 +521,12 @@ impl TransactionalEngineeringStore {
                 "BACnet Server lifecycle audit capacity reached".into(),
             ));
         }
-        audit_events.push(event.clone());
+        // The dispatcher creates the audit record before the durable commit.
+        // Persist the terminal outcome only inside this transaction so the
+        // audit never claims success when the Station manifest commit fails.
+        let mut committed_event = event.clone();
+        committed_event.outcome = "committed".to_owned();
+        audit_events.push(committed_event);
         let audit_bytes = serde_json::to_vec(&audit_events)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         resources.push(ResourceSnapshot {
