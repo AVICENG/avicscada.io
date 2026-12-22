@@ -2125,6 +2125,43 @@ mod tests {
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
+    fn create_object_creator_errors_keep_niagara_error_class_code_and_index() {
+        assert_eq!(
+            map_object_create_failure(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::UnknownObjectType,
+                first_failed_element_number: 0,
+            }),
+            BacnetServerRpcOutcome::CreateObjectError {
+                error_class: 1,
+                error_code: 36,
+                first_failed_element_number: 0,
+            }
+        );
+        assert_eq!(
+            map_object_create_failure(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::UnknownInitialValueProperty,
+                first_failed_element_number: 2,
+            }),
+            BacnetServerRpcOutcome::CreateObjectError {
+                error_class: 2,
+                error_code: 32,
+                first_failed_element_number: 2,
+            }
+        );
+        assert_eq!(
+            map_object_create_failure(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::InitialValueNotSupported,
+                first_failed_element_number: 3,
+            }),
+            BacnetServerRpcOutcome::CreateObjectError {
+                error_class: 2,
+                error_code: 40,
+                first_failed_element_number: 3,
+            }
+        );
+    }
+
+    #[test]
     fn create_object_initial_values_decode_as_typed_bacnet_values() {
         let request = BacnetCreateObjectApduRequest {
             object_type: 6,
