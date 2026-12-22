@@ -76,6 +76,7 @@ pub enum EngineeringSnapshotStoreError {
     Transaction(TransactionStoreError),
     MissingResource(String),
     CorruptSnapshot(String),
+    StationGenerationConflict { expected: u64, actual: u64 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -385,6 +386,58 @@ impl TransactionalEngineeringStore {
         self.inner
             .load_transaction(transaction_id)
             .map_err(EngineeringSnapshotStoreError::Transaction)
+    }
+
+    /// Commit only if the caller's numeric Station generation is still current.
+    ///
+    /// The manifest transaction ID is captured with the generation and passed as
+    /// the manifest CAS parent. If another writer publishes after the check, the
+    /// underlying parent compare-and-swap rejects this commit; the numeric fence
+    /// therefore cannot be bypassed by a concurrent engineering transaction.
+    pub fn commit_with_expected_station_generation(
+        &self,
+        transaction_id: &str,
+        expected_station_generation: u64,
+        snapshot: &EngineeringConfigurationSnapshot,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        let current = self.inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?;
+        let (actual_generation, expected_parent) = match current {
+            Some(manifest) => {
+                let resource = manifest.resources.get("metadata").ok_or_else(|| {
+                    EngineeringSnapshotStoreError::MissingResource("metadata".into())
+                })?;
+                let metadata: EngineeringSnapshotMetadata =
+                    serde_json::from_slice(&resource.bytes).map_err(|error| {
+                        EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                    })?;
+                if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION
+                    || metadata.actor.trim().is_empty()
+                {
+                    return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                        "invalid snapshot metadata".into(),
+                    ));
+                }
+                (metadata.station_generation, Some(manifest.transaction_id))
+            }
+            None => (0, None),
+        };
+        if actual_generation != expected_station_generation {
+            return Err(EngineeringSnapshotStoreError::StationGenerationConflict {
+                expected: expected_station_generation,
+                actual: actual_generation,
+            });
+        }
+        self.commit(
+            transaction_id,
+            expected_parent.as_deref(),
+            snapshot,
+            actor,
+            registry,
+        )
     }
 
     /// One-time import of a caller-supplied, already-consistent legacy snapshot.
