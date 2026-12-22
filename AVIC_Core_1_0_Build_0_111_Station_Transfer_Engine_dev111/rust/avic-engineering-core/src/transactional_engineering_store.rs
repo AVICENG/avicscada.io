@@ -3507,7 +3507,8 @@ mod tests {
             station_generation: 1,
             lease_epoch: 7,
             peer_id: "bacnet-peer-1".into(),
-            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
+            operation:
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
             object: crate::bacnet_server_contract::BacnetObjectId {
                 object_type: 0,
                 instance: 2,
