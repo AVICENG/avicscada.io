@@ -3366,6 +3366,16 @@ mod tests {
             store.load_current(&registry).unwrap().unwrap().0,
             "generation-1"
         );
+        let mut wrong_origin = batch.clone();
+        wrong_origin.schedules[0].origin = BacnetScheduleOrigin::StationExport;
+        assert!(store
+            .accept_bacnet_schedule_calendar_batch(
+                "generation-invalid-origin",
+                &wrong_origin,
+                "engineer",
+                &registry,
+            )
+            .is_err());
 
         store
             .accept_bacnet_schedule_calendar_batch("generation-2", &batch, "engineer", &registry)
