@@ -2708,12 +2708,13 @@ fn run_bacnet_point_write_command_once(
     let raw_value = value.get("value").ok_or("bacnet_write_value_missing")?;
     let protocol_value = match kind {
         "null" if raw_value.is_null() => BacnetWriteValue::Null,
-        "real" => BacnetWriteValue::Real(
-            raw_value
+        "real" => {
+            let value = raw_value
                 .as_f64()
-                .filter(|value| value.is_finite())
-                .ok_or("bacnet_write_real_invalid")?,
-        ),
+                .filter(|value| value.is_finite() && (*value as f32).is_finite())
+                .ok_or("bacnet_write_real_invalid")?;
+            BacnetWriteValue::Real(value)
+        },
         "boolean" => {
             BacnetWriteValue::Boolean(raw_value.as_bool().ok_or("bacnet_write_boolean_invalid")?)
         }
