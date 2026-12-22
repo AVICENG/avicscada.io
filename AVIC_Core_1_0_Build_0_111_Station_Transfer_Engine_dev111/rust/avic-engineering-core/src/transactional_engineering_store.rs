@@ -14,7 +14,8 @@ use crate::point_dependency_index::{
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
-    validate_station_write, BacnetCalendar, BacnetProxyExt, BacnetSchedule, Device,
+    validate_station_write, BacnetCalendar, BacnetProxyExt, BacnetSchedule,
+    BacnetScheduleValueKind, Device,
     DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
     QualitySemantics, StationDomainDocument, StationWritePrecondition,
 };
