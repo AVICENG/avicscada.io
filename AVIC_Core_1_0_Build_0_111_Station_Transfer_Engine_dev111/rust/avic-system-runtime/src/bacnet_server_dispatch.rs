@@ -12,8 +12,6 @@ use crate::bacnet_device_handler_store::{
 use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
-use avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore;
-use avic_engineering_core::BlockTypeRegistry;
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
 };
@@ -32,9 +30,9 @@ use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryError, BacnetHistoryReadRangeRequest,
 };
 use avic_engineering_core::bacnet_server_object_lifecycle::{
-    delete_managed_object, BacnetObjectLifecycleAuditEvent, BacnetObjectLifecycleError,
-    allocate_create_object_id, ensure_create_object_id_available, resolve_creator_kind,
-    validate_create_object_id_range, validate_create_object_type, validate_creator_initial_values,
+    allocate_create_object_id, delete_managed_object, ensure_create_object_id_available,
+    resolve_creator_kind, validate_create_object_id_range, validate_create_object_type,
+    validate_creator_initial_values, BacnetObjectLifecycleAuditEvent, BacnetObjectLifecycleError,
     BacnetObjectLifecycleOperation, BacnetObjectLifecyclePolicy, BacnetStationObjectCreatePlan,
 };
 use avic_engineering_core::bacnet_server_read::{
@@ -50,6 +48,8 @@ use avic_engineering_core::bacnet_server_write::{
     BacnetFileDescriptorWriteRequest, BacnetFileWriteAuditEvent, BacnetWriteAuditEvent,
     BacnetWriteAuthorizationRequest, BacnetWritePrincipal,
 };
+use avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore;
+use avic_engineering_core::BlockTypeRegistry;
 use serde::Deserialize;
 use serde_json::Value;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -231,9 +231,11 @@ impl BacnetCreateObjectApduRequest {
                     avic_engineering_core::bacnet_application_value::decode_application_values_hex(
                         &item.application_data_hex,
                     )
-                    .map_err(|error| BacnetCreateObjectInitialValueDecodeFailure {
-                        element_number,
-                        error,
+                    .map_err(|error| {
+                        BacnetCreateObjectInitialValueDecodeFailure {
+                            element_number,
+                            error,
+                        }
                     })?;
                 Ok(BacnetDecodedCreateObjectInitialValue {
                     property_id: item.property_id,
@@ -604,8 +606,11 @@ impl BacnetServerRuntimeDispatcher {
                 // Niagara checks the complete Initial Values list before invoking
                 // the registered Creator. Keep the candidate untouched when an
                 // unsupported property or unsupported initial write is supplied.
-                let property_ids: Vec<u32> =
-                    request.initial_values.iter().map(|value| value.property_id).collect();
+                let property_ids: Vec<u32> = request
+                    .initial_values
+                    .iter()
+                    .map(|value| value.property_id)
+                    .collect();
                 validate_creator_initial_values(request.object_type, &property_ids).map_err(
                     |(error, first_failed_element_number)| BacnetObjectCreateFailure {
                         error,
@@ -624,7 +629,6 @@ impl BacnetServerRuntimeDispatcher {
         )
     }
 
-
     /// Install a typed Niagara Creator bridge whose commit cannot lose the
     /// trusted ingress principal. The contextual committer is the only commit
     /// path used by this builder; the legacy callback installed internally is
@@ -633,11 +637,7 @@ impl BacnetServerRuntimeDispatcher {
     /// The committer must atomically compare the Station generation and live
     /// lease epoch, persist the canonical Station component/projection and
     /// append the lifecycle audit before the dispatcher may return an ACK.
-    pub fn with_contextual_typed_station_object_create_services<
-        Authorize,
-        ResolvePlan,
-        Commit,
-    >(
+    pub fn with_contextual_typed_station_object_create_services<Authorize, ResolvePlan, Commit>(
         self,
         policy: BacnetObjectLifecyclePolicy,
         authorize: Authorize,
@@ -708,9 +708,9 @@ impl BacnetServerRuntimeDispatcher {
                         BacnetObjectLifecycleOperation::Delete => "delete",
                     }
                 );
-                let store = store.lock().map_err(|_| {
-                    "BACnet engineering store lock poisoned".to_owned()
-                })?;
+                let store = store
+                    .lock()
+                    .map_err(|_| "BACnet engineering store lock poisoned".to_owned())?;
                 store
                     .commit_bacnet_server_lifecycle(
                         &transaction_id,
@@ -1184,15 +1184,14 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 outcome: "accepted".to_owned(),
                 reason: "BACnet CreateObject committed by Station typed Creator manager".to_owned(),
             };
-            let commit_result = if let Some(commit) =
-                self.contextual_object_lifecycle_commit.as_mut()
-            {
-                commit(&principal, &candidate, &event)
-            } else if let Some(commit) = self.object_lifecycle_commit.as_mut() {
-                commit(&candidate, &event)
-            } else {
-                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
-            };
+            let commit_result =
+                if let Some(commit) = self.contextual_object_lifecycle_commit.as_mut() {
+                    commit(&principal, &candidate, &event)
+                } else if let Some(commit) = self.object_lifecycle_commit.as_mut() {
+                    commit(&candidate, &event)
+                } else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
             if commit_result.is_err() {
                 return response(BacnetServerRpcOutcome::Abort { reason: 0 });
             }
@@ -1252,15 +1251,14 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 outcome: "accepted".to_owned(),
                 reason: "BACnet DeleteObject committed by Station lifecycle manager".to_owned(),
             };
-            let commit_result = if let Some(commit) =
-                self.contextual_object_lifecycle_commit.as_mut()
-            {
-                commit(&principal, &candidate, &event)
-            } else if let Some(commit) = self.object_lifecycle_commit.as_mut() {
-                commit(&candidate, &event)
-            } else {
-                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
-            };
+            let commit_result =
+                if let Some(commit) = self.contextual_object_lifecycle_commit.as_mut() {
+                    commit(&principal, &candidate, &event)
+                } else if let Some(commit) = self.object_lifecycle_commit.as_mut() {
+                    commit(&candidate, &event)
+                } else {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                };
             if commit_result.is_err() {
                 return response(BacnetServerRpcOutcome::Abort { reason: 0 });
             }
@@ -2375,7 +2373,11 @@ mod tests {
         assert_eq!(decoded[0].property_id, 77);
         assert_eq!(
             decoded[0].values,
-            vec![avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(7)]
+            vec![
+                avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(
+                    7
+                )
+            ]
         );
     }
 
@@ -2437,7 +2439,11 @@ mod tests {
         assert_eq!(decoded[0].property_id, 999);
         assert_eq!(
             decoded[0].values,
-            vec![avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(7)]
+            vec![
+                avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(
+                    7
+                )
+            ]
         );
     }
 
