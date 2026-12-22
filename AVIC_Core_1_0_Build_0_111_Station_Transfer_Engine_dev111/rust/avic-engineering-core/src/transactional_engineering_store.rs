@@ -166,6 +166,37 @@ pub struct BacnetScheduleCalendarDeletion {
     pub expected_station_revision: u64,
 }
 
+/// Niagara Schedule.referenceList is a separate dependency surface from
+/// ExceptionSchedule calendar periods. Walk only the decoded reference-list
+/// value and match the typed BACnet ObjectIdentifier pair; never match an
+/// instance number without its object type.
+fn bacnet_reference_list_contains_object(
+    value: &serde_json::Value,
+    object_type: u16,
+    object_instance: u32,
+) -> bool {
+    match value {
+        serde_json::Value::Array(items) => items.iter().any(|item| {
+            bacnet_reference_list_contains_object(item, object_type, object_instance)
+        }),
+        serde_json::Value::Object(fields) => {
+            let is_target = fields
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64)
+                == Some(u64::from(object_type))
+                && fields
+                    .get("instance")
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(u64::from(object_instance));
+            is_target || fields.values().any(|item| {
+                bacnet_reference_list_contains_object(item, object_type, object_instance)
+            })
+        }
+        _ => false,
+    }
+}
+
+
 /// One atomic Schedule/Calendar Learn promotion. Calendar references are
 /// validated against the union of existing and incoming Calendars before any
 /// Station revision is advanced.
@@ -650,7 +681,7 @@ impl TransactionalEngineeringStore {
                     schedule.driver_id == request.driver_id
                         && schedule.device_id == request.device_id
                         && schedule.device_instance == request.device_instance
-                        && schedule.exception_events.iter().any(|event| {
+                        && (schedule.exception_events.iter().any(|event| {
                             let Some(period) = event.get("period") else {
                                 return false;
                             };
@@ -666,7 +697,13 @@ impl TransactionalEngineeringStore {
                                 == Some(6)
                                 && reference.get("instance").and_then(serde_json::Value::as_u64)
                                     == Some(u64::from(request.object_instance))
-                        })
+                        }) || schedule.reference_list.as_ref().is_some_and(|references| {
+                            bacnet_reference_list_contains_object(
+                                references,
+                                6,
+                                request.object_instance,
+                            )
+                        }))
                 });
                 if referenced {
                     return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
@@ -2224,15 +2261,10 @@ mod tests {
                 "value_type": "weekly_schedule", "value": []
             })),
             exception_count: 1,
-            exception_events: vec![serde_json::json!({
-                "period": {
-                    "kind": "calendar_reference",
-                    "value": {"object_type": 6, "instance": 4}
-                },
-                "time_values": [],
-                "priority": 1
-            })],
-            reference_list: None,
+            exception_events: vec![],
+            reference_list: Some(serde_json::json!([
+                {"object_type": 6, "instance": 4}
+            ])),
         };
         let batch = BacnetScheduleCalendarAcceptanceBatch {
             project_id: "p".into(),
