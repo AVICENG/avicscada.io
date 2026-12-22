@@ -2918,7 +2918,8 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             "Multi-State Present_Value must be within 1..Number_Of_States; unreadable limits fail closed");
     }
 
-    encoded_length = avic_bacnet_server_encode_read_value(
+    encoded_length = avic_bacnet_server_encode_point_write_value(
+        (uint32_t)type_value, PROP_PRESENT_VALUE,
         value, encoded, sizeof(encoded));
     if (encoded_length <= 0 || (size_t)encoded_length > sizeof(encoded)) {
         *kind = "write_error";
@@ -3029,7 +3030,8 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
         return error_payload("PRIORITY_SLOT_READBACK_DECODE_FAILED",
             "WriteProperty was acknowledged but the selected Priority_Array slot could not be decoded");
     }
-    if (!avic_bacnet_priority_slot_matches_write_value(priority_slot, value)) {
+    if (!avic_bacnet_priority_slot_matches_write_value(
+            (uint32_t)type_value, priority_slot, value)) {
         json_decref(priority_slot);
         *kind = "write_error";
         return error_payload("PRIORITY_SLOT_VALUE_MISMATCH",
