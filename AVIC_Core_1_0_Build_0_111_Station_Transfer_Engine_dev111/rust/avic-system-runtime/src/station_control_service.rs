@@ -386,6 +386,7 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
     fn begin_bacnet_priority_write(
         &self,
         point_id: &str,
+        command_id: &str,
         requested_priority: u8,
         requested_value: BacnetPriorityWriteValue,
     ) -> Result<PriorityTransition, &'static str> {
@@ -393,6 +394,7 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .apply_bacnet_priority_request(
                 BacnetPriorityRequest::Begin {
                     point_id: point_id.to_owned(),
+                    command_id: command_id.to_owned(),
                     requested_priority,
                     requested_value,
                 },
@@ -405,12 +407,14 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
     fn begin_bacnet_priority_relinquish(
         &self,
         point_id: &str,
+        command_id: &str,
         priority: u8,
     ) -> Result<PriorityTransition, &'static str> {
         self.client
             .apply_bacnet_priority_request(
                 BacnetPriorityRequest::BeginRelinquish {
                     point_id: point_id.to_owned(),
+                    command_id: command_id.to_owned(),
                     priority,
                 },
                 self.timeout,
