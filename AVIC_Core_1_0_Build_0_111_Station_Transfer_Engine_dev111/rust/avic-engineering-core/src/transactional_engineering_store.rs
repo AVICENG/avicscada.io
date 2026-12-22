@@ -585,7 +585,8 @@ impl TransactionalEngineeringStore {
             .count();
         if matching_devices != 1 {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server Device instance must resolve to exactly one configured Device under this Station".into(),
+                "BACnet Server Device instance must resolve to exactly one configured Device under this Station"
+                .into(),
             ));
         }
         let (server_driver_id, server_device_id) = station
@@ -674,17 +675,23 @@ impl TransactionalEngineeringStore {
                             serde_json::json!({"value_type":"calendar_entry","value":value})
                         })
                         .collect();
-                    let station = snapshot.stations.iter_mut()
-                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
+                    let station = snapshot
+                        .stations
+                        .iter_mut()
+                        .find(|document| {
+                            document.stations.iter().any(|item| item.id == station_id)
+                        })
                         .and_then(|document| {
                             document
                                 .stations
                                 .iter_mut()
                                 .find(|item| item.id == station_id)
                         })
-                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "Calendar owner Station disappeared during projection".into()
-                        ))?;
+                        .ok_or_else(|| {
+                            EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "Calendar owner Station disappeared during projection".into(),
+                            )
+                        })?;
                     if station.bacnet_calendars.iter().any(|item| {
                         item.id == descriptor.component.component_id
                             || (item.device_instance == candidate.device_instance
@@ -712,12 +719,23 @@ impl TransactionalEngineeringStore {
                             "Calendar Delete has no committed Calendar Creator descriptor".into(),
                         )
                     })?;
-                    let station = snapshot.stations.iter_mut()
-                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
-                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
-                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "Calendar owner Station disappeared during deletion".into()
-                        ))?;
+                    let station = snapshot
+                        .stations
+                        .iter_mut()
+                        .find(|document| {
+                            document.stations.iter().any(|item| item.id == station_id)
+                        })
+                        .and_then(|document| {
+                            document
+                                .stations
+                                .iter_mut()
+                                .find(|item| item.id == station_id)
+                        })
+                        .ok_or_else(|| {
+                            EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "Calendar owner Station disappeared during deletion".into(),
+                            )
+                        })?;
                     let before = station.bacnet_calendars.len();
                     station.bacnet_calendars.retain(|item| {
                         item.id != descriptor.component.component_id
@@ -726,7 +744,8 @@ impl TransactionalEngineeringStore {
                     });
                     if station.bacnet_calendars.len() == before {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "Calendar Creator component is missing from canonical Station model".into(),
+                            "Calendar Creator component is missing from canonical Station model"
+                .into(),
                         ));
                     }
                 }
@@ -825,12 +844,23 @@ impl TransactionalEngineeringStore {
                             })
                         }).collect::<Vec<_>>()
                     });
-                    let station = snapshot.stations.iter_mut()
-                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
-                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
-                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "Schedule owner Station disappeared during projection".into()
-                        ))?;
+                    let station = snapshot
+                        .stations
+                        .iter_mut()
+                        .find(|document| {
+                            document.stations.iter().any(|item| item.id == station_id)
+                        })
+                        .and_then(|document| {
+                            document
+                                .stations
+                                .iter_mut()
+                                .find(|item| item.id == station_id)
+                        })
+                        .ok_or_else(|| {
+                            EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "Schedule owner Station disappeared during projection".into(),
+                            )
+                        })?;
                     if station.bacnet_schedules.iter().any(|item| {
                         item.id == descriptor.binding.schedule_id
                             || (item.device_instance == candidate.device_instance
@@ -866,12 +896,23 @@ impl TransactionalEngineeringStore {
                             "Schedule Delete has no committed Schedule Creator descriptor".into(),
                         )
                     })?;
-                    let station = snapshot.stations.iter_mut()
-                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
-                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
-                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "Schedule owner Station disappeared during deletion".into()
-                        ))?;
+                    let station = snapshot
+                        .stations
+                        .iter_mut()
+                        .find(|document| {
+                            document.stations.iter().any(|item| item.id == station_id)
+                        })
+                        .and_then(|document| {
+                            document
+                                .stations
+                                .iter_mut()
+                                .find(|item| item.id == station_id)
+                        })
+                        .ok_or_else(|| {
+                            EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "Schedule owner Station disappeared during deletion".into(),
+                            )
+                        })?;
                     let before = station.bacnet_schedules.len();
                     station.bacnet_schedules.retain(|item| {
                         item.id != descriptor.binding.schedule_id
@@ -880,7 +921,8 @@ impl TransactionalEngineeringStore {
                     });
                     if station.bacnet_schedules.len() == before {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "Schedule Creator component is missing from canonical Station model".into(),
+                            "Schedule Creator component is missing from canonical Station model"
+                .into(),
                         ));
                     }
                 }
@@ -889,9 +931,19 @@ impl TransactionalEngineeringStore {
         // Niagara's export manager publishes Station components, not arbitrary
         // peer-supplied names. Resolve every exported point binding against the
         // owning Station before the projection can become durable.
+        let canonical_station = snapshot
+            .stations
+            .iter()
+            .flat_map(|document| document.stations.iter())
+            .find(|item| item.id == station_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet export owner Station disappeared during validation".into(),
+                )
+            })?;
         for exported in candidate.export_table.objects.values() {
             if exported.point.station_id != station_id
-                || !station
+                || !canonical_station
                     .points
                     .iter()
                     .any(|point| point.id == exported.point.point_id)
