@@ -148,7 +148,7 @@ static int expect_weekly_schedule_decode(void)
         raw, source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
     free(source);
     if (encoded <= 0) {
-        fprintf(stderr, "weekly-schedule: unable to encode property fixture\\n");
+        fprintf(stderr, "weekly-schedule: unable to encode property fixture\n");
         return 0;
     }
     json_t *result = avic_bacnet_decode_weekly_schedule_property(
@@ -168,7 +168,7 @@ static int expect_weekly_schedule_decode(void)
         json_integer_value(json_object_get(time, "hour")) == 7 &&
         json_integer_value(json_object_get(time, "minute")) == 30 &&
         json_is_boolean(value) && json_is_true(value);
-    if (!ok) fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch\\n");
+    if (!ok) fprintf(stderr, "weekly-schedule: decoded seven-day plan mismatch\n");
     if (result) json_decref(result);
     return ok;
 }
@@ -201,7 +201,7 @@ static int expect_weekly_schedule_character_string_decode(void)
         raw, source, OBJECT_SCHEDULE, PROP_WEEKLY_SCHEDULE);
     free(source);
     if (encoded <= 0) {
-        fprintf(stderr, "weekly-schedule-string: unable to encode property fixture\\n");
+        fprintf(stderr, "weekly-schedule-string: unable to encode property fixture\n");
         return 0;
     }
     json_t *result = avic_bacnet_decode_weekly_schedule_property(
@@ -218,7 +218,7 @@ static int expect_weekly_schedule_character_string_decode(void)
         json_is_string(value) &&
         strcmp(json_string_value(value), "occupied") == 0;
     if (!ok) {
-        fprintf(stderr, "weekly-schedule-string: decoded CharacterString mismatch\\n");
+        fprintf(stderr, "weekly-schedule-string: decoded CharacterString mismatch\n");
     }
     if (result) json_decref(result);
     return ok;
@@ -351,7 +351,7 @@ static int expect_priority_slot_match(const char *kind, json_t *requested_value,
     json_decref(requested);
     json_decref(slot);
     if (actual != expected) {
-        fprintf(stderr, "priority-slot %s: expected %d got %d\\n", kind, expected, actual);
+        fprintf(stderr, "priority-slot %s: expected %d got %d\n", kind, expected, actual);
         return 0;
     }
     return 1;
@@ -405,7 +405,7 @@ static int expect_multistate_range(const char *name, uint32_t object_type,
     json_t *command = typed_command(kind, requested);
     if (!command) {
         if (number_of_states) json_decref(number_of_states);
-        fprintf(stderr, "%s: unable to build typed command\\n", name);
+        fprintf(stderr, "%s: unable to build typed command\n", name);
         return 0;
     }
     int actual = avic_bacnet_multistate_present_value_in_range(
@@ -413,7 +413,7 @@ static int expect_multistate_range(const char *name, uint32_t object_type,
     json_decref(command);
     if (number_of_states) json_decref(number_of_states);
     if (actual != expected) {
-        fprintf(stderr, "%s: expected %d got %d\\n", name, expected, actual);
+        fprintf(stderr, "%s: expected %d got %d\n", name, expected, actual);
         return 0;
     }
     return 1;
