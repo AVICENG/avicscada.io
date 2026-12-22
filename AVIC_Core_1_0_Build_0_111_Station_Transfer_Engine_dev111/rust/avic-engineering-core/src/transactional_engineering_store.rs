@@ -502,6 +502,49 @@ impl TransactionalEngineeringStore {
             });
         }
         let snapshot = decode_snapshot(&current, registry)?;
+        // Enforce a real transition against the last committed projection,
+        // not merely a self-consistent candidate supplied by the dispatcher.
+        // This prevents stale in-memory dispatchers from replaying creates,
+        // deleting objects that were already absent, or overwriting newer state.
+        let projection_id = format!("bacnet-server.{}", hex_id(station_id));
+        let previous_projection = current
+            .resources
+            .get(&projection_id)
+            .map(|resource| {
+                serde_json::from_slice::<BacnetServerDevice>(&resource.bytes).map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })
+            })
+            .transpose()?;
+        if let Some(previous) = &previous_projection {
+            previous.validate().map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(format!(
+                    "invalid committed BACnet Server projection: {error:?}"
+                ))
+            })?;
+            if previous.device_instance != candidate.device_instance {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server Device instance cannot change during object lifecycle".into(),
+                ));
+            }
+        }
+        let was_present = previous_projection
+            .as_ref()
+            .is_some_and(|previous| previous.object_list().contains(&event.object));
+        let is_present = candidate.object_list().contains(&event.object);
+        let transition_is_valid = match event.operation {
+            crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create => {
+                !was_present && is_present
+            }
+            crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete => {
+                was_present && !is_present
+            }
+        };
+        if !transition_is_valid {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet lifecycle request does not match the committed-to-candidate Object_List transition".into(),
+            ));
+        }
         // Resolve exactly one owning Station document first. Driver manifests
         // are document-scoped; mixing the selected Station with another
         // document's catalog could accidentally authorize a foreign Device.
