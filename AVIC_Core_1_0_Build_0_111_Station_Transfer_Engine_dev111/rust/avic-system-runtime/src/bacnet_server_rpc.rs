@@ -131,6 +131,7 @@ pub enum BacnetServerRpcService {
     SubscribeCovProperty,
     DeviceCommunicationControl,
     ReinitializeDevice,
+    DeleteObject,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
