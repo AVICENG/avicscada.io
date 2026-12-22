@@ -116,11 +116,7 @@ type ObjectLifecycleAuthorizer = Box<
         + Send,
 >;
 type ObjectLifecycleCommitter = Box<
-    dyn FnMut(
-            &BacnetServerDevice,
-            &BacnetObjectLifecycleAuditEvent,
-        ) -> Result<(), String>
-        + Send,
+    dyn FnMut(&BacnetServerDevice, &BacnetObjectLifecycleAuditEvent) -> Result<(), String> + Send,
 >;
 type ObjectCreateAuthorizer =
     Box<dyn FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String> + Send>;
@@ -345,10 +341,7 @@ impl BacnetServerRuntimeDispatcher {
             ) -> Result<(), String>
             + Send
             + 'static,
-        Commit: FnMut(
-                &BacnetServerDevice,
-                &BacnetObjectLifecycleAuditEvent,
-            ) -> Result<(), String>
+        Commit: FnMut(&BacnetServerDevice, &BacnetObjectLifecycleAuditEvent) -> Result<(), String>
             + Send
             + 'static,
     {
@@ -371,9 +364,8 @@ impl BacnetServerRuntimeDispatcher {
         commit: Commit,
     ) -> Self
     where
-        Authorize: FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String>
-            + Send
-            + 'static,
+        Authorize:
+            FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String> + Send + 'static,
         Create: FnMut(
                 &mut BacnetServerDevice,
                 &BacnetWritePrincipal,
@@ -382,10 +374,7 @@ impl BacnetServerRuntimeDispatcher {
             ) -> Result<BacnetObjectId, BacnetObjectLifecycleError>
             + Send
             + 'static,
-        Commit: FnMut(
-                &BacnetServerDevice,
-                &BacnetObjectLifecycleAuditEvent,
-            ) -> Result<(), String>
+        Commit: FnMut(&BacnetServerDevice, &BacnetObjectLifecycleAuditEvent) -> Result<(), String>
             + Send
             + 'static,
     {
@@ -759,8 +748,13 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     value.application_data_hex.is_empty()
                         || value.application_data_hex.len() > 8192
                         || value.application_data_hex.len() % 2 != 0
-                        || !value.application_data_hex.bytes().all(|byte| byte.is_ascii_hexdigit())
-                        || value.priority.is_some_and(|priority| !(1..=16).contains(&priority))
+                        || !value
+                            .application_data_hex
+                            .bytes()
+                            .all(|byte| byte.is_ascii_hexdigit())
+                        || value
+                            .priority
+                            .is_some_and(|priority| !(1..=16).contains(&priority))
                 })
             {
                 return response(BacnetServerRpcOutcome::Reject { reason: 4 });
@@ -1385,9 +1379,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
     }
 }
 
-fn map_object_lifecycle_error(
-    error: BacnetObjectLifecycleError,
-) -> BacnetServerRpcOutcome {
+fn map_object_lifecycle_error(error: BacnetObjectLifecycleError) -> BacnetServerRpcOutcome {
     use avic_engineering_core::bacnet_server_contract::BacnetServerError;
 
     let (error_class, error_code) = match error {
@@ -1421,9 +1413,7 @@ fn map_object_lifecycle_error(
         BacnetObjectLifecycleError::Model(
             BacnetServerError::NotificationClassInUse | BacnetServerError::FolderNotEmpty,
         ) => (1, 83),
-        BacnetObjectLifecycleError::Model(BacnetServerError::ObjectInstanceOutOfRange) => {
-            (1, 37)
-        }
+        BacnetObjectLifecycleError::Model(BacnetServerError::ObjectInstanceOutOfRange) => (1, 37),
         BacnetObjectLifecycleError::CreateDisabled
         | BacnetObjectLifecycleError::UnsupportedCreator => (1, 4),
         BacnetObjectLifecycleError::Model(_) => (1, 0),
@@ -2287,11 +2277,17 @@ mod tests {
 
         assert_eq!(
             map_object_lifecycle_error(BacnetObjectLifecycleError::CalendarDuplicateObjectId),
-            BacnetServerRpcOutcome::Error { error_class: 1, error_code: 24 }
+            BacnetServerRpcOutcome::Error {
+                error_class: 1,
+                error_code: 24
+            }
         );
         assert_eq!(
             map_object_lifecycle_error(BacnetObjectLifecycleError::ScheduleInvalidDescriptor),
-            BacnetServerRpcOutcome::Error { error_class: 2, error_code: 9 }
+            BacnetServerRpcOutcome::Error {
+                error_class: 2,
+                error_code: 9
+            }
         );
     }
 
@@ -2306,7 +2302,10 @@ mod tests {
         ] {
             assert_eq!(
                 map_object_lifecycle_error(error),
-                BacnetServerRpcOutcome::Error { error_class: 1, error_code: 24 }
+                BacnetServerRpcOutcome::Error {
+                    error_class: 1,
+                    error_code: 24
+                }
             );
         }
         for error in [
@@ -2316,7 +2315,10 @@ mod tests {
         ] {
             assert_eq!(
                 map_object_lifecycle_error(error),
-                BacnetServerRpcOutcome::Error { error_class: 2, error_code: 9 }
+                BacnetServerRpcOutcome::Error {
+                    error_class: 2,
+                    error_code: 9
+                }
             );
         }
     }
