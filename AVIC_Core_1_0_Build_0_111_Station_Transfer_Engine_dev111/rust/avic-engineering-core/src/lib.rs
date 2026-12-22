@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub mod ai_assistant;
-pub mod driver_protocol_config;
 /// Niagara BACnet File Export Manager row projection over trusted Station file metadata.
 pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
@@ -43,6 +42,7 @@ pub mod bacnet_server_schedule;
 pub mod bacnet_server_service;
 /// Rust-owned BACnet WriteProperty and WritePropertyMultiple authorization gate.
 pub mod bacnet_server_write;
+pub mod driver_protocol_config;
 pub mod durable_project_store;
 pub mod engineering_tree_service;
 pub mod interface_contracts;
