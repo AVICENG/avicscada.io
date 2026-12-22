@@ -22,7 +22,8 @@ pub mod bacnet_priority_store;
 use self::bacnet_cov_delivery_store::{BacnetCovDeliveryJournalStore, BacnetCovDeliverySnapshot};
 use self::bacnet_priority_store::BacnetPriorityJournalStore;
 use crate::bacnet_priority::{
-    BacnetPriorityOwnership, PriorityTransition, PriorityTransitionError,
+    BacnetPriorityOwnership, BacnetPriorityWriteValue, PrioritySlotObservation,
+    PriorityTransition, PriorityTransitionError,
 };
 
 use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
@@ -802,13 +803,14 @@ impl StationRuntime {
         &mut self,
         point_id: &str,
         requested_priority: u8,
+        requested_value: BacnetPriorityWriteValue,
     ) -> Result<PriorityTransition, PriorityTransitionError> {
         if self.state != StationRuntimeState::Running {
             return Err(PriorityTransitionError::RuntimeNotRunning);
         }
         let transition = self
             .bacnet_priority
-            .begin_write(point_id, requested_priority)?;
+            .begin_write(point_id, requested_priority, requested_value)?;
         self.persist_bacnet_priority_state()?;
         Ok(transition)
     }
@@ -4179,7 +4181,14 @@ mod bacnet_priority_station_wal_tests {
         runtime.start().unwrap();
 
         let first = runtime
-            .begin_bacnet_priority_write("ahu.supply", 8)
+            .begin_bacnet_priority_write(
+                "ahu.supply",
+                8,
+                BacnetPriorityWriteValue {
+                    kind: "real".to_owned(),
+                    value: serde_json::json!(20.0),
+                },
+            )
             .unwrap();
         let completed = runtime
             .confirm_bacnet_priority_new_slot(first.token)
@@ -4191,7 +4200,14 @@ mod bacnet_priority_station_wal_tests {
         assert_eq!(runtime.bacnet_last_write_level("ahu.supply"), Some(8));
 
         let uncertain = runtime
-            .begin_bacnet_priority_write("ahu.supply", 10)
+            .begin_bacnet_priority_write(
+                "ahu.supply",
+                10,
+                BacnetPriorityWriteValue {
+                    kind: "real".to_owned(),
+                    value: serde_json::json!(27.5),
+                },
+            )
             .unwrap();
         runtime
             .mark_bacnet_priority_uncertain(uncertain.token)
@@ -4203,11 +4219,38 @@ mod bacnet_priority_station_wal_tests {
         assert_eq!(recovered.bacnet_last_write_level("ahu.supply"), Some(8));
         recovered.start().unwrap();
         assert_eq!(
-            recovered.begin_bacnet_priority_write("ahu.supply", 11),
+            recovered.begin_bacnet_priority_write(
+                "ahu.supply",
+                11,
+                BacnetPriorityWriteValue {
+                    kind: "real".to_owned(),
+                    value: serde_json::json!(30.0),
+                },
+            ),
             Err(PriorityTransitionError::PointNeedsReconciliation)
         );
+        let release = recovered
+            .reconcile_bacnet_priority(
+                "ahu.supply",
+                &[
+                    PrioritySlotObservation {
+                        priority: 8,
+                        typed_value: serde_json::json!({"value_type": "real", "value": 20.0}),
+                    },
+                    PrioritySlotObservation {
+                        priority: 10,
+                        typed_value: serde_json::json!({"value_type": "real", "value": 27.5}),
+                    },
+                ],
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            release.phase,
+            crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot
+        );
         recovered
-            .reconcile_bacnet_priority("ahu.supply", Some(10))
+            .confirm_bacnet_priority_previous_relinquished(release.token)
             .unwrap();
         assert_eq!(recovered.bacnet_last_write_level("ahu.supply"), Some(10));
         drop(recovered);
