@@ -4170,7 +4170,38 @@ mod tests {
                 },
                 folder_id: None,
                 property_revision: 1,
-                program: None,
+                program: Some(crate::bacnet_server_schedule::BacnetScheduleProgram {
+                    value_type: crate::bacnet_server_schedule::ScheduleValueType::Boolean,
+                    effective_period: crate::bacnet_server_schedule::ScheduleDateRange {
+                        start: crate::bacnet_server_schedule::ScheduleDate {
+                            year: 2026,
+                            month: 1,
+                            day: 1,
+                        },
+                        end: crate::bacnet_server_schedule::ScheduleDate {
+                            year: 2154,
+                            month: 12,
+                            day: 31,
+                        },
+                    },
+                    weekly_schedule: std::array::from_fn(|_| {
+                        crate::bacnet_server_schedule::ScheduleDailyProgram {
+                            entries: Vec::new(),
+                        }
+                    }),
+                    exception_schedule: Vec::new(),
+                    schedule_default: crate::bacnet_server_schedule::ScheduleValue::Boolean(false),
+                    list_of_object_property_references: vec![
+                        crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
+                            object_type: 0,
+                            object_instance: 2,
+                            property_id: 85,
+                            array_index: None,
+                        },
+                    ],
+                    priority_for_writing: 16,
+                    calendar_reference: Some(4),
+                }),
             })
             .unwrap();
         let schedule_event = BacnetObjectLifecycleAuditEvent {
@@ -4214,6 +4245,40 @@ mod tests {
         assert_eq!(station.bacnet_schedules.len(), 1);
         assert_eq!(station.bacnet_schedules[0].id, "schedule.occupied");
         assert_eq!(station.bacnet_schedules[0].object_instance, 7);
+
+        let mut calendar_delete_candidate = candidate.clone();
+        calendar_delete_candidate.calendars.descriptors.remove("6:4").unwrap();
+        let premature_calendar_delete = BacnetObjectLifecycleAuditEvent {
+            principal_id: "engineer".into(),
+            station_id: "s".into(),
+            station_generation: 3,
+            lease_epoch: 7,
+            peer_id: "bacnet-peer-1".into(),
+            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete,
+            object: crate::bacnet_server_contract::BacnetObjectId {
+                object_type: 6,
+                instance: 4,
+            },
+            outcome: "accepted".into(),
+            reason: "Station Calendar Manager delete".into(),
+        };
+        assert!(matches!(
+            store.commit_bacnet_server_lifecycle(
+                "bacnet-calendar-delete-too-early",
+                3,
+                "s",
+                &calendar_delete_candidate,
+                &premature_calendar_delete,
+                "engineer",
+                &registry,
+            ),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(message))
+                if message.contains("still referenced")
+        ));
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "bacnet-schedule-generation"
+        );
 
         candidate.schedule_exports.descriptors.remove(&7).unwrap();
         let schedule_delete = BacnetObjectLifecycleAuditEvent {
