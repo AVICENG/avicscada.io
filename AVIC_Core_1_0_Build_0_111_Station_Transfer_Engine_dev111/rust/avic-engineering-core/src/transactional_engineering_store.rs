@@ -3330,6 +3330,104 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn bacnet_server_lifecycle_projection_and_audit_commit_atomically_with_station_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+
+        let candidate = BacnetServerDevice {
+            device_instance: 1001,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: crate::bacnet_server_contract::BacnetSegmentationSupport::Both,
+            export_table: crate::bacnet_server_contract::BacnetExportTable::default(),
+            auxiliary_objects: crate::bacnet_server_contract::BacnetServerAuxObjectTable::default(),
+            export_folders: crate::bacnet_server_contract::BacnetServerExportFolderTable::default(),
+            file_descriptors: crate::bacnet_server_contract::BacnetServerFileDescriptorTable::default(),
+            notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
+            calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
+            schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
+            history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
+        };
+        let event = BacnetObjectLifecycleAuditEvent {
+            principal_id: "engineer".into(),
+            station_id: "s".into(),
+            station_generation: 1,
+            lease_epoch: 7,
+            peer_id: "bacnet-peer-1".into(),
+            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
+            object: crate::bacnet_server_contract::BacnetObjectId {
+                object_type: 6,
+                instance: 2,
+            },
+            outcome: "accepted".into(),
+            reason: "Station Calendar Creator".into(),
+        };
+
+        store
+            .commit_bacnet_server_lifecycle(
+                "bacnet-generation-1",
+                1,
+                "s",
+                &candidate,
+                &event,
+                "engineer",
+                &registry,
+            )
+            .unwrap();
+
+        let (generation, _, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "bacnet-generation-1");
+        assert_eq!(actor, "engineer");
+        assert_eq!(
+            store
+                .load_bacnet_server_projection("s")
+                .unwrap()
+                .unwrap()
+                .device_instance,
+            1001
+        );
+        let audit = store.load_bacnet_server_lifecycle_audit("s").unwrap();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0].outcome, "committed");
+        assert_eq!(audit[0].object.object_type, 6);
+        assert_eq!(audit[0].object.instance, 2);
+
+        let stale = store.commit_bacnet_server_lifecycle(
+            "bacnet-stale-generation",
+            1,
+            "s",
+            &candidate,
+            &event,
+            "engineer",
+            &registry,
+        );
+        assert!(matches!(
+            stale,
+            Err(EngineeringSnapshotStoreError::StationGenerationConflict {
+                expected: 1,
+                actual: 2
+            })
+        ));
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "bacnet-generation-1"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn deletes_station_owned_schedule_then_calendar_with_reference_and_revision_fencing() {
         let root = root();
         let (mut snapshot, registry) = fixture();
