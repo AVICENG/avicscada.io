@@ -3407,7 +3407,7 @@ mod tests {
             .commit("generation-1", None, &snapshot, "engineer", &registry)
             .unwrap();
 
-        let candidate = BacnetServerDevice {
+        let mut candidate = BacnetServerDevice {
             device_instance: 1001,
             object_name: "AVIC-Station".into(),
             vendor_identifier: 999,
@@ -3428,6 +3428,26 @@ mod tests {
             schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
             history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
         };
+        candidate
+            .export_table
+            .insert(
+                crate::bacnet_server_contract::BacnetExportObject::new(
+                    crate::bacnet_server_contract::BacnetObjectId {
+                        object_type: 0,
+                        instance: 2,
+                    },
+                    crate::bacnet_server_contract::BacnetExportObjectType::AnalogInput,
+                    "SupplyTemperature".into(),
+                    crate::bacnet_server_contract::BacnetPointBinding {
+                        station_id: "s".into(),
+                        point_id: "supply-temperature".into(),
+                        generation: 1,
+                    },
+                    crate::bacnet_server_contract::BacnetServerValue::Real(21.5),
+                )
+                .unwrap(),
+            )
+            .unwrap();
         let event = BacnetObjectLifecycleAuditEvent {
             principal_id: "engineer".into(),
             station_id: "s".into(),
@@ -3436,8 +3456,8 @@ mod tests {
             peer_id: "bacnet-peer-1".into(),
             operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
             object: crate::bacnet_server_contract::BacnetObjectId {
-                object_type: 8,
-                instance: 1001,
+                object_type: 0,
+                instance: 2,
             },
             outcome: "accepted".into(),
             reason: "Station Calendar Creator".into(),
@@ -3469,8 +3489,8 @@ mod tests {
         let audit = store.load_bacnet_server_lifecycle_audit("s").unwrap();
         assert_eq!(audit.len(), 1);
         assert_eq!(audit[0].outcome, "committed");
-        assert_eq!(audit[0].object.object_type, 8);
-        assert_eq!(audit[0].object.instance, 1001);
+        assert_eq!(audit[0].object.object_type, 0);
+        assert_eq!(audit[0].object.instance, 2);
 
         let stale = store.commit_bacnet_server_lifecycle(
             "bacnet-stale-generation",
