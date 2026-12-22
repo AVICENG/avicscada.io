@@ -10,7 +10,7 @@ use crate::bacnet_manager_contract::{
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
-    PointOwner, Station, StationDomainDocument, StationModelError,
+    BacnetScheduleOrigin, PointOwner, Station, StationDomainDocument, StationModelError,
 };
 use crate::tree_api::{
     ConfigState, TreeCapability, TreeError, TreeNode, TreeNodeKind, TreePage, TreeQuery,
@@ -575,13 +575,16 @@ impl TreeIndex {
             }
         }
         if is_bacnet_driver {
-            let schedule_manager_id = format!("{device_id}/manager/bacnet-schedule-import");
             for schedule in station.bacnet_schedules.iter().filter(|schedule| {
                 schedule.driver_id == driver.id && schedule.device_id == device.id
             }) {
+                let manager_id = match schedule.origin {
+                    BacnetScheduleOrigin::DeviceImport => "bacnet-schedule-import",
+                    BacnetScheduleOrigin::StationExport => "bacnet-schedule-export",
+                };
                 self.add(make_node(
                     format!("schedule/{}/{}/{}", app.id, station.id, schedule.id),
-                    Some(schedule_manager_id.clone()),
+                    Some(format!("{device_id}/manager/{manager_id}")),
                     TreeNodeKind::Schedule,
                     schedule.name.clone(),
                     false,
@@ -1215,6 +1218,7 @@ mod tests {
         });
         station.stations[0].bacnet_schedules.push(BacnetSchedule {
             id: "schedule-occupied".into(),
+            origin: BacnetScheduleOrigin::DeviceImport,
             name: "Occupied Schedule".into(),
             revision: 2,
             driver_id: "driver-a".into(),
