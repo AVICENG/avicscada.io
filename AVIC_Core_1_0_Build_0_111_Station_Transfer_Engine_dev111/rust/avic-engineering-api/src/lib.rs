@@ -6284,7 +6284,8 @@ mod tests {
                                 name: format!("{protocol} LAN"),
                                 revision: 1,
                                 kind: NetworkKind::Ip,
-                                drivers: vec![DriverInstance {
+                                configuration: None,
+drivers: vec![DriverInstance {
                                     id: format!("driver-{protocol}"),
                                     name: format!("{protocol} TCP"),
                                     revision: 1,
