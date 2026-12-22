@@ -330,8 +330,12 @@ static void handler_create_object_rust(
     }
     if (create_object_decode_service_request(
             service_request, service_length, &decoded) <= 0) {
+        uint8_t reject_reason = REJECT_REASON_INVALID_TAG;
+        if (decoded.error_code != ERROR_CODE_SUCCESS) {
+            reject_reason = (uint8_t)reject_convert_error_code(decoded.error_code);
+        }
         response_length = reject_encode_apdu(response_apdu, service_data->invoke_id,
-            REJECT_REASON_INVALID_TAG);
+            reject_reason);
         goto send;
     }
 
