@@ -2877,4 +2877,99 @@ mod tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn deletes_station_owned_schedule_then_calendar_with_reference_and_revision_fencing() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        snapshot.stations[0].stations[0].bacnet_calendars.push(BacnetCalendar {
+            id: "calendar-4".into(),
+            name: "Holiday Calendar".into(),
+            revision: 1,
+            driver_id: "bacnet-driver".into(),
+            device_id: "bacnet-device".into(),
+            device_instance: 1001,
+            object_instance: 4,
+            description: Some("Site holidays".into()),
+            entries: vec![],
+        });
+        snapshot.stations[0].stations[0].bacnet_schedules.push(BacnetSchedule {
+            id: "schedule-7".into(),
+            name: "Occupied Schedule".into(),
+            revision: 1,
+            driver_id: "bacnet-driver".into(),
+            device_id: "bacnet-device".into(),
+            device_instance: 1001,
+            object_instance: 7,
+            protocol_revision: 4,
+            value_kind: BacnetScheduleValueKind::Boolean,
+            schedule_default: None,
+            present_value: None,
+            weekly_schedule: None,
+            exception_count: 1,
+            exception_events: vec![serde_json::json!({
+                "period": {
+                    "kind": "calendar_reference",
+                    "value": {"object_type": 6, "instance": 4}
+                },
+                "time_values": [],
+                "priority": 1
+            })],
+            reference_list: None,
+        });
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+
+        let calendar_delete = BacnetScheduleCalendarDeletion {
+            project_id: "p".into(),
+            application_id: "a".into(),
+            station_id: "s".into(),
+            driver_id: "bacnet-driver".into(),
+            device_id: "bacnet-device".into(),
+            device_instance: 1001,
+            object_type: 6,
+            object_instance: 4,
+            expected_generation: "generation-1".into(),
+            expected_application_revision: 1,
+            expected_document_revision: 1,
+            expected_station_revision: 1,
+        };
+        assert!(store.delete_bacnet_schedule_calendar(
+            "generation-blocked", &calendar_delete, "engineer", &registry
+        ).is_err());
+        assert_eq!(store.load_current(&registry).unwrap().unwrap().0, "generation-1");
+
+        let schedule_delete = BacnetScheduleCalendarDeletion {
+            object_type: 17,
+            object_instance: 7,
+            ..calendar_delete.clone()
+        };
+        store.delete_bacnet_schedule_calendar(
+            "generation-2", &schedule_delete, "engineer", &registry
+        ).unwrap();
+        let (generation, after_schedule, _) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-2");
+        assert!(after_schedule.stations[0].stations[0].bacnet_schedules.is_empty());
+        assert_eq!(after_schedule.stations[0].stations[0].bacnet_calendars.len(), 1);
+        assert_eq!(after_schedule.stations[0].revision, 2);
+        assert_eq!(after_schedule.stations[0].stations[0].revision, 2);
+
+        let calendar_delete = BacnetScheduleCalendarDeletion {
+            expected_generation: "generation-2".into(),
+            expected_document_revision: 2,
+            expected_station_revision: 2,
+            ..calendar_delete
+        };
+        store.delete_bacnet_schedule_calendar(
+            "generation-3", &calendar_delete, "engineer", &registry
+        ).unwrap();
+        let (generation, after_calendar, actor) = store.load_current(&registry).unwrap().unwrap();
+        assert_eq!(generation, "generation-3");
+        assert_eq!(actor, "engineer");
+        assert!(after_calendar.stations[0].stations[0].bacnet_calendars.is_empty());
+        assert_eq!(after_calendar.stations[0].revision, 3);
+        assert_eq!(after_calendar.stations[0].stations[0].revision, 3);
+        fs::remove_dir_all(root).unwrap();
+    }
+
 }
