@@ -370,7 +370,7 @@ static int valid_bacnet_point_write_value(
         case OBJECT_MULTI_STATE_VALUE:
             return strcmp(kind, "enumerated") == 0 &&
                 json_is_integer(json_object_get((json_t *)value, "value")) &&
-                json_integer_value(json_object_get((json_t *)value, "value")) >= 0;
+                json_integer_value(json_object_get((json_t *)value, "value")) >= 1;
         default:
             return 0;
     }
