@@ -19,8 +19,6 @@ pub mod bacnet_schedule_import;
 pub mod bacnet_server_calendar;
 /// Niagara-derived BACnet Server object export and writable-slot arbitration.
 pub mod bacnet_server_contract;
-/// Shared Niagara CreateObject/DeleteObject point lifecycle for BACnet server and engineering managers.
-pub mod bacnet_server_object_lifecycle;
 /// Rust-owned BACnet COV subscription lifecycle and generation fencing.
 pub mod bacnet_server_cov;
 /// Rust-owned BACnet COV change evaluation and delivery acknowledgement.
@@ -35,6 +33,8 @@ pub mod bacnet_server_file;
 pub mod bacnet_server_file_error;
 /// Rust-owned BACnet TrendLog/TrendLogMultiple bounded log buffers.
 pub mod bacnet_server_history;
+/// Shared Niagara CreateObject/DeleteObject point lifecycle for BACnet server and engineering managers.
+pub mod bacnet_server_object_lifecycle;
 /// Typed Niagara-aligned BACnet Schedule and History export descriptors.
 pub mod bacnet_server_read;
 pub mod bacnet_server_resources;
