@@ -338,8 +338,8 @@ static int expect_priority_slot_match(const char *kind, json_t *requested_value,
                                       const char *slot_type, json_t *slot_value,
                                       int expected)
 {
-    json_t *requested = json_pack("{s:s,s:o}", "kind", kind, "value", requested_value);
-    json_t *slot = json_pack("{s:s,s:o}", "value_type", slot_type, "value", slot_value);
+    json_t *requested = json_pack("{s:s,s:O}", "kind", kind, "value", requested_value);
+    json_t *slot = json_pack("{s:s,s:O}", "value_type", slot_type, "value", slot_value);
     json_decref(requested_value);
     json_decref(slot_value);
     if (!requested || !slot) {
