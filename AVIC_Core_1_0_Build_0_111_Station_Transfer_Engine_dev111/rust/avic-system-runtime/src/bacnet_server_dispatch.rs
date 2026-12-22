@@ -31,8 +31,7 @@ use avic_engineering_core::bacnet_server_history::{
 };
 use avic_engineering_core::bacnet_server_object_lifecycle::{
     delete_managed_object, BacnetObjectLifecycleAuditEvent, BacnetObjectLifecycleError,
-    BacnetObjectLifecycleOperation, BacnetObjectLifecyclePolicy,
-    BacnetStationObjectCreatePlan,
+    BacnetObjectLifecycleOperation, BacnetObjectLifecyclePolicy, BacnetStationObjectCreatePlan,
 };
 use avic_engineering_core::bacnet_server_read::{
     BacnetReadPropertyAck, BacnetReadPropertyResult, BacnetReadPropertyValue, PROP_BUFFER_SIZE,
@@ -411,9 +410,7 @@ impl BacnetServerRuntimeDispatcher {
     ) -> Self
     where
         Authorize:
-            FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String>
-                + Send
-                + 'static,
+            FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String> + Send + 'static,
         ResolvePlan: FnMut(
                 &BacnetWritePrincipal,
                 &BacnetCreateObjectApduRequest,
