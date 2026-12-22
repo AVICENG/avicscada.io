@@ -604,6 +604,7 @@ impl TransactionalEngineeringStore {
                 "BACnet object deletion Station document scope or revision conflict".into(),
             ));
         }
+        let original_document = document.clone();
         let station = document.stations.iter_mut()
             .find(|item| item.id == request.station_id)
             .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
