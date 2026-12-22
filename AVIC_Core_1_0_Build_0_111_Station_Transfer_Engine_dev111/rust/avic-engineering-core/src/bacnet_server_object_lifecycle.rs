@@ -81,6 +81,29 @@ impl BacnetObjectCreatorKind {
             _ => None,
         }
     }
+
+    /// Default BACnet Object_Name assigned by the Niagara Creator before
+    /// Initial Values are written. A supplied property 77 may replace it.
+    pub fn default_object_name(self, instance: u32) -> String {
+        match self {
+            Self::Calendar => format!("calendar_{instance}"),
+            Self::EventEnrollment => format!("EventEnrollment_{instance}"),
+            Self::NotificationClass => format!("notificationClass_{instance}"),
+            Self::Schedule => format!("schedule_{instance}"),
+            Self::TrendLog => format!("TrendLog_{instance}"),
+        }
+    }
+
+    /// Dynamic Objects folder slot created by Niagara exportObject().
+    pub fn dynamic_export_slot_name(self, instance: u32) -> String {
+        match self {
+            Self::Calendar => format!("calendar_{instance}"),
+            Self::EventEnrollment => format!("eventEnrollment{instance}"),
+            Self::NotificationClass => format!("notificationClass_{instance}"),
+            Self::Schedule => format!("schedule_{instance}"),
+            Self::TrendLog => format!("trendLog{instance}"),
+        }
+    }
 }
 
 /// Exact property allow-lists extracted from Niagara 4.7.110.26 Creator bytecode.
@@ -743,6 +766,22 @@ mod tests {
         BacnetObjectLifecyclePolicy {
             create_enabled: true,
             delete_enabled: true,
+        }
+    }
+
+    #[test]
+    fn creator_default_names_and_dynamic_folder_slots_match_niagara() {
+        let expected = [
+            (6, "calendar_7", "calendar_7"),
+            (9, "EventEnrollment_7", "eventEnrollment7"),
+            (15, "notificationClass_7", "notificationClass_7"),
+            (17, "schedule_7", "schedule_7"),
+            (20, "TrendLog_7", "trendLog7"),
+        ];
+        for (object_type, object_name, slot_name) in expected {
+            let creator = BacnetObjectCreatorKind::for_object_type(object_type).unwrap();
+            assert_eq!(creator.default_object_name(7), object_name);
+            assert_eq!(creator.dynamic_export_slot_name(7), slot_name);
         }
     }
 
