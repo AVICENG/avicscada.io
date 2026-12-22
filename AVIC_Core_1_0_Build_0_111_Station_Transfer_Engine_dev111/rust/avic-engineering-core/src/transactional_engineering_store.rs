@@ -595,7 +595,12 @@ impl TransactionalEngineeringStore {
         let document = snapshot
             .stations
             .iter_mut()
-            .find(|document| document.stations.iter().any(|station| station.id == station_id))
+            .find(|document| {
+                document
+                    .stations
+                    .iter()
+                    .any(|station| station.id == station_id)
+            })
             .ok_or_else(|| {
                 EngineeringSnapshotStoreError::InvalidSnapshot(
                     "BACnet Server lifecycle Station disappeared from decoded snapshot".into(),
