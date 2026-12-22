@@ -750,6 +750,40 @@ impl TransactionalEngineeringStore {
                                 .into(),
                         ));
                     }
+                    let remaining_calendar_identities: BTreeSet<(String, String, u32)> = station
+                        .bacnet_calendars
+                        .iter()
+                        .map(|calendar| {
+                            (
+                                calendar.driver_id.clone(),
+                                calendar.device_id.clone(),
+                                calendar.object_instance,
+                            )
+                        })
+                        .collect();
+                    let schedule_still_references_calendar =
+                        station.bacnet_schedules.iter().any(|schedule| {
+                            schedule.reference_list.as_ref().is_some_and(|references| {
+                                !bacnet_reference_list_calendar_references_resolve(
+                                    references,
+                                    &schedule.driver_id,
+                                    &schedule.device_id,
+                                    &remaining_calendar_identities,
+                                )
+                            }) || schedule.exception_events.iter().any(|event| {
+                                !bacnet_reference_list_calendar_references_resolve(
+                                    event,
+                                    &schedule.driver_id,
+                                    &schedule.device_id,
+                                    &remaining_calendar_identities,
+                                )
+                            })
+                        });
+                    if schedule_still_references_calendar {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Calendar is still referenced by a Station Schedule".into(),
+                        ));
+                    }
                 }
             }
         }
