@@ -492,7 +492,7 @@ pub fn create_trend_log_object_at_instance(
 /// This is the boundary between the APDU decoder and Niagara's registered
 /// Creator implementations: plans contain trusted Station component bindings
 /// and manager-resolved references, never identities supplied by the BACnet peer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum BacnetStationObjectCreatePlan {
     Calendar(BacnetCalendarCreateSpec),
     EventEnrollment(BacnetEventEnrollmentDescriptor),
