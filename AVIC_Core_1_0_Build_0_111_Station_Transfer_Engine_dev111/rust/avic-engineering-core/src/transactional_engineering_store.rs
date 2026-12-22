@@ -814,9 +814,53 @@ impl TransactionalEngineeringStore {
                     let program = descriptor.program.as_ref();
                     if program.is_some_and(|program| {
                         program.list_of_object_property_references.iter().any(|reference| {
+                            if reference.property_id != 85 {
+                                return true;
+                            }
                             !candidate.export_table.objects.values().any(|exported| {
-                                exported.id.object_type == reference.object_type
-                                    && exported.id.instance == reference.object_instance
+                                if exported.id.object_type != reference.object_type
+                                    || exported.id.instance != reference.object_instance
+                                {
+                                    return false;
+                                }
+                                match descriptor.data_type {
+                                    crate::bacnet_server_resources::BacnetScheduleDataType::Boolean => {
+                                        matches!(
+                                            exported.object_type,
+                                            crate::bacnet_server_contract::BacnetExportObjectType::BinaryOutput
+                                                | crate::bacnet_server_contract::BacnetExportObjectType::BinaryValue
+                                        )
+                                    }
+                                    crate::bacnet_server_resources::BacnetScheduleDataType::Unsigned => {
+                                        matches!(
+                                            exported.object_type,
+                                            crate::bacnet_server_contract::BacnetExportObjectType::MultiStateOutput
+                                                | crate::bacnet_server_contract::BacnetExportObjectType::MultiStateValue
+                                                | crate::bacnet_server_contract::BacnetExportObjectType::PositiveIntegerValue
+                                        )
+                                    }
+                                    crate::bacnet_server_resources::BacnetScheduleDataType::Signed => {
+                                        matches!(
+                                            exported.object_type,
+                                            crate::bacnet_server_contract::BacnetExportObjectType::IntegerValue
+                                        )
+                                    }
+                                    crate::bacnet_server_resources::BacnetScheduleDataType::Real => {
+                                        matches!(
+                                            exported.object_type,
+                                            crate::bacnet_server_contract::BacnetExportObjectType::AnalogOutput
+                                                | crate::bacnet_server_contract::BacnetExportObjectType::AnalogValue
+                                        )
+                                    }
+                                    crate::bacnet_server_resources::BacnetScheduleDataType::Enumerated => {
+                                        matches!(
+                                            exported.object_type,
+                                            crate::bacnet_server_contract::BacnetExportObjectType::MultiStateOutput
+                                                | crate::bacnet_server_contract::BacnetExportObjectType::MultiStateValue
+                                        )
+                                    }
+                                    crate::bacnet_server_resources::BacnetScheduleDataType::Null => false,
+                                }
                             })
                         })
                     }) {
@@ -4084,6 +4128,21 @@ mod tests {
     fn bacnet_calendar_and_schedule_creators_publish_canonical_station_components() {
         let root = root();
         let (mut snapshot, registry) = fixture();
+        snapshot.stations[0].stations[0].points.push(Point {
+            id: "schedule-target".into(),
+            name: "Schedule Target".into(),
+            revision: 1,
+            value_type: PointValueType {
+                scalar: crate::station_model::StationScalar::F64,
+                dimension: crate::station_model::UnitDimension::Temperature,
+                unit_code: "degC".into(),
+            },
+            direction: PointDirection::Bidirectional,
+            access: PointAccess::ReadWrite,
+            owner: PointOwner::Virtual,
+            quality_semantics: QualitySemantics::NotProvidedBySource,
+            bacnet_proxy: None,
+        });
         add_bacnet_device(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
@@ -4125,7 +4184,7 @@ mod tests {
                     "SupplyTemperature".into(),
                     crate::bacnet_server_contract::BacnetPointBinding {
                         station_id: "s".into(),
-                        point_id: "space.temp".into(),
+                        point_id: "schedule-target".into(),
                         generation: 1,
                     },
                     crate::bacnet_server_contract::BacnetServerValue::Real(21.5),
