@@ -43,11 +43,23 @@ type PendingBacnetPoll = (Option<NiagaraPollFrequency>, NiagaraPollList);
 /// directly advance lastWriteLevel; only verified protocol outcomes are submitted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BacnetPriorityRequest {
-    Begin { point_id: String, requested_priority: u8 },
-    ConfirmNewSlot { token: u64 },
-    ConfirmPreviousRelinquished { token: u64 },
-    MarkUncertain { token: u64 },
-    Reconcile { point_id: String, observed_owned_priority: Option<u8> },
+    Begin {
+        point_id: String,
+        requested_priority: u8,
+    },
+    ConfirmNewSlot {
+        token: u64,
+    },
+    ConfirmPreviousRelinquished {
+        token: u64,
+    },
+    MarkUncertain {
+        token: u64,
+    },
+    Reconcile {
+        point_id: String,
+        observed_owned_priority: Option<u8>,
+    },
 }
 type PendingBacnetPollQueue = Arc<Mutex<VecDeque<PendingBacnetPoll>>>;
 
@@ -490,21 +502,36 @@ impl StationRuntimeControlClient {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         match &request {
-            BacnetPriorityRequest::Begin { point_id, requested_priority }
-                if point_id.trim().is_empty() || point_id.len() > 256 || !(1..=16).contains(requested_priority) =>
-                return Err(StationDataPlaneError::InvalidRequest),
-            BacnetPriorityRequest::Reconcile { point_id, observed_owned_priority }
-                if point_id.trim().is_empty() || point_id.len() > 256
-                    || observed_owned_priority.is_some_and(|p| !(1..=16).contains(&p)) =>
-                return Err(StationDataPlaneError::InvalidRequest),
+            BacnetPriorityRequest::Begin {
+                point_id,
+                requested_priority,
+            } if point_id.trim().is_empty()
+                || point_id.len() > 256
+                || !(1..=16).contains(requested_priority) =>
+            {
+                return Err(StationDataPlaneError::InvalidRequest);
+            }
+            BacnetPriorityRequest::Reconcile {
+                point_id,
+                observed_owned_priority,
+            } if point_id.trim().is_empty()
+                || point_id.len() > 256
+                || observed_owned_priority.is_some_and(|priority| !(1..=16).contains(&priority)) =>
+            {
+                return Err(StationDataPlaneError::InvalidRequest);
+            }
             BacnetPriorityRequest::ConfirmNewSlot { token }
             | BacnetPriorityRequest::ConfirmPreviousRelinquished { token }
-            | BacnetPriorityRequest::MarkUncertain { token } if *token == 0 =>
-                return Err(StationDataPlaneError::InvalidRequest),
+            | BacnetPriorityRequest::MarkUncertain { token } if *token == 0 => {
+                return Err(StationDataPlaneError::InvalidRequest);
+            }
             _ => {}
         }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::BacnetPriority { request, response: response_tx })?;
+        self.enqueue_command(Command::BacnetPriority {
+            request,
+            response: response_tx,
+        })?;
         response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
@@ -1619,17 +1646,29 @@ fn run_owner(
             }
             Command::BacnetPriority { request, response } => {
                 let result = match request {
-                    BacnetPriorityRequest::Begin { point_id, requested_priority } =>
-                        runtime.begin_bacnet_priority_write(&point_id, requested_priority).map(Some),
-                    BacnetPriorityRequest::ConfirmNewSlot { token } =>
-                        runtime.confirm_bacnet_priority_new_slot(token).map(Some),
-                    BacnetPriorityRequest::ConfirmPreviousRelinquished { token } =>
-                        runtime.confirm_bacnet_priority_previous_relinquished(token).map(Some),
-                    BacnetPriorityRequest::MarkUncertain { token } =>
-                        runtime.mark_bacnet_priority_uncertain(token).map(Some),
-                    BacnetPriorityRequest::Reconcile { point_id, observed_owned_priority } =>
-                        runtime.reconcile_bacnet_priority(&point_id, observed_owned_priority).map(|()| None),
-                }.map_err(|error| StationDataPlaneError::Priority(format!("{error:?}")));
+                    BacnetPriorityRequest::Begin {
+                        point_id,
+                        requested_priority,
+                    } => runtime
+                        .begin_bacnet_priority_write(&point_id, requested_priority)
+                        .map(Some),
+                    BacnetPriorityRequest::ConfirmNewSlot { token } => runtime
+                        .confirm_bacnet_priority_new_slot(token)
+                        .map(Some),
+                    BacnetPriorityRequest::ConfirmPreviousRelinquished { token } => runtime
+                        .confirm_bacnet_priority_previous_relinquished(token)
+                        .map(Some),
+                    BacnetPriorityRequest::MarkUncertain { token } => runtime
+                        .mark_bacnet_priority_uncertain(token)
+                        .map(Some),
+                    BacnetPriorityRequest::Reconcile {
+                        point_id,
+                        observed_owned_priority,
+                    } => runtime
+                        .reconcile_bacnet_priority(&point_id, observed_owned_priority)
+                        .map(|()| None),
+                }
+                .map_err(|error| StationDataPlaneError::Priority(format!("{error:?}")));
                 let _ = response.send(result);
             }
             Command::BacnetServerRpc {
