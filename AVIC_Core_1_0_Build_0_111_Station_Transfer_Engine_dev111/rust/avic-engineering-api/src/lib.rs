@@ -6285,7 +6285,7 @@ mod tests {
                                 revision: 1,
                                 kind: NetworkKind::Ip,
                                 configuration: None,
-drivers: vec![DriverInstance {
+                                drivers: vec![DriverInstance {
                                     id: format!("driver-{protocol}"),
                                     name: format!("{protocol} TCP"),
                                     revision: 1,
