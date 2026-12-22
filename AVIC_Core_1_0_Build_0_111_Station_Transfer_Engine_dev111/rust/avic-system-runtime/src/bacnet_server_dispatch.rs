@@ -2087,6 +2087,53 @@ mod tests {
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
+    fn create_object_initial_values_decode_as_typed_bacnet_values() {
+        let request = BacnetCreateObjectApduRequest {
+            object_type: 6,
+            requested_instance: Some(23),
+            initial_values: vec![BacnetCreateObjectInitialValue {
+                property_id: 77,
+                array_index: None,
+                priority: None,
+                application_data_hex: "2107".into(),
+            }],
+        };
+        let decoded = request.decode_initial_values().unwrap();
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].property_id, 77);
+        assert_eq!(
+            decoded[0].values,
+            vec![avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(7)]
+        );
+    }
+
+    #[test]
+    fn create_object_initial_value_decode_failure_preserves_one_based_index() {
+        let request = BacnetCreateObjectApduRequest {
+            object_type: 6,
+            requested_instance: None,
+            initial_values: vec![
+                BacnetCreateObjectInitialValue {
+                    property_id: 77,
+                    array_index: None,
+                    priority: None,
+                    application_data_hex: "2107".into(),
+                },
+                BacnetCreateObjectInitialValue {
+                    property_id: 78,
+                    array_index: None,
+                    priority: None,
+                    application_data_hex: "25".into(),
+                },
+            ],
+        };
+        assert_eq!(
+            request.decode_initial_values().unwrap_err().element_number,
+            2
+        );
+    }
+
+    #[test]
     fn atomic_write_apdu_payload_uses_station_revision_not_client_revision() {
         let parsed = serde_json::from_value::<AtomicWriteFileApduRequest>(serde_json::json!({
             "access": "stream",
