@@ -52,7 +52,7 @@ impl BacnetPriorityWriteValue {
                         && (requested as f32).to_bits() == (observed as f32).to_bits()
                 }
                 _ => false,
-            }
+            },
             "boolean" => {
                 slot_kind == Some("boolean")
                     && self.value.as_bool().is_some()
@@ -292,10 +292,9 @@ impl BacnetPriorityOwnership {
                 .as_ref()
                 .is_some_and(|value| value.matches_slot(&slot.typed_value))
         });
-        let old_is_null =
-            previous_slot.is_none_or(|slot| BacnetPriorityWriteValue::is_null_slot(&slot.typed_value));
-        let new_is_null =
-            BacnetPriorityWriteValue::is_null_slot(&requested_slot.typed_value);
+        let old_is_null = previous_slot
+            .is_none_or(|slot| BacnetPriorityWriteValue::is_null_slot(&slot.typed_value));
+        let new_is_null = BacnetPriorityWriteValue::is_null_slot(&requested_slot.typed_value);
 
         if new_matches {
             if previous_slot.is_none() || old_is_null {
@@ -475,7 +474,9 @@ mod tests {
         assert_eq!(release.phase, TransitionPhase::RelinquishPreviousSlot);
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(8));
 
-        ownership.confirm_previous_relinquished(started.token).unwrap();
+        ownership
+            .confirm_previous_relinquished(started.token)
+            .unwrap();
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(10));
     }
 
