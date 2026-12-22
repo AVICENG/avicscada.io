@@ -1213,6 +1213,12 @@ fn map_object_lifecycle_error(
         | BacnetObjectLifecycleError::UnsupportedDeletor
         | BacnetObjectLifecycleError::DeviceObjectNotDeletable => (1, 23),
         BacnetObjectLifecycleError::ObjectSpaceExhausted => (1, 18),
+        BacnetObjectLifecycleError::CalendarDuplicateObjectId
+        | BacnetObjectLifecycleError::ScheduleDuplicateObjectId => (1, 24),
+        BacnetObjectLifecycleError::CalendarDuplicateObjectName
+        | BacnetObjectLifecycleError::ScheduleDuplicateObjectName => (1, 0),
+        BacnetObjectLifecycleError::CalendarInvalidDescriptor
+        | BacnetObjectLifecycleError::ScheduleInvalidDescriptor => (2, 9),
         BacnetObjectLifecycleError::Model(
             BacnetServerError::UnknownObject
             | BacnetServerError::UnknownCalendar
@@ -2082,6 +2088,20 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn typed_calendar_and_schedule_creator_errors_map_to_bacnet_errors() {
+        use avic_engineering_core::bacnet_server_object_lifecycle::BacnetObjectLifecycleError;
+
+        assert_eq!(
+            map_object_lifecycle_error(BacnetObjectLifecycleError::CalendarDuplicateObjectId),
+            BacnetServerRpcOutcome::Error { error_class: 1, error_code: 24 }
+        );
+        assert_eq!(
+            map_object_lifecycle_error(BacnetObjectLifecycleError::ScheduleInvalidDescriptor),
+            BacnetServerRpcOutcome::Error { error_class: 2, error_code: 9 }
+        );
     }
 
     #[test]
