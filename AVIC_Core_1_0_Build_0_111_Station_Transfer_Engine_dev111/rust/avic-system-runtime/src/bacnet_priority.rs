@@ -192,7 +192,9 @@ impl BacnetPriorityOwnership {
     }
 
     pub fn last_write_level(&self, point_id: &str) -> Option<u8> {
-        self.points.get(point_id).and_then(|point| point.last_write_level)
+        self.points
+            .get(point_id)
+            .and_then(|point| point.last_write_level)
     }
 
     /// A process restart makes every persisted in-flight protocol transition
@@ -212,11 +214,15 @@ impl BacnetPriorityOwnership {
     ) -> Result<&mut PointOwnership, PriorityTransitionError> {
         self.points
             .values_mut()
-            .find(|point| point.in_flight.as_ref().is_some_and(|flight| flight.token == token))
+            .find(|point| {
+                point
+                    .in_flight
+                    .as_ref()
+                    .is_some_and(|flight| flight.token == token)
+            })
             .ok_or(PriorityTransitionError::UnknownTransition)
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -237,7 +243,9 @@ mod tests {
         assert_eq!(next.previous_priority, Some(8));
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(8));
 
-        let completed = ownership.confirm_previous_relinquished(started.token).unwrap();
+        let completed = ownership
+            .confirm_previous_relinquished(started.token)
+            .unwrap();
         assert_eq!(completed.token, started.token);
         assert_eq!(completed.point_id, "ahu.supply");
         assert_eq!(completed.previous_priority, Some(8));
@@ -254,7 +262,10 @@ mod tests {
         let complete = ownership.confirm_new_slot(started.token).unwrap();
         assert_eq!(complete.phase, TransitionPhase::Complete);
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(8));
-        assert_eq!(ownership.begin_write("ahu.supply", 9).unwrap().phase, TransitionPhase::WriteNewSlot);
+        assert_eq!(
+            ownership.begin_write("ahu.supply", 9).unwrap().phase,
+            TransitionPhase::WriteNewSlot
+        );
     }
 
     #[test]
