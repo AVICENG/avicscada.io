@@ -60,6 +60,11 @@ impl BacnetPriorityWriteValue {
                     && self.value.as_bool().is_some()
                     && self.value == *slot_value.unwrap_or(&Value::Null)
             }
+            "signed" => {
+                slot_kind == Some("signed")
+                    && self.value.as_i64().is_some()
+                    && self.value.as_i64() == slot_value.and_then(Value::as_i64)
+            }
             "unsigned" => {
                 slot_kind == Some("unsigned")
                     && self.value.as_u64().is_some()
@@ -130,7 +135,7 @@ impl BacnetPriorityOwnership {
         }
         if !matches!(
             requested_value.kind.as_str(),
-            "real" | "boolean" | "unsigned" | "enumerated"
+            "real" | "boolean" | "signed" | "unsigned" | "enumerated"
         ) {
             return Err(PriorityTransitionError::InvalidSlotObservation);
         }
