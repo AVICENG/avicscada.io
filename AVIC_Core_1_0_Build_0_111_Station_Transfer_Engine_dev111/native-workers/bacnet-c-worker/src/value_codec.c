@@ -457,6 +457,46 @@ json_t *avic_bacnet_decode_application_value_or_sequence(
 
 
 
+int avic_bacnet_priority_slot_matches_write_value(const json_t *slot,
+                                                    const json_t *requested)
+{
+    const char *kind;
+    const char *slot_type;
+    const json_t *requested_value;
+    const json_t *slot_value;
+
+    if (!json_is_object(slot) || !json_is_object(requested)) return 0;
+    kind = json_string_value(json_object_get((json_t *)requested, "kind"));
+    slot_type = json_string_value(json_object_get((json_t *)slot, "value_type"));
+    requested_value = json_object_get((json_t *)requested, "value");
+    slot_value = json_object_get((json_t *)slot, "value");
+    if (!kind || !slot_type || !requested_value || !slot_value) return 0;
+
+    if (strcmp(kind, "null") == 0)
+        return strcmp(slot_type, "null") == 0 && json_is_null(slot_value);
+    if (strcmp(kind, "real") == 0) {
+        return strcmp(slot_type, "real") == 0 &&
+            json_is_number(requested_value) && json_is_number(slot_value) &&
+            (float)json_number_value(requested_value) ==
+                (float)json_number_value(slot_value);
+    }
+    if (strcmp(kind, "boolean") == 0) {
+        return strcmp(slot_type, "boolean") == 0 &&
+            json_is_boolean(requested_value) && json_is_boolean(slot_value) &&
+            json_is_true(requested_value) == json_is_true(slot_value);
+    }
+    if (strcmp(kind, "signed") == 0) {
+        return strcmp(slot_type, "signed") == 0 &&
+            json_is_integer(requested_value) && json_is_integer(slot_value) &&
+            json_integer_value(requested_value) == json_integer_value(slot_value);
+    }
+    if (strcmp(kind, "unsigned") == 0 || strcmp(kind, "enumerated") == 0) {
+        return strcmp(slot_type, kind) == 0 &&
+            json_is_integer(requested_value) && json_is_integer(slot_value) &&
+            json_integer_value(requested_value) == json_integer_value(slot_value);
+    }
+    return 0;
+}
 int avic_bacnet_read_ack_matches(uint32_t expected_object_type,
                                  uint32_t expected_object_instance,
                                  uint32_t expected_property_id,
