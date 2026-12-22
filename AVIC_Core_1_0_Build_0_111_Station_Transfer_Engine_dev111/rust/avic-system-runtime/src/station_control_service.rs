@@ -57,6 +57,7 @@ fn valid_bacnet_priority_write_value(value: &BacnetPriorityWriteValue) -> bool {
 pub enum BacnetPriorityRequest {
     Begin {
         point_id: String,
+        command_id: String,
         requested_priority: u8,
         requested_value: BacnetPriorityWriteValue,
     },
@@ -65,6 +66,7 @@ pub enum BacnetPriorityRequest {
     },
     BeginRelinquish {
         point_id: String,
+        command_id: String,
         priority: u8,
     },
     ConfirmNewSlot {
@@ -628,18 +630,23 @@ impl StationRuntimeControlClient {
         match &request {
             BacnetPriorityRequest::Begin {
                 point_id,
+                command_id,
                 requested_priority,
                 requested_value,
             } if point_id.trim().is_empty()
                 || point_id.len() > 256
+                || command_id.trim().is_empty()
+                || command_id.len() > 256
                 || !(1..=16).contains(requested_priority)
                 || !valid_bacnet_priority_write_value(requested_value) =>
             {
                 return Err(StationDataPlaneError::InvalidRequest);
             }
-            BacnetPriorityRequest::BeginRelinquish { point_id, priority }
+            BacnetPriorityRequest::BeginRelinquish { point_id, command_id, priority }
                 if point_id.trim().is_empty()
                     || point_id.len() > 256
+                    || command_id.trim().is_empty()
+                    || command_id.len() > 256
                     || !(1..=16).contains(priority) =>
             {
                 return Err(StationDataPlaneError::InvalidRequest);
@@ -1800,16 +1807,17 @@ fn run_owner(
                 let result = match request {
                     BacnetPriorityRequest::Begin {
                         point_id,
+                        command_id,
                         requested_priority,
                         requested_value,
                     } => runtime
-                        .begin_bacnet_priority_write(&point_id, requested_priority, requested_value)
+                        .begin_bacnet_priority_write(&point_id, &command_id, requested_priority, requested_value)
                         .map(Some),
                     BacnetPriorityRequest::Inspect { point_id } => {
                         Ok(runtime.pending_bacnet_priority_transition(&point_id))
                     }
-                    BacnetPriorityRequest::BeginRelinquish { point_id, priority } => runtime
-                        .begin_bacnet_priority_relinquish(&point_id, priority)
+                    BacnetPriorityRequest::BeginRelinquish { point_id, command_id, priority } => runtime
+                        .begin_bacnet_priority_relinquish(&point_id, &command_id, priority)
                         .map(Some),
                     BacnetPriorityRequest::ConfirmNewSlot { token } => {
                         runtime.confirm_bacnet_priority_new_slot(token).map(Some)
