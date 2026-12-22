@@ -19,6 +19,7 @@ use crate::control_sync::{BindingDescriptor, ControlSyncError, ProcessIdentity};
 use crate::driver_admission::DriverAdmissionApproval;
 use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
 use crate::station_deployment_identity::StationDeploymentIdentity;
+use crate::bacnet_priority::PriorityTransition;
 use crate::station_runtime::{
     PointValue, RuntimeControlError, RuntimeControlOutcome, StationCovError, StationRuntime,
     StationRuntimeState,
@@ -37,6 +38,17 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type PendingBacnetPoll = (Option<NiagaraPollFrequency>, NiagaraPollList);
+
+/// Trusted Host-to-Station priority transition requests. Worker payloads cannot
+/// directly advance lastWriteLevel; only verified protocol outcomes are submitted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BacnetPriorityRequest {
+    Begin { point_id: String, requested_priority: u8 },
+    ConfirmNewSlot { token: u64 },
+    ConfirmPreviousRelinquished { token: u64 },
+    MarkUncertain { token: u64 },
+    Reconcile { point_id: String, observed_owned_priority: Option<u8> },
+}
 type PendingBacnetPollQueue = Arc<Mutex<VecDeque<PendingBacnetPoll>>>;
 
 pub const STATION_CONTROL_QUEUE_CAPACITY: usize = 128;
@@ -159,6 +171,10 @@ enum Command {
     QueueBacnetPollNow {
         list: NiagaraPollList,
         response: SyncSender<Result<(), crate::station_runtime::StationFbdError>>,
+    },
+    BacnetPriority {
+        request: BacnetPriorityRequest,
+        response: SyncSender<Result<Option<PriorityTransition>, StationDataPlaneError>>,
     },
     BacnetServerRpc {
         request: BacnetServerRpcRequest,
@@ -411,6 +427,7 @@ pub enum StationDataPlaneError {
     Ingress(WorkerIngressError),
     Binding(ControlSyncError),
     CommandLedger(String),
+    Priority(String),
 }
 
 fn map_owner_timeout(error: RecvTimeoutError) -> StationDataPlaneError {
@@ -460,6 +477,35 @@ impl StationRuntimeControlClient {
         response_rx
             .recv_timeout(timeout)
             .map_err(map_owner_timeout)?
+    }
+
+    /// Serialize a BACnet priority ownership transition on the Station owner.
+    /// Callers must already have passed the existing command admission boundary.
+    pub fn apply_bacnet_priority_request(
+        &self,
+        request: BacnetPriorityRequest,
+        timeout: Duration,
+    ) -> Result<Option<PriorityTransition>, StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        match &request {
+            BacnetPriorityRequest::Begin { point_id, requested_priority }
+                if point_id.trim().is_empty() || point_id.len() > 256 || !(1..=16).contains(requested_priority) =>
+                return Err(StationDataPlaneError::InvalidRequest),
+            BacnetPriorityRequest::Reconcile { point_id, observed_owned_priority }
+                if point_id.trim().is_empty() || point_id.len() > 256
+                    || observed_owned_priority.is_some_and(|p| !(1..=16).contains(&p)) =>
+                return Err(StationDataPlaneError::InvalidRequest),
+            BacnetPriorityRequest::ConfirmNewSlot { token }
+            | BacnetPriorityRequest::ConfirmPreviousRelinquished { token }
+            | BacnetPriorityRequest::MarkUncertain { token } if *token == 0 =>
+                return Err(StationDataPlaneError::InvalidRequest),
+            _ => {}
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::BacnetPriority { request, response: response_tx })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
     /// Persist the exact command reservation on the Station owner thread before
@@ -1569,6 +1615,21 @@ fn run_owner(
                         .reserve_command_before_dispatch(&frame, &binding, clock.now_ns())
                         .map_err(|error| StationDataPlaneError::CommandLedger(format!("{error:?}")))
                 };
+                let _ = response.send(result);
+            }
+            Command::BacnetPriority { request, response } => {
+                let result = match request {
+                    BacnetPriorityRequest::Begin { point_id, requested_priority } =>
+                        runtime.begin_bacnet_priority_write(&point_id, requested_priority).map(Some),
+                    BacnetPriorityRequest::ConfirmNewSlot { token } =>
+                        runtime.confirm_bacnet_priority_new_slot(token).map(Some),
+                    BacnetPriorityRequest::ConfirmPreviousRelinquished { token } =>
+                        runtime.confirm_bacnet_priority_previous_relinquished(token).map(Some),
+                    BacnetPriorityRequest::MarkUncertain { token } =>
+                        runtime.mark_bacnet_priority_uncertain(token).map(Some),
+                    BacnetPriorityRequest::Reconcile { point_id, observed_owned_priority } =>
+                        runtime.reconcile_bacnet_priority(&point_id, observed_owned_priority).map(|()| None),
+                }.map_err(|error| StationDataPlaneError::Priority(format!("{error:?}")));
                 let _ = response.send(result);
             }
             Command::BacnetServerRpc {
