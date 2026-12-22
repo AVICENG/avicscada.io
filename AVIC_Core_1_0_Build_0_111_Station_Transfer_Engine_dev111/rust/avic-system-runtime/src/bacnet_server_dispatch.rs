@@ -178,6 +178,27 @@ pub struct BacnetCreateObjectInitialValueDecodeFailure {
 }
 
 impl BacnetCreateObjectApduRequest {
+    /// Return the one-based index of a repeated PropertyValue target.
+    ///
+    /// BACnet CreateObject carries an ordered list of initial PropertyValues.
+    /// A target is identified by property identifier and optional array index;
+    /// repeating that target is ambiguous and must fail before any Creator or
+    /// Station model is mutated. Different array elements remain independent.
+    pub fn duplicate_initial_value_target(&self) -> Option<u32> {
+        let mut targets = std::collections::BTreeSet::new();
+        self.initial_values
+            .iter()
+            .enumerate()
+            .find_map(|(index, item)| {
+                let target = (item.property_id, item.array_index);
+                if targets.insert(target) {
+                    None
+                } else {
+                    Some(u32::try_from(index + 1).unwrap_or(u32::MAX))
+                }
+            })
+    }
+
     /// Decode every complete application value before dispatching to a
     /// registered Station Creator. A malformed item aborts the whole request.
     pub fn decode_initial_values(
@@ -867,6 +888,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
             };
             if apdu_request.initial_values.len() > 256
+                || apdu_request.duplicate_initial_value_target().is_some()
                 || apdu_request.initial_values.iter().any(|value| {
                     value.application_data_hex.is_empty()
                         || value.application_data_hex.len() > 8192
@@ -2105,6 +2127,48 @@ mod tests {
             decoded[0].values,
             vec![avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Unsigned(7)]
         );
+    }
+
+    #[test]
+    fn create_object_rejects_repeated_property_value_target_but_allows_distinct_array_items() {
+        let duplicate = BacnetCreateObjectApduRequest {
+            object_type: 6,
+            requested_instance: None,
+            initial_values: vec![
+                BacnetCreateObjectInitialValue {
+                    property_id: 87,
+                    array_index: Some(0),
+                    priority: None,
+                    application_data_hex: "2101".into(),
+                },
+                BacnetCreateObjectInitialValue {
+                    property_id: 87,
+                    array_index: Some(0),
+                    priority: None,
+                    application_data_hex: "2102".into(),
+                },
+            ],
+        };
+        assert_eq!(duplicate.duplicate_initial_value_target(), Some(2));
+
+        let distinct_array_items = BacnetCreateObjectApduRequest {
+            initial_values: vec![
+                BacnetCreateObjectInitialValue {
+                    property_id: 87,
+                    array_index: Some(0),
+                    priority: None,
+                    application_data_hex: "2101".into(),
+                },
+                BacnetCreateObjectInitialValue {
+                    property_id: 87,
+                    array_index: Some(1),
+                    priority: None,
+                    application_data_hex: "2102".into(),
+                },
+            ],
+            ..duplicate
+        };
+        assert_eq!(distinct_array_items.duplicate_initial_value_target(), None);
     }
 
     #[test]
