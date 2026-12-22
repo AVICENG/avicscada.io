@@ -4261,6 +4261,29 @@ async fn check_bacnet_priority_array(
     }
 }
 
+/// Validate the typed BACnet Present_Value command envelope before it crosses
+/// the authenticated Host Control boundary. BACnet Enumerated values are
+/// unsigned protocol values whose valid range may start at zero; zero is not
+/// a sentinel and must remain writable for zero-based multistate enumerations.
+fn valid_bacnet_point_write_value(object_type: u32, envelope: &serde_json::Value) -> bool {
+    let Some(fields) = envelope.as_object() else {
+        return false;
+    };
+    if fields.len() != 2 {
+        return false;
+    }
+    let kind = envelope.get("kind").and_then(serde_json::Value::as_str);
+    let Some(value) = envelope.get("value") else {
+        return false;
+    };
+    match object_type {
+        1 | 2 => kind == Some("real") && value.as_f64().is_some_and(f64::is_finite),
+        4 | 5 => kind == Some("boolean") && value.is_boolean(),
+        14 | 19 => kind == Some("enumerated") && value.as_u64().is_some(),
+        _ => kind == Some("null") && value.is_null(),
+    }
+}
+
 async fn write_bacnet_point(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
@@ -4292,29 +4315,7 @@ async fn write_bacnet_point(
             "Invalid BACnet command target or priority",
         ));
     }
-    let kind = request
-        .value
-        .get("kind")
-        .and_then(serde_json::Value::as_str);
-    let value = request
-        .value
-        .get("value")
-        .ok_or(ApiError::BadRequest("BACnet write value is missing"))?;
-    let valid_value = (kind == Some("null") && value.is_null())
-        || match request.object_type {
-            1 | 2 => kind == Some("real") && value.as_f64().is_some_and(f64::is_finite),
-            4 | 5 => kind == Some("boolean") && value.is_boolean(),
-            14 | 19 => {
-                kind == Some("enumerated") && value.as_u64().is_some_and(|number| number > 0)
-            }
-            _ => false,
-        };
-    if request
-        .value
-        .as_object()
-        .is_none_or(|fields| fields.len() != 2)
-        || !valid_value
-    {
+    if !valid_bacnet_point_write_value(request.object_type, &request.value) {
         return Err(ApiError::BadRequest(
             "BACnet write value does not match the remote object type",
         ));
@@ -5581,6 +5582,26 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn bacnet_point_write_accepts_zero_based_enumerated_values() {
+        for object_type in [14, 19] {
+            assert!(valid_bacnet_point_write_value(object_type, &json!({"kind": "enumerated", "value": 0})));
+            assert!(valid_bacnet_point_write_value(object_type, &json!({"kind": "enumerated", "value": 3})));
+            assert!(!valid_bacnet_point_write_value(object_type, &json!({"kind": "enumerated", "value": -1})));
+            assert!(!valid_bacnet_point_write_value(object_type, &json!({"kind": "enumerated", "value": "0"})));
+            assert!(!valid_bacnet_point_write_value(object_type, &json!({"kind": "real", "value": 0.0})));
+        }
+    }
+
+    #[test]
+    fn bacnet_point_write_keeps_type_and_finite_value_validation() {
+        assert!(valid_bacnet_point_write_value(1, &json!({"kind": "real", "value": 0.0})));
+        assert!(valid_bacnet_point_write_value(4, &json!({"kind": "boolean", "value": false})));
+        assert!(valid_bacnet_point_write_value(19, &json!({"kind": "enumerated", "value": 0})));
+        assert!(!valid_bacnet_point_write_value(19, &json!({"kind": "enumerated", "value": 1, "unexpected": true})));
+        assert!(!valid_bacnet_point_write_value(99, &json!({"kind": "enumerated", "value": 0})));
+    }
+
     #[tokio::test]
     async fn bacnet_schedule_import_reads_and_commits_the_complete_schedule_to_station() {
         let supervisors = SupervisorWorkerRegistry::new();
