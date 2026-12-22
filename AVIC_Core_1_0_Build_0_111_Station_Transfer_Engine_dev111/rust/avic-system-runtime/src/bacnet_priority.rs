@@ -12,6 +12,7 @@ use serde_json::Value;
 pub enum PriorityTransitionError {
     InvalidPoint,
     InvalidPriority,
+    PriorityNotOwned,
     InvalidSlotObservation,
     PointBusy,
     PointNeedsReconciliation,
@@ -92,6 +93,12 @@ pub struct PrioritySlotObservation {
     pub typed_value: Value,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PriorityOperation {
+    Write,
+    Relinquish,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PriorityTransition {
     pub token: u64,
@@ -99,6 +106,7 @@ pub struct PriorityTransition {
     pub previous_priority: Option<u8>,
     pub requested_priority: u8,
     pub requested_value: BacnetPriorityWriteValue,
+    pub operation: PriorityOperation,
     pub phase: TransitionPhase,
 }
 
@@ -157,12 +165,58 @@ impl BacnetPriorityOwnership {
             previous_priority: point.last_write_level,
             requested_priority,
             requested_value,
+            operation: PriorityOperation::Write,
             phase: TransitionPhase::WriteNewSlot,
         };
         point.in_flight = Some(transition.clone());
         Ok(transition)
     }
 
+    /// Begin a user-requested relinquish, restricted to the currently owned
+    /// lastWriteLevel. The caller still performs normal admission and reservation.
+    pub fn begin_relinquish(
+        &mut self,
+        point_id: &str,
+        priority: u8,
+    ) -> Result<PriorityTransition, PriorityTransitionError> {
+        if point_id.trim().is_empty() {
+            return Err(PriorityTransitionError::InvalidPoint);
+        }
+        if !(1..=16).contains(&priority) {
+            return Err(PriorityTransitionError::InvalidPriority);
+        }
+        let point = self
+            .points
+            .get_mut(point_id)
+            .ok_or(PriorityTransitionError::InvalidPoint)?;
+        if point.needs_reconciliation {
+            return Err(PriorityTransitionError::PointNeedsReconciliation);
+        }
+        if point.in_flight.is_some() {
+            return Err(PriorityTransitionError::PointBusy);
+        }
+        if point.last_write_level != Some(priority) || point.last_write_value.is_none() {
+            return Err(PriorityTransitionError::PriorityNotOwned);
+        }
+        self.next_token = self
+            .next_token
+            .checked_add(1)
+            .ok_or(PriorityTransitionError::TokenExhausted)?;
+        let transition = PriorityTransition {
+            token: self.next_token,
+            point_id: point_id.to_owned(),
+            previous_priority: Some(priority),
+            requested_priority: priority,
+            requested_value: BacnetPriorityWriteValue {
+                kind: "null".to_owned(),
+                value: Value::Null,
+            },
+            operation: PriorityOperation::Relinquish,
+            phase: TransitionPhase::RelinquishPreviousSlot,
+        };
+        point.in_flight = Some(transition.clone());
+        Ok(transition)
+    }
     /// Call only after WriteProperty ACK and independent verification of the
     /// requested Priority_Array slot. A different old slot must be relinquished.
     pub fn confirm_new_slot(
@@ -174,7 +228,9 @@ impl BacnetPriorityOwnership {
             .in_flight
             .clone()
             .ok_or(PriorityTransitionError::UnknownTransition)?;
-        if transition.phase != TransitionPhase::WriteNewSlot {
+        if transition.operation != PriorityOperation::Write
+            || transition.phase != TransitionPhase::WriteNewSlot
+        {
             return Err(PriorityTransitionError::WrongTransitionPhase);
         }
         if transition
@@ -207,8 +263,13 @@ impl BacnetPriorityOwnership {
             return Err(PriorityTransitionError::WrongTransitionPhase);
         }
         transition.phase = TransitionPhase::Complete;
-        point.last_write_level = Some(transition.requested_priority);
-        point.last_write_value = Some(transition.requested_value.clone());
+        if transition.operation == PriorityOperation::Relinquish {
+            point.last_write_level = None;
+            point.last_write_value = None;
+        } else {
+            point.last_write_level = Some(transition.requested_priority);
+            point.last_write_value = Some(transition.requested_value.clone());
+        }
         point.in_flight = None;
         point.needs_reconciliation = false;
         Ok(transition)
@@ -282,6 +343,28 @@ impl BacnetPriorityOwnership {
             ),
             _ => None,
         };
+
+        if transition.operation == PriorityOperation::Relinquish {
+            if BacnetPriorityWriteValue::is_null_slot(&requested_slot.typed_value) {
+                point.last_write_level = None;
+                point.last_write_value = None;
+                point.in_flight = None;
+                point.needs_reconciliation = false;
+                return Ok(None);
+            }
+            if point
+                .last_write_value
+                .as_ref()
+                .is_some_and(|value| value.matches_slot(&requested_slot.typed_value))
+            {
+                let mut release = transition;
+                release.phase = TransitionPhase::RelinquishPreviousSlot;
+                point.in_flight = Some(release.clone());
+                point.needs_reconciliation = false;
+                return Ok(Some(release));
+            }
+            return Err(PriorityTransitionError::PriorityArrayAmbiguous);
+        }
 
         let new_matches = transition
             .requested_value
