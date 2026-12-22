@@ -2948,6 +2948,7 @@ fn bacnet_write_readback_matches(kind: &str, requested: &Value, readback: &Value
                 && requested_wire.to_bits() == readback_wire.to_bits()
         }
         "boolean" => requested.as_bool().is_some() && requested == readback,
+        "signed" => requested.as_i64().is_some() && requested.as_i64() == readback.as_i64(),
         "unsigned" | "enumerated" => {
             requested.as_u64().is_some() && requested.as_u64() == readback.as_u64()
         }
