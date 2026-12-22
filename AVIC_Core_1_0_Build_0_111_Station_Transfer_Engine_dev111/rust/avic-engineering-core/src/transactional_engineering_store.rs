@@ -4407,7 +4407,7 @@ mod tests {
         );
         let schedule_manager_id = concat!(
             "application/a/station/s/networks/network/bacnet-network/",
-            "driver/bacnet-driver/devices/device/bacnet-device/manager/bacnet-schedule-import"
+            "driver/bacnet-driver/devices/device/bacnet-device/manager/bacnet-schedule-export"
         );
         let manager_page = tree
             .children(
