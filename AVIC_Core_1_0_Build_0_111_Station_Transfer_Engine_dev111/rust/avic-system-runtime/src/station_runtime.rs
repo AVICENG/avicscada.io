@@ -815,6 +815,19 @@ impl StationRuntime {
         Ok(transition)
     }
 
+    /// Begin a manual NULL relinquish only for the currently Station-owned level.
+    pub fn begin_bacnet_priority_relinquish(
+        &mut self,
+        point_id: &str,
+        priority: u8,
+    ) -> Result<PriorityTransition, PriorityTransitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(PriorityTransitionError::RuntimeNotRunning);
+        }
+        let transition = self.bacnet_priority.begin_relinquish(point_id, priority)?;
+        self.persist_bacnet_priority_state()?;
+        Ok(transition)
+    }
     /// Record the independently verified new Priority_Array slot.
     pub fn confirm_bacnet_priority_new_slot(
         &mut self,
