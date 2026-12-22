@@ -670,6 +670,7 @@ try {
     timeout_ms: 10000
   }, 7, 12000);
   const writeReadback = response.payload?.readback;
+  const writePrioritySlot = response.payload?.priority_slot;
   if (response.kind !== "write_result"
       || response.payload?.command_id !== "simulator-write-ao-1000"
       || response.payload?.reservation_sequence !== 1
@@ -681,12 +682,66 @@ try {
       || response.payload?.acknowledged !== true
       || writeReadback?.value_type !== "real"
       || Math.abs(Number(writeReadback?.value) - 27.5) > 0.001
+      || writePrioritySlot?.value_type !== "real"
+      || Math.abs(Number(writePrioritySlot?.value) - 27.5) > 0.001
       || !["ingress_admitted", "disabled", "unmapped"].includes(
         response.payload?.telemetry_delivery)) {
     throw new Error("BACnet WriteProperty ACK + remote Present_Value readback failed: "
       + JSON.stringify(response));
   }
-  console.log("BACnet client WriteProperty: PASS (AO command ACK + remote Present_Value readback)");
+  console.log("BACnet client WriteProperty: PASS (ACK + selected Priority_Array slot + Present_Value readback)");
+
+  // A lower-priority write must be confirmed by its own slot even while a
+  // higher-priority slot keeps Present_Value unchanged.
+  response = await request("write_point", {
+    command_id: "simulator-write-ao-1000-priority-12",
+    reservation_sequence: 2,
+    device_instance: 123,
+    object_type: arrayPoint.object_type,
+    object_instance: arrayPoint.object_instance,
+    property_id: 85,
+    array_index: 4294967295,
+    priority: 12,
+    value: { kind: "real", value: 19.0 },
+    timeout_ms: 10000
+  }, 8, 12000);
+  const lowerPrioritySlot = response.payload?.priority_slot;
+  const overriddenPresentValue = response.payload?.readback;
+  if (response.kind !== "write_result"
+      || response.payload?.acknowledged !== true
+      || lowerPrioritySlot?.value_type !== "real"
+      || Math.abs(Number(lowerPrioritySlot?.value) - 19.0) > 0.001
+      || overriddenPresentValue?.value_type !== "real"
+      || Math.abs(Number(overriddenPresentValue?.value) - 27.5) > 0.001) {
+    throw new Error("Lower-priority slot write was not independently verified under a higher-priority Present_Value: "
+      + JSON.stringify(response));
+  }
+  console.log("BACnet Priority_Array authority: PASS (priority 12 slot=19.0 while Present_Value remains 27.5 from priority 8)");
+
+  response = await request("write_point", {
+    command_id: "simulator-relinquish-ao-1000-priority-8",
+    reservation_sequence: 3,
+    device_instance: 123,
+    object_type: arrayPoint.object_type,
+    object_instance: arrayPoint.object_instance,
+    property_id: 85,
+    array_index: 4294967295,
+    priority: 8,
+    value: { kind: "null", value: null },
+    timeout_ms: 10000
+  }, 9, 12000);
+  const relinquishedSlot = response.payload?.priority_slot;
+  const fallbackPresentValue = response.payload?.readback;
+  if (response.kind !== "write_result"
+      || response.payload?.acknowledged !== true
+      || relinquishedSlot?.value_type !== "null"
+      || relinquishedSlot?.value !== null
+      || fallbackPresentValue?.value_type !== "real"
+      || Math.abs(Number(fallbackPresentValue?.value) - 19.0) > 0.001) {
+    throw new Error("BACnet NULL relinquish did not verify the selected slot and reveal the next priority: "
+      + JSON.stringify(response));
+  }
+  console.log("BACnet Priority_Array relinquish: PASS (priority 8 NULL verified; Present_Value falls back to priority 12)");
 
   const partialArrayPoint = pointObjects.find((object) =>
     object.object_type === 1 && object.object_instance === 1001);
