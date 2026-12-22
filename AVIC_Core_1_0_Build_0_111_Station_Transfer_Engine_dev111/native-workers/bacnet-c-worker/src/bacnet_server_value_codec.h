@@ -7,5 +7,8 @@
 
 int avic_bacnet_server_encode_read_value(
     const json_t *value, uint8_t *buffer, size_t capacity);
+int avic_bacnet_server_encode_point_write_value(
+    uint32_t object_type, uint32_t property_id,
+    const json_t *value, uint8_t *buffer, size_t capacity);
 
 #endif
