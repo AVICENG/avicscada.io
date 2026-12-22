@@ -2714,7 +2714,7 @@ fn run_bacnet_point_write_command_once(
                 .filter(|value| value.is_finite() && (*value as f32).is_finite())
                 .ok_or("bacnet_write_real_invalid")?;
             BacnetWriteValue::Real(value)
-        },
+        }
         "boolean" => {
             BacnetWriteValue::Boolean(raw_value.as_bool().ok_or("bacnet_write_boolean_invalid")?)
         }
