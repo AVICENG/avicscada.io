@@ -500,8 +500,8 @@ mod tests {
         let multiple = history(BacnetTrendLogKind::TrendLogMultiple, 3, "zone-temp");
         assert_eq!(single.log_kind.object_type_id(), 20);
         assert_eq!(multiple.log_kind.object_type_id(), 27);
-        assert_eq!(single.descriptor_slot_name(), "trendLog_3");
-        assert_eq!(multiple.descriptor_slot_name(), "trendLogMultiple_3");
+        assert_eq!(single.descriptor_slot_name(), "trendLog3");
+        assert_eq!(multiple.descriptor_slot_name(), "trendLogMultiple3");
         assert_eq!(single.validate(), Ok(()));
         assert_eq!(multiple.validate(), Ok(()));
     }
