@@ -159,6 +159,15 @@ pub struct BacnetCreateObjectApduRequest {
     pub initial_values: Vec<BacnetCreateObjectInitialValue>,
 }
 
+/// A typed Creator failure. The failed-element index is one-based and refers
+/// to the original BACnet List of Initial Values; zero means the failure was
+/// caused by the request or object model rather than an individual element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BacnetObjectCreateFailure {
+    pub error: BacnetObjectLifecycleError,
+    pub first_failed_element_number: u32,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeleteObjectApduRequest {
@@ -812,7 +821,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 self.object_lifecycle_policy,
             ) {
                 Ok(object) => object,
-                Err(error) => return response(map_object_lifecycle_error(error)),
+                Err(error) => return response(map_object_create_failure(error)),
             };
             if created.object_type != apdu_request.object_type
                 || apdu_request
@@ -1376,6 +1385,20 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             }),
             Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
         }
+    }
+}
+
+fn map_object_create_failure(failure: BacnetObjectCreateFailure) -> BacnetServerRpcOutcome {
+    match map_object_lifecycle_error(failure.error) {
+        BacnetServerRpcOutcome::Error {
+            error_class,
+            error_code,
+        } => BacnetServerRpcOutcome::CreateObjectError {
+            error_class,
+            error_code,
+            first_failed_element_number: failure.first_failed_element_number,
+        },
+        outcome => outcome,
     }
 }
 
