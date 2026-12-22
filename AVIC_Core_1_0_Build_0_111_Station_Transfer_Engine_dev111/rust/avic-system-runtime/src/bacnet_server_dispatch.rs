@@ -822,7 +822,9 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             ) {
                 Ok(object) => object,
                 Err(error) => {
-                    if error.first_failed_element_number as usize > apdu_request.initial_values.len() {
+                    if error.first_failed_element_number as usize
+                        > apdu_request.initial_values.len()
+                    {
                         return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                     }
                     return response(map_object_create_failure(error));
