@@ -6,7 +6,7 @@
 //! they are not silently mixed with this store's committed generation.
 use crate::bacnet_server_contract::BacnetServerDevice;
 use crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleAuditEvent;
-use crate::bacnet_server_schedule::ScheduleExceptionDate as BacnetScheduleExceptionDate;
+use crate::bacnet_server_schedule::ScheduleExceptionDate as ExceptionDate;
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
     compile_station_application, PointDependencyIndex, PointDependencyIndexError,
@@ -869,7 +869,7 @@ impl TransactionalEngineeringStore {
                         }
                         for exception in &program.exception_schedule {
                             for date in &exception.dates {
-                                if let BacnetScheduleExceptionDate::CalendarReference { instance } = date {
+                                if let ExceptionDate::CalendarReference { instance } = date {
                                     references.push(serde_json::json!({
                                         "object_type": 6,
                                         "instance": instance
