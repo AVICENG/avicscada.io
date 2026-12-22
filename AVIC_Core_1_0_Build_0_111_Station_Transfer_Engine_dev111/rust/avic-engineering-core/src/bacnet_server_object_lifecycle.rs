@@ -255,10 +255,21 @@ pub fn create_calendar_object(
     policy: BacnetObjectLifecyclePolicy,
     spec: BacnetCalendarCreateSpec,
 ) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    create_calendar_object_at_instance(device, policy, spec, None)
+}
+
+/// Create a Calendar at the exact requested BACnet instance, or allocate the
+/// lowest free instance when the request omitted one.
+pub fn create_calendar_object_at_instance(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    spec: BacnetCalendarCreateSpec,
+    requested_instance: Option<u32>,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
     if resolve_creator(policy, 6)? != BacnetObjectCreatorKind::Calendar {
         return Err(BacnetObjectLifecycleError::UnsupportedCreator);
     }
-    let id = next_available_object_id(device, 6)?;
+    let id = resolve_create_object_id(device, 6, requested_instance)?;
     let mut candidate = device.clone();
     candidate
         .calendars
@@ -304,10 +315,21 @@ pub fn create_schedule_object(
     policy: BacnetObjectLifecyclePolicy,
     spec: BacnetScheduleCreateSpec,
 ) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    create_schedule_object_at_instance(device, policy, spec, None)
+}
+
+/// Create a Station Schedule at the exact requested BACnet instance, or use
+/// the lowest free instance when omitted.
+pub fn create_schedule_object_at_instance(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    spec: BacnetScheduleCreateSpec,
+    requested_instance: Option<u32>,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
     if resolve_creator(policy, 17)? != BacnetObjectCreatorKind::Schedule {
         return Err(BacnetObjectLifecycleError::UnsupportedCreator);
     }
-    let id = next_available_object_id(device, 17)?;
+    let id = resolve_create_object_id(device, 17, requested_instance)?;
     let mut candidate = device.clone();
     candidate
         .schedule_exports
@@ -342,12 +364,24 @@ pub fn create_schedule_object(
 pub fn create_notification_class_object(
     device: &mut BacnetServerDevice,
     policy: BacnetObjectLifecyclePolicy,
+    descriptor: BacnetNotificationClassDescriptor,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    create_notification_class_object_at_instance(device, policy, descriptor, None)
+}
+
+/// Create a NotificationClass at the exact requested instance, or allocate
+/// the lowest free instance when omitted. Peer-supplied component bindings
+/// remain disallowed by the typed Station manager contract.
+pub fn create_notification_class_object_at_instance(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
     mut descriptor: BacnetNotificationClassDescriptor,
+    requested_instance: Option<u32>,
 ) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
     if resolve_creator(policy, 15)? != BacnetObjectCreatorKind::NotificationClass {
         return Err(BacnetObjectLifecycleError::UnsupportedCreator);
     }
-    let id = next_available_object_id(device, 15)?;
+    let id = resolve_create_object_id(device, 15, requested_instance)?;
     descriptor.id = id;
     let mut candidate = device.clone();
     candidate
@@ -372,12 +406,24 @@ pub fn create_notification_class_object(
 pub fn create_event_enrollment_object(
     device: &mut BacnetServerDevice,
     policy: BacnetObjectLifecyclePolicy,
+    descriptor: BacnetEventEnrollmentDescriptor,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    create_event_enrollment_object_at_instance(device, policy, descriptor, None)
+}
+
+/// Create an EventEnrollment at the exact requested instance, or allocate
+/// the lowest free instance when omitted. NotificationClass dependency checks
+/// still run in the candidate table before the model swap.
+pub fn create_event_enrollment_object_at_instance(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
     mut descriptor: BacnetEventEnrollmentDescriptor,
+    requested_instance: Option<u32>,
 ) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
     if resolve_creator(policy, 9)? != BacnetObjectCreatorKind::EventEnrollment {
         return Err(BacnetObjectLifecycleError::UnsupportedCreator);
     }
-    let id = next_available_object_id(device, 9)?;
+    let id = resolve_create_object_id(device, 9, requested_instance)?;
     descriptor.id = id;
     let mut candidate = device.clone();
     candidate
@@ -403,12 +449,23 @@ pub fn create_event_enrollment_object(
 pub fn create_trend_log_object(
     device: &mut BacnetServerDevice,
     policy: BacnetObjectLifecyclePolicy,
+    descriptor: BacnetHistoryExportDescriptor,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    create_trend_log_object_at_instance(device, policy, descriptor, None)
+}
+
+/// Create a TrendLog at the exact requested instance, or allocate the lowest
+/// free instance when omitted. TrendLogMultiple remains unsupported.
+pub fn create_trend_log_object_at_instance(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
     mut descriptor: BacnetHistoryExportDescriptor,
+    requested_instance: Option<u32>,
 ) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
     if resolve_creator(policy, 20)? != BacnetObjectCreatorKind::TrendLog {
         return Err(BacnetObjectLifecycleError::UnsupportedCreator);
     }
-    let id = next_available_object_id(device, 20)?;
+    let id = resolve_create_object_id(device, 20, requested_instance)?;
     descriptor.object_instance = id.instance;
     descriptor.log_kind = BacnetTrendLogKind::TrendLog;
     descriptor.record_mode = BacnetHistoryRecordMode::TimestampedValue;
