@@ -42,6 +42,7 @@ fn checksum<T: Serialize>(value: &T) -> Result<String, String> {
         .collect())
 }
 
+#[derive(Debug)]
 pub struct BacnetPriorityJournalStore {
     path: PathBuf,
     station_id: String,
