@@ -2754,6 +2754,7 @@ fn run_bacnet_point_worker_command(
                 value_kind,
             ) = expected_write.ok_or("bacnet_write_expectation_missing")?;
             let readback = payload.get("readback");
+            let priority_slot = payload.get("priority_slot");
             if payload.get("command_id").and_then(Value::as_str) != Some(command_id.as_str())
                 || payload.get("reservation_sequence").and_then(Value::as_u64)
                     != Some(reservation_sequence)
@@ -2768,6 +2769,16 @@ fn run_bacnet_point_worker_command(
                 || readback.is_none_or(|value| {
                     value.get("value_type").and_then(Value::as_str) != Some(value_kind.as_str())
                         || value.get("value").is_none()
+                })
+                || priority_slot.is_none_or(|slot| {
+                    let actual_kind = slot.get("value_type").and_then(Value::as_str);
+                    let actual_value = slot.get("value");
+                    if value_kind == "null" {
+                        actual_kind != Some("null")
+                            || !actual_value.is_some_and(Value::is_null)
+                    } else {
+                        actual_kind != Some(value_kind.as_str()) || actual_value.is_none()
+                    }
                 })
                 || !matches!(
                     payload.get("telemetry_delivery").and_then(Value::as_str),
