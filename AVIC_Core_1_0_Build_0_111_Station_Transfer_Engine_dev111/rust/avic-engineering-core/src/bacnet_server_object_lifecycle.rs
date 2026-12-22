@@ -798,18 +798,14 @@ mod tests {
     fn all_typed_creators_preserve_explicit_requested_instances() {
         let mut model = device();
 
-        let calendar = create_calendar_object_at_instance(
-            &mut model,
-            enabled(),
-            BacnetCalendarCreateSpec {
-                object_name: "ExplicitCalendar".into(),
-                description: String::new(),
-                component: component_binding("calendar-explicit"),
-                date_list: Vec::new(),
-                folder_id: None,
-            },
-            Some(34),
-        )
+        let calendar = BacnetStationObjectCreatePlan::Calendar(BacnetCalendarCreateSpec {
+            object_name: "ExplicitCalendar".into(),
+            description: String::new(),
+            component: component_binding("calendar-explicit"),
+            date_list: Vec::new(),
+            folder_id: None,
+        })
+        .apply(&mut model, enabled(), Some(34))
         .unwrap();
         assert_eq!(calendar, BacnetObjectId { object_type: 6, instance: 34 });
 
