@@ -743,6 +743,72 @@ try {
   }
   console.log("BACnet Priority_Array relinquish: PASS (priority 8 NULL verified; Present_Value falls back to priority 12)");
 
+  // Exercise the real Multi-State Value path. The Worker must read the live
+  // Number_Of_States property before sending a non-NULL WriteProperty.
+  const multiStatePoint = pointObjects.find((object) => object.object_type === 19);
+  if (!multiStatePoint) {
+    throw new Error("Simulator Object_List has no Multi-State Value for typed-write validation");
+  }
+  response = await request("read", {
+    device_instance: 123,
+    object_type: multiStatePoint.object_type,
+    object_instance: multiStatePoint.object_instance,
+    property_id: 74,
+    array_index: 4294967295,
+    timeout_ms: 10000
+  }, 10, 12000);
+  const numberOfStates = response.payload?.typed_value;
+  const stateLimit = Number(numberOfStates?.value);
+  if (response.kind !== "read_result"
+      || numberOfStates?.value_type !== "unsigned"
+      || !Number.isInteger(stateLimit)
+      || stateLimit < 1) {
+    throw new Error("Multi-State Value Number_Of_States could not be read as a positive unsigned property: "
+      + JSON.stringify(response));
+  }
+
+  response = await request("write_point", {
+    command_id: "simulator-write-msv-valid",
+    reservation_sequence: 4,
+    device_instance: 123,
+    object_type: multiStatePoint.object_type,
+    object_instance: multiStatePoint.object_instance,
+    property_id: 85,
+    array_index: 4294967295,
+    priority: 8,
+    value: { kind: "enumerated", value: 1 },
+    timeout_ms: 10000
+  }, 11, 12000);
+  if (response.kind !== "write_result"
+      || response.payload?.acknowledged !== true
+      || response.payload?.priority_slot?.value_type !== "enumerated"
+      || Number(response.payload?.priority_slot?.value) !== 1) {
+    throw new Error("Valid Multi-State Value Present_Value write did not pass ACK and Priority_Array readback: "
+      + JSON.stringify(response));
+  }
+  console.log("BACnet Multi-State Value write: PASS (state 1 within Number_Of_States="
+    + String(stateLimit) + "; ACK + selected slot readback)");
+
+  response = await request("write_point", {
+    command_id: "simulator-write-msv-out-of-range",
+    reservation_sequence: 5,
+    device_instance: 123,
+    object_type: multiStatePoint.object_type,
+    object_instance: multiStatePoint.object_instance,
+    property_id: 85,
+    array_index: 4294967295,
+    priority: 8,
+    value: { kind: "enumerated", value: stateLimit + 1 },
+    timeout_ms: 10000
+  }, 12, 12000);
+  if (response.kind !== "write_error"
+      || response.payload?.code !== "MULTISTATE_PRESENT_VALUE_OUT_OF_RANGE") {
+    throw new Error("Out-of-range Multi-State Value was not rejected before WriteProperty: "
+      + JSON.stringify(response));
+  }
+  console.log("BACnet Multi-State range gate: PASS (state "
+    + String(stateLimit + 1) + " rejected before WriteProperty)");
+
   const partialArrayPoint = pointObjects.find((object) =>
     object.object_type === 1 && object.object_instance === 1001);
   if (!partialArrayPoint) {
