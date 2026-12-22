@@ -687,16 +687,18 @@ impl TransactionalEngineeringStore {
                 "BACnet Schedule/Calendar object not found in the selected Station Device".into()
             ));
         }
-        let expected_document_revision = document.revision.checked_add(1)
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Station document revision exhausted".into()
-            ))?;
-        let expected_station_revision = station.revision.checked_add(1)
+        station.revision = station.revision.checked_add(1)
             .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
                 "Station revision exhausted".into()
             ))?;
+        document.revision = document.revision.checked_add(1)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station document revision exhausted".into()
+            ))?;
         validate_station_write(
+            &original_document,
             document,
+            &request.station_id,
             &StationWritePrecondition {
                 project_id: request.project_id.clone(),
                 application_id: request.application_id.clone(),
