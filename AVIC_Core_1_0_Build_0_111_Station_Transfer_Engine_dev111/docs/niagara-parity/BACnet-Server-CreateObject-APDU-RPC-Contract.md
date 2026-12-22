@@ -14,6 +14,7 @@ The pinned BACnet Stack revision is `45f9831996f1a17504a790da91a4113f2974595c`.
 - Decode each `BACnetPropertyValue` in the stack-owned decoded initial-value buffer with `create_object_decode_initial_value`.
 - Forward object type, optional requested instance, and each initial property's property id, optional array index, optional priority, and exact application-value octets (hex encoded) to the Rust Station RPC.
 - Encode a success response only from the Rust-correlated result using `create_object_ack_encode`; encode BACnet Error/Reject/Abort outcomes without substituting a SimpleACK.
+- Encode the CreateObject-specific Error payload with `create_object_error_ack_encode`, including the one-based `first_failed_element_number` (zero for request/model failures).
 
 The C Worker does not choose Station component identities, create engineering components, assign trusted bindings, or claim authorization.
 
@@ -36,7 +37,7 @@ No principal, permission, binding, component identity, lease or generation is ac
 
 - If policy, authorization, manager, or durable commit callbacks are absent, the dispatcher returns Abort. It never fabricates a successful CreateObject ACK.
 - The Station manager callback is an explicit integration seam; it is not yet wired to the five concrete Niagara typed Creator implementations.
-- The initial-value bytes are transported losslessly but are not yet decoded by a production typed Station manager. Each Creator still needs property-specific Niagara-semantic decoding, first-failed-element handling, and rollback tests.
+- The initial-value bytes are transported losslessly but are not yet decoded by a production typed Station manager. Each Creator still needs property-specific Niagara-semantic decoding and rollback tests. The RPC outcome now carries `first_failed_element_number` through the C CreateObject-Error encoder; a typed manager must report the original one-based List of Initial Values index when a property fails.
 - Explicit object-identifier requests are represented in the contract. The manager must preserve the requested instance exactly or reject it; it must not silently allocate a different instance.
 - No successful wire-level CreateObject interoperability or simulator E2E is claimed until the Station manager, durable store and real C Worker path are connected and tested.
 
