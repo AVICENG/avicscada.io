@@ -363,6 +363,18 @@ mod tests {
     }
 
     #[test]
+    fn create_object_error_round_trips_failed_initial_value_number() {
+        let outcome = BacnetServerRpcOutcome::CreateObjectError {
+            error_class: 2,
+            error_code: 9,
+            first_failed_element_number: 2,
+        };
+        let encoded = serde_json::to_vec(&outcome).unwrap();
+        let decoded: BacnetServerRpcOutcome = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded, outcome);
+    }
+
+    #[test]
     fn rejects_authority_smuggled_inside_worker_payload() {
         let mut request = request();
         request.decoded_request["principal_id"] = json!("operator-admin");
