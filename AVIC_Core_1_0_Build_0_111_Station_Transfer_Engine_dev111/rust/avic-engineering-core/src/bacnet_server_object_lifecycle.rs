@@ -225,7 +225,10 @@ pub fn resolve_create_object_id(
                 BacnetServerError::ObjectInstanceOutOfRange,
             ));
         }
-        let id = BacnetObjectId { object_type, instance };
+        let id = BacnetObjectId {
+            object_type,
+            instance,
+        };
         if device.object_list().contains(&id) {
             return Err(BacnetObjectLifecycleError::Model(
                 BacnetServerError::DuplicateObjectId,
@@ -636,7 +639,10 @@ mod tests {
         let device = device();
         assert_eq!(
             resolve_create_object_id(&device, 6, Some(77)),
-            Ok(BacnetObjectId { object_type: 6, instance: 77 })
+            Ok(BacnetObjectId {
+                object_type: 6,
+                instance: 77
+            })
         );
     }
 
@@ -654,8 +660,13 @@ mod tests {
     #[test]
     fn explicit_create_object_instance_rejects_existing_object_list_entry() {
         let mut device = device();
-        let id = BacnetObjectId { object_type: 6, instance: 77 };
-        device.calendars.insert(BacnetCalendarDescriptor {
+        let id = BacnetObjectId {
+            object_type: 6,
+            instance: 77,
+        };
+        device
+            .calendars
+            .insert(BacnetCalendarDescriptor {
             id,
             object_name: "ExistingCalendar".into(),
             description: String::new(),
@@ -666,8 +677,9 @@ mod tests {
             },
             date_list: Vec::new(),
             folder_id: None,
-            revision: 1,
-        }).unwrap();
+                revision: 1,
+            })
+            .unwrap();
         assert_eq!(
             resolve_create_object_id(&device, 6, Some(77)),
             Err(BacnetObjectLifecycleError::Model(
@@ -807,7 +819,13 @@ mod tests {
         })
         .apply(&mut model, enabled(), Some(34))
         .unwrap();
-        assert_eq!(calendar, BacnetObjectId { object_type: 6, instance: 34 });
+        assert_eq!(
+            calendar,
+            BacnetObjectId {
+                object_type: 6,
+                instance: 34
+            }
+        );
 
         let schedule = BacnetStationObjectCreatePlan::Schedule(BacnetScheduleCreateSpec {
             object_name: "ExplicitSchedule".into(),
@@ -823,31 +841,57 @@ mod tests {
         })
         .apply(&mut model, enabled(), Some(35))
         .unwrap();
-        assert_eq!(schedule, BacnetObjectId { object_type: 17, instance: 35 });
-
-        let notification_class = BacnetStationObjectCreatePlan::NotificationClass(
-            notification_class(88),
-        )
-        .apply(&mut model, enabled(), Some(31))
-        .unwrap();
         assert_eq!(
-            notification_class,
-            BacnetObjectId { object_type: 15, instance: 31 }
+            schedule,
+            BacnetObjectId {
+                object_type: 17,
+                instance: 35
+            }
         );
 
-        let enrollment = BacnetStationObjectCreatePlan::EventEnrollment(
-            event_enrollment(notification_class.instance),
-        )
+        let notification_class =
+            BacnetStationObjectCreatePlan::NotificationClass(notification_class(88))
+                .apply(&mut model, enabled(), Some(31))
+                .unwrap();
+        assert_eq!(
+            notification_class,
+            BacnetObjectId {
+                object_type: 15,
+                instance: 31
+            }
+        );
+
+        let enrollment = BacnetStationObjectCreatePlan::EventEnrollment(event_enrollment(
+            notification_class.instance,
+        ))
         .apply(&mut model, enabled(), Some(32))
         .unwrap();
-        assert_eq!(enrollment, BacnetObjectId { object_type: 9, instance: 32 });
+        assert_eq!(
+            enrollment,
+            BacnetObjectId {
+                object_type: 9,
+                instance: 32
+            }
+        );
 
         let trend_log = BacnetStationObjectCreatePlan::TrendLog(trend_log_descriptor())
             .apply(&mut model, enabled(), Some(33))
             .unwrap();
-        assert_eq!(trend_log, BacnetObjectId { object_type: 20, instance: 33 });
+        assert_eq!(
+            trend_log,
+            BacnetObjectId {
+                object_type: 20,
+                instance: 33
+            }
+        );
 
-        for id in [calendar, schedule, notification_class, enrollment, trend_log] {
+        for id in [
+            calendar,
+            schedule,
+            notification_class,
+            enrollment,
+            trend_log,
+        ] {
             assert!(model.object_list().contains(&id));
         }
         model.validate().unwrap();
