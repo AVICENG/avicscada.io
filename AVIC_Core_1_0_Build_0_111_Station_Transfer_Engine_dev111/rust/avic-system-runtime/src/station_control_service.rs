@@ -6,6 +6,7 @@
 //! or accepts physical command payloads. Platform endpoint threads must submit
 //! bounded decoded telemetry events through this owner's client.
 
+use crate::bacnet_priority::PriorityTransition;
 use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
     BACNET_SERVER_RPC_SCHEMA_VERSION,
@@ -19,7 +20,6 @@ use crate::control_sync::{BindingDescriptor, ControlSyncError, ProcessIdentity};
 use crate::driver_admission::DriverAdmissionApproval;
 use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
 use crate::station_deployment_identity::StationDeploymentIdentity;
-use crate::bacnet_priority::PriorityTransition;
 use crate::station_runtime::{
     PointValue, RuntimeControlError, RuntimeControlOutcome, StationCovError, StationRuntime,
     StationRuntimeState,
@@ -572,13 +572,16 @@ impl StationRuntimeControlClient {
                 observed_owned_priority,
             } if point_id.trim().is_empty()
                 || point_id.len() > 256
-                || observed_owned_priority.is_some_and(|priority| !(1..=16).contains(&priority)) =>
+                || observed_owned_priority
+                    .is_some_and(|priority| !(1..=16).contains(&priority)) =>
             {
                 return Err(StationDataPlaneError::InvalidRequest);
             }
             BacnetPriorityRequest::ConfirmNewSlot { token }
             | BacnetPriorityRequest::ConfirmPreviousRelinquished { token }
-            | BacnetPriorityRequest::MarkUncertain { token } if *token == 0 => {
+            | BacnetPriorityRequest::MarkUncertain { token }
+                if *token == 0 =>
+            {
                 return Err(StationDataPlaneError::InvalidRequest);
             }
             _ => {}
@@ -588,7 +591,9 @@ impl StationRuntimeControlClient {
             request,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 
     /// Persist the exact command reservation on the Station owner thread before
@@ -1708,15 +1713,15 @@ fn run_owner(
                     } => runtime
                         .begin_bacnet_priority_write(&point_id, requested_priority)
                         .map(Some),
-                    BacnetPriorityRequest::ConfirmNewSlot { token } => runtime
-                        .confirm_bacnet_priority_new_slot(token)
-                        .map(Some),
+                    BacnetPriorityRequest::ConfirmNewSlot { token } => {
+                        runtime.confirm_bacnet_priority_new_slot(token).map(Some)
+                    }
                     BacnetPriorityRequest::ConfirmPreviousRelinquished { token } => runtime
                         .confirm_bacnet_priority_previous_relinquished(token)
                         .map(Some),
-                    BacnetPriorityRequest::MarkUncertain { token } => runtime
-                        .mark_bacnet_priority_uncertain(token)
-                        .map(Some),
+                    BacnetPriorityRequest::MarkUncertain { token } => {
+                        runtime.mark_bacnet_priority_uncertain(token).map(Some)
+                    }
                     BacnetPriorityRequest::Reconcile {
                         point_id,
                         observed_owned_priority,
