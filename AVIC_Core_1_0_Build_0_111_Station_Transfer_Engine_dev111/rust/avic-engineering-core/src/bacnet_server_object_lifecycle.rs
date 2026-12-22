@@ -487,6 +487,65 @@ pub fn create_trend_log_object_at_instance(
     Ok(id)
 }
 
+/// Fully typed creation plan resolved by the owning Station manager.
+///
+/// This is the boundary between the APDU decoder and Niagara's registered
+/// Creator implementations: plans contain trusted Station component bindings
+/// and manager-resolved references, never identities supplied by the BACnet peer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BacnetStationObjectCreatePlan {
+    Calendar(BacnetCalendarCreateSpec),
+    EventEnrollment(BacnetEventEnrollmentDescriptor),
+    NotificationClass(BacnetNotificationClassDescriptor),
+    Schedule(BacnetScheduleCreateSpec),
+    TrendLog(BacnetHistoryExportDescriptor),
+}
+
+impl BacnetStationObjectCreatePlan {
+    pub const fn object_type(&self) -> u16 {
+        match self {
+            Self::Calendar(_) => 6,
+            Self::EventEnrollment(_) => 9,
+            Self::NotificationClass(_) => 15,
+            Self::Schedule(_) => 17,
+            Self::TrendLog(_) => 20,
+        }
+    }
+
+    /// Apply the Station-resolved plan through the exact Niagara Creator and
+    /// preserve the peer's explicit Object Instance when one was requested.
+    pub fn apply(
+        self,
+        device: &mut BacnetServerDevice,
+        policy: BacnetObjectLifecyclePolicy,
+        requested_instance: Option<u32>,
+    ) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+        match self {
+            Self::Calendar(spec) => {
+                create_calendar_object_at_instance(device, policy, spec, requested_instance)
+            }
+            Self::EventEnrollment(descriptor) => create_event_enrollment_object_at_instance(
+                device,
+                policy,
+                descriptor,
+                requested_instance,
+            ),
+            Self::NotificationClass(descriptor) => create_notification_class_object_at_instance(
+                device,
+                policy,
+                descriptor,
+                requested_instance,
+            ),
+            Self::Schedule(spec) => {
+                create_schedule_object_at_instance(device, policy, spec, requested_instance)
+            }
+            Self::TrendLog(descriptor) => {
+                create_trend_log_object_at_instance(device, policy, descriptor, requested_instance)
+            }
+        }
+    }
+}
+
 /// Execute Niagara's registered Deletor against the one canonical Station
 /// model. Dependency checks (for example NotificationClass-in-use) remain
 /// in the typed table operation. Candidate validation happens before swap.
