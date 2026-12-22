@@ -4,6 +4,8 @@
 //! aggregate is validated before commit and published as one manifest pointer.
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
+use crate::bacnet_server_contract::BacnetServerDevice;
+use crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleAuditEvent;
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
     compile_station_application, PointDependencyIndex, PointDependencyIndexError,
@@ -19,8 +21,6 @@ use crate::station_model::{
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
 };
-use crate::bacnet_server_contract::BacnetServerDevice;
-use crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleAuditEvent;
 use crate::BlockTypeRegistry;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -183,26 +183,24 @@ fn bacnet_reference_list_contains_object(
     object_instance: u32,
 ) -> bool {
     match value {
-        serde_json::Value::Array(items) => items.iter().any(|item| {
-            bacnet_reference_list_contains_object(item, object_type, object_instance)
-        }),
+        serde_json::Value::Array(items) => items
+            .iter()
+            .any(|item| bacnet_reference_list_contains_object(item, object_type, object_instance)),
         serde_json::Value::Object(fields) => {
             let is_target = fields
                 .get("object_type")
                 .and_then(serde_json::Value::as_u64)
                 == Some(u64::from(object_type))
-                && fields
-                    .get("instance")
-                    .and_then(serde_json::Value::as_u64)
+                && fields.get("instance").and_then(serde_json::Value::as_u64)
                     == Some(u64::from(object_instance));
-            is_target || fields.values().any(|item| {
-                bacnet_reference_list_contains_object(item, object_type, object_instance)
-            })
+            is_target
+                || fields.values().any(|item| {
+                    bacnet_reference_list_contains_object(item, object_type, object_instance)
+                })
         }
         _ => false,
     }
 }
-
 
 /// Validate every Calendar ObjectIdentifier carried by Niagara Schedule
 /// referenceList. Other object types remain legal and are not reinterpreted.
@@ -214,27 +212,19 @@ fn bacnet_reference_list_calendar_references_resolve(
 ) -> bool {
     match value {
         serde_json::Value::Array(items) => items.iter().all(|item| {
-            bacnet_reference_list_calendar_references_resolve(
-                item, driver_id, device_id, calendars,
-            )
+            bacnet_reference_list_calendar_references_resolve(item, driver_id, device_id, calendars)
         }),
         serde_json::Value::Object(fields) => {
             let object_type = fields
                 .get("object_type")
                 .and_then(serde_json::Value::as_u64);
-            let instance = fields
-                .get("instance")
-                .and_then(serde_json::Value::as_u64);
+            let instance = fields.get("instance").and_then(serde_json::Value::as_u64);
             if object_type == Some(6) {
                 let Some(instance) = instance.and_then(|value| u32::try_from(value).ok()) else {
                     return false;
                 };
                 if instance > 4_194_302
-                    || !calendars.contains(&(
-                        driver_id.to_owned(),
-                        device_id.to_owned(),
-                        instance,
-                    ))
+                    || !calendars.contains(&(driver_id.to_owned(), device_id.to_owned(), instance))
                 {
                     return false;
                 }
@@ -248,7 +238,6 @@ fn bacnet_reference_list_calendar_references_resolve(
         _ => true,
     }
 }
-
 
 /// One atomic Schedule/Calendar Learn promotion. Calendar references are
 /// validated against the union of existing and incoming Calendars before any
@@ -352,7 +341,8 @@ impl TransactionalEngineeringStore {
         if actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::InvalidActor);
         }
-        let current = self.inner
+        let current = self
+            .inner
             .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
         let current_generation = current
@@ -361,8 +351,8 @@ impl TransactionalEngineeringStore {
                 let resource = manifest.resources.get("metadata").ok_or_else(|| {
                     EngineeringSnapshotStoreError::MissingResource("metadata".into())
                 })?;
-                let metadata: EngineeringSnapshotMetadata =
-                    serde_json::from_slice(&resource.bytes).map_err(|error| {
+                let metadata: EngineeringSnapshotMetadata = serde_json::from_slice(&resource.bytes)
+                    .map_err(|error| {
                         EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
                     })?;
                 if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION
@@ -377,9 +367,7 @@ impl TransactionalEngineeringStore {
             .transpose()?
             .unwrap_or(0);
         let station_generation = current_generation.checked_add(1).ok_or_else(|| {
-            EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Station generation exhausted".into(),
-            )
+            EngineeringSnapshotStoreError::InvalidSnapshot("Station generation exhausted".into())
         })?;
         let resources = encode_snapshot(snapshot, actor, registry, station_generation)?;
         self.inner
@@ -404,7 +392,8 @@ impl TransactionalEngineeringStore {
         actor: &str,
         registry: &BlockTypeRegistry,
     ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
-        let current = self.inner
+        let current = self
+            .inner
             .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
         let (actual_generation, expected_parent) = match current {
@@ -412,8 +401,8 @@ impl TransactionalEngineeringStore {
                 let resource = manifest.resources.get("metadata").ok_or_else(|| {
                     EngineeringSnapshotStoreError::MissingResource("metadata".into())
                 })?;
-                let metadata: EngineeringSnapshotMetadata =
-                    serde_json::from_slice(&resource.bytes).map_err(|error| {
+                let metadata: EngineeringSnapshotMetadata = serde_json::from_slice(&resource.bytes)
+                    .map_err(|error| {
                         EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
                     })?;
                 if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION
@@ -468,19 +457,23 @@ impl TransactionalEngineeringStore {
             ));
         }
         candidate.validate().map_err(|error| {
-            EngineeringSnapshotStoreError::InvalidSnapshot(
-                format!("invalid BACnet Server candidate: {error:?}"),
-            )
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "invalid BACnet Server candidate: {error:?}"
+            ))
         })?;
-        let current = self.inner
+        let current = self
+            .inner
             .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server lifecycle requires an existing Station generation".into()
-            ))?;
-        let metadata_resource = current.resources.get("metadata").ok_or_else(|| {
-            EngineeringSnapshotStoreError::MissingResource("metadata".into())
-        })?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server lifecycle requires an existing Station generation".into(),
+                )
+            })?;
+        let metadata_resource = current
+            .resources
+            .get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
         let metadata: EngineeringSnapshotMetadata =
             serde_json::from_slice(&metadata_resource.bytes).map_err(|error| {
                 EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
@@ -493,7 +486,10 @@ impl TransactionalEngineeringStore {
         }
         let snapshot = decode_snapshot(&current, registry)?;
         let station_exists = snapshot.stations.iter().any(|document| {
-            document.stations.iter().any(|station| station.id == station_id)
+            document
+                .stations
+                .iter()
+                .any(|station| station.id == station_id)
         });
         if !station_exists {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
@@ -505,9 +501,8 @@ impl TransactionalEngineeringStore {
         })?;
         let mut resources = encode_snapshot(&snapshot, actor, registry, next_generation)?;
         let projection_id = format!("bacnet-server.{}", hex_id(station_id));
-        let projection_bytes = serde_json::to_vec(candidate).map_err(|error| {
-            EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-        })?;
+        let projection_bytes = serde_json::to_vec(candidate)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         resources.push(ResourceSnapshot {
             resource_id: projection_id.clone(),
             revision: next_generation,
@@ -527,20 +522,15 @@ impl TransactionalEngineeringStore {
             ));
         }
         audit_events.push(event.clone());
-        let audit_bytes = serde_json::to_vec(&audit_events).map_err(|error| {
-            EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-        })?;
+        let audit_bytes = serde_json::to_vec(&audit_events)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         resources.push(ResourceSnapshot {
             resource_id: audit_id,
             revision: next_generation,
             bytes: audit_bytes,
         });
         self.inner
-            .commit(
-                transaction_id,
-                Some(&current.transaction_id),
-                resources,
-            )
+            .commit(transaction_id, Some(&current.transaction_id), resources)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
         self.inner
             .load_transaction(transaction_id)
@@ -552,17 +542,23 @@ impl TransactionalEngineeringStore {
         &self,
         station_id: &str,
     ) -> Result<Option<BacnetServerDevice>, EngineeringSnapshotStoreError> {
-        let Some(manifest) = self.inner
+        let Some(manifest) = self
+            .inner
             .load_current()
-            .map_err(EngineeringSnapshotStoreError::Transaction)? else {
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        else {
             return Ok(None);
         };
         let resource_id = format!("bacnet-server.{}", hex_id(station_id));
-        manifest.resources.get(&resource_id).map(|resource| {
-            serde_json::from_slice(&resource.bytes).map_err(|error| {
-                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+        manifest
+            .resources
+            .get(&resource_id)
+            .map(|resource| {
+                serde_json::from_slice(&resource.bytes).map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })
             })
-        }).transpose()
+            .transpose()
     }
 
     /// One-time import of a caller-supplied, already-consistent legacy snapshot.
@@ -627,21 +623,20 @@ impl TransactionalEngineeringStore {
     pub fn load_current_station_generation(
         &self,
     ) -> Result<Option<u64>, EngineeringSnapshotStoreError> {
-        let Some(manifest) = self.inner
+        let Some(manifest) = self
+            .inner
             .load_current()
-            .map_err(EngineeringSnapshotStoreError::Transaction)? else {
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        else {
             return Ok(None);
         };
-        let resource = manifest.resources.get("metadata").ok_or_else(|| {
-            EngineeringSnapshotStoreError::MissingResource("metadata".into())
-        })?;
-        let metadata: EngineeringSnapshotMetadata =
-            serde_json::from_slice(&resource.bytes).map_err(|error| {
-                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-            })?;
-        if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION
-            || metadata.actor.trim().is_empty()
-        {
+        let resource = manifest
+            .resources
+            .get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
+        let metadata: EngineeringSnapshotMetadata = serde_json::from_slice(&resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION || metadata.actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "invalid snapshot metadata".into(),
             ));
@@ -1008,9 +1003,13 @@ impl TransactionalEngineeringStore {
                             let Some(reference) = period.get("value") else {
                                 return false;
                             };
-                            reference.get("object_type").and_then(serde_json::Value::as_u64)
+                            reference
+                                .get("object_type")
+                                .and_then(serde_json::Value::as_u64)
                                 == Some(6)
-                                && reference.get("instance").and_then(serde_json::Value::as_u64)
+                                && reference
+                                    .get("instance")
+                                    .and_then(serde_json::Value::as_u64)
                                     == Some(u64::from(request.object_instance))
                         }) || schedule.reference_list.as_ref().is_some_and(|references| {
                             bacnet_reference_list_contains_object(
@@ -1362,7 +1361,8 @@ impl TransactionalEngineeringStore {
                 )
             }) {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "Schedule referenceList Calendar reference does not resolve on the same Device".into(),
+                    "Schedule referenceList Calendar reference does not resolve on the same Device"
+                        .into(),
                 ));
             }
         }
@@ -3269,40 +3269,46 @@ mod tests {
         let root = root();
         let (mut snapshot, registry) = fixture();
         add_bacnet_device(&mut snapshot);
-        snapshot.stations[0].stations[0].bacnet_calendars.push(BacnetCalendar {
-            id: "calendar-4".into(),
-            name: "Holiday Calendar".into(),
-            revision: 1,
-            driver_id: "bacnet-driver".into(),
-            device_id: "bacnet-device".into(),
-            device_instance: 1001,
-            object_instance: 4,
-            description: Some("Site holidays".into()),
-            entries: vec![],
-        });
-        snapshot.stations[0].stations[0].bacnet_schedules.push(BacnetSchedule {
-            id: "schedule-7".into(),
-            name: "Occupied Schedule".into(),
-            revision: 1,
-            driver_id: "bacnet-driver".into(),
-            device_id: "bacnet-device".into(),
-            device_instance: 1001,
-            object_instance: 7,
-            protocol_revision: 4,
-            value_kind: BacnetScheduleValueKind::Boolean,
-            schedule_default: None,
-            present_value: None,
-            weekly_schedule: None,
-            exception_count: 0,
-            // Niagara exposes Calendar dependencies through Schedule.referenceList
-            // independently of ExceptionSchedule.period.calendarReference.
-            exception_events: vec![],
-            reference_list: Some(serde_json::json!([
-                {"object_type": 6, "instance": 4}
-            ])),
-        });
+        snapshot.stations[0].stations[0]
+            .bacnet_calendars
+            .push(BacnetCalendar {
+                id: "calendar-4".into(),
+                name: "Holiday Calendar".into(),
+                revision: 1,
+                driver_id: "bacnet-driver".into(),
+                device_id: "bacnet-device".into(),
+                device_instance: 1001,
+                object_instance: 4,
+                description: Some("Site holidays".into()),
+                entries: vec![],
+            });
+        snapshot.stations[0].stations[0]
+            .bacnet_schedules
+            .push(BacnetSchedule {
+                id: "schedule-7".into(),
+                name: "Occupied Schedule".into(),
+                revision: 1,
+                driver_id: "bacnet-driver".into(),
+                device_id: "bacnet-device".into(),
+                device_instance: 1001,
+                object_instance: 7,
+                protocol_revision: 4,
+                value_kind: BacnetScheduleValueKind::Boolean,
+                schedule_default: None,
+                present_value: None,
+                weekly_schedule: None,
+                exception_count: 0,
+                // Niagara exposes Calendar dependencies through Schedule.referenceList
+                // independently of ExceptionSchedule.period.calendarReference.
+                exception_events: vec![],
+                reference_list: Some(serde_json::json!([
+                    {"object_type": 6, "instance": 4}
+                ])),
+            });
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
 
         let calendar_delete = BacnetScheduleCalendarDeletion {
             project_id: "p".into(),
@@ -3318,23 +3324,43 @@ mod tests {
             expected_document_revision: 1,
             expected_station_revision: 1,
         };
-        assert!(store.delete_bacnet_schedule_calendar(
-            "generation-blocked", &calendar_delete, "engineer", &registry
-        ).is_err());
-        assert_eq!(store.load_current(&registry).unwrap().unwrap().0, "generation-1");
+        assert!(store
+            .delete_bacnet_schedule_calendar(
+                "generation-blocked",
+                &calendar_delete,
+                "engineer",
+                &registry
+            )
+            .is_err());
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
 
         let schedule_delete = BacnetScheduleCalendarDeletion {
             object_type: 17,
             object_instance: 7,
             ..calendar_delete.clone()
         };
-        store.delete_bacnet_schedule_calendar(
-            "generation-2", &schedule_delete, "engineer", &registry
-        ).unwrap();
+        store
+            .delete_bacnet_schedule_calendar(
+                "generation-2",
+                &schedule_delete,
+                "engineer",
+                &registry,
+            )
+            .unwrap();
         let (generation, after_schedule, _) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(generation, "generation-2");
-        assert!(after_schedule.stations[0].stations[0].bacnet_schedules.is_empty());
-        assert_eq!(after_schedule.stations[0].stations[0].bacnet_calendars.len(), 1);
+        assert!(after_schedule.stations[0].stations[0]
+            .bacnet_schedules
+            .is_empty());
+        assert_eq!(
+            after_schedule.stations[0].stations[0]
+                .bacnet_calendars
+                .len(),
+            1
+        );
         assert_eq!(after_schedule.stations[0].revision, 2);
         assert_eq!(after_schedule.stations[0].stations[0].revision, 2);
 
@@ -3344,16 +3370,22 @@ mod tests {
             expected_station_revision: 2,
             ..calendar_delete
         };
-        store.delete_bacnet_schedule_calendar(
-            "generation-3", &calendar_delete, "engineer", &registry
-        ).unwrap();
+        store
+            .delete_bacnet_schedule_calendar(
+                "generation-3",
+                &calendar_delete,
+                "engineer",
+                &registry,
+            )
+            .unwrap();
         let (generation, after_calendar, actor) = store.load_current(&registry).unwrap().unwrap();
         assert_eq!(generation, "generation-3");
         assert_eq!(actor, "engineer");
-        assert!(after_calendar.stations[0].stations[0].bacnet_calendars.is_empty());
+        assert!(after_calendar.stations[0].stations[0]
+            .bacnet_calendars
+            .is_empty());
         assert_eq!(after_calendar.stations[0].revision, 3);
         assert_eq!(after_calendar.stations[0].stations[0].revision, 3);
         fs::remove_dir_all(root).unwrap();
     }
-
 }
