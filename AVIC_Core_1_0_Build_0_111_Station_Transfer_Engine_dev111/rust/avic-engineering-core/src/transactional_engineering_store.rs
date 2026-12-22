@@ -19,6 +19,8 @@ use crate::station_model::{
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
 };
+use crate::bacnet_server_contract::BacnetServerDevice;
+use crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleAuditEvent;
 use crate::BlockTypeRegistry;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -438,6 +440,129 @@ impl TransactionalEngineeringStore {
             actor,
             registry,
         )
+    }
+
+    /// Atomically publish the BACnet Server object projection and its lifecycle
+    /// audit event alongside the canonical engineering snapshot. The dispatcher
+    /// must call this before returning CreateObject/DeleteObject ComplexACK.
+    pub fn commit_bacnet_server_lifecycle(
+        &self,
+        transaction_id: &str,
+        expected_station_generation: u64,
+        station_id: &str,
+        candidate: &BacnetServerDevice,
+        event: &BacnetObjectLifecycleAuditEvent,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty()
+            || station_id.trim().is_empty()
+            || event.station_id != station_id
+            || event.station_generation != expected_station_generation
+            || event.principal_id.trim().is_empty()
+            || event.peer_id.trim().is_empty()
+            || event.outcome != "committed"
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid BACnet Server lifecycle audit context".into(),
+            ));
+        }
+        candidate.validate().map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                format!("invalid BACnet Server candidate: {error:?}"),
+            )
+        })?;
+        let current = self.inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server lifecycle requires an existing Station generation".into()
+            ))?;
+        let metadata_resource = current.resources.get("metadata").ok_or_else(|| {
+            EngineeringSnapshotStoreError::MissingResource("metadata".into())
+        })?;
+        let metadata: EngineeringSnapshotMetadata =
+            serde_json::from_slice(&metadata_resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        if metadata.station_generation != expected_station_generation {
+            return Err(EngineeringSnapshotStoreError::StationGenerationConflict {
+                expected: expected_station_generation,
+                actual: metadata.station_generation,
+            });
+        }
+        let snapshot = decode_snapshot(&current, registry)?;
+        let station_exists = snapshot.stations.iter().any(|document| {
+            document.stations.iter().any(|station| station.id == station_id)
+        });
+        if !station_exists {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server lifecycle Station does not exist".into(),
+            ));
+        }
+        let next_generation = expected_station_generation.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("Station generation exhausted".into())
+        })?;
+        let mut resources = encode_snapshot(&snapshot, actor, registry, next_generation)?;
+        let projection_id = format!("bacnet-server.{}", hex_id(station_id));
+        let projection_bytes = serde_json::to_vec(candidate).map_err(|error| {
+            EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+        })?;
+        resources.push(ResourceSnapshot {
+            resource_id: projection_id.clone(),
+            revision: next_generation,
+            bytes: projection_bytes,
+        });
+        let audit_id = format!("bacnet-server-audit.{}", hex_id(station_id));
+        let mut audit_events: Vec<BacnetObjectLifecycleAuditEvent> =
+            match current.resources.get(&audit_id) {
+                Some(resource) => serde_json::from_slice(&resource.bytes).map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })?,
+                None => Vec::new(),
+            };
+        if audit_events.len() >= 100_000 {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server lifecycle audit capacity reached".into(),
+            ));
+        }
+        audit_events.push(event.clone());
+        let audit_bytes = serde_json::to_vec(&audit_events).map_err(|error| {
+            EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+        })?;
+        resources.push(ResourceSnapshot {
+            resource_id: audit_id,
+            revision: next_generation,
+            bytes: audit_bytes,
+        });
+        self.inner
+            .commit(
+                transaction_id,
+                Some(&current.transaction_id),
+                resources,
+            )
+            .map_err(EngineeringSnapshotStoreError::Transaction)?;
+        self.inner
+            .load_transaction(transaction_id)
+            .map_err(EngineeringSnapshotStoreError::Transaction)
+    }
+
+    /// Load the persisted Station-owned BACnet Server export projection.
+    pub fn load_bacnet_server_projection(
+        &self,
+        station_id: &str,
+    ) -> Result<Option<BacnetServerDevice>, EngineeringSnapshotStoreError> {
+        let Some(manifest) = self.inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)? else {
+            return Ok(None);
+        };
+        let resource_id = format!("bacnet-server.{}", hex_id(station_id));
+        manifest.resources.get(&resource_id).map(|resource| {
+            serde_json::from_slice(&resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })
+        }).transpose()
     }
 
     /// One-time import of a caller-supplied, already-consistent legacy snapshot.
