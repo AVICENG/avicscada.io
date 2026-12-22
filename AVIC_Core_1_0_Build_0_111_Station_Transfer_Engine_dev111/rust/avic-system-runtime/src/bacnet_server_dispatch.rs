@@ -500,6 +500,21 @@ impl BacnetServerRuntimeDispatcher {
             policy,
             authorize,
             move |candidate, principal, request, creator_policy| {
+                // Niagara checks the Creator's property contract before
+                // interpreting initial values. Preserve the original list
+                // order so firstFailedElementNumber identifies the first
+                // invalid PropertyValue, even when its payload is malformed.
+                let property_ids: Vec<u32> = request
+                    .initial_values
+                    .iter()
+                    .map(|value| value.property_id)
+                    .collect();
+                validate_creator_initial_values(request.object_type, &property_ids).map_err(
+                    |(error, first_failed_element_number)| BacnetObjectCreateFailure {
+                        error,
+                        first_failed_element_number,
+                    },
+                )?;
                 let decoded = request.decode_initial_values().map_err(|failure| {
                     let error = match request.object_type {
                         6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
@@ -514,17 +529,8 @@ impl BacnetServerRuntimeDispatcher {
                         first_failed_element_number: failure.element_number,
                     }
                 })?;
-                // Validate Niagara's Creator contract before consulting any
-                // Station manager. Invalid initial properties must not trigger
-                // manager lookups, allocate component identities, or stage work.
-                let property_ids: Vec<u32> =
-                    decoded.iter().map(|value| value.property_id).collect();
-                validate_creator_initial_values(request.object_type, &property_ids).map_err(
-                    |(error, first_failed_element_number)| BacnetObjectCreateFailure {
-                        error,
-                        first_failed_element_number,
-                    },
-                )?;
+                // Only a fully validated, fully decoded request may reach the
+                // Station managers or create a typed component plan.
                 let plan = resolve_plan(principal, request, &decoded)?;
                 if plan.object_type() != request.object_type {
                     return Err(BacnetObjectCreateFailure {
