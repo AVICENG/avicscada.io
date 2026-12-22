@@ -2276,6 +2276,35 @@ mod tests {
     }
 
     #[test]
+    fn create_object_failure_preserves_one_based_initial_value_index() {
+        let outcome = map_object_create_failure(BacnetObjectCreateFailure {
+            error: BacnetObjectLifecycleError::CalendarInvalidDescriptor,
+            first_failed_element_number: 3,
+        });
+        assert_eq!(
+            outcome,
+            BacnetServerRpcOutcome::CreateObjectError {
+                error_class: 2,
+                error_code: 9,
+                first_failed_element_number: 3,
+            }
+        );
+
+        let request_level = map_object_create_failure(BacnetObjectCreateFailure {
+            error: BacnetObjectLifecycleError::UnsupportedCreator,
+            first_failed_element_number: 0,
+        });
+        assert_eq!(
+            request_level,
+            BacnetServerRpcOutcome::CreateObjectError {
+                error_class: 1,
+                error_code: 4,
+                first_failed_element_number: 0,
+            }
+        );
+    }
+
+    #[test]
     fn niagara_delete_object_gates_map_to_object_deletion_not_permitted() {
         use avic_engineering_core::bacnet_server_object_lifecycle::BacnetObjectLifecycleError;
 
