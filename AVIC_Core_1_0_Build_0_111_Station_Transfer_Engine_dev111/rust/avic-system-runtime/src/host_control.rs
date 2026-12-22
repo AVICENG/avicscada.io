@@ -2679,6 +2679,11 @@ fn run_bacnet_point_worker_command(
                 .and_then(Value::as_str)
                 .ok_or("bacnet_write_value_kind_missing")?
                 .to_owned(),
+            worker_payload
+                .get("value")
+                .and_then(|value| value.get("value"))
+                .cloned()
+                .ok_or("bacnet_write_value_missing")?,
         ))
     } else {
         None
@@ -2761,9 +2766,27 @@ fn run_bacnet_point_worker_command(
                 property_id,
                 priority,
                 value_kind,
+                requested_value,
             ) = expected_write.ok_or("bacnet_write_expectation_missing")?;
             let readback = payload.get("readback");
             let priority_slot = payload.get("priority_slot");
+            let readback_valid = readback.is_some_and(|value| {
+                let actual_kind = value.get("value_type").and_then(Value::as_str);
+                let expected_kind = match expected_object.map(|target| target.0) {
+                    Some(1 | 2) => Some("real"),
+                    Some(4 | 5) => Some("boolean"),
+                    Some(14 | 19) => Some("enumerated"),
+                    _ => None,
+                };
+                expected_kind.is_some()
+                    && actual_kind == expected_kind
+                    && value.get("value").is_some()
+            });
+            let priority_slot_valid = bacnet_priority_slot_matches(
+                value_kind.as_str(),
+                Some(&requested_value),
+                priority_slot,
+            );
             if payload.get("command_id").and_then(Value::as_str) != Some(command_id.as_str())
                 || payload.get("reservation_sequence").and_then(Value::as_u64)
                     != Some(reservation_sequence)
@@ -2775,20 +2798,8 @@ fn run_bacnet_point_worker_command(
                 || payload.get("property_id").and_then(Value::as_u64) != Some(property_id)
                 || payload.get("priority").and_then(Value::as_u64) != Some(priority)
                 || payload.get("acknowledged").and_then(Value::as_bool) != Some(true)
-                || readback.is_none_or(|value| {
-                    value.get("value_type").and_then(Value::as_str) != Some(value_kind.as_str())
-                        || value.get("value").is_none()
-                })
-                || priority_slot.is_none_or(|slot| {
-                    let actual_kind = slot.get("value_type").and_then(Value::as_str);
-                    let actual_value = slot.get("value");
-                    if value_kind == "null" {
-                        actual_kind != Some("null")
-                            || !actual_value.is_some_and(Value::is_null)
-                    } else {
-                        actual_kind != Some(value_kind.as_str()) || actual_value.is_none()
-                    }
-                })
+                || !readback_valid
+                || !priority_slot_valid
                 || !matches!(
                     payload.get("telemetry_delivery").and_then(Value::as_str),
                     Some("ingress_admitted" | "disabled" | "unmapped")
