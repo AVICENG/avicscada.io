@@ -2288,6 +2288,8 @@ fn read_bacnet_priority_slot(
     Ok((generation, typed_value))
 }
 
+// The transition carries independent Station, Worker and authorization context.
+#[allow(clippy::too_many_arguments)]
 fn reconcile_bacnet_priority_before_write(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -2321,13 +2323,18 @@ fn reconcile_bacnet_priority_before_write(
         .provisioned_manifest
         .as_ref()
         .ok_or("driver_instance_manifest_not_provisioned")?;
-    let exact_binding_exists = manifest.point_ids.iter().any(|candidate| candidate == point_id)
+    let exact_binding_exists = manifest
+        .point_ids
+        .iter()
+        .any(|candidate| candidate == point_id)
         && manifest.point_bindings.as_array().is_some_and(|bindings| {
             bindings.iter().any(|binding| {
                 binding.get("point_id").and_then(Value::as_str) == Some(point_id)
-                    && binding.get("device_instance").and_then(Value::as_u64) == Some(device_instance)
+                    && binding.get("device_instance").and_then(Value::as_u64)
+                        == Some(device_instance)
                     && binding.get("object_type").and_then(Value::as_u64) == Some(object_type)
-                    && binding.get("object_instance").and_then(Value::as_u64) == Some(object_instance)
+                    && binding.get("object_instance").and_then(Value::as_u64)
+                        == Some(object_instance)
                     && binding.get("property_id").and_then(Value::as_u64) == Some(property_id)
                     && binding.get("array_index").is_none()
             })
@@ -2470,6 +2477,8 @@ fn reconcile_bacnet_priority_before_write(
     }
     Ok(())
 }
+// Keep the full command path explicit: each reference belongs to a separate authority boundary.
+#[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_write_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -2625,6 +2634,8 @@ fn bacnet_priority_write_value(
         value,
     })
 }
+// This low-level step deliberately receives each validated scope and transition explicitly.
+#[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_write_command_once(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -2706,11 +2717,9 @@ fn run_bacnet_point_write_command_once(
         "boolean" => {
             BacnetWriteValue::Boolean(raw_value.as_bool().ok_or("bacnet_write_boolean_invalid")?)
         }
-        "signed" => BacnetWriteValue::Signed(
-            raw_value
-                .as_i64()
-                .ok_or("bacnet_write_signed_invalid")?,
-        ),
+        "signed" => {
+            BacnetWriteValue::Signed(raw_value.as_i64().ok_or("bacnet_write_signed_invalid")?)
+        }
         "unsigned" => BacnetWriteValue::Unsigned(
             raw_value
                 .as_u64()
@@ -2901,12 +2910,17 @@ fn run_bacnet_point_write_command_once(
         let priority_level = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
         let begin = if matches!(&protocol_value, &BacnetWriteValue::Null) {
             deps.runtime_client.begin_bacnet_priority_relinquish(
-                point_id, request_id, priority_level,
+                point_id,
+                request_id,
+                priority_level,
             )
         } else {
             let requested_value = bacnet_priority_write_value(&protocol_value)?;
             deps.runtime_client.begin_bacnet_priority_write(
-                point_id, request_id, priority_level, requested_value,
+                point_id,
+                request_id,
+                priority_level,
+                requested_value,
             )
         };
         match begin {
@@ -2917,7 +2931,9 @@ fn run_bacnet_point_write_command_once(
                     .pending_bacnet_priority_transition(point_id)
                 {
                     if pending.command_id == request_id {
-                        let _ = deps.runtime_client.mark_bacnet_priority_uncertain(pending.token);
+                        let _ = deps
+                            .runtime_client
+                            .mark_bacnet_priority_uncertain(pending.token);
                     }
                 }
                 return Err(if matches!(&protocol_value, &BacnetWriteValue::Null) {
@@ -2955,14 +2971,14 @@ fn run_bacnet_point_write_command_once(
 
     match (priority_transition, worker_result) {
         (Some(transition), Ok(result)) => {
-            let confirmation = if transition.operation
-                == crate::bacnet_priority::PriorityOperation::Relinquish
-            {
-                deps.runtime_client
-                    .confirm_bacnet_priority_previous_relinquished(transition.token)
-            } else {
-                deps.runtime_client.confirm_bacnet_priority_new_slot(transition.token)
-            };
+            let confirmation =
+                if transition.operation == crate::bacnet_priority::PriorityOperation::Relinquish {
+                    deps.runtime_client
+                        .confirm_bacnet_priority_previous_relinquished(transition.token)
+                } else {
+                    deps.runtime_client
+                        .confirm_bacnet_priority_new_slot(transition.token)
+                };
             match confirmation {
                 Ok(confirmed) => Ok((result, Some(confirmed))),
                 Err(_) => {
