@@ -631,8 +631,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
         &self,
         _point_id: &str,
         _requested_priority: u8,
+        _requested_value: crate::bacnet_priority::BacnetPriorityWriteValue,
     ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
         Err("station_runtime_bacnet_priority_begin_not_implemented")
+    }
+
+    fn pending_bacnet_priority_transition(
+        &self,
+        _point_id: &str,
+    ) -> Result<Option<crate::bacnet_priority::PriorityTransition>, &'static str> {
+        Err("station_runtime_bacnet_priority_inspect_not_implemented")
     }
 
     /// Confirm only after the C Worker independently reads the requested slot.
@@ -663,8 +671,8 @@ pub trait StationRuntimeControlClient: Send + Sync {
     fn reconcile_bacnet_priority(
         &self,
         _point_id: &str,
-        _observed_owned_priority: Option<u8>,
-    ) -> Result<(), &'static str> {
+        _observations: Vec<crate::bacnet_priority::PrioritySlotObservation>,
+    ) -> Result<Option<crate::bacnet_priority::PriorityTransition>, &'static str> {
         Err("station_runtime_bacnet_priority_reconcile_not_implemented")
     }
 }
