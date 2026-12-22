@@ -218,17 +218,17 @@ static int append_create_initial_values(
 
         item = json_object();
         if (!item
-            || json_object_set(item, "property_id",
+            || json_object_set_new(item, "property_id",
                 json_integer((json_int_t)value.propertyIdentifier)) != 0
-            || json_object_set(item, "array_index",
+            || json_object_set_new(item, "array_index",
                 value.propertyArrayIndex == BACNET_ARRAY_ALL
                     ? json_null()
                     : json_integer((json_int_t)value.propertyArrayIndex)) != 0
-            || json_object_set(item, "priority",
+            || json_object_set_new(item, "priority",
                 value.priority == BACNET_NO_PRIORITY
                     ? json_null()
                     : json_integer((json_int_t)value.priority)) != 0
-            || json_object_set(item, "application_data_hex",
+            || json_object_set_new(item, "application_data_hex",
                 json_string(encoded_hex)) != 0
             || json_array_append(values, item) != 0) {
             json_decref(item);
