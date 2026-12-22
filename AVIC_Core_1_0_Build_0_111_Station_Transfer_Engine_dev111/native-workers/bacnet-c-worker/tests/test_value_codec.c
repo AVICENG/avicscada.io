@@ -373,6 +373,80 @@ static int expect_priority_slot_comparisons(void)
     ok &= expect_priority_slot_match("null", json_null(), "real", json_real(0.0), 0);
     return ok;
 }
+static json_t *typed_command(const char *kind, json_t *value)
+{
+    json_t *command = json_object();
+    if (!command || !kind || !value ||
+        json_object_set_new(command, "kind", json_string(kind)) != 0 ||
+        json_object_set_new(command, "value", value) != 0) {
+        if (command) json_decref(command);
+        else if (value) json_decref(value);
+        return NULL;
+    }
+    return command;
+}
+
+static json_t *typed_unsigned(json_int_t value)
+{
+    json_t *typed = json_object();
+    if (!typed ||
+        json_object_set_new(typed, "value_type", json_string("unsigned")) != 0 ||
+        json_object_set_new(typed, "value", json_integer(value)) != 0) {
+        if (typed) json_decref(typed);
+        return NULL;
+    }
+    return typed;
+}
+
+static int expect_multistate_range(const char *name, uint32_t object_type,
+                                   const char *kind, json_t *requested,
+                                   json_t *number_of_states, int expected)
+{
+    json_t *command = typed_command(kind, requested);
+    if (!command) {
+        if (number_of_states) json_decref(number_of_states);
+        fprintf(stderr, "%s: unable to build typed command\\n", name);
+        return 0;
+    }
+    int actual = avic_bacnet_multistate_present_value_in_range(
+        object_type, command, number_of_states);
+    json_decref(command);
+    if (number_of_states) json_decref(number_of_states);
+    if (actual != expected) {
+        fprintf(stderr, "%s: expected %d got %d\\n", name, expected, actual);
+        return 0;
+    }
+    return 1;
+}
+
+static int expect_multistate_present_value_ranges(void)
+{
+    int ok = 1;
+    ok &= expect_multistate_range("mso-state-1", 14u, "enumerated",
+        json_integer(1), typed_unsigned(3), 1);
+    ok &= expect_multistate_range("msv-upper-bound", 19u, "enumerated",
+        json_integer(3), typed_unsigned(3), 1);
+    ok &= expect_multistate_range("mso-over-upper-bound", 14u, "enumerated",
+        json_integer(4), typed_unsigned(3), 0);
+    ok &= expect_multistate_range("msv-zero-is-invalid", 19u, "enumerated",
+        json_integer(0), typed_unsigned(3), 0);
+    ok &= expect_multistate_range("mso-negative-is-invalid", 14u, "enumerated",
+        json_integer(-1), typed_unsigned(3), 0);
+    ok &= expect_multistate_range("msv-wrong-application-type", 19u, "real",
+        json_real(2.0), typed_unsigned(3), 0);
+    ok &= expect_multistate_range("mso-missing-number-of-states", 14u, "enumerated",
+        json_integer(2), NULL, 0);
+    ok &= expect_multistate_range("msv-zero-number-of-states", 19u, "enumerated",
+        json_integer(1), typed_unsigned(0), 0);
+    ok &= expect_multistate_range("mso-null-relinquish", 14u, "null",
+        json_null(), NULL, 1);
+    ok &= expect_multistate_range("msv-null-relinquish", 19u, "null",
+        json_null(), NULL, 1);
+    ok &= expect_multistate_range("analog-output-unchanged", 1u, "real",
+        json_real(0.0), NULL, 1);
+    return ok;
+}
+
 int main(void)
 {
     int failures = 0;
@@ -406,6 +480,7 @@ int main(void)
     const uint8_t unsigned_array[] = { 0x21, 0x01, 0x21, 0x02 };
 
     failures += !expect_priority_slot_comparisons();
+    failures += !expect_multistate_present_value_ranges();
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
     failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
     failures += !expect_boolean("boolean-value", boolean_true, sizeof(boolean_true), 1);
