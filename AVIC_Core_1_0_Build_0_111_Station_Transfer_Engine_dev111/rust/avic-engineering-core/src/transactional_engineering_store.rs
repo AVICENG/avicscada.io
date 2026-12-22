@@ -4401,11 +4401,15 @@ mod tests {
             store.clone(),
             registry.clone(),
         );
+        let schedule_manager_id = concat!(
+            "application/a/station/s/networks/network/bacnet-network/",
+            "driver/bacnet-driver/devices/device/bacnet-device/manager/bacnet-schedule-import"
+        );
         let manager_page = tree
             .children(
                 "p",
                 &crate::tree_api::TreeQuery {
-                    parent_id: "application/a/station/s/networks/network/bacnet-network/driver/bacnet-driver/devices/device/bacnet-device/manager/bacnet-schedule-import".into(),
+                    parent_id: schedule_manager_id.into(),
                     offset: 0,
                     limit: crate::tree_api::DEFAULT_PAGE_SIZE,
                 },
