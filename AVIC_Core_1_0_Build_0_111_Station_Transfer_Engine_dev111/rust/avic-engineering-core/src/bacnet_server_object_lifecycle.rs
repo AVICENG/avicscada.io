@@ -739,6 +739,35 @@ mod tests {
 
     #[test]
     fn creator_property_contracts_match_all_five_niagara_creators() {
+        let expected = [
+            (6, &[77, 28, 23][..], &[77, 28, 23, 75, 79, 85, 371][..]),
+            (
+                9,
+                &[77, 28, 78, 17, 72, 83, 35, 37, 353][..],
+                &[77, 28, 75, 79, 85, 371, 78, 17, 72, 37, 83, 35][..],
+            ),
+            (
+                15,
+                &[77, 28, 86, 1, 102, 17][..],
+                &[77, 28, 17, 75, 79, 86, 1, 102, 371][..],
+            ),
+            (
+                17,
+                &[77, 32, 123, 38, 54, 88, 81, 28, 85, 174][..],
+                &[75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174][..],
+            ),
+            (
+                20,
+                &[77, 28, 133, 142, 143, 132, 134, 128, 127, 144, 137, 17, 35, 72][..],
+                &[77, 28, 132, 134, 17, 144, 133, 141, 35, 72, 137, 0, 130, 351, 140, 173, 353, 205, 142, 143, 127, 128][..],
+            ),
+        ];
+        for (object_type, initial, properties) in expected {
+            let contract = creator_property_contract(object_type).unwrap();
+            assert_eq!(contract.supported_initial_values, initial);
+            assert_eq!(contract.supported_properties, properties);
+        }
+
         for object_type in [6, 9, 15, 17, 20] {
             let contract = creator_property_contract(object_type).unwrap();
             assert_eq!(contract.object_type, object_type);
