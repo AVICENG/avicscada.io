@@ -614,25 +614,29 @@ mod tests {
             .unwrap();
         ownership.mark_uncertain(started.token).unwrap();
 
-        assert!(ownership
-            .reconcile_from_slots(
-                "ahu.supply",
-                &[
-                    observed(8, "real", json!(20.0)),
-                    observed(10, "null", Value::Null),
-                ],
-            )
-            .unwrap()
-            .is_none());
+        assert!(
+            ownership
+                .reconcile_from_slots(
+                    "ahu.supply",
+                    &[
+                        observed(8, "real", json!(20.0)),
+                        observed(10, "null", Value::Null),
+                    ],
+                )
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(8));
-        assert!(ownership
-            .begin_write(
-                "ahu.supply",
-                "test-command",
-                11,
-                write_value("real", json!(30.0)),
-            )
-            .is_ok());
+        assert!(
+            ownership
+                .begin_write(
+                    "ahu.supply",
+                    "test-command",
+                    11,
+                    write_value("real", json!(30.0)),
+                )
+                .is_ok()
+        );
     }
 
     #[test]
@@ -744,14 +748,16 @@ mod tests {
             Err(PriorityTransitionError::PointBusy)
         );
         ownership.confirm_new_slot(first.token).unwrap();
-        assert!(ownership
-            .begin_write(
-                "ahu.supply",
-                "test-command",
-                9,
-                write_value("real", json!(21.0)),
-            )
-            .is_ok());
+        assert!(
+            ownership
+                .begin_write(
+                    "ahu.supply",
+                    "test-command",
+                    9,
+                    write_value("real", json!(21.0)),
+                )
+                .is_ok()
+        );
     }
 
     #[test]
@@ -776,7 +782,9 @@ mod tests {
     fn interrupted_manual_relinquish_recovers_from_slot_readback() {
         let mut ownership = BacnetPriorityOwnership::default();
         ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
-        let started = ownership.begin_relinquish("ahu.supply", "test-command", 8).unwrap();
+        let started = ownership
+            .begin_relinquish("ahu.supply", "test-command", 8)
+            .unwrap();
         ownership.mark_uncertain(started.token).unwrap();
         let release = ownership
             .reconcile_from_slots("ahu.supply", &[observed(8, "real", json!(20.0))])
@@ -842,7 +850,9 @@ mod tests {
         );
         assert!(write_value("signed", json!(-2)).matches_slot(&slot("signed", json!(-2))));
         assert!(write_value("null", Value::Null).matches_slot(&slot("null", Value::Null)));
-        assert!(!write_value("real", json!(27.5)).matches_slot(&slot("enumerated", json!(27))));
+        assert!(
+            !write_value("real", json!(27.5)).matches_slot(&slot("enumerated", json!(27)))
+        );
     }
 
     #[test]
