@@ -848,7 +848,7 @@ mod tests {
         let notification_class_id =
             create_notification_class_object(&mut model, enabled(), notification_class(4))
                 .unwrap();
-        let mut enrollment = event_enrollment(notification_class_id.instance);
+        let enrollment = event_enrollment(notification_class_id.instance);
         let id = create_event_enrollment_object(&mut model, enabled(), enrollment).unwrap();
         assert_eq!(
             id,
