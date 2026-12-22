@@ -126,18 +126,86 @@ field or a transport-owned cache.
 Archived class: `com.tridium.bacnet.stack.server.object.BObjectHandler`.
 
 The class implements the confirmed-service handler contract and exposes
-`createEnabled` and `deleteEnabled`. Its request path includes
-`receiveRequest`, `processCreateObjectRequest`,
-`processDeleteObjectRequest`, creator/deletor lookup by BACnet object type,
-duplicate Object_Identifier checking, and object-space availability checking.
-Creator/deletor instances are dynamically registered by object type.
+`createEnabled` and `deleteEnabled`. The built-in Creator and Deletor
+registries are not generic point factories. The `addObjectCreator(int)`
+and `addObjectDeletor(int)` bytecode tables register exactly:
 
-**Porting consequence:** CreateObject and DeleteObject are not equivalent to
-editing an existing descriptor's Present_Value or to a Workbench-only manager
-operation. The server must check whether the service is enabled, resolve a
-type-specific creator/deletor, enforce object-space/identity uniqueness, and
-commit the Station model change before returning a successful BACnet result.
-Unsupported object types and disabled operations must fail closed.
+| BACnet Object Type | Creator | Deletor |
+|---:|---|---|
+| 6 — Calendar | `BCalendarCreator` | `BCalendarDeletor` |
+| 9 — Event Enrollment | `BEventEnrollmentCreator` | `BEventEnrollmentDeletor` |
+| 15 — Notification Class | `BNotificationClassCreator` | `BNotificationClassDeletor` |
+| 17 — Schedule | `BScheduleCreator` | `BScheduleDeletor` |
+| 20 — Trend Log | `BTrendLogCreator` | `BTrendLogDeletor` |
+
+No built-in dynamic Creator/Deletor is registered by this handler for
+Analog/Binary/Multi-state point types, File (10), TrendLogMultiple (27), or
+Device (8). Point objects are exported by the point/export manager path.
+TrendLogMultiple being present in the protocol type inventory does not make
+it dynamically creatable through this handler.
+
+### CreateObject control flow observed in `processCreateObjectRequest`
+
+1. Read the object type and optional Object Identifier from the decoded
+   request. If the object type is omitted, derive it from Object Identifier;
+   if both are absent, return Object / Value_Out_Of_Range.
+2. Check the BACnet Object Type inventory. Unknown types return
+   Object / Unsupported_Object_Type.
+3. Check `createEnabled`. If false, return
+   Object / Dynamic_Creation_Not_Supported.
+4. Ensure the `dynamicObjects` folder exists under the canonical export table.
+5. Call `checkForObjectSpace(objectType)`; failure returns
+   Object / No_Space_For_Object.
+6. If the request did not supply an Object Identifier, obtain the next
+   identifier for that object type from the descriptor utility.
+7. Resolve a type-specific Creator. Existing child Creator components are
+   checked first; otherwise the built-in type switch lazily adds one of the
+   five Creator types above. No Creator returns
+   Object / Dynamic_Creation_Not_Supported.
+8. Check the complete export table for duplicate Object Identifier. A
+   duplicate returns Object / Object_Identifier_Already_Exists.
+9. Call the Creator to construct its typed export object. Schedule has a
+   special creation overload that receives the complete initial-value list,
+   because schedule type is inferred from schedule-related values.
+10. Validate and apply each initial property value through the Creator's
+    `isInitialValueSupported`, `checkProperties` and
+    `writeInitialValue` contract. The Creator's supported-initial-property
+    list is narrower than its ordinary writable/readable property list.
+11. If an initial property is unsupported or its write fails, call the
+    matching type Deletor to roll back the partially created object, then
+    return the corresponding property error. ASN.1 failures map to
+    Property / Invalid_Data_Type; BACnet failures map to
+    Property / Inconsistent_Parameters. The handler does not ACK a partial
+    object.
+12. Call Creator `postProcess`, then return CreateObjectAck with the
+    committed Object Identifier.
+
+The Creator base class additionally defines `exportObject`,
+`getSupportedInitialValue`, `getSupportedProperty`, `shouldExport` and
+`postProcess`. These are type-specific contracts, not optional generic
+metadata.
+
+### DeleteObject control flow observed in `processDeleteObjectRequest`
+
+1. Check `deleteEnabled`. If false, return Object /
+   Dynamic_Creation_Not_Supported.
+2. Reject Device Object type 8. Device identity is not a dynamic object and
+   must never be deleted through this service.
+3. Confirm that Object Identifier exists in the canonical export table.
+   Missing object returns Object / Unknown_Object.
+4. Resolve the matching type-specific Deletor, checking configured child
+   Deletors before lazily adding the built-in Deletor. No Deletor returns
+   Object / Dynamic_Creation_Not_Supported.
+5. Run Deletor `deleteObject`. It may reject based on type-specific
+   dependencies or an associated remote extension; any error is returned
+   unchanged as BACnet Error.
+6. Return DeleteObjectAck only after successful Deletor completion.
+
+**Porting consequence:** a generic point descriptor constructor is not a
+faithful implementation of Niagara CreateObject. AVIC must use an explicit
+Creator registry, parse the service's initial-property sequence, call the
+matching typed Creator, and roll back through the matching Deletor on any
+failure. Deletion must preserve typed dependency checks.
 
 ## 6. Required AVIC request/commit sequence
 
