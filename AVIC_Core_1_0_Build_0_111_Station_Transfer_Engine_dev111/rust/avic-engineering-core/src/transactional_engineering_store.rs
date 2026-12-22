@@ -1035,14 +1035,14 @@ impl TransactionalEngineeringStore {
             })?;
         for exported in candidate.export_table.objects.values() {
             if exported.point.station_id != station_id
-                || exported.point.generation != expected_station_generation
+                || exported.point.generation > expected_station_generation
                 || !canonical_station
                     .points
                     .iter()
                     .any(|point| point.id == exported.point.point_id)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "BACnet export point binding must match the current Station generation and point"
+                    "BACnet export point binding must resolve to a Station point and cannot come from a future generation"
                         .into(),
                 ));
             }
@@ -4100,6 +4100,26 @@ mod tests {
             schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
             history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
         };
+        candidate
+            .export_table
+            .insert(
+                crate::bacnet_server_contract::BacnetExportObject::new(
+                    crate::bacnet_server_contract::BacnetObjectId {
+                        object_type: 0,
+                        instance: 2,
+                    },
+                    crate::bacnet_server_contract::BacnetExportObjectType::AnalogInput,
+                    "SupplyTemperature".into(),
+                    crate::bacnet_server_contract::BacnetPointBinding {
+                        station_id: "s".into(),
+                        point_id: "space.temp".into(),
+                        generation: 1,
+                    },
+                    crate::bacnet_server_contract::BacnetServerValue::Real(21.5),
+                )
+                .unwrap(),
+            )
+            .unwrap();
         candidate
             .calendars
             .insert(crate::bacnet_server_calendar::BacnetCalendarDescriptor {
