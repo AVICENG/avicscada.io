@@ -722,6 +722,49 @@ mod tests {
     }
 
     #[test]
+    fn creator_property_contracts_match_all_five_niagara_creators() {
+        for object_type in [6, 9, 15, 17, 20] {
+            let contract = creator_property_contract(object_type).unwrap();
+            assert_eq!(contract.object_type, object_type);
+            assert!(!contract.supported_initial_values.is_empty());
+            assert!(!contract.supported_properties.is_empty());
+        }
+
+        assert_eq!(
+            validate_creator_initial_values(6, &[77, 28, 23]),
+            Ok(())
+        );
+        assert_eq!(
+            validate_creator_initial_values(6, &[75]),
+            Err((
+                BacnetObjectLifecycleError::InitialValueNotSupported,
+                1
+            ))
+        );
+        assert_eq!(
+            validate_creator_initial_values(6, &[77, 999]),
+            Err((
+                BacnetObjectLifecycleError::UnknownInitialValueProperty,
+                2
+            ))
+        );
+    }
+
+    #[test]
+    fn event_enrollment_preserves_niagara_property_check_order_quirk() {
+        // Niagara's EventEnrollmentCreator lists property 353 as an initial
+        // value, but omits it from checkProperties(). BObjectHandler checks
+        // checkProperties() first, so the wire result is unknownProperty.
+        assert_eq!(
+            validate_creator_initial_values(9, &[353]),
+            Err((
+                BacnetObjectLifecycleError::UnknownInitialValueProperty,
+                1
+            ))
+        );
+    }
+
+    #[test]
     fn explicit_create_object_instance_is_preserved_and_never_reallocated() {
         let device = device();
         assert_eq!(
