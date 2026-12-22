@@ -3076,6 +3076,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
         "telemetry_delivery",
         delivery == 1 ? "ingress_admitted" : (delivery == 2 ? "disabled" : "unmapped"));
     if (!result) {
+        json_decref(priority_slot);
         json_decref(readback);
         *kind = "write_error";
         return error_payload("OUT_OF_MEMORY", "Unable to build WriteProperty result");
