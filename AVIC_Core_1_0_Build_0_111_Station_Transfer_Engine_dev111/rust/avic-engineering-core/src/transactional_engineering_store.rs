@@ -3295,7 +3295,6 @@ mod tests {
         let calendar = BacnetCalendar {
             id: "bacnet.calendar.4".into(),
             origin: BacnetCalendarOrigin::DeviceImport,
-            origin: BacnetCalendarOrigin::DeviceImport,
             name: "Holiday Calendar".into(),
             revision: 1,
             driver_id: "bacnet-driver".into(),
