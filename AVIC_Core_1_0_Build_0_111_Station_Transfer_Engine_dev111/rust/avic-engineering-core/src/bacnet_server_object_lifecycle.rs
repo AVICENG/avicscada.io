@@ -667,16 +667,16 @@ mod tests {
         device
             .calendars
             .insert(BacnetCalendarDescriptor {
-            id,
-            object_name: "ExistingCalendar".into(),
-            description: String::new(),
-            component: BacnetServerComponentBinding {
-                station_id: "station-1".into(),
-                component_id: "calendar-1".into(),
-                generation: 1,
-            },
-            date_list: Vec::new(),
-            folder_id: None,
+                id,
+                object_name: "ExistingCalendar".into(),
+                description: String::new(),
+                component: BacnetServerComponentBinding {
+                    station_id: "station-1".into(),
+                    component_id: "calendar-1".into(),
+                    generation: 1,
+                },
+                date_list: Vec::new(),
+                folder_id: None,
                 revision: 1,
             })
             .unwrap();
