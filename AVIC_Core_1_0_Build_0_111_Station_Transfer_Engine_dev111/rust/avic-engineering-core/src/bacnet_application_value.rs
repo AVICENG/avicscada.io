@@ -350,7 +350,7 @@ mod tests {
             Err(BacnetApplicationValueDecodeError::TruncatedLength)
         );
         assert_eq!(
-            decode_application_values_hex("10ff"),
+            decode_application_values_hex("12"),
             Err(BacnetApplicationValueDecodeError::InvalidBoolean)
         );
         assert_eq!(
