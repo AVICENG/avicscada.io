@@ -871,6 +871,18 @@ mod tests {
                 Err(BacnetObjectLifecycleError::UnsupportedCreator)
             );
         }
+        assert_eq!(
+            resolve_creator(BacnetObjectLifecyclePolicy::default(), 0),
+            Err(BacnetObjectLifecycleError::CreateDisabled)
+        );
+        assert_eq!(
+            resolve_creator(BacnetObjectLifecyclePolicy::default(), 999),
+            Err(BacnetObjectLifecycleError::UnknownObjectType)
+        );
+        assert_eq!(
+            resolve_creator(enabled(), 999),
+            Err(BacnetObjectLifecycleError::UnknownObjectType)
+        );
     }
 
     #[test]
