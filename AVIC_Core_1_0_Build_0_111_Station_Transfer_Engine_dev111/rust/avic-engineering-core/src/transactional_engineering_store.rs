@@ -1679,6 +1679,12 @@ mod tests {
                     host: "127.0.0.1".into(),
                     port: 5020,
                 },
+                protocol_configuration: Some(
+                    crate::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                        protocol_id: "modbus".into(),
+                        transport: crate::station_model::TransportKind::Ip,
+                    },
+                ),
                 bacnet_ports: vec![],
                 devices: vec![Device {
                     id: "device-1".into(),
