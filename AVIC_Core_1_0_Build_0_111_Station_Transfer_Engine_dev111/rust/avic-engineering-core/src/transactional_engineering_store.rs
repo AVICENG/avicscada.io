@@ -649,12 +649,23 @@ impl TransactionalEngineeringStore {
                 let referenced = station.bacnet_schedules.iter().any(|schedule| {
                     schedule.driver_id == request.driver_id
                         && schedule.device_id == request.device_id
+                        && schedule.device_instance == request.device_instance
                         && schedule.exception_events.iter().any(|event| {
-                            event.get("period").is_some_and(|period| {
-                                period.get("kind").and_then(serde_json::Value::as_str)
-                                    == Some("calendar_reference")
-                                    && period.to_string().contains(&request.object_instance.to_string())
-                            })
+                            let Some(period) = event.get("period") else {
+                                return false;
+                            };
+                            if period.get("kind").and_then(serde_json::Value::as_str)
+                                != Some("calendar_reference")
+                            {
+                                return false;
+                            }
+                            let Some(reference) = period.get("value") else {
+                                return false;
+                            };
+                            reference.get("object_type").and_then(serde_json::Value::as_u64)
+                                == Some(6)
+                                && reference.get("instance").and_then(serde_json::Value::as_u64)
+                                    == Some(u64::from(request.object_instance))
                         })
                 });
                 if referenced {
