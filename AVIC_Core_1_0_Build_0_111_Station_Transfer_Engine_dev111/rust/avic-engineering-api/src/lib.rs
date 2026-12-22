@@ -1235,6 +1235,23 @@ fn bacnet_scalar_matches_niagara_proposal(
     }
 }
 
+/// A successful Priority_Array probe grants command access only to the
+/// exact Present_Value binding. Other properties on the same commandable
+/// object remain read-only, matching Niagara's writable-point semantics.
+fn bacnet_import_point_access(
+    candidate: &BacnetPointImportCandidate,
+    writable_objects: &BTreeSet<(u32, u32)>,
+) -> PointAccess {
+    if candidate.property_id == 85
+        && candidate.array_index.is_none()
+        && writable_objects.contains(&(candidate.object_type, candidate.object_instance))
+    {
+        PointAccess::ReadWrite
+    } else {
+        PointAccess::ReadOnly
+    }
+}
+
 fn validate_bacnet_import_property(
     candidate: &BacnetPointImportCandidate,
     discovered_result: &serde_json::Value,
@@ -1668,13 +1685,7 @@ async fn import_bacnet_points(
                 },
                 source_binding,
                 quality_semantics: QualitySemantics::ReportedBySource,
-                access: if writable_objects
-                    .contains(&(candidate.object_type, candidate.object_instance))
-                {
-                    PointAccess::ReadWrite
-                } else {
-                    PointAccess::ReadOnly
-                },
+                access: bacnet_import_point_access(candidate, &writable_objects),
                 bacnet_proxy: Some(proxy),
             });
         }
@@ -5481,6 +5492,45 @@ async fn runtime_points(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bacnet_priority_probe_grants_write_only_to_present_value_scalar_binding() {
+        use super::{bacnet_import_point_access, BacnetPointImportCandidate};
+        use avic_engineering_core::station_model::{PointAccess, UnitDimension};
+        use avic_engineering_core::ScalarType;
+        use std::collections::BTreeSet;
+
+        let writable = BTreeSet::from([(1, 42)]);
+        let candidate = |property_id, array_index| BacnetPointImportCandidate {
+            id: "point".into(),
+            name: "Point".into(),
+            object_type: 1,
+            object_instance: 42,
+            property_id,
+            array_index,
+            niagara_type: "Real".into(),
+            scalar: ScalarType::F32,
+            dimension: UnitDimension::Dimensionless,
+            unit_code: "none".into(),
+        };
+
+        assert_eq!(
+            bacnet_import_point_access(&candidate(85, None), &writable),
+            PointAccess::ReadWrite
+        );
+        assert_eq!(
+            bacnet_import_point_access(&candidate(85, Some(1)), &writable),
+            PointAccess::ReadOnly
+        );
+        assert_eq!(
+            bacnet_import_point_access(&candidate(117, None), &writable),
+            PointAccess::ReadOnly
+        );
+        assert_eq!(
+            bacnet_import_point_access(&candidate(85, None), &BTreeSet::new()),
+            PointAccess::ReadOnly
+        );
+    }
+
     use super::*;
     use serde_json::json;
     use avic_engineering_core::{
