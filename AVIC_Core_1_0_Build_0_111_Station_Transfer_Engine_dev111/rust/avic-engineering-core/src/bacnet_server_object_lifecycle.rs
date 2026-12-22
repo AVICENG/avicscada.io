@@ -54,9 +54,48 @@ pub enum BacnetObjectCreatorKind {
 pub const fn is_niagara_known_object_type(object_type: u16) -> bool {
     matches!(
         object_type,
-        0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17
-            | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 27 | 28 | 29 | 39 | 40 | 41 | 42
-            | 43 | 44 | 45 | 46 | 47 | 48 | 49 | 50 | 53 | 54
+        0 | 1
+            | 2
+            | 3
+            | 4
+            | 5
+            | 6
+            | 7
+            | 8
+            | 9
+            | 10
+            | 11
+            | 12
+            | 13
+            | 14
+            | 15
+            | 16
+            | 17
+            | 18
+            | 19
+            | 20
+            | 21
+            | 22
+            | 23
+            | 24
+            | 25
+            | 27
+            | 28
+            | 29
+            | 39
+            | 40
+            | 41
+            | 42
+            | 43
+            | 44
+            | 45
+            | 46
+            | 47
+            | 48
+            | 49
+            | 50
+            | 53
+            | 54
     )
 }
 
@@ -120,17 +159,20 @@ pub struct BacnetObjectCreatorPropertyContract {
 const CALENDAR_INITIAL: &[u32] = &[77, 28, 23];
 const CALENDAR_PROPERTIES: &[u32] = &[77, 28, 23, 75, 79, 85, 371];
 const EVENT_ENROLLMENT_INITIAL: &[u32] = &[77, 28, 78, 17, 72, 83, 35, 37, 353];
-const EVENT_ENROLLMENT_PROPERTIES: &[u32] =
-    &[77, 28, 75, 79, 85, 371, 78, 17, 72, 37, 83, 35];
+const EVENT_ENROLLMENT_PROPERTIES: &[u32] = &[77, 28, 75, 79, 85, 371, 78, 17, 72, 37, 83, 35];
 const NOTIFICATION_CLASS_INITIAL: &[u32] = &[77, 28, 86, 1, 102, 17];
 const NOTIFICATION_CLASS_PROPERTIES: &[u32] = &[77, 28, 17, 75, 79, 86, 1, 102, 371];
 const SCHEDULE_INITIAL: &[u32] = &[77, 32, 123, 38, 54, 88, 81, 28, 85, 174];
-const SCHEDULE_PROPERTIES: &[u32] =
-    &[75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174];
-const TREND_LOG_INITIAL: &[u32] =
-    &[77, 28, 133, 142, 143, 132, 134, 128, 127, 144, 137, 17, 35, 72];
-const TREND_LOG_PROPERTIES: &[u32] =
-    &[77, 28, 132, 134, 17, 144, 133, 141, 35, 72, 137, 0, 130, 351, 140, 173, 353, 205, 142, 143, 127, 128];
+const SCHEDULE_PROPERTIES: &[u32] = &[
+    75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174,
+];
+const TREND_LOG_INITIAL: &[u32] = &[
+    77, 28, 133, 142, 143, 132, 134, 128, 127, 144, 137, 17, 35, 72,
+];
+const TREND_LOG_PROPERTIES: &[u32] = &[
+    77, 28, 132, 134, 17, 144, 133, 141, 35, 72, 137, 0, 130, 351, 140, 173, 353, 205, 142, 143,
+    127, 128,
+];
 
 pub const fn creator_property_contract(
     object_type: u16,
@@ -832,7 +874,11 @@ mod tests {
     #[test]
     fn creator_property_contracts_match_all_five_niagara_creators() {
         let expected = [
-            (6, &[77u32, 28, 23][..], &[77u32, 28, 23, 75, 79, 85, 371][..]),
+            (
+                6,
+                &[77u32, 28, 23][..],
+                &[77u32, 28, 23, 75, 79, 85, 371][..],
+            ),
             (
                 9,
                 &[77, 28, 78, 17, 72, 83, 35, 37, 353][..],
@@ -846,12 +892,19 @@ mod tests {
             (
                 17,
                 &[77, 32, 123, 38, 54, 88, 81, 28, 85, 174][..],
-                &[75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174][..],
+                &[
+                    75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174,
+                ][..],
             ),
             (
                 20,
-                &[77, 28, 133, 142, 143, 132, 134, 128, 127, 144, 137, 17, 35, 72][..],
-                &[77, 28, 132, 134, 17, 144, 133, 141, 35, 72, 137, 0, 130, 351, 140, 173, 353, 205, 142, 143, 127, 128][..],
+                &[
+                    77, 28, 133, 142, 143, 132, 134, 128, 127, 144, 137, 17, 35, 72,
+                ][..],
+                &[
+                    77, 28, 132, 134, 17, 144, 133, 141, 35, 72, 137, 0, 130, 351, 140, 173, 353,
+                    205, 142, 143, 127, 128,
+                ][..],
             ),
         ];
         for (object_type, initial, properties) in expected {
@@ -867,23 +920,14 @@ mod tests {
             assert!(!contract.supported_properties.is_empty());
         }
 
-        assert_eq!(
-            validate_creator_initial_values(6, &[77, 28, 23]),
-            Ok(())
-        );
+        assert_eq!(validate_creator_initial_values(6, &[77, 28, 23]), Ok(()));
         assert_eq!(
             validate_creator_initial_values(6, &[75]),
-            Err((
-                BacnetObjectLifecycleError::InitialValueNotSupported,
-                1
-            ))
+            Err((BacnetObjectLifecycleError::InitialValueNotSupported, 1))
         );
         assert_eq!(
             validate_creator_initial_values(6, &[77, 999]),
-            Err((
-                BacnetObjectLifecycleError::UnknownInitialValueProperty,
-                2
-            ))
+            Err((BacnetObjectLifecycleError::UnknownInitialValueProperty, 2))
         );
     }
 
@@ -894,10 +938,7 @@ mod tests {
         // checkProperties() first, so the wire result is unknownProperty.
         assert_eq!(
             validate_creator_initial_values(9, &[353]),
-            Err((
-                BacnetObjectLifecycleError::UnknownInitialValueProperty,
-                1
-            ))
+            Err((BacnetObjectLifecycleError::UnknownInitialValueProperty, 1))
         );
     }
 
