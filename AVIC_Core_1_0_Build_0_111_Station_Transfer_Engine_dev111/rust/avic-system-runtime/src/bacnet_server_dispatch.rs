@@ -1228,8 +1228,8 @@ fn map_object_lifecycle_error(
             (1, 37)
         }
         BacnetObjectLifecycleError::CreateDisabled
-        | BacnetObjectLifecycleError::UnsupportedCreator
-        | BacnetObjectLifecycleError::Model(_) => (1, 0),
+        | BacnetObjectLifecycleError::UnsupportedCreator => (1, 4),
+        BacnetObjectLifecycleError::Model(_) => (1, 0),
     };
     BacnetServerRpcOutcome::Error {
         error_class,
@@ -2045,6 +2045,43 @@ mod tests {
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].2, None);
         assert_eq!(commits[0].1, "device_communication_disable_initiation");
+    }
+
+    #[test]
+    fn niagara_create_object_gates_map_to_dynamic_creation_not_supported() {
+        use avic_engineering_core::bacnet_server_object_lifecycle::BacnetObjectLifecycleError;
+
+        for error in [
+            BacnetObjectLifecycleError::CreateDisabled,
+            BacnetObjectLifecycleError::UnsupportedCreator,
+        ] {
+            assert_eq!(
+                map_object_lifecycle_error(error),
+                BacnetServerRpcOutcome::Error {
+                    error_class: 1,
+                    error_code: 4,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn niagara_delete_object_gates_map_to_object_deletion_not_permitted() {
+        use avic_engineering_core::bacnet_server_object_lifecycle::BacnetObjectLifecycleError;
+
+        for error in [
+            BacnetObjectLifecycleError::DeleteDisabled,
+            BacnetObjectLifecycleError::UnsupportedDeletor,
+            BacnetObjectLifecycleError::DeviceObjectNotDeletable,
+        ] {
+            assert_eq!(
+                map_object_lifecycle_error(error),
+                BacnetServerRpcOutcome::Error {
+                    error_class: 1,
+                    error_code: 23,
+                }
+            );
+        }
     }
 
     #[test]
