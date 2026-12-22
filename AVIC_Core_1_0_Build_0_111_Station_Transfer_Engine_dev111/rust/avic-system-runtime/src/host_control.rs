@@ -636,6 +636,13 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_priority_begin_not_implemented")
     }
 
+    fn begin_bacnet_priority_relinquish(
+        &self,
+        _point_id: &str,
+        _priority: u8,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_runtime_bacnet_priority_relinquish_begin_not_implemented")
+    }
     fn pending_bacnet_priority_transition(
         &self,
         _point_id: &str,
@@ -2571,7 +2578,7 @@ fn bacnet_priority_write_value(
         BacnetWriteValue::Unsigned(value) => ("unsigned", serde_json::Value::from(*value)),
         BacnetWriteValue::Real(value) if value.is_finite() => ("real", serde_json::json!(value)),
         BacnetWriteValue::Enumerated(value) => ("enumerated", serde_json::Value::from(*value)),
-        BacnetWriteValue::Null => return Err("bacnet_priority_null_requires_relinquish"),
+        BacnetWriteValue::Null => ("null", serde_json::Value::Null),
         BacnetWriteValue::Real(_) => return Err("bacnet_priority_real_value_invalid"),
     };
     Ok(crate::bacnet_priority::BacnetPriorityWriteValue {
@@ -2831,12 +2838,20 @@ fn run_bacnet_point_write_command_once(
 
     let priority_transition = if manage_priority {
         let priority_level = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
-        let requested_value = bacnet_priority_write_value(&protocol_value)?;
-        Some(
-            deps.runtime_client
-                .begin_bacnet_priority_write(point_id, priority_level, requested_value)
-                .map_err(|_| "station_runtime_bacnet_priority_begin_failed")?,
-        )
+        if matches!(protocol_value, BacnetWriteValue::Null) {
+            Some(
+                deps.runtime_client
+                    .begin_bacnet_priority_relinquish(point_id, priority_level)
+                    .map_err(|_| "station_runtime_bacnet_priority_relinquish_begin_failed")?,
+            )
+        } else {
+            let requested_value = bacnet_priority_write_value(&protocol_value)?;
+            Some(
+                deps.runtime_client
+                    .begin_bacnet_priority_write(point_id, priority_level, requested_value)
+                    .map_err(|_| "station_runtime_bacnet_priority_begin_failed")?,
+            )
+        }
     } else {
         None
     };
@@ -2865,10 +2880,15 @@ fn run_bacnet_point_write_command_once(
 
     match (priority_transition, worker_result) {
         (Some(transition), Ok(result)) => {
-            match deps
-                .runtime_client
-                .confirm_bacnet_priority_new_slot(transition.token)
+            let confirmation = if transition.operation
+                == crate::bacnet_priority::PriorityOperation::Relinquish
             {
+                deps.runtime_client
+                    .confirm_bacnet_priority_previous_relinquished(transition.token)
+            } else {
+                deps.runtime_client.confirm_bacnet_priority_new_slot(transition.token)
+            };
+            match confirmation {
                 Ok(confirmed) => Ok((result, Some(confirmed))),
                 Err(_) => {
                     let _ = deps
