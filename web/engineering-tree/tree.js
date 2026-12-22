@@ -828,10 +828,13 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
         write.addEventListener("click",async event=>{
           event.stopPropagation();
           const scalar=String(point.point_scalar||"");
+          const objectType=Number(point.object_type);
           const kind=scalar==="bool"?"boolean":
             (scalar==="f32"||scalar==="f64")?"real":
+            (scalar==="i32"||scalar==="i64")
+              ? ([14,19].includes(objectType)?"enumerated":"signed"):
             (scalar==="u32"||scalar==="u64")
-              ? ([14,19].includes(Number(point.object_type))?"enumerated":"unsigned")
+              ? ([14,19].includes(objectType)?"enumerated":"unsigned")
               : null;
           if(!kind) {
             setStatus("Write закрыт: тип точки не поддержан для BACnet Present_Value.");
@@ -864,10 +867,15 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
             const numeric=Number(entered);
             if(!Number.isFinite(numeric)) { setStatus("Введите конечное числовое значение."); return; }
             typed={kind,value:numeric};
+          } else if(kind==="signed") {
+            if(!/^-?[0-9]+$/.test(entered.trim())) { setStatus("Введите целое значение со знаком."); return; }
+            const numeric=Number(entered.trim());
+            if(!Number.isSafeInteger(numeric)) { setStatus("Значение вне допустимого диапазона."); return; }
+            typed={kind,value:numeric};
           } else {
             if(!/^[0-9]+$/.test(entered.trim())) { setStatus("Введите целое положительное значение."); return; }
             const numeric=Number(entered.trim());
-            if(!Number.isSafeInteger(numeric)||numeric<1) { setStatus("Значение вне допустимого диапазона."); return; }
+            if(!Number.isSafeInteger(numeric)||numeric<0) { setStatus("Значение вне допустимого диапазона."); return; }
             typed={kind,value:numeric};
           }
           write.disabled=true;write.textContent="Writing…";
@@ -888,11 +896,13 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
               }
             );
             const readback=result.result?.readback;
-            if(result.result?.acknowledged!==true||!readback) {
-              throw new Error("BACnet WriteProperty did not return ACK and readback");
+            const prioritySlot=result.result?.priority_slot;
+            if(result.result?.acknowledged!==true||!readback||!prioritySlot) {
+              throw new Error("BACnet WriteProperty did not return ACK and selected-slot readback");
             }
-            setStatus("BACnet WriteProperty ACK · priority "+priority+" · "+String(point.name||point.point_id)
-              +" = "+String(readback.value)+" · Station Runtime updated",true);
+            setStatus("BACnet WriteProperty ACK · Priority_Array["+priority+"] verified = "+String(prioritySlot.value)
+              +" · Present_Value = "+String(readback.value)+" (may be overridden) · "+String(point.name||point.point_id)
+              +" · Station Runtime updated",true);
             const snapshot=await getJson(
               "/api/v1/projects/"+encodeURIComponent(context.projectId)
                 +"/applications/"+encodeURIComponent(context.appId)
@@ -909,7 +919,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
         cell.append(document.createTextNode(" "),write);
         const relinquish=document.createElement("button");relinquish.type="button";
         relinquish.className="secondary-button";relinquish.textContent="Relinquish";
-        relinquish.title="BACnet WriteProperty NULL · relinquish selected Priority_Array slot";
+        relinquish.title="BACnet WriteProperty NULL · only the Station-owned lastWriteLevel can be relinquished";
         relinquish.addEventListener("click",async event=>{
           event.stopPropagation();
           const priorityText=window.prompt(
@@ -940,10 +950,12 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
               }
             );
             const readback=result.result?.readback;
-            if(result.result?.acknowledged!==true||!readback) {
-              throw new Error("BACnet relinquish did not return ACK and independent readback");
+            const prioritySlot=result.result?.priority_slot;
+            if(result.result?.acknowledged!==true||!readback
+                ||prioritySlot?.value_type!=="null"||prioritySlot?.value!==null) {
+              throw new Error("BACnet relinquish did not return ACK and verified NULL slot readback");
             }
-            setStatus("BACnet priority "+priority+" relinquished · "+String(point.name||point.point_id)
+            setStatus("BACnet priority "+priority+" relinquished · Priority_Array slot verified NULL · "+String(point.name||point.point_id)
               +" · Present_Value = "+String(readback.value)+" · Station Runtime updated",true);
             const snapshot=await getJson(
               "/api/v1/projects/"+encodeURIComponent(context.projectId)
