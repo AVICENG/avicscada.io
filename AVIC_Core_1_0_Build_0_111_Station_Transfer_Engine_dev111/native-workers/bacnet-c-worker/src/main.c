@@ -905,9 +905,8 @@ static json_t *read_object_property(
     return avic_bacnet_decode_application_value_or_sequence(raw, raw_length);
 }
 
-/* Multi-State Present_Value is one-based and bounded by the object's
- * Number_Of_States property (BACnet property identifier 74). Do not send a
- * write when that remote limit cannot be read and decoded unambiguously. */
+/* Read the live Number_Of_States property before accepting a non-NULL
+ * Multi-State Present_Value. The pure validator is shared with codec tests. */
 static int multistate_present_value_in_range(
     const discovery_entry_t *entry,
     uint32_t object_type,
@@ -915,34 +914,22 @@ static int multistate_present_value_in_range(
     const json_t *write_value,
     unsigned timeout_ms)
 {
-    const json_t *kind = json_object_get(write_value, "kind");
-    const json_t *requested = json_object_get(write_value, "value");
+    const json_t *kind = json_object_get((json_t *)write_value, "kind");
+    const json_t *requested = json_object_get((json_t *)write_value, "value");
     if (object_type != OBJECT_MULTI_STATE_OUTPUT &&
         object_type != OBJECT_MULTI_STATE_VALUE) return 1;
     if (json_is_string(kind) &&
         strcmp(json_string_value(kind), "null") == 0 &&
-        json_is_null(requested)) return 1;
-    if (!json_is_string(kind) ||
-        strcmp(json_string_value(kind), "enumerated") != 0 ||
-        !json_is_integer(requested) || json_integer_value(requested) < 1) {
-        return 0;
+        json_is_null(requested)) {
+        return avic_bacnet_multistate_present_value_in_range(
+            object_type, write_value, NULL);
     }
 
-    uint8_t raw[MAX_VALUE_BYTES];
-    size_t raw_length = 0u;
-    if (!read_object_property_raw(entry, object_type, object_instance,
-            74u, BACNET_ARRAY_ALL, timeout_ms,
-            raw, sizeof(raw), &raw_length)) return 0;
-
-    json_t *number_of_states = avic_bacnet_decode_application_value_or_sequence(
-        raw, raw_length);
+    json_t *number_of_states = read_object_property(
+        entry, object_type, object_instance, 74u, BACNET_ARRAY_ALL, timeout_ms);
     if (!number_of_states) return 0;
-    const json_t *type = json_object_get(number_of_states, "value_type");
-    const json_t *limit = json_object_get(number_of_states, "value");
-    int valid = json_is_string(type) &&
-        strcmp(json_string_value(type), "unsigned") == 0 &&
-        json_is_integer(limit) && json_integer_value(limit) >= 1 &&
-        json_integer_value(requested) <= json_integer_value(limit);
+    int valid = avic_bacnet_multistate_present_value_in_range(
+        object_type, write_value, number_of_states);
     json_decref(number_of_states);
     return valid;
 }
