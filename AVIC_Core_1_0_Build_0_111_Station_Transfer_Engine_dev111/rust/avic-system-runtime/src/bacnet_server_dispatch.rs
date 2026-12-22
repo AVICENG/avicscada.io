@@ -714,7 +714,7 @@ impl BacnetServerRuntimeDispatcher {
                 store
                     .commit_bacnet_server_lifecycle(
                         &transaction_id,
-                        principal.station_generation,
+                        principal.expected_station_generation,
                         &principal.station_id,
                         candidate,
                         event,
