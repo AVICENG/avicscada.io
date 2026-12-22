@@ -4254,7 +4254,8 @@ mod tests {
             station_generation: 3,
             lease_epoch: 7,
             peer_id: "bacnet-peer-1".into(),
-            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete,
+            operation:
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete,
             object: crate::bacnet_server_contract::BacnetObjectId {
                 object_type: 6,
                 instance: 4,
