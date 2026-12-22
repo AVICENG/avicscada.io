@@ -244,6 +244,13 @@ pub enum BacnetServerRpcOutcome {
         error_class: u8,
         error_code: u16,
     },
+    /// CreateObject has a service-specific Error payload carrying the
+    /// one-based failed initial-value element (zero for request-level errors).
+    CreateObjectError {
+        error_class: u8,
+        error_code: u16,
+        first_failed_element_number: u32,
+    },
     WritePropertyMultipleError {
         error_class: u8,
         error_code: u16,
