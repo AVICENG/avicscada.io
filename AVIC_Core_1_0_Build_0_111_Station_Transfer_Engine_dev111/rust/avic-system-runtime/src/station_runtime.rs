@@ -806,7 +806,9 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(PriorityTransitionError::RuntimeNotRunning);
         }
-        let transition = self.bacnet_priority.begin_write(point_id, requested_priority)?;
+        let transition = self
+            .bacnet_priority
+            .begin_write(point_id, requested_priority)?;
         self.persist_bacnet_priority_state()?;
         Ok(transition)
     }
@@ -847,7 +849,8 @@ impl StationRuntime {
         point_id: &str,
         observed_owned_priority: Option<u8>,
     ) -> Result<(), PriorityTransitionError> {
-        self.bacnet_priority.reconcile(point_id, observed_owned_priority)?;
+        self.bacnet_priority
+            .reconcile(point_id, observed_owned_priority)?;
         self.persist_bacnet_priority_state()
     }
 
@@ -4138,7 +4141,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod bacnet_priority_station_wal_tests {
     use super::*;
@@ -4165,15 +4167,24 @@ mod bacnet_priority_station_wal_tests {
         runtime.attach_command_ledger(&ledger_path).unwrap();
         runtime.start().unwrap();
 
-        let first = runtime.begin_bacnet_priority_write("ahu.supply", 8).unwrap();
+        let first = runtime
+            .begin_bacnet_priority_write("ahu.supply", 8)
+            .unwrap();
         let completed = runtime
             .confirm_bacnet_priority_new_slot(first.token)
             .unwrap();
-        assert_eq!(completed.phase, crate::bacnet_priority::TransitionPhase::Complete);
+        assert_eq!(
+            completed.phase,
+            crate::bacnet_priority::TransitionPhase::Complete
+        );
         assert_eq!(runtime.bacnet_last_write_level("ahu.supply"), Some(8));
 
-        let uncertain = runtime.begin_bacnet_priority_write("ahu.supply", 10).unwrap();
-        runtime.mark_bacnet_priority_uncertain(uncertain.token).unwrap();
+        let uncertain = runtime
+            .begin_bacnet_priority_write("ahu.supply", 10)
+            .unwrap();
+        runtime
+            .mark_bacnet_priority_uncertain(uncertain.token)
+            .unwrap();
         drop(runtime);
 
         let mut recovered = StationRuntime::new("station-priority-wal", 2).unwrap();
@@ -4184,7 +4195,9 @@ mod bacnet_priority_station_wal_tests {
             recovered.begin_bacnet_priority_write("ahu.supply", 11),
             Err(PriorityTransitionError::PointNeedsReconciliation)
         );
-        recovered.reconcile_bacnet_priority("ahu.supply", Some(10)).unwrap();
+        recovered
+            .reconcile_bacnet_priority("ahu.supply", Some(10))
+            .unwrap();
         assert_eq!(recovered.bacnet_last_write_level("ahu.supply"), Some(10));
         drop(recovered);
 
