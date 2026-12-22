@@ -230,3 +230,59 @@ impl BacnetPriorityJournalStore {
         Ok(())
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn journal_path(label: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "avic-bacnet-priority-{label}-{}-{nonce}.wal",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn journal_recovers_the_last_fsynced_station_snapshot() {
+        let path = journal_path("recover");
+        let snapshot = json!({
+            "points": {
+                "ahu.supply": {
+                    "last_write_level": 10,
+                    "in_flight": null,
+                    "needs_reconciliation": false
+                }
+            },
+            "next_token": 7
+        });
+
+        let (mut store, recovered) = BacnetPriorityJournalStore::open(&path, "station-a")
+            .expect("create Station journal");
+        assert!(recovered.is_none());
+        store.persist(&snapshot).expect("append durable snapshot");
+        drop(store);
+
+        let (_reopened, recovered) =
+            BacnetPriorityJournalStore::open(&path, "station-a").expect("recover journal");
+        assert_eq!(recovered, Some(snapshot));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn journal_is_bound_to_its_station_identity() {
+        let path = journal_path("identity");
+        let (store, _) =
+            BacnetPriorityJournalStore::open(&path, "station-a").expect("create journal");
+        drop(store);
+
+        assert!(BacnetPriorityJournalStore::open(&path, "station-b").is_err());
+        let _ = fs::remove_file(path);
+    }
+}
