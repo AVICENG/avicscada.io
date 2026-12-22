@@ -36,7 +36,7 @@ pub enum TransitionPhase {
 
 /// Typed command value stored in the Station journal so a restart can prove
 /// which Priority_Array slot contains the command that AVIC actually issued.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BacnetPriorityWriteValue {
     pub kind: String,
     pub value: Value,
@@ -93,8 +93,9 @@ pub struct PrioritySlotObservation {
     pub typed_value: Value,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PriorityOperation {
+    #[default]
     Write,
     Relinquish,
 }
@@ -105,7 +106,9 @@ pub struct PriorityTransition {
     pub point_id: String,
     pub previous_priority: Option<u8>,
     pub requested_priority: u8,
+    #[serde(default)]
     pub requested_value: BacnetPriorityWriteValue,
+    #[serde(default)]
     pub operation: PriorityOperation,
     pub phase: TransitionPhase,
 }
@@ -113,6 +116,7 @@ pub struct PriorityTransition {
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct PointOwnership {
     last_write_level: Option<u8>,
+    #[serde(default)]
     last_write_value: Option<BacnetPriorityWriteValue>,
     in_flight: Option<PriorityTransition>,
     needs_reconciliation: bool,
@@ -667,6 +671,50 @@ mod tests {
             .is_ok());
     }
 
+    #[test]
+    fn manual_relinquish_is_limited_to_station_owned_level_and_clears_it() {
+        let mut ownership = BacnetPriorityOwnership::default();
+        ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
+        assert_eq!(
+            ownership.begin_relinquish("ahu.supply", 10),
+            Err(PriorityTransitionError::PriorityNotOwned)
+        );
+        let started = ownership.begin_relinquish("ahu.supply", 8).unwrap();
+        assert_eq!(started.operation, PriorityOperation::Relinquish);
+        ownership.confirm_previous_relinquished(started.token).unwrap();
+        assert_eq!(ownership.last_write_level("ahu.supply"), None);
+    }
+
+    #[test]
+    fn interrupted_manual_relinquish_recovers_from_slot_readback() {
+        let mut ownership = BacnetPriorityOwnership::default();
+        ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
+        let started = ownership.begin_relinquish("ahu.supply", 8).unwrap();
+        ownership.mark_uncertain(started.token).unwrap();
+        let release = ownership
+            .reconcile_from_slots("ahu.supply", &[observed(8, "real", json!(20.0))])
+            .unwrap()
+            .unwrap();
+        assert_eq!(release.operation, PriorityOperation::Relinquish);
+        ownership.confirm_previous_relinquished(release.token).unwrap();
+        assert_eq!(ownership.last_write_level("ahu.supply"), None);
+    }
+
+    #[test]
+    fn priority_wal_defaults_new_fields_when_recovering_older_snapshots() {
+        let recovered: BacnetPriorityOwnership = serde_json::from_value(json!({
+            "points": {
+                "ahu.supply": {
+                    "last_write_level": 8,
+                    "in_flight": null,
+                    "needs_reconciliation": false
+                }
+            },
+            "next_token": 4
+        }))
+        .unwrap();
+        assert_eq!(recovered.last_write_level("ahu.supply"), Some(8));
+    }
     #[test]
     fn typed_slot_matching_obeys_bacnet_wire_types() {
         assert!(write_value("real", json!(27.5000001)).matches_slot(&slot("real", json!(27.5))));
