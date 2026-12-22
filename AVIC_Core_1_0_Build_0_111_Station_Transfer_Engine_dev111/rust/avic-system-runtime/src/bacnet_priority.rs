@@ -22,7 +22,7 @@ pub enum PriorityTransitionError {
     TokenExhausted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TransitionPhase {
     WriteNewSlot,
     RelinquishPreviousSlot,
@@ -30,7 +30,7 @@ pub enum TransitionPhase {
     ReconciliationRequired,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PriorityTransition {
     pub token: u64,
     pub point_id: String,
@@ -39,7 +39,7 @@ pub struct PriorityTransition {
     pub phase: TransitionPhase,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct PointOwnership {
     last_write_level: Option<u8>,
     in_flight: Option<PriorityTransition>,
@@ -59,7 +59,7 @@ impl Default for PointOwnership {
 /// Serializes Niagara-style lastWriteLevel transitions per canonical Point ID.
 /// This type is deterministic and contains no protocol I/O or authorization;
 /// callers must run LEASE/ARB/VALID admission before beginning a transition.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct BacnetPriorityOwnership {
     points: BTreeMap<String, PointOwnership>,
     next_token: u64,
