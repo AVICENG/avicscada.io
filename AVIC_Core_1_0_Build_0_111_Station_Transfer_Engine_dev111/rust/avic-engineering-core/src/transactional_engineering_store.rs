@@ -501,7 +501,7 @@ impl TransactionalEngineeringStore {
                 actual: metadata.station_generation,
             });
         }
-        let snapshot = decode_snapshot(&current, registry)?;
+        let mut snapshot = decode_snapshot(&current, registry)?;
         // Enforce a real transition against the last committed projection,
         // not merely a self-consistent candidate supplied by the dispatcher.
         // This prevents stale in-memory dispatchers from replaying creates,
@@ -588,6 +588,36 @@ impl TransactionalEngineeringStore {
                 "BACnet Server Device instance must resolve to exactly one configured Device under this Station".into(),
             ));
         }
+        // A BACnet Server lifecycle operation changes the Station's engineering
+        // model. Advance both owning revisions in the same manifest transaction
+        // as the projection and audit record so compiled artifacts and clients
+        // cannot mistake the new object graph for the previous Station state.
+        let document = snapshot
+            .stations
+            .iter_mut()
+            .find(|document| document.stations.iter().any(|station| station.id == station_id))
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server lifecycle Station disappeared from decoded snapshot".into(),
+                )
+            })?;
+        document.revision = document.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station document revision exhausted".into(),
+            )
+        })?;
+        let station = document
+            .stations
+            .iter_mut()
+            .find(|station| station.id == station_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server lifecycle Station disappeared from owning document".into(),
+                )
+            })?;
+        station.revision = station.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("Station revision exhausted".into())
+        })?;
         let next_generation = expected_station_generation.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("Station generation exhausted".into())
         })?;
@@ -3460,7 +3490,7 @@ mod tests {
                 instance: 2,
             },
             outcome: "accepted".into(),
-            reason: "Station Calendar Creator".into(),
+            reason: "Station point export manager".into(),
         };
 
         store
