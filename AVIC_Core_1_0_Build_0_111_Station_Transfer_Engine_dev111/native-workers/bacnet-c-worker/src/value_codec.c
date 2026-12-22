@@ -457,7 +457,8 @@ json_t *avic_bacnet_decode_application_value_or_sequence(
 
 
 
-int avic_bacnet_priority_slot_matches_write_value(const json_t *slot,
+int avic_bacnet_priority_slot_matches_write_value(uint32_t object_type,
+                                                    const json_t *slot,
                                                     const json_t *requested)
 {
     const char *kind;
@@ -491,7 +492,14 @@ int avic_bacnet_priority_slot_matches_write_value(const json_t *slot,
             json_integer_value(requested_value) == json_integer_value(slot_value);
     }
     if (strcmp(kind, "unsigned") == 0 || strcmp(kind, "enumerated") == 0) {
-        return strcmp(slot_type, kind) == 0 &&
+        const char *wire_type = kind;
+        if (strcmp(kind, "enumerated") == 0 &&
+            (object_type == 14u || object_type == 19u)) {
+            /* BACnet MSO/MSV Present_Value is encoded as BACnetUnsigned,
+             * although Niagara exposes it as an enumerated state. */
+            wire_type = "unsigned";
+        }
+        return strcmp(slot_type, wire_type) == 0 &&
             json_is_integer(requested_value) && json_is_integer(slot_value) &&
             json_integer_value(requested_value) == json_integer_value(slot_value);
     }
