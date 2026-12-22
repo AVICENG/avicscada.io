@@ -6,7 +6,9 @@
 //! or accepts physical command payloads. Platform endpoint threads must submit
 //! bounded decoded telemetry events through this owner's client.
 
-use crate::bacnet_priority::PriorityTransition;
+use crate::bacnet_priority::{
+    BacnetPriorityWriteValue, PrioritySlotObservation, PriorityTransition,
+};
 use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
     BACNET_SERVER_RPC_SCHEMA_VERSION,
@@ -39,6 +41,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type PendingBacnetPoll = (Option<NiagaraPollFrequency>, NiagaraPollList);
 
+fn valid_bacnet_priority_write_value(value: &BacnetPriorityWriteValue) -> bool {
+    match value.kind.as_str() {
+        "real" => value.value.as_f64().is_some_and(f64::is_finite),
+        "boolean" => value.value.is_boolean(),
+        "unsigned" | "enumerated" => value.value.as_u64().is_some(),
+        _ => false,
+    }
+}
+
 /// Trusted Host-to-Station priority transition requests. Worker payloads cannot
 /// directly advance lastWriteLevel; only verified protocol outcomes are submitted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +57,10 @@ pub enum BacnetPriorityRequest {
     Begin {
         point_id: String,
         requested_priority: u8,
+        requested_value: BacnetPriorityWriteValue,
+    },
+    Inspect {
+        point_id: String,
     },
     ConfirmNewSlot {
         token: u64,
@@ -58,7 +73,7 @@ pub enum BacnetPriorityRequest {
     },
     Reconcile {
         point_id: String,
-        observed_owned_priority: Option<u8>,
+        observations: Vec<PrioritySlotObservation>,
     },
 }
 type PendingBacnetPollQueue = Arc<Mutex<VecDeque<PendingBacnetPoll>>>;
@@ -582,19 +597,35 @@ impl StationRuntimeControlClient {
             BacnetPriorityRequest::Begin {
                 point_id,
                 requested_priority,
+                requested_value,
             } if point_id.trim().is_empty()
                 || point_id.len() > 256
-                || !(1..=16).contains(requested_priority) =>
+                || !(1..=16).contains(requested_priority)
+                || !valid_bacnet_priority_write_value(requested_value) =>
+            {
+                return Err(StationDataPlaneError::InvalidRequest);
+            }
+            BacnetPriorityRequest::Inspect { point_id }
+                if point_id.trim().is_empty() || point_id.len() > 256 =>
             {
                 return Err(StationDataPlaneError::InvalidRequest);
             }
             BacnetPriorityRequest::Reconcile {
                 point_id,
-                observed_owned_priority,
+                observations,
             } if point_id.trim().is_empty()
                 || point_id.len() > 256
-                || observed_owned_priority
-                    .is_some_and(|priority| !(1..=16).contains(&priority)) =>
+                || observations.is_empty()
+                || observations.len() > 2
+                || observations.iter().any(|slot| {
+                    !(1..=16).contains(&slot.priority) || !slot.typed_value.is_object()
+                })
+                || observations
+                    .iter()
+                    .map(|slot| slot.priority)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    != observations.len() =>
             {
                 return Err(StationDataPlaneError::InvalidRequest);
             }
@@ -1731,9 +1762,13 @@ fn run_owner(
                     BacnetPriorityRequest::Begin {
                         point_id,
                         requested_priority,
+                        requested_value,
                     } => runtime
-                        .begin_bacnet_priority_write(&point_id, requested_priority)
+                        .begin_bacnet_priority_write(&point_id, requested_priority, requested_value)
                         .map(Some),
+                    BacnetPriorityRequest::Inspect { point_id } => {
+                        Ok(runtime.pending_bacnet_priority_transition(&point_id))
+                    }
                     BacnetPriorityRequest::ConfirmNewSlot { token } => {
                         runtime.confirm_bacnet_priority_new_slot(token).map(Some)
                     }
@@ -1745,10 +1780,8 @@ fn run_owner(
                     }
                     BacnetPriorityRequest::Reconcile {
                         point_id,
-                        observed_owned_priority,
-                    } => runtime
-                        .reconcile_bacnet_priority(&point_id, observed_owned_priority)
-                        .map(|()| None),
+                        observations,
+                    } => runtime.reconcile_bacnet_priority(&point_id, &observations),
                 }
                 .map_err(|error| StationDataPlaneError::Priority(format!("{error:?}")));
                 let _ = response.send(result);
