@@ -193,10 +193,9 @@ impl BacnetServerRpcRequest {
         if !valid_uuid(&self.rpc_id) {
             return Err(BacnetServerRpcError::InvalidRpcId);
         }
-        if self.source.trim().is_empty()
-            || self.source.len() > BACNET_SERVER_RPC_MAX_SOURCE_BYTES
-            || self.source.bytes().any(|byte| byte.is_ascii_control())
+        if self.source.len() > BACNET_SERVER_RPC_MAX_SOURCE_BYTES
             || self.source_port == 0
+            || self.source.parse::<std::net::IpAddr>().is_err()
         {
             return Err(BacnetServerRpcError::InvalidTransportSource);
         }
@@ -414,5 +413,18 @@ mod tests {
             request.validate(),
             Err(BacnetServerRpcError::InvalidTransportSource)
         );
+        request.source_port = 47808;
+        request.source = "bacnet-peer.example".to_owned();
+        assert_eq!(
+            request.validate(),
+            Err(BacnetServerRpcError::InvalidTransportSource)
+        );
+        request.source = "192.0.2.10:47808".to_owned();
+        assert_eq!(
+            request.validate(),
+            Err(BacnetServerRpcError::InvalidTransportSource)
+        );
+        request.source = "2001:db8::10".to_owned();
+        request.validate().unwrap();
     }
 }
