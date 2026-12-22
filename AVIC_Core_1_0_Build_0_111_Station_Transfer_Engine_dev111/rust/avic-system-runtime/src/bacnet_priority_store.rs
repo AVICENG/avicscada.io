@@ -269,9 +269,10 @@ mod tests {
         store.persist(&snapshot).expect("append durable snapshot");
         drop(store);
 
-        let (_reopened, recovered) =
+        let (reopened, recovered) =
             BacnetPriorityJournalStore::open(&path, "station-a").expect("recover journal");
         assert_eq!(recovered, Some(snapshot));
+        drop(reopened);
         let _ = fs::remove_file(path);
     }
 
