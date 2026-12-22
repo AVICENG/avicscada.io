@@ -26,9 +26,9 @@ use crate::bacnet_server_events::{
     BacnetEventEnrollmentDescriptor, BacnetEventError, BacnetNotificationClassDescriptor,
 };
 use crate::bacnet_server_resources::{
-    BacnetHistoryExportDescriptor, BacnetHistoryRecordMode, BacnetScheduleBinding,
-    BacnetScheduleDataType, BacnetScheduleExportDescriptor, BacnetScheduleSourceMode,
-    BacnetResourceError, BacnetTrendLogKind,
+    BacnetHistoryExportDescriptor, BacnetHistoryRecordMode, BacnetResourceError,
+    BacnetScheduleBinding, BacnetScheduleDataType, BacnetScheduleExportDescriptor,
+    BacnetScheduleSourceMode, BacnetTrendLogKind,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -458,16 +458,14 @@ pub fn delete_managed_object(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bacnet_server_calendar::{
+        BacnetCalendarDate, BacnetCalendarDescriptor, BacnetCalendarEntry, BacnetCalendarTable,
+    };
     use crate::bacnet_server_contract::{
         BacnetExportTable, BacnetSegmentationSupport, BacnetServerAuxObjectTable,
         BacnetServerExportFolderTable, BacnetServerFileDescriptorTable,
     };
-    use crate::bacnet_server_calendar::{
-        BacnetCalendarDate, BacnetCalendarDescriptor, BacnetCalendarEntry, BacnetCalendarTable,
-    };
-    use crate::bacnet_server_events::{
-        BacnetEventEnrollmentTable, BacnetNotificationClassTable,
-    };
+    use crate::bacnet_server_events::{BacnetEventEnrollmentTable, BacnetNotificationClassTable};
     use crate::bacnet_server_resources::{BacnetHistoryExportTable, BacnetScheduleExportTable};
 
     fn device() -> BacnetServerDevice {
@@ -634,9 +632,18 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(id, BacnetObjectId { object_type: 6, instance: 0 });
+        assert_eq!(
+            id,
+            BacnetObjectId {
+                object_type: 6,
+                instance: 0
+            }
+        );
         assert!(model.object_list().contains(&id));
-        assert_eq!(model.calendars.descriptors["6:0"].object_name, "OccupiedDays");
+        assert_eq!(
+            model.calendars.descriptors["6:0"].object_name,
+            "OccupiedDays"
+        );
         model.validate().unwrap();
     }
 
@@ -652,7 +659,11 @@ mod tests {
         };
         let before = model.clone();
         assert_eq!(
-            create_calendar_object(&mut model, BacnetObjectLifecyclePolicy::default(), spec.clone()),
+            create_calendar_object(
+                &mut model,
+                BacnetObjectLifecyclePolicy::default(),
+                spec.clone()
+            ),
             Err(BacnetObjectLifecycleError::CreateDisabled)
         );
         assert_eq!(model, before);
@@ -692,9 +703,18 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(id, BacnetObjectId { object_type: 17, instance: 0 });
+        assert_eq!(
+            id,
+            BacnetObjectId {
+                object_type: 17,
+                instance: 0
+            }
+        );
         assert!(model.object_list().contains(&id));
-        assert_eq!(model.schedule_exports.descriptors[&0].binding.schedule_id, "occupied-mode");
+        assert_eq!(
+            model.schedule_exports.descriptors[&0].binding.schedule_id,
+            "occupied-mode"
+        );
         model.validate().unwrap();
     }
 
@@ -718,14 +738,20 @@ mod tests {
                 program: None,
             },
         );
-        assert_eq!(result, Err(BacnetObjectLifecycleError::ScheduleInvalidDescriptor));
+        assert_eq!(
+            result,
+            Err(BacnetObjectLifecycleError::ScheduleInvalidDescriptor)
+        );
         assert_eq!(model, before);
     }
 
     fn notification_class(instance: u32) -> BacnetNotificationClassDescriptor {
         use crate::bacnet_server_events::BacnetNotificationRecipient;
         BacnetNotificationClassDescriptor {
-            id: BacnetObjectId { object_type: 15, instance },
+            id: BacnetObjectId {
+                object_type: 15,
+                instance,
+            },
             object_name: format!("class-{instance}"),
             description: String::new(),
             component: component_binding("notification-class"),
@@ -747,15 +773,20 @@ mod tests {
 
     fn event_enrollment(class_instance: u32) -> BacnetEventEnrollmentDescriptor {
         use crate::bacnet_server_events::{
-            BacnetEventParameters, BacnetEventPropertyReference, BacnetEventType,
-            BacnetNotifyType,
+            BacnetEventParameters, BacnetEventPropertyReference, BacnetEventType, BacnetNotifyType,
         };
         BacnetEventEnrollmentDescriptor {
-            id: BacnetObjectId { object_type: 9, instance: 0 },
+            id: BacnetObjectId {
+                object_type: 9,
+                instance: 0,
+            },
             object_name: "zone-temperature-event".into(),
             description: String::new(),
             component: component_binding("event-enrollment"),
-            monitored_object: BacnetObjectId { object_type: 0, instance: 12 },
+            monitored_object: BacnetObjectId {
+                object_type: 0,
+                instance: 12,
+            },
             monitored_property: BacnetEventPropertyReference {
                 property_identifier: 85,
                 array_index: None,
@@ -799,9 +830,18 @@ mod tests {
         let mut model = device();
         let id = create_notification_class_object(&mut model, enabled(), notification_class(88))
             .unwrap();
-        assert_eq!(id, BacnetObjectId { object_type: 15, instance: 0 });
+        assert_eq!(
+            id,
+            BacnetObjectId {
+                object_type: 15,
+                instance: 0
+            }
+        );
         assert!(model.object_list().contains(&id));
-        assert_eq!(model.notification_classes.descriptors[&0].object_name, "class-88");
+        assert_eq!(
+            model.notification_classes.descriptors[&0].object_name,
+            "class-88"
+        );
         model.validate().unwrap();
     }
 
@@ -815,8 +855,15 @@ mod tests {
         );
         assert_eq!(model, before);
         create_notification_class_object(&mut model, enabled(), notification_class(4)).unwrap();
-        let id = create_event_enrollment_object(&mut model, enabled(), event_enrollment(4)).unwrap();
-        assert_eq!(id, BacnetObjectId { object_type: 9, instance: 0 });
+        let id =
+            create_event_enrollment_object(&mut model, enabled(), event_enrollment(4)).unwrap();
+        assert_eq!(
+            id,
+            BacnetObjectId {
+                object_type: 9,
+                instance: 0
+            }
+        );
         assert!(model.object_list().contains(&id));
         model.validate().unwrap();
     }
@@ -825,9 +872,18 @@ mod tests {
     fn trend_log_creator_allocates_only_supported_trend_log_objects() {
         let mut model = device();
         let id = create_trend_log_object(&mut model, enabled(), trend_log_descriptor()).unwrap();
-        assert_eq!(id, BacnetObjectId { object_type: 20, instance: 0 });
+        assert_eq!(
+            id,
+            BacnetObjectId {
+                object_type: 20,
+                instance: 0
+            }
+        );
         assert!(model.object_list().contains(&id));
-        assert_eq!(model.history_exports.descriptors["20:0"].log_kind, BacnetTrendLogKind::TrendLog);
+        assert_eq!(
+            model.history_exports.descriptors["20:0"].log_kind,
+            BacnetTrendLogKind::TrendLog
+        );
         model.validate().unwrap();
     }
 
