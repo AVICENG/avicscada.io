@@ -18,7 +18,7 @@ use crate::point_dependency_index::{
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
-    validate_station_write, BacnetCalendar, BacnetProxyExt, BacnetSchedule,
+    validate_station_write, BacnetCalendar, BacnetCalendarOrigin, BacnetProxyExt, BacnetSchedule,
     BacnetScheduleOrigin, BacnetScheduleValueKind, Device, DiscoveryObservation, Point, PointAccess,
     PointDirection,
     PointOwner, PointValueType, QualitySemantics, StationDomainDocument,
@@ -709,6 +709,7 @@ impl TransactionalEngineeringStore {
                     }
                     station.bacnet_calendars.push(BacnetCalendar {
                         id: descriptor.component.component_id.clone(),
+                        origin: BacnetCalendarOrigin::StationExport,
                         name: descriptor.object_name.clone(),
                         revision: descriptor.revision,
                         driver_id: server_driver_id.clone(),
@@ -3293,6 +3294,8 @@ mod tests {
 
         let calendar = BacnetCalendar {
             id: "bacnet.calendar.4".into(),
+            origin: BacnetCalendarOrigin::DeviceImport,
+            origin: BacnetCalendarOrigin::DeviceImport,
             name: "Holiday Calendar".into(),
             revision: 1,
             driver_id: "bacnet-driver".into(),
@@ -4543,6 +4546,7 @@ mod tests {
             .bacnet_calendars
             .push(BacnetCalendar {
                 id: "calendar-4".into(),
+                origin: BacnetCalendarOrigin::DeviceImport,
                 name: "Holiday Calendar".into(),
                 revision: 1,
                 driver_id: "bacnet-driver".into(),
