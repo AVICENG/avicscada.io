@@ -195,6 +195,17 @@ impl BacnetPriorityOwnership {
         self.points.get(point_id).and_then(|point| point.last_write_level)
     }
 
+    /// A process restart makes every persisted in-flight protocol transition
+    /// ambiguous. Preserve lastWriteLevel and require a fresh Priority_Array read.
+    pub fn require_reconciliation_after_restart(&mut self) {
+        for point in self.points.values_mut() {
+            if let Some(transition) = point.in_flight.as_mut() {
+                transition.phase = TransitionPhase::ReconciliationRequired;
+                point.needs_reconciliation = true;
+            }
+        }
+    }
+
     fn point_for_token_mut(
         &mut self,
         token: u64,
@@ -276,6 +287,27 @@ mod tests {
         );
         ownership.confirm_new_slot(first.token).unwrap();
         assert!(ownership.begin_write("ahu.supply", 9).is_ok());
+    }
+
+    #[test]
+    fn persisted_in_flight_transition_requires_reconciliation_after_restart() {
+        let mut ownership = BacnetPriorityOwnership::default();
+        ownership.reconcile("ahu.supply", Some(8)).unwrap();
+        let transition = ownership.begin_write("ahu.supply", 10).unwrap();
+
+        ownership.require_reconciliation_after_restart();
+
+        assert_eq!(
+            ownership.begin_write("ahu.supply", 11),
+            Err(PriorityTransitionError::PointNeedsReconciliation)
+        );
+        let recovered = ownership
+            .points
+            .get("ahu.supply")
+            .and_then(|point| point.in_flight.as_ref())
+            .unwrap();
+        assert_eq!(recovered.token, transition.token);
+        assert_eq!(recovered.phase, TransitionPhase::ReconciliationRequired);
     }
 
     #[test]
