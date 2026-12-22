@@ -7513,6 +7513,55 @@ pub(crate) mod provisioning_fault_injection_tests {
         }
     }
 
+    struct ProvisioningOnlyAdmission;
+
+    impl DriverAdmissionAuthority for ProvisioningOnlyAdmission {
+        fn approve(
+            &self,
+            prepared: &PreparedWorkerInstance,
+            protocol: &DriverProtocol,
+        ) -> Result<DriverAdmissionApproval, &'static str> {
+            DriverAdmissionGate::evaluate(
+                prepared.spec.id.clone(),
+                protocol.clone(),
+                test_complete_evidence(),
+            )
+            .map_err(|_| "test admission failed")
+        }
+    }
+
+    #[test]
+    fn driver_provisioning_approval_alone_never_authorizes_a_point_write() {
+        let authority = ProvisioningOnlyAdmission;
+        let request = PointCommandAdmissionRequest {
+            command_id: "command-authorization-fail-closed".into(),
+            installation_id: INSTALL.into(),
+            project_id: PROJECT.into(),
+            station_id: STATION.into(),
+            driver_instance_id: INSTANCE.into(),
+            principal_id: "operator-1".into(),
+            worker_id: "worker-1".into(),
+            artifact_id: MANIFEST.into(),
+            worker_session_id: "worker-session-1".into(),
+            generation: 12,
+            fencing_epoch: 7,
+            point_id: "setpoint-1".into(),
+            device_instance: 1001,
+            object_type: 2,
+            object_instance: 1,
+            property_id: 85,
+            bacnet_priority: 8,
+            value: CommandValue::Number(21.5),
+            deadline_ns: 20_000_000,
+            now_ns: 10_000_000,
+        };
+
+        assert_eq!(
+            authority.point_command_admission(&request),
+            Err("point_command_admission_not_configured")
+        );
+    }
+
     struct Lease(Arc<Mutex<Calls>>);
     impl DataPlaneEndpointLease for Lease {
         fn descriptor(&self) -> Value {
