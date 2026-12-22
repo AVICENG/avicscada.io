@@ -608,6 +608,11 @@ mod tests {
     }
 
     #[test]
+    fn event_enrollment_descriptor_slot_matches_niagara_dynamic_folder() {
+        assert_eq!(enrollment(1, 5).descriptor_slot_name(), "eventEnrollment1");
+    }
+
+    #[test]
     fn tables_round_trip_without_collapsing_event_object_families() {
         let mut classes = BacnetNotificationClassTable::default();
         classes.insert(notification_class(5)).unwrap();
