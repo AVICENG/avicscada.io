@@ -658,6 +658,15 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
         Err("station_runtime_bacnet_priority_uncertain_not_implemented")
     }
+
+    /// Clear the fail-closed gate only from a fresh independent Priority_Array observation.
+    fn reconcile_bacnet_priority(
+        &self,
+        _point_id: &str,
+        _observed_owned_priority: Option<u8>,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_bacnet_priority_reconcile_not_implemented")
+    }
 }
 
 /// Dependencies are constructed by the Runtime Host owner thread and never
