@@ -285,18 +285,35 @@ impl From<BacnetServerError> for BacnetObjectLifecycleError {
 /// Resolve a built-in Creator only after Niagara's createEnabled gate.
 /// A missing registration means dynamic creation is unsupported; it must
 /// not fall back to a generic BACnet point descriptor.
-pub fn resolve_creator(
+/// Niagara BObjectHandler checks the standard object-type registry and
+/// createEnabled before allocating an Object Identifier.
+pub fn validate_create_object_type(
     policy: BacnetObjectLifecyclePolicy,
     object_type: u16,
-) -> Result<BacnetObjectCreatorKind, BacnetObjectLifecycleError> {
+) -> Result<(), BacnetObjectLifecycleError> {
     if !is_niagara_known_object_type(object_type) {
         return Err(BacnetObjectLifecycleError::UnknownObjectType);
     }
     if !policy.create_enabled {
         return Err(BacnetObjectLifecycleError::CreateDisabled);
     }
+    Ok(())
+}
+
+/// Resolve the registered BBacnetObjectCreator after Object Identifier selection.
+pub fn resolve_creator_kind(
+    object_type: u16,
+) -> Result<BacnetObjectCreatorKind, BacnetObjectLifecycleError> {
     BacnetObjectCreatorKind::for_object_type(object_type)
         .ok_or(BacnetObjectLifecycleError::UnsupportedCreator)
+}
+
+pub fn resolve_creator(
+    policy: BacnetObjectLifecyclePolicy,
+    object_type: u16,
+) -> Result<BacnetObjectCreatorKind, BacnetObjectLifecycleError> {
+    validate_create_object_type(policy, object_type)?;
+    resolve_creator_kind(object_type)
 }
 
 /// Resolve a built-in Deletor only after Niagara's deleteEnabled gate.
@@ -349,29 +366,56 @@ pub fn next_available_object_id(
 /// Resolve a CreateObject identifier without ever rewriting a peer-selected instance.
 /// An omitted instance uses Niagara's lowest-free allocation; an explicit
 /// instance is accepted only when it is in range and globally absent from Object_List.
+/// Select the requested identifier or Niagara's nextObjectIdentifier result.
+/// Explicit instance range and duplicate checks remain separate because
+/// BObjectHandler resolves the Creator and checks duplicates before createObject()
+/// enforces the maximum instance number.
+pub fn allocate_create_object_id(
+    device: &BacnetServerDevice,
+    object_type: u16,
+    requested_instance: Option<u32>,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    match requested_instance {
+        Some(instance) => Ok(BacnetObjectId {
+            object_type,
+            instance,
+        }),
+        None => next_available_object_id(device, object_type),
+    }
+}
+
+pub fn ensure_create_object_id_available(
+    device: &BacnetServerDevice,
+    id: BacnetObjectId,
+) -> Result<(), BacnetObjectLifecycleError> {
+    if device.object_list().contains(&id) {
+        return Err(BacnetObjectLifecycleError::Model(
+            BacnetServerError::DuplicateObjectId,
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_create_object_id_range(
+    id: BacnetObjectId,
+) -> Result<(), BacnetObjectLifecycleError> {
+    if id.instance > BACNET_MAX_OBJECT_INSTANCE {
+        return Err(BacnetObjectLifecycleError::Model(
+            BacnetServerError::ObjectInstanceOutOfRange,
+        ));
+    }
+    Ok(())
+}
+
 pub fn resolve_create_object_id(
     device: &BacnetServerDevice,
     object_type: u16,
     requested_instance: Option<u32>,
 ) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
-    if let Some(instance) = requested_instance {
-        if instance > BACNET_MAX_OBJECT_INSTANCE {
-            return Err(BacnetObjectLifecycleError::Model(
-                BacnetServerError::ObjectInstanceOutOfRange,
-            ));
-        }
-        let id = BacnetObjectId {
-            object_type,
-            instance,
-        };
-        if device.object_list().contains(&id) {
-            return Err(BacnetObjectLifecycleError::Model(
-                BacnetServerError::DuplicateObjectId,
-            ));
-        }
-        return Ok(id);
-    }
-    next_available_object_id(device, object_type)
+    let id = allocate_create_object_id(device, object_type, requested_instance)?;
+    ensure_create_object_id_available(device, id)?;
+    validate_create_object_id_range(id)?;
+    Ok(id)
 }
 
 /// Typed input supplied by the Station Calendar Manager after it has
