@@ -48,6 +48,18 @@ pub enum BacnetObjectCreatorKind {
     TrendLog,
 }
 
+/// Standard object types known to Niagara 4.7.110.26 objectTypes.xml.
+/// Known types without a registered dynamic Creator still return
+/// dynamicCreationNotSupported rather than unsupportedObjectType.
+pub const fn is_niagara_known_object_type(object_type: u16) -> bool {
+    matches!(
+        object_type,
+        0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17
+            | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 27 | 28 | 29 | 39 | 40 | 41 | 42
+            | 43 | 44 | 45 | 46 | 47 | 48 | 49 | 50 | 53 | 54
+    )
+}
+
 impl BacnetObjectCreatorKind {
     pub const fn object_type(self) -> u16 {
         match self {
@@ -216,6 +228,7 @@ pub struct BacnetObjectLifecycleAuditEvent {
 pub enum BacnetObjectLifecycleError {
     CreateDisabled,
     DeleteDisabled,
+    UnknownObjectType,
     UnsupportedCreator,
     UnknownInitialValueProperty,
     InitialValueNotSupported,
@@ -253,6 +266,9 @@ pub fn resolve_creator(
     policy: BacnetObjectLifecyclePolicy,
     object_type: u16,
 ) -> Result<BacnetObjectCreatorKind, BacnetObjectLifecycleError> {
+    if !is_niagara_known_object_type(object_type) {
+        return Err(BacnetObjectLifecycleError::UnknownObjectType);
+    }
     if !policy.create_enabled {
         return Err(BacnetObjectLifecycleError::CreateDisabled);
     }
