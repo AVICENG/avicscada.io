@@ -737,10 +737,26 @@ impl StationRuntime {
         &mut self,
         path: impl AsRef<std::path::Path>,
     ) -> Result<CommandLedgerRecovery, RuntimeCommandLedgerError> {
-        if self.state != StationRuntimeState::Prepared || self.command_ledger.is_some() {
+        if self.state != StationRuntimeState::Prepared
+            || self.command_ledger.is_some()
+            || self.bacnet_priority_store.is_some()
+        {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
-        let (ledger, recovery) = CommandLedgerStore::open(path, self.station_id.clone())?;
+        let ledger_path = path.as_ref();
+        let priority_path = ledger_path.with_extension("bacnet-priority.wal");
+        let (priority_store, recovered_priority) =
+            BacnetPriorityJournalStore::open(&priority_path, &self.station_id)
+                .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+        let recovered_state = recovered_priority
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+        let (ledger, recovery) = CommandLedgerStore::open(ledger_path, self.station_id.clone())?;
+        if let Some(state) = recovered_state {
+            self.bacnet_priority = state;
+        }
+        self.bacnet_priority_store = Some(priority_store);
         self.command_ledger = Some(ledger);
         Ok(recovery)
     }
