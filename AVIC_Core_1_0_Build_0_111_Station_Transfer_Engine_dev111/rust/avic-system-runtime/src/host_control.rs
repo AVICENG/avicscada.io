@@ -2534,34 +2534,37 @@ fn run_bacnet_point_worker_write_command(
         .and_then(Value::as_str)
         .ok_or("bacnet_write_value_kind_missing")?;
     let readback = payload.get("readback");
+    let priority_slot = payload.get("priority_slot");
     let requested_value = worker_payload
         .get("value")
         .and_then(|value| value.get("value"));
-    let readback_value = readback.and_then(|value| value.get("value"));
     let readback_valid = readback.is_some_and(|value| {
         let actual_kind = value.get("value_type").and_then(Value::as_str);
         let has_value = value.get("value").is_some();
+        let expected_kind = match expected_object.0 {
+            1 | 2 => actual_kind == Some("real"),
+            4 | 5 => actual_kind == Some("boolean"),
+            14 | 19 => actual_kind == Some("enumerated"),
+            _ => false,
+        };
+        has_value && expected_kind
+    });
+    // The commanded slot, not Present_Value, proves that this command owns
+    // the requested priority. A higher-priority writer may determine PV.
+    let priority_slot_matches = priority_slot.is_some_and(|slot| {
+        let actual_kind = slot.get("value_type").and_then(Value::as_str);
+        let actual_value = slot.get("value");
         if value_kind == "null" {
-            let expected_kind = match expected_object.0 {
-                1 | 2 => actual_kind == Some("real"),
-                4 | 5 => actual_kind == Some("boolean"),
-                14 | 19 => actual_kind == Some("enumerated"),
-                _ => false,
-            };
-            has_value && expected_kind
+            actual_kind == Some("null") && actual_value.is_some_and(Value::is_null)
         } else {
-            has_value && actual_kind == Some(value_kind)
+            actual_kind == Some(value_kind)
+                && requested_value
+                    .zip(actual_value)
+                    .is_some_and(|(requested, actual)| {
+                        bacnet_write_readback_matches(value_kind, requested, actual)
+                    })
         }
     });
-    let readback_matches = if value_kind == "null" {
-        true
-    } else {
-        requested_value
-            .zip(readback_value)
-            .is_some_and(|(requested, actual)| {
-                bacnet_write_readback_matches(value_kind, requested, actual)
-            })
-    };
     if payload.get("command_id").and_then(Value::as_str) != Some(command_id)
         || payload.get("reservation_sequence").and_then(Value::as_u64) != Some(reservation_sequence)
         || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
@@ -2571,7 +2574,7 @@ fn run_bacnet_point_worker_write_command(
         || payload.get("priority").and_then(Value::as_u64) != Some(priority)
         || payload.get("acknowledged").and_then(Value::as_bool) != Some(true)
         || !readback_valid
-        || !readback_matches
+        || !priority_slot_matches
         || !matches!(
             payload.get("telemetry_delivery").and_then(Value::as_str),
             Some("ingress_admitted" | "disabled" | "unmapped")
