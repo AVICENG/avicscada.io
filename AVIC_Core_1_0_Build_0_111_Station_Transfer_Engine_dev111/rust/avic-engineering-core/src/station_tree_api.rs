@@ -10,7 +10,8 @@ use crate::bacnet_manager_contract::{
 use crate::project_model::{Application, FbdPage, SystemProject};
 use crate::station_model::{
     validate_station_document, Device, DiscoveryObservation, DriverInstance, Network, Point,
-    BacnetScheduleOrigin, PointOwner, Station, StationDomainDocument, StationModelError,
+    BacnetCalendarOrigin, BacnetScheduleOrigin, PointOwner, Station, StationDomainDocument,
+    StationModelError,
 };
 use crate::tree_api::{
     ConfigState, TreeCapability, TreeError, TreeNode, TreeNodeKind, TreePage, TreeQuery,
@@ -596,9 +597,13 @@ impl TreeIndex {
             for calendar in station.bacnet_calendars.iter().filter(|calendar| {
                 calendar.driver_id == driver.id && calendar.device_id == device.id
             }) {
+                let manager_id = match calendar.origin {
+                    BacnetCalendarOrigin::DeviceImport => "bacnet-schedule-import",
+                    BacnetCalendarOrigin::StationExport => "bacnet-schedule-export",
+                };
                 self.add(make_node(
                     format!("calendar/{}/{}/{}", app.id, station.id, calendar.id),
-                    Some(schedule_manager_id.clone()),
+                    Some(format!("{device_id}/manager/{manager_id}")),
                     TreeNodeKind::Calendar,
                     calendar.name.clone(),
                     false,
@@ -1201,6 +1206,7 @@ mod tests {
         let mut station = station_fixture();
         station.stations[0].bacnet_calendars.push(BacnetCalendar {
             id: "calendar-holidays".into(),
+            origin: BacnetCalendarOrigin::DeviceImport,
             name: "Holiday Calendar".into(),
             revision: 3,
             driver_id: "driver-a".into(),
