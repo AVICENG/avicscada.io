@@ -5492,6 +5492,30 @@ async fn runtime_points(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use serde_json::json;
+    use avic_engineering_core::{
+        engineering_tree_service::EngineeringTreeReadService,
+        project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
+        standard_logic_block_registry,
+        station_model::{
+            Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
+            PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
+            Station, StationDomainDocument, TransportBinding, TransportKind, UnitDimension,
+            STATION_MODEL_SCHEMA_VERSION,
+        },
+        transactional_engineering_store::{
+            EngineeringConfigurationSnapshot, TransactionalEngineeringStore,
+        },
+    };
+    use avic_system_runtime::{
+        station_control_service::{StationMonotonicClock, StationRuntimeControlService},
+        station_runtime::StationRuntime,
+    };
+    use axum::{body::to_bytes, http::Request as HttpRequest};
+    use tempfile::{tempdir, TempDir};
+    use tower::ServiceExt;
+
     #[test]
     fn bacnet_priority_probe_grants_write_only_to_present_value_scalar_binding() {
         use super::{bacnet_import_point_access, BacnetPointImportCandidate};
@@ -5531,29 +5555,6 @@ mod tests {
         );
     }
 
-    use super::*;
-    use serde_json::json;
-    use avic_engineering_core::{
-        engineering_tree_service::EngineeringTreeReadService,
-        project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
-        standard_logic_block_registry,
-        station_model::{
-            Device, DriverInstance, DriverManifest, Network, NetworkKind, Point, PointAccess,
-            PointDirection, PointOwner, PointValueType, ProtocolId, QualitySemantics, ScalarType,
-            Station, StationDomainDocument, TransportBinding, TransportKind, UnitDimension,
-            STATION_MODEL_SCHEMA_VERSION,
-        },
-        transactional_engineering_store::{
-            EngineeringConfigurationSnapshot, TransactionalEngineeringStore,
-        },
-    };
-    use avic_system_runtime::{
-        station_control_service::{StationMonotonicClock, StationRuntimeControlService},
-        station_runtime::StationRuntime,
-    };
-    use axum::{body::to_bytes, http::Request as HttpRequest};
-    use tempfile::{tempdir, TempDir};
-    use tower::ServiceExt;
 
     fn bacnet_import_candidate(array_index: Option<u32>) -> BacnetPointImportCandidate {
         BacnetPointImportCandidate {
