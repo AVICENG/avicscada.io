@@ -266,7 +266,7 @@ pub struct BacnetEventEnrollmentDescriptor {
 
 impl BacnetEventEnrollmentDescriptor {
     pub fn descriptor_slot_name(&self) -> String {
-        format!("eventEnrollment_{}", self.id.instance)
+        format!("eventEnrollment{}", self.id.instance)
     }
 
     pub fn validate(&self) -> Result<(), BacnetEventError> {
