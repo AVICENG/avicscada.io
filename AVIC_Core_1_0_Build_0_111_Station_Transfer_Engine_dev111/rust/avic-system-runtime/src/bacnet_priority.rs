@@ -103,6 +103,8 @@ pub enum PriorityOperation {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PriorityTransition {
     pub token: u64,
+    #[serde(default)]
+    pub command_id: String,
     pub point_id: String,
     pub previous_priority: Option<u8>,
     pub requested_priority: u8,
@@ -134,10 +136,14 @@ impl BacnetPriorityOwnership {
     pub fn begin_write(
         &mut self,
         point_id: &str,
+        command_id: &str,
         requested_priority: u8,
         requested_value: BacnetPriorityWriteValue,
     ) -> Result<PriorityTransition, PriorityTransitionError> {
         if point_id.trim().is_empty() {
+            return Err(PriorityTransitionError::InvalidPoint);
+        }
+        if command_id.trim().is_empty() || command_id.len() > 256 {
             return Err(PriorityTransitionError::InvalidPoint);
         }
         if !(1..=16).contains(&requested_priority) {
@@ -165,6 +171,7 @@ impl BacnetPriorityOwnership {
 
         let transition = PriorityTransition {
             token: self.next_token,
+            command_id: command_id.to_owned(),
             point_id: point_id.to_owned(),
             previous_priority: point.last_write_level,
             requested_priority,
@@ -181,9 +188,13 @@ impl BacnetPriorityOwnership {
     pub fn begin_relinquish(
         &mut self,
         point_id: &str,
+        command_id: &str,
         priority: u8,
     ) -> Result<PriorityTransition, PriorityTransitionError> {
         if point_id.trim().is_empty() {
+            return Err(PriorityTransitionError::InvalidPoint);
+        }
+        if command_id.trim().is_empty() || command_id.len() > 256 {
             return Err(PriorityTransitionError::InvalidPoint);
         }
         if !(1..=16).contains(&priority) {
@@ -208,6 +219,7 @@ impl BacnetPriorityOwnership {
             .ok_or(PriorityTransitionError::TokenExhausted)?;
         let transition = PriorityTransition {
             token: self.next_token,
+            command_id: command_id.to_owned(),
             point_id: point_id.to_owned(),
             previous_priority: Some(priority),
             requested_priority: priority,
@@ -496,7 +508,7 @@ mod tests {
         ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
 
         let started = ownership
-            .begin_write("ahu.supply", 10, write_value("real", json!(27.5)))
+            .begin_write("ahu.supply", "test-command", 10, write_value("real", json!(27.5)))
             .unwrap();
         assert_eq!(started.previous_priority, Some(8));
         assert_eq!(started.phase, TransitionPhase::WriteNewSlot);
@@ -676,7 +688,7 @@ mod tests {
         let mut ownership = BacnetPriorityOwnership::default();
         ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
         assert_eq!(
-            ownership.begin_relinquish("ahu.supply", 10),
+            ownership.begin_relinquish("ahu.supply", "test-command", 10),
             Err(PriorityTransitionError::PriorityNotOwned)
         );
         let started = ownership.begin_relinquish("ahu.supply", 8).unwrap();
