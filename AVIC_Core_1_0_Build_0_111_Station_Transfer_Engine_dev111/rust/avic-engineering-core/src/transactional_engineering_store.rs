@@ -1035,13 +1035,14 @@ impl TransactionalEngineeringStore {
             })?;
         for exported in candidate.export_table.objects.values() {
             if exported.point.station_id != station_id
+                || exported.point.generation != expected_station_generation
                 || !canonical_station
                     .points
                     .iter()
                     .any(|point| point.id == exported.point.point_id)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "BACnet export point binding must resolve to a point owned by this Station"
+                    "BACnet export point binding must match the current Station generation and point"
                         .into(),
                 ));
             }
