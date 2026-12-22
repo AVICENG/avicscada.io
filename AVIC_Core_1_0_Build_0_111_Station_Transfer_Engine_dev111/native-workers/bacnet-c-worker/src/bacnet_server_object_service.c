@@ -277,6 +277,27 @@ static int encode_create_object_outcome(
         return create_object_ack_encode(apdu, invoke_id, &ack);
     }
     if (json_is_string(outcome)
+        && strcmp(json_string_value(outcome), "create_object_error") == 0) {
+        json_t *error_class = json_object_get(response, "error_class");
+        json_t *error_code = json_object_get(response, "error_code");
+        json_t *failed_element = json_object_get(response, "first_failed_element_number");
+        BACNET_CREATE_OBJECT_DATA error = { 0 };
+        if (!json_is_integer(error_class) || !json_is_integer(error_code)
+            || !json_is_integer(failed_element)
+            || json_integer_value(error_class) < 0
+            || json_integer_value(error_class) >= MAX_BACNET_ERROR_CLASS
+            || json_integer_value(error_code) < 0
+            || json_integer_value(error_code) >= MAX_BACNET_ERROR_CODE
+            || json_integer_value(failed_element) < 0
+            || (uint64_t)json_integer_value(failed_element) > UINT32_MAX)
+            return abort_encode_apdu(apdu, invoke_id, ABORT_REASON_OTHER, true);
+        error.error_class = (BACNET_ERROR_CLASS)json_integer_value(error_class);
+        error.error_code = (BACNET_ERROR_CODE)json_integer_value(error_code);
+        error.first_failed_element_number =
+            (BACNET_UNSIGNED_INTEGER)json_integer_value(failed_element);
+        return create_object_error_ack_encode(apdu, invoke_id, &error);
+    }
+    if (json_is_string(outcome)
         && strcmp(json_string_value(outcome), "error") == 0) {
         json_t *error_class = json_object_get(response, "error_class");
         json_t *error_code = json_object_get(response, "error_code");
