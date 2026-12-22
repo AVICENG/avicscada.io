@@ -3053,16 +3053,13 @@ mod tests {
             schedule_default: None,
             present_value: None,
             weekly_schedule: None,
-            exception_count: 1,
-            exception_events: vec![serde_json::json!({
-                "period": {
-                    "kind": "calendar_reference",
-                    "value": {"object_type": 6, "instance": 4}
-                },
-                "time_values": [],
-                "priority": 1
-            })],
-            reference_list: None,
+            exception_count: 0,
+            // Niagara exposes Calendar dependencies through Schedule.referenceList
+            // independently of ExceptionSchedule.period.calendarReference.
+            exception_events: vec![],
+            reference_list: Some(serde_json::json!([
+                {"object_type": 6, "instance": 4}
+            ])),
         });
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
