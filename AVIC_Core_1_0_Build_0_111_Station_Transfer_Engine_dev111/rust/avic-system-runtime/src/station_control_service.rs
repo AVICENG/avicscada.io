@@ -417,6 +417,27 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .ok_or("station_runtime_bacnet_priority_uncertain_missing")
     }
 
+    fn reconcile_bacnet_priority(
+        &self,
+        point_id: &str,
+        observed_owned_priority: Option<u8>,
+    ) -> Result<(), &'static str> {
+        let response = self
+            .client
+            .apply_bacnet_priority_request(
+                BacnetPriorityRequest::Reconcile {
+                    point_id: point_id.to_owned(),
+                    observed_owned_priority,
+                },
+                self.timeout,
+            )
+            .map_err(|_| "station_runtime_bacnet_priority_reconcile_failed")?;
+        if response.is_some() {
+            return Err("station_runtime_bacnet_priority_reconcile_response_invalid");
+        }
+        Ok(())
+    }
+
     fn prepare_binding(
         &self,
         descriptor: BindingDescriptor,
