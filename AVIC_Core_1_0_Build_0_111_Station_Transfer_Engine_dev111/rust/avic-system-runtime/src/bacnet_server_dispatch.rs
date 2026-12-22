@@ -465,6 +465,7 @@ impl BacnetServerRuntimeDispatcher {
         ResolvePlan: FnMut(
                 &BacnetWritePrincipal,
                 &BacnetCreateObjectApduRequest,
+                &[BacnetDecodedCreateObjectInitialValue],
             ) -> Result<BacnetStationObjectCreatePlan, BacnetObjectCreateFailure>
             + Send
             + 'static,
@@ -476,7 +477,21 @@ impl BacnetServerRuntimeDispatcher {
             policy,
             authorize,
             move |candidate, principal, request, creator_policy| {
-                let plan = resolve_plan(principal, request)?;
+                let decoded = request.decode_initial_values().map_err(|failure| {
+                    let error = match request.object_type {
+                        6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
+                        9 => BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+                        15 => BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                        17 => BacnetObjectLifecycleError::ScheduleInvalidDescriptor,
+                        20 => BacnetObjectLifecycleError::TrendLogInvalidDescriptor,
+                        _ => BacnetObjectLifecycleError::UnsupportedCreator,
+                    };
+                    BacnetObjectCreateFailure {
+                        error,
+                        first_failed_element_number: failure.element_number,
+                    }
+                })?;
+                let plan = resolve_plan(principal, request, &decoded)?;
                 if plan.object_type() != request.object_type {
                     return Err(BacnetObjectCreateFailure {
                         error: BacnetObjectLifecycleError::UnsupportedCreator,
