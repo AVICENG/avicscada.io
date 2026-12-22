@@ -6,8 +6,7 @@
  //! admission all fail closed before Host Control can dispatch a Worker write.
 
 use crate::command_admission::{
-    admit_command, AccessLease, ArbitrationSnapshot, CommandOperation, CommandPriority,
-    CommandRequest, CommandValue, PointContract,
+    admit_command, CommandOperation, CommandRequest, CommandValue,
 };
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::host_control::{
@@ -124,11 +123,7 @@ impl DriverAdmissionAuthority for AuditedDriverAdmissionAuthority {
             }
         };
 
-        let operation = if matches!(request.value, CommandValue::Null) {
-            CommandOperation::Relinquish
-        } else {
-            CommandOperation::Write
-        };
+        let operation = operation_for_value(request.value);
         let command = CommandRequest {
             command_id: request.command_id.clone(),
             principal_id: request.principal_id.clone(),
@@ -183,35 +178,22 @@ impl DriverAdmissionAuthority for AuditedDriverAdmissionAuthority {
     }
 }
 
+fn operation_for_value(value: CommandValue) -> CommandOperation {
+    if matches!(value, CommandValue::Null) {
+        CommandOperation::Relinquish
+    } else {
+        CommandOperation::Write
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn null_relinquish_is_not_mistaken_for_a_new_priority_slot_write() {
-        let request = PointCommandAdmissionRequest {
-            command_id: "cmd-1".into(),
-            installation_id: "install-1".into(),
-            project_id: "project-1".into(),
-            station_id: "station-1".into(),
-            driver_instance_id: "bacnet-1".into(),
-            principal_id: "operator-1".into(),
-            worker_id: "worker-1".into(),
-            artifact_id: "artifact-1".into(),
-            worker_session_id: "session-1".into(),
-            generation: 1,
-            fencing_epoch: 1,
-            point_id: "ahu.enable".into(),
-            device_instance: 10,
-            object_type: 14,
-            object_instance: 1,
-            property_id: 85,
-            bacnet_priority: 8,
-            value: CommandValue::Null,
-            deadline_ns: 20,
-            now_ns: 10,
-        };
-        assert_eq!(request.value, CommandValue::Null);
-        assert_eq!(CommandOperation::Relinquish, CommandOperation::Relinquish);
+    fn null_is_relinquish_and_other_values_are_writes() {
+        assert_eq!(operation_for_value(CommandValue::Null), CommandOperation::Relinquish);
+        assert_eq!(operation_for_value(CommandValue::Boolean(true)), CommandOperation::Write);
+        assert_eq!(operation_for_value(CommandValue::Unsigned(2)), CommandOperation::Write);
     }
 }
