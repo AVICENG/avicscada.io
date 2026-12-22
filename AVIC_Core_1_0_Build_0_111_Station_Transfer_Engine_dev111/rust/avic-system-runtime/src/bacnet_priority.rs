@@ -813,22 +813,22 @@ mod tests {
         assert_eq!(recovered.last_write_level("ahu.supply"), Some(8));
 
         let mut interrupted_old_snapshot: BacnetPriorityOwnership = serde_json::from_value(json!({
-                "points": {
-                    "ahu.supply": {
-                        "last_write_level": 8,
-                        "in_flight": {
-                            "token": 5,
-                            "point_id": "ahu.supply",
-                            "previous_priority": 8,
-                            "requested_priority": 10,
-                            "phase": "WriteNewSlot"
-                        },
-                        "needs_reconciliation": false
-                    }
-                },
-                "next_token": 5
-            }))
-            .unwrap();
+            "points": {
+                "ahu.supply": {
+                    "last_write_level": 8,
+                    "in_flight": {
+                        "token": 5,
+                        "point_id": "ahu.supply",
+                        "previous_priority": 8,
+                        "requested_priority": 10,
+                        "phase": "WriteNewSlot"
+                    },
+                    "needs_reconciliation": false
+                }
+            },
+            "next_token": 5
+        }))
+        .unwrap();
         interrupted_old_snapshot.require_reconciliation_after_restart();
         let pending = interrupted_old_snapshot
             .pending_transition("ahu.supply")
@@ -848,8 +848,12 @@ mod tests {
         assert!(
             write_value("enumerated", json!(3)).matches_slot(&slot("enumerated", json!(3)))
         );
-        assert!(write_value("signed", json!(-2)).matches_slot(&slot("signed", json!(-2))));
-        assert!(write_value("null", Value::Null).matches_slot(&slot("null", Value::Null)));
+        assert!(
+            write_value("signed", json!(-2)).matches_slot(&slot("signed", json!(-2)))
+        );
+        assert!(
+            write_value("null", Value::Null).matches_slot(&slot("null", Value::Null))
+        );
         assert!(
             !write_value("real", json!(27.5)).matches_slot(&slot("enumerated", json!(27)))
         );
