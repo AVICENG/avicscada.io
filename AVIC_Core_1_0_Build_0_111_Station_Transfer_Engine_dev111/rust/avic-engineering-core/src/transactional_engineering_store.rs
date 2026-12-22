@@ -147,6 +147,25 @@ pub struct BacnetScheduleAcceptance {
     pub schedule: BacnetSchedule,
 }
 
+/// Revision-fenced deletion of a Station-owned BACnet Schedule or Calendar.
+/// The object is addressed by its configured Device and protocol Object Identifier,
+/// never by a peer-controlled component path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetScheduleCalendarDeletion {
+    pub project_id: String,
+    pub application_id: String,
+    pub station_id: String,
+    pub driver_id: String,
+    pub device_id: String,
+    pub device_instance: u32,
+    pub object_type: u16,
+    pub object_instance: u32,
+    pub expected_generation: String,
+    pub expected_application_revision: u64,
+    pub expected_document_revision: u64,
+    pub expected_station_revision: u64,
+}
+
 /// One atomic Schedule/Calendar Learn promotion. Calendar references are
 /// validated against the union of existing and incoming Calendars before any
 /// Station revision is advanced.
@@ -531,6 +550,163 @@ impl TransactionalEngineeringStore {
             actor,
             registry,
         )
+    }
+
+    /// Delete one Station-owned Schedule (17) or Calendar (6) and publish
+    /// the complete engineering snapshot atomically. Calendar deletion is
+    /// refused while any Station Schedule exception references that Calendar.
+    pub fn delete_bacnet_schedule_calendar(
+        &self,
+        transaction_id: &str,
+        request: &BacnetScheduleCalendarDeletion,
+        actor: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if actor.trim().is_empty()
+            || transaction_id.trim().is_empty()
+            || !matches!(request.object_type, 6 | 17)
+            || request.object_instance > 4_194_302
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid BACnet Schedule/Calendar deletion request".into(),
+            ));
+        }
+        let (generation, mut snapshot, _) = self.load_current(registry)?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "no committed engineering generation".into(),
+            )
+        })?;
+        if generation != request.expected_generation || snapshot.project.id != request.project_id {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion generation or project scope conflict".into(),
+            ));
+        }
+        let application = snapshot.project.applications.iter()
+            .find(|item| item.id == request.application_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion application not found".into()
+            ))?;
+        if application.revision != request.expected_application_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion application revision conflict".into(),
+            ));
+        }
+        let document = snapshot.stations.iter_mut()
+            .find(|item| item.application_id == request.application_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion Station document not found".into()
+            ))?;
+        if document.project_id != request.project_id
+            || document.revision != request.expected_document_revision
+            || document.application_revision != request.expected_application_revision
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion Station document scope or revision conflict".into(),
+            ));
+        }
+        let station = document.stations.iter_mut()
+            .find(|item| item.id == request.station_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion Station not found".into()
+            ))?;
+        if station.revision != request.expected_station_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion Station revision conflict".into(),
+            ));
+        }
+        let driver = station.networks.iter().flat_map(|network| network.drivers.iter())
+            .find(|item| item.id == request.driver_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion driver does not belong to Station".into()
+            ))?;
+        let manifest = document.driver_catalog.iter()
+            .find(|item| item.id == driver.manifest_id && item.version == driver.manifest_version)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion driver manifest not found".into()
+            ))?;
+        if manifest.protocol.0 != "bacnet" {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion requires a BACnet driver".into()
+            ));
+        }
+        let device = driver.devices.iter().find(|item| item.id == request.device_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion Device does not belong to selected driver".into()
+            ))?;
+        let configured_instance = bacnet_device_instance_from_protocol_address(&device.protocol_address)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "configured BACnet Device Instance is invalid".into()
+            ))?;
+        if configured_instance != request.device_instance {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet object deletion Device Instance mismatch".into()
+            ));
+        }
+
+        let removed = match request.object_type {
+            6 => {
+                let referenced = station.bacnet_schedules.iter().any(|schedule| {
+                    schedule.driver_id == request.driver_id
+                        && schedule.device_id == request.device_id
+                        && schedule.exception_events.iter().any(|event| {
+                            event.get("period").is_some_and(|period| {
+                                period.get("kind").and_then(serde_json::Value::as_str)
+                                    == Some("calendar_reference")
+                                    && period.to_string().contains(&request.object_instance.to_string())
+                            })
+                        })
+                });
+                if referenced {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "Calendar is referenced by a Schedule exception and cannot be deleted".into()
+                    ));
+                }
+                let before = station.bacnet_calendars.len();
+                station.bacnet_calendars.retain(|item| {
+                    !(item.driver_id == request.driver_id
+                        && item.device_id == request.device_id
+                        && item.device_instance == request.device_instance
+                        && item.object_instance == request.object_instance)
+                });
+                station.bacnet_calendars.len() != before
+            }
+            17 => {
+                let before = station.bacnet_schedules.len();
+                station.bacnet_schedules.retain(|item| {
+                    !(item.driver_id == request.driver_id
+                        && item.device_id == request.device_id
+                        && item.device_instance == request.device_instance
+                        && item.object_instance == request.object_instance)
+                });
+                station.bacnet_schedules.len() != before
+            }
+            _ => false,
+        };
+        if !removed {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Schedule/Calendar object not found in the selected Station Device".into()
+            ));
+        }
+        let expected_document_revision = document.revision.checked_add(1)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station document revision exhausted".into()
+            ))?;
+        let expected_station_revision = station.revision.checked_add(1)
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station revision exhausted".into()
+            ))?;
+        validate_station_write(
+            document,
+            &StationWritePrecondition {
+                project_id: request.project_id.clone(),
+                application_id: request.application_id.clone(),
+                station_id: request.station_id.clone(),
+                expected_application_revision: request.expected_application_revision,
+                expected_document_revision: request.expected_document_revision,
+                expected_station_revision: request.expected_station_revision,
+            },
+        ).map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+        self.commit(transaction_id, Some(&generation), &snapshot, actor, registry)
     }
 
     /// Import a selected Schedule after its complete detail page has been
