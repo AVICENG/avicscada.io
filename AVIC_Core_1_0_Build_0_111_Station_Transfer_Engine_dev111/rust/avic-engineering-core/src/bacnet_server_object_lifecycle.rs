@@ -641,7 +641,7 @@ mod tests {
             resolve_create_object_id(&device, 6, Some(77)),
             Ok(BacnetObjectId {
                 object_type: 6,
-                instance: 77
+                instance: 77,
             })
         );
     }
@@ -823,7 +823,7 @@ mod tests {
             calendar,
             BacnetObjectId {
                 object_type: 6,
-                instance: 34
+                instance: 34,
             }
         );
 
@@ -845,7 +845,7 @@ mod tests {
             schedule,
             BacnetObjectId {
                 object_type: 17,
-                instance: 35
+                instance: 35,
             }
         );
 
@@ -857,7 +857,7 @@ mod tests {
             notification_class,
             BacnetObjectId {
                 object_type: 15,
-                instance: 31
+                instance: 31,
             }
         );
 
@@ -870,7 +870,7 @@ mod tests {
             enrollment,
             BacnetObjectId {
                 object_type: 9,
-                instance: 32
+                instance: 32,
             }
         );
 
@@ -881,7 +881,7 @@ mod tests {
             trend_log,
             BacnetObjectId {
                 object_type: 20,
-                instance: 33
+                instance: 33,
             }
         );
 
