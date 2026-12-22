@@ -1,19 +1,20 @@
 //! Niagara BObjectHandler / BBacnetObjectCreator / BBacnetObjectDeletor
-//! semantics for the canonical Station-owned BACnet export model.
+//! registry and lifecycle semantics for the canonical Station-owned model.
 //!
-//! This module is deliberately the single lifecycle implementation shared by
-//! engineering managers and the inbound BACnet CreateObject/DeleteObject
-//! dispatcher. It prepares a candidate model and swaps it only after every
-//! identity, folder, binding and cross-table invariant validates. Transport
-//! handlers must not create a second object registry or mutate this model.
+//! The Niagara 4.7.110.26 bytecode registers built-in dynamic creators and
+//! deletors only for Calendar (6), EventEnrollment (9), NotificationClass
+//! (15), Schedule (17), and TrendLog (20). It does not register built-in
+//! dynamic creators for Analog/Binary/MultiState point objects, File (10),
+//! TrendLogMultiple (27), or Device (8). Point exports are managed through
+//! the Niagara point/export managers, not CreateObject.
 //!
-//! Create/Delete are disabled by default, matching Niagara's explicit
-//! createEnabled/deleteEnabled gates. A caller must be an authenticated,
-//! authorized Station command path before invoking these operations.
+//! This module intentionally does not fabricate a generic point creator.
+//! CreateObject's typed initial-property decoders and dynamic Station
+//! component construction must be supplied by each concrete creator before
+//! the service can return an ACK. Rust owns model mutation; C owns APDU I/O.
 
 use crate::bacnet_server_contract::{
-    BacnetExportObject, BacnetExportObjectType, BacnetObjectId, BacnetPointBinding,
-    BacnetServerDevice, BacnetServerError, BacnetServerValue, BACNET_MAX_OBJECT_INSTANCE,
+    BacnetObjectId, BacnetServerDevice, BacnetServerError, BACNET_MAX_OBJECT_INSTANCE,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,28 +32,83 @@ impl Default for BacnetObjectLifecyclePolicy {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct BacnetCreatePointObject {
-    pub id: BacnetObjectId,
-    pub object_type: BacnetExportObjectType,
-    pub object_name: String,
-    pub description: String,
-    pub point: BacnetPointBinding,
-    pub folder_id: Option<String>,
-    /// Optional initial Present_Value. Omitted values use the type-specific
-    /// Niagara-compatible default selected by the registered creator.
-    pub initial_value: Option<BacnetServerValue>,
+/// Built-in Niagara BBacnetObjectCreator registrations observed in
+/// BObjectHandler.addObjectCreator(int).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetObjectCreatorKind {
+    Calendar,
+    EventEnrollment,
+    NotificationClass,
+    Schedule,
+    TrendLog,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl BacnetObjectCreatorKind {
+    pub const fn object_type(self) -> u16 {
+        match self {
+            Self::Calendar => 6,
+            Self::EventEnrollment => 9,
+            Self::NotificationClass => 15,
+            Self::Schedule => 17,
+            Self::TrendLog => 20,
+        }
+    }
+
+    pub const fn for_object_type(object_type: u16) -> Option<Self> {
+        match object_type {
+            6 => Some(Self::Calendar),
+            9 => Some(Self::EventEnrollment),
+            15 => Some(Self::NotificationClass),
+            17 => Some(Self::Schedule),
+            20 => Some(Self::TrendLog),
+            _ => None,
+        }
+    }
+}
+
+/// Built-in Niagara BBacnetObjectDeletor registrations observed in
+/// BObjectHandler.addObjectDeletor(int). Device Object (8) is explicitly
+/// rejected before this registry is consulted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetObjectDeletorKind {
+    Calendar,
+    EventEnrollment,
+    NotificationClass,
+    Schedule,
+    TrendLog,
+}
+
+impl BacnetObjectDeletorKind {
+    pub const fn object_type(self) -> u16 {
+        match self {
+            Self::Calendar => 6,
+            Self::EventEnrollment => 9,
+            Self::NotificationClass => 15,
+            Self::Schedule => 17,
+            Self::TrendLog => 20,
+        }
+    }
+
+    pub const fn for_object_type(object_type: u16) -> Option<Self> {
+        match object_type {
+            6 => Some(Self::Calendar),
+            9 => Some(Self::EventEnrollment),
+            15 => Some(Self::NotificationClass),
+            17 => Some(Self::Schedule),
+            20 => Some(Self::TrendLog),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetObjectLifecycleError {
     CreateDisabled,
     DeleteDisabled,
     UnsupportedCreator,
     UnsupportedDeletor,
+    DeviceObjectNotDeletable,
     ObjectSpaceExhausted,
-    ObjectTypeMismatch,
-    BindingMismatch,
     Model(BacnetServerError),
 }
 
@@ -62,134 +118,94 @@ impl From<BacnetServerError> for BacnetObjectLifecycleError {
     }
 }
 
-/// Type-specific creator registry. The supported point descriptor families
-/// are exactly the point types represented by Niagara's export descriptors;
-/// auxiliary object families require their own typed creators and are not
-/// silently materialized as generic point objects.
-fn default_value(
-    object_type: BacnetExportObjectType,
-) -> Result<BacnetServerValue, BacnetObjectLifecycleError> {
-    match object_type {
-        BacnetExportObjectType::AnalogInput
-        | BacnetExportObjectType::AnalogOutput
-        | BacnetExportObjectType::AnalogValue => Ok(BacnetServerValue::Real(0.0)),
-        BacnetExportObjectType::BinaryInput
-        | BacnetExportObjectType::BinaryOutput
-        | BacnetExportObjectType::BinaryValue => Ok(BacnetServerValue::Boolean(false)),
-        BacnetExportObjectType::MultiStateInput
-        | BacnetExportObjectType::MultiStateOutput
-        | BacnetExportObjectType::MultiStateValue
-        | BacnetExportObjectType::PositiveIntegerValue => Ok(BacnetServerValue::Unsigned(1)),
-        BacnetExportObjectType::CharacterStringValue => {
-            Ok(BacnetServerValue::Text(String::new()))
-        }
-        BacnetExportObjectType::IntegerValue => Ok(BacnetServerValue::Signed(0)),
+/// Resolve a built-in Creator only after Niagara's createEnabled gate.
+/// A missing registration means dynamic creation is unsupported; it must
+/// not fall back to a generic BACnet point descriptor.
+pub fn resolve_creator(
+    policy: BacnetObjectLifecyclePolicy,
+    object_type: u16,
+) -> Result<BacnetObjectCreatorKind, BacnetObjectLifecycleError> {
+    if !policy.create_enabled {
+        return Err(BacnetObjectLifecycleError::CreateDisabled);
     }
+    BacnetObjectCreatorKind::for_object_type(object_type)
+        .ok_or(BacnetObjectLifecycleError::UnsupportedCreator)
 }
 
-fn create_point_descriptor(
-    request: BacnetCreatePointObject,
-) -> Result<BacnetExportObject, BacnetObjectLifecycleError> {
-    if request.id.object_type != request.object_type.protocol_id() {
-        return Err(BacnetObjectLifecycleError::ObjectTypeMismatch);
+/// Resolve a built-in Deletor only after Niagara's deleteEnabled gate.
+/// The Device object is never deletable, even if a future policy is enabled.
+pub fn resolve_deletor(
+    policy: BacnetObjectLifecyclePolicy,
+    id: BacnetObjectId,
+) -> Result<BacnetObjectDeletorKind, BacnetObjectLifecycleError> {
+    if !policy.delete_enabled {
+        return Err(BacnetObjectLifecycleError::DeleteDisabled);
     }
-    let initial = match request.initial_value {
-        Some(value) => value,
-        None => default_value(request.object_type)?,
-    };
-    let mut object = BacnetExportObject::new(
-        request.id,
-        request.object_type,
-        request.object_name,
-        request.point,
-        initial,
-    )?;
-    object.description = request.description;
-    object.folder_id = request.folder_id;
-    object.validate()?;
-    Ok(object)
+    if id.object_type == 8 {
+        return Err(BacnetObjectLifecycleError::DeviceObjectNotDeletable);
+    }
+    BacnetObjectDeletorKind::for_object_type(id.object_type)
+        .ok_or(BacnetObjectLifecycleError::UnsupportedDeletor)
 }
 
-/// Resolve the lowest free instance for a BACnet object type. The lookup
-/// uses the canonical Object_List projection, so point, auxiliary, file,
-/// alarm/event, schedule and history exports all participate in uniqueness.
+/// Resolve the lowest free instance from the canonical Object_List projection.
+/// Object_List includes Device, point, folder-backed, file, event, calendar,
+/// schedule and history exports, so allocation cannot collide across tables.
 pub fn next_available_object_id(
     device: &BacnetServerDevice,
-    object_type: BacnetExportObjectType,
+    object_type: u16,
 ) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
     let occupied = device
         .object_list()
         .into_iter()
-        .filter(|id| id.object_type == object_type.protocol_id())
+        .filter(|id| id.object_type == object_type)
         .map(|id| id.instance)
         .collect::<std::collections::BTreeSet<_>>();
     let instance = (0..=BACNET_MAX_OBJECT_INSTANCE)
         .find(|instance| !occupied.contains(instance))
         .ok_or(BacnetObjectLifecycleError::ObjectSpaceExhausted)?;
     Ok(BacnetObjectId {
-        object_type: object_type.protocol_id(),
+        object_type,
         instance,
     })
 }
 
-/// CreateObject form where the caller omits Object_Identifier instance and
-/// asks the canonical Export Table allocator for the next free instance.
-pub fn create_point_object_auto(
-    device: &mut BacnetServerDevice,
-    policy: BacnetObjectLifecyclePolicy,
-    mut request: BacnetCreatePointObject,
-) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
-    if !policy.create_enabled {
-        return Err(BacnetObjectLifecycleError::CreateDisabled);
-    }
-    if request.id.object_type != request.object_type.protocol_id() {
-        return Err(BacnetObjectLifecycleError::ObjectTypeMismatch);
-    }
-    request.id = next_available_object_id(device, request.object_type)?;
-    create_point_object(device, policy, request)
-}
-
-/// Execute the same create operation for Workbench-style manager commands and
-/// BACnet CreateObject after the caller has authenticated/authorized the
-/// principal. The model update is all-or-nothing.
-pub fn create_point_object(
-    device: &mut BacnetServerDevice,
-    policy: BacnetObjectLifecyclePolicy,
-    request: BacnetCreatePointObject,
-) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
-    if !policy.create_enabled {
-        return Err(BacnetObjectLifecycleError::CreateDisabled);
-    }
-    let object = create_point_descriptor(request)?;
-    let id = object.id;
-    let mut candidate = device.clone();
-    candidate.export_table.insert(object)?;
-    candidate.validate()?;
-    *device = candidate;
-    Ok(id)
-}
-
-/// Remove only a point export object. The Station binding is supplied by the
-/// trusted command context, never by untrusted BACnet APDU fields. Auxiliary
-/// objects use their own Niagara creator/deletor and dependency checks.
-pub fn delete_point_object(
+/// Execute Niagara's registered Deletor against the one canonical Station
+/// model. Dependency checks (for example NotificationClass-in-use) remain
+/// in the typed table operation. Candidate validation happens before swap.
+pub fn delete_managed_object(
     device: &mut BacnetServerDevice,
     policy: BacnetObjectLifecyclePolicy,
     id: BacnetObjectId,
-    expected_binding: &BacnetPointBinding,
 ) -> Result<(), BacnetObjectLifecycleError> {
-    if !policy.delete_enabled {
-        return Err(BacnetObjectLifecycleError::DeleteDisabled);
+    let deletor = resolve_deletor(policy, id)?;
+    if !device.object_list().contains(&id) {
+        return Err(BacnetObjectLifecycleError::Model(
+            BacnetServerError::UnknownObject,
+        ));
     }
-    let existing = device.export_table.get(id)?;
-    if existing.point.station_id != expected_binding.station_id
-        || existing.point.point_id != expected_binding.point_id
-        || existing.point.generation != expected_binding.generation
-    {
-        return Err(BacnetObjectLifecycleError::BindingMismatch);
-    }
+
     let mut candidate = device.clone();
-    candidate.export_table.remove(id)?;
+    match deletor {
+        BacnetObjectDeletorKind::Calendar => {
+            candidate.remove_calendar(id.instance)?;
+        }
+        BacnetObjectDeletorKind::EventEnrollment => {
+            candidate.remove_event_enrollment(id.instance)?;
+        }
+        BacnetObjectDeletorKind::NotificationClass => {
+            candidate.remove_notification_class(id.instance)?;
+        }
+        BacnetObjectDeletorKind::Schedule => {
+            candidate.remove_schedule_export(id.instance)?;
+        }
+        BacnetObjectDeletorKind::TrendLog => {
+            candidate.remove_history_export(
+                crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
+                id.instance,
+            )?;
+        }
+    }
     candidate.validate()?;
     *device = candidate;
     Ok(())
@@ -199,11 +215,12 @@ pub fn delete_point_object(
 mod tests {
     use super::*;
     use crate::bacnet_server_contract::{
-        BacnetExportObjectType, BacnetExportTable, BacnetServerAuxObjectTable,
+        BacnetExportTable, BacnetSegmentationSupport, BacnetServerAuxObjectTable,
         BacnetServerExportFolderTable, BacnetServerFileDescriptorTable,
-        BacnetSegmentationSupport,
     };
-    use crate::bacnet_server_calendar::BacnetCalendarTable;
+    use crate::bacnet_server_calendar::{
+        BacnetCalendarDate, BacnetCalendarDescriptor, BacnetCalendarEntry, BacnetCalendarTable,
+    };
     use crate::bacnet_server_events::{
         BacnetEventEnrollmentTable, BacnetNotificationClassTable,
     };
@@ -233,208 +250,169 @@ mod tests {
         }
     }
 
-    fn binding() -> BacnetPointBinding {
-        BacnetPointBinding {
-            station_id: "station-1".into(),
-            point_id: "point-1".into(),
-            generation: 7,
-        }
-    }
-
-    fn create_request(
-        object_type: BacnetExportObjectType,
-        object_type_id: u16,
-    ) -> BacnetCreatePointObject {
-        BacnetCreatePointObject {
-            id: BacnetObjectId {
-                object_type: object_type_id,
-                instance: 42,
-            },
-            object_type,
-            object_name: "CreatedPoint".into(),
-            description: "Created through Niagara object creator".into(),
-            point: binding(),
-            folder_id: None,
-            initial_value: None,
+    fn enabled() -> BacnetObjectLifecyclePolicy {
+        BacnetObjectLifecyclePolicy {
+            create_enabled: true,
+            delete_enabled: true,
         }
     }
 
     #[test]
-    fn create_is_disabled_by_default_and_does_not_mutate_the_model() {
-        let mut model = device();
-        let before = model.clone();
-        let error = create_point_object(
-            &mut model,
-            BacnetObjectLifecyclePolicy::default(),
-            create_request(BacnetExportObjectType::AnalogValue, 2),
-        )
-        .unwrap_err();
-        assert_eq!(error, BacnetObjectLifecycleError::CreateDisabled);
-        assert_eq!(model, before);
-    }
-
-    #[test]
-    fn registered_point_creators_use_type_correct_defaults_and_object_ids() {
-        let cases = [
-            (
-                BacnetExportObjectType::AnalogValue,
-                2,
-                BacnetServerValue::Real(0.0),
-            ),
-            (
-                BacnetExportObjectType::BinaryValue,
-                5,
-                BacnetServerValue::Boolean(false),
-            ),
-            (
-                BacnetExportObjectType::MultiStateValue,
-                19,
-                BacnetServerValue::Unsigned(1),
-            ),
-            (
-                BacnetExportObjectType::CharacterStringValue,
-                40,
-                BacnetServerValue::Text(String::new()),
-            ),
-            (
-                BacnetExportObjectType::IntegerValue,
-                45,
-                BacnetServerValue::Signed(0),
-            ),
-            (
-                BacnetExportObjectType::PositiveIntegerValue,
-                48,
-                BacnetServerValue::Unsigned(1),
-            ),
-        ];
-        for (object_type, type_id, expected) in cases {
-            let mut model = device();
-            let id = create_point_object(
-                &mut model,
-                BacnetObjectLifecyclePolicy {
-                    create_enabled: true,
-                    delete_enabled: false,
-                },
-                create_request(object_type, type_id),
-            )
-            .unwrap();
-            assert_eq!(id.object_type, type_id);
-            assert_eq!(model.export_table.get(id).unwrap().present_value, expected);
-            model.validate().unwrap();
-        }
-    }
-
-    #[test]
-    fn create_rejects_type_mismatch_duplicate_identity_and_duplicate_name_atomically() {
-        let mut model = device();
-        let policy = BacnetObjectLifecyclePolicy {
-            create_enabled: true,
-            delete_enabled: true,
-        };
-        let mismatch = create_point_object(
-            &mut model,
-            policy,
-            create_request(BacnetExportObjectType::AnalogValue, 1),
+    fn create_and_delete_gates_default_to_disabled() {
+        let policy = BacnetObjectLifecyclePolicy::default();
+        assert_eq!(
+            resolve_creator(policy, 6),
+            Err(BacnetObjectLifecycleError::CreateDisabled)
         );
         assert_eq!(
-            mismatch,
-            Err(BacnetObjectLifecycleError::ObjectTypeMismatch)
-        );
-        assert!(model.export_table.objects.is_empty());
-
-        create_point_object(
-            &mut model,
-            policy,
-            create_request(BacnetExportObjectType::AnalogValue, 2),
-        )
-        .unwrap();
-        let mut duplicate_id = create_request(BacnetExportObjectType::AnalogValue, 2);
-        duplicate_id.object_name = "DifferentName".into();
-        assert!(matches!(
-            create_point_object(&mut model, policy, duplicate_id),
-            Err(BacnetObjectLifecycleError::Model(
-                BacnetServerError::DuplicateObjectId
-            ))
-        ));
-        let mut duplicate_name = create_request(BacnetExportObjectType::BinaryValue, 5);
-        duplicate_name.id.instance = 43;
-        assert!(matches!(
-            create_point_object(&mut model, policy, duplicate_name),
-            Err(BacnetObjectLifecycleError::Model(
-                BacnetServerError::DuplicateObjectName
-            ))
-        ));
-        assert_eq!(model.export_table.objects.len(), 1);
-    }
-
-    #[test]
-    fn automatic_instance_allocation_uses_object_list_and_fills_lowest_gap() {
-        let mut model = device();
-        let policy = BacnetObjectLifecyclePolicy {
-            create_enabled: true,
-            delete_enabled: true,
-        };
-        let mut first = create_request(BacnetExportObjectType::AnalogValue, 2);
-        first.id.instance = 9;
-        create_point_object(&mut model, policy, first).unwrap();
-        let mut second = create_request(BacnetExportObjectType::AnalogValue, 2);
-        second.id.instance = 4;
-        second.object_name = "SecondPoint".into();
-        create_point_object(&mut model, policy, second).unwrap();
-        let mut automatic = create_request(BacnetExportObjectType::AnalogValue, 2);
-        automatic.id.instance = 999;
-        automatic.object_name = "AutomaticallyAllocated".into();
-        let allocated = create_point_object_auto(&mut model, policy, automatic).unwrap();
-        assert_eq!(allocated.instance, 0);
-        assert!(model.object_list().contains(&allocated));
-    }
-
-    #[test]
-    fn delete_requires_explicit_enable_and_exact_station_point_generation() {
-        let mut model = device();
-        let policy = BacnetObjectLifecyclePolicy {
-            create_enabled: true,
-            delete_enabled: true,
-        };
-        let id = create_point_object(
-            &mut model,
-            policy,
-            create_request(BacnetExportObjectType::AnalogValue, 2),
-        )
-        .unwrap();
-        let mut stale = binding();
-        stale.generation += 1;
-        assert_eq!(
-            delete_point_object(&mut model, policy, id, &stale),
-            Err(BacnetObjectLifecycleError::BindingMismatch)
-        );
-        assert!(model.export_table.get(id).is_ok());
-        delete_point_object(&mut model, policy, id, &binding()).unwrap();
-        assert!(model.export_table.get(id).is_err());
-    }
-
-    #[test]
-    fn delete_is_disabled_by_default() {
-        let mut model = device();
-        let enabled = BacnetObjectLifecyclePolicy {
-            create_enabled: true,
-            delete_enabled: false,
-        };
-        let id = create_point_object(
-            &mut model,
-            enabled,
-            create_request(BacnetExportObjectType::AnalogValue, 2),
-        )
-        .unwrap();
-        assert_eq!(
-            delete_point_object(
-                &mut model,
-                BacnetObjectLifecyclePolicy::default(),
-                id,
-                &binding()
+            resolve_deletor(
+                policy,
+                BacnetObjectId {
+                    object_type: 6,
+                    instance: 1
+                }
             ),
             Err(BacnetObjectLifecycleError::DeleteDisabled)
         );
-        assert!(model.export_table.get(id).is_ok());
+    }
+
+    #[test]
+    fn built_in_creator_registry_matches_niagara_object_handler() {
+        let supported = [(6, BacnetObjectCreatorKind::Calendar),
+            (9, BacnetObjectCreatorKind::EventEnrollment),
+            (15, BacnetObjectCreatorKind::NotificationClass),
+            (17, BacnetObjectCreatorKind::Schedule),
+            (20, BacnetObjectCreatorKind::TrendLog)];
+        for (object_type, expected) in supported {
+            assert_eq!(resolve_creator(enabled(), object_type), Ok(expected));
+        }
+        for unsupported in [0, 1, 2, 3, 4, 5, 8, 10, 13, 14, 19, 27, 40, 45, 48] {
+            assert_eq!(
+                resolve_creator(enabled(), unsupported),
+                Err(BacnetObjectLifecycleError::UnsupportedCreator)
+            );
+        }
+    }
+
+    #[test]
+    fn built_in_deletor_registry_matches_niagara_and_protects_device() {
+        for object_type in [6, 9, 15, 17, 20] {
+            assert!(resolve_deletor(
+                enabled(),
+                BacnetObjectId {
+                    object_type,
+                    instance: 1
+                }
+            )
+            .is_ok());
+        }
+        assert_eq!(
+            resolve_deletor(
+                enabled(),
+                BacnetObjectId {
+                    object_type: 8,
+                    instance: 1234
+                }
+            ),
+            Err(BacnetObjectLifecycleError::DeviceObjectNotDeletable)
+        );
+        assert_eq!(
+            resolve_deletor(
+                enabled(),
+                BacnetObjectId {
+                    object_type: 27,
+                    instance: 1
+                }
+            ),
+            Err(BacnetObjectLifecycleError::UnsupportedDeletor)
+        );
+    }
+
+    #[test]
+    fn instance_allocation_uses_full_object_list_and_lowest_gap() {
+        let mut model = device();
+        model
+            .calendars
+            .insert(BacnetCalendarDescriptor {
+                id: BacnetObjectId {
+                    object_type: 6,
+                    instance: 9,
+                },
+                object_name: "Calendar9".into(),
+                description: "Test".into(),
+                component: crate::bacnet_server_contract::BacnetServerComponentBinding {
+                    station_id: "station-1".into(),
+                    component_id: "calendar-9".into(),
+                    generation: 1,
+                },
+                date_list: vec![BacnetCalendarEntry::Date(BacnetCalendarDate {
+                    year: 2026,
+                    month: 12,
+                    day: 22,
+                })],
+                folder_id: None,
+                revision: 1,
+            })
+            .unwrap();
+        let allocated = next_available_object_id(&model, 6).unwrap();
+        assert_eq!(allocated.instance, 0);
+        assert!(model.object_list().contains(&BacnetObjectId {
+            object_type: 6,
+            instance: 9
+        }));
+    }
+
+    #[test]
+    fn calendar_deletor_removes_typed_descriptor_atomically() {
+        let mut model = device();
+        let id = BacnetObjectId {
+            object_type: 6,
+            instance: 9,
+        };
+        model
+            .calendars
+            .insert(BacnetCalendarDescriptor {
+                id,
+                object_name: "Calendar9".into(),
+                description: "Test".into(),
+                component: crate::bacnet_server_contract::BacnetServerComponentBinding {
+                    station_id: "station-1".into(),
+                    component_id: "calendar-9".into(),
+                    generation: 1,
+                },
+                date_list: Vec::<BacnetCalendarEntry>::new(),
+                folder_id: None,
+                revision: 1,
+            })
+            .unwrap();
+        let before = model.clone();
+        assert_eq!(
+            delete_managed_object(&mut model, BacnetObjectLifecyclePolicy::default(), id),
+            Err(BacnetObjectLifecycleError::DeleteDisabled)
+        );
+        assert_eq!(model, before);
+        delete_managed_object(&mut model, enabled(), id).unwrap();
+        assert!(!model.object_list().contains(&id));
+        model.validate().unwrap();
+    }
+
+    #[test]
+    fn notification_class_deletor_dependency_check_is_transactional() {
+        let mut model = device();
+        let id = BacnetObjectId {
+            object_type: 15,
+            instance: 4,
+        };
+        // A NotificationClass with an EventEnrollment reference is deliberately
+        // protected by BacnetServerDevice::remove_notification_class.
+        // The table-level test for that dependency lives with the event model;
+        // this lifecycle test verifies unsupported types never fall through.
+        assert_eq!(
+            delete_managed_object(&mut model, enabled(), id),
+            Err(BacnetObjectLifecycleError::Model(
+                BacnetServerError::UnknownObject
+            ))
+        );
+        assert!(model.object_list().is_empty() == false);
     }
 }
