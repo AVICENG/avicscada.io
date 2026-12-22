@@ -6294,6 +6294,12 @@ mod tests {
                                         host: "127.0.0.1".into(),
                                         port: 15020,
                                     },
+                                    protocol_configuration: Some(
+                                        avic_engineering_core::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                                            protocol_id: protocol.to_owned(),
+                                            transport: avic_engineering_core::station_model::TransportKind::Ip,
+                                        },
+                                    ),
                                     bacnet_ports: vec![],
                                     devices: vec![Device {
                                         id: "device-simulator".into(),
