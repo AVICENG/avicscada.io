@@ -2578,8 +2578,7 @@ fn run_bacnet_point_write_command_once(
     let dispatch_now_ns = dispatch_now_ms.saturating_mul(1_000_000);
 
     let priority_transition = if manage_priority {
-        let priority_level =
-            u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
+        let priority_level = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
         Some(
             deps.runtime_client
                 .begin_bacnet_priority_write(point_id, priority_level)
@@ -9672,7 +9671,11 @@ mod bacnet_write_readback_tests {
         let requested = json!(27.5);
         let slot = json!({"value_type": "real", "value": 27.5});
         let overridden_present_value = json!({"value_type": "real", "value": 18.0});
-        assert!(bacnet_priority_slot_matches("real", Some(&requested), Some(&slot)));
+        assert!(bacnet_priority_slot_matches(
+            "real",
+            Some(&requested),
+            Some(&slot)
+        ));
         assert!(!bacnet_write_readback_matches(
             "real",
             &requested,
@@ -9683,10 +9686,18 @@ mod bacnet_write_readback_tests {
             Some(&requested),
             Some(&json!({"value_type": "real", "value": 18.0}))
         ));
-        assert!(!bacnet_priority_slot_matches("real", Some(&requested), None));
+        assert!(!bacnet_priority_slot_matches(
+            "real",
+            Some(&requested),
+            None
+        ));
 
         let null_slot = json!({"value_type": "null", "value": null});
-        assert!(bacnet_priority_slot_matches("null", Some(&Value::Null), Some(&null_slot)));
+        assert!(bacnet_priority_slot_matches(
+            "null",
+            Some(&Value::Null),
+            Some(&null_slot)
+        ));
         assert!(!bacnet_priority_slot_matches(
             "null",
             Some(&Value::Null),
