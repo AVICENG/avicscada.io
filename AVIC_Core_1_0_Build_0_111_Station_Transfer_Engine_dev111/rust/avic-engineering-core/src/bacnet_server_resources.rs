@@ -207,7 +207,7 @@ pub struct BacnetHistoryExportDescriptor {
 
 impl BacnetHistoryExportDescriptor {
     pub fn descriptor_slot_name(&self) -> String {
-        format!("{}_{}", self.log_kind.slot_prefix(), self.object_instance)
+        format!("{}{}", self.log_kind.slot_prefix(), self.object_instance)
     }
 
     pub fn validate(&self) -> Result<(), BacnetResourceError> {
