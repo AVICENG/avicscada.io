@@ -822,6 +822,24 @@ impl TransactionalEngineeringStore {
                 "Station document revision exhausted".into(),
             )
         })?;
+        let committed_station_revision = station.revision;
+        let committed_document_revision = document.revision;
+        // Station and binding documents form one engineering generation.
+        // Advance the binding fence with the Station mutation so the tree/FBD
+        // compiler cannot consume bindings from the previous Station revision.
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == request.project_id
+                && binding.application_id == request.application_id
+                && binding.station_id == request.station_id
+        }) {
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station binding document revision overflow".into(),
+                )
+            })?;
+            binding.station_document_revision = committed_document_revision;
+            binding.station_revision = committed_station_revision;
+        }
         validate_station_write(
             &original_document,
             document,
