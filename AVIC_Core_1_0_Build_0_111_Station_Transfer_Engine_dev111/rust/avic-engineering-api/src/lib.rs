@@ -5582,7 +5582,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn bacnet_point_write_accepts_zero_based_enumerated_values() {
         for object_type in [14, 19] {
@@ -5603,6 +5602,7 @@ mod tests {
         assert!(!valid_bacnet_point_write_value(99, &json!({"kind": "enumerated", "value": 0})));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn bacnet_schedule_import_reads_and_commits_the_complete_schedule_to_station() {
         let supervisors = SupervisorWorkerRegistry::new();
