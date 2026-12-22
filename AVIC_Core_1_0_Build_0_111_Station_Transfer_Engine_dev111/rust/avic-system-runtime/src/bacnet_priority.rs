@@ -614,29 +614,25 @@ mod tests {
             .unwrap();
         ownership.mark_uncertain(started.token).unwrap();
 
-        assert!(
-            ownership
-                .reconcile_from_slots(
-                    "ahu.supply",
-                    &[
-                        observed(8, "real", json!(20.0)),
-                        observed(10, "null", Value::Null),
-                    ],
-                )
-                .unwrap()
-                .is_none()
-        );
+        assert!(ownership
+            .reconcile_from_slots(
+                "ahu.supply",
+                &[
+                    observed(8, "real", json!(20.0)),
+                    observed(10, "null", Value::Null),
+                ],
+            )
+            .unwrap()
+            .is_none());
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(8));
-        assert!(
-            ownership
-                .begin_write(
-                    "ahu.supply",
-                    "test-command",
-                    11,
-                    write_value("real", json!(30.0)),
-                )
-                .is_ok()
-        );
+        assert!(ownership
+            .begin_write(
+                "ahu.supply",
+                "test-command",
+                11,
+                write_value("real", json!(30.0)),
+            )
+            .is_ok());
     }
 
     #[test]
@@ -748,16 +744,14 @@ mod tests {
             Err(PriorityTransitionError::PointBusy)
         );
         ownership.confirm_new_slot(first.token).unwrap();
-        assert!(
-            ownership
-                .begin_write(
-                    "ahu.supply",
-                    "test-command",
-                    9,
-                    write_value("real", json!(21.0)),
-                )
-                .is_ok()
-        );
+        assert!(ownership
+            .begin_write(
+                "ahu.supply",
+                "test-command",
+                9,
+                write_value("real", json!(21.0)),
+            )
+            .is_ok());
     }
 
     #[test]
@@ -839,24 +833,12 @@ mod tests {
 
     #[test]
     fn typed_slot_matching_obeys_bacnet_wire_types() {
-        assert!(
-            write_value("real", json!(27.5000001)).matches_slot(&slot("real", json!(27.5)))
-        );
-        assert!(
-            write_value("boolean", json!(true)).matches_slot(&slot("boolean", json!(true)))
-        );
-        assert!(
-            write_value("enumerated", json!(3)).matches_slot(&slot("enumerated", json!(3)))
-        );
-        assert!(
-            write_value("signed", json!(-2)).matches_slot(&slot("signed", json!(-2)))
-        );
-        assert!(
-            write_value("null", Value::Null).matches_slot(&slot("null", Value::Null))
-        );
-        assert!(
-            !write_value("real", json!(27.5)).matches_slot(&slot("enumerated", json!(27)))
-        );
+        assert!(write_value("real", json!(27.5000001)).matches_slot(&slot("real", json!(27.5))));
+        assert!(write_value("boolean", json!(true)).matches_slot(&slot("boolean", json!(true))));
+        assert!(write_value("enumerated", json!(3)).matches_slot(&slot("enumerated", json!(3))));
+        assert!(write_value("signed", json!(-2)).matches_slot(&slot("signed", json!(-2))));
+        assert!(write_value("null", Value::Null).matches_slot(&slot("null", Value::Null)));
+        assert!(!write_value("real", json!(27.5)).matches_slot(&slot("enumerated", json!(27))));
     }
 
     #[test]
