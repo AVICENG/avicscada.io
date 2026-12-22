@@ -625,9 +625,11 @@ impl TransactionalEngineeringStore {
                             "Calendar Create has no typed Calendar Creator descriptor".into(),
                         )
                     })?;
-                    if descriptor.component.station_id != station_id {
+                    if descriptor.component.station_id != station_id
+                        || descriptor.component.generation != expected_station_generation
+                    {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "Calendar component binding belongs to another Station".into(),
+                            "Calendar component binding Station or generation is stale".into(),
                         ));
                     }
                     let entries = descriptor
@@ -711,12 +713,24 @@ impl TransactionalEngineeringStore {
                         )
                     })?;
                     if descriptor.source_mode != crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule
-                        || descriptor.binding.station_id != station_id {
+                        || descriptor.binding.station_id != station_id
+                        || descriptor.binding.generation != expected_station_generation
+                    {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "Schedule export must bind a local Station Schedule".into(),
+                            "Schedule export must bind the current local Station generation".into(),
                         ));
                     }
                     let program = descriptor.program.as_ref();
+                    if program.is_some_and(|program| program.exception_schedule.len() > 512) {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Schedule exception count exceeds the Station model limit".into(),
+                        ));
+                    }
+                    let protocol_revision = u8::try_from(candidate.protocol_revision).map_err(|_| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "BACnet protocol revision does not fit the Station schedule model".into(),
+                        )
+                    })?;
                     let value_kind = match descriptor.data_type {
                         crate::bacnet_server_resources::BacnetScheduleDataType::Boolean => BacnetScheduleValueKind::Boolean,
                         crate::bacnet_server_resources::BacnetScheduleDataType::Unsigned
@@ -774,7 +788,7 @@ impl TransactionalEngineeringStore {
                         device_id: server_device_id.clone(),
                         device_instance: candidate.device_instance,
                         object_instance: event.object.instance,
-                        protocol_revision: u8::try_from(candidate.protocol_revision).unwrap_or(u8::MAX),
+                        protocol_revision,
                         value_kind,
                         schedule_default,
                         present_value: None,
