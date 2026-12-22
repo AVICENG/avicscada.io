@@ -4312,6 +4312,35 @@ mod tests {
             outcome: "accepted".into(),
             reason: "Station Schedule Creator".into(),
         };
+        let mut unresolved_schedule_candidate = candidate.clone();
+        unresolved_schedule_candidate
+            .schedule_exports
+            .descriptors
+            .get_mut(&7)
+            .unwrap()
+            .program
+            .as_mut()
+            .unwrap()
+            .list_of_object_property_references[0]
+            .object_instance = 999;
+        assert!(matches!(
+            store.commit_bacnet_server_lifecycle(
+                "bacnet-schedule-invalid-target",
+                2,
+                "s",
+                &unresolved_schedule_candidate,
+                &schedule_event,
+                "engineer",
+                &registry,
+            ),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(message))
+                if message.contains("target reference")
+        ));
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "bacnet-calendar-generation"
+        );
+
         store
             .commit_bacnet_server_lifecycle(
                 "bacnet-schedule-generation",
