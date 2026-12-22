@@ -211,6 +211,31 @@ pub fn next_available_object_id(
     })
 }
 
+/// Resolve a CreateObject identifier without ever rewriting a peer-selected instance.
+/// An omitted instance uses Niagara's lowest-free allocation; an explicit
+/// instance is accepted only when it is in range and globally absent from Object_List.
+pub fn resolve_create_object_id(
+    device: &BacnetServerDevice,
+    object_type: u16,
+    requested_instance: Option<u32>,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    if let Some(instance) = requested_instance {
+        if instance > BACNET_MAX_OBJECT_INSTANCE {
+            return Err(BacnetObjectLifecycleError::Model(
+                BacnetServerError::InvalidObjectId,
+            ));
+        }
+        let id = BacnetObjectId { object_type, instance };
+        if device.object_list().contains(&id) {
+            return Err(BacnetObjectLifecycleError::Model(
+                BacnetServerError::DuplicateObjectId,
+            ));
+        }
+        return Ok(id);
+    }
+    next_available_object_id(device, object_type)
+}
+
 /// Typed input supplied by the Station Calendar Manager after it has
 /// allocated a real Station component identity. No BACnet peer can choose the
 /// component binding; the APDU layer must resolve it through the manager.
