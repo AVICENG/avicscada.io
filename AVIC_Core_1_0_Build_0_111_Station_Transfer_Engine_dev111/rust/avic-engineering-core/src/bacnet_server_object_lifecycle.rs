@@ -15,8 +15,16 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::bacnet_server_calendar::{
+    BacnetCalendarDescriptor, BacnetCalendarEntry, BacnetCalendarError,
+};
 use crate::bacnet_server_contract::{
-    BacnetObjectId, BacnetServerDevice, BacnetServerError, BACNET_MAX_OBJECT_INSTANCE,
+    BacnetObjectId, BacnetServerComponentBinding, BacnetServerDevice, BacnetServerError,
+    BACNET_MAX_OBJECT_INSTANCE,
+};
+use crate::bacnet_server_resources::{
+    BacnetScheduleBinding, BacnetScheduleDataType, BacnetScheduleExportDescriptor,
+    BacnetScheduleSourceMode, BacnetResourceError,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +140,12 @@ pub enum BacnetObjectLifecycleError {
     UnsupportedDeletor,
     DeviceObjectNotDeletable,
     ObjectSpaceExhausted,
+    CalendarInvalidDescriptor,
+    CalendarDuplicateObjectId,
+    CalendarDuplicateObjectName,
+    ScheduleInvalidDescriptor,
+    ScheduleDuplicateObjectId,
+    ScheduleDuplicateObjectName,
     Model(BacnetServerError),
 }
 
@@ -191,6 +205,106 @@ pub fn next_available_object_id(
         object_type,
         instance,
     })
+}
+
+/// Typed input supplied by the Station Calendar Manager after it has
+/// allocated a real Station component identity. No BACnet peer can choose the
+/// component binding; the APDU layer must resolve it through the manager.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetCalendarCreateSpec {
+    pub object_name: String,
+    pub description: String,
+    pub component: BacnetServerComponentBinding,
+    pub date_list: Vec<BacnetCalendarEntry>,
+    pub folder_id: Option<String>,
+}
+
+/// Create a Calendar through Niagara's registered Calendar Creator contract.
+/// The descriptor and Object_List projection become visible together.
+pub fn create_calendar_object(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    spec: BacnetCalendarCreateSpec,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    if resolve_creator(policy, 6)? != BacnetObjectCreatorKind::Calendar {
+        return Err(BacnetObjectLifecycleError::UnsupportedCreator);
+    }
+    let id = next_available_object_id(device, 6)?;
+    let mut candidate = device.clone();
+    candidate
+        .calendars
+        .insert(BacnetCalendarDescriptor {
+            id,
+            object_name: spec.object_name,
+            description: spec.description,
+            component: spec.component,
+            date_list: spec.date_list,
+            folder_id: spec.folder_id,
+            revision: 1,
+        })
+        .map_err(|error| match error {
+            BacnetCalendarError::DuplicateObjectId => {
+                BacnetObjectLifecycleError::CalendarDuplicateObjectId
+            }
+            BacnetCalendarError::DuplicateObjectName => {
+                BacnetObjectLifecycleError::CalendarDuplicateObjectName
+            }
+            _ => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
+        })?;
+    candidate.validate()?;
+    *device = candidate;
+    Ok(id)
+}
+
+/// Typed input supplied by the Station Schedule Manager. The BACnet Creator
+/// cannot invent a Station schedule or a schedule binding on behalf of a peer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetScheduleCreateSpec {
+    pub object_name: String,
+    pub description: String,
+    pub data_type: BacnetScheduleDataType,
+    pub binding: BacnetScheduleBinding,
+    pub folder_id: Option<String>,
+    pub program: Option<crate::bacnet_server_schedule::BacnetScheduleProgram>,
+}
+
+/// Create a local Station Schedule export. DeviceSchedule imports are not
+/// dynamically created by this Station-owned Creator path.
+pub fn create_schedule_object(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    spec: BacnetScheduleCreateSpec,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    if resolve_creator(policy, 17)? != BacnetObjectCreatorKind::Schedule {
+        return Err(BacnetObjectLifecycleError::UnsupportedCreator);
+    }
+    let id = next_available_object_id(device, 17)?;
+    let mut candidate = device.clone();
+    candidate
+        .schedule_exports
+        .insert(BacnetScheduleExportDescriptor {
+            object_instance: id.instance,
+            object_name: spec.object_name,
+            description: spec.description,
+            source_mode: BacnetScheduleSourceMode::StationSchedule,
+            data_type: spec.data_type,
+            binding: spec.binding,
+            folder_id: spec.folder_id,
+            property_revision: 1,
+            program: spec.program,
+        })
+        .map_err(|error| match error {
+            BacnetResourceError::DuplicateObjectInstance => {
+                BacnetObjectLifecycleError::ScheduleDuplicateObjectId
+            }
+            BacnetResourceError::DuplicateObjectName => {
+                BacnetObjectLifecycleError::ScheduleDuplicateObjectName
+            }
+            _ => BacnetObjectLifecycleError::ScheduleInvalidDescriptor,
+        })?;
+    candidate.validate()?;
+    *device = candidate;
+    Ok(id)
 }
 
 /// Execute Niagara's registered Deletor against the one canonical Station
@@ -388,6 +502,117 @@ mod tests {
             object_type: 6,
             instance: 9
         }));
+    }
+
+    fn component_binding(component_id: &str) -> BacnetServerComponentBinding {
+        BacnetServerComponentBinding {
+            station_id: "station-1".into(),
+            component_id: component_id.into(),
+            generation: 1,
+        }
+    }
+
+    #[test]
+    fn calendar_creator_commits_descriptor_and_object_list_together() {
+        let mut model = device();
+        let id = create_calendar_object(
+            &mut model,
+            enabled(),
+            BacnetCalendarCreateSpec {
+                object_name: "OccupiedDays".into(),
+                description: "Holiday calendar".into(),
+                component: component_binding("calendar-occupied-days"),
+                date_list: Vec::new(),
+                folder_id: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(id, BacnetObjectId { object_type: 6, instance: 0 });
+        assert!(model.object_list().contains(&id));
+        assert_eq!(model.calendars.descriptors["6:0"].object_name, "OccupiedDays");
+        model.validate().unwrap();
+    }
+
+    #[test]
+    fn calendar_creator_gate_and_duplicate_name_leave_model_unchanged() {
+        let mut model = device();
+        let spec = BacnetCalendarCreateSpec {
+            object_name: "OccupiedDays".into(),
+            description: String::new(),
+            component: component_binding("calendar-occupied-days"),
+            date_list: Vec::new(),
+            folder_id: None,
+        };
+        let before = model.clone();
+        assert_eq!(
+            create_calendar_object(&mut model, BacnetObjectLifecyclePolicy::default(), spec.clone()),
+            Err(BacnetObjectLifecycleError::CreateDisabled)
+        );
+        assert_eq!(model, before);
+        create_calendar_object(&mut model, enabled(), spec.clone()).unwrap();
+        let before_duplicate = model.clone();
+        assert_eq!(
+            create_calendar_object(
+                &mut model,
+                enabled(),
+                BacnetCalendarCreateSpec {
+                    component: component_binding("calendar-duplicate"),
+                    ..spec
+                },
+            ),
+            Err(BacnetObjectLifecycleError::CalendarDuplicateObjectName)
+        );
+        assert_eq!(model, before_duplicate);
+    }
+
+    #[test]
+    fn schedule_creator_commits_typed_station_binding_and_object_list() {
+        let mut model = device();
+        let id = create_schedule_object(
+            &mut model,
+            enabled(),
+            BacnetScheduleCreateSpec {
+                object_name: "OccupiedMode".into(),
+                description: "Weekly occupied mode".into(),
+                data_type: BacnetScheduleDataType::Boolean,
+                binding: BacnetScheduleBinding {
+                    station_id: "station-1".into(),
+                    schedule_id: "occupied-mode".into(),
+                    generation: 1,
+                },
+                folder_id: None,
+                program: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(id, BacnetObjectId { object_type: 17, instance: 0 });
+        assert!(model.object_list().contains(&id));
+        assert_eq!(model.schedule_exports.descriptors[&0].binding.schedule_id, "occupied-mode");
+        model.validate().unwrap();
+    }
+
+    #[test]
+    fn schedule_creator_rejects_invalid_typed_input_without_partial_export() {
+        let mut model = device();
+        let before = model.clone();
+        let result = create_schedule_object(
+            &mut model,
+            enabled(),
+            BacnetScheduleCreateSpec {
+                object_name: "InvalidNullSchedule".into(),
+                description: String::new(),
+                data_type: BacnetScheduleDataType::Null,
+                binding: BacnetScheduleBinding {
+                    station_id: "station-1".into(),
+                    schedule_id: "null-schedule".into(),
+                    generation: 1,
+                },
+                folder_id: None,
+                program: None,
+            },
+        );
+        assert_eq!(result, Err(BacnetObjectLifecycleError::ScheduleInvalidDescriptor));
+        assert_eq!(model, before);
     }
 
     #[test]
