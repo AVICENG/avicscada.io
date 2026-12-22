@@ -126,7 +126,7 @@ type ObjectCreateManager = Box<
             &BacnetWritePrincipal,
             &BacnetCreateObjectApduRequest,
             BacnetObjectLifecyclePolicy,
-        ) -> Result<BacnetObjectId, BacnetObjectLifecycleError>
+        ) -> Result<BacnetObjectId, BacnetObjectCreateFailure>
         + Send,
 >;
 
@@ -380,7 +380,7 @@ impl BacnetServerRuntimeDispatcher {
                 &BacnetWritePrincipal,
                 &BacnetCreateObjectApduRequest,
                 BacnetObjectLifecyclePolicy,
-            ) -> Result<BacnetObjectId, BacnetObjectLifecycleError>
+            ) -> Result<BacnetObjectId, BacnetObjectCreateFailure>
             + Send
             + 'static,
         Commit: FnMut(&BacnetServerDevice, &BacnetObjectLifecycleAuditEvent) -> Result<(), String>
