@@ -449,6 +449,7 @@ impl TransactionalEngineeringStore {
             || event.station_id != station_id
             || event.station_generation != expected_station_generation
             || event.principal_id.trim().is_empty()
+            || event.principal_id != actor
             || event.peer_id.trim().is_empty()
             || event.outcome != "accepted"
         {
@@ -461,6 +462,20 @@ impl TransactionalEngineeringStore {
                 "invalid BACnet Server candidate: {error:?}"
             ))
         })?;
+        let object_is_present = candidate.object_list().contains(&event.object);
+        let operation_matches_candidate = match event.operation {
+            crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create => {
+                object_is_present
+            }
+            crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete => {
+                !object_is_present
+            }
+        };
+        if !operation_matches_candidate {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet lifecycle operation does not match candidate Object_List".into(),
+            ));
+        }
         let current = self
             .inner
             .load_current()
@@ -3366,7 +3381,7 @@ mod tests {
             station_generation: 1,
             lease_epoch: 7,
             peer_id: "bacnet-peer-1".into(),
-            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
+            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete,
             object: crate::bacnet_server_contract::BacnetObjectId {
                 object_type: 6,
                 instance: 2,
