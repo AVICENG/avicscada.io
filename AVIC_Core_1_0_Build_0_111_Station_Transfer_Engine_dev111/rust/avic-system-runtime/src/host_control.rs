@@ -2310,7 +2310,10 @@ fn run_bacnet_point_write_command(
             return Err("station_runtime_bacnet_priority_relinquish_confirmation_failed");
         }
         if let Some(object) = result.as_object_mut() {
-            object.insert("relinquished_priority".to_owned(), Value::from(previous_priority));
+            object.insert(
+                "relinquished_priority".to_owned(),
+                Value::from(previous_priority),
+            );
             object.insert("relinquish_result".to_owned(), relinquish_result);
         }
     } else if transition.phase != crate::bacnet_priority::TransitionPhase::Complete {
