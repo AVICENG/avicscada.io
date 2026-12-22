@@ -102,6 +102,25 @@ impl BacnetObjectDeletorKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BacnetObjectLifecycleOperation {
+    Create,
+    Delete,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetObjectLifecycleAuditEvent {
+    pub principal_id: String,
+    pub station_id: String,
+    pub station_generation: u64,
+    pub lease_epoch: u64,
+    pub peer_id: String,
+    pub operation: BacnetObjectLifecycleOperation,
+    pub object: BacnetObjectId,
+    pub outcome: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BacnetObjectLifecycleError {
     CreateDisabled,
     DeleteDisabled,
