@@ -736,6 +736,122 @@ mod tests {
     }
 
     #[test]
+    fn all_typed_creators_preserve_explicit_requested_instances() {
+        let mut model = device();
+
+        let calendar = create_calendar_object_at_instance(
+            &mut model,
+            enabled(),
+            BacnetCalendarCreateSpec {
+                object_name: "ExplicitCalendar".into(),
+                description: String::new(),
+                component: component_binding("calendar-explicit"),
+                date_list: Vec::new(),
+                folder_id: None,
+            },
+            Some(34),
+        )
+        .unwrap();
+        assert_eq!(calendar, BacnetObjectId { object_type: 6, instance: 34 });
+
+        let schedule = create_schedule_object_at_instance(
+            &mut model,
+            enabled(),
+            BacnetScheduleCreateSpec {
+                object_name: "ExplicitSchedule".into(),
+                description: String::new(),
+                data_type: BacnetScheduleDataType::Boolean,
+                binding: BacnetScheduleBinding {
+                    station_id: "station-1".into(),
+                    schedule_id: "explicit-schedule".into(),
+                    generation: 1,
+                },
+                folder_id: None,
+                program: None,
+            },
+            Some(35),
+        )
+        .unwrap();
+        assert_eq!(schedule, BacnetObjectId { object_type: 17, instance: 35 });
+
+        let notification_class =
+            create_notification_class_object_at_instance(
+                &mut model,
+                enabled(),
+                notification_class(88),
+                Some(31),
+            )
+            .unwrap();
+        assert_eq!(
+            notification_class,
+            BacnetObjectId { object_type: 15, instance: 31 }
+        );
+
+        let enrollment = create_event_enrollment_object_at_instance(
+            &mut model,
+            enabled(),
+            event_enrollment(notification_class.instance),
+            Some(32),
+        )
+        .unwrap();
+        assert_eq!(enrollment, BacnetObjectId { object_type: 9, instance: 32 });
+
+        let trend_log = create_trend_log_object_at_instance(
+            &mut model,
+            enabled(),
+            trend_log_descriptor(),
+            Some(33),
+        )
+        .unwrap();
+        assert_eq!(trend_log, BacnetObjectId { object_type: 20, instance: 33 });
+
+        for id in [calendar, schedule, notification_class, enrollment, trend_log] {
+            assert!(model.object_list().contains(&id));
+        }
+        model.validate().unwrap();
+    }
+
+    #[test]
+    fn explicit_creator_instance_conflicts_are_atomic() {
+        let mut model = device();
+        let existing = create_calendar_object_at_instance(
+            &mut model,
+            enabled(),
+            BacnetCalendarCreateSpec {
+                object_name: "ExistingExplicitCalendar".into(),
+                description: String::new(),
+                component: component_binding("calendar-existing-explicit"),
+                date_list: Vec::new(),
+                folder_id: None,
+            },
+            Some(77),
+        )
+        .unwrap();
+        let before = model.clone();
+
+        let result = create_calendar_object_at_instance(
+            &mut model,
+            enabled(),
+            BacnetCalendarCreateSpec {
+                object_name: "ConflictingCalendar".into(),
+                description: String::new(),
+                component: component_binding("calendar-conflict"),
+                date_list: Vec::new(),
+                folder_id: None,
+            },
+            Some(existing.instance),
+        );
+
+        assert_eq!(
+            result,
+            Err(BacnetObjectLifecycleError::Model(
+                BacnetServerError::DuplicateObjectId
+            ))
+        );
+        assert_eq!(model, before);
+    }
+
+    #[test]
     fn calendar_creator_commits_descriptor_and_object_list_together() {
         let mut model = device();
         let id = create_calendar_object(
