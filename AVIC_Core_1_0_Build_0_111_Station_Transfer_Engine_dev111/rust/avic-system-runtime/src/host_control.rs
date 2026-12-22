@@ -2303,8 +2303,17 @@ fn reconcile_bacnet_priority_before_write(
         return Err("bacnet_priority_transition_not_reconcilable");
     }
     let (generation, array_length) = read_bacnet_priority_slot(
-        supervisor, table, installation_id, project_id, station_id, driver_instance_id,
-        device_instance, object_type, object_instance, 0, timeout_ms,
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        device_instance,
+        object_type,
+        object_instance,
+        0,
+        timeout_ms,
     )?;
     if array_length.get("value_type").and_then(Value::as_str) != Some("unsigned")
         || array_length.get("value").and_then(Value::as_u64) != Some(16)
@@ -2312,9 +2321,17 @@ fn reconcile_bacnet_priority_before_write(
         return Err("bacnet_priority_array_length_invalid");
     }
     let (requested_generation, requested_slot) = read_bacnet_priority_slot(
-        supervisor, table, installation_id, project_id, station_id, driver_instance_id,
-        device_instance, object_type, object_instance,
-        u64::from(transition.requested_priority), timeout_ms,
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        device_instance,
+        object_type,
+        object_instance,
+        u64::from(transition.requested_priority),
+        timeout_ms,
     )?;
     if requested_generation != generation {
         return Err("bacnet_priority_worker_generation_changed");
@@ -2323,10 +2340,22 @@ fn reconcile_bacnet_priority_before_write(
         priority: transition.requested_priority,
         typed_value: requested_slot,
     }];
-    if let Some(previous_priority) = transition.previous_priority.filter(|old| *old != transition.requested_priority) {
+    if let Some(previous_priority) = transition
+        .previous_priority
+        .filter(|old| *old != transition.requested_priority)
+    {
         let (previous_generation, previous_slot) = read_bacnet_priority_slot(
-            supervisor, table, installation_id, project_id, station_id, driver_instance_id,
-            device_instance, object_type, object_instance, u64::from(previous_priority), timeout_ms,
+            supervisor,
+            table,
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            device_instance,
+            object_type,
+            object_instance,
+            u64::from(previous_priority),
+            timeout_ms,
         )?;
         if previous_generation != generation {
             return Err("bacnet_priority_worker_generation_changed");
@@ -2347,18 +2376,39 @@ fn reconcile_bacnet_priority_before_write(
         let previous_priority = release
             .previous_priority
             .ok_or("station_runtime_bacnet_previous_priority_missing")?;
-        let seed = format!("{request_id}:priority-recovery:{}:{previous_priority}", release.token);
+        let seed = format!(
+            "{request_id}:priority-recovery:{}:{previous_priority}",
+            release.token
+        );
         let digest = Sha256::digest(seed.as_bytes());
         let digest_hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
         let relinquish_request_id = format!("bacnet-recovery-{digest_hex}");
         if run_bacnet_point_write_command_once(
-            supervisor, table, deps, &relinquish_request_id, installation_id, project_id,
-            station_id, driver_instance_id, principal_id, point_id, device_instance,
-            object_type, object_instance, 85, u64::from(u32::MAX),
-            u64::from(previous_priority), serde_json::json!({"kind": "null", "value": null}),
-            timeout_ms, false,
-        ).is_err() {
-            let _ = deps.runtime_client.mark_bacnet_priority_uncertain(release.token);
+            supervisor,
+            table,
+            deps,
+            &relinquish_request_id,
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            principal_id,
+            point_id,
+            device_instance,
+            object_type,
+            object_instance,
+            85,
+            u64::from(u32::MAX),
+            u64::from(previous_priority),
+            serde_json::json!({"kind": "null", "value": null}),
+            timeout_ms,
+            false,
+        )
+        .is_err()
+        {
+            let _ = deps
+                .runtime_client
+                .mark_bacnet_priority_uncertain(release.token);
             return Err("bacnet_priority_previous_relinquish_recovery_failed");
         }
         if deps
@@ -2366,7 +2416,9 @@ fn reconcile_bacnet_priority_before_write(
             .confirm_bacnet_priority_previous_relinquished(release.token)
             .is_err()
         {
-            let _ = deps.runtime_client.mark_bacnet_priority_uncertain(release.token);
+            let _ = deps
+                .runtime_client
+                .mark_bacnet_priority_uncertain(release.token);
             return Err("station_runtime_bacnet_priority_recovery_confirmation_failed");
         }
     }
@@ -2401,9 +2453,22 @@ fn run_bacnet_point_write_command(
             return Err("bacnet_priority_transition_in_progress");
         }
         reconcile_bacnet_priority_before_write(
-            supervisor, table, deps, request_id, installation_id, project_id, station_id,
-            driver_instance_id, principal_id, point_id, device_instance, object_type,
-            object_instance, property_id, timeout_ms, pending,
+            supervisor,
+            table,
+            deps,
+            request_id,
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            principal_id,
+            point_id,
+            device_instance,
+            object_type,
+            object_instance,
+            property_id,
+            timeout_ms,
+            pending,
         )?;
     }
 
@@ -2748,7 +2813,7 @@ fn run_bacnet_point_write_command_once(
             property_id: u32::try_from(property_id).map_err(|_| "bacnet_write_property_invalid")?,
             array_index: None,
             priority: u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?,
-            value: protocol_value,
+            value: protocol_value.clone(),
         },
     };
     if property_id != 85 || array_index != u64::from(u32::MAX) {
