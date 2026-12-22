@@ -515,7 +515,7 @@ mod tests {
             revision: 4,
             kind: NetworkKind::Ip,
             configuration: None,
-drivers: vec![DriverInstance {
+            drivers: vec![DriverInstance {
                 id: "bacnet-main".into(),
                 name: "BACnet/IP".into(),
                 revision: 2,
