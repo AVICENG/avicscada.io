@@ -511,3 +511,38 @@ int avic_bacnet_read_ack_matches(uint32_t expected_object_type,
         expected_property_id == actual_property_id &&
         expected_array_index == actual_array_index;
 }
+
+int avic_bacnet_multistate_present_value_in_range(
+    uint32_t object_type,
+    const json_t *write_value,
+    const json_t *number_of_states)
+{
+    const json_t *kind;
+    const json_t *requested;
+    const json_t *limit_type;
+    const json_t *limit;
+
+    if (object_type != 14u && object_type != 19u) return 1;
+    if (!json_is_object(write_value)) return 0;
+
+    kind = json_object_get((json_t *)write_value, "kind");
+    requested = json_object_get((json_t *)write_value, "value");
+    if (json_is_string(kind) &&
+        strcmp(json_string_value(kind), "null") == 0 &&
+        json_is_null(requested)) {
+        return 1;
+    }
+    if (!json_is_string(kind) ||
+        strcmp(json_string_value(kind), "enumerated") != 0 ||
+        !json_is_integer(requested) || json_integer_value(requested) < 1 ||
+        !json_is_object(number_of_states)) {
+        return 0;
+    }
+
+    limit_type = json_object_get((json_t *)number_of_states, "value_type");
+    limit = json_object_get((json_t *)number_of_states, "value");
+    return json_is_string(limit_type) &&
+        strcmp(json_string_value(limit_type), "unsigned") == 0 &&
+        json_is_integer(limit) && json_integer_value(limit) >= 1 &&
+        json_integer_value(requested) <= json_integer_value(limit);
+}
