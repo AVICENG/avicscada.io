@@ -295,6 +295,13 @@ pub fn resolve_deletor(
 /// Resolve the lowest free instance from the canonical Object_List projection.
 /// Object_List includes Device, point, folder-backed, file, event, calendar,
 /// schedule and history exports, so allocation cannot collide across tables.
+fn lowest_free_object_instance(
+    occupied: &std::collections::BTreeSet<u32>,
+    end_exclusive: u32,
+) -> Option<u32> {
+    (0..end_exclusive).find(|instance| !occupied.contains(instance))
+}
+
 pub fn next_available_object_id(
     device: &BacnetServerDevice,
     object_type: u16,
@@ -305,8 +312,10 @@ pub fn next_available_object_id(
         .filter(|id| id.object_type == object_type)
         .map(|id| id.instance)
         .collect::<std::collections::BTreeSet<_>>();
-    let instance = (0..=BACNET_MAX_OBJECT_INSTANCE)
-        .find(|instance| !occupied.contains(instance))
+    // Niagara BacnetDescriptorUtil.nextObjectIdentifier loops while
+    // instance < 4_194_302. That highest valid instance is accepted only
+    // when explicitly requested; automatic allocation never selects it.
+    let instance = lowest_free_object_instance(&occupied, BACNET_MAX_OBJECT_INSTANCE)
         .ok_or(BacnetObjectLifecycleError::ObjectSpaceExhausted)?;
     Ok(BacnetObjectId {
         object_type,
@@ -807,6 +816,14 @@ mod tests {
                 1
             ))
         );
+    }
+
+    #[test]
+    fn automatic_object_instance_allocation_uses_niagara_exclusive_upper_bound() {
+        let occupied = [0, 1, 2].into_iter().collect();
+        assert_eq!(lowest_free_object_instance(&occupied, 3), None);
+        assert_eq!(lowest_free_object_instance(&occupied, 4), Some(3));
+        assert_eq!(BACNET_MAX_OBJECT_INSTANCE, 4_194_302);
     }
 
     #[test]
