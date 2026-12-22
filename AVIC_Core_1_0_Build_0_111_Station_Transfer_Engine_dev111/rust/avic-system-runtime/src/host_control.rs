@@ -2450,6 +2450,27 @@ fn run_bacnet_point_write_command(
     )
 }
 
+fn bacnet_priority_slot_matches(
+    kind: &str,
+    requested: Option<&Value>,
+    slot: Option<&Value>,
+) -> bool {
+    let Some(slot) = slot else {
+        return false;
+    };
+    let actual_kind = slot.get("value_type").and_then(Value::as_str);
+    let actual_value = slot.get("value");
+    if kind == "null" {
+        return actual_kind == Some("null") && actual_value.is_some_and(Value::is_null);
+    }
+    actual_kind == Some(kind)
+        && requested
+            .zip(actual_value)
+            .is_some_and(|(requested, actual)| {
+                bacnet_write_readback_matches(kind, requested, actual)
+            })
+}
+
 fn bacnet_write_readback_matches(kind: &str, requested: &Value, readback: &Value) -> bool {
     match kind {
         "real" => {
@@ -2551,20 +2572,8 @@ fn run_bacnet_point_worker_write_command(
     });
     // The commanded slot, not Present_Value, proves that this command owns
     // the requested priority. A higher-priority writer may determine PV.
-    let priority_slot_matches = priority_slot.is_some_and(|slot| {
-        let actual_kind = slot.get("value_type").and_then(Value::as_str);
-        let actual_value = slot.get("value");
-        if value_kind == "null" {
-            actual_kind == Some("null") && actual_value.is_some_and(Value::is_null)
-        } else {
-            actual_kind == Some(value_kind)
-                && requested_value
-                    .zip(actual_value)
-                    .is_some_and(|(requested, actual)| {
-                        bacnet_write_readback_matches(value_kind, requested, actual)
-                    })
-        }
-    });
+    let priority_slot_matches =
+        bacnet_priority_slot_matches(value_kind, requested_value, priority_slot);
     if payload.get("command_id").and_then(Value::as_str) != Some(command_id)
         || payload.get("reservation_sequence").and_then(Value::as_u64) != Some(reservation_sequence)
         || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
@@ -9457,6 +9466,35 @@ mod bacnet_mstp_serial_manifest_tests {
 mod bacnet_write_readback_tests {
     use super::bacnet_write_readback_matches;
     use serde_json::json;
+
+    #[test]
+    fn priority_slot_readback_is_authoritative_even_when_present_value_is_overridden() {
+        use super::bacnet_priority_slot_matches;
+
+        let requested = json!(27.5);
+        let slot = json!({"value_type": "real", "value": 27.5});
+        let overridden_present_value = json!({"value_type": "real", "value": 18.0});
+        assert!(bacnet_priority_slot_matches("real", Some(&requested), Some(&slot)));
+        assert!(!bacnet_write_readback_matches(
+            "real",
+            &requested,
+            overridden_present_value.get("value").unwrap()
+        ));
+        assert!(!bacnet_priority_slot_matches(
+            "real",
+            Some(&requested),
+            Some(&json!({"value_type": "real", "value": 18.0}))
+        ));
+        assert!(!bacnet_priority_slot_matches("real", Some(&requested), None));
+
+        let null_slot = json!({"value_type": "null", "value": null});
+        assert!(bacnet_priority_slot_matches("null", Some(&Value::Null), Some(&null_slot)));
+        assert!(!bacnet_priority_slot_matches(
+            "null",
+            Some(&Value::Null),
+            Some(&json!({"value_type": "real", "value": 0.0}))
+        ));
+    }
 
     #[test]
     fn write_result_requires_the_requested_value_in_independent_readback() {
