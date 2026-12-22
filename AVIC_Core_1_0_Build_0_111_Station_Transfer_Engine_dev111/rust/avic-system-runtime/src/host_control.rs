@@ -630,6 +630,7 @@ pub trait StationRuntimeControlClient: Send + Sync {
     fn begin_bacnet_priority_write(
         &self,
         _point_id: &str,
+        _command_id: &str,
         _requested_priority: u8,
         _requested_value: crate::bacnet_priority::BacnetPriorityWriteValue,
     ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
@@ -639,6 +640,7 @@ pub trait StationRuntimeControlClient: Send + Sync {
     fn begin_bacnet_priority_relinquish(
         &self,
         _point_id: &str,
+        _command_id: &str,
         _priority: u8,
     ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
         Err("station_runtime_bacnet_priority_relinquish_begin_not_implemented")
