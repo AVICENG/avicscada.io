@@ -7,6 +7,7 @@
 #include "bacnet/apdu.h"
 #include "bacnet/bacerror.h"
 #include "bacnet/delete_object.h"
+#include "bacnet/create_object.h"
 #include "bacnet/datalink/datalink.h"
 #include "bacnet/npdu.h"
 #include "bacnet/reject.h"
@@ -170,8 +171,202 @@ send:
     json_decref(response);
 }
 
+
+static int append_create_initial_values(
+    json_t *payload,
+    const BACNET_CREATE_OBJECT_DATA *decoded)
+{
+    json_t *values;
+    int offset = 0;
+    size_t count = 0u;
+
+    if (!payload || !decoded || decoded->application_data_len < 0
+        || decoded->application_data_len > (int)sizeof(decoded->application_data))
+        return 0;
+    values = json_array();
+    if (!values)
+        return 0;
+
+    while (offset < decoded->application_data_len) {
+        BACNET_CREATE_OBJECT_PROPERTY_VALUE value = { 0 };
+        int consumed;
+        char encoded_hex[MAX_APDU * 2u + 1u];
+        json_t *item;
+
+        value.propertyArrayIndex = BACNET_ARRAY_ALL;
+        value.priority = BACNET_NO_PRIORITY;
+        consumed = create_object_decode_initial_value(
+            &decoded->application_data[offset],
+            (uint32_t)(decoded->application_data_len - offset), &value);
+        if (consumed <= 0 || value.application_data_len < 0
+            || value.application_data_len > (int)MAX_APDU
+            || !value.application_data) {
+            json_decref(values);
+            return 0;
+        }
+        if (++count > 256u) {
+            json_decref(values);
+            return 0;
+        }
+        for (int i = 0; i < value.application_data_len; ++i) {
+            static const char digits[] = "0123456789abcdef";
+            uint8_t byte = value.application_data[i];
+            encoded_hex[(size_t)i * 2u] = digits[(byte >> 4) & 0x0fu];
+            encoded_hex[(size_t)i * 2u + 1u] = digits[byte & 0x0fu];
+        }
+        encoded_hex[(size_t)value.application_data_len * 2u] = '\0';
+
+        item = json_object();
+        if (!item
+            || json_object_set_new(item, "property_id",
+                json_integer((json_int_t)value.propertyIdentifier)) != 0
+            || json_object_set_new(item, "array_index",
+                value.propertyArrayIndex == BACNET_ARRAY_ALL
+                    ? json_null()
+                    : json_integer((json_int_t)value.propertyArrayIndex)) != 0
+            || json_object_set_new(item, "priority",
+                value.priority == BACNET_NO_PRIORITY
+                    ? json_null()
+                    : json_integer((json_int_t)value.priority)) != 0
+            || json_object_set_new(item, "application_data_hex",
+                json_string(encoded_hex)) != 0
+            || json_array_append_new(values, item) != 0) {
+            json_decref(item);
+            json_decref(values);
+            return 0;
+        }
+        offset += consumed;
+    }
+
+    if (json_object_set_new(payload, "initial_values", values) != 0)
+        return 0;
+    return 1;
+}
+
+static int encode_create_object_outcome(
+    uint8_t invoke_id,
+    json_t *response,
+    uint8_t *apdu,
+    size_t capacity)
+{
+    json_t *outcome;
+    if (!response || !apdu || capacity < 16u)
+        return 0;
+    outcome = json_object_get(response, "outcome");
+    if (json_is_string(outcome)
+        && strcmp(json_string_value(outcome), "silence") == 0)
+        return 0;
+    if (json_is_string(outcome)
+        && strcmp(json_string_value(outcome), "ack") == 0) {
+        json_t *created = json_object_get(response, "encoded_value");
+        json_t *type = json_object_get(created, "object_type");
+        json_t *instance = json_object_get(created, "instance");
+        BACNET_CREATE_OBJECT_DATA ack = { 0 };
+        if (!json_is_integer(type) || !json_is_integer(instance)
+            || json_integer_value(type) < 0
+            || json_integer_value(type) >= MAX_BACNET_OBJECT_TYPE
+            || json_integer_value(instance) < 0
+            || (uint64_t)json_integer_value(instance) >= BACNET_MAX_INSTANCE)
+            return abort_encode_apdu(apdu, invoke_id, ABORT_REASON_OTHER, true);
+        ack.object_type = (BACNET_OBJECT_TYPE)json_integer_value(type);
+        ack.object_instance = (uint32_t)json_integer_value(instance);
+        return create_object_ack_encode(apdu, invoke_id, &ack);
+    }
+    if (json_is_string(outcome)
+        && strcmp(json_string_value(outcome), "error") == 0) {
+        json_t *error_class = json_object_get(response, "error_class");
+        json_t *error_code = json_object_get(response, "error_code");
+        if (json_is_integer(error_class) && json_is_integer(error_code))
+            return bacerror_encode_apdu(apdu, invoke_id,
+                SERVICE_CONFIRMED_CREATE_OBJECT,
+                (BACNET_ERROR_CLASS)json_integer_value(error_class),
+                (BACNET_ERROR_CODE)json_integer_value(error_code));
+        return abort_encode_apdu(apdu, invoke_id, ABORT_REASON_OTHER, true);
+    }
+    if (json_is_string(outcome)
+        && strcmp(json_string_value(outcome), "reject") == 0) {
+        json_t *reason = json_object_get(response, "reason");
+        return reject_encode_apdu(apdu, invoke_id,
+            json_is_integer(reason) ? (uint8_t)json_integer_value(reason)
+                                    : REJECT_REASON_OTHER);
+    }
+    {
+        json_t *reason = json_object_get(response, "reason");
+        return abort_encode_apdu(apdu, invoke_id,
+            json_is_integer(reason) ? (uint8_t)json_integer_value(reason)
+                                    : ABORT_REASON_OTHER, true);
+    }
+}
+
+static void handler_create_object_rust(
+    uint8_t *service_request,
+    uint16_t service_length,
+    BACNET_ADDRESS *source,
+    BACNET_CONFIRMED_SERVICE_DATA *service_data)
+{
+    char source_ip[16];
+    uint16_t source_port = 0;
+    BACNET_CREATE_OBJECT_DATA decoded = { 0 };
+    uint8_t response_apdu[128];
+    int response_length = 0;
+    json_t *payload = NULL;
+    json_t *response = NULL;
+
+    if (!service_data || !object_source_endpoint(source, source_ip, &source_port))
+        return;
+    if (!active_publisher || !service_request || service_length == 0) {
+        response_length = reject_encode_apdu(response_apdu, service_data->invoke_id,
+            REJECT_REASON_MISSING_REQUIRED_PARAMETER);
+        goto send;
+    }
+    if (service_data->segmented_message) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_SEGMENTATION_NOT_SUPPORTED, true);
+        goto send;
+    }
+    if (create_object_decode_service_request(
+            service_request, service_length, &decoded) <= 0) {
+        response_length = reject_encode_apdu(response_apdu, service_data->invoke_id,
+            REJECT_REASON_INVALID_TAG);
+        goto send;
+    }
+
+    payload = json_object();
+    if (!payload
+        || json_object_set_new(payload, "object_type",
+            json_integer((json_int_t)decoded.object_type)) != 0
+        || json_object_set_new(payload, "requested_instance",
+            decoded.object_instance >= BACNET_MAX_INSTANCE
+                ? json_null()
+                : json_integer((json_int_t)decoded.object_instance)) != 0
+        || !append_create_initial_values(payload, &decoded)) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        goto send;
+    }
+
+    if (avic_bacnet_server_rpc_call(active_publisher, service_data->invoke_id,
+            source_ip, source_port, "create_object", payload, &response) != 1
+        || !json_is_object(response)) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        goto send;
+    }
+    response_length = encode_create_object_outcome(
+        service_data->invoke_id, response, response_apdu, sizeof(response_apdu));
+
+send:
+    if (response_length > 0)
+        (void)object_send_response(source, service_data, response_apdu,
+            (size_t)response_length);
+    json_decref(payload);
+    json_decref(response);
+}
+
 void avic_bacnet_server_object_service_register(void)
 {
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_DELETE_OBJECT, handler_delete_object_rust);
+    apdu_set_confirmed_handler(
+        SERVICE_CONFIRMED_CREATE_OBJECT, handler_create_object_rust);
 }
