@@ -755,7 +755,8 @@ impl StationRuntime {
             .transpose()
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
         let (ledger, recovery) = CommandLedgerStore::open(ledger_path, self.station_id.clone())?;
-        if let Some(state) = recovered_state {
+        if let Some(mut state) = recovered_state {
+            state.require_reconciliation_after_restart();
             self.bacnet_priority = state;
         }
         self.bacnet_priority_store = Some(priority_store);
@@ -777,6 +778,7 @@ impl StationRuntime {
         if let Some(snapshot) = recovered {
             self.bacnet_priority = serde_json::from_value(snapshot)
                 .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+            self.bacnet_priority.require_reconciliation_after_restart();
         }
         self.bacnet_priority_store = Some(store);
         Ok(())
