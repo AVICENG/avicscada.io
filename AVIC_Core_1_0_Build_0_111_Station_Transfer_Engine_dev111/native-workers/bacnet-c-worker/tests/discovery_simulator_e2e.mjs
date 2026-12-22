@@ -781,8 +781,10 @@ try {
   }, 11, 12000);
   if (response.kind !== "write_result"
       || response.payload?.acknowledged !== true
-      || response.payload?.priority_slot?.value_type !== "enumerated"
-      || Number(response.payload?.priority_slot?.value) !== 1) {
+      || response.payload?.priority_slot?.value_type !== "unsigned"
+      || Number(response.payload?.priority_slot?.value) !== 1
+      || response.payload?.readback?.value_type !== "unsigned"
+      || Number(response.payload?.readback?.value) !== 1) {
     throw new Error("Valid Multi-State Value Present_Value write did not pass ACK and Priority_Array readback: "
       + JSON.stringify(response));
   }
