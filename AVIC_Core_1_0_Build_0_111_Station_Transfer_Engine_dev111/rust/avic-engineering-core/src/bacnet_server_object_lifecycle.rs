@@ -13,6 +13,8 @@
 //! component construction must be supplied by each concrete creator before
 //! the service can return an ACK. Rust owns model mutation; C owns APDU I/O.
 
+use serde::{Deserialize, Serialize};
+
 use crate::bacnet_server_contract::{
     BacnetObjectId, BacnetServerDevice, BacnetServerError, BACNET_MAX_OBJECT_INSTANCE,
 };
@@ -101,13 +103,15 @@ impl BacnetObjectDeletorKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum BacnetObjectLifecycleOperation {
     Create,
     Delete,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetObjectLifecycleAuditEvent {
     pub principal_id: String,
     pub station_id: String,
