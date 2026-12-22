@@ -12,6 +12,8 @@ use crate::bacnet_device_handler_store::{
 use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
 use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
+use avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore;
+use avic_engineering_core::BlockTypeRegistry;
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
 };
@@ -668,6 +670,61 @@ impl BacnetServerRuntimeDispatcher {
             |_device, _event| Ok(()),
         )
         .with_contextual_object_lifecycle_commit(commit)
+    }
+
+    /// Bind BACnet CreateObject/DeleteObject commits directly to the canonical
+    /// Engineering manifest store. The Server projection and audit event are
+    /// committed together before this dispatcher publishes its candidate or ACK.
+    pub fn with_transactional_station_store(
+        self,
+        policy: BacnetObjectLifecyclePolicy,
+        authorize: impl FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String>
+            + Send
+            + 'static,
+        resolve_plan: impl FnMut(
+                &BacnetWritePrincipal,
+                &BacnetCreateObjectApduRequest,
+                &[BacnetDecodedCreateObjectInitialValue],
+                BacnetObjectId,
+            ) -> Result<BacnetStationObjectCreatePlan, BacnetObjectCreateFailure>
+            + Send
+            + 'static,
+        store: Arc<Mutex<TransactionalEngineeringStore>>,
+        registry: Arc<BlockTypeRegistry>,
+    ) -> Self {
+        self.with_contextual_typed_station_object_create_services(
+            policy,
+            authorize,
+            resolve_plan,
+            move |principal, candidate, event| {
+                let transaction_id = format!(
+                    "bacnet-{}-{}-{}-{}-{}",
+                    event.station_generation,
+                    event.lease_epoch,
+                    event.object.object_type,
+                    event.object.instance,
+                    match event.operation {
+                        BacnetObjectLifecycleOperation::Create => "create",
+                        BacnetObjectLifecycleOperation::Delete => "delete",
+                    }
+                );
+                let store = store.lock().map_err(|_| {
+                    "BACnet engineering store lock poisoned".to_owned()
+                })?;
+                store
+                    .commit_bacnet_server_lifecycle(
+                        &transaction_id,
+                        principal.station_generation,
+                        &principal.station_id,
+                        candidate,
+                        event,
+                        &principal.principal_id,
+                        &registry,
+                    )
+                    .map(|_| ())
+                    .map_err(|error| format!("BACnet lifecycle transaction failed: {error:?}"))
+            },
+        )
     }
 
     /// Install the only permitted point-write path. Without this gateway,
