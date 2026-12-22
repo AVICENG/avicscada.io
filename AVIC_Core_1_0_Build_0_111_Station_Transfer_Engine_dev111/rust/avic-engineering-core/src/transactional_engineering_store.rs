@@ -588,6 +588,228 @@ impl TransactionalEngineeringStore {
                 "BACnet Server Device instance must resolve to exactly one configured Device under this Station".into(),
             ));
         }
+        let (server_driver_id, server_device_id) = station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
+            .filter(|driver| bacnet_driver_ids.contains(driver.manifest_id.as_str()))
+            .flat_map(|driver| {
+                driver.devices.iter().map(move |device| (driver, device))
+            })
+            .find(|(_, device)| {
+                bacnet_device_instance_from_protocol_address(&device.protocol_address)
+                    == Some(candidate.device_instance)
+            })
+            .map(|(driver, device)| (driver.id.clone(), device.id.clone()))
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server Device disappeared while resolving Station ownership".into(),
+                )
+            })?;
+        // Calendar and Schedule Creator descriptors are Station components in
+        // Niagara's model. Mirror their typed state into the canonical Station
+        // collections in this same transaction; the server projection alone
+        // is not an engineering object.
+        let previous_calendar = previous_projection
+            .as_ref()
+            .and_then(|previous| previous.calendars.descriptors.get(&format!("6:{}", event.object.instance)));
+        let next_calendar = candidate
+            .calendars
+            .descriptors
+            .get(&format!("6:{}", event.object.instance));
+        if event.object.object_type == 6 {
+            match event.operation {
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create => {
+                    let descriptor = next_calendar.ok_or_else(|| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Calendar Create has no typed Calendar Creator descriptor".into(),
+                        )
+                    })?;
+                    if descriptor.component.station_id != station_id {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Calendar component binding belongs to another Station".into(),
+                        ));
+                    }
+                    let entries = descriptor
+                        .date_list
+                        .iter()
+                        .map(|entry| {
+                            let value = match entry {
+                                crate::bacnet_server_calendar::BacnetCalendarEntry::Date { date } => {
+                                    serde_json::json!({"kind":"date","value":date})
+                                }
+                                crate::bacnet_server_calendar::BacnetCalendarEntry::DateRange { start, end } => {
+                                    serde_json::json!({"kind":"date_range","value":{"start":start,"end":end}})
+                                }
+                                crate::bacnet_server_calendar::BacnetCalendarEntry::WeekNDay { month, week, weekday } => {
+                                    serde_json::json!({"kind":"week_n_day","value":{"month":month,"week_of_month":week,"day_of_week":weekday}})
+                                }
+                            };
+                            serde_json::json!({"value_type":"calendar_entry","value":value})
+                        })
+                        .collect();
+                    let station = snapshot.stations.iter_mut()
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
+                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
+                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Calendar owner Station disappeared during projection".into()
+                        ))?;
+                    if station.bacnet_calendars.iter().any(|item| item.id == descriptor.component.component_id
+                        || (item.device_instance == candidate.device_instance && item.object_instance == event.object.instance)) {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Calendar already exists in canonical Station model".into(),
+                        ));
+                    }
+                    station.bacnet_calendars.push(BacnetCalendar {
+                        id: descriptor.component.component_id.clone(),
+                        name: descriptor.object_name.clone(),
+                        revision: descriptor.revision,
+                        driver_id: server_driver_id.clone(),
+                        device_id: server_device_id.clone(),
+                        device_instance: candidate.device_instance,
+                        object_instance: event.object.instance,
+                        description: Some(descriptor.description.clone()),
+                        entries,
+                    });
+                }
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete => {
+                    let descriptor = previous_calendar.ok_or_else(|| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Calendar Delete has no committed Calendar Creator descriptor".into(),
+                        )
+                    })?;
+                    let station = snapshot.stations.iter_mut()
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
+                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
+                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Calendar owner Station disappeared during deletion".into()
+                        ))?;
+                    let before = station.bacnet_calendars.len();
+                    station.bacnet_calendars.retain(|item| {
+                        item.id != descriptor.component.component_id
+                            && !(item.device_instance == candidate.device_instance
+                                && item.object_instance == event.object.instance)
+                    });
+                    if station.bacnet_calendars.len() == before {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Calendar Creator component is missing from canonical Station model".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        let previous_schedule = previous_projection
+            .as_ref()
+            .and_then(|previous| previous.schedule_exports.descriptors.get(&event.object.instance));
+        let next_schedule = candidate.schedule_exports.descriptors.get(&event.object.instance);
+        if event.object.object_type == 17 {
+            match event.operation {
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create => {
+                    let descriptor = next_schedule.ok_or_else(|| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Schedule Create has no typed Schedule Creator descriptor".into(),
+                        )
+                    })?;
+                    if descriptor.source_mode != crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule
+                        || descriptor.binding.station_id != station_id {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Schedule export must bind a local Station Schedule".into(),
+                        ));
+                    }
+                    let program = descriptor.program.as_ref();
+                    let value_kind = match descriptor.data_type {
+                        crate::bacnet_server_resources::BacnetScheduleDataType::Boolean => BacnetScheduleValueKind::Boolean,
+                        crate::bacnet_server_resources::BacnetScheduleDataType::Unsigned
+                        | crate::bacnet_server_resources::BacnetScheduleDataType::Signed
+                        | crate::bacnet_server_resources::BacnetScheduleDataType::Real => BacnetScheduleValueKind::Numeric,
+                        crate::bacnet_server_resources::BacnetScheduleDataType::Enumerated => BacnetScheduleValueKind::Enumerated,
+                        crate::bacnet_server_resources::BacnetScheduleDataType::Null => BacnetScheduleValueKind::Unknown,
+                    };
+                    let schedule_default = program.map(|program| {
+                        let (value_type, value) = match &program.schedule_default {
+                            crate::bacnet_server_schedule::ScheduleValue::Boolean(value) => ("boolean", serde_json::json!(value)),
+                            crate::bacnet_server_schedule::ScheduleValue::Unsigned(value) => ("unsigned", serde_json::json!(value)),
+                            crate::bacnet_server_schedule::ScheduleValue::Signed(value) => ("signed", serde_json::json!(value)),
+                            crate::bacnet_server_schedule::ScheduleValue::Real(value) => ("real", serde_json::json!(value)),
+                            crate::bacnet_server_schedule::ScheduleValue::Enumerated(value) => ("enumerated", serde_json::json!(value)),
+                        };
+                        serde_json::json!({"value_type":value_type,"value":value})
+                    });
+                    let weekly_schedule = program.map(|program| {
+                        serde_json::json!({"value_type":"weekly_schedule","value":program.weekly_schedule})
+                    });
+                    let exception_events = program.map(|program| {
+                        program.exception_schedule.iter().map(serde_json::to_value)
+                            .collect::<Result<Vec<_>, _>>()
+                    }).transpose().map_err(|error| {
+                        EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                    })?.unwrap_or_default();
+                    let reference_list = program.map(|program| {
+                        program.list_of_object_property_references.iter().map(|reference| {
+                            serde_json::json!({
+                                "object_type": reference.object_type,
+                                "instance": reference.object_instance,
+                                "property_id": reference.property_id,
+                                "array_index": reference.array_index
+                            })
+                        }).collect::<Vec<_>>()
+                    });
+                    let station = snapshot.stations.iter_mut()
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
+                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
+                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Schedule owner Station disappeared during projection".into()
+                        ))?;
+                    if station.bacnet_schedules.iter().any(|item| item.id == descriptor.binding.schedule_id
+                        || (item.device_instance == candidate.device_instance && item.object_instance == event.object.instance)) {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Schedule already exists in canonical Station model".into(),
+                        ));
+                    }
+                    station.bacnet_schedules.push(BacnetSchedule {
+                        id: descriptor.binding.schedule_id.clone(),
+                        name: descriptor.object_name.clone(),
+                        revision: descriptor.property_revision,
+                        driver_id: server_driver_id.clone(),
+                        device_id: server_device_id.clone(),
+                        device_instance: candidate.device_instance,
+                        object_instance: event.object.instance,
+                        protocol_revision: u8::try_from(candidate.protocol_revision).unwrap_or(u8::MAX),
+                        value_kind,
+                        schedule_default,
+                        present_value: None,
+                        weekly_schedule,
+                        exception_count: program.map_or(0, |program| program.exception_schedule.len() as u16),
+                        exception_events,
+                        reference_list,
+                    });
+                }
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete => {
+                    let descriptor = previous_schedule.ok_or_else(|| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Schedule Delete has no committed Schedule Creator descriptor".into(),
+                        )
+                    })?;
+                    let station = snapshot.stations.iter_mut()
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
+                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
+                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Schedule owner Station disappeared during deletion".into()
+                        ))?;
+                    let before = station.bacnet_schedules.len();
+                    station.bacnet_schedules.retain(|item| {
+                        item.id != descriptor.binding.schedule_id
+                            && !(item.device_instance == candidate.device_instance
+                                && item.object_instance == event.object.instance)
+                    });
+                    if station.bacnet_schedules.len() == before {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Schedule Creator component is missing from canonical Station model".into(),
+                        ));
+                    }
+                }
+            }
+        }
         // Niagara's export manager publishes Station components, not arbitrary
         // peer-supplied names. Resolve every exported point binding against the
         // owning Station before the projection can become durable.
