@@ -3857,8 +3857,10 @@ mod tests {
             export_table: crate::bacnet_server_contract::BacnetExportTable::default(),
             auxiliary_objects: crate::bacnet_server_contract::BacnetServerAuxObjectTable::default(),
             export_folders: crate::bacnet_server_contract::BacnetServerExportFolderTable::default(),
-            file_descriptors: crate::bacnet_server_contract::BacnetServerFileDescriptorTable::default(),
-            notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            file_descriptors:
+                crate::bacnet_server_contract::BacnetServerFileDescriptorTable::default(),
+            notification_classes:
+                crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
             calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
             schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
@@ -4053,7 +4055,8 @@ mod tests {
             station_generation: 1,
             lease_epoch: 7,
             peer_id: "bacnet-peer-1".into(),
-            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
+            operation:
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
             object: crate::bacnet_server_contract::BacnetObjectId {
                 object_type: 6,
                 instance: 4,
@@ -4079,7 +4082,8 @@ mod tests {
                 object_instance: 7,
                 object_name: "Occupied Schedule".into(),
                 description: "Building occupancy".into(),
-                source_mode: crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
+                source_mode:
+                    crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
                 data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
                 binding: crate::bacnet_server_resources::BacnetScheduleBinding {
                     station_id: "s".into(),
@@ -4118,7 +4122,13 @@ mod tests {
             .unwrap();
 
         let (_, committed, _) = store.load_current(&registry).unwrap().unwrap();
-        let station = &committed.stations[0].stations[0];
+        let document = &committed.stations[0];
+        let station = &document.stations[0];
+        assert_eq!(document.revision, 3);
+        assert_eq!(station.revision, 3);
+        assert_eq!(committed.bindings[0].revision, 3);
+        assert_eq!(committed.bindings[0].station_document_revision, 3);
+        assert_eq!(committed.bindings[0].station_revision, 3);
         assert_eq!(station.bacnet_calendars.len(), 1);
         assert_eq!(station.bacnet_calendars[0].id, "calendar.holidays");
         assert_eq!(station.bacnet_calendars[0].entries.len(), 1);
