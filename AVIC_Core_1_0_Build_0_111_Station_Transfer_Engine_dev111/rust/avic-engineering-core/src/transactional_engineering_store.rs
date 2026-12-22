@@ -1968,7 +1968,8 @@ impl TransactionalEngineeringStore {
         }
         let mut ids = BTreeSet::new();
         for calendar in &request.calendars {
-            if calendar.driver_id != request.driver_id
+            if calendar.origin != BacnetCalendarOrigin::DeviceImport
+                || calendar.driver_id != request.driver_id
                 || calendar.device_id != request.device_id
                 || calendar.device_instance != configured_instance
                 || calendar.object_instance > 4_194_302
@@ -1989,7 +1990,8 @@ impl TransactionalEngineeringStore {
             }
         }
         for schedule in &request.schedules {
-            if schedule.driver_id != request.driver_id
+            if schedule.origin != BacnetScheduleOrigin::DeviceImport
+                || schedule.driver_id != request.driver_id
                 || schedule.device_id != request.device_id
                 || schedule.device_instance != configured_instance
                 || schedule.object_instance > 4_194_302
