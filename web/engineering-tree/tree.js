@@ -829,13 +829,10 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           event.stopPropagation();
           const scalar=String(point.point_scalar||"");
           const objectType=Number(point.object_type);
-          const kind=scalar==="bool"?"boolean":
-            (scalar==="f32"||scalar==="f64")?"real":
-            (scalar==="i32"||scalar==="i64")
-              ? ([14,19].includes(objectType)?"enumerated":"signed"):
-            (scalar==="u32"||scalar==="u64")
-              ? ([14,19].includes(objectType)?"enumerated":"unsigned")
-              : null;
+          const kind=[1,2].includes(objectType)&&(scalar==="f32"||scalar==="f64")?"real":
+            [4,5].includes(objectType)&&scalar==="bool"?"boolean":
+            [14,19].includes(objectType)&&(scalar==="i32"||scalar==="u32"||scalar==="u64")
+              ?"enumerated":null;
           if(!kind) {
             setStatus("Write закрыт: тип точки не поддержан для BACnet Present_Value.");
             return;
@@ -867,11 +864,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
             const numeric=Number(entered);
             if(!Number.isFinite(numeric)) { setStatus("Введите конечное числовое значение."); return; }
             typed={kind,value:numeric};
-          } else if(kind==="signed") {
-            if(!/^-?[0-9]+$/.test(entered.trim())) { setStatus("Введите целое значение со знаком."); return; }
-            const numeric=Number(entered.trim());
-            if(!Number.isSafeInteger(numeric)) { setStatus("Значение вне допустимого диапазона."); return; }
-            typed={kind,value:numeric};
+
           } else {
             if(!/^[0-9]+$/.test(entered.trim())) { setStatus("Введите целое положительное значение."); return; }
             const numeric=Number(entered.trim());
