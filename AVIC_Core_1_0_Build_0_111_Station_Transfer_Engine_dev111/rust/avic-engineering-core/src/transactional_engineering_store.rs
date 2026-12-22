@@ -16,9 +16,9 @@ use crate::project_model::{decode_project_document, encode_project_document, Sys
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
     validate_station_write, BacnetCalendar, BacnetProxyExt, BacnetSchedule,
-    BacnetScheduleValueKind, Device,
-    DiscoveryObservation, Point, PointAccess, PointDirection, PointOwner, PointValueType,
-    QualitySemantics, StationDomainDocument, StationWritePrecondition,
+    BacnetScheduleValueKind, Device, DiscoveryObservation, Point, PointAccess, PointDirection,
+    PointOwner, PointValueType, QualitySemantics, StationDomainDocument,
+    StationWritePrecondition,
 };
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
