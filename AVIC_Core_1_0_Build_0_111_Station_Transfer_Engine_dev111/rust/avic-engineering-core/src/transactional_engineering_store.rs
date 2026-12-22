@@ -1670,7 +1670,7 @@ mod tests {
             revision: 1,
             kind: NetworkKind::Ip,
             configuration: None,
-drivers: vec![DriverInstance {
+            drivers: vec![DriverInstance {
                 id: "driver-1".into(),
                 name: "Modbus TCP".into(),
                 revision: 1,
@@ -1714,7 +1714,7 @@ drivers: vec![DriverInstance {
             revision: 1,
             kind: NetworkKind::Ip,
             configuration: None,
-drivers: vec![DriverInstance {
+            drivers: vec![DriverInstance {
                 id: "bacnet-driver".into(),
                 name: "BACnet/IP".into(),
                 revision: 1,
