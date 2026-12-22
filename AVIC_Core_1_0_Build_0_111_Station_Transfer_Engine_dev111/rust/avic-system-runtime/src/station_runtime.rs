@@ -21,7 +21,9 @@ pub mod bacnet_priority_store;
 
 use self::bacnet_cov_delivery_store::{BacnetCovDeliveryJournalStore, BacnetCovDeliverySnapshot};
 use self::bacnet_priority_store::BacnetPriorityJournalStore;
-use crate::bacnet_priority::{BacnetPriorityOwnership, PriorityTransition, PriorityTransitionError};
+use crate::bacnet_priority::{
+    BacnetPriorityOwnership, PriorityTransition, PriorityTransitionError,
+};
 
 use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
 use crate::command_ledger::{CommandLedgerError, CommandLedgerRecovery, CommandLedgerStore};
@@ -748,7 +750,7 @@ impl StationRuntime {
         let (priority_store, recovered_priority) =
             BacnetPriorityJournalStore::open(&priority_path, &self.station_id)
                 .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
-        let recovered_state = recovered_priority
+        let recovered_state: Option<BacnetPriorityOwnership> = recovered_priority
             .map(serde_json::from_value)
             .transpose()
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
