@@ -135,10 +135,16 @@ fn decode_one(
     let lvt = first & 0x07;
 
     if context && lvt == 6 {
-        return Ok((BacnetApplicationValue::OpeningTag(tag_number), cursor - offset));
+        return Ok((
+            BacnetApplicationValue::OpeningTag(tag_number),
+            cursor - offset,
+        ));
     }
     if context && lvt == 7 {
-        return Ok((BacnetApplicationValue::ClosingTag(tag_number), cursor - offset));
+        return Ok((
+            BacnetApplicationValue::ClosingTag(tag_number),
+            cursor - offset,
+        ));
     }
     if !context && tag_number == 1 {
         return match lvt {
@@ -172,16 +178,18 @@ fn decode_one(
         0 => return Err(BacnetApplicationValueDecodeError::InvalidNull),
         2 => BacnetApplicationValue::Unsigned(decode_unsigned(payload)?),
         3 => BacnetApplicationValue::Signed(decode_signed(payload)?),
-        4 if payload.len() == 4 => BacnetApplicationValue::Real(f32::from_bits(
-            u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]),
-        )),
-        4 => return Err(BacnetApplicationValueDecodeError::InvalidReal),
-        5 if payload.len() == 8 => BacnetApplicationValue::Double(f64::from_bits(
-            u64::from_be_bytes([
+        4 if payload.len() == 4 => {
+            BacnetApplicationValue::Real(f32::from_bits(u32::from_be_bytes([
                 payload[0], payload[1], payload[2], payload[3],
-                payload[4], payload[5], payload[6], payload[7],
-            ]),
-        )),
+            ])))
+        }
+        4 => return Err(BacnetApplicationValueDecodeError::InvalidReal),
+        5 if payload.len() == 8 => {
+            BacnetApplicationValue::Double(f64::from_bits(u64::from_be_bytes([
+                payload[0], payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],
+                payload[7],
+            ])))
+        }
         5 => return Err(BacnetApplicationValueDecodeError::InvalidDouble),
         6 => BacnetApplicationValue::OctetString(payload.to_vec()),
         7 if !payload.is_empty() => BacnetApplicationValue::CharacterString {
@@ -195,9 +203,10 @@ fn decode_one(
             if data.is_empty() && unused_bits != 0 {
                 return Err(BacnetApplicationValueDecodeError::InvalidBitString);
             }
-            if data.last().is_some_and(|last| {
-                unused_bits != 0 && (last & ((1u8 << unused_bits) - 1)) != 0
-            }) {
+            if data
+                .last()
+                .is_some_and(|last| unused_bits != 0 && (last & ((1u8 << unused_bits) - 1)) != 0)
+            {
                 return Err(BacnetApplicationValueDecodeError::InvalidBitString);
             }
             BacnetApplicationValue::BitString {
@@ -210,13 +219,13 @@ fn decode_one(
             u32::try_from(decode_unsigned(payload)?)
                 .map_err(|_| BacnetApplicationValueDecodeError::InvalidInteger)?,
         ),
-        10 if payload.len() == 4 => BacnetApplicationValue::Date([
-            payload[0], payload[1], payload[2], payload[3],
-        ]),
+        10 if payload.len() == 4 => {
+            BacnetApplicationValue::Date([payload[0], payload[1], payload[2], payload[3]])
+        }
         10 => return Err(BacnetApplicationValueDecodeError::InvalidDate),
-        11 if payload.len() == 4 => BacnetApplicationValue::Time([
-            payload[0], payload[1], payload[2], payload[3],
-        ]),
+        11 if payload.len() == 4 => {
+            BacnetApplicationValue::Time([payload[0], payload[1], payload[2], payload[3]])
+        }
         11 => return Err(BacnetApplicationValueDecodeError::InvalidTime),
         12 if payload.len() == 4 => {
             let encoded = u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]);
