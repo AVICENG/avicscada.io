@@ -1,4 +1,5 @@
 #include "value_codec.h"
+#include "bacnet_server_value_codec.h"
 
 #include "bacnet/bacapp.h"
 #include "bacnet/calendar_entry.h"
@@ -334,7 +335,8 @@ static int expect_large_character_string(void)
     return ok;
 }
 
-static int expect_priority_slot_match(const char *kind, json_t *requested_value,
+static int expect_priority_slot_match(uint32_t object_type,
+                                      const char *kind, json_t *requested_value,
                                       const char *slot_type, json_t *slot_value,
                                       int expected)
 {
@@ -347,7 +349,8 @@ static int expect_priority_slot_match(const char *kind, json_t *requested_value,
         if (slot) json_decref(slot);
         return 0;
     }
-    int actual = avic_bacnet_priority_slot_matches_write_value(slot, requested);
+    int actual = avic_bacnet_priority_slot_matches_write_value(
+        object_type, slot, requested);
     json_decref(requested);
     json_decref(slot);
     if (actual != expected) {
@@ -360,19 +363,23 @@ static int expect_priority_slot_match(const char *kind, json_t *requested_value,
 static int expect_priority_slot_comparisons(void)
 {
     int ok = 1;
-    ok &= expect_priority_slot_match("real", json_real(27.5000001), "real", json_real(27.5), 1);
-    ok &= expect_priority_slot_match("boolean", json_true(), "boolean", json_true(), 1);
-    ok &= expect_priority_slot_match("signed", json_integer(-2), "signed", json_integer(-2), 1);
-    ok &= expect_priority_slot_match("unsigned", json_integer(2), "unsigned", json_integer(2), 1);
-    ok &= expect_priority_slot_match("enumerated", json_integer(3), "enumerated", json_integer(3), 1);
-    ok &= expect_priority_slot_match("null", json_null(), "null", json_null(), 1);
-    ok &= expect_priority_slot_match("real", json_real(27.5), "real", json_real(28.0), 0);
-    ok &= expect_priority_slot_match("enumerated", json_integer(3), "signed", json_integer(3), 0);
-    ok &= expect_priority_slot_match("unsigned", json_integer(3), "enumerated", json_integer(3), 0);
-    ok &= expect_priority_slot_match("boolean", json_true(), "boolean", json_false(), 0);
-    ok &= expect_priority_slot_match("null", json_null(), "real", json_real(0.0), 0);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "real", json_real(27.5000001), "real", json_real(27.5), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "boolean", json_true(), "boolean", json_true(), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "signed", json_integer(-2), "signed", json_integer(-2), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "unsigned", json_integer(2), "unsigned", json_integer(2), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "enumerated", json_integer(3), "enumerated", json_integer(3), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "null", json_null(), "null", json_null(), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "real", json_real(27.5), "real", json_real(28.0), 0);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "enumerated", json_integer(3), "signed", json_integer(3), 0);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "unsigned", json_integer(3), "enumerated", json_integer(3), 0);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "boolean", json_true(), "boolean", json_false(), 0);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "null", json_null(), "real", json_real(0.0), 0);
+    ok &= expect_priority_slot_match(OBJECT_MULTI_STATE_VALUE, "enumerated", json_integer(3), "unsigned", json_integer(3), 1);
+    ok &= expect_priority_slot_match(OBJECT_MULTI_STATE_OUTPUT, "enumerated", json_integer(3), "unsigned", json_integer(3), 1);
+    ok &= expect_priority_slot_match(OBJECT_ANALOG_OUTPUT, "enumerated", json_integer(3), "unsigned", json_integer(3), 0);
     return ok;
 }
+
 static json_t *typed_command(const char *kind, json_t *value)
 {
     json_t *command = json_object();
@@ -384,6 +391,33 @@ static json_t *typed_command(const char *kind, json_t *value)
         return NULL;
     }
     return command;
+}
+
+static int expect_multistate_wire_encoding(void)
+{
+    uint8_t encoded[64];
+    json_t *value = typed_command("enumerated", json_integer(2));
+    int length;
+    if (!value) return 0;
+    length = avic_bacnet_server_encode_point_write_value(
+        OBJECT_MULTI_STATE_VALUE, PROP_PRESENT_VALUE,
+        value, encoded, sizeof(encoded));
+    json_decref(value);
+    if (length <= 0 ||
+        !expect_type("MSV enumerated engineering value encodes as unsigned",
+            encoded, (size_t)length, "unsigned")) {
+        return 0;
+    }
+
+    value = typed_command("enumerated", json_integer(2));
+    if (!value) return 0;
+    length = avic_bacnet_server_encode_point_write_value(
+        OBJECT_ANALOG_OUTPUT, PROP_PRESENT_VALUE,
+        value, encoded, sizeof(encoded));
+    json_decref(value);
+    return length > 0 &&
+        expect_type("non-multistate enumerated retains BACnet enumerated tag",
+            encoded, (size_t)length, "enumerated");
 }
 
 static json_t *typed_unsigned(json_int_t value)
@@ -480,6 +514,7 @@ int main(void)
     const uint8_t unsigned_array[] = { 0x21, 0x01, 0x21, 0x02 };
 
     failures += !expect_priority_slot_comparisons();
+    failures += !expect_multistate_wire_encoding();
     failures += !expect_multistate_present_value_ranges();
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
     failures += !expect_type("boolean", boolean_true, sizeof(boolean_true), "boolean");
