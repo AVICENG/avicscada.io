@@ -2,7 +2,9 @@
 //!
 //! These settings are deliberately separate from generic IP/serial transport
 //! bindings. A transport endpoint is not enough to infer BACnet or Modbus
-//! protocol behavior. Legacy Station documents must map to Unconfigured;
+//! protocol behavior. BACnet network numbers and UDP endpoint ports remain
+//! owned by the canonical BACnet port and transport bindings. Legacy Station
+//! documents must map to Unconfigured;
 //! this module never supplies protocol defaults during migration.
 
 use serde::{Deserialize, Serialize};
@@ -99,9 +101,7 @@ pub enum DriverProtocolConfigError {
     InvalidProtocolId,
     ProtocolMismatch,
     TransportMismatch,
-    InvalidUdpPort,
     InvalidTcpPort,
-    InvalidNetworkNumber,
     InvalidIpv4Address,
     InvalidBbmdPort,
     ConflictingBacnetBbmdModes,
