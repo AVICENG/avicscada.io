@@ -622,6 +622,54 @@ impl BacnetServerRuntimeDispatcher {
         )
     }
 
+
+    /// Install a typed Niagara Creator bridge whose commit cannot lose the
+    /// trusted ingress principal. The contextual committer is the only commit
+    /// path used by this builder; the legacy callback installed internally is
+    /// deliberately unreachable because dispatch prefers the contextual one.
+    ///
+    /// The committer must atomically compare the Station generation and live
+    /// lease epoch, persist the canonical Station component/projection and
+    /// append the lifecycle audit before the dispatcher may return an ACK.
+    pub fn with_contextual_typed_station_object_create_services<
+        Authorize,
+        ResolvePlan,
+        Commit,
+    >(
+        self,
+        policy: BacnetObjectLifecyclePolicy,
+        authorize: Authorize,
+        resolve_plan: ResolvePlan,
+        commit: Commit,
+    ) -> Self
+    where
+        Authorize:
+            FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String> + Send + 'static,
+        ResolvePlan: FnMut(
+                &BacnetWritePrincipal,
+                &BacnetCreateObjectApduRequest,
+                &[BacnetDecodedCreateObjectInitialValue],
+                BacnetObjectId,
+            ) -> Result<BacnetStationObjectCreatePlan, BacnetObjectCreateFailure>
+            + Send
+            + 'static,
+        Commit: FnMut(
+                &BacnetWritePrincipal,
+                &BacnetServerDevice,
+                &BacnetObjectLifecycleAuditEvent,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        self.with_typed_station_object_create_services(
+            policy,
+            authorize,
+            resolve_plan,
+            |_device, _event| Ok(()),
+        )
+        .with_contextual_object_lifecycle_commit(commit)
+    }
+
     /// Install the only permitted point-write path. Without this gateway,
     /// WriteProperty/WPM fail closed with Abort: a Server export-model mutation
     /// alone is never treated as a successful physical point command.
