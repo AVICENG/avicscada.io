@@ -407,6 +407,11 @@ static int priority_slot_matches_write_value(
             json_is_boolean(requested_value) && json_is_boolean(slot_value) &&
             json_is_true(requested_value) == json_is_true(slot_value);
     }
+    if (strcmp(kind, "signed") == 0) {
+        return strcmp(slot_type, "signed") == 0 &&
+            json_is_integer(requested_value) && json_is_integer(slot_value) &&
+            json_integer_value(requested_value) == json_integer_value(slot_value);
+    }
     if (strcmp(kind, "enumerated") == 0) {
         return strcmp(slot_type, "enumerated") == 0 &&
             json_is_integer(requested_value) && json_is_integer(slot_value) &&
