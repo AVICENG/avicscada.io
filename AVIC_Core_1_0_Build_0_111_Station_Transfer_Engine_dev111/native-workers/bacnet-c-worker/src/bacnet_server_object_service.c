@@ -285,9 +285,9 @@ static int encode_create_object_outcome(
         if (!json_is_integer(error_class) || !json_is_integer(error_code)
             || !json_is_integer(failed_element)
             || json_integer_value(error_class) < 0
-            || json_integer_value(error_class) >= MAX_BACNET_ERROR_CLASS
+            || json_integer_value(error_class) > UINT8_MAX
             || json_integer_value(error_code) < 0
-            || json_integer_value(error_code) >= MAX_BACNET_ERROR_CODE
+            || json_integer_value(error_code) > UINT16_MAX
             || json_integer_value(failed_element) < 0
             || (uint64_t)json_integer_value(failed_element) > UINT32_MAX)
             return abort_encode_apdu(apdu, invoke_id, ABORT_REASON_OTHER, true);
