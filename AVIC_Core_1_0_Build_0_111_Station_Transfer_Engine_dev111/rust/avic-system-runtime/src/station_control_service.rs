@@ -63,6 +63,10 @@ pub enum BacnetPriorityRequest {
     Inspect {
         point_id: String,
     },
+    BeginRelinquish {
+        point_id: String,
+        priority: u8,
+    },
     ConfirmNewSlot {
         token: u64,
     },
@@ -614,6 +618,13 @@ impl StationRuntimeControlClient {
                 || point_id.len() > 256
                 || !(1..=16).contains(requested_priority)
                 || !valid_bacnet_priority_write_value(requested_value) =>
+            {
+                return Err(StationDataPlaneError::InvalidRequest);
+            }
+            BacnetPriorityRequest::BeginRelinquish { point_id, priority }
+                if point_id.trim().is_empty()
+                    || point_id.len() > 256
+                    || !(1..=16).contains(priority) =>
             {
                 return Err(StationDataPlaneError::InvalidRequest);
             }
@@ -1781,6 +1792,9 @@ fn run_owner(
                     BacnetPriorityRequest::Inspect { point_id } => {
                         Ok(runtime.pending_bacnet_priority_transition(&point_id))
                     }
+                    BacnetPriorityRequest::BeginRelinquish { point_id, priority } => runtime
+                        .begin_bacnet_priority_relinquish(&point_id, priority)
+                        .map(Some),
                     BacnetPriorityRequest::ConfirmNewSlot { token } => {
                         runtime.confirm_bacnet_priority_new_slot(token).map(Some)
                     }
