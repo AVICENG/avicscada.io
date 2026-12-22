@@ -92,6 +92,9 @@ pub struct Station {
 #[serde(deny_unknown_fields)]
 pub struct BacnetSchedule {
     pub id: String,
+    /// Imported remote Device schedule or a local Station schedule exported by the Server.
+    #[serde(default)]
+    pub origin: BacnetScheduleOrigin,
     pub name: String,
     pub revision: u64,
     pub driver_id: String,
@@ -186,6 +189,19 @@ fn valid_bacnet_calendar_entry(value: &serde_json::Value) -> bool {
                 && ((1..=7).contains(&day) || day == 255)
         }
         _ => false,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetScheduleOrigin {
+    DeviceImport,
+    StationExport,
+}
+
+impl Default for BacnetScheduleOrigin {
+    fn default() -> Self {
+        Self::DeviceImport
     }
 }
 
@@ -1481,6 +1497,7 @@ mod tests {
         let mut document = fixture();
         document.stations[0].bacnet_schedules.push(BacnetSchedule {
             id: "schedule-occupied".into(),
+            origin: BacnetScheduleOrigin::DeviceImport,
             name: "Occupied Schedule".into(),
             revision: 1,
             driver_id: "driver-a".into(),
@@ -1515,6 +1532,7 @@ mod tests {
         let mut oversized = fixture();
         oversized.stations[0].bacnet_schedules.push(BacnetSchedule {
             id: "schedule-oversized".into(),
+            origin: BacnetScheduleOrigin::DeviceImport,
             name: "Oversized Schedule".into(),
             revision: 1,
             driver_id: "driver-a".into(),
