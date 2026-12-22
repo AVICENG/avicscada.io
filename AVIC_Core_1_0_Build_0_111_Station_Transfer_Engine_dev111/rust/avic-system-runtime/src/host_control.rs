@@ -2475,7 +2475,12 @@ fn run_bacnet_point_write_command_once(
         .admission_authority
         .point_command_admission(&admission_request)
         .map_err(|_| "bacnet_point_command_admission_unavailable")?;
-    if !crate::command_admission::lease_allows_bacnet_priority(&admission.lease, priority) {
+    // A relinquish releases a slot previously owned by this Station. It still
+    // passes LEASE/ARB/VALID admission, but must not be blocked by the new-write
+    // priority allowlist after that allowlist has changed.
+    if !matches!(&protocol_value, BacnetWriteValue::Null)
+        && !crate::command_admission::lease_allows_bacnet_priority(&admission.lease, priority)
+    {
         return Err("bacnet_write_priority_not_authorized");
     }
     let command_request = CommandRequest {
