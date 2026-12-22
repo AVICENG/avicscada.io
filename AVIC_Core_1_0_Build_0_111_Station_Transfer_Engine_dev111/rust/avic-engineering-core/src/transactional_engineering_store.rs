@@ -3516,6 +3516,33 @@ mod tests {
             reason: "Station point export manager".into(),
         };
 
+        let mut unbound_candidate = candidate.clone();
+        unbound_candidate
+            .export_table
+            .objects
+            .values_mut()
+            .next()
+            .unwrap()
+            .point
+            .point_id = "missing-point".into();
+        assert!(matches!(
+            store.commit_bacnet_server_lifecycle(
+                "bacnet-invalid-point-binding",
+                1,
+                "s",
+                &unbound_candidate,
+                &event,
+                "engineer",
+                &registry,
+            ),
+            Err(EngineeringSnapshotStoreError::InvalidSnapshot(message))
+                if message.contains("export point binding")
+        ));
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
+
         store
             .commit_bacnet_server_lifecycle(
                 "bacnet-generation-1",
