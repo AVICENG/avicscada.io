@@ -46,14 +46,12 @@ impl BacnetPriorityWriteValue {
         let slot_kind = slot.get("value_type").and_then(Value::as_str);
         let slot_value = slot.get("value");
         match self.kind.as_str() {
-            "real" => {
-                let requested = self.value.as_f64();
-                let observed = slot_value.and_then(Value::as_f64);
-                slot_kind == Some("real")
-                    && requested.is_some()
-                    && observed.is_some()
-                    && (requested.unwrap() as f32).to_bits()
-                        == (observed.unwrap() as f32).to_bits()
+            "real" => match (self.value.as_f64(), slot_value.and_then(Value::as_f64)) {
+                (Some(requested), Some(observed)) => {
+                    slot_kind == Some("real")
+                        && (requested as f32).to_bits() == (observed as f32).to_bits()
+                }
+                _ => false,
             }
             "boolean" => {
                 slot_kind == Some("boolean")
@@ -590,6 +588,7 @@ mod tests {
         assert!(write_value("real", json!(27.5000001)).matches_slot(&slot("real", json!(27.5))));
         assert!(write_value("boolean", json!(true)).matches_slot(&slot("boolean", json!(true))));
         assert!(write_value("enumerated", json!(3)).matches_slot(&slot("enumerated", json!(3))));
+        assert!(write_value("signed", json!(-2)).matches_slot(&slot("signed", json!(-2))));
         assert!(write_value("null", Value::Null).matches_slot(&slot("null", Value::Null)));
         assert!(!write_value("real", json!(27.5)).matches_slot(&slot("enumerated", json!(27))));
     }
