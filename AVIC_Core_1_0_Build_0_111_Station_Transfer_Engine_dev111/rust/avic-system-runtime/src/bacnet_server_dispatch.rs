@@ -514,13 +514,9 @@ impl BacnetServerRuntimeDispatcher {
                         first_failed_element_number: failure.element_number,
                     }
                 })?;
-                let plan = resolve_plan(principal, request, &decoded)?;
-                if plan.object_type() != request.object_type {
-                    return Err(BacnetObjectCreateFailure {
-                        error: BacnetObjectLifecycleError::UnsupportedCreator,
-                        first_failed_element_number: 0,
-                    });
-                }
+                // Validate Niagara's Creator contract before consulting any
+                // Station manager. Invalid initial properties must not trigger
+                // manager lookups, allocate component identities, or stage work.
                 let property_ids: Vec<u32> =
                     decoded.iter().map(|value| value.property_id).collect();
                 validate_creator_initial_values(request.object_type, &property_ids).map_err(
@@ -529,6 +525,13 @@ impl BacnetServerRuntimeDispatcher {
                         first_failed_element_number,
                     },
                 )?;
+                let plan = resolve_plan(principal, request, &decoded)?;
+                if plan.object_type() != request.object_type {
+                    return Err(BacnetObjectCreateFailure {
+                        error: BacnetObjectLifecycleError::UnsupportedCreator,
+                        first_failed_element_number: 0,
+                    });
+                }
                 plan.apply(candidate, creator_policy, request.requested_instance)
                     .map_err(|error| BacnetObjectCreateFailure {
                         error,
