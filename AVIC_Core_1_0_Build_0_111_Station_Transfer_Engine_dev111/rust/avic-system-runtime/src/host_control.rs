@@ -2899,19 +2899,33 @@ fn run_bacnet_point_write_command_once(
 
     let priority_transition = if manage_priority {
         let priority_level = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
-        if matches!(&protocol_value, &BacnetWriteValue::Null) {
-            Some(
-                deps.runtime_client
-                    .begin_bacnet_priority_relinquish(point_id, priority_level)
-                    .map_err(|_| "station_runtime_bacnet_priority_relinquish_begin_failed")?,
+        let begin = if matches!(&protocol_value, &BacnetWriteValue::Null) {
+            deps.runtime_client.begin_bacnet_priority_relinquish(
+                point_id, request_id, priority_level,
             )
         } else {
             let requested_value = bacnet_priority_write_value(&protocol_value)?;
-            Some(
-                deps.runtime_client
-                    .begin_bacnet_priority_write(point_id, priority_level, requested_value)
-                    .map_err(|_| "station_runtime_bacnet_priority_begin_failed")?,
+            deps.runtime_client.begin_bacnet_priority_write(
+                point_id, request_id, priority_level, requested_value,
             )
+        };
+        match begin {
+            Ok(transition) => Some(transition),
+            Err(_) => {
+                if let Ok(Some(pending)) = deps
+                    .runtime_client
+                    .pending_bacnet_priority_transition(point_id)
+                {
+                    if pending.command_id == request_id {
+                        let _ = deps.runtime_client.mark_bacnet_priority_uncertain(pending.token);
+                    }
+                }
+                return Err(if matches!(&protocol_value, &BacnetWriteValue::Null) {
+                    "station_runtime_bacnet_priority_relinquish_begin_failed"
+                } else {
+                    "station_runtime_bacnet_priority_begin_failed"
+                });
+            }
         }
     } else {
         None
