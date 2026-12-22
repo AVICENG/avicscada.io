@@ -1,6 +1,6 @@
 //! Production point-command admission adapter with mandatory durable audit.
- //!
- //! The authority deliberately obtains LEASE/ARB/VALID evidence from a trusted
+//!
+//! The authority deliberately obtains LEASE/ARB/VALID evidence from a trusted
  //! Station Runtime provider. It never manufactures a lease or point contract.
  //! Missing providers, stale snapshots, failed audit persistence, and denied
  //! admission all fail closed before Host Control can dispatch a Worker write.
