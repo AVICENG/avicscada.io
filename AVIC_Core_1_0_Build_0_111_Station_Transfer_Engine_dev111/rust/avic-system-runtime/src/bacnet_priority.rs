@@ -894,10 +894,8 @@ mod tests {
     #[test]
     fn real_slot_matching_rejects_values_outside_finite_bacnet_real_range() {
         let too_large = json!(f64::MAX);
-        assert!(!write_value("real", too_large.clone())
-            .matches_slot(&slot("real", too_large)));
-        assert!(!write_value("real", json!(1.0))
-            .matches_slot(&slot("real", json!(f64::MAX))));
+        assert!(!write_value("real", too_large.clone()).matches_slot(&slot("real", too_large)));
+        assert!(!write_value("real", json!(1.0)).matches_slot(&slot("real", json!(f64::MAX))));
     }
 
     #[test]
