@@ -812,6 +812,19 @@ impl TransactionalEngineeringStore {
                         ));
                     }
                     let program = descriptor.program.as_ref();
+                    if program.is_some_and(|program| {
+                        program.list_of_object_property_references.iter().any(|reference| {
+                            !candidate.export_table.objects.values().any(|exported| {
+                                exported.id.object_type == reference.object_type
+                                    && exported.id.instance == reference.object_instance
+                            })
+                        })
+                    }) {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "Schedule target reference does not resolve to an exported Station object"
+                                .into(),
+                        ));
+                    }
                     if program.is_some_and(|program| program.exception_schedule.len() > 512) {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                             "Schedule exception count exceeds the Station model limit".into(),
