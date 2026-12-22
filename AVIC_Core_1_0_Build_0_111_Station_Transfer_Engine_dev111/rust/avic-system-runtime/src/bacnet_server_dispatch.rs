@@ -120,6 +120,17 @@ type ObjectLifecycleAuthorizer = Box<
 type ObjectLifecycleCommitter = Box<
     dyn FnMut(&BacnetServerDevice, &BacnetObjectLifecycleAuditEvent) -> Result<(), String> + Send,
 >;
+/// Context-preserving Station commit contract. The principal is resolved from
+/// trusted ingress, never from the APDU, and carries the Station generation
+/// and lease epoch that must be fenced by the durable transaction.
+type ContextualObjectLifecycleCommitter = Box<
+    dyn FnMut(
+            &BacnetWritePrincipal,
+            &BacnetServerDevice,
+            &BacnetObjectLifecycleAuditEvent,
+        ) -> Result<(), String>
+        + Send,
+>;
 type ObjectCreateAuthorizer =
     Box<dyn FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String> + Send>;
 type ObjectCreateManager = Box<
@@ -373,6 +384,7 @@ pub struct BacnetServerRuntimeDispatcher {
     object_lifecycle_policy: BacnetObjectLifecyclePolicy,
     authorize_object_lifecycle: Option<ObjectLifecycleAuthorizer>,
     object_lifecycle_commit: Option<ObjectLifecycleCommitter>,
+    contextual_object_lifecycle_commit: Option<ContextualObjectLifecycleCommitter>,
     authorize_object_create: Option<ObjectCreateAuthorizer>,
     object_create_manager: Option<ObjectCreateManager>,
 }
@@ -419,6 +431,7 @@ impl BacnetServerRuntimeDispatcher {
             object_lifecycle_policy: BacnetObjectLifecyclePolicy::default(),
             authorize_object_lifecycle: None,
             object_lifecycle_commit: None,
+            contextual_object_lifecycle_commit: None,
             authorize_object_create: None,
             object_create_manager: None,
         }
@@ -453,6 +466,24 @@ impl BacnetServerRuntimeDispatcher {
         self.object_lifecycle_policy = policy;
         self.authorize_object_lifecycle = Some(Box::new(authorize));
         self.object_lifecycle_commit = Some(Box::new(commit));
+        self
+    }
+
+    /// Prefer a commit callback that receives the trusted Station principal.
+    /// Implementations must compare expected_station_generation and lease_epoch
+    /// inside the same durable transaction that persists the candidate and audit.
+    /// This is the safe integration point for the canonical Station store.
+    pub fn with_contextual_object_lifecycle_commit<Commit>(mut self, commit: Commit) -> Self
+    where
+        Commit: FnMut(
+                &BacnetWritePrincipal,
+                &BacnetServerDevice,
+                &BacnetObjectLifecycleAuditEvent,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        self.contextual_object_lifecycle_commit = Some(Box::new(commit));
         self
     }
 
@@ -1048,10 +1079,16 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 outcome: "accepted".to_owned(),
                 reason: "BACnet CreateObject committed by Station typed Creator manager".to_owned(),
             };
-            let Some(commit) = self.object_lifecycle_commit.as_mut() else {
+            let commit_result = if let Some(commit) =
+                self.contextual_object_lifecycle_commit.as_mut()
+            {
+                commit(&principal, &candidate, &event)
+            } else if let Some(commit) = self.object_lifecycle_commit.as_mut() {
+                commit(&candidate, &event)
+            } else {
                 return response(BacnetServerRpcOutcome::Abort { reason: 0 });
             };
-            if commit(&candidate, &event).is_err() {
+            if commit_result.is_err() {
                 return response(BacnetServerRpcOutcome::Abort { reason: 0 });
             }
             self.device = candidate;
@@ -1110,10 +1147,16 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 outcome: "accepted".to_owned(),
                 reason: "BACnet DeleteObject committed by Station lifecycle manager".to_owned(),
             };
-            let Some(commit) = self.object_lifecycle_commit.as_mut() else {
+            let commit_result = if let Some(commit) =
+                self.contextual_object_lifecycle_commit.as_mut()
+            {
+                commit(&principal, &candidate, &event)
+            } else if let Some(commit) = self.object_lifecycle_commit.as_mut() {
+                commit(&candidate, &event)
+            } else {
                 return response(BacnetServerRpcOutcome::Abort { reason: 0 });
             };
-            if commit(&candidate, &event).is_err() {
+            if commit_result.is_err() {
                 return response(BacnetServerRpcOutcome::Abort { reason: 0 });
             }
             self.device = candidate;
