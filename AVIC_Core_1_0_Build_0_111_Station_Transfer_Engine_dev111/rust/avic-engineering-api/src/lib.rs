@@ -5552,7 +5552,6 @@ mod tests {
         );
     }
 
-
     fn bacnet_import_candidate(array_index: Option<u32>) -> BacnetPointImportCandidate {
         BacnetPointImportCandidate {
             id: "space.temp".into(),
