@@ -4317,7 +4317,8 @@ mod tests {
             station_generation: 4,
             lease_epoch: 7,
             peer_id: "bacnet-peer-1".into(),
-            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete,
+            operation:
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete,
             object: crate::bacnet_server_contract::BacnetObjectId {
                 object_type: 6,
                 instance: 4,
@@ -4345,6 +4346,10 @@ mod tests {
         assert_eq!(document.revision, 5);
         assert_eq!(station.revision, 5);
         assert_eq!(committed.bindings[0].revision, 5);
+        assert_eq!(
+            store.load_bacnet_server_lifecycle_audit("s").unwrap().len(),
+            4
+        );
         fs::remove_dir_all(root).unwrap();
     }
 
