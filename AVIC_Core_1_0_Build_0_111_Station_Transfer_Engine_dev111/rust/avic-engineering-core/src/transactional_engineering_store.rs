@@ -3434,6 +3434,8 @@ mod tests {
         let root = root();
         let (mut snapshot, registry) = fixture();
         add_bacnet_device(&mut snapshot);
+        let original_document_revision = snapshot.stations[0].revision;
+        let original_station_revision = snapshot.stations[0].stations[0].revision;
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
             .commit("generation-1", None, &snapshot, "engineer", &registry)
