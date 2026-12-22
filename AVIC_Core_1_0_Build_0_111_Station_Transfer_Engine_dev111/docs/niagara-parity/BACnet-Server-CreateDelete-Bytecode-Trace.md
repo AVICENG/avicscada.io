@@ -54,9 +54,9 @@ No built-in CreateObject Creator is registered there for Device (8), File (10), 
 
 `processDeleteObjectRequest(address, request)`:
 
-1. If `deleteEnabled` is false **or** the requested Object Identifier is Device Object type 8, return Object / Dynamic_Creation_Not_Supported? The bytecode constructs ErrorType class 1, code 23 (the Niagara stack's mapped error for this path). Device Object is therefore protected independently of the Deletor registry.
+1. If `deleteEnabled` is false **or** the requested Object Identifier is Device Object type 8, return Object / Object_Deletion_Not_Permitted. The bytecode constructs ErrorType class 1, code 23, whose Niagara enum value is `objectDeletionNotPermitted`. Device Object is therefore protected independently of the Deletor registry.
 2. Confirm the Object Identifier exists in the export table. Missing object returns ErrorType class 1, code 31.
-3. Resolve a type-specific Deletor. If none exists, return ErrorType class 1, code 23.
+3. Resolve a type-specific Deletor. If none exists, return Object / Object_Deletion_Not_Permitted (ErrorType class 1, code 23).
 4. Call `deletor.deleteObject(objectId, exportTable)`. Its ErrorType is returned without an ACK.
 5. Return DeleteObject ACK only when the Deletor returns no error.
 
