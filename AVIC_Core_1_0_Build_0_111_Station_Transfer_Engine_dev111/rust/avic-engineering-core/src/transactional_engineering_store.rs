@@ -4,7 +4,10 @@
 //! aggregate is validated before commit and published as one manifest pointer.
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
-use crate::bacnet_server_contract::BacnetServerDevice;
+use crate::bacnet_server_contract::{
+    BacnetExportObjectType as ExportObjectType, BacnetServerDevice,
+};
+use crate::bacnet_server_resources::BacnetScheduleDataType as ScheduleDataType;
 use crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleAuditEvent;
 use crate::bacnet_server_schedule::ScheduleExceptionDate as ExceptionDate;
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
@@ -587,7 +590,7 @@ impl TransactionalEngineeringStore {
             .count();
         if matching_devices != 1 {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server Device instance must resolve to exactly one configured Device under this Station"
+                "BACnet Server Device instance must resolve to one configured BACnet Device"
                 .into(),
             ));
         }
@@ -824,48 +827,48 @@ impl TransactionalEngineeringStore {
                                     return false;
                                 }
                                 match descriptor.data_type {
-                                    crate::bacnet_server_resources::BacnetScheduleDataType::Boolean => {
+                                    ScheduleDataType::Boolean => {
                                         matches!(
                                             exported.object_type,
-                                            crate::bacnet_server_contract::BacnetExportObjectType::BinaryOutput
-                                                | crate::bacnet_server_contract::BacnetExportObjectType::BinaryValue
+                                            ExportObjectType::BinaryOutput
+                                                | ExportObjectType::BinaryValue
                                         )
                                     }
-                                    crate::bacnet_server_resources::BacnetScheduleDataType::Unsigned => {
+                                    ScheduleDataType::Unsigned => {
                                         matches!(
                                             exported.object_type,
-                                            crate::bacnet_server_contract::BacnetExportObjectType::MultiStateOutput
-                                                | crate::bacnet_server_contract::BacnetExportObjectType::MultiStateValue
-                                                | crate::bacnet_server_contract::BacnetExportObjectType::PositiveIntegerValue
+                                            ExportObjectType::MultiStateOutput
+                                                | ExportObjectType::MultiStateValue
+                                                | ExportObjectType::PositiveIntegerValue
                                         )
                                     }
-                                    crate::bacnet_server_resources::BacnetScheduleDataType::Signed => {
+                                    ScheduleDataType::Signed => {
                                         matches!(
                                             exported.object_type,
-                                            crate::bacnet_server_contract::BacnetExportObjectType::IntegerValue
+                                            ExportObjectType::IntegerValue
                                         )
                                     }
-                                    crate::bacnet_server_resources::BacnetScheduleDataType::Real => {
+                                    ScheduleDataType::Real => {
                                         matches!(
                                             exported.object_type,
-                                            crate::bacnet_server_contract::BacnetExportObjectType::AnalogOutput
-                                                | crate::bacnet_server_contract::BacnetExportObjectType::AnalogValue
+                                            ExportObjectType::AnalogOutput
+                                                | ExportObjectType::AnalogValue
                                         )
                                     }
-                                    crate::bacnet_server_resources::BacnetScheduleDataType::Enumerated => {
+                                    ScheduleDataType::Enumerated => {
                                         matches!(
                                             exported.object_type,
-                                            crate::bacnet_server_contract::BacnetExportObjectType::MultiStateOutput
-                                                | crate::bacnet_server_contract::BacnetExportObjectType::MultiStateValue
+                                            ExportObjectType::MultiStateOutput
+                                                | ExportObjectType::MultiStateValue
                                         )
                                     }
-                                    crate::bacnet_server_resources::BacnetScheduleDataType::Null => false,
+                                    ScheduleDataType::Null => false,
                                 }
                             })
                         })
                     }) {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "Schedule target reference does not resolve to an exported Station object"
+                            "Schedule target reference does not resolve to an exported object"
                                 .into(),
                         ));
                     }
@@ -882,18 +885,18 @@ impl TransactionalEngineeringStore {
                             )
                         })?;
                     let value_kind = match descriptor.data_type {
-                        crate::bacnet_server_resources::BacnetScheduleDataType::Boolean => {
+                        ScheduleDataType::Boolean => {
                             BacnetScheduleValueKind::Boolean
                         }
-                        crate::bacnet_server_resources::BacnetScheduleDataType::Unsigned
-                        | crate::bacnet_server_resources::BacnetScheduleDataType::Signed
-                        | crate::bacnet_server_resources::BacnetScheduleDataType::Real => {
+                        ScheduleDataType::Unsigned
+                        | ScheduleDataType::Signed
+                        | ScheduleDataType::Real => {
                             BacnetScheduleValueKind::Numeric
                         }
-                        crate::bacnet_server_resources::BacnetScheduleDataType::Enumerated => {
+                        ScheduleDataType::Enumerated => {
                             BacnetScheduleValueKind::Enumerated
                         }
-                        crate::bacnet_server_resources::BacnetScheduleDataType::Null => {
+                        ScheduleDataType::Null => {
                             BacnetScheduleValueKind::Unknown
                         }
                     };
@@ -1102,7 +1105,7 @@ impl TransactionalEngineeringStore {
                     .any(|point| point.id == exported.point.point_id)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "BACnet export point binding must resolve to a Station point and cannot come from a future generation"
+                    "BACnet export point binding is missing, foreign, or from a future generation"
                         .into(),
                 ));
             }
@@ -4011,7 +4014,7 @@ mod tests {
                         object_type: 0,
                         instance: 2,
                     },
-                    crate::bacnet_server_contract::BacnetExportObjectType::AnalogInput,
+                    ExportObjectType::AnalogInput,
                     "SupplyTemperature".into(),
                     crate::bacnet_server_contract::BacnetPointBinding {
                         station_id: "s".into(),
@@ -4207,7 +4210,7 @@ mod tests {
                         object_type: 2,
                         instance: 2,
                     },
-                    crate::bacnet_server_contract::BacnetExportObjectType::AnalogValue,
+                    ExportObjectType::AnalogValue,
                     "SupplyTemperature".into(),
                     crate::bacnet_server_contract::BacnetPointBinding {
                         station_id: "s".into(),
@@ -4282,7 +4285,7 @@ mod tests {
                 description: "Building occupancy".into(),
                 source_mode:
                     crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
-                data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Real,
+                data_type: ScheduleDataType::Real,
                 binding: crate::bacnet_server_resources::BacnetScheduleBinding {
                     station_id: "s".into(),
                     schedule_id: "schedule.occupied".into(),
