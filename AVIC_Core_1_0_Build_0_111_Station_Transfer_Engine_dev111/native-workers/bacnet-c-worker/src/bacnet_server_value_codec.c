@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "bacnet/bacapp.h"
+#include "bacnet/bacenum.h"
 #include "bacnet/bacstr.h"
 
 static int json_octet(const json_t *object, const char *name, uint8_t *value)
@@ -492,5 +493,36 @@ int avic_bacnet_server_encode_read_value(
     if (!app) return -1;
     result = server_encode_read_value_inner(value, buffer, capacity, app);
     free(app);
+    return result;
+}
+
+/* Niagara BEnum values are BACnetUnsigned on Multi-State Output/Value
+ * Present_Value. Keep the engineering representation as enumerated and
+ * translate only at this protocol boundary. */
+int avic_bacnet_server_encode_point_write_value(
+    uint32_t object_type, uint32_t property_id,
+    const json_t *value, uint8_t *buffer, size_t capacity)
+{
+    const json_t *kind;
+    json_t *wire_value;
+    int result;
+
+    if (!value || !json_is_object(value)) return -1;
+    kind = json_object_get((json_t *)value, "kind");
+    if (property_id != PROP_PRESENT_VALUE ||
+        (object_type != OBJECT_MULTI_STATE_OUTPUT &&
+         object_type != OBJECT_MULTI_STATE_VALUE) ||
+        !json_is_string(kind) ||
+        strcmp(json_string_value(kind), "enumerated") != 0) {
+        return avic_bacnet_server_encode_read_value(value, buffer, capacity);
+    }
+
+    wire_value = json_pack("{s:s,s:O}",
+        "kind", "unsigned", "value",
+        json_object_get((json_t *)value, "value"));
+    if (!wire_value) return -1;
+    result = avic_bacnet_server_encode_read_value(
+        wire_value, buffer, capacity);
+    json_decref(wire_value);
     return result;
 }
