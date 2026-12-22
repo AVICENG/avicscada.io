@@ -117,12 +117,28 @@ pub struct BacnetSchedule {
     pub reference_list: Option<serde_json::Value>,
 }
 
-/// Persisted BACnet Calendar import. Date_List values retain the exact
-/// typed C Worker envelope; unsupported date choices are rejected on validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetCalendarOrigin {
+    DeviceImport,
+    StationExport,
+}
+
+impl Default for BacnetCalendarOrigin {
+    fn default() -> Self {
+        Self::DeviceImport
+    }
+}
+
+/// Persisted BACnet Calendar import or local Station Calendar export. Date_List
+/// values retain the exact typed C Worker envelope; unsupported choices reject.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetCalendar {
     pub id: String,
+    /// Imported remote Device Calendar or a local Station Calendar exported by the Server.
+    #[serde(default)]
+    pub origin: BacnetCalendarOrigin,
     pub name: String,
     pub revision: u64,
     pub driver_id: String,
