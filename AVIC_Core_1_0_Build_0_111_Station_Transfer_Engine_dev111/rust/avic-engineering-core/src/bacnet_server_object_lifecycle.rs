@@ -276,12 +276,36 @@ mod tests {
     #[test]
     fn registered_point_creators_use_type_correct_defaults_and_object_ids() {
         let cases = [
-            (BacnetExportObjectType::AnalogValue, 2, BacnetServerValue::Real(0.0)),
-            (BacnetExportObjectType::BinaryValue, 5, BacnetServerValue::Boolean(false)),
-            (BacnetExportObjectType::MultiStateValue, 19, BacnetServerValue::Unsigned(1)),
-            (BacnetExportObjectType::CharacterStringValue, 40, BacnetServerValue::Text(String::new())),
-            (BacnetExportObjectType::IntegerValue, 45, BacnetServerValue::Signed(0)),
-            (BacnetExportObjectType::PositiveIntegerValue, 48, BacnetServerValue::Unsigned(1)),
+            (
+                BacnetExportObjectType::AnalogValue,
+                2,
+                BacnetServerValue::Real(0.0),
+            ),
+            (
+                BacnetExportObjectType::BinaryValue,
+                5,
+                BacnetServerValue::Boolean(false),
+            ),
+            (
+                BacnetExportObjectType::MultiStateValue,
+                19,
+                BacnetServerValue::Unsigned(1),
+            ),
+            (
+                BacnetExportObjectType::CharacterStringValue,
+                40,
+                BacnetServerValue::Text(String::new()),
+            ),
+            (
+                BacnetExportObjectType::IntegerValue,
+                45,
+                BacnetServerValue::Signed(0),
+            ),
+            (
+                BacnetExportObjectType::PositiveIntegerValue,
+                48,
+                BacnetServerValue::Unsigned(1),
+            ),
         ];
         for (object_type, type_id, expected) in cases {
             let mut model = device();
@@ -312,7 +336,10 @@ mod tests {
             policy,
             create_request(BacnetExportObjectType::AnalogValue, 1),
         );
-        assert_eq!(mismatch, Err(BacnetObjectLifecycleError::ObjectTypeMismatch));
+        assert_eq!(
+            mismatch,
+            Err(BacnetObjectLifecycleError::ObjectTypeMismatch)
+        );
         assert!(model.export_table.objects.is_empty());
 
         create_point_object(
@@ -325,13 +352,17 @@ mod tests {
         duplicate_id.object_name = "DifferentName".into();
         assert!(matches!(
             create_point_object(&mut model, policy, duplicate_id),
-            Err(BacnetObjectLifecycleError::Model(BacnetServerError::DuplicateObjectId))
+            Err(BacnetObjectLifecycleError::Model(
+                BacnetServerError::DuplicateObjectId
+            ))
         ));
         let mut duplicate_name = create_request(BacnetExportObjectType::BinaryValue, 5);
         duplicate_name.id.instance = 43;
         assert!(matches!(
             create_point_object(&mut model, policy, duplicate_name),
-            Err(BacnetObjectLifecycleError::Model(BacnetServerError::DuplicateObjectName))
+            Err(BacnetObjectLifecycleError::Model(
+                BacnetServerError::DuplicateObjectName
+            ))
         ));
         assert_eq!(model.export_table.objects.len(), 1);
     }
@@ -396,7 +427,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            delete_point_object(&mut model, BacnetObjectLifecyclePolicy::default(), id, &binding()),
+            delete_point_object(
+                &mut model,
+                BacnetObjectLifecyclePolicy::default(),
+                id,
+                &binding()
+            ),
             Err(BacnetObjectLifecycleError::DeleteDisabled)
         );
         assert!(model.export_table.get(id).is_ok());
