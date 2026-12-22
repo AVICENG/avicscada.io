@@ -843,15 +843,26 @@ impl StationRuntime {
         Ok(transition)
     }
 
-    /// Reconcile from a fresh Priority_Array read; Present_Value is not accepted.
+    /// Return the Station-owned in-flight transition for Host recovery planning.
+    pub fn pending_bacnet_priority_transition(
+        &self,
+        point_id: &str,
+    ) -> Option<PriorityTransition> {
+        self.bacnet_priority.pending_transition(point_id)
+    }
+
+    /// Reconcile only from independent reads of the exact old/new Priority_Array slots.
+    /// A returned transition means Host Control must still relinquish the old slot.
     pub fn reconcile_bacnet_priority(
         &mut self,
         point_id: &str,
-        observed_owned_priority: Option<u8>,
-    ) -> Result<(), PriorityTransitionError> {
-        self.bacnet_priority
-            .reconcile(point_id, observed_owned_priority)?;
-        self.persist_bacnet_priority_state()
+        observations: &[PrioritySlotObservation],
+    ) -> Result<Option<PriorityTransition>, PriorityTransitionError> {
+        let transition = self
+            .bacnet_priority
+            .reconcile_from_slots(point_id, observations)?;
+        self.persist_bacnet_priority_state()?;
+        Ok(transition)
     }
 
     pub fn bacnet_last_write_level(&self, point_id: &str) -> Option<u8> {
