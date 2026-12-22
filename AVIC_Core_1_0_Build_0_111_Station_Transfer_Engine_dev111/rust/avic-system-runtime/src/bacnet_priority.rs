@@ -535,14 +535,14 @@ mod tests {
         let mut ownership = BacnetPriorityOwnership::default();
         ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
         let started = ownership
-            .begin_write("ahu.supply", 8, write_value("real", json!(21.0)))
+            .begin_write("ahu.supply", "test-command", 8, write_value("real", json!(21.0)))
             .unwrap();
         let complete = ownership.confirm_new_slot(started.token).unwrap();
         assert_eq!(complete.phase, TransitionPhase::Complete);
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(8));
         assert_eq!(
             ownership
-                .begin_write("ahu.supply", 9, write_value("real", json!(22.0)))
+                .begin_write("ahu.supply", "test-command", 9, write_value("real", json!(22.0)))
                 .unwrap()
                 .phase,
             TransitionPhase::WriteNewSlot
@@ -554,7 +554,7 @@ mod tests {
         let mut ownership = BacnetPriorityOwnership::default();
         ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
         let started = ownership
-            .begin_write("ahu.supply", 10, write_value("real", json!(27.5)))
+            .begin_write("ahu.supply", "test-command", 10, write_value("real", json!(27.5)))
             .unwrap();
         ownership.mark_uncertain(started.token).unwrap();
         ownership.require_reconciliation_after_restart();
@@ -584,7 +584,7 @@ mod tests {
         let mut ownership = BacnetPriorityOwnership::default();
         ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
         let started = ownership
-            .begin_write("ahu.supply", 10, write_value("real", json!(27.5)))
+            .begin_write("ahu.supply", "test-command", 10, write_value("real", json!(27.5)))
             .unwrap();
         ownership.mark_uncertain(started.token).unwrap();
 
@@ -600,7 +600,7 @@ mod tests {
             .is_none());
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(8));
         assert!(ownership
-            .begin_write("ahu.supply", 11, write_value("real", json!(30.0)))
+            .begin_write("ahu.supply", "test-command", 11, write_value("real", json!(30.0)))
             .is_ok());
     }
 
@@ -609,7 +609,7 @@ mod tests {
         let mut ownership = BacnetPriorityOwnership::default();
         ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
         let started = ownership
-            .begin_write("ahu.supply", 10, write_value("real", json!(27.5)))
+            .begin_write("ahu.supply", "test-command", 10, write_value("real", json!(27.5)))
             .unwrap();
         ownership.mark_uncertain(started.token).unwrap();
 
@@ -630,7 +630,7 @@ mod tests {
         let mut ownership = BacnetPriorityOwnership::default();
         ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
         let started = ownership
-            .begin_write("ahu.supply", 10, write_value("real", json!(27.5)))
+            .begin_write("ahu.supply", "test-command", 10, write_value("real", json!(27.5)))
             .unwrap();
         ownership.mark_uncertain(started.token).unwrap();
 
@@ -645,7 +645,7 @@ mod tests {
             Err(PriorityTransitionError::PriorityArrayAmbiguous)
         );
         assert_eq!(
-            ownership.begin_write("ahu.supply", 11, write_value("real", json!(30.0))),
+            ownership.begin_write("ahu.supply", "test-command", 11, write_value("real", json!(30.0))),
             Err(PriorityTransitionError::PointNeedsReconciliation)
         );
     }
@@ -654,12 +654,12 @@ mod tests {
     fn restart_requires_slot_reconciliation_before_any_new_write() {
         let mut ownership = BacnetPriorityOwnership::default();
         let transition = ownership
-            .begin_write("ahu.supply", 10, write_value("real", json!(27.5)))
+            .begin_write("ahu.supply", "test-command", 10, write_value("real", json!(27.5)))
             .unwrap();
         ownership.require_reconciliation_after_restart();
 
         assert_eq!(
-            ownership.begin_write("ahu.supply", 11, write_value("real", json!(30.0))),
+            ownership.begin_write("ahu.supply", "test-command", 11, write_value("real", json!(30.0))),
             Err(PriorityTransitionError::PointNeedsReconciliation)
         );
         let recovered = ownership.pending_transition("ahu.supply").unwrap();
@@ -671,15 +671,15 @@ mod tests {
     fn concurrent_commands_for_one_point_are_serialized() {
         let mut ownership = BacnetPriorityOwnership::default();
         let first = ownership
-            .begin_write("ahu.supply", 8, write_value("real", json!(20.0)))
+            .begin_write("ahu.supply", "test-command", 8, write_value("real", json!(20.0)))
             .unwrap();
         assert_eq!(
-            ownership.begin_write("ahu.supply", 9, write_value("real", json!(21.0))),
+            ownership.begin_write("ahu.supply", "test-command", 9, write_value("real", json!(21.0))),
             Err(PriorityTransitionError::PointBusy)
         );
         ownership.confirm_new_slot(first.token).unwrap();
         assert!(ownership
-            .begin_write("ahu.supply", 9, write_value("real", json!(21.0)))
+            .begin_write("ahu.supply", "test-command", 9, write_value("real", json!(21.0)))
             .is_ok());
     }
 
@@ -691,7 +691,7 @@ mod tests {
             ownership.begin_relinquish("ahu.supply", "test-command", 10),
             Err(PriorityTransitionError::PriorityNotOwned)
         );
-        let started = ownership.begin_relinquish("ahu.supply", 8).unwrap();
+        let started = ownership.begin_relinquish("ahu.supply", "test-command", 8).unwrap();
         assert_eq!(started.operation, PriorityOperation::Relinquish);
         ownership.confirm_previous_relinquished(started.token).unwrap();
         assert_eq!(ownership.last_write_level("ahu.supply"), None);
@@ -701,7 +701,7 @@ mod tests {
     fn interrupted_manual_relinquish_recovers_from_slot_readback() {
         let mut ownership = BacnetPriorityOwnership::default();
         ownership.seed_owned_level_for_test("ahu.supply", 8, write_value("real", json!(20.0)));
-        let started = ownership.begin_relinquish("ahu.supply", 8).unwrap();
+        let started = ownership.begin_relinquish("ahu.supply", "test-command", 8).unwrap();
         ownership.mark_uncertain(started.token).unwrap();
         let release = ownership
             .reconcile_from_slots("ahu.supply", &[observed(8, "real", json!(20.0))])
@@ -741,7 +741,7 @@ mod tests {
     fn rejects_invalid_priority_and_unknown_tokens() {
         let mut ownership = BacnetPriorityOwnership::default();
         assert_eq!(
-            ownership.begin_write("ahu.supply", 17, write_value("real", json!(1.0))),
+            ownership.begin_write("ahu.supply", "test-command", 17, write_value("real", json!(1.0))),
             Err(PriorityTransitionError::InvalidPriority)
         );
         assert_eq!(
