@@ -911,7 +911,7 @@ impl TransactionalEngineeringStore {
                                 }
                             }
                         }
-                        references
+                        serde_json::Value::Array(references)
                     });
                     let station = snapshot
                         .stations
@@ -943,7 +943,7 @@ impl TransactionalEngineeringStore {
                         .collect();
                     if reference_list.as_ref().is_some_and(|references| {
                         !bacnet_reference_list_calendar_references_resolve(
-                            &serde_json::Value::Array(references.clone()),
+                            references,
                             &server_driver_id,
                             &server_device_id,
                             &calendar_identities,
