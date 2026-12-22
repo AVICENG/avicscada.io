@@ -271,6 +271,7 @@ jobs:
           set -euo pipefail
           cmake -S build/bacnet-ip-worker/_deps/bacnet_stack-src -B build/bacnet-ip-simulator-rpm-individual \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS=-DBACNET_OBJECT_MULTISTATE_VALUE_COMMANDABLE \
             -DBACNET_STACK_BUILD_APPS=ON \
             -DBAC_ROUTING=OFF \
             -DBACDL_BIP=ON -DBACDL_BIP6=OFF -DBACDL_MSTP=OFF \
