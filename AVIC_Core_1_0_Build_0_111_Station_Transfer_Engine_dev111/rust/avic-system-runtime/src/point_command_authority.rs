@@ -59,7 +59,18 @@ impl AuditedDriverAdmissionAuthority {
             .map_err(|_| "audit_clock_before_unix_epoch")?
             .as_millis()
             .to_string();
+        let command_value = match request.value {
+            CommandValue::Null => json!({"kind": "null"}),
+            CommandValue::Boolean(value) => json!({"kind": "boolean", "value": value}),
+            CommandValue::Signed(value) => json!({"kind": "signed", "value": value}),
+            CommandValue::Unsigned(value) => json!({"kind": "unsigned", "value": value}),
+            CommandValue::Number(value) if value.is_finite() => {
+                json!({"kind": "number", "value": value})
+            }
+            CommandValue::Number(_) => json!({"kind": "number", "value": "non-finite"}),
+        };
         let mut details = json!({
+            "command_value": command_value,
             "installation_id": request.installation_id,
             "project_id": request.project_id,
             "station_id": request.station_id,
