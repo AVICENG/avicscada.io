@@ -22,8 +22,8 @@ pub mod bacnet_priority_store;
 use self::bacnet_cov_delivery_store::{BacnetCovDeliveryJournalStore, BacnetCovDeliverySnapshot};
 use self::bacnet_priority_store::BacnetPriorityJournalStore;
 use crate::bacnet_priority::{
-    BacnetPriorityOwnership, BacnetPriorityWriteValue, PrioritySlotObservation,
-    PriorityTransition, PriorityTransitionError,
+    BacnetPriorityOwnership, BacnetPriorityWriteValue, PrioritySlotObservation, PriorityTransition,
+    PriorityTransitionError,
 };
 
 use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
@@ -808,9 +808,9 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(PriorityTransitionError::RuntimeNotRunning);
         }
-        let transition = self
-            .bacnet_priority
-            .begin_write(point_id, requested_priority, requested_value)?;
+        let transition =
+            self.bacnet_priority
+                .begin_write(point_id, requested_priority, requested_value)?;
         self.persist_bacnet_priority_state()?;
         Ok(transition)
     }
@@ -846,10 +846,7 @@ impl StationRuntime {
     }
 
     /// Return the Station-owned in-flight transition for Host recovery planning.
-    pub fn pending_bacnet_priority_transition(
-        &self,
-        point_id: &str,
-    ) -> Option<PriorityTransition> {
+    pub fn pending_bacnet_priority_transition(&self, point_id: &str) -> Option<PriorityTransition> {
         self.bacnet_priority.pending_transition(point_id)
     }
 
