@@ -13,7 +13,7 @@
 
 use crate::bacnet_server_contract::{
     BacnetExportObject, BacnetExportObjectType, BacnetObjectId, BacnetPointBinding,
-    BacnetServerDevice, BacnetServerError, BacnetServerValue,
+    BacnetServerDevice, BacnetServerError, BacnetServerValue, BACNET_MAX_OBJECT_INSTANCE,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +50,7 @@ pub enum BacnetObjectLifecycleError {
     DeleteDisabled,
     UnsupportedCreator,
     UnsupportedDeletor,
+    ObjectSpaceExhausted,
     ObjectTypeMismatch,
     BindingMismatch,
     Model(BacnetServerError),
@@ -107,6 +108,45 @@ fn create_point_descriptor(
     object.folder_id = request.folder_id;
     object.validate()?;
     Ok(object)
+}
+
+/// Resolve the lowest free instance for a BACnet object type. The lookup
+/// uses the canonical Object_List projection, so point, auxiliary, file,
+/// alarm/event, schedule and history exports all participate in uniqueness.
+pub fn next_available_object_id(
+    device: &BacnetServerDevice,
+    object_type: BacnetExportObjectType,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    let occupied = device
+        .object_list()
+        .into_iter()
+        .filter(|id| id.object_type == object_type.protocol_id())
+        .map(|id| id.instance)
+        .collect::<std::collections::BTreeSet<_>>();
+    let instance = (0..=BACNET_MAX_OBJECT_INSTANCE)
+        .find(|instance| !occupied.contains(instance))
+        .ok_or(BacnetObjectLifecycleError::ObjectSpaceExhausted)?;
+    Ok(BacnetObjectId {
+        object_type: object_type.protocol_id(),
+        instance,
+    })
+}
+
+/// CreateObject form where the caller omits Object_Identifier instance and
+/// asks the canonical Export Table allocator for the next free instance.
+pub fn create_point_object_auto(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    mut request: BacnetCreatePointObject,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    if !policy.create_enabled {
+        return Err(BacnetObjectLifecycleError::CreateDisabled);
+    }
+    if request.id.object_type != request.object_type.protocol_id() {
+        return Err(BacnetObjectLifecycleError::ObjectTypeMismatch);
+    }
+    request.id = next_available_object_id(device, request.object_type)?;
+    create_point_object(device, policy, request)
 }
 
 /// Execute the same create operation for Workbench-style manager commands and
@@ -294,6 +334,28 @@ mod tests {
             Err(BacnetObjectLifecycleError::Model(BacnetServerError::DuplicateObjectName))
         ));
         assert_eq!(model.export_table.objects.len(), 1);
+    }
+
+    #[test]
+    fn automatic_instance_allocation_uses_object_list_and_fills_lowest_gap() {
+        let mut model = device();
+        let policy = BacnetObjectLifecyclePolicy {
+            create_enabled: true,
+            delete_enabled: true,
+        };
+        let mut first = create_request(BacnetExportObjectType::AnalogValue, 2);
+        first.id.instance = 9;
+        create_point_object(&mut model, policy, first).unwrap();
+        let mut second = create_request(BacnetExportObjectType::AnalogValue, 2);
+        second.id.instance = 4;
+        second.object_name = "SecondPoint".into();
+        create_point_object(&mut model, policy, second).unwrap();
+        let mut automatic = create_request(BacnetExportObjectType::AnalogValue, 2);
+        automatic.id.instance = 999;
+        automatic.object_name = "AutomaticallyAllocated".into();
+        let allocated = create_point_object_auto(&mut model, policy, automatic).unwrap();
+        assert_eq!(allocated.instance, 0);
+        assert!(model.object_list().contains(&allocated));
     }
 
     #[test]
