@@ -32,6 +32,7 @@ use avic_engineering_core::bacnet_server_history::{
 use avic_engineering_core::bacnet_server_object_lifecycle::{
     delete_managed_object, BacnetObjectLifecycleAuditEvent, BacnetObjectLifecycleError,
     BacnetObjectLifecycleOperation, BacnetObjectLifecyclePolicy,
+    BacnetStationObjectCreatePlan,
 };
 use avic_engineering_core::bacnet_server_read::{
     BacnetReadPropertyAck, BacnetReadPropertyResult, BacnetReadPropertyValue, PROP_BUFFER_SIZE,
@@ -392,6 +393,56 @@ impl BacnetServerRuntimeDispatcher {
         self.object_create_manager = Some(Box::new(create));
         self.object_lifecycle_commit = Some(Box::new(commit));
         self
+    }
+
+    /// Install a typed Station-manager resolver and route its result through
+    /// the registered Niagara Creator. The resolver must decode APDU properties
+    /// and obtain component bindings/references from trusted Station managers;
+    /// it must never copy peer-supplied component IDs into the plan.
+    ///
+    /// Property decode failures should report the one-based initial-value index.
+    /// Creator/model failures are request-level and therefore report index zero.
+    pub fn with_typed_station_object_create_services<Authorize, ResolvePlan, Commit>(
+        self,
+        policy: BacnetObjectLifecyclePolicy,
+        authorize: Authorize,
+        mut resolve_plan: ResolvePlan,
+        commit: Commit,
+    ) -> Self
+    where
+        Authorize:
+            FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String>
+                + Send
+                + 'static,
+        ResolvePlan: FnMut(
+                &BacnetWritePrincipal,
+                &BacnetCreateObjectApduRequest,
+            ) -> Result<BacnetStationObjectCreatePlan, BacnetObjectCreateFailure>
+            + Send
+            + 'static,
+        Commit: FnMut(&BacnetServerDevice, &BacnetObjectLifecycleAuditEvent) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        self.with_object_create_services(
+            policy,
+            authorize,
+            move |candidate, principal, request, creator_policy| {
+                let plan = resolve_plan(principal, request)?;
+                if plan.object_type() != request.object_type {
+                    return Err(BacnetObjectCreateFailure {
+                        error: BacnetObjectLifecycleError::UnsupportedCreator,
+                        first_failed_element_number: 0,
+                    });
+                }
+                plan.apply(candidate, creator_policy, request.requested_instance)
+                    .map_err(|error| BacnetObjectCreateFailure {
+                        error,
+                        first_failed_element_number: 0,
+                    })
+            },
+            commit,
+        )
     }
 
     /// Install the only permitted point-write path. Without this gateway,
