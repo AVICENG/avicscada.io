@@ -624,6 +624,39 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<u64, &'static str> {
         Err("station_runtime_command_reservation_not_implemented")
     }
+
+    /// Persist the Niagara lastWriteLevel transition before the physical BACnet write.
+    fn begin_bacnet_priority_write(
+        &self,
+        _point_id: &str,
+        _requested_priority: u8,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_runtime_bacnet_priority_begin_not_implemented")
+    }
+
+    /// Confirm only after the C Worker independently reads the requested slot.
+    fn confirm_bacnet_priority_new_slot(
+        &self,
+        _token: u64,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_runtime_bacnet_priority_new_slot_not_implemented")
+    }
+
+    /// Confirm only after the previous slot is independently read back as NULL.
+    fn confirm_bacnet_priority_previous_relinquished(
+        &self,
+        _token: u64,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_runtime_bacnet_priority_relinquish_not_implemented")
+    }
+
+    /// Block the point after any ambiguous Worker outcome until Priority_Array reconciliation.
+    fn mark_bacnet_priority_uncertain(
+        &self,
+        _token: u64,
+    ) -> Result<crate::bacnet_priority::PriorityTransition, &'static str> {
+        Err("station_runtime_bacnet_priority_uncertain_not_implemented")
+    }
 }
 
 /// Dependencies are constructed by the Runtime Host owner thread and never
