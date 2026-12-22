@@ -4289,7 +4289,13 @@ fn valid_bacnet_point_write_value(object_type: u32, envelope: &serde_json::Value
     };
     let relinquish = kind == Some("null") && value.is_null();
     match object_type {
-        1 | 2 => relinquish || (kind == Some("real") && value.as_f64().is_some_and(f64::is_finite)),
+        1 | 2 => {
+            relinquish
+                || (kind == Some("real")
+                    && value
+                        .as_f64()
+                        .is_some_and(|number| number.is_finite() && (number as f32).is_finite()))
+        },
         4 | 5 => relinquish || (kind == Some("boolean") && value.is_boolean()),
         14 | 19 => {
             relinquish
@@ -5631,6 +5637,22 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[test]
+    fn bacnet_real_write_rejects_values_outside_finite_float32_wire_range() {
+        assert!(!valid_bacnet_point_write_value(
+            1,
+            &json!({"kind": "real", "value": f64::MAX})
+        ));
+        assert!(!valid_bacnet_point_write_value(
+            2,
+            &json!({"kind": "real", "value": f64::INFINITY})
+        ));
+        assert!(valid_bacnet_point_write_value(
+            1,
+            &json!({"kind": "real", "value": f64::from(f32::MAX)})
+        ));
     }
 
     #[test]
