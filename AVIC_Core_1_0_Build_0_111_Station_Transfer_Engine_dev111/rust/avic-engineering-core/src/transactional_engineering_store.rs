@@ -19,7 +19,8 @@ use crate::project_model::{decode_project_document, encode_project_document, Sys
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
     validate_station_write, BacnetCalendar, BacnetProxyExt, BacnetSchedule,
-    BacnetScheduleValueKind, Device, DiscoveryObservation, Point, PointAccess, PointDirection,
+    BacnetScheduleOrigin, BacnetScheduleValueKind, Device, DiscoveryObservation, Point, PointAccess,
+    PointDirection,
     PointOwner, PointValueType, QualitySemantics, StationDomainDocument,
     StationWritePrecondition,
 };
@@ -1024,6 +1025,7 @@ impl TransactionalEngineeringStore {
                     }
                     station.bacnet_schedules.push(BacnetSchedule {
                         id: descriptor.binding.schedule_id.clone(),
+                        origin: BacnetScheduleOrigin::StationExport,
                         name: descriptor.object_name.clone(),
                         revision: descriptor.property_revision,
                         driver_id: server_driver_id.clone(),
@@ -3226,6 +3228,7 @@ mod tests {
             expected_station_revision: 1,
             schedule: BacnetSchedule {
                 id: "bacnet.schedule.7".into(),
+                origin: BacnetScheduleOrigin::DeviceImport,
                 name: "Occupied Schedule".into(),
                 revision: 1,
                 driver_id: "bacnet-driver".into(),
@@ -3307,6 +3310,7 @@ mod tests {
         };
         let schedule = BacnetSchedule {
             id: "bacnet.schedule.7".into(),
+            origin: BacnetScheduleOrigin::DeviceImport,
             name: "Occupied Schedule".into(),
             revision: 1,
             driver_id: "bacnet-driver".into(),
@@ -4552,6 +4556,7 @@ mod tests {
             .bacnet_schedules
             .push(BacnetSchedule {
                 id: "schedule-7".into(),
+                origin: BacnetScheduleOrigin::DeviceImport,
                 name: "Occupied Schedule".into(),
                 revision: 1,
                 driver_id: "bacnet-driver".into(),
