@@ -2605,6 +2605,8 @@ mod tests {
         let root = root();
         let (mut snapshot, registry) = fixture();
         add_bacnet_device(&mut snapshot);
+        let original_document_revision = snapshot.stations[0].revision;
+        let original_station_revision = snapshot.stations[0].stations[0].revision;
         let store = TransactionalEngineeringStore::open(&root).unwrap();
         store
             .commit("generation-1", None, &snapshot, "engineer", &registry)
@@ -3505,9 +3507,18 @@ mod tests {
             )
             .unwrap();
 
-        let (generation, _, actor) = store.load_current(&registry).unwrap().unwrap();
+        let (generation, committed_snapshot, actor) =
+            store.load_current(&registry).unwrap().unwrap();
         assert_eq!(generation, "bacnet-generation-1");
         assert_eq!(actor, "engineer");
+        assert_eq!(
+            committed_snapshot.stations[0].revision,
+            original_document_revision + 1
+        );
+        assert_eq!(
+            committed_snapshot.stations[0].stations[0].revision,
+            original_station_revision + 1
+        );
         assert_eq!(
             store
                 .load_bacnet_server_projection("s")
