@@ -241,6 +241,46 @@ pub struct BacnetObjectCreateFailure {
     pub first_failed_element_number: u32,
 }
 
+/// Apply the Niagara CreateObject validation sequence without touching a
+/// Station manager or candidate model. This keeps Creator/property failures
+/// deterministic and makes their precedence independently testable.
+fn validate_and_decode_create_initial_values(
+    policy: BacnetObjectLifecyclePolicy,
+    request: &BacnetCreateObjectApduRequest,
+) -> Result<Vec<BacnetDecodedCreateObjectInitialValue>, BacnetObjectCreateFailure> {
+    resolve_creator(policy, request.object_type).map_err(|error| BacnetObjectCreateFailure {
+        error,
+        first_failed_element_number: 0,
+    })?;
+
+    let property_ids: Vec<u32> = request
+        .initial_values
+        .iter()
+        .map(|value| value.property_id)
+        .collect();
+    validate_creator_initial_values(request.object_type, &property_ids).map_err(
+        |(error, first_failed_element_number)| BacnetObjectCreateFailure {
+            error,
+            first_failed_element_number,
+        },
+    )?;
+
+    request.decode_initial_values().map_err(|failure| {
+        let error = match request.object_type {
+            6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
+            9 => BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+            15 => BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+            17 => BacnetObjectLifecycleError::ScheduleInvalidDescriptor,
+            20 => BacnetObjectLifecycleError::TrendLogInvalidDescriptor,
+            _ => BacnetObjectLifecycleError::UnsupportedCreator,
+        };
+        BacnetObjectCreateFailure {
+            error,
+            first_failed_element_number: failure.element_number,
+        }
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeleteObjectApduRequest {
@@ -501,41 +541,10 @@ impl BacnetServerRuntimeDispatcher {
             policy,
             authorize,
             move |candidate, principal, request, creator_policy| {
-                // Gate the exact Niagara Creator first. Validate the ordered
-                // PropertyValue targets before decoding or consulting a Station
-                // manager, so a rejected request cannot allocate component IDs
-                // or stage a partial Station object.
-                resolve_creator(creator_policy, request.object_type).map_err(|error| {
-                    BacnetObjectCreateFailure {
-                        error,
-                        first_failed_element_number: 0,
-                    }
-                })?;
-                let property_ids: Vec<u32> = request
-                    .initial_values
-                    .iter()
-                    .map(|value| value.property_id)
-                    .collect();
-                validate_creator_initial_values(request.object_type, &property_ids).map_err(
-                    |(error, first_failed_element_number)| BacnetObjectCreateFailure {
-                        error,
-                        first_failed_element_number,
-                    },
-                )?;
-                let decoded = request.decode_initial_values().map_err(|failure| {
-                    let error = match request.object_type {
-                        6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
-                        9 => BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
-                        15 => BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
-                        17 => BacnetObjectLifecycleError::ScheduleInvalidDescriptor,
-                        20 => BacnetObjectLifecycleError::TrendLogInvalidDescriptor,
-                        _ => BacnetObjectLifecycleError::UnsupportedCreator,
-                    };
-                    BacnetObjectCreateFailure {
-                        error,
-                        first_failed_element_number: failure.element_number,
-                    }
-                })?;
+                // Complete all protocol/Creator validation before any Station
+                // manager is consulted or a candidate object is staged.
+                let decoded =
+                    validate_and_decode_create_initial_values(creator_policy, request)?;
                 let object_id = resolve_create_object_id(
                     candidate,
                     request.object_type,
@@ -2244,6 +2253,44 @@ mod tests {
             ..duplicate
         };
         assert_eq!(distinct_array_items.duplicate_initial_value_target(), None);
+    }
+
+    #[test]
+    fn create_object_validation_precedes_value_decode_and_station_resolution() {
+        let malformed_unknown_property = BacnetCreateObjectApduRequest {
+            object_type: 6,
+            requested_instance: None,
+            initial_values: vec![BacnetCreateObjectInitialValue {
+                property_id: 999,
+                array_index: None,
+                priority: None,
+                application_data_hex: "25".into(),
+            }],
+        };
+        assert_eq!(
+            validate_and_decode_create_initial_values(
+                BacnetObjectLifecyclePolicy {
+                    create_enabled: true,
+                    delete_enabled: false,
+                },
+                &malformed_unknown_property,
+            ),
+            Err(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::UnknownInitialValueProperty,
+                first_failed_element_number: 1,
+            })
+        );
+
+        assert_eq!(
+            validate_and_decode_create_initial_values(
+                BacnetObjectLifecyclePolicy::default(),
+                &malformed_unknown_property,
+            ),
+            Err(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::CreateDisabled,
+                first_failed_element_number: 0,
+            })
+        );
     }
 
     #[test]
