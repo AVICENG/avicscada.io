@@ -4295,7 +4295,7 @@ fn valid_bacnet_point_write_value(object_type: u32, envelope: &serde_json::Value
                     && value
                         .as_f64()
                         .is_some_and(|number| number.is_finite() && (number as f32).is_finite()))
-        },
+        }
         4 | 5 => relinquish || (kind == Some("boolean") && value.is_boolean()),
         14 | 19 => {
             relinquish
