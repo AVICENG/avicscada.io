@@ -11,7 +11,8 @@ json_t *avic_bacnet_decode_weekly_schedule_property(const uint8_t *raw, size_t r
 json_t *avic_bacnet_decode_application_value_or_sequence(const uint8_t *raw, size_t raw_length);
 
 /* Correlate a decoded ReadProperty ACK with the exact request tuple. */
-int avic_bacnet_priority_slot_matches_write_value(const json_t *slot,
+int avic_bacnet_priority_slot_matches_write_value(uint32_t object_type,
+                                                    const json_t *slot,
                                                     const json_t *requested);
 
 /* Enforce the BACnet Multi-State Present_Value range against remote property 74. */
