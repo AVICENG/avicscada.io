@@ -1218,7 +1218,16 @@ fn map_object_lifecycle_error(
         BacnetObjectLifecycleError::CalendarDuplicateObjectName
         | BacnetObjectLifecycleError::ScheduleDuplicateObjectName => (1, 0),
         BacnetObjectLifecycleError::CalendarInvalidDescriptor
-        | BacnetObjectLifecycleError::ScheduleInvalidDescriptor => (2, 9),
+        | BacnetObjectLifecycleError::ScheduleInvalidDescriptor
+        | BacnetObjectLifecycleError::NotificationClassInvalidDescriptor
+        | BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor
+        | BacnetObjectLifecycleError::TrendLogInvalidDescriptor => (2, 9),
+        BacnetObjectLifecycleError::NotificationClassDuplicateObjectId
+        | BacnetObjectLifecycleError::EventEnrollmentDuplicateObjectId
+        | BacnetObjectLifecycleError::TrendLogDuplicateObjectId => (1, 24),
+        BacnetObjectLifecycleError::NotificationClassDuplicateObjectName
+        | BacnetObjectLifecycleError::EventEnrollmentDuplicateObjectName
+        | BacnetObjectLifecycleError::TrendLogDuplicateObjectName => (1, 0),
         BacnetObjectLifecycleError::Model(
             BacnetServerError::UnknownObject
             | BacnetServerError::UnknownCalendar
@@ -2102,6 +2111,32 @@ mod tests {
             map_object_lifecycle_error(BacnetObjectLifecycleError::ScheduleInvalidDescriptor),
             BacnetServerRpcOutcome::Error { error_class: 2, error_code: 9 }
         );
+    }
+
+    #[test]
+    fn all_typed_niagara_creator_errors_have_explicit_bacnet_mappings() {
+        use avic_engineering_core::bacnet_server_object_lifecycle::BacnetObjectLifecycleError;
+
+        for error in [
+            BacnetObjectLifecycleError::NotificationClassDuplicateObjectId,
+            BacnetObjectLifecycleError::EventEnrollmentDuplicateObjectId,
+            BacnetObjectLifecycleError::TrendLogDuplicateObjectId,
+        ] {
+            assert_eq!(
+                map_object_lifecycle_error(error),
+                BacnetServerRpcOutcome::Error { error_class: 1, error_code: 24 }
+            );
+        }
+        for error in [
+            BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+            BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+            BacnetObjectLifecycleError::TrendLogInvalidDescriptor,
+        ] {
+            assert_eq!(
+                map_object_lifecycle_error(error),
+                BacnetServerRpcOutcome::Error { error_class: 2, error_code: 9 }
+            );
+        }
     }
 
     #[test]
