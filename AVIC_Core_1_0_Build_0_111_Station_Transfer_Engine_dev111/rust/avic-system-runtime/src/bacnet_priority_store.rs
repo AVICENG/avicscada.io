@@ -208,6 +208,8 @@ impl BacnetPriorityJournalStore {
     }
 
     fn sync_parent(&self) -> Result<(), String> {
+        #[cfg(not(unix))]
+        let _ = &self.path;
         #[cfg(unix)]
         {
             let parent = self
