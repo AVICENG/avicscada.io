@@ -31,8 +31,8 @@ use avic_engineering_core::bacnet_server_history::{
 };
 use avic_engineering_core::bacnet_server_object_lifecycle::{
     delete_managed_object, BacnetObjectLifecycleAuditEvent, BacnetObjectLifecycleError,
-    validate_creator_initial_values, BacnetObjectLifecycleOperation,
-    BacnetObjectLifecyclePolicy, BacnetStationObjectCreatePlan,
+    resolve_create_object_id, resolve_creator, validate_creator_initial_values,
+    BacnetObjectLifecycleOperation, BacnetObjectLifecyclePolicy, BacnetStationObjectCreatePlan,
 };
 use avic_engineering_core::bacnet_server_read::{
     BacnetReadPropertyAck, BacnetReadPropertyResult, BacnetReadPropertyValue, PROP_BUFFER_SIZE,
@@ -469,9 +469,9 @@ impl BacnetServerRuntimeDispatcher {
 
     /// Install a typed Station-manager resolver and route its result through
     /// the registered Niagara Creator. The resolver must decode APDU properties
-    /// and obtain component bindings/references from trusted Station managers;
-    /// the dispatcher supplies decoded initial values and checks Niagara's
-    /// Creator property allow-lists before calling the resolver.
+    /// and obtain component bindings/references from trusted Station managers.
+    /// The dispatcher supplies decoded values and the already-resolved Object ID;
+    /// the resolver must return a staged plan without mutating persistent state.
     ///
     /// Property decode failures should report the one-based initial-value index.
     /// Creator/model failures are request-level and therefore report index zero.
@@ -489,6 +489,7 @@ impl BacnetServerRuntimeDispatcher {
                 &BacnetWritePrincipal,
                 &BacnetCreateObjectApduRequest,
                 &[BacnetDecodedCreateObjectInitialValue],
+                BacnetObjectId,
             ) -> Result<BacnetStationObjectCreatePlan, BacnetObjectCreateFailure>
             + Send
             + 'static,
@@ -500,21 +501,10 @@ impl BacnetServerRuntimeDispatcher {
             policy,
             authorize,
             move |candidate, principal, request, creator_policy| {
-                // Niagara checks the Creator's property contract before
-                // interpreting initial values. Preserve the original list
-                // order so firstFailedElementNumber identifies the first
-                // invalid PropertyValue, even when its payload is malformed.
-                let property_ids: Vec<u32> = request
-                    .initial_values
-                    .iter()
-                    .map(|value| value.property_id)
-                    .collect();
-                validate_creator_initial_values(request.object_type, &property_ids).map_err(
-                    |(error, first_failed_element_number)| BacnetObjectCreateFailure {
-                        error,
-                        first_failed_element_number,
-                    },
-                )?;
+                // The APDU has already been decoded by the C stack adapter;
+                // Rust now preserves the BACnet handler order: Creator gate,
+                // explicit/next Object ID, Creator-specific object creation,
+                // then ordered initial-property checks.
                 let decoded = request.decode_initial_values().map_err(|failure| {
                     let error = match request.object_type {
                         6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
@@ -529,20 +519,43 @@ impl BacnetServerRuntimeDispatcher {
                         first_failed_element_number: failure.element_number,
                     }
                 })?;
-                // Only a fully validated, fully decoded request may reach the
-                // Station managers or create a typed component plan.
-                let plan = resolve_plan(principal, request, &decoded)?;
+                resolve_creator(creator_policy, request.object_type).map_err(|error| {
+                    BacnetObjectCreateFailure {
+                        error,
+                        first_failed_element_number: 0,
+                    }
+                })?;
+                let object_id = resolve_create_object_id(
+                    candidate,
+                    request.object_type,
+                    request.requested_instance,
+                )
+                .map_err(|error| BacnetObjectCreateFailure {
+                    error,
+                    first_failed_element_number: 0,
+                })?;
+                let plan = resolve_plan(principal, request, &decoded, object_id)?;
                 if plan.object_type() != request.object_type {
                     return Err(BacnetObjectCreateFailure {
                         error: BacnetObjectLifecycleError::UnsupportedCreator,
                         first_failed_element_number: 0,
                     });
                 }
-                plan.apply(candidate, creator_policy, request.requested_instance)
+                let created_id = plan
+                    .apply(candidate, creator_policy, Some(object_id.instance))
                     .map_err(|error| BacnetObjectCreateFailure {
                         error,
                         first_failed_element_number: 0,
-                    })
+                    })?;
+                let property_ids: Vec<u32> =
+                    request.initial_values.iter().map(|value| value.property_id).collect();
+                validate_creator_initial_values(request.object_type, &property_ids).map_err(
+                    |(error, first_failed_element_number)| BacnetObjectCreateFailure {
+                        error,
+                        first_failed_element_number,
+                    },
+                )?;
+                Ok(created_id)
             },
             commit,
         )
