@@ -45,6 +45,7 @@ fn valid_bacnet_priority_write_value(value: &BacnetPriorityWriteValue) -> bool {
     match value.kind.as_str() {
         "real" => value.value.as_f64().is_some_and(f64::is_finite),
         "boolean" => value.value.is_boolean(),
+        "signed" => value.value.as_i64().is_some(),
         "unsigned" | "enumerated" => value.value.as_u64().is_some(),
         _ => false,
     }
