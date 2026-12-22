@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn decodes_object_identifier_and_context_tags_without_losing_bytes() {
         assert_eq!(
-            decode_application_values_hex("c020000001").unwrap(),
+            decode_application_values_hex("c420000001").unwrap(),
             vec![BacnetApplicationValue::ObjectIdentifier {
                 object_type: 8,
                 instance: 1,
