@@ -31,19 +31,10 @@ use crate::bacnet_server_resources::{
     BacnetScheduleSourceMode, BacnetTrendLogKind,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BacnetObjectLifecyclePolicy {
     pub create_enabled: bool,
     pub delete_enabled: bool,
-}
-
-impl Default for BacnetObjectLifecyclePolicy {
-    fn default() -> Self {
-        Self {
-            create_enabled: false,
-            delete_enabled: false,
-        }
-    }
 }
 
 /// Built-in Niagara BBacnetObjectCreator registrations observed in
@@ -854,9 +845,11 @@ mod tests {
             Err(BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor)
         );
         assert_eq!(model, before);
-        create_notification_class_object(&mut model, enabled(), notification_class(4)).unwrap();
-        let id =
-            create_event_enrollment_object(&mut model, enabled(), event_enrollment(4)).unwrap();
+        let notification_class_id =
+            create_notification_class_object(&mut model, enabled(), notification_class(4))
+                .unwrap();
+        let mut enrollment = event_enrollment(notification_class_id.instance);
+        let id = create_event_enrollment_object(&mut model, enabled(), enrollment).unwrap();
         assert_eq!(
             id,
             BacnetObjectId {
