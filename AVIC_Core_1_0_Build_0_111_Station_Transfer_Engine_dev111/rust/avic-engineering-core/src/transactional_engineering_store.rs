@@ -875,6 +875,23 @@ impl TransactionalEngineeringStore {
         station.revision = station.revision.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("Station revision exhausted".into())
         })?;
+        let committed_document_revision = document.revision;
+        let committed_station_revision = station.revision;
+        let project_id = document.project_id.clone();
+        let application_id = document.application_id.clone();
+        for binding in snapshot.bindings.iter_mut().filter(|binding| {
+            binding.project_id == project_id
+                && binding.application_id == application_id
+                && binding.station_id == station_id
+        }) {
+            binding.revision = binding.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station binding document revision exhausted".into(),
+                )
+            })?;
+            binding.station_document_revision = committed_document_revision;
+            binding.station_revision = committed_station_revision;
+        }
         let next_generation = expected_station_generation.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("Station generation exhausted".into())
         })?;
