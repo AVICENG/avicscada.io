@@ -4397,6 +4397,28 @@ mod tests {
         assert_eq!(station.bacnet_schedules.len(), 1);
         assert_eq!(station.bacnet_schedules[0].id, "schedule.occupied");
         assert_eq!(station.bacnet_schedules[0].object_instance, 7);
+        let tree = crate::engineering_tree_service::EngineeringTreeReadService::new_transactional(
+            store.clone(),
+            registry.clone(),
+        );
+        let manager_page = tree
+            .children(
+                "p",
+                &crate::tree_api::TreeQuery {
+                    parent_id: "application/a/station/s/networks/network/bacnet-network/driver/bacnet-driver/devices/device/bacnet-device/manager/bacnet-schedule-import".into(),
+                    offset: 0,
+                    limit: crate::tree_api::DEFAULT_PAGE_SIZE,
+                },
+            )
+            .unwrap();
+        assert!(manager_page.nodes.iter().any(|node| {
+            node.kind == crate::tree_api::TreeNodeKind::Schedule
+                && node.node_id == "schedule/a/s/schedule.occupied"
+        }));
+        assert!(manager_page.nodes.iter().any(|node| {
+            node.kind == crate::tree_api::TreeNodeKind::Calendar
+                && node.node_id == "calendar/a/s/calendar.holidays"
+        }));
 
         let mut calendar_delete_candidate = candidate.clone();
         calendar_delete_candidate.calendars.descriptors.remove("6:4").unwrap();
