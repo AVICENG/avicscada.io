@@ -110,7 +110,10 @@ impl BacnetPriorityOwnership {
         token: u64,
     ) -> Result<PriorityTransition, PriorityTransitionError> {
         let point = self.point_for_token_mut(token)?;
-        let transition = point.in_flight.as_mut().expect("token lookup guarantees flight");
+        let mut transition = point
+            .in_flight
+            .clone()
+            .ok_or(PriorityTransitionError::UnknownTransition)?;
         if transition.phase != TransitionPhase::WriteNewSlot {
             return Err(PriorityTransitionError::WrongTransitionPhase);
         }
@@ -119,12 +122,13 @@ impl BacnetPriorityOwnership {
             .is_some_and(|old| old != transition.requested_priority)
         {
             transition.phase = TransitionPhase::RelinquishPreviousSlot;
+            point.in_flight = Some(transition.clone());
         } else {
             transition.phase = TransitionPhase::Complete;
             point.last_write_level = Some(transition.requested_priority);
             point.in_flight = None;
         }
-        Ok(transition_snapshot(point, token))
+        Ok(transition)
     }
 
     /// Call only after the previous slot's BACnet NULL write has been
@@ -188,18 +192,6 @@ impl BacnetPriorityOwnership {
     }
 }
 
-fn transition_snapshot(point: &PointOwnership, token: u64) -> PriorityTransition {
-    if let Some(transition) = &point.in_flight {
-        return transition.clone();
-    }
-    PriorityTransition {
-        token,
-        point_id: String::new(),
-        previous_priority: None,
-        requested_priority: point.last_write_level.unwrap_or(1),
-        phase: TransitionPhase::Complete,
-    }
-}
 
 #[cfg(test)]
 mod tests {
