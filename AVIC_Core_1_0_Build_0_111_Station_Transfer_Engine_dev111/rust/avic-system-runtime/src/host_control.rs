@@ -2234,6 +2234,144 @@ fn bacnet_learn_property_record_matches(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn read_bacnet_priority_slot(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    array_index: u64,
+    timeout_ms: u64,
+) -> Result<(u64, Value), &'static str> {
+    let response = run_bacnet_point_worker_command(
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        "read",
+        "read_result",
+        serde_json::json!({
+            "device_instance": device_instance,
+            "object_type": object_type,
+            "object_instance": object_instance,
+            "property_id": 87,
+            "array_index": array_index,
+            "timeout_ms": timeout_ms
+        }),
+        Some((object_type, object_instance)),
+    )?;
+    let generation = response
+        .get("runtime_generation")
+        .and_then(Value::as_u64)
+        .filter(|generation| *generation > 0)
+        .ok_or("bacnet_priority_read_generation_missing")?;
+    let typed_value = response
+        .get("result")
+        .and_then(|result| result.get("typed_value"))
+        .cloned()
+        .ok_or("bacnet_priority_read_value_missing")?;
+    Ok((generation, typed_value))
+}
+
+fn reconcile_bacnet_priority_before_write(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    principal_id: &str,
+    point_id: &str,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    property_id: u64,
+    timeout_ms: u64,
+    transition: crate::bacnet_priority::PriorityTransition,
+) -> Result<(), &'static str> {
+    if transition.phase != crate::bacnet_priority::TransitionPhase::ReconciliationRequired
+        || property_id != 85
+    {
+        return Err("bacnet_priority_transition_not_reconcilable");
+    }
+    let (generation, array_length) = read_bacnet_priority_slot(
+        supervisor, table, installation_id, project_id, station_id, driver_instance_id,
+        device_instance, object_type, object_instance, 0, timeout_ms,
+    )?;
+    if array_length.get("value_type").and_then(Value::as_str) != Some("unsigned")
+        || array_length.get("value").and_then(Value::as_u64) != Some(16)
+    {
+        return Err("bacnet_priority_array_length_invalid");
+    }
+    let (requested_generation, requested_slot) = read_bacnet_priority_slot(
+        supervisor, table, installation_id, project_id, station_id, driver_instance_id,
+        device_instance, object_type, object_instance,
+        u64::from(transition.requested_priority), timeout_ms,
+    )?;
+    if requested_generation != generation {
+        return Err("bacnet_priority_worker_generation_changed");
+    }
+    let mut observations = vec![crate::bacnet_priority::PrioritySlotObservation {
+        priority: transition.requested_priority,
+        typed_value: requested_slot,
+    }];
+    if let Some(previous_priority) = transition.previous_priority.filter(|old| *old != transition.requested_priority) {
+        let (previous_generation, previous_slot) = read_bacnet_priority_slot(
+            supervisor, table, installation_id, project_id, station_id, driver_instance_id,
+            device_instance, object_type, object_instance, u64::from(previous_priority), timeout_ms,
+        )?;
+        if previous_generation != generation {
+            return Err("bacnet_priority_worker_generation_changed");
+        }
+        observations.push(crate::bacnet_priority::PrioritySlotObservation {
+            priority: previous_priority,
+            typed_value: previous_slot,
+        });
+    }
+    let release = deps
+        .runtime_client
+        .reconcile_bacnet_priority(point_id, observations)
+        .map_err(|_| "station_runtime_bacnet_priority_reconcile_failed")?;
+    if let Some(release) = release {
+        if release.phase != crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot {
+            return Err("station_runtime_bacnet_priority_reconcile_phase_invalid");
+        }
+        let previous_priority = release
+            .previous_priority
+            .ok_or("station_runtime_bacnet_previous_priority_missing")?;
+        let seed = format!("{request_id}:priority-recovery:{}:{previous_priority}", release.token);
+        let digest = Sha256::digest(seed.as_bytes());
+        let digest_hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let relinquish_request_id = format!("bacnet-recovery-{digest_hex}");
+        if run_bacnet_point_write_command_once(
+            supervisor, table, deps, &relinquish_request_id, installation_id, project_id,
+            station_id, driver_instance_id, principal_id, point_id, device_instance,
+            object_type, object_instance, 85, u64::from(u32::MAX),
+            u64::from(previous_priority), serde_json::json!({"kind": "null", "value": null}),
+            timeout_ms, false,
+        ).is_err() {
+            let _ = deps.runtime_client.mark_bacnet_priority_uncertain(release.token);
+            return Err("bacnet_priority_previous_relinquish_recovery_failed");
+        }
+        if deps
+            .runtime_client
+            .confirm_bacnet_priority_previous_relinquished(release.token)
+            .is_err()
+        {
+            let _ = deps.runtime_client.mark_bacnet_priority_uncertain(release.token);
+            return Err("station_runtime_bacnet_priority_recovery_confirmation_failed");
+        }
+    }
+    Ok(())
+}
 fn run_bacnet_point_write_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -2254,6 +2392,21 @@ fn run_bacnet_point_write_command(
     value: Value,
     timeout_ms: u64,
 ) -> Result<Value, &'static str> {
+    if let Some(pending) = deps
+        .runtime_client
+        .pending_bacnet_priority_transition(point_id)
+        .map_err(|_| "station_runtime_bacnet_priority_inspect_failed")?
+    {
+        if pending.phase != crate::bacnet_priority::TransitionPhase::ReconciliationRequired {
+            return Err("bacnet_priority_transition_in_progress");
+        }
+        reconcile_bacnet_priority_before_write(
+            supervisor, table, deps, request_id, installation_id, project_id, station_id,
+            driver_instance_id, principal_id, point_id, device_instance, object_type,
+            object_instance, property_id, timeout_ms, pending,
+        )?;
+    }
+
     let (mut result, transition) = run_bacnet_point_write_command_once(
         supervisor,
         table,
@@ -2344,6 +2497,23 @@ fn run_bacnet_point_write_command(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn bacnet_priority_write_value(
+    value: &BacnetWriteValue,
+) -> Result<crate::bacnet_priority::BacnetPriorityWriteValue, &'static str> {
+    let (kind, value) = match value {
+        BacnetWriteValue::Boolean(value) => ("boolean", serde_json::Value::from(*value)),
+        BacnetWriteValue::Signed(value) => ("signed", serde_json::Value::from(*value)),
+        BacnetWriteValue::Unsigned(value) => ("unsigned", serde_json::Value::from(*value)),
+        BacnetWriteValue::Real(value) if value.is_finite() => ("real", serde_json::json!(value)),
+        BacnetWriteValue::Enumerated(value) => ("enumerated", serde_json::Value::from(*value)),
+        BacnetWriteValue::Null => return Err("bacnet_priority_null_requires_relinquish"),
+        BacnetWriteValue::Real(_) => return Err("bacnet_priority_real_value_invalid"),
+    };
+    Ok(crate::bacnet_priority::BacnetPriorityWriteValue {
+        kind: kind.to_owned(),
+        value,
+    })
+}
 fn run_bacnet_point_write_command_once(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -2596,9 +2766,10 @@ fn run_bacnet_point_write_command_once(
 
     let priority_transition = if manage_priority {
         let priority_level = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
+        let requested_value = bacnet_priority_write_value(&protocol_value)?;
         Some(
             deps.runtime_client
-                .begin_bacnet_priority_write(point_id, priority_level)
+                .begin_bacnet_priority_write(point_id, priority_level, requested_value)
                 .map_err(|_| "station_runtime_bacnet_priority_begin_failed")?,
         )
     } else {
