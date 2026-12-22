@@ -159,6 +159,57 @@ pub struct BacnetCreateObjectApduRequest {
     pub initial_values: Vec<BacnetCreateObjectInitialValue>,
 }
 
+/// One Initial Value decoded by the Rust BACnet application-tag codec.
+/// Property identity, array index and priority remain separate from the value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BacnetDecodedCreateObjectInitialValue {
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub priority: Option<u8>,
+    pub values: Vec<avic_engineering_core::bacnet_application_value::BacnetApplicationValue>,
+}
+
+/// The element number is one-based, matching BACnet CreateObject's
+/// firstFailedElementNumber response parameter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BacnetCreateObjectInitialValueDecodeFailure {
+    pub element_number: u32,
+    pub error: avic_engineering_core::bacnet_application_value::BacnetApplicationValueDecodeError,
+}
+
+impl BacnetCreateObjectApduRequest {
+    /// Decode every complete application value before dispatching to a
+    /// registered Station Creator. A malformed item aborts the whole request.
+    pub fn decode_initial_values(
+        &self,
+    ) -> Result<
+        Vec<BacnetDecodedCreateObjectInitialValue>,
+        BacnetCreateObjectInitialValueDecodeFailure,
+    > {
+        self.initial_values
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+                let values =
+                    avic_engineering_core::bacnet_application_value::decode_application_values_hex(
+                        &item.application_data_hex,
+                    )
+                    .map_err(|error| BacnetCreateObjectInitialValueDecodeFailure {
+                        element_number,
+                        error,
+                    })?;
+                Ok(BacnetDecodedCreateObjectInitialValue {
+                    property_id: item.property_id,
+                    array_index: item.array_index,
+                    priority: item.priority,
+                    values,
+                })
+            })
+            .collect()
+    }
+}
+
 /// A typed Creator failure. The failed-element index is one-based and refers
 /// to the original BACnet List of Initial Values; zero means the failure was
 /// caused by the request or object model rather than an individual element.
