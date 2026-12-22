@@ -14,6 +14,11 @@ json_t *avic_bacnet_decode_application_value_or_sequence(const uint8_t *raw, siz
 int avic_bacnet_priority_slot_matches_write_value(const json_t *slot,
                                                     const json_t *requested);
 
+/* Enforce the BACnet Multi-State Present_Value range against remote property 74. */
+int avic_bacnet_multistate_present_value_in_range(uint32_t object_type,
+                                                    const json_t *write_value,
+                                                    const json_t *number_of_states);
+
 int avic_bacnet_read_ack_matches(uint32_t expected_object_type,
                                  uint32_t expected_object_instance,
                                  uint32_t expected_property_id,
