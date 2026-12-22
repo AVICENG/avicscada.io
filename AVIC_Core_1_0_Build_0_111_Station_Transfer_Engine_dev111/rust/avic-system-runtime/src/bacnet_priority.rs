@@ -49,8 +49,14 @@ impl BacnetPriorityWriteValue {
         match self.kind.as_str() {
             "real" => match (self.value.as_f64(), slot_value.and_then(Value::as_f64)) {
                 (Some(requested), Some(observed)) => {
+                    let requested_wire = requested as f32;
+                    let observed_wire = observed as f32;
                     slot_kind == Some("real")
-                        && (requested as f32).to_bits() == (observed as f32).to_bits()
+                        && requested.is_finite()
+                        && observed.is_finite()
+                        && requested_wire.is_finite()
+                        && observed_wire.is_finite()
+                        && requested_wire.to_bits() == observed_wire.to_bits()
                 }
                 _ => false,
             },
@@ -883,6 +889,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(next.previous_priority, Some(8));
+    }
+
+    #[test]
+    fn real_slot_matching_rejects_values_outside_finite_bacnet_real_range() {
+        let too_large = json!(f64::MAX);
+        assert!(!write_value("real", too_large.clone())
+            .matches_slot(&slot("real", too_large)));
+        assert!(!write_value("real", json!(1.0))
+            .matches_slot(&slot("real", json!(f64::MAX))));
     }
 
     #[test]
