@@ -817,7 +817,7 @@ impl TransactionalEngineeringStore {
                     let program = descriptor.program.as_ref();
                     if program.is_some_and(|program| {
                         program.list_of_object_property_references.iter().any(|reference| {
-                            if reference.property_id != 85 {
+                            if reference.property_id != 85 || reference.array_index.is_some() {
                                 return true;
                             }
                             !candidate.export_table.objects.values().any(|exported| {
