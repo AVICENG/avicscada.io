@@ -4232,6 +4232,10 @@ mod bacnet_priority_station_wal_tests {
         recovered.attach_command_ledger(&ledger_path).unwrap();
         assert_eq!(recovered.bacnet_last_write_level("ahu.supply"), Some(8));
         recovered.start().unwrap();
+        let recovered_transition = recovered
+            .pending_bacnet_priority_transition("ahu.supply")
+            .unwrap();
+        assert_eq!(recovered_transition.command_id, "station-second-command");
         assert_eq!(
             recovered.begin_bacnet_priority_write(
                 "ahu.supply",
