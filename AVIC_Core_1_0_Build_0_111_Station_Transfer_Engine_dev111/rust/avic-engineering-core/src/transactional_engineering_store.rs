@@ -3842,6 +3842,146 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_calendar_and_schedule_creators_publish_canonical_station_components() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
+
+        let mut candidate = BacnetServerDevice {
+            device_instance: 1001,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: crate::bacnet_server_contract::BacnetSegmentationSupport::Both,
+            export_table: crate::bacnet_server_contract::BacnetExportTable::default(),
+            auxiliary_objects: crate::bacnet_server_contract::BacnetServerAuxObjectTable::default(),
+            export_folders: crate::bacnet_server_contract::BacnetServerExportFolderTable::default(),
+            file_descriptors: crate::bacnet_server_contract::BacnetServerFileDescriptorTable::default(),
+            notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
+            calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
+            schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
+            history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
+        };
+        candidate
+            .calendars
+            .insert(crate::bacnet_server_calendar::BacnetCalendarDescriptor {
+                id: crate::bacnet_server_contract::BacnetObjectId {
+                    object_type: 6,
+                    instance: 4,
+                },
+                object_name: "Holiday Calendar".into(),
+                description: "Site holidays".into(),
+                component: crate::bacnet_server_contract::BacnetServerComponentBinding {
+                    station_id: "s".into(),
+                    component_id: "calendar.holidays".into(),
+                    generation: 1,
+                },
+                date_list: vec![
+                    crate::bacnet_server_calendar::BacnetCalendarEntry::Date {
+                        date: crate::bacnet_server_calendar::BacnetCalendarDate {
+                            year: 255,
+                            month: 12,
+                            day: 25,
+                            weekday: 255,
+                        },
+                    },
+                ],
+                folder_id: None,
+                revision: 1,
+            })
+            .unwrap();
+        let calendar_event = BacnetObjectLifecycleAuditEvent {
+            principal_id: "engineer".into(),
+            station_id: "s".into(),
+            station_generation: 1,
+            lease_epoch: 7,
+            peer_id: "bacnet-peer-1".into(),
+            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
+            object: crate::bacnet_server_contract::BacnetObjectId {
+                object_type: 6,
+                instance: 4,
+            },
+            outcome: "accepted".into(),
+            reason: "Station Calendar Creator".into(),
+        };
+        store
+            .commit_bacnet_server_lifecycle(
+                "bacnet-calendar-generation",
+                1,
+                "s",
+                &candidate,
+                &calendar_event,
+                "engineer",
+                &registry,
+            )
+            .unwrap();
+
+        candidate
+            .schedule_exports
+            .insert(crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
+                object_instance: 7,
+                object_name: "Occupied Schedule".into(),
+                description: "Building occupancy".into(),
+                source_mode: crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
+                data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
+                binding: crate::bacnet_server_resources::BacnetScheduleBinding {
+                    station_id: "s".into(),
+                    schedule_id: "schedule.occupied".into(),
+                    generation: 2,
+                },
+                folder_id: None,
+                property_revision: 1,
+                program: None,
+            })
+            .unwrap();
+        let schedule_event = BacnetObjectLifecycleAuditEvent {
+            principal_id: "engineer".into(),
+            station_id: "s".into(),
+            station_generation: 2,
+            lease_epoch: 7,
+            peer_id: "bacnet-peer-1".into(),
+            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
+            object: crate::bacnet_server_contract::BacnetObjectId {
+                object_type: 17,
+                instance: 7,
+            },
+            outcome: "accepted".into(),
+            reason: "Station Schedule Creator".into(),
+        };
+        store
+            .commit_bacnet_server_lifecycle(
+                "bacnet-schedule-generation",
+                2,
+                "s",
+                &candidate,
+                &schedule_event,
+                "engineer",
+                &registry,
+            )
+            .unwrap();
+
+        let (_, committed, _) = store.load_current(&registry).unwrap().unwrap();
+        let station = &committed.stations[0].stations[0];
+        assert_eq!(station.bacnet_calendars.len(), 1);
+        assert_eq!(station.bacnet_calendars[0].id, "calendar.holidays");
+        assert_eq!(station.bacnet_calendars[0].entries.len(), 1);
+        assert_eq!(station.bacnet_schedules.len(), 1);
+        assert_eq!(station.bacnet_schedules[0].id, "schedule.occupied");
+        assert_eq!(station.bacnet_schedules[0].object_instance, 7);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn deletes_station_owned_schedule_then_calendar_with_reference_and_revision_fencing() {
         let root = root();
         let (mut snapshot, registry) = fixture();
