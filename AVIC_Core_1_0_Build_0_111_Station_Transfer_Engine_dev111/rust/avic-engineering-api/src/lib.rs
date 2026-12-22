@@ -4278,9 +4278,15 @@ fn valid_bacnet_point_write_value(object_type: u32, envelope: &serde_json::Value
     };
     let relinquish = kind == Some("null") && value.is_null();
     match object_type {
-        1 | 2 => relinquish || (kind == Some("real") && value.as_f64().is_some_and(f64::is_finite)),
+        1 | 2 => {
+            relinquish || (kind == Some("real") && value.as_f64().is_some_and(f64::is_finite))
+        }
         4 | 5 => relinquish || (kind == Some("boolean") && value.is_boolean()),
-        14 | 19 => relinquish || (kind == Some("enumerated") && value.as_u64().is_some_and(|number| number > 0)),
+        14 | 19 => {
+            relinquish
+                || (kind == Some("enumerated")
+                    && value.as_u64().is_some_and(|number| number > 0))
+        }
         _ => false,
     }
 }
@@ -5597,7 +5603,8 @@ mod tests {
     fn bacnet_point_write_keeps_type_and_finite_value_validation() {
         assert!(valid_bacnet_point_write_value(1, &json!({"kind": "real", "value": 0.0})));
         assert!(valid_bacnet_point_write_value(4, &json!({"kind": "boolean", "value": false})));
-        assert!(valid_bacnet_point_write_value(19, &json!({"kind": "enumerated", "value": 0})));
+        assert!(!valid_bacnet_point_write_value(19, &json!({"kind": "enumerated", "value": 0})));
+        assert!(valid_bacnet_point_write_value(19, &json!({"kind": "enumerated", "value": 1})));
         assert!(!valid_bacnet_point_write_value(19, &json!({"kind": "enumerated", "value": 1, "unexpected": true})));
         assert!(!valid_bacnet_point_write_value(99, &json!({"kind": "enumerated", "value": 0})));
     }
