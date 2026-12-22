@@ -501,10 +501,27 @@ impl BacnetServerRuntimeDispatcher {
             policy,
             authorize,
             move |candidate, principal, request, creator_policy| {
-                // The APDU has already been decoded by the C stack adapter;
-                // Rust now preserves the BACnet handler order: Creator gate,
-                // explicit/next Object ID, Creator-specific object creation,
-                // then ordered initial-property checks.
+                // Gate the exact Niagara Creator first. Validate the ordered
+                // PropertyValue targets before decoding or consulting a Station
+                // manager, so a rejected request cannot allocate component IDs
+                // or stage a partial Station object.
+                resolve_creator(creator_policy, request.object_type).map_err(|error| {
+                    BacnetObjectCreateFailure {
+                        error,
+                        first_failed_element_number: 0,
+                    }
+                })?;
+                let property_ids: Vec<u32> = request
+                    .initial_values
+                    .iter()
+                    .map(|value| value.property_id)
+                    .collect();
+                validate_creator_initial_values(request.object_type, &property_ids).map_err(
+                    |(error, first_failed_element_number)| BacnetObjectCreateFailure {
+                        error,
+                        first_failed_element_number,
+                    },
+                )?;
                 let decoded = request.decode_initial_values().map_err(|failure| {
                     let error = match request.object_type {
                         6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
@@ -517,12 +534,6 @@ impl BacnetServerRuntimeDispatcher {
                     BacnetObjectCreateFailure {
                         error,
                         first_failed_element_number: failure.element_number,
-                    }
-                })?;
-                resolve_creator(creator_policy, request.object_type).map_err(|error| {
-                    BacnetObjectCreateFailure {
-                        error,
-                        first_failed_element_number: 0,
                     }
                 })?;
                 let object_id = resolve_create_object_id(
@@ -547,14 +558,6 @@ impl BacnetServerRuntimeDispatcher {
                         error,
                         first_failed_element_number: 0,
                     })?;
-                let property_ids: Vec<u32> =
-                    request.initial_values.iter().map(|value| value.property_id).collect();
-                validate_creator_initial_values(request.object_type, &property_ids).map_err(
-                    |(error, first_failed_element_number)| BacnetObjectCreateFailure {
-                        error,
-                        first_failed_element_number,
-                    },
-                )?;
                 Ok(created_id)
             },
             commit,
