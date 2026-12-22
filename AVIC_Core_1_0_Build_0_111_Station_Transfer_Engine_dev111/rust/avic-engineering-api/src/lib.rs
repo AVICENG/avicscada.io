@@ -4262,9 +4262,9 @@ async fn check_bacnet_priority_array(
 }
 
 /// Validate the typed BACnet Present_Value command envelope before it crosses
-/// the authenticated Host Control boundary. BACnet Enumerated values are
-/// unsigned protocol values whose valid range may start at zero; zero is not
-/// a sentinel and must remain writable for zero-based multistate enumerations.
+/// the authenticated Host Control boundary. BACnet Enumerated is a general
+/// application tag, but Multi-State Present_Value is constrained by the
+/// object's Number_Of_States and is one-based; zero is not a valid state.
 fn valid_bacnet_point_write_value(object_type: u32, envelope: &serde_json::Value) -> bool {
     let Some(fields) = envelope.as_object() else {
         return false;
