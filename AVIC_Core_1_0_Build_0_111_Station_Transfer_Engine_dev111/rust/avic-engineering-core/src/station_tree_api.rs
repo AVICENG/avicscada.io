@@ -1328,7 +1328,24 @@ mod tests {
     fn non_bacnet_device_does_not_expose_bacnet_managers() {
         let project = project_fixture();
         let mut station = station_fixture();
+        station.driver_catalog[0].id = "modbus-tcp".into();
         station.driver_catalog[0].protocol = crate::station_model::ProtocolId("modbus".into());
+        let driver = &mut station.stations[0].networks[0].drivers[0];
+        driver.name = "Modbus TCP Driver".into();
+        driver.manifest_id = "modbus-tcp".into();
+        match driver.protocol_configuration.as_mut() {
+            Some(crate::driver_protocol_config::DriverProtocolConfiguration::Unconfigured {
+                protocol_id,
+                ..
+            }) => *protocol_id = "modbus".into(),
+            _ => panic!("test driver must use explicit Unconfigured protocol settings"),
+        }
+        driver.devices[0].protocol_address = "unit:1".into();
+        if let crate::station_model::PointOwner::Physical { source_binding, .. } =
+            &mut station.stations[0].points[0].owner
+        {
+            *source_binding = "holding-register:40001".into();
+        }
         station.discovery_inbox.clear();
         let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/device/device-a";
         let children = children_with_station_resources(
