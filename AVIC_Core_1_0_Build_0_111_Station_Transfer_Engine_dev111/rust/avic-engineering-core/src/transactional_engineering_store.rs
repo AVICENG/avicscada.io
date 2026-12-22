@@ -867,7 +867,8 @@ impl TransactionalEngineeringStore {
                         }
                         for exception in &program.exception_schedule {
                             for date in &exception.dates {
-                                if let crate::bacnet_server_schedule::ScheduleExceptionDate::CalendarReference {
+                                if let crate::bacnet_server_schedule::ScheduleExceptionDate::CalendarReference
+                                {
                                     instance,
                                 } = date
                                 {
@@ -4057,8 +4058,10 @@ mod tests {
             export_table: crate::bacnet_server_contract::BacnetExportTable::default(),
             auxiliary_objects: crate::bacnet_server_contract::BacnetServerAuxObjectTable::default(),
             export_folders: crate::bacnet_server_contract::BacnetServerExportFolderTable::default(),
-            file_descriptors: crate::bacnet_server_contract::BacnetServerFileDescriptorTable::default(),
-            notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            file_descriptors:
+                crate::bacnet_server_contract::BacnetServerFileDescriptorTable::default(),
+            notification_classes:
+                crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
             calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
             schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
@@ -4144,7 +4147,8 @@ mod tests {
             station_generation: 2,
             lease_epoch: 7,
             peer_id: "bacnet-peer-1".into(),
-            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
+            operation:
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
             object: crate::bacnet_server_contract::BacnetObjectId {
                 object_type: 17,
                 instance: 7,
@@ -4186,7 +4190,8 @@ mod tests {
             station_generation: 3,
             lease_epoch: 7,
             peer_id: "bacnet-peer-1".into(),
-            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete,
+            operation:
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete,
             object: crate::bacnet_server_contract::BacnetObjectId {
                 object_type: 17,
                 instance: 7,
