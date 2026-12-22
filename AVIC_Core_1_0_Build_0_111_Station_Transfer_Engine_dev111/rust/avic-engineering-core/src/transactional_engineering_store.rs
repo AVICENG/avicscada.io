@@ -34,6 +34,10 @@ const MAX_DISCOVERY_INBOX_OBSERVATIONS: usize = 10_000;
 pub struct EngineeringSnapshotMetadata {
     pub schema_version: u16,
     pub actor: String,
+    /// Monotonic fencing generation for Station-facing runtime principals.
+    /// Missing on pre-fencing snapshots; the next successful commit advances it to 1.
+    #[serde(default)]
+    pub station_generation: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -345,7 +349,36 @@ impl TransactionalEngineeringStore {
         if actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::InvalidActor);
         }
-        let resources = encode_snapshot(snapshot, actor, registry)?;
+        let current = self.inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?;
+        let current_generation = current
+            .as_ref()
+            .map(|manifest| {
+                let resource = manifest.resources.get("metadata").ok_or_else(|| {
+                    EngineeringSnapshotStoreError::MissingResource("metadata".into())
+                })?;
+                let metadata: EngineeringSnapshotMetadata =
+                    serde_json::from_slice(&resource.bytes).map_err(|error| {
+                        EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                    })?;
+                if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION
+                    || metadata.actor.trim().is_empty()
+                {
+                    return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                        "invalid snapshot metadata".into(),
+                    ));
+                }
+                Ok(metadata.station_generation)
+            })
+            .transpose()?
+            .unwrap_or(0);
+        let station_generation = current_generation.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station generation exhausted".into(),
+            )
+        })?;
+        let resources = encode_snapshot(snapshot, actor, registry, station_generation)?;
         self.inner
             .commit(transaction_id, expected_parent, resources)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
@@ -409,6 +442,33 @@ impl TransactionalEngineeringStore {
             ));
         }
         Ok(Some((manifest.transaction_id, snapshot, meta.actor)))
+    }
+
+    /// Return the monotonic Station fencing generation from the same
+    /// committed manifest as the engineering snapshot.
+    pub fn load_current_station_generation(
+        &self,
+    ) -> Result<Option<u64>, EngineeringSnapshotStoreError> {
+        let Some(manifest) = self.inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)? else {
+            return Ok(None);
+        };
+        let resource = manifest.resources.get("metadata").ok_or_else(|| {
+            EngineeringSnapshotStoreError::MissingResource("metadata".into())
+        })?;
+        let metadata: EngineeringSnapshotMetadata =
+            serde_json::from_slice(&resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION
+            || metadata.actor.trim().is_empty()
+        {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "invalid snapshot metadata".into(),
+            ));
+        }
+        Ok(Some(metadata.station_generation))
     }
 
     /// Compile every Station execution context from exactly one committed
@@ -1599,6 +1659,7 @@ fn encode_snapshot(
     snapshot: &EngineeringConfigurationSnapshot,
     actor: &str,
     registry: &BlockTypeRegistry,
+    station_generation: u64,
 ) -> Result<Vec<ResourceSnapshot>, EngineeringSnapshotStoreError> {
     let project_bytes = encode_project_document(&snapshot.project, registry)
         .map_err(|error| EngineeringSnapshotStoreError::Project(format!("{error:?}")))?;
@@ -1614,6 +1675,7 @@ fn encode_snapshot(
             bytes: serde_json::to_vec(&EngineeringSnapshotMetadata {
                 schema_version: SNAPSHOT_SCHEMA_VERSION,
                 actor: actor.to_owned(),
+                station_generation,
             })
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?,
         },
@@ -1807,7 +1869,7 @@ fn decode_snapshot(
         bindings,
     };
     // Decode is not a trusted fast path: run the same full validation on read.
-    encode_snapshot(&snapshot, "store-read-validation", registry)?;
+    encode_snapshot(&snapshot, "store-read-validation", registry, 0)?;
     Ok(snapshot)
 }
 
