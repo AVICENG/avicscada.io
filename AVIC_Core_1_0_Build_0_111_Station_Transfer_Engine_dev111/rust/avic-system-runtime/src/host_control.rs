@@ -30,6 +30,7 @@ use avic_engineering_core::bacnet_schedule_import::{
 };
 use avic_engineering_core::station_model::DeviceOrigin;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -2236,6 +2237,114 @@ fn run_bacnet_point_write_command(
     value: Value,
     timeout_ms: u64,
 ) -> Result<Value, &'static str> {
+    let (mut result, transition) = run_bacnet_point_write_command_once(
+        supervisor,
+        table,
+        deps,
+        request_id,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        principal_id,
+        point_id,
+        device_instance,
+        object_type,
+        object_instance,
+        property_id,
+        array_index,
+        priority,
+        value,
+        timeout_ms,
+        true,
+    )?;
+
+    let transition = transition.ok_or("station_runtime_bacnet_priority_transition_missing")?;
+    if transition.phase == crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot {
+        let previous_priority = transition
+            .previous_priority
+            .ok_or("station_runtime_bacnet_previous_priority_missing")?;
+        let seed = format!("{request_id}:priority-relinquish:{previous_priority}");
+        let digest = Sha256::digest(seed.as_bytes());
+        let digest_hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let relinquish_request_id = format!("bacnet-relinquish-{digest_hex}");
+
+        let relinquish_result = match run_bacnet_point_write_command_once(
+            supervisor,
+            table,
+            deps,
+            &relinquish_request_id,
+            installation_id,
+            project_id,
+            station_id,
+            driver_instance_id,
+            principal_id,
+            point_id,
+            device_instance,
+            object_type,
+            object_instance,
+            property_id,
+            array_index,
+            u64::from(previous_priority),
+            serde_json::json!({"kind": "null", "value": null}),
+            timeout_ms,
+            false,
+        ) {
+            Ok((relinquish_result, None)) => relinquish_result,
+            _ => {
+                let _ = deps
+                    .runtime_client
+                    .mark_bacnet_priority_uncertain(transition.token);
+                return Err("bacnet_previous_priority_relinquish_failed");
+            }
+        };
+
+        if deps
+            .runtime_client
+            .confirm_bacnet_priority_previous_relinquished(transition.token)
+            .is_err()
+        {
+            let _ = deps
+                .runtime_client
+                .mark_bacnet_priority_uncertain(transition.token);
+            return Err("station_runtime_bacnet_priority_relinquish_confirmation_failed");
+        }
+        if let Some(object) = result.as_object_mut() {
+            object.insert("relinquished_priority".to_owned(), Value::from(previous_priority));
+            object.insert("relinquish_result".to_owned(), relinquish_result);
+        }
+    } else if transition.phase != crate::bacnet_priority::TransitionPhase::Complete {
+        let _ = deps
+            .runtime_client
+            .mark_bacnet_priority_uncertain(transition.token);
+        return Err("station_runtime_bacnet_priority_transition_incomplete");
+    }
+
+    Ok(result)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_bacnet_point_write_command_once(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    principal_id: &str,
+    point_id: &str,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    property_id: u64,
+    array_index: u64,
+    priority: u64,
+    value: Value,
+    timeout_ms: u64,
+    manage_priority: bool,
+) -> Result<(Value, Option<crate::bacnet_priority::PriorityTransition>), &'static str> {
     let record = table
         .get(installation_id, project_id, station_id, driver_instance_id)
         .ok_or("driver_instance_not_registered")?;
@@ -2460,7 +2569,19 @@ fn run_bacnet_point_write_command(
         .map_err(|_| "station_runtime_clock_unavailable")?;
     let dispatch_now_ns = dispatch_now_ms.saturating_mul(1_000_000);
 
-    run_bacnet_point_worker_write_command(
+    let priority_transition = if manage_priority {
+        let priority_level =
+            u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
+        Some(
+            deps.runtime_client
+                .begin_bacnet_priority_write(point_id, priority_level)
+                .map_err(|_| "station_runtime_bacnet_priority_begin_failed")?,
+        )
+    } else {
+        None
+    };
+
+    let worker_result = run_bacnet_point_worker_write_command(
         supervisor,
         &worker_id,
         &frame,
@@ -2480,7 +2601,32 @@ fn run_bacnet_point_write_command(
             "timeout_ms": timeout_ms
         }),
         (object_type, object_instance),
-    )
+    );
+
+    match (priority_transition, worker_result) {
+        (Some(transition), Ok(result)) => {
+            match deps
+                .runtime_client
+                .confirm_bacnet_priority_new_slot(transition.token)
+            {
+                Ok(confirmed) => Ok((result, Some(confirmed))),
+                Err(_) => {
+                    let _ = deps
+                        .runtime_client
+                        .mark_bacnet_priority_uncertain(transition.token);
+                    Err("station_runtime_bacnet_priority_confirmation_failed")
+                }
+            }
+        }
+        (Some(transition), Err(error)) => {
+            let _ = deps
+                .runtime_client
+                .mark_bacnet_priority_uncertain(transition.token);
+            Err(error)
+        }
+        (None, Ok(result)) => Ok((result, None)),
+        (None, Err(error)) => Err(error),
+    }
 }
 
 fn bacnet_priority_slot_matches(
