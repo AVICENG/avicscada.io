@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub mod ai_assistant;
 /// Niagara BACnet File Export Manager row projection over trusted Station file metadata.
+pub mod bacnet_application_value;
 pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
 pub mod bacnet_niagara_property_catalog;
