@@ -111,7 +111,8 @@ endif()
 if(BUILD_TESTING)
   add_executable(avic-bacnet-value-codec-tests
     tests/test_value_codec.c
-    src/value_codec.c)
+    src/value_codec.c
+    src/bacnet_server_value_codec.c)
   target_link_libraries(avic-bacnet-value-codec-tests PRIVATE
     bacnet-stack ${JANSSON_TARGET})
   target_include_directories(avic-bacnet-value-codec-tests PRIVATE
