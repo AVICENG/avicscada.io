@@ -22,9 +22,13 @@ use crate::bacnet_server_contract::{
     BacnetObjectId, BacnetServerComponentBinding, BacnetServerDevice, BacnetServerError,
     BACNET_MAX_OBJECT_INSTANCE,
 };
+use crate::bacnet_server_events::{
+    BacnetEventEnrollmentDescriptor, BacnetEventError, BacnetNotificationClassDescriptor,
+};
 use crate::bacnet_server_resources::{
-    BacnetScheduleBinding, BacnetScheduleDataType, BacnetScheduleExportDescriptor,
-    BacnetScheduleSourceMode, BacnetResourceError,
+    BacnetHistoryExportDescriptor, BacnetHistoryRecordMode, BacnetScheduleBinding,
+    BacnetScheduleDataType, BacnetScheduleExportDescriptor, BacnetScheduleSourceMode,
+    BacnetResourceError, BacnetTrendLogKind,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +150,15 @@ pub enum BacnetObjectLifecycleError {
     ScheduleInvalidDescriptor,
     ScheduleDuplicateObjectId,
     ScheduleDuplicateObjectName,
+    NotificationClassInvalidDescriptor,
+    NotificationClassDuplicateObjectId,
+    NotificationClassDuplicateObjectName,
+    EventEnrollmentInvalidDescriptor,
+    EventEnrollmentDuplicateObjectId,
+    EventEnrollmentDuplicateObjectName,
+    TrendLogInvalidDescriptor,
+    TrendLogDuplicateObjectId,
+    TrendLogDuplicateObjectName,
     Model(BacnetServerError),
 }
 
@@ -301,6 +314,100 @@ pub fn create_schedule_object(
                 BacnetObjectLifecycleError::ScheduleDuplicateObjectName
             }
             _ => BacnetObjectLifecycleError::ScheduleInvalidDescriptor,
+        })?;
+    candidate.validate()?;
+    *device = candidate;
+    Ok(id)
+}
+
+/// Create a NotificationClass through its typed Station manager. The
+/// descriptor's object identifier is allocated here, never trusted from an
+/// inbound BACnet request.
+pub fn create_notification_class_object(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    mut descriptor: BacnetNotificationClassDescriptor,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    if resolve_creator(policy, 15)? != BacnetObjectCreatorKind::NotificationClass {
+        return Err(BacnetObjectLifecycleError::UnsupportedCreator);
+    }
+    let id = next_available_object_id(device, 15)?;
+    descriptor.id = id;
+    let mut candidate = device.clone();
+    candidate
+        .notification_classes
+        .insert(descriptor)
+        .map_err(|error| match error {
+            BacnetEventError::DuplicateObject => {
+                BacnetObjectLifecycleError::NotificationClassDuplicateObjectId
+            }
+            BacnetEventError::DuplicateObjectName => {
+                BacnetObjectLifecycleError::NotificationClassDuplicateObjectName
+            }
+            _ => BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+        })?;
+    candidate.validate()?;
+    *device = candidate;
+    Ok(id)
+}
+
+/// Create an EventEnrollment only when its referenced NotificationClass
+/// already exists. The table validates the dependency before candidate swap.
+pub fn create_event_enrollment_object(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    mut descriptor: BacnetEventEnrollmentDescriptor,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    if resolve_creator(policy, 9)? != BacnetObjectCreatorKind::EventEnrollment {
+        return Err(BacnetObjectLifecycleError::UnsupportedCreator);
+    }
+    let id = next_available_object_id(device, 9)?;
+    descriptor.id = id;
+    let mut candidate = device.clone();
+    candidate
+        .event_enrollments
+        .insert(descriptor, &candidate.notification_classes)
+        .map_err(|error| match error {
+            BacnetEventError::DuplicateObject => {
+                BacnetObjectLifecycleError::EventEnrollmentDuplicateObjectId
+            }
+            BacnetEventError::DuplicateObjectName => {
+                BacnetObjectLifecycleError::EventEnrollmentDuplicateObjectName
+            }
+            _ => BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor,
+        })?;
+    candidate.validate()?;
+    *device = candidate;
+    Ok(id)
+}
+
+/// Create a Niagara TrendLog (object type 20). TrendLogMultiple is deliberately
+/// rejected: the extracted Niagara server Creator registry has no type-27
+/// Creator and the AVIC export table does not publish that object family.
+pub fn create_trend_log_object(
+    device: &mut BacnetServerDevice,
+    policy: BacnetObjectLifecyclePolicy,
+    mut descriptor: BacnetHistoryExportDescriptor,
+) -> Result<BacnetObjectId, BacnetObjectLifecycleError> {
+    if resolve_creator(policy, 20)? != BacnetObjectCreatorKind::TrendLog {
+        return Err(BacnetObjectLifecycleError::UnsupportedCreator);
+    }
+    let id = next_available_object_id(device, 20)?;
+    descriptor.object_instance = id.instance;
+    descriptor.log_kind = BacnetTrendLogKind::TrendLog;
+    descriptor.record_mode = BacnetHistoryRecordMode::TimestampedValue;
+    let mut candidate = device.clone();
+    candidate
+        .history_exports
+        .insert(descriptor)
+        .map_err(|error| match error {
+            BacnetResourceError::DuplicateObjectInstance => {
+                BacnetObjectLifecycleError::TrendLogDuplicateObjectId
+            }
+            BacnetResourceError::DuplicateObjectName => {
+                BacnetObjectLifecycleError::TrendLogDuplicateObjectName
+            }
+            _ => BacnetObjectLifecycleError::TrendLogInvalidDescriptor,
         })?;
     candidate.validate()?;
     *device = candidate;
@@ -613,6 +720,115 @@ mod tests {
         );
         assert_eq!(result, Err(BacnetObjectLifecycleError::ScheduleInvalidDescriptor));
         assert_eq!(model, before);
+    }
+
+    fn notification_class(instance: u32) -> BacnetNotificationClassDescriptor {
+        use crate::bacnet_server_events::BacnetNotificationRecipient;
+        BacnetNotificationClassDescriptor {
+            id: BacnetObjectId { object_type: 15, instance },
+            object_name: format!("class-{instance}"),
+            description: String::new(),
+            component: component_binding("notification-class"),
+            priorities: [1, 2, 3],
+            ack_required_mask: 1,
+            recipients: vec![BacnetNotificationRecipient {
+                device_instance: 100,
+                process_identifier: 7,
+                valid_days_mask: 0x7f,
+                from_minutes: 0,
+                to_minutes: 1_439,
+                transitions_mask: 0x07,
+                issue_confirmed_notifications: true,
+            }],
+            folder_id: None,
+            revision: 1,
+        }
+    }
+
+    fn event_enrollment(class_instance: u32) -> BacnetEventEnrollmentDescriptor {
+        use crate::bacnet_server_events::{
+            BacnetEventParameters, BacnetEventPropertyReference, BacnetEventType,
+            BacnetNotifyType,
+        };
+        BacnetEventEnrollmentDescriptor {
+            id: BacnetObjectId { object_type: 9, instance: 0 },
+            object_name: "zone-temperature-event".into(),
+            description: String::new(),
+            component: component_binding("event-enrollment"),
+            monitored_object: BacnetObjectId { object_type: 0, instance: 12 },
+            monitored_property: BacnetEventPropertyReference {
+                property_identifier: 85,
+                array_index: None,
+            },
+            event_type: BacnetEventType::ChangeOfValue,
+            event_parameters: BacnetEventParameters::ChangeOfValue { increment: 0.5 },
+            notification_class: BacnetObjectId {
+                object_type: 15,
+                instance: class_instance,
+            },
+            notify_type: BacnetNotifyType::Alarm,
+            event_enable_mask: 0x07,
+            folder_id: None,
+            revision: 1,
+        }
+    }
+
+    fn trend_log_descriptor() -> BacnetHistoryExportDescriptor {
+        use crate::bacnet_server_resources::BacnetHistoryBinding;
+        BacnetHistoryExportDescriptor {
+            object_instance: 0,
+            object_name: "zone-temperature-history".into(),
+            description: String::new(),
+            log_kind: BacnetTrendLogKind::TrendLog,
+            record_mode: BacnetHistoryRecordMode::TimestampedValue,
+            histories: vec![BacnetHistoryBinding {
+                station_id: "station-1".into(),
+                history_id: "zone-temperature".into(),
+                generation: 1,
+            }],
+            buffer_size: 1000,
+            stop_when_full: false,
+            enable: true,
+            folder_id: None,
+            property_revision: 1,
+        }
+    }
+
+    #[test]
+    fn notification_class_creator_allocates_id_and_commits_atomically() {
+        let mut model = device();
+        let id = create_notification_class_object(&mut model, enabled(), notification_class(88))
+            .unwrap();
+        assert_eq!(id, BacnetObjectId { object_type: 15, instance: 0 });
+        assert!(model.object_list().contains(&id));
+        assert_eq!(model.notification_classes.descriptors[&0].object_name, "class-88");
+        model.validate().unwrap();
+    }
+
+    #[test]
+    fn event_enrollment_creator_requires_existing_notification_class() {
+        let mut model = device();
+        let before = model.clone();
+        assert_eq!(
+            create_event_enrollment_object(&mut model, enabled(), event_enrollment(4)),
+            Err(BacnetObjectLifecycleError::EventEnrollmentInvalidDescriptor)
+        );
+        assert_eq!(model, before);
+        create_notification_class_object(&mut model, enabled(), notification_class(4)).unwrap();
+        let id = create_event_enrollment_object(&mut model, enabled(), event_enrollment(4)).unwrap();
+        assert_eq!(id, BacnetObjectId { object_type: 9, instance: 0 });
+        assert!(model.object_list().contains(&id));
+        model.validate().unwrap();
+    }
+
+    #[test]
+    fn trend_log_creator_allocates_only_supported_trend_log_objects() {
+        let mut model = device();
+        let id = create_trend_log_object(&mut model, enabled(), trend_log_descriptor()).unwrap();
+        assert_eq!(id, BacnetObjectId { object_type: 20, instance: 0 });
+        assert!(model.object_list().contains(&id));
+        assert_eq!(model.history_exports.descriptors["20:0"].log_kind, BacnetTrendLogKind::TrendLog);
+        model.validate().unwrap();
     }
 
     #[test]
