@@ -745,15 +745,18 @@ impl TransactionalEngineeringStore {
                     if station.bacnet_calendars.len() == before {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                             "Calendar Creator component is missing from canonical Station model"
-                .into(),
+                                .into(),
                         ));
                     }
                 }
             }
         }
-        let previous_schedule = previous_projection
-            .as_ref()
-            .and_then(|previous| previous.schedule_exports.descriptors.get(&event.object.instance));
+        let previous_schedule = previous_projection.as_ref().and_then(|previous| {
+            previous
+                .schedule_exports
+                .descriptors
+                .get(&event.object.instance)
+        });
         let next_schedule = candidate.schedule_exports.descriptors.get(&event.object.instance);
         if event.object.object_type == 17 {
             match event.operation {
@@ -778,11 +781,13 @@ impl TransactionalEngineeringStore {
                             "Schedule exception count exceeds the Station model limit".into(),
                         ));
                     }
-                    let protocol_revision = u8::try_from(candidate.protocol_revision).map_err(|_| {
-                        EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "BACnet protocol revision does not fit the Station schedule model".into(),
-                        )
-                    })?;
+                    let protocol_revision =
+                        u8::try_from(candidate.protocol_revision).map_err(|_| {
+                            EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "BACnet protocol revision does not fit the Station schedule model"
+                                    .into(),
+                            )
+                        })?;
                     let value_kind = match descriptor.data_type {
                         crate::bacnet_server_resources::BacnetScheduleDataType::Boolean => {
                             BacnetScheduleValueKind::Boolean
@@ -828,21 +833,32 @@ impl TransactionalEngineeringStore {
                             "calendar_reference": program.calendar_reference
                         })
                     });
-                    let exception_events = program.map(|program| {
-                        program.exception_schedule.iter().map(serde_json::to_value)
-                            .collect::<Result<Vec<_>, _>>()
-                    }).transpose().map_err(|error| {
-                        EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-                    })?.unwrap_or_default();
+                    let exception_events = program
+                        .map(|program| {
+                            program
+                                .exception_schedule
+                                .iter()
+                                .map(serde_json::to_value)
+                                .collect::<Result<Vec<_>, _>>()
+                        })
+                        .transpose()
+                        .map_err(|error| {
+                            EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                        })?
+                        .unwrap_or_default();
                     let reference_list = program.map(|program| {
-                        program.list_of_object_property_references.iter().map(|reference| {
-                            serde_json::json!({
-                                "object_type": reference.object_type,
-                                "instance": reference.object_instance,
-                                "property_id": reference.property_id,
-                                "array_index": reference.array_index
+                        program
+                            .list_of_object_property_references
+                            .iter()
+                            .map(|reference| {
+                                serde_json::json!({
+                                    "object_type": reference.object_type,
+                                    "instance": reference.object_instance,
+                                    "property_id": reference.property_id,
+                                    "array_index": reference.array_index
+                                })
                             })
-                        }).collect::<Vec<_>>()
+                            .collect::<Vec<_>>()
                     });
                     let station = snapshot
                         .stations
@@ -884,7 +900,7 @@ impl TransactionalEngineeringStore {
                         present_value: None,
                         weekly_schedule,
                         exception_count: program.map_or(0, |program| {
-                            u16::try_from(program.exception_schedule.len()).unwrap_or(u16::MAX)
+                            program.exception_schedule.len() as u16
                         }),
                         exception_events,
                         reference_list,
@@ -922,7 +938,7 @@ impl TransactionalEngineeringStore {
                     if station.bacnet_schedules.len() == before {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                             "Schedule Creator component is missing from canonical Station model"
-                .into(),
+                                .into(),
                         ));
                     }
                 }
