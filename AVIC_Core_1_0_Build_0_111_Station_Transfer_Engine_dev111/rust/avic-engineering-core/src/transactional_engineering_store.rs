@@ -197,6 +197,52 @@ fn bacnet_reference_list_contains_object(
 }
 
 
+/// Validate every Calendar ObjectIdentifier carried by Niagara Schedule
+/// referenceList. Other object types remain legal and are not reinterpreted.
+fn bacnet_reference_list_calendar_references_resolve(
+    value: &serde_json::Value,
+    driver_id: &str,
+    device_id: &str,
+    calendars: &BTreeSet<(String, String, u32)>,
+) -> bool {
+    match value {
+        serde_json::Value::Array(items) => items.iter().all(|item| {
+            bacnet_reference_list_calendar_references_resolve(
+                item, driver_id, device_id, calendars,
+            )
+        }),
+        serde_json::Value::Object(fields) => {
+            let object_type = fields
+                .get("object_type")
+                .and_then(serde_json::Value::as_u64);
+            let instance = fields
+                .get("instance")
+                .and_then(serde_json::Value::as_u64);
+            if object_type == Some(6) {
+                let Some(instance) = instance.and_then(|value| u32::try_from(value).ok()) else {
+                    return false;
+                };
+                if instance > 4_194_302
+                    || !calendars.contains(&(
+                        driver_id.to_owned(),
+                        device_id.to_owned(),
+                        instance,
+                    ))
+                {
+                    return false;
+                }
+            }
+            fields.values().all(|item| {
+                bacnet_reference_list_calendar_references_resolve(
+                    item, driver_id, device_id, calendars,
+                )
+            })
+        }
+        _ => true,
+    }
+}
+
+
 /// One atomic Schedule/Calendar Learn promotion. Calendar references are
 /// validated against the union of existing and incoming Calendars before any
 /// Station revision is advanced.
@@ -1050,6 +1096,18 @@ impl TransactionalEngineeringStore {
                         "Schedule CalendarReference does not resolve on the same Device".into(),
                     ));
                 }
+            }
+            if schedule.reference_list.as_ref().is_some_and(|references| {
+                !bacnet_reference_list_calendar_references_resolve(
+                    references,
+                    &schedule.driver_id,
+                    &schedule.device_id,
+                    &calendar_identities,
+                )
+            }) {
+                return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Schedule referenceList Calendar reference does not resolve on the same Device".into(),
+                ));
             }
         }
 
