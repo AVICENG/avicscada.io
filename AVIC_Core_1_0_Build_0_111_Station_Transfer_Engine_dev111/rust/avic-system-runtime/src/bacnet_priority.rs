@@ -136,25 +136,36 @@ impl BacnetPriorityOwnership {
     pub fn confirm_previous_relinquished(
         &mut self,
         token: u64,
-    ) -> Result<(), PriorityTransitionError> {
+    ) -> Result<PriorityTransition, PriorityTransitionError> {
         let point = self.point_for_token_mut(token)?;
-        let transition = point.in_flight.as_ref().expect("token lookup guarantees flight");
+        let mut transition = point
+            .in_flight
+            .clone()
+            .ok_or(PriorityTransitionError::UnknownTransition)?;
         if transition.phase != TransitionPhase::RelinquishPreviousSlot {
             return Err(PriorityTransitionError::WrongTransitionPhase);
         }
+        transition.phase = TransitionPhase::Complete;
         point.last_write_level = Some(transition.requested_priority);
         point.in_flight = None;
-        Ok(())
+        Ok(transition)
     }
 
     /// An uncertain write or relinquish result must not silently advance
     /// lastWriteLevel. Block subsequent writes until Priority_Array is read.
-    pub fn mark_uncertain(&mut self, token: u64) -> Result<(), PriorityTransitionError> {
+    pub fn mark_uncertain(
+        &mut self,
+        token: u64,
+    ) -> Result<PriorityTransition, PriorityTransitionError> {
         let point = self.point_for_token_mut(token)?;
-        let transition = point.in_flight.as_mut().expect("token lookup guarantees flight");
+        let mut transition = point
+            .in_flight
+            .clone()
+            .ok_or(PriorityTransitionError::UnknownTransition)?;
         transition.phase = TransitionPhase::ReconciliationRequired;
+        point.in_flight = Some(transition.clone());
         point.needs_reconciliation = true;
-        Ok(())
+        Ok(transition)
     }
 
     /// Reconcile from a fresh, independent Priority_Array observation. The
@@ -212,7 +223,12 @@ mod tests {
         assert_eq!(next.previous_priority, Some(8));
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(8));
 
-        ownership.confirm_previous_relinquished(started.token).unwrap();
+        let completed = ownership.confirm_previous_relinquished(started.token).unwrap();
+        assert_eq!(completed.token, started.token);
+        assert_eq!(completed.point_id, "ahu.supply");
+        assert_eq!(completed.previous_priority, Some(8));
+        assert_eq!(completed.requested_priority, 10);
+        assert_eq!(completed.phase, TransitionPhase::Complete);
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(10));
     }
 
@@ -233,7 +249,10 @@ mod tests {
         ownership.reconcile("ahu.supply", Some(8)).unwrap();
         let started = ownership.begin_write("ahu.supply", 10).unwrap();
         ownership.confirm_new_slot(started.token).unwrap();
-        ownership.mark_uncertain(started.token).unwrap();
+        let uncertain = ownership.mark_uncertain(started.token).unwrap();
+        assert_eq!(uncertain.token, started.token);
+        assert_eq!(uncertain.point_id, "ahu.supply");
+        assert_eq!(uncertain.phase, TransitionPhase::ReconciliationRequired);
 
         assert_eq!(
             ownership.begin_write("ahu.supply", 11),
