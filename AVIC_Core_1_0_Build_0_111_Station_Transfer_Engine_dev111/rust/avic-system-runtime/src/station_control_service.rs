@@ -361,6 +361,62 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map_err(|_| "station_runtime_command_reservation_failed")
     }
 
+    fn begin_bacnet_priority_write(
+        &self,
+        point_id: &str,
+        requested_priority: u8,
+    ) -> Result<PriorityTransition, &'static str> {
+        self.client
+            .apply_bacnet_priority_request(
+                BacnetPriorityRequest::Begin {
+                    point_id: point_id.to_owned(),
+                    requested_priority,
+                },
+                self.timeout,
+            )
+            .map_err(|_| "station_runtime_bacnet_priority_begin_failed")?
+            .ok_or("station_runtime_bacnet_priority_begin_missing")
+    }
+
+    fn confirm_bacnet_priority_new_slot(
+        &self,
+        token: u64,
+    ) -> Result<PriorityTransition, &'static str> {
+        self.client
+            .apply_bacnet_priority_request(
+                BacnetPriorityRequest::ConfirmNewSlot { token },
+                self.timeout,
+            )
+            .map_err(|_| "station_runtime_bacnet_priority_new_slot_failed")?
+            .ok_or("station_runtime_bacnet_priority_new_slot_missing")
+    }
+
+    fn confirm_bacnet_priority_previous_relinquished(
+        &self,
+        token: u64,
+    ) -> Result<PriorityTransition, &'static str> {
+        self.client
+            .apply_bacnet_priority_request(
+                BacnetPriorityRequest::ConfirmPreviousRelinquished { token },
+                self.timeout,
+            )
+            .map_err(|_| "station_runtime_bacnet_priority_relinquish_failed")?
+            .ok_or("station_runtime_bacnet_priority_relinquish_missing")
+    }
+
+    fn mark_bacnet_priority_uncertain(
+        &self,
+        token: u64,
+    ) -> Result<PriorityTransition, &'static str> {
+        self.client
+            .apply_bacnet_priority_request(
+                BacnetPriorityRequest::MarkUncertain { token },
+                self.timeout,
+            )
+            .map_err(|_| "station_runtime_bacnet_priority_uncertain_failed")?
+            .ok_or("station_runtime_bacnet_priority_uncertain_missing")
+    }
+
     fn prepare_binding(
         &self,
         descriptor: BindingDescriptor,
