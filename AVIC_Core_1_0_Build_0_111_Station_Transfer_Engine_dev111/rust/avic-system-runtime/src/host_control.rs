@@ -2309,6 +2309,43 @@ fn reconcile_bacnet_priority_before_write(
     {
         return Err("bacnet_priority_transition_not_reconcilable");
     }
+    let record = table
+        .get(installation_id, project_id, station_id, driver_instance_id)
+        .ok_or("driver_instance_not_registered")?;
+    if record.state != HostInstanceState::Active {
+        return Err("driver_instance_not_active");
+    }
+    let manifest = record
+        .provisioned_manifest
+        .as_ref()
+        .ok_or("driver_instance_manifest_not_provisioned")?;
+    let exact_binding_exists = manifest.point_ids.iter().any(|candidate| candidate == point_id)
+        && manifest.point_bindings.as_array().is_some_and(|bindings| {
+            bindings.iter().any(|binding| {
+                binding.get("point_id").and_then(Value::as_str) == Some(point_id)
+                    && binding.get("device_instance").and_then(Value::as_u64) == Some(device_instance)
+                    && binding.get("object_type").and_then(Value::as_u64) == Some(object_type)
+                    && binding.get("object_instance").and_then(Value::as_u64) == Some(object_instance)
+                    && binding.get("property_id").and_then(Value::as_u64) == Some(property_id)
+                    && binding.get("array_index").is_none()
+            })
+        });
+    if !exact_binding_exists {
+        return Err("bacnet_write_target_does_not_match_station_point_binding");
+    }
+    let active = record
+        .active_session
+        .as_ref()
+        .ok_or("driver_instance_active_session_missing")?;
+    let worker_id = record.prepared.spec.id.clone();
+    let worker_binding = supervisor
+        .runtime_binding(&worker_id)
+        .map_err(|_| "supervisor_runtime_binding_unavailable")?;
+    if worker_binding.generation != active.runtime_generation
+        || worker_binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+    {
+        return Err("bacnet_write_worker_generation_mismatch");
+    }
     let (generation, array_length) = read_bacnet_priority_slot(
         supervisor,
         table,
@@ -2667,6 +2704,11 @@ fn run_bacnet_point_write_command_once(
         "boolean" => {
             BacnetWriteValue::Boolean(raw_value.as_bool().ok_or("bacnet_write_boolean_invalid")?)
         }
+        "signed" => BacnetWriteValue::Signed(
+            raw_value
+                .as_i64()
+                .ok_or("bacnet_write_signed_invalid")?,
+        ),
         "unsigned" => BacnetWriteValue::Unsigned(
             raw_value
                 .as_u64()
@@ -2683,6 +2725,23 @@ fn run_bacnet_point_write_command_once(
         ),
         _ => return Err("bacnet_write_value_kind_unsupported"),
     };
+    let expected_point_value_kind = match object_type {
+        1 | 2 => "real",
+        4 | 5 => "boolean",
+        14 | 19 => "enumerated",
+        _ => return Err("bacnet_write_object_type_unsupported"),
+    };
+    let requested_point_value_kind = match &protocol_value {
+        BacnetWriteValue::Null => None,
+        BacnetWriteValue::Real(_) => Some("real"),
+        BacnetWriteValue::Boolean(_) => Some("boolean"),
+        BacnetWriteValue::Enumerated(_) => Some("enumerated"),
+        BacnetWriteValue::Signed(_) => Some("signed"),
+        BacnetWriteValue::Unsigned(_) => Some("unsigned"),
+    };
+    if requested_point_value_kind.is_some_and(|kind| kind != expected_point_value_kind) {
+        return Err("bacnet_write_value_type_does_not_match_present_value");
+    }
     let admission_value = match &protocol_value {
         BacnetWriteValue::Null => CommandValue::Null,
         BacnetWriteValue::Real(value) => CommandValue::Number(*value),
