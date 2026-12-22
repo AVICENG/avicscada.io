@@ -3434,10 +3434,10 @@ mod tests {
             station_generation: 1,
             lease_epoch: 7,
             peer_id: "bacnet-peer-1".into(),
-            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete,
+            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
             object: crate::bacnet_server_contract::BacnetObjectId {
-                object_type: 6,
-                instance: 2,
+                object_type: 8,
+                instance: 1001,
             },
             outcome: "accepted".into(),
             reason: "Station Calendar Creator".into(),
@@ -3469,8 +3469,8 @@ mod tests {
         let audit = store.load_bacnet_server_lifecycle_audit("s").unwrap();
         assert_eq!(audit.len(), 1);
         assert_eq!(audit[0].outcome, "committed");
-        assert_eq!(audit[0].object.object_type, 6);
-        assert_eq!(audit[0].object.instance, 2);
+        assert_eq!(audit[0].object.object_type, 8);
+        assert_eq!(audit[0].object.instance, 1001);
 
         let stale = store.commit_bacnet_server_lifecycle(
             "bacnet-stale-generation",
