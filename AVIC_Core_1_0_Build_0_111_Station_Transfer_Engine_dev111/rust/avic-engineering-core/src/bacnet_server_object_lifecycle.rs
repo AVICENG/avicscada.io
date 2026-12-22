@@ -740,7 +740,7 @@ mod tests {
     #[test]
     fn creator_property_contracts_match_all_five_niagara_creators() {
         let expected = [
-            (6, &[77, 28, 23][..], &[77, 28, 23, 75, 79, 85, 371][..]),
+            (6, &[77u32, 28, 23][..], &[77u32, 28, 23, 75, 79, 85, 371][..]),
             (
                 9,
                 &[77, 28, 78, 17, 72, 83, 35, 37, 353][..],
