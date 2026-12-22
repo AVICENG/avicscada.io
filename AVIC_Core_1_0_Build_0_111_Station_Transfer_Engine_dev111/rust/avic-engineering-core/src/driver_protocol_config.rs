@@ -61,11 +61,10 @@ impl BacnetMaxApduLength {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetIpSettings {
-    /// Explicitly configured BACnet/IP UDP port. No implicit 47808 default.
-    pub udp_port: u16,
+    /// UDP endpoint port is owned by TransportBinding; BACnet network
+    /// numbers are owned by the canonical BACnet Network link ports.
     pub max_apdu_length: BacnetMaxApduLength,
     pub segmentation: BacnetSegmentation,
-    pub network_number: Option<u16>,
     pub bbmd: Option<BacnetBbmdSettings>,
     pub foreign_device_registration: Option<BacnetForeignDeviceSettings>,
 }
@@ -166,15 +165,6 @@ impl DriverProtocolConfiguration {
 }
 
 fn validate_bacnet_ip(settings: &BacnetIpSettings) -> Result<(), DriverProtocolConfigError> {
-    if settings.udp_port == 0 {
-        return Err(DriverProtocolConfigError::InvalidUdpPort);
-    }
-    if settings
-        .network_number
-        .is_some_and(|number| number == u16::MAX)
-    {
-        return Err(DriverProtocolConfigError::InvalidNetworkNumber);
-    }
     if settings.bbmd.is_some() && settings.foreign_device_registration.is_some() {
         return Err(DriverProtocolConfigError::ConflictingBacnetBbmdModes);
     }
@@ -234,12 +224,10 @@ mod tests {
     }
 
     #[test]
-    fn bacnet_ip_requires_explicit_port_and_validates_bbmd_mode() {
+    fn bacnet_ip_validates_bbmd_mode_without_duplicating_transport_port() {
         let settings = BacnetIpSettings {
-            udp_port: 47808,
             max_apdu_length: BacnetMaxApduLength::Bytes1476,
             segmentation: BacnetSegmentation::Both,
-            network_number: Some(1),
             bbmd: Some(BacnetBbmdSettings {
                 ipv4_address: "192.0.2.10".into(),
                 udp_port: 47808,
@@ -264,20 +252,13 @@ mod tests {
     }
 
     #[test]
-    fn bacnet_ip_rejects_zero_port_and_non_ipv4_bbmd() {
+    fn bacnet_ip_rejects_non_ipv4_bbmd() {
         let mut settings = BacnetIpSettings {
-            udp_port: 0,
             max_apdu_length: BacnetMaxApduLength::Bytes480,
             segmentation: BacnetSegmentation::None,
-            network_number: None,
             bbmd: None,
             foreign_device_registration: None,
         };
-        assert_eq!(
-            DriverProtocolConfiguration::BacnetIp(settings.clone()).validate(TransportKind::Ip),
-            Err(DriverProtocolConfigError::InvalidUdpPort)
-        );
-        settings.udp_port = 47808;
         settings.bbmd = Some(BacnetBbmdSettings {
             ipv4_address: "bacnet-gateway.local".into(),
             udp_port: 47808,
@@ -312,10 +293,8 @@ mod tests {
     #[test]
     fn typed_settings_must_match_canonical_manifest_protocol() {
         let bacnet = DriverProtocolConfiguration::BacnetIp(BacnetIpSettings {
-            udp_port: 47808,
             max_apdu_length: BacnetMaxApduLength::Bytes480,
             segmentation: BacnetSegmentation::None,
-            network_number: None,
             bbmd: None,
             foreign_device_registration: None,
         });
