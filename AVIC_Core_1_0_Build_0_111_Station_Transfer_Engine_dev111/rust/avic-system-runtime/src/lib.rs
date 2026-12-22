@@ -46,7 +46,6 @@ pub mod point_freshness;
 pub mod point_quality_policy;
 pub mod point_sequence_tracker;
 pub mod point_value_v2;
-pub mod point_command_authority;
 mod process_host;
 pub mod serial_lease;
 pub mod session_auth;
