@@ -6,9 +6,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
 #[cfg(unix)]
 use std::path::Path;
+use std::path::PathBuf;
 
 const MAGIC: &str = "AVIC-BACNET-PRIORITY";
 const VERSION: u32 = 1;
@@ -50,10 +50,7 @@ pub struct BacnetPriorityJournalStore {
 }
 
 impl BacnetPriorityJournalStore {
-    pub fn open(
-        path: impl AsRef<Path>,
-        station_id: &str,
-    ) -> Result<(Self, Option<Value>), String> {
+    pub fn open(path: impl AsRef<Path>, station_id: &str) -> Result<(Self, Option<Value>), String> {
         let path = path.as_ref().to_path_buf();
         if !path.is_absolute() || station_id.trim().is_empty() || station_id.len() > 128 {
             return Err("invalid configuration".into());
@@ -105,10 +102,7 @@ impl BacnetPriorityJournalStore {
         }
 
         let mut bytes = Vec::with_capacity(length as usize);
-        store
-            .file
-            .seek(SeekFrom::Start(0))
-            .map_err(|_| "seek")?;
+        store.file.seek(SeekFrom::Start(0)).map_err(|_| "seek")?;
         store.file.read_to_end(&mut bytes).map_err(|_| "read")?;
         if !bytes.ends_with(b"\n") {
             let valid = bytes
@@ -116,10 +110,7 @@ impl BacnetPriorityJournalStore {
                 .rposition(|byte| *byte == b'\n')
                 .map(|index| index + 1)
                 .unwrap_or(0);
-            store
-                .file
-                .set_len(valid as u64)
-                .map_err(|_| "truncate")?;
+            store.file.set_len(valid as u64).map_err(|_| "truncate")?;
             store.file.sync_all().map_err(|_| "sync truncate")?;
             bytes.truncate(valid);
         }
@@ -149,9 +140,12 @@ impl BacnetPriorityJournalStore {
             if line.len() > MAX_RECORD_BYTES {
                 return Err("record too large".into());
             }
-            let record: Record =
-                serde_json::from_slice(line).map_err(|_| "record decode")?;
-            let payload = (record.sequence, record.station_id.as_str(), &record.snapshot);
+            let record: Record = serde_json::from_slice(line).map_err(|_| "record decode")?;
+            let payload = (
+                record.sequence,
+                record.station_id.as_str(),
+                &record.snapshot,
+            );
             if record.sequence != store.sequence.checked_add(1).ok_or("sequence overflow")?
                 || record.station_id != station_id
                 || checksum(&payload)? != record.checksum
@@ -180,9 +174,7 @@ impl BacnetPriorityJournalStore {
         };
         let mut bytes = serde_json::to_vec(&header).map_err(|_| "encode header")?;
         bytes.push(b'\n');
-        self.file
-            .write_all(&bytes)
-            .map_err(|_| "write header")?;
+        self.file.write_all(&bytes).map_err(|_| "write header")?;
         self.file.sync_all().map_err(|_| "sync header")?;
         self.sync_parent()
     }
@@ -209,9 +201,7 @@ impl BacnetPriorityJournalStore {
         self.file
             .seek(SeekFrom::End(0))
             .map_err(|_| "seek append")?;
-        self.file
-            .write_all(&bytes)
-            .map_err(|_| "write record")?;
+        self.file.write_all(&bytes).map_err(|_| "write record")?;
         self.file.sync_all().map_err(|_| "sync record")?;
         self.sequence = sequence;
         Ok(())
@@ -232,7 +222,6 @@ impl BacnetPriorityJournalStore {
         Ok(())
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -265,8 +254,8 @@ mod tests {
             "next_token": 7
         });
 
-        let (mut store, recovered) = BacnetPriorityJournalStore::open(&path, "station-a")
-            .expect("create Station journal");
+        let (mut store, recovered) =
+            BacnetPriorityJournalStore::open(&path, "station-a").expect("create Station journal");
         assert!(recovered.is_none());
         store.persist(&snapshot).expect("append durable snapshot");
         drop(store);
