@@ -170,17 +170,38 @@ server RPC dispatch, C server APDU handlers, and COV/File/ReadRange service
 slices. The exact current PR head and CI must be checked independently; this
 document does not upgrade feature status.
 
-The class trace identifies a concrete remaining parity slice:
+The first Rust lifecycle slice is now implemented in
+`rust/avic-engineering-core/src/bacnet_server_object_lifecycle.rs` and
+exported from Engineering Core:
 
-- implement the Niagara `BObjectHandler` CreateObject/DeleteObject service
-  path end-to-end (C confirmed-service decode/encode, Rust RPC service enum,
-  type-specific Rust creator/deletor dispatch, Station durable transaction,
-  negative tests for disabled service, unsupported type, duplicate ID and
-  exhausted object space);
-- wire manager create/delete commands to the same canonical Rust creator /
-  deletor operations rather than maintaining a second lifecycle path;
-- add simulator interoperability for supported object types before marking
-  the feature TESTED or ACCEPTED.
+- explicit `create_enabled` / `delete_enabled` gates default to false;
+- type-specific point creators cover the Niagara point export families
+  (Analog, Binary, Multi-state, Character String, Integer and Positive Integer);
+- default Present_Value types are selected by object type and validated by
+  the canonical descriptor constructor;
+- automatic instance allocation uses the canonical Object_List projection,
+  including other export tables, and selects the lowest free instance;
+- create validates Object_Identifier/type agreement, duplicate IDs and names,
+  point binding, folder membership and the complete cross-table Station model
+  before swapping the candidate model;
+- delete requires an exact trusted Station/point/generation binding and cannot
+  remove an object after the Station binding has changed;
+- unit tests cover disabled gates, defaults, mismatched type, duplicate
+  identity/name, lowest-gap allocation and stale-generation deletion.
 
-Until those steps are implemented and verified, AVIC must not advertise
-CreateObject/DeleteObject server support as complete.
+This is the canonical Rust lifecycle primitive, not yet a complete BACnet
+CreateObject/DeleteObject service. Remaining work:
+
+- C confirmed-service decode/encode and APDU registration for CreateObject and
+  DeleteObject using the pinned BACnet Stack codec;
+- Rust RPC service enum/decoder and Station-owner dispatch to this exact
+  lifecycle module;
+- trusted peer/object lifecycle authorization plus durable model/audit commit
+  before returning a successful BACnet ACK;
+- type-specific auxiliary-object creators/deletors (Calendar, Schedule,
+  TrendLog, NotificationClass, EventEnrollment and File), with dependency
+  checks such as NotificationClass-in-use;
+- BACnet simulator interoperability and restart/readback tests.
+
+Until those wire, authority, durability and simulator steps pass, AVIC must
+not advertise CreateObject/DeleteObject server support as complete.
