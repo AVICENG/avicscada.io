@@ -590,6 +590,42 @@ impl TransactionalEngineeringStore {
             .transpose()
     }
 
+    /// Read the durable BACnet Server lifecycle journal for one Station.
+    /// The returned events are ordered by committed manifest generation.
+    pub fn load_bacnet_server_lifecycle_audit(
+        &self,
+        station_id: &str,
+    ) -> Result<Vec<BacnetObjectLifecycleAuditEvent>, EngineeringSnapshotStoreError> {
+        if station_id.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet lifecycle audit Station ID is empty".into(),
+            ));
+        }
+        let Some(manifest) = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        else {
+            return Ok(Vec::new());
+        };
+        let resource_id = format!("bacnet-server-audit.{}", hex_id(station_id));
+        let Some(resource) = manifest.resources.get(&resource_id) else {
+            return Ok(Vec::new());
+        };
+        let events: Vec<BacnetObjectLifecycleAuditEvent> =
+            serde_json::from_slice(&resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        if events.iter().any(|event| {
+            event.station_id != station_id || event.outcome != "committed"
+        }) {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "BACnet lifecycle audit contains an uncommitted or cross-Station event".into(),
+            ));
+        }
+        Ok(events)
+    }
+
     /// One-time import of a caller-supplied, already-consistent legacy snapshot.
     ///
     /// The caller MUST quiesce legacy Project/Station/Binding writers while
