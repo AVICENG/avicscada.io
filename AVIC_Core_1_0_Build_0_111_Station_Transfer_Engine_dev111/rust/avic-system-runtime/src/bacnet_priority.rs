@@ -510,6 +510,7 @@ mod tests {
         let started = ownership
             .begin_write("ahu.supply", "test-command", 10, write_value("real", json!(27.5)))
             .unwrap();
+        assert_eq!(started.command_id, "test-command");
         assert_eq!(started.previous_priority, Some(8));
         assert_eq!(started.phase, TransitionPhase::WriteNewSlot);
         assert_eq!(ownership.last_write_level("ahu.supply"), Some(8));
@@ -726,7 +727,33 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(recovered.last_write_level("ahu.supply"), Some(8));
+
+        let mut interrupted_old_snapshot: BacnetPriorityOwnership =
+            serde_json::from_value(json!({
+                "points": {
+                    "ahu.supply": {
+                        "last_write_level": 8,
+                        "in_flight": {
+                            "token": 5,
+                            "point_id": "ahu.supply",
+                            "previous_priority": 8,
+                            "requested_priority": 10,
+                            "phase": "WriteNewSlot"
+                        },
+                        "needs_reconciliation": false
+                    }
+                },
+                "next_token": 5
+            }))
+            .unwrap();
+        interrupted_old_snapshot.require_reconciliation_after_restart();
+        let pending = interrupted_old_snapshot
+            .pending_transition("ahu.supply")
+            .unwrap();
+        assert_eq!(pending.phase, TransitionPhase::ReconciliationRequired);
+        assert!(pending.requested_value.kind.is_empty());
     }
+
     #[test]
     fn typed_slot_matching_obeys_bacnet_wire_types() {
         assert!(write_value("real", json!(27.5000001)).matches_slot(&slot("real", json!(27.5))));
