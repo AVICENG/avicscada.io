@@ -380,17 +380,33 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         &self,
         point_id: &str,
         requested_priority: u8,
+        requested_value: BacnetPriorityWriteValue,
     ) -> Result<PriorityTransition, &'static str> {
         self.client
             .apply_bacnet_priority_request(
                 BacnetPriorityRequest::Begin {
                     point_id: point_id.to_owned(),
                     requested_priority,
+                    requested_value,
                 },
                 self.timeout,
             )
             .map_err(|_| "station_runtime_bacnet_priority_begin_failed")?
             .ok_or("station_runtime_bacnet_priority_begin_missing")
+    }
+
+    fn pending_bacnet_priority_transition(
+        &self,
+        point_id: &str,
+    ) -> Result<Option<PriorityTransition>, &'static str> {
+        self.client
+            .apply_bacnet_priority_request(
+                BacnetPriorityRequest::Inspect {
+                    point_id: point_id.to_owned(),
+                },
+                self.timeout,
+            )
+            .map_err(|_| "station_runtime_bacnet_priority_inspect_failed")
     }
 
     fn confirm_bacnet_priority_new_slot(
@@ -435,22 +451,17 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
     fn reconcile_bacnet_priority(
         &self,
         point_id: &str,
-        observed_owned_priority: Option<u8>,
-    ) -> Result<(), &'static str> {
-        let response = self
-            .client
+        observations: Vec<PrioritySlotObservation>,
+    ) -> Result<Option<PriorityTransition>, &'static str> {
+        self.client
             .apply_bacnet_priority_request(
                 BacnetPriorityRequest::Reconcile {
                     point_id: point_id.to_owned(),
-                    observed_owned_priority,
+                    observations,
                 },
                 self.timeout,
             )
-            .map_err(|_| "station_runtime_bacnet_priority_reconcile_failed")?;
-        if response.is_some() {
-            return Err("station_runtime_bacnet_priority_reconcile_response_invalid");
-        }
-        Ok(())
+            .map_err(|_| "station_runtime_bacnet_priority_reconcile_failed")
     }
 
     fn prepare_binding(
