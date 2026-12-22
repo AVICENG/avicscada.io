@@ -238,38 +238,29 @@ server RPC dispatch, C server APDU handlers, and COV/File/ReadRange service
 slices. The exact current PR head and CI must be checked independently; this
 document does not upgrade feature status.
 
-The first Rust lifecycle slice is now implemented in
-`rust/avic-engineering-core/src/bacnet_server_object_lifecycle.rs` and
-exported from Engineering Core:
+The Rust lifecycle registry is now aligned with the archived built-in
+Creator/Deletor type switch in
+`rust/avic-engineering-core/src/bacnet_server_object_lifecycle.rs`:
 
-- explicit `create_enabled` / `delete_enabled` gates default to false;
-- type-specific point creators cover the Niagara point export families
-  (Analog, Binary, Multi-state, Character String, Integer and Positive Integer);
-- default Present_Value types are selected by object type and validated by
-  the canonical descriptor constructor;
-- automatic instance allocation uses the canonical Object_List projection,
-  including other export tables, and selects the lowest free instance;
-- create validates Object_Identifier/type agreement, duplicate IDs and names,
-  point binding, folder membership and the complete cross-table Station model
-  before swapping the candidate model;
-- delete requires an exact trusted Station/point/generation binding and cannot
-  remove an object after the Station binding has changed;
-- unit tests cover disabled gates, defaults, mismatched type, duplicate
-  identity/name, lowest-gap allocation and stale-generation deletion.
+- `create_enabled` / `delete_enabled` gates default to false;
+- Creator and Deletor resolution is explicit and limited to BACnet object
+  types 6, 9, 15, 17 and 20, matching Niagara's built-in registration table;
+- Analog/Binary/Multi-state point types, File, TrendLogMultiple and Device do
+  not fall through to a generic point Creator;
+- Device Object deletion is explicitly rejected;
+- lowest-free-instance allocation reads the canonical Object_List projection,
+  including all typed export tables;
+- typed deletion runs against a candidate Station model, delegates dependency
+  rules to the corresponding Calendar/Event/NotificationClass/Schedule/
+  TrendLog table operation, validates the complete candidate and swaps only
+  after success.
 
-This is the canonical Rust lifecycle primitive, not yet a complete BACnet
-CreateObject/DeleteObject service. Remaining work:
-
-- C confirmed-service decode/encode and APDU registration for CreateObject and
-  DeleteObject using the pinned BACnet Stack codec;
-- Rust RPC service enum/decoder and Station-owner dispatch to this exact
-  lifecycle module;
-- trusted peer/object lifecycle authorization plus durable model/audit commit
-  before returning a successful BACnet ACK;
-- type-specific auxiliary-object creators/deletors (Calendar, Schedule,
-  TrendLog, NotificationClass, EventEnrollment and File), with dependency
-  checks such as NotificationClass-in-use;
-- BACnet simulator interoperability and restart/readback tests.
+This is a corrected lifecycle registry plus typed Deletor execution. It does
+not yet implement CreateObject's typed initial-property decoder or dynamic
+Station component construction, and it is not yet exposed as a BACnet
+CreateObject/DeleteObject wire service. The earlier point-creator behavior
+was removed because it did not match Niagara's built-in ObjectHandler
+registration.
 
 Until those wire, authority, durability and simulator steps pass, AVIC must
 not advertise CreateObject/DeleteObject server support as complete.
