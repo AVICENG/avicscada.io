@@ -568,12 +568,9 @@ impl BacnetServerRuntimeDispatcher {
                         first_failed_element_number: 0,
                     });
                 }
-                let created_id = plan
-                    .apply(candidate, creator_policy, Some(object_id.instance))
-                    .map_err(|error| BacnetObjectCreateFailure {
-                        error,
-                        first_failed_element_number: 0,
-                    })?;
+                // Niagara checks the complete Initial Values list before invoking
+                // the registered Creator. Keep the candidate untouched when an
+                // unsupported property or unsupported initial write is supplied.
                 let property_ids: Vec<u32> =
                     request.initial_values.iter().map(|value| value.property_id).collect();
                 validate_creator_initial_values(request.object_type, &property_ids).map_err(
@@ -582,6 +579,12 @@ impl BacnetServerRuntimeDispatcher {
                         first_failed_element_number,
                     },
                 )?;
+                let created_id = plan
+                    .apply(candidate, creator_policy, Some(object_id.instance))
+                    .map_err(|error| BacnetObjectCreateFailure {
+                        error,
+                        first_failed_element_number: 0,
+                    })?;
                 Ok(created_id)
             },
             commit,
