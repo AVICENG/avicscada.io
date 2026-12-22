@@ -869,8 +869,7 @@ impl TransactionalEngineeringStore {
                         }
                         for exception in &program.exception_schedule {
                             for date in &exception.dates {
-                                if let ScheduleExceptionDate::CalendarReference { instance } = date
-                                {
+                                if let ScheduleExceptionDate::CalendarReference { instance } = date {
                                     references.push(serde_json::json!({
                                         "object_type": 6,
                                         "instance": instance
