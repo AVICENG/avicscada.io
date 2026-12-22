@@ -29,6 +29,10 @@ use avic_engineering_core::bacnet_server_file::{
 use avic_engineering_core::bacnet_server_history::{
     BacnetHistoryError, BacnetHistoryReadRangeRequest,
 };
+use avic_engineering_core::bacnet_server_object_lifecycle::{
+    delete_managed_object, BacnetObjectLifecycleAuditEvent, BacnetObjectLifecycleError,
+    BacnetObjectLifecycleOperation, BacnetObjectLifecyclePolicy,
+};
 use avic_engineering_core::bacnet_server_read::{
     BacnetReadPropertyAck, BacnetReadPropertyResult, BacnetReadPropertyValue, PROP_BUFFER_SIZE,
     PROP_RECORD_COUNT, PROP_TOTAL_RECORD_COUNT,
@@ -103,6 +107,21 @@ type DeviceTransitionCommitter = Box<
         + Send,
 >;
 type DeviceClock = Box<dyn FnMut() -> Result<u64, String> + Send>;
+type ObjectLifecycleAuthorizer = Box<
+    dyn FnMut(
+            &BacnetWritePrincipal,
+            BacnetObjectId,
+            BacnetObjectLifecycleOperation,
+        ) -> Result<(), String>
+        + Send,
+>;
+type ObjectLifecycleCommitter = Box<
+    dyn FnMut(
+            &BacnetServerDevice,
+            &BacnetObjectLifecycleAuditEvent,
+        ) -> Result<(), String>
+        + Send,
+>;
 
 struct DeviceHandlerRuntime {
     state: BacnetDeviceHandlerState,
@@ -111,6 +130,12 @@ struct DeviceHandlerRuntime {
     commit: DeviceTransitionCommitter,
     clock: DeviceClock,
     warm_restart_supported: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteObjectApduRequest {
+    object: BacnetObjectId,
 }
 
 #[derive(Deserialize)]
@@ -213,6 +238,9 @@ pub struct BacnetServerRuntimeDispatcher {
     file_descriptor_write_commit: Option<FileDescriptorWriteCommitter>,
     file_modification_clock: Option<FileModificationClock>,
     device_handler: Option<DeviceHandlerRuntime>,
+    object_lifecycle_policy: BacnetObjectLifecyclePolicy,
+    authorize_object_lifecycle: Option<ObjectLifecycleAuthorizer>,
+    object_lifecycle_commit: Option<ObjectLifecycleCommitter>,
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -254,11 +282,45 @@ impl BacnetServerRuntimeDispatcher {
             file_descriptor_write_commit: None,
             file_modification_clock: None,
             device_handler: None,
+            object_lifecycle_policy: BacnetObjectLifecyclePolicy::default(),
+            authorize_object_lifecycle: None,
+            object_lifecycle_commit: None,
         }
     }
 
     pub fn device(&self) -> &BacnetServerDevice {
         &self.device
+    }
+
+    /// Enable Niagara-style dynamic object lifecycle only when both the
+    /// Station policy and live authority callback explicitly permit it.
+    /// The commit callback must atomically persist the candidate Server model
+    /// and lifecycle audit before a BACnet success response is returned.
+    pub fn with_object_lifecycle_services<Authorize, Commit>(
+        mut self,
+        policy: BacnetObjectLifecyclePolicy,
+        authorize: Authorize,
+        commit: Commit,
+    ) -> Self
+    where
+        Authorize: FnMut(
+                &BacnetWritePrincipal,
+                BacnetObjectId,
+                BacnetObjectLifecycleOperation,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+        Commit: FnMut(
+                &BacnetServerDevice,
+                &BacnetObjectLifecycleAuditEvent,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        self.object_lifecycle_policy = policy;
+        self.authorize_object_lifecycle = Some(Box::new(authorize));
+        self.object_lifecycle_commit = Some(Box::new(commit));
+        self
     }
 
     /// Install the only permitted point-write path. Without this gateway,
@@ -612,6 +674,65 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             return dispatch_device_handler(handler, runtime, request, &principal);
         }
 
+        if request.service == BacnetServerRpcService::DeleteObject {
+            let apdu_request = match serde_json::from_value::<DeleteObjectApduRequest>(
+                request.decoded_request.clone(),
+            ) {
+                Ok(value) => value,
+                Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+            };
+            if apdu_request.object.validate().is_err() {
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 1,
+                    error_code: 37,
+                });
+            }
+            let Some(authorize) = self.authorize_object_lifecycle.as_mut() else {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            };
+            if authorize(
+                &principal,
+                apdu_request.object,
+                BacnetObjectLifecycleOperation::Delete,
+            )
+            .is_err()
+            {
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 2,
+                    error_code: 40,
+                });
+            }
+            let mut candidate = self.device.clone();
+            if let Err(error) = delete_managed_object(
+                &mut candidate,
+                self.object_lifecycle_policy,
+                apdu_request.object,
+            ) {
+                return response(map_object_lifecycle_error(error));
+            }
+            let event = BacnetObjectLifecycleAuditEvent {
+                principal_id: principal.principal_id.clone(),
+                station_id: principal.station_id.clone(),
+                station_generation: principal.expected_station_generation,
+                lease_epoch: principal.lease_epoch,
+                peer_id: format!("{}:{}", request.source, request.source_port),
+                operation: BacnetObjectLifecycleOperation::Delete,
+                object: apdu_request.object,
+                outcome: "accepted".to_owned(),
+                reason: "BACnet DeleteObject committed by Station lifecycle manager".to_owned(),
+            };
+            let Some(commit) = self.object_lifecycle_commit.as_mut() else {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            };
+            if commit(&candidate, &event).is_err() {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            }
+            self.device = candidate;
+            return response(BacnetServerRpcOutcome::Ack {
+                encoded_value: serde_json::json!({}),
+            });
+        }
+
         if matches!(
             request.service,
             BacnetServerRpcService::SubscribeCov | BacnetServerRpcService::SubscribeCovProperty
@@ -756,6 +877,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             BacnetServerRpcService::SubscribeCovProperty => unreachable!("handled above"),
             BacnetServerRpcService::DeviceCommunicationControl => unreachable!("handled above"),
             BacnetServerRpcService::ReinitializeDevice => unreachable!("handled above"),
+            BacnetServerRpcService::DeleteObject => unreachable!("handled above"),
             BacnetServerRpcService::AtomicWriteFile => {
                 let apdu_request = match serde_json::from_value::<AtomicWriteFileApduRequest>(
                     request.decoded_request.clone(),
@@ -1078,6 +1200,40 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             }),
             Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
         }
+    }
+}
+
+fn map_object_lifecycle_error(
+    error: BacnetObjectLifecycleError,
+) -> BacnetServerRpcOutcome {
+    use avic_engineering_core::bacnet_server_contract::BacnetServerError;
+
+    let (error_class, error_code) = match error {
+        BacnetObjectLifecycleError::DeleteDisabled
+        | BacnetObjectLifecycleError::UnsupportedDeletor
+        | BacnetObjectLifecycleError::DeviceObjectNotDeletable => (1, 23),
+        BacnetObjectLifecycleError::ObjectSpaceExhausted => (1, 18),
+        BacnetObjectLifecycleError::Model(
+            BacnetServerError::UnknownObject
+            | BacnetServerError::UnknownCalendar
+            | BacnetServerError::UnknownScheduleExport
+            | BacnetServerError::UnknownHistoryExport
+            | BacnetServerError::UnknownEventEnrollment
+            | BacnetServerError::UnknownNotificationClass,
+        ) => (1, 31),
+        BacnetObjectLifecycleError::Model(
+            BacnetServerError::NotificationClassInUse | BacnetServerError::FolderNotEmpty,
+        ) => (1, 83),
+        BacnetObjectLifecycleError::Model(BacnetServerError::ObjectInstanceOutOfRange) => {
+            (1, 37)
+        }
+        BacnetObjectLifecycleError::CreateDisabled
+        | BacnetObjectLifecycleError::UnsupportedCreator
+        | BacnetObjectLifecycleError::Model(_) => (1, 0),
+    };
+    BacnetServerRpcOutcome::Error {
+        error_class,
+        error_code,
     }
 }
 
