@@ -802,6 +802,7 @@ impl StationRuntime {
     pub fn begin_bacnet_priority_write(
         &mut self,
         point_id: &str,
+        command_id: &str,
         requested_priority: u8,
         requested_value: BacnetPriorityWriteValue,
     ) -> Result<PriorityTransition, PriorityTransitionError> {
@@ -810,7 +811,7 @@ impl StationRuntime {
         }
         let transition =
             self.bacnet_priority
-                .begin_write(point_id, requested_priority, requested_value)?;
+                .begin_write(point_id, command_id, requested_priority, requested_value)?;
         self.persist_bacnet_priority_state()?;
         Ok(transition)
     }
@@ -819,12 +820,13 @@ impl StationRuntime {
     pub fn begin_bacnet_priority_relinquish(
         &mut self,
         point_id: &str,
+        command_id: &str,
         priority: u8,
     ) -> Result<PriorityTransition, PriorityTransitionError> {
         if self.state != StationRuntimeState::Running {
             return Err(PriorityTransitionError::RuntimeNotRunning);
         }
-        let transition = self.bacnet_priority.begin_relinquish(point_id, priority)?;
+        let transition = self.bacnet_priority.begin_relinquish(point_id, command_id, priority)?;
         self.persist_bacnet_priority_state()?;
         Ok(transition)
     }
@@ -4193,6 +4195,7 @@ mod bacnet_priority_station_wal_tests {
         let first = runtime
             .begin_bacnet_priority_write(
                 "ahu.supply",
+                "station-first-command",
                 8,
                 BacnetPriorityWriteValue {
                     kind: "real".to_owned(),
@@ -4212,6 +4215,7 @@ mod bacnet_priority_station_wal_tests {
         let uncertain = runtime
             .begin_bacnet_priority_write(
                 "ahu.supply",
+                "station-second-command",
                 10,
                 BacnetPriorityWriteValue {
                     kind: "real".to_owned(),
@@ -4231,6 +4235,7 @@ mod bacnet_priority_station_wal_tests {
         assert_eq!(
             recovered.begin_bacnet_priority_write(
                 "ahu.supply",
+                "station-third-command",
                 11,
                 BacnetPriorityWriteValue {
                     kind: "real".to_owned(),
