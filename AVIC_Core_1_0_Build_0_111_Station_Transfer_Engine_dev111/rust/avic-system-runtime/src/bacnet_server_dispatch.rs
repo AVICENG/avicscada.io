@@ -122,6 +122,17 @@ type ObjectLifecycleCommitter = Box<
         ) -> Result<(), String>
         + Send,
 >;
+type ObjectCreateAuthorizer =
+    Box<dyn FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String> + Send>;
+type ObjectCreateManager = Box<
+    dyn FnMut(
+            &mut BacnetServerDevice,
+            &BacnetWritePrincipal,
+            &BacnetCreateObjectApduRequest,
+            BacnetObjectLifecyclePolicy,
+        ) -> Result<BacnetObjectId, BacnetObjectLifecycleError>
+        + Send,
+>;
 
 struct DeviceHandlerRuntime {
     state: BacnetDeviceHandlerState,
@@ -130,6 +141,26 @@ struct DeviceHandlerRuntime {
     commit: DeviceTransitionCommitter,
     clock: DeviceClock,
     warm_restart_supported: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCreateObjectInitialValue {
+    pub property_id: u32,
+    pub array_index: Option<u32>,
+    pub priority: Option<u8>,
+    /// Complete encoded BACnet application value, hex-encoded by the C stack
+    /// decoder. A typed Station Creator must decode it for the target property.
+    pub application_data_hex: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetCreateObjectApduRequest {
+    pub object_type: u16,
+    /// None means BACnet object-type CHOICE; Some means exact object identifier.
+    pub requested_instance: Option<u32>,
+    pub initial_values: Vec<BacnetCreateObjectInitialValue>,
 }
 
 #[derive(Deserialize)]
@@ -241,6 +272,8 @@ pub struct BacnetServerRuntimeDispatcher {
     object_lifecycle_policy: BacnetObjectLifecyclePolicy,
     authorize_object_lifecycle: Option<ObjectLifecycleAuthorizer>,
     object_lifecycle_commit: Option<ObjectLifecycleCommitter>,
+    authorize_object_create: Option<ObjectCreateAuthorizer>,
+    object_create_manager: Option<ObjectCreateManager>,
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -285,6 +318,8 @@ impl BacnetServerRuntimeDispatcher {
             object_lifecycle_policy: BacnetObjectLifecyclePolicy::default(),
             authorize_object_lifecycle: None,
             object_lifecycle_commit: None,
+            authorize_object_create: None,
+            object_create_manager: None,
         }
     }
 
@@ -319,6 +354,44 @@ impl BacnetServerRuntimeDispatcher {
     {
         self.object_lifecycle_policy = policy;
         self.authorize_object_lifecycle = Some(Box::new(authorize));
+        self.object_lifecycle_commit = Some(Box::new(commit));
+        self
+    }
+
+    /// Install the Station-owned CreateObject manager bridge. The manager
+    /// receives lossless APDU initial-value bytes and must resolve them through
+    /// the typed Niagara Creator and canonical Station managers. It must not
+    /// trust peer-supplied component identities or bindings. The durable commit
+    /// persists candidate model + audit before the ACK can be returned.
+    pub fn with_object_create_services<Authorize, Create, Commit>(
+        mut self,
+        policy: BacnetObjectLifecyclePolicy,
+        authorize: Authorize,
+        create: Create,
+        commit: Commit,
+    ) -> Self
+    where
+        Authorize: FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String>
+            + Send
+            + 'static,
+        Create: FnMut(
+                &mut BacnetServerDevice,
+                &BacnetWritePrincipal,
+                &BacnetCreateObjectApduRequest,
+                BacnetObjectLifecyclePolicy,
+            ) -> Result<BacnetObjectId, BacnetObjectLifecycleError>
+            + Send
+            + 'static,
+        Commit: FnMut(
+                &BacnetServerDevice,
+                &BacnetObjectLifecycleAuditEvent,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        self.object_lifecycle_policy = policy;
+        self.authorize_object_create = Some(Box::new(authorize));
+        self.object_create_manager = Some(Box::new(create));
         self.object_lifecycle_commit = Some(Box::new(commit));
         self
     }
@@ -674,6 +747,114 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             return dispatch_device_handler(handler, runtime, request, &principal);
         }
 
+        if request.service == BacnetServerRpcService::CreateObject {
+            let apdu_request = match serde_json::from_value::<BacnetCreateObjectApduRequest>(
+                request.decoded_request.clone(),
+            ) {
+                Ok(value) => value,
+                Err(_) => return response(BacnetServerRpcOutcome::Reject { reason: 4 }),
+            };
+            if apdu_request.initial_values.len() > 256
+                || apdu_request.initial_values.iter().any(|value| {
+                    value.application_data_hex.is_empty()
+                        || value.application_data_hex.len() > 8192
+                        || value.application_data_hex.len() % 2 != 0
+                        || !value.application_data_hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                        || value.priority.is_some_and(|priority| !(1..=16).contains(&priority))
+                })
+            {
+                return response(BacnetServerRpcOutcome::Reject { reason: 4 });
+            }
+            if apdu_request.requested_instance.is_some_and(|instance| {
+                BacnetObjectId {
+                    object_type: apdu_request.object_type,
+                    instance,
+                }
+                .validate()
+                .is_err()
+            }) {
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 1,
+                    error_code: 37,
+                });
+            }
+            if !self.object_lifecycle_policy.create_enabled {
+                return response(map_object_lifecycle_error(
+                    BacnetObjectLifecycleError::CreateDisabled,
+                ));
+            }
+            if avic_engineering_core::bacnet_server_object_lifecycle::BacnetObjectCreatorKind::for_object_type(
+                apdu_request.object_type,
+            )
+            .is_none()
+            {
+                return response(map_object_lifecycle_error(
+                    BacnetObjectLifecycleError::UnsupportedCreator,
+                ));
+            }
+            let Some(authorize) = self.authorize_object_create.as_mut() else {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            };
+            if authorize(
+                &principal,
+                apdu_request.object_type,
+                apdu_request.requested_instance,
+            )
+            .is_err()
+            {
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 2,
+                    error_code: 40,
+                });
+            }
+            let Some(create) = self.object_create_manager.as_mut() else {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            };
+            let mut candidate = self.device.clone();
+            let created = match create(
+                &mut candidate,
+                &principal,
+                &apdu_request,
+                self.object_lifecycle_policy,
+            ) {
+                Ok(object) => object,
+                Err(error) => return response(map_object_lifecycle_error(error)),
+            };
+            if created.object_type != apdu_request.object_type
+                || apdu_request
+                    .requested_instance
+                    .is_some_and(|instance| instance != created.instance)
+                || !candidate.object_list().contains(&created)
+                || candidate.validate().is_err()
+            {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            }
+            let event = BacnetObjectLifecycleAuditEvent {
+                principal_id: principal.principal_id.clone(),
+                station_id: principal.station_id.clone(),
+                station_generation: principal.expected_station_generation,
+                lease_epoch: principal.lease_epoch,
+                peer_id: format!("{}:{}", request.source, request.source_port),
+                operation: BacnetObjectLifecycleOperation::Create,
+                object: created,
+                outcome: "accepted".to_owned(),
+                reason: "BACnet CreateObject committed by Station typed Creator manager".to_owned(),
+            };
+            let Some(commit) = self.object_lifecycle_commit.as_mut() else {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            };
+            if commit(&candidate, &event).is_err() {
+                return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+            }
+            self.device = candidate;
+            return response(BacnetServerRpcOutcome::Ack {
+                encoded_value: serde_json::json!({
+                    "object_type": created.object_type,
+                    "instance": created.instance,
+                }),
+            });
+        }
+
         if request.service == BacnetServerRpcService::DeleteObject {
             let apdu_request = match serde_json::from_value::<DeleteObjectApduRequest>(
                 request.decoded_request.clone(),
@@ -878,6 +1059,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             BacnetServerRpcService::DeviceCommunicationControl => unreachable!("handled above"),
             BacnetServerRpcService::ReinitializeDevice => unreachable!("handled above"),
             BacnetServerRpcService::DeleteObject => unreachable!("handled above"),
+            BacnetServerRpcService::CreateObject => unreachable!("handled above"),
             BacnetServerRpcService::AtomicWriteFile => {
                 let apdu_request = match serde_json::from_value::<AtomicWriteFileApduRequest>(
                     request.decoded_request.clone(),
