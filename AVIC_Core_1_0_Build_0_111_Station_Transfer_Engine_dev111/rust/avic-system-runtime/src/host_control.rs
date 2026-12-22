@@ -2838,7 +2838,7 @@ fn run_bacnet_point_write_command_once(
 
     let priority_transition = if manage_priority {
         let priority_level = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
-        if matches!(protocol_value, BacnetWriteValue::Null) {
+        if matches!(&protocol_value, &BacnetWriteValue::Null) {
             Some(
                 deps.runtime_client
                     .begin_bacnet_priority_relinquish(point_id, priority_level)
