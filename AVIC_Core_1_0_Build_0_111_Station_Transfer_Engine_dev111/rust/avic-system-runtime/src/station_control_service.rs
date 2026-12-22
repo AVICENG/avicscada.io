@@ -400,6 +400,22 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .ok_or("station_runtime_bacnet_priority_begin_missing")
     }
 
+    fn begin_bacnet_priority_relinquish(
+        &self,
+        point_id: &str,
+        priority: u8,
+    ) -> Result<PriorityTransition, &'static str> {
+        self.client
+            .apply_bacnet_priority_request(
+                BacnetPriorityRequest::BeginRelinquish {
+                    point_id: point_id.to_owned(),
+                    priority,
+                },
+                self.timeout,
+            )
+            .map_err(|_| "station_runtime_bacnet_priority_relinquish_begin_failed")?
+            .ok_or("station_runtime_bacnet_priority_relinquish_begin_missing")
+    }
     fn pending_bacnet_priority_transition(
         &self,
         point_id: &str,
