@@ -16,7 +16,12 @@ pub mod ingress_journal_store;
 #[path = "bacnet_cov_delivery_store.rs"]
 pub mod bacnet_cov_delivery_store;
 
+#[path = "bacnet_priority_store.rs"]
+pub mod bacnet_priority_store;
+
 use self::bacnet_cov_delivery_store::{BacnetCovDeliveryJournalStore, BacnetCovDeliverySnapshot};
+use self::bacnet_priority_store::BacnetPriorityJournalStore;
+use crate::bacnet_priority::{BacnetPriorityOwnership, PriorityTransition, PriorityTransitionError};
 
 use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
 use crate::command_ledger::{CommandLedgerError, CommandLedgerRecovery, CommandLedgerStore};
@@ -285,6 +290,9 @@ impl From<CommandLedgerError> for RuntimeCommandLedgerError {
 pub struct StationRuntime {
     /// Durable command ID/correlation reservations; owned by this Station Runtime.
     command_ledger: Option<CommandLedgerStore>,
+    /// Station-owned BACnet lastWriteLevel transition state and durable journal.
+    bacnet_priority: BacnetPriorityOwnership,
+    bacnet_priority_store: Option<BacnetPriorityJournalStore>,
     station_id: String,
     generation: u64,
     /// Set once from the sealed verified Manifest set before activation.
@@ -352,6 +360,8 @@ impl StationRuntime {
         }
         Ok(Self {
             command_ledger: None,
+            bacnet_priority: BacnetPriorityOwnership::default(),
+            bacnet_priority_store: None,
             station_id,
             generation,
             deployment_identity: None,
@@ -733,6 +743,96 @@ impl StationRuntime {
         let (ledger, recovery) = CommandLedgerStore::open(path, self.station_id.clone())?;
         self.command_ledger = Some(ledger);
         Ok(recovery)
+    }
+
+    /// Attach and recover the Station-owned BACnet priority ownership journal before activation.
+    /// The path is trusted Host configuration; a Worker or UI request cannot select it.
+    pub fn attach_bacnet_priority_journal(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<(), RuntimeCommandLedgerError> {
+        if self.state != StationRuntimeState::Prepared || self.bacnet_priority_store.is_some() {
+            return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
+        }
+        let (store, recovered) = BacnetPriorityJournalStore::open(path, &self.station_id)
+            .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+        if let Some(snapshot) = recovered {
+            self.bacnet_priority = serde_json::from_value(snapshot)
+                .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+        }
+        self.bacnet_priority_store = Some(store);
+        Ok(())
+    }
+
+    fn persist_bacnet_priority_state(&mut self) -> Result<(), PriorityTransitionError> {
+        let Some(store) = self.bacnet_priority_store.as_mut() else {
+            return Err(PriorityTransitionError::PersistenceUnavailable);
+        };
+        let snapshot = serde_json::to_value(&self.bacnet_priority)
+            .map_err(|_| PriorityTransitionError::PersistenceFailed)?;
+        if store.persist(&snapshot).is_err() {
+            self.fault_owner();
+            return Err(PriorityTransitionError::PersistenceFailed);
+        }
+        Ok(())
+    }
+
+    /// Begin a serialized Niagara lastWriteLevel transition after LEASE/ARB/VALID admission.
+    pub fn begin_bacnet_priority_write(
+        &mut self,
+        point_id: &str,
+        requested_priority: u8,
+    ) -> Result<PriorityTransition, PriorityTransitionError> {
+        if self.state != StationRuntimeState::Running {
+            return Err(PriorityTransitionError::RuntimeNotRunning);
+        }
+        let transition = self.bacnet_priority.begin_write(point_id, requested_priority)?;
+        self.persist_bacnet_priority_state()?;
+        Ok(transition)
+    }
+
+    /// Record the independently verified new Priority_Array slot.
+    pub fn confirm_bacnet_priority_new_slot(
+        &mut self,
+        token: u64,
+    ) -> Result<PriorityTransition, PriorityTransitionError> {
+        let transition = self.bacnet_priority.confirm_new_slot(token)?;
+        self.persist_bacnet_priority_state()?;
+        Ok(transition)
+    }
+
+    /// Complete only after the previous slot was independently read back as NULL.
+    pub fn confirm_bacnet_priority_previous_relinquished(
+        &mut self,
+        token: u64,
+    ) -> Result<PriorityTransition, PriorityTransitionError> {
+        let transition = self.bacnet_priority.confirm_previous_relinquished(token)?;
+        self.persist_bacnet_priority_state()?;
+        Ok(transition)
+    }
+
+    /// Poison a transition after timeout or ambiguous Worker outcome.
+    pub fn mark_bacnet_priority_uncertain(
+        &mut self,
+        token: u64,
+    ) -> Result<PriorityTransition, PriorityTransitionError> {
+        let transition = self.bacnet_priority.mark_uncertain(token)?;
+        self.persist_bacnet_priority_state()?;
+        Ok(transition)
+    }
+
+    /// Reconcile from a fresh Priority_Array read; Present_Value is not accepted.
+    pub fn reconcile_bacnet_priority(
+        &mut self,
+        point_id: &str,
+        observed_owned_priority: Option<u8>,
+    ) -> Result<(), PriorityTransitionError> {
+        self.bacnet_priority.reconcile(point_id, observed_owned_priority)?;
+        self.persist_bacnet_priority_state()
+    }
+
+    pub fn bacnet_last_write_level(&self, point_id: &str) -> Option<u8> {
+        self.bacnet_priority.last_write_level(point_id)
     }
 
     /// Attach the Station-owned durable COV delivery journal before activation.
