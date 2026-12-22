@@ -31,7 +31,8 @@ use avic_engineering_core::bacnet_server_history::{
 };
 use avic_engineering_core::bacnet_server_object_lifecycle::{
     delete_managed_object, BacnetObjectLifecycleAuditEvent, BacnetObjectLifecycleError,
-    BacnetObjectLifecycleOperation, BacnetObjectLifecyclePolicy, BacnetStationObjectCreatePlan,
+    validate_creator_initial_values, BacnetObjectLifecycleOperation,
+    BacnetObjectLifecyclePolicy, BacnetStationObjectCreatePlan,
 };
 use avic_engineering_core::bacnet_server_read::{
     BacnetReadPropertyAck, BacnetReadPropertyResult, BacnetReadPropertyValue, PROP_BUFFER_SIZE,
@@ -469,7 +470,8 @@ impl BacnetServerRuntimeDispatcher {
     /// Install a typed Station-manager resolver and route its result through
     /// the registered Niagara Creator. The resolver must decode APDU properties
     /// and obtain component bindings/references from trusted Station managers;
-    /// it must never copy peer-supplied component IDs into the plan.
+    /// the dispatcher supplies decoded initial values and checks Niagara's
+    /// Creator property allow-lists before calling the resolver.
     ///
     /// Property decode failures should report the one-based initial-value index.
     /// Creator/model failures are request-level and therefore report index zero.
@@ -512,6 +514,14 @@ impl BacnetServerRuntimeDispatcher {
                         first_failed_element_number: failure.element_number,
                     }
                 })?;
+                let property_ids: Vec<u32> =
+                    decoded.iter().map(|value| value.property_id).collect();
+                validate_creator_initial_values(request.object_type, &property_ids).map_err(
+                    |(error, first_failed_element_number)| BacnetObjectCreateFailure {
+                        error,
+                        first_failed_element_number,
+                    },
+                )?;
                 let plan = resolve_plan(principal, request, &decoded)?;
                 if plan.object_type() != request.object_type {
                     return Err(BacnetObjectCreateFailure {
@@ -1557,6 +1567,8 @@ fn map_object_lifecycle_error(error: BacnetObjectLifecycleError) -> BacnetServer
         | BacnetObjectLifecycleError::ScheduleDuplicateObjectId => (1, 24),
         BacnetObjectLifecycleError::CalendarDuplicateObjectName
         | BacnetObjectLifecycleError::ScheduleDuplicateObjectName => (1, 0),
+        BacnetObjectLifecycleError::UnknownInitialValueProperty => (2, 32),
+        BacnetObjectLifecycleError::InitialValueNotSupported => (2, 40),
         BacnetObjectLifecycleError::CalendarInvalidDescriptor
         | BacnetObjectLifecycleError::ScheduleInvalidDescriptor
         | BacnetObjectLifecycleError::NotificationClassInvalidDescriptor
