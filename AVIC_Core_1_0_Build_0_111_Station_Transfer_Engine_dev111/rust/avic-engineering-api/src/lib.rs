@@ -4276,11 +4276,12 @@ fn valid_bacnet_point_write_value(object_type: u32, envelope: &serde_json::Value
     let Some(value) = envelope.get("value") else {
         return false;
     };
+    let relinquish = kind == Some("null") && value.is_null();
     match object_type {
-        1 | 2 => kind == Some("real") && value.as_f64().is_some_and(f64::is_finite),
-        4 | 5 => kind == Some("boolean") && value.is_boolean(),
-        14 | 19 => kind == Some("enumerated") && value.as_u64().is_some(),
-        _ => kind == Some("null") && value.is_null(),
+        1 | 2 => relinquish || (kind == Some("real") && value.as_f64().is_some_and(f64::is_finite)),
+        4 | 5 => relinquish || (kind == Some("boolean") && value.is_boolean()),
+        14 | 19 => relinquish || (kind == Some("enumerated") && value.as_u64().is_some()),
+        _ => false,
     }
 }
 
