@@ -809,9 +809,12 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(PriorityTransitionError::RuntimeNotRunning);
         }
-        let transition =
-            self.bacnet_priority
-                .begin_write(point_id, command_id, requested_priority, requested_value)?;
+        let transition = self.bacnet_priority.begin_write(
+            point_id,
+            command_id,
+            requested_priority,
+            requested_value,
+        )?;
         self.persist_bacnet_priority_state()?;
         Ok(transition)
     }
@@ -826,7 +829,9 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(PriorityTransitionError::RuntimeNotRunning);
         }
-        let transition = self.bacnet_priority.begin_relinquish(point_id, command_id, priority)?;
+        let transition = self
+            .bacnet_priority
+            .begin_relinquish(point_id, command_id, priority)?;
         self.persist_bacnet_priority_state()?;
         Ok(transition)
     }
