@@ -5493,7 +5493,6 @@ async fn runtime_points(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use avic_engineering_core::{
         engineering_tree_service::EngineeringTreeReadService,
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
@@ -5513,14 +5512,12 @@ mod tests {
         station_runtime::StationRuntime,
     };
     use axum::{body::to_bytes, http::Request as HttpRequest};
+    use serde_json::json;
     use tempfile::{tempdir, TempDir};
     use tower::ServiceExt;
 
     #[test]
     fn bacnet_priority_probe_grants_write_only_to_present_value_scalar_binding() {
-        use super::{bacnet_import_point_access, BacnetPointImportCandidate};
-        use avic_engineering_core::station_model::{PointAccess, UnitDimension};
-        use avic_engineering_core::ScalarType;
         use std::collections::BTreeSet;
 
         let writable = BTreeSet::from([(1, 42)]);
