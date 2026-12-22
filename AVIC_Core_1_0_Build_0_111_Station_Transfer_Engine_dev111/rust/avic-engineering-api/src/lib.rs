@@ -5591,22 +5591,55 @@ mod tests {
     #[test]
     fn bacnet_multistate_present_value_rejects_zero_and_accepts_positive_states() {
         for object_type in [14, 19] {
-            assert!(!valid_bacnet_point_write_value(object_type, &json!({"kind": "enumerated", "value": 0})));
-            assert!(valid_bacnet_point_write_value(object_type, &json!({"kind": "enumerated", "value": 3})));
-            assert!(!valid_bacnet_point_write_value(object_type, &json!({"kind": "enumerated", "value": -1})));
-            assert!(!valid_bacnet_point_write_value(object_type, &json!({"kind": "enumerated", "value": "0"})));
-            assert!(!valid_bacnet_point_write_value(object_type, &json!({"kind": "real", "value": 0.0})));
+            assert!(!valid_bacnet_point_write_value(
+                object_type,
+                &json!({"kind": "enumerated", "value": 0})
+            ));
+            assert!(valid_bacnet_point_write_value(
+                object_type,
+                &json!({"kind": "enumerated", "value": 3})
+            ));
+            assert!(!valid_bacnet_point_write_value(
+                object_type,
+                &json!({"kind": "enumerated", "value": -1})
+            ));
+            assert!(!valid_bacnet_point_write_value(
+                object_type,
+                &json!({"kind": "enumerated", "value": "0"})
+            ));
+            assert!(!valid_bacnet_point_write_value(
+                object_type,
+                &json!({"kind": "real", "value": 0.0})
+            ));
         }
     }
 
     #[test]
     fn bacnet_point_write_keeps_type_and_finite_value_validation() {
-        assert!(valid_bacnet_point_write_value(1, &json!({"kind": "real", "value": 0.0})));
-        assert!(valid_bacnet_point_write_value(4, &json!({"kind": "boolean", "value": false})));
-        assert!(!valid_bacnet_point_write_value(19, &json!({"kind": "enumerated", "value": 0})));
-        assert!(valid_bacnet_point_write_value(19, &json!({"kind": "enumerated", "value": 1})));
-        assert!(!valid_bacnet_point_write_value(19, &json!({"kind": "enumerated", "value": 1, "unexpected": true})));
-        assert!(!valid_bacnet_point_write_value(99, &json!({"kind": "enumerated", "value": 0})));
+        assert!(valid_bacnet_point_write_value(
+            1,
+            &json!({"kind": "real", "value": 0.0})
+        ));
+        assert!(valid_bacnet_point_write_value(
+            4,
+            &json!({"kind": "boolean", "value": false})
+        ));
+        assert!(!valid_bacnet_point_write_value(
+            19,
+            &json!({"kind": "enumerated", "value": 0})
+        ));
+        assert!(valid_bacnet_point_write_value(
+            19,
+            &json!({"kind": "enumerated", "value": 1})
+        ));
+        assert!(!valid_bacnet_point_write_value(
+            19,
+            &json!({"kind": "enumerated", "value": 1, "unexpected": true})
+        ));
+        assert!(!valid_bacnet_point_write_value(
+            99,
+            &json!({"kind": "enumerated", "value": 0})
+        ));
     }
 
     #[cfg(unix)]
