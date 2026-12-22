@@ -368,6 +368,9 @@ static int expect_priority_slot_comparisons(void)
     ok &= expect_priority_slot_match("null", json_null(), "null", json_null(), 1);
     ok &= expect_priority_slot_match("real", json_real(27.5), "real", json_real(28.0), 0);
     ok &= expect_priority_slot_match("enumerated", json_integer(3), "signed", json_integer(3), 0);
+    ok &= expect_priority_slot_match("unsigned", json_integer(3), "enumerated", json_integer(3), 0);
+    ok &= expect_priority_slot_match("boolean", json_true(), "boolean", json_false(), 0);
+    ok &= expect_priority_slot_match("null", json_null(), "real", json_real(0.0), 0);
     return ok;
 }
 int main(void)
