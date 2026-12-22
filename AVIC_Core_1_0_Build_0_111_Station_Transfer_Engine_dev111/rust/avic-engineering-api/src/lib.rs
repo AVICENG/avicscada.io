@@ -5482,6 +5482,7 @@ async fn runtime_points(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use avic_engineering_core::{
         engineering_tree_service::EngineeringTreeReadService,
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
