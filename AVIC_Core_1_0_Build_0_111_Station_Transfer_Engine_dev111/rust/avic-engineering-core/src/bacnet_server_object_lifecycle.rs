@@ -71,6 +71,91 @@ impl BacnetObjectCreatorKind {
     }
 }
 
+/// Exact property allow-lists extracted from Niagara 4.7.110.26 Creator bytecode.
+/// supported_properties is checkProperties(); supported_initial_values is
+/// isInitialValueSupported(). These are deliberately separate: a readable
+/// property is not necessarily writable during CreateObject.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BacnetObjectCreatorPropertyContract {
+    pub object_type: u16,
+    pub supported_initial_values: &'static [u32],
+    pub supported_properties: &'static [u32],
+}
+
+const CALENDAR_INITIAL: &[u32] = &[77, 28, 23];
+const CALENDAR_PROPERTIES: &[u32] = &[77, 28, 23, 75, 79, 85, 371];
+const EVENT_ENROLLMENT_INITIAL: &[u32] = &[77, 28, 78, 17, 72, 83, 35, 37, 353];
+const EVENT_ENROLLMENT_PROPERTIES: &[u32] =
+    &[77, 28, 75, 79, 85, 371, 78, 17, 72, 37, 83, 35];
+const NOTIFICATION_CLASS_INITIAL: &[u32] = &[77, 28, 86, 1, 102, 17];
+const NOTIFICATION_CLASS_PROPERTIES: &[u32] = &[77, 28, 17, 75, 79, 86, 1, 102, 371];
+const SCHEDULE_INITIAL: &[u32] = &[77, 32, 123, 38, 54, 88, 81, 28, 85, 174];
+const SCHEDULE_PROPERTIES: &[u32] =
+    &[75, 79, 371, 77, 32, 123, 38, 54, 88, 111, 103, 81, 28, 85, 174];
+const TREND_LOG_INITIAL: &[u32] =
+    &[77, 28, 133, 142, 143, 132, 134, 128, 127, 144, 137, 17, 35, 72];
+const TREND_LOG_PROPERTIES: &[u32] =
+    &[77, 28, 132, 134, 17, 144, 133, 141, 35, 72, 137, 0, 130, 351, 140, 173, 353, 205, 142, 143, 127, 128];
+
+pub const fn creator_property_contract(
+    object_type: u16,
+) -> Option<BacnetObjectCreatorPropertyContract> {
+    match object_type {
+        6 => Some(BacnetObjectCreatorPropertyContract {
+            object_type: 6,
+            supported_initial_values: CALENDAR_INITIAL,
+            supported_properties: CALENDAR_PROPERTIES,
+        }),
+        9 => Some(BacnetObjectCreatorPropertyContract {
+            object_type: 9,
+            supported_initial_values: EVENT_ENROLLMENT_INITIAL,
+            supported_properties: EVENT_ENROLLMENT_PROPERTIES,
+        }),
+        15 => Some(BacnetObjectCreatorPropertyContract {
+            object_type: 15,
+            supported_initial_values: NOTIFICATION_CLASS_INITIAL,
+            supported_properties: NOTIFICATION_CLASS_PROPERTIES,
+        }),
+        17 => Some(BacnetObjectCreatorPropertyContract {
+            object_type: 17,
+            supported_initial_values: SCHEDULE_INITIAL,
+            supported_properties: SCHEDULE_PROPERTIES,
+        }),
+        20 => Some(BacnetObjectCreatorPropertyContract {
+            object_type: 20,
+            supported_initial_values: TREND_LOG_INITIAL,
+            supported_properties: TREND_LOG_PROPERTIES,
+        }),
+        _ => None,
+    }
+}
+
+/// Apply Niagara's ordered property-presence and initial-write checks.
+/// Failure indices are one-based and refer to the original request.
+pub fn validate_creator_initial_values(
+    object_type: u16,
+    property_ids: &[u32],
+) -> Result<(), (BacnetObjectLifecycleError, u32)> {
+    let contract = creator_property_contract(object_type)
+        .ok_or((BacnetObjectLifecycleError::UnsupportedCreator, 0))?;
+    for (index, property_id) in property_ids.iter().enumerate() {
+        let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+        if !contract.supported_properties.contains(property_id) {
+            return Err((
+                BacnetObjectLifecycleError::UnknownInitialValueProperty,
+                element_number,
+            ));
+        }
+        if !contract.supported_initial_values.contains(property_id) {
+            return Err((
+                BacnetObjectLifecycleError::InitialValueNotSupported,
+                element_number,
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Built-in Niagara BBacnetObjectDeletor registrations observed in
 /// BObjectHandler.addObjectDeletor(int). Device Object (8) is explicitly
 /// rejected before this registry is consulted.
@@ -132,6 +217,8 @@ pub enum BacnetObjectLifecycleError {
     CreateDisabled,
     DeleteDisabled,
     UnsupportedCreator,
+    UnknownInitialValueProperty,
+    InitialValueNotSupported,
     UnsupportedDeletor,
     DeviceObjectNotDeletable,
     ObjectSpaceExhausted,
