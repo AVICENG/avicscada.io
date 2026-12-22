@@ -4118,17 +4118,17 @@ mod tests {
             .insert(
                 crate::bacnet_server_contract::BacnetExportObject::new(
                     crate::bacnet_server_contract::BacnetObjectId {
-                        object_type: 5,
+                        object_type: 2,
                         instance: 2,
                     },
-                    crate::bacnet_server_contract::BacnetExportObjectType::BinaryValue,
+                    crate::bacnet_server_contract::BacnetExportObjectType::AnalogValue,
                     "SupplyTemperature".into(),
                     crate::bacnet_server_contract::BacnetPointBinding {
                         station_id: "s".into(),
                         point_id: "space.temp".into(),
                         generation: 1,
                     },
-                    crate::bacnet_server_contract::BacnetServerValue::Boolean(false),
+                    crate::bacnet_server_contract::BacnetServerValue::Real(21.5),
                 )
                 .unwrap(),
             )
@@ -4196,7 +4196,7 @@ mod tests {
                 description: "Building occupancy".into(),
                 source_mode:
                     crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
-                data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Boolean,
+                data_type: crate::bacnet_server_resources::BacnetScheduleDataType::Real,
                 binding: crate::bacnet_server_resources::BacnetScheduleBinding {
                     station_id: "s".into(),
                     schedule_id: "schedule.occupied".into(),
@@ -4205,7 +4205,7 @@ mod tests {
                 folder_id: None,
                 property_revision: 1,
                 program: Some(crate::bacnet_server_schedule::BacnetScheduleProgram {
-                    value_type: crate::bacnet_server_schedule::ScheduleValueType::Boolean,
+                    value_type: crate::bacnet_server_schedule::ScheduleValueType::Real,
                     effective_period: crate::bacnet_server_schedule::ScheduleDateRange {
                         start: crate::bacnet_server_schedule::ScheduleDate {
                             year: 2026,
@@ -4224,10 +4224,10 @@ mod tests {
                         }
                     }),
                     exception_schedule: Vec::new(),
-                    schedule_default: crate::bacnet_server_schedule::ScheduleValue::Boolean(false),
+                    schedule_default: crate::bacnet_server_schedule::ScheduleValue::Real(21.5),
                     list_of_object_property_references: vec![
                         crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
-                            object_type: 5,
+                            object_type: 2,
                             object_instance: 2,
                             property_id: 85,
                             array_index: None,
