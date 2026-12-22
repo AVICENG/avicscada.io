@@ -20,6 +20,9 @@ pub enum PriorityTransitionError {
     UnknownTransition,
     WrongTransitionPhase,
     TokenExhausted,
+    RuntimeNotRunning,
+    PersistenceUnavailable,
+    PersistenceFailed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
