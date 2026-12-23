@@ -588,6 +588,24 @@ impl ControlBindingRegistry {
         Ok(())
     }
 
+    /// Atomically transition every ACTIVE binding whose monotonic lease has
+    /// expired to EXPIRED and return the exact snapshots for owner-side cleanup.
+    /// The caller must revoke each returned session and invalidate its points.
+    pub fn take_expired_active_bindings(&mut self, now_ms: u64) -> Vec<BindingSnapshot> {
+        let mut expired = Vec::new();
+        for binding in self.bindings_by_session.values_mut() {
+            if binding.state == BindingState::Active
+                && binding
+                    .lease_deadline_ms
+                    .is_some_and(|deadline| now_ms >= deadline)
+            {
+                binding.state = BindingState::Expired;
+                expired.push(binding.clone());
+            }
+        }
+        expired
+    }
+
     pub fn snapshot(&self, session_id: &str) -> Option<BindingSnapshot> {
         self.bindings_by_session.get(session_id).cloned()
     }
