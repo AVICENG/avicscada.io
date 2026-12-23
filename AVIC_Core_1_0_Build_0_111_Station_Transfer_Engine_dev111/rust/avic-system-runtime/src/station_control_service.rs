@@ -1613,7 +1613,9 @@ impl StationRuntimeControlClient {
         F: FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static,
     {
         self.with_station_command_authority(timeout, move |runtime, store| {
-            if !runtime.station_command_sources_ready_for(store.generation(), store.fencing_epoch()) {
+            if !runtime.station_command_sources_ready_for_operation(
+                &owner.operation, store.generation(), store.fencing_epoch()
+            ) {
                 return Err(StationDataPlaneError::CommandOwnership("station_command_sources_not_ready_or_fenced".into()));
             }
             let priority = runtime.station_command_source_priority(source, &source_id)
