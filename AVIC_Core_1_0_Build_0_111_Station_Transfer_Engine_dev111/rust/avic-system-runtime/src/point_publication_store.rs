@@ -141,3 +141,60 @@ impl PointPublicationJournalStore {
         self.valid_bytes += bytes.len() as u64; self.record_count += 1; self.last_event_id = payload.event_id; Ok(())
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn test_path(label: &str) -> (PathBuf, PathBuf) {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("avic-point-wal-{label}-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        (dir.join("point-publications.wal"), dir)
+    }
+
+    #[test]
+    fn point_publication_wal_recovers_order_and_truncates_torn_tail() {
+        let (path, dir) = test_path("recover");
+        {
+            let (mut store, recovered) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+            assert!(recovered.is_empty());
+            for (event_id, value) in [(101, 20), (102, 21), (103, 22)] {
+                store.append(&PointPublicationWalPayload {
+                    event_id,
+                    point_id: "zone.temperature".into(),
+                    point: json!({"value": value, "quality": "good"}),
+                }).unwrap();
+            }
+        }
+        {
+            let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+            file.write_all(b"{torn").unwrap();
+            file.sync_all().unwrap();
+        }
+        let (store, recovered) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+        assert_eq!(store.last_event_id(), 103);
+        assert_eq!(recovered.iter().map(|event| event.event_id).collect::<Vec<_>>(), vec![101, 102, 103]);
+        drop(store);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn point_publication_wal_rejects_station_mismatch() {
+        let (path, dir) = test_path("identity");
+        let (store, _) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+        drop(store);
+        assert!(matches!(
+            PointPublicationJournalStore::open(&path, "station-b"),
+            Err(PointPublicationStoreError::StationMismatch)
+        ));
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
