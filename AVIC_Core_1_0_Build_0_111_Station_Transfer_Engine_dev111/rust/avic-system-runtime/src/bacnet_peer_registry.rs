@@ -228,6 +228,98 @@ impl BacnetPeerRegistry {
         self.authorize_request(principal, request, object, now_ms)
     }
 
+    /// Decode the complete target-object set from the canonical server RPC
+    /// payload. Unknown or malformed object-bearing payloads fail closed.
+    pub fn request_objects(
+        request: &BacnetServerRpcRequest,
+    ) -> Result<Vec<avic_engineering_core::bacnet_server_contract::BacnetObjectId>, BacnetPeerRegistryError> {
+        use avic_engineering_core::bacnet_server_contract::BacnetObjectId;
+        use serde::Deserialize;
+
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct SingleObject { object: BacnetObjectId }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct MonitoredObject { monitored_object: BacnetObjectId }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct CreateObject { object_type: u16, requested_instance: Option<u32> }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct ObjectList { specifications: Vec<ReadSpecification> }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct ReadSpecification { object: BacnetObjectId }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct WriteList { writes: Vec<WriteItem> }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct WriteItem { object: BacnetObjectId }
+        #[derive(Deserialize)]
+        #[serde(tag = "access", rename_all = "snake_case", deny_unknown_fields)]
+        enum FileRequest {
+            Stream { object: BacnetObjectId, #[serde(flatten)] rest: serde_json::Value },
+            Record { object: BacnetObjectId, #[serde(flatten)] rest: serde_json::Value },
+        }
+
+        let payload = request.decoded_request.clone();
+        let one = |value: Result<SingleObject, _>| value.map(|v| vec![v.object])
+            .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload);
+        match request.service {
+            BacnetServerRpcService::ReadProperty | BacnetServerRpcService::WriteProperty
+            | BacnetServerRpcService::DeleteObject => one(serde_json::from_value(payload)),
+            BacnetServerRpcService::SubscribeCov | BacnetServerRpcService::SubscribeCovProperty => {
+                serde_json::from_value::<MonitoredObject>(payload)
+                    .map(|v| vec![v.monitored_object])
+                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)
+            }
+            BacnetServerRpcService::ReadPropertyMultiple => {
+                serde_json::from_value::<ObjectList>(payload)
+                    .map(|v| v.specifications.into_iter().map(|x| x.object).collect())
+                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)
+            }
+            BacnetServerRpcService::WritePropertyMultiple => {
+                serde_json::from_value::<WriteList>(payload)
+                    .map(|v| v.writes.into_iter().map(|x| x.object).collect())
+                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)
+            }
+            BacnetServerRpcService::AtomicReadFile | BacnetServerRpcService::AtomicWriteFile => {
+                serde_json::from_value::<FileRequest>(payload)
+                    .map(|v| match v { FileRequest::Stream { object, .. } | FileRequest::Record { object, .. } => vec![object] })
+                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)
+            }
+            BacnetServerRpcService::CreateObject => {
+                let value: CreateObject = serde_json::from_value(payload)
+                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
+                let instance = value.requested_instance.ok_or(BacnetPeerRegistryError::UnresolvedObjectTarget)?;
+                let object = BacnetObjectId { object_type: value.object_type, instance };
+                object.validate().map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
+                Ok(vec![object])
+            }
+            // ReadRange payload is the history-buffer identity, and device
+            // management services target the local Server device, not a
+            // remotely scoped object. The service grant still applies.
+            BacnetServerRpcService::ReadRange
+            | BacnetServerRpcService::DeviceCommunicationControl
+            | BacnetServerRpcService::ReinitializeDevice => Ok(Vec::new()),
+        }
+    }
+
+    /// Re-authorize using the complete decoded target set. Callers should use
+    /// this adapter in the dispatcher's binding-aware authorization stage.
+    pub fn authorize_decoded_request_from_binding(
+        &self,
+        principal: &BacnetWritePrincipal,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+        now_ms: u64,
+    ) -> Result<(), BacnetPeerRegistryError> {
+        let objects = Self::request_objects(request)?;
+        self.authorize_objects_from_binding(principal, request, binding, &objects, now_ms)
+    }
+
     /// Authorize every object named by a confirmed-service request.
     ///
     /// The caller must decode the service-specific payload into the complete
