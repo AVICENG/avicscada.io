@@ -960,6 +960,15 @@ pub(crate) trait BacnetServerRpcDispatcher: Send {
     ) -> BacnetServerRpcResponse {
         response
     }
+
+    /// Drop dispatcher-owned staging when a continuation terminates without a
+    /// valid response. Physical Host work is never retried by this hook.
+    fn abandon_pending(
+        &mut self,
+        _runtime: &mut StationRuntime,
+        _request: &BacnetServerRpcRequest,
+    ) {
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2691,6 +2700,7 @@ fn poll_pending_bacnet_server_rpcs(
                 false
             }
             Some(Ok(_)) => {
+                dispatcher.abandon_pending(runtime, &entry.request);
                 if !entry.apdu_detached {
                     let result = Err(StationDataPlaneError::InvalidRequest);
                     for response_tx in entry.responses.drain(..) {
@@ -2701,6 +2711,7 @@ fn poll_pending_bacnet_server_rpcs(
                 false
             }
             Some(Err(error)) => {
+                dispatcher.abandon_pending(runtime, &entry.request);
                 if !entry.apdu_detached {
                     let result = Err(error);
                     for response_tx in entry.responses.drain(..) {
