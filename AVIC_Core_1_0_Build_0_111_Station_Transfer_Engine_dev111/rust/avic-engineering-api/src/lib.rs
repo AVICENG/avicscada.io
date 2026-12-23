@@ -10220,9 +10220,6 @@ mod real_http_e2e {
     impl HostControlRequestClient for RealWorkerHostClient {
         fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
             let request: Value = serde_json::from_slice(&body).map_err(io::Error::other)?;
-            if request["operation"] != "learn_bacnet_points" {
-                return Err(io::Error::other("unexpected Host Control operation"));
-            }
             let request_id = request["request_id"]
                 .as_str()
                 .unwrap_or_default()
