@@ -2094,6 +2094,35 @@ pub enum HostControlOperation {
         array_index: u64,
         timeout_ms: u64,
     },
+    GrantBacnetCommandLease {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        session_token: String,
+        point_ids: Vec<String>,
+        allowed_priorities: Vec<u8>,
+        duration_ms: u64,
+    },
+    RenewBacnetCommandLease {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        session_token: String,
+        lease_id: String,
+        point_id: String,
+        duration_ms: u64,
+    },
+    RevokeBacnetCommandLease {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        session_token: String,
+        lease_id: String,
+        point_id: String,
+    },
     WriteBacnetPoint {
         installation_id: String,
         project_id: String,
@@ -2769,6 +2798,111 @@ fn bacnet_lease_revoke_audit_callback(
             details: serde_json::json!({"station_id":station_id,"point_id":point_id,"lease_id":revoked_id}),
         }).map(|_| ()).map_err(|_| ())
     })
+}
+
+fn authenticate_bacnet_lease_operator(
+    deps: &HostControlProvisioningDeps,
+    session_token: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+) -> Result<String, &'static str> {
+    let now_unix = SystemTime::now().duration_since(UNIX_EPOCH)
+        .map_err(|_| "operator_session_clock_unavailable")?.as_secs();
+    let principal_id = deps.operator_identity_store
+        .validate_session_read_only(session_token, now_unix)
+        .map_err(|_| "operator_session_validation_failed")?
+        .ok_or("operator_session_invalid_or_expired")?;
+    let principal = deps.operator_identity_store.principal_for_user(&principal_id)
+        .map_err(|_| "operator_identity_unavailable")?;
+    principal.require_bacnet_lease_authority(installation_id, project_id, station_id)
+        .map_err(|_| "operator_bacnet_lease_scope_denied")?;
+    Ok(principal_id)
+}
+
+fn station_now_ns(deps: &HostControlProvisioningDeps) -> Result<u64, &'static str> {
+    deps.runtime_client.monotonic_now_ms()
+        .map_err(|_| "station_runtime_clock_unavailable")?
+        .checked_mul(1_000_000)
+        .filter(|value| *value > 0)
+        .ok_or("station_runtime_clock_invalid")
+}
+
+fn run_grant_bacnet_command_lease(
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    session_token: &str,
+    point_ids: Vec<String>,
+    allowed_priorities: Vec<u8>,
+    duration_ms: u64,
+) -> Result<Value, &'static str> {
+    let principal_id = authenticate_bacnet_lease_operator(deps, session_token, installation_id, project_id, station_id)?;
+    let record = table.get(installation_id, project_id, station_id, driver_instance_id)
+        .ok_or("driver_instance_not_registered")?;
+    if record.state != HostInstanceState::Active { return Err("driver_instance_not_active"); }
+    let manifest = record.provisioned_manifest.as_ref().ok_or("driver_instance_manifest_not_provisioned")?;
+    if point_ids.is_empty() || point_ids.iter().any(|id| !manifest.point_ids.iter().any(|candidate| candidate == id)) {
+        return Err("bacnet_lease_point_outside_station_artifact");
+    }
+    let now_ns = station_now_ns(deps)?;
+    let first_point = point_ids.first().ok_or("bacnet_lease_point_scope_empty")?;
+    let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, first_point, "write", now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    let expires_at_ns = now_ns.checked_add(duration_ms.saturating_mul(1_000_000))
+        .ok_or("bacnet_lease_expiry_overflow")?;
+    let digest = Sha256::digest(request_id.as_bytes());
+    let lease_id = format!("bacnet-lease-{}", digest.iter().take(16).map(|b| format!("{b:02x}")).collect::<String>());
+    let lease = crate::command_authority::CommandLease {
+        lease_id: lease_id.clone(), principal_id: principal_id.clone(), station_id: station_id.to_owned(),
+        point_scope: point_ids.into_iter().collect(),
+        operations: ["write".to_owned()].into_iter().collect(),
+        allowed_bacnet_priorities: allowed_priorities.into_iter().collect(),
+        expires_at_ns, generation: snapshot.generation, fencing_epoch: snapshot.fencing_epoch,
+    };
+    let point_id = first_point.clone();
+    let audit = bacnet_lease_audit_callback(deps, request_id.to_owned(), principal_id, "bacnet.lease.grant".to_owned(), station_id.to_owned(), point_id);
+    deps.runtime_client.grant_command_lease(lease, now_ns, audit)
+        .map_err(|_| "station_command_lease_grant_failed")?;
+    Ok(serde_json::json!({"lease_id":lease_id,"station_id":station_id,"expires_at_ns":expires_at_ns,"generation":snapshot.generation,"fencing_epoch":snapshot.fencing_epoch}))
+}
+
+fn run_renew_bacnet_command_lease(
+    deps: &HostControlProvisioningDeps, request_id: &str, installation_id: &str, project_id: &str,
+    station_id: &str, session_token: &str, lease_id: &str, point_id: &str, duration_ms: u64,
+) -> Result<Value, &'static str> {
+    let principal_id = authenticate_bacnet_lease_operator(deps, session_token, installation_id, project_id, station_id)?;
+    let now_ns = station_now_ns(deps)?;
+    let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, point_id, "write", now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    let current = snapshot.lease.ok_or("bacnet_lease_not_owned_or_active")?;
+    if current.lease_id != lease_id || current.station_id != station_id { return Err("bacnet_lease_not_owned_or_active"); }
+    let expires_at_ns = now_ns.checked_add(duration_ms.saturating_mul(1_000_000))
+        .filter(|expiry| *expiry > current.expires_at_ns).ok_or("bacnet_lease_expiry_not_increasing")?;
+    let audit = bacnet_lease_audit_callback(deps, request_id.to_owned(), principal_id, "bacnet.lease.renew", station_id.to_owned(), point_id.to_owned());
+    deps.runtime_client.renew_command_lease(lease_id.to_owned(), expires_at_ns, now_ns, audit)
+        .map_err(|_| "station_command_lease_renew_failed")?;
+    Ok(serde_json::json!({"lease_id":lease_id,"expires_at_ns":expires_at_ns}))
+}
+
+fn run_revoke_bacnet_command_lease(
+    deps: &HostControlProvisioningDeps, request_id: &str, installation_id: &str, project_id: &str,
+    station_id: &str, session_token: &str, lease_id: &str, point_id: &str,
+) -> Result<Value, &'static str> {
+    let principal_id = authenticate_bacnet_lease_operator(deps, session_token, installation_id, project_id, station_id)?;
+    let now_ns = station_now_ns(deps)?;
+    let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, point_id, "write", now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    let current = snapshot.lease.ok_or("bacnet_lease_not_owned_or_active")?;
+    if current.lease_id != lease_id || current.station_id != station_id { return Err("bacnet_lease_not_owned_or_active"); }
+    let audit = bacnet_lease_revoke_audit_callback(deps, request_id.to_owned(), principal_id, station_id.to_owned(), lease_id.to_owned(), point_id.to_owned());
+    deps.runtime_client.revoke_command_lease(lease_id.to_owned(), audit)
+        .map_err(|_| "station_command_lease_revoke_failed")?;
+    Ok(serde_json::json!({"lease_id":lease_id,"revoked":true}))
 }
 
 /// Shared Host-owned BACnet write pipeline for an identity already authenticated
@@ -5123,6 +5257,83 @@ impl HostControlRequest {
                     property_id,
                     array_index,
                     timeout_ms,
+                }
+            }
+            "grant_bacnet_command_lease"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 8
+                    && ["installation_id","project_id","station_id","driver_instance_id","session_token","point_ids","allowed_priorities","duration_ms"]
+                        .iter().all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| payload.get(key).and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty() && value.len() <= 128 && value.bytes().all(|b| b.is_ascii_graphic()))
+                    .map(str::to_owned).ok_or(HostControlError::InvalidPayload);
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64 || !session_token.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let point_values = payload.get("point_ids").and_then(Value::as_array)
+                    .filter(|values| !values.is_empty() && values.len() <= 128)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let mut point_ids = Vec::with_capacity(point_values.len());
+                let mut unique = std::collections::BTreeSet::new();
+                for value in point_values {
+                    let point = value.as_str().filter(|v| !v.trim().is_empty() && v.len() <= 128 && v.bytes().all(|b| b.is_ascii_graphic()))
+                        .ok_or(HostControlError::InvalidPayload)?.to_owned();
+                    if !unique.insert(point.clone()) { return Err(HostControlError::InvalidPayload); }
+                    point_ids.push(point);
+                }
+                let priority_values = payload.get("allowed_priorities").and_then(Value::as_array)
+                    .filter(|values| !values.is_empty() && values.len() <= 16)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let mut allowed_priorities = Vec::with_capacity(priority_values.len());
+                let mut priority_set = std::collections::BTreeSet::new();
+                for value in priority_values {
+                    let priority = value.as_u64().and_then(|v| u8::try_from(v).ok())
+                        .filter(|v| (1..=16).contains(v)).ok_or(HostControlError::InvalidPayload)?;
+                    if !priority_set.insert(priority) { return Err(HostControlError::InvalidPayload); }
+                    allowed_priorities.push(priority);
+                }
+                let duration_ms = payload.get("duration_ms").and_then(Value::as_u64)
+                    .filter(|v| (1_000..=300_000).contains(v)).ok_or(HostControlError::InvalidPayload)?;
+                HostControlOperation::GrantBacnetCommandLease {
+                    installation_id: identifier("installation_id")?, project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?, driver_instance_id: identifier("driver_instance_id")?,
+                    session_token, point_ids, allowed_priorities, duration_ms,
+                }
+            }
+            "renew_bacnet_command_lease" if version == HOST_CONTROL_MUTATION_VERSION
+                && payload.len() == 8
+                && ["installation_id","project_id","station_id","driver_instance_id","session_token","lease_id","point_id","duration_ms"]
+                    .iter().all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| payload.get(key).and_then(Value::as_str)
+                    .filter(|v| !v.trim().is_empty() && v.len() <= 128 && v.bytes().all(|b| b.is_ascii_graphic()))
+                    .map(str::to_owned).ok_or(HostControlError::InvalidPayload);
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64 || !session_token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(HostControlError::InvalidPayload); }
+                let duration_ms = payload.get("duration_ms").and_then(Value::as_u64)
+                    .filter(|v| (1_000..=300_000).contains(v)).ok_or(HostControlError::InvalidPayload)?;
+                HostControlOperation::RenewBacnetCommandLease {
+                    installation_id: identifier("installation_id")?, project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?, driver_instance_id: identifier("driver_instance_id")?,
+                    session_token, lease_id: identifier("lease_id")?, point_id: identifier("point_id")?, duration_ms,
+                }
+            }
+            "revoke_bacnet_command_lease" if version == HOST_CONTROL_MUTATION_VERSION
+                && payload.len() == 7
+                && ["installation_id","project_id","station_id","driver_instance_id","session_token","lease_id","point_id"]
+                    .iter().all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| payload.get(key).and_then(Value::as_str)
+                    .filter(|v| !v.trim().is_empty() && v.len() <= 128 && v.bytes().all(|b| b.is_ascii_graphic()))
+                    .map(str::to_owned).ok_or(HostControlError::InvalidPayload);
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64 || !session_token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(HostControlError::InvalidPayload); }
+                HostControlOperation::RevokeBacnetCommandLease {
+                    installation_id: identifier("installation_id")?, project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?, driver_instance_id: identifier("driver_instance_id")?,
+                    session_token, lease_id: identifier("lease_id")?, point_id: identifier("point_id")?,
                 }
             }
             "write_bacnet_point"
