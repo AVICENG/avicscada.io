@@ -12,6 +12,7 @@ const VERSION: u16 = 1;
 const MAX_FILE_BYTES: u64 = 1024 *  1024 * 1024;
 const MAX_RECORD_BYTES: usize = 256 * 1024;
 const MAX_RECORDS: usize = 1_000_000;
+const RECOVERY_MEMORY_TAIL: usize = 65_536;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,17 +115,18 @@ impl PointPublicationJournalStore {
         let tuple = (header.kind.as_str(), header.magic.as_str(), header.version, header.station_id.as_str());
         if header.kind != "header" || header.magic != MAGIC || header.version != VERSION || checksum(&tuple)? != header.checksum { return Err(PointPublicationStoreError::Corrupt); }
         if header.station_id != self.station_id { return Err(PointPublicationStoreError::StationMismatch); }
-        let mut recovered = Vec::new();
+        let mut recovered = std::collections::VecDeque::new();
         let mut offset = line.len() as u64 + 1;
         for line in lines {
             if line.len() > MAX_RECORD_BYTES || self.record_count >= MAX_RECORDS { return Err(PointPublicationStoreError::LimitExceeded); }
             let record: Record<serde_json::Value> = serde_json::from_slice(line).map_err(|_| PointPublicationStoreError::Corrupt)?;
             if record.payload.event_id == 0 || record.payload.event_id <= self.last_event_id || record.payload.point_id.is_empty() || checksum(&record.payload)? != record.checksum { return Err(PointPublicationStoreError::Corrupt); }
             self.index.push((record.payload.event_id, offset, line.len() as u32));
-            self.last_event_id = record.payload.event_id; self.record_count += 1; recovered.push(record.payload);
+            self.last_event_id = record.payload.event_id; self.record_count += 1; recovered.push_back(record.payload);
+            if recovered.len() > RECOVERY_MEMORY_TAIL { recovered.pop_front(); }
             offset = offset.saturating_add(line.len() as u64 + 1);
         }
-        self.valid_bytes = bytes.len() as u64; self.file.seek(SeekFrom::End(0)).map_err(|e| ioerr("seek_append", e))?; Ok(recovered)
+        self.valid_bytes = bytes.len() as u64; self.file.seek(SeekFrom::End(0)).map_err(|e| ioerr("seek_append", e))?; Ok(recovered.into_iter().collect())
     }
     pub fn last_event_id(&self) -> u64 { self.last_event_id }
     pub fn append<T: Serialize>(&mut self, payload: &PointPublicationWalPayload<T>) -> Result<(), PointPublicationStoreError> {
