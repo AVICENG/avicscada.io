@@ -779,7 +779,21 @@ impl StationRuntime {
             .fbd_engine
             .as_ref()
             .ok_or(StationFbdError::EngineNotInstalled)?;
-        if point_id.trim().is_empty()
+        // FBD scan output is an internal Station value publication, not a
+        // physical command. Never let it overwrite the last device-reported
+        // value of a physical point. Physical outputs require the separately
+        // admitted Station command path (LEASE → ARB → VALID → Worker).
+        let targets_physical_point = self.station_model.as_ref().is_some_and(|station| {
+            station.points.iter().any(|point| {
+                point.id == point_id
+                    && matches!(
+                        &point.owner,
+                        avic_engineering_core::station_model::PointOwner::Physical { .. }
+                    )
+            })
+        });
+        if targets_physical_point
+            || point_id.trim().is_empty()
             || self.points.contains_key(&point_id)
             || self.fbd_output_bindings.contains_key(&point_id)
             || self
