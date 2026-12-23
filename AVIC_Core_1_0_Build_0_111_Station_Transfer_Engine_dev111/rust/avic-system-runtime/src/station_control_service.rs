@@ -389,6 +389,24 @@ impl HostStationRuntimeControlAdapter {
 }
 
 impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeControlAdapter {
+    fn bacnet_point_command_snapshot(
+        &self,
+        point_id: &str,
+        now_ns: u64,
+        max_age_ns: u64,
+        interlocks_permissive: bool,
+    ) -> Result<Option<crate::station_runtime::StationPointCommandSnapshot>, &'static str> {
+        self.client
+            .bacnet_point_command_snapshot(
+                point_id.to_owned(),
+                now_ns,
+                max_age_ns,
+                interlocks_permissive,
+                self.timeout,
+            )
+            .map_err(|_| "station_runtime_bacnet_command_snapshot_failed")
+    }
+
     fn take_due_bacnet_poll_lists(
         &self,
         max_items: usize,
