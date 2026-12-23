@@ -10,7 +10,7 @@ use std::io;
 
 pub const STATION_CONTROL_RPC_VERSION: u16 = 1;
 pub const MAX_STATION_CONTROL_RPC_FRAME_BYTES: usize = 64 * 1024;
-pub const MAX_STATION_CONTROL_RPC_BODY_BYTES: usize = 32 * 1024;
+pub const MAX_STATION_CONTROL_RPC_BODY_BYTES: usize = 12 * 1024;
 const ID_BYTES: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +93,9 @@ impl StationControlRpcRequest {
             || !valid_identifier(&self.station_id)
             || self.body.len() > MAX_STATION_CONTROL_RPC_BODY_BYTES
         {
-            return Err(invalid_data("invalid or oversized Station Control RPC request"));
+            return Err(invalid_data(
+                "invalid or oversized Station Control RPC request",
+            ));
         }
         Ok(())
     }
@@ -121,7 +123,9 @@ impl StationControlRpcResponse {
             || (self.status == StationControlRpcStatus::Ok && self.error_code.is_some())
             || (self.status != StationControlRpcStatus::Ok && self.error_code.is_none())
         {
-            return Err(invalid_data("invalid or oversized Station Control RPC response"));
+            return Err(invalid_data(
+                "invalid or oversized Station Control RPC response",
+            ));
         }
         Ok(())
     }
@@ -199,7 +203,8 @@ mod tests {
         let mut request = request();
         request.body = vec![0; MAX_STATION_CONTROL_RPC_BODY_BYTES + 1];
         assert!(request.encode().is_err());
-        assert!(StationControlRpcRequest::decode(&vec![b'x'; MAX_STATION_CONTROL_RPC_FRAME_BYTES + 1]).is_err());
+        let oversized_frame = vec![b'x'; MAX_STATION_CONTROL_RPC_FRAME_BYTES + 1];
+        assert!(StationControlRpcRequest::decode(&oversized_frame).is_err());
     }
 
     #[test]
