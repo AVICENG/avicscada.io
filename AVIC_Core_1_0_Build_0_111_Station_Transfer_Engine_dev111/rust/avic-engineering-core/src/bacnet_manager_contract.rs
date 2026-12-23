@@ -389,8 +389,8 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         // not exposed as Worker IPC until their C transport implementation and
         // end-to-end response correlation are present.
         BacnetDiscoveryJob::ChangeDeviceIds
-        | BacnetDiscoveryJob::TimeSynchronize
-        | BacnetDiscoveryJob::WhoHas => None,
+        | BacnetDiscoveryJob::TimeSynchronize => None,
+        BacnetDiscoveryJob::WhoHas => Some("who_has"),
         BacnetDiscoveryJob::PointLearn => Some("enumerate_point_objects"),
         BacnetDiscoveryJob::PointDiscover => Some("discover_point_properties"),
         BacnetDiscoveryJob::PointFacets => Some("discover_point_facets"),
@@ -5753,6 +5753,18 @@ mod niagara_device_manager_job_contract_tests {
     }
 
     #[test]
+    fn who_has_routes_to_the_c_worker_read_only_discovery_command() {
+        assert_eq!(
+            worker_ipc_kind_for_operation(BacnetManagerOperation::WhoHas),
+            Some("who_has")
+        );
+        assert_eq!(
+            job_for_operation(BacnetManagerOperation::WhoHas),
+            Some(BacnetDiscoveryJob::WhoHas)
+        );
+    }
+
+    #[test]
     fn who_has_requires_one_selector_and_a_bounded_response_window() {
         let by_name = BacnetWhoHasRequest {
             object_identifier: None,
@@ -5808,7 +5820,14 @@ mod niagara_device_manager_job_contract_tests {
             BacnetManagerOperation::WhoHas,
         ] {
             assert_eq!(job_for_operation(operation).is_some(), true);
-            assert_eq!(worker_ipc_kind_for_operation(operation), None);
+            assert_eq!(
+                worker_ipc_kind_for_operation(operation),
+                if operation == BacnetManagerOperation::WhoHas {
+                    Some("who_has")
+                } else {
+                    None
+                }
+            );
             assert!(BACNET_MANAGER_CATALOG
                 .iter()
                 .find(|entry| entry.id == BacnetManagerId::Device
