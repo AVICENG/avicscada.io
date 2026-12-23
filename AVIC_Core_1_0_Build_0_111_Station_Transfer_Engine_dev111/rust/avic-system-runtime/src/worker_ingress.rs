@@ -205,6 +205,10 @@ impl TrustedWorkerIngressBinding {
     pub fn endpoint_identity(&self) -> EndpointBindingIdentity {
         EndpointBindingIdentity {
             worker_id: self.worker_id.clone(),
+            station_id: self.station_id.clone(),
+            driver_instance_id: self.driver_instance_id.clone(),
+            artifact_id: self.artifact_id.clone(),
+            lease_id: self.lease_id.clone(),
             artifact_generation: self.generation,
             epoch: self.epoch,
             session_id: self.session_id.clone(),
@@ -219,6 +223,10 @@ impl TrustedWorkerIngressBinding {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EndpointBindingIdentity {
     worker_id: String,
+    station_id: String,
+    driver_instance_id: String,
+    artifact_id: String,
+    lease_id: String,
     artifact_generation: u64,
     epoch: u64,
     session_id: String,
@@ -228,6 +236,18 @@ pub struct EndpointBindingIdentity {
 impl EndpointBindingIdentity {
     pub fn worker_id(&self) -> &str {
         &self.worker_id
+    }
+    pub fn station_id(&self) -> &str {
+        &self.station_id
+    }
+    pub fn driver_instance_id(&self) -> &str {
+        &self.driver_instance_id
+    }
+    pub fn artifact_id(&self) -> &str {
+        &self.artifact_id
+    }
+    pub fn lease_id(&self) -> &str {
+        &self.lease_id
     }
     pub fn artifact_generation(&self) -> u64 {
         self.artifact_generation
