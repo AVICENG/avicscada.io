@@ -277,7 +277,7 @@ impl PointPublicationJournalStore {
             temp.write_all(&bytes).map_err(|e| ioerr("ack_compact_write", e))?;
         }
         temp.sync_all().map_err(|e| ioerr("ack_compact_sync", e))?;
-        replace_file_atomic(&temp_path, &ack_path)?;
+        fs::rename(&temp_path, &ack_path).map_err(|e| ioerr("ack_compact_rename", e))?;
         sync_parent(&ack_path)?;
         self.ack_file = temp;
         Ok(())
@@ -306,7 +306,7 @@ impl PointPublicationJournalStore {
             temp.write_all(&bytes).map_err(|e| ioerr("ack_compact_write", e))?;
         }
         temp.sync_all().map_err(|e| ioerr("ack_compact_sync", e))?;
-        fs::rename(&temp_path, &ack_path).map_err(|e| ioerr("ack_compact_rename", e))?;
+        replace_file_atomic(&temp_path, &ack_path)?;
         self.ack_file = temp;
         Ok(())
     }
@@ -388,7 +388,7 @@ impl PointPublicationJournalStore {
             new_bytes = new_bytes.saturating_add(length as u64 + 1);
         }
         temp.sync_all().map_err(|e| ioerr("compact_sync", e))?;
-        replace_file_atomic(&temp_path, &self.path)?;
+        fs::rename(&temp_path, &self.path).map_err(|e| ioerr("compact_rename", e))?;
         sync_parent(&self.path)?;
         self.file = temp;
         self.index = new_index;
@@ -441,7 +441,7 @@ impl PointPublicationJournalStore {
             new_bytes = new_bytes.saturating_add(length as u64 + 1);
         }
         temp.sync_all().map_err(|e| ioerr("compact_sync", e))?;
-        fs::rename(&temp_path, &self.path).map_err(|e| ioerr("compact_rename", e))?;
+        replace_file_atomic(&temp_path, &self.path)?;
         self.file = temp;
         self.index = new_index;
         self.record_count = self.index.len();
