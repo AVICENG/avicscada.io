@@ -3,6 +3,8 @@
 //! DEV340-B starts with read-only operations. Mutations are gated until the
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
+#[cfg(test)]
+use crate::command_admission::PointContract;
 use crate::command_admission::{
     admit_bacnet_command, admit_command, AccessLease, ArbitrationSnapshot, CommandOperation,
     CommandPriority, CommandRequest, CommandValue,
