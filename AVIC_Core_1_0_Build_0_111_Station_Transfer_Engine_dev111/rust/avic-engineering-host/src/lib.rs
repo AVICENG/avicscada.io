@@ -43,7 +43,8 @@ use std::{
     fmt,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex},
+    collections::HashMap,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
@@ -103,6 +104,12 @@ struct LoginRequest {
 pub struct PersistentBearerAuthenticator {
     identity: IdentityStore,
     idle_ttl_secs: u64,
+    login_failures: Mutex<HashMap<String, LoginFailureWindow>>,
+}
+
+struct LoginFailureWindow {
+    window_started_unix: u64,
+    failures: u8,
 }
 
 impl PersistentBearerAuthenticator {
@@ -116,6 +123,7 @@ impl PersistentBearerAuthenticator {
         Ok(Self {
             identity: IdentityStore::open(database_path)?,
             idle_ttl_secs,
+            login_failures: Mutex::new(HashMap::new()),
         })
     }
 
@@ -133,20 +141,53 @@ impl EngineeringAuthenticator for PersistentBearerAuthenticator {
         if username.len() > 256 || password.len() > 1024 || username.trim().is_empty() {
             return Err(AuthenticationFailure::Unauthorized);
         }
-        let user_id = self
-            .identity
-            .authenticate_password(username, password)
-            .map_err(|error| match error {
-                IdentityStoreError::UserNotFound | IdentityStoreError::UserDisabled => {
-                    AuthenticationFailure::Unauthorized
-                }
-                _ => AuthenticationFailure::Unavailable,
-            })?
-            .ok_or(AuthenticationFailure::Unauthorized)?;
         let now_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| AuthenticationFailure::Unavailable)?
             .as_secs();
+        let rate_key = username.trim().to_lowercase();
+        {
+            let mut windows = self
+                .login_failures
+                .lock()
+                .map_err(|_| AuthenticationFailure::Unavailable)?;
+            windows.retain(|_, window| now_unix.saturating_sub(window.window_started_unix) < 60);
+            if windows
+                .get(&rate_key)
+                .is_some_and(|window| window.failures >= 5)
+                || (windows.len() >= 4096 && !windows.contains_key(&rate_key))
+            {
+                return Err(AuthenticationFailure::Unauthorized);
+            }
+        }
+        let user_id = match self.identity.authenticate_password(username, password) {
+            Ok(Some(user_id)) => {
+                self.login_failures
+                    .lock()
+                    .map_err(|_| AuthenticationFailure::Unavailable)?
+                    .remove(&rate_key);
+                user_id
+            }
+            Ok(None)
+            | Err(IdentityStoreError::UserNotFound)
+            | Err(IdentityStoreError::UserDisabled) => {
+                let mut windows = self
+                    .login_failures
+                    .lock()
+                    .map_err(|_| AuthenticationFailure::Unavailable)?;
+                let window = windows.entry(rate_key).or_insert(LoginFailureWindow {
+                    window_started_unix: now_unix,
+                    failures: 0,
+                });
+                if now_unix.saturating_sub(window.window_started_unix) >= 60 {
+                    window.window_started_unix = now_unix;
+                    window.failures = 0;
+                }
+                window.failures = window.failures.saturating_add(1);
+                return Err(AuthenticationFailure::Unauthorized);
+            }
+            Err(_) => return Err(AuthenticationFailure::Unavailable),
+        };
         let absolute_ttl_secs = self.idle_ttl_secs.max(8 * 60 * 60);
         let issued = self
             .identity
