@@ -1064,7 +1064,9 @@ fn validate_database(database: &IdentityDatabase) -> Result<(), IdentityStoreErr
         }
     }
     for (key, event) in &database.audit_outbox {
-        if key != &event.event_id || event.action != "role.assign" && event.action != "role.revoke" {
+        if key != &event.event_id
+            || (event.action != "role.assign" && event.action != "role.revoke")
+        {
             return Err(IdentityStoreError::Corrupt("invalid audit outbox event"));
         }
     }
@@ -1145,12 +1147,12 @@ fn role_assignment_audit_event(actor_id: &str, assignment: &RoleAssignment) -> A
         resource_id: assignment.assignment_id.clone(),
         outcome: "success".to_owned(),
         details: json!({
-            "user_id": assignment.user_id,
-            "role_id": assignment.role_id,
+            "user_id": assignment.user_id.clone(),
+            "role_id": assignment.role_id.clone(),
             "scope": assignment.scope,
-            "installation_id": assignment.installation_id,
-            "project_id": assignment.project_id,
-            "station_id": assignment.station_id
+            "installation_id": assignment.installation_id.clone(),
+            "project_id": assignment.project_id.clone(),
+            "station_id": assignment.station_id.clone()
         }),
     }
 }
@@ -1776,6 +1778,31 @@ mod tests {
         assert_eq!(store.pending_audit_outbox_len().unwrap(), 0);
         assert_eq!(audit.verify().unwrap().records, 1);
         assert!(!store.principal_for_user("user-2").unwrap().grants.is_empty());
+    }
+
+    #[test]
+    fn role_revocation_takes_effect_immediately_and_is_audited() {
+        let (directory, store) = store();
+        create_user(&store);
+        let mut administrator = assignment(RoleAssignmentScope::Installation);
+        administrator.assignment_id = "administrator-grant".into();
+        administrator.role_id = "system_administrator".into();
+        store.assign_role(administrator).unwrap();
+        let actor = store.principal_for_user("user-1").unwrap();
+
+        let mut target = assignment(RoleAssignmentScope::Station);
+        target.assignment_id = "revoked-station-grant".into();
+        store.assign_role(target.clone()).unwrap();
+        store.revoke_role_authorized(&actor, "revoked-station-grant").unwrap();
+        assert!(store.principal_for_user("user-1").unwrap().has_permission("role.assign"));
+        assert!(store.role_assignments_for_user("user-1").unwrap().iter()
+            .all(|item| item.assignment_id != "revoked-station-grant"));
+        assert_eq!(store.pending_audit_outbox_len().unwrap(), 1);
+
+        let audit = AuditChain::open(directory.path().join("audit.jsonl")).unwrap();
+        assert_eq!(store.flush_audit_outbox(&audit).unwrap(), 1);
+        let verified = audit.verify().unwrap();
+        assert_eq!(verified.records, 1);
     }
 
     #[test]
