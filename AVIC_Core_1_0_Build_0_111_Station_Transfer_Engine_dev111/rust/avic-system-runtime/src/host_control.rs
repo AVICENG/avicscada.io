@@ -3377,7 +3377,7 @@ fn run_bacnet_point_write_command_once(
     {
         return Err("station_command_arbitration_owner_mismatch");
     }
-    let durable_owner = crate::command_authority::PointCommandOwner {
+    let proposed_owner = crate::command_authority::PointCommandOwner {
         point_id: point_id.to_owned(),
         command_id: arbitration_owner.command_id.clone(),
         lease_id: admission.lease.lease_id.clone(),
@@ -3387,11 +3387,26 @@ fn run_bacnet_point_write_command_once(
         fencing_epoch: active.epoch,
         operation: operation.to_owned(),
     };
-    match authority_before.owner.as_ref() {
-        Some(existing) if existing == &durable_owner => {}
-        Some(_) => return Err("station_command_authority_owner_conflict"),
-        None => {}
-    }
+    // A normal relinquish consumes the existing Station-owned slot owner,
+    // which may have been created under an earlier write Lease. Preserve that
+    // exact owner until the NULL write is independently confirmed. After a
+    // Station restart the command-owner WAL is fenced/empty, so a fresh
+    // relinquish-scoped owner is created instead.
+    let durable_owner = match (operation, authority_before.owner.as_ref()) {
+        ("relinquish", Some(existing))
+            if existing.point_id == point_id
+                && existing.principal_id == principal_id
+                && existing.priority == priority_slot
+                && existing.generation == record.prepared.artifact_generation
+                && existing.fencing_epoch == active.epoch
+                && existing.command_id == arbitration_owner.command_id =>
+        {
+            existing.clone()
+        }
+        (_, Some(existing)) if existing == &proposed_owner => existing.clone(),
+        (_, Some(_)) => return Err("station_command_authority_owner_conflict"),
+        (_, None) => proposed_owner,
+    };
     let authority = deps.runtime_client
         .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
@@ -3406,24 +3421,18 @@ fn run_bacnet_point_write_command_once(
         || durable_lease.expires_at_ns <= now_ns
         || !durable_lease.point_scope.contains(point_id)
         || !durable_lease.operations.contains(operation)
-        || (!matches!(&protocol_value, BacnetWriteValue::Null)
-            && !durable_lease.allowed_bacnet_priorities.contains(&priority_slot))
+        || (operation == "write" && !durable_lease.allowed_bacnet_priorities.contains(&priority_slot))
     {
         return Err("station_command_authority_lease_mismatch");
     }
-    // Arbitration must name the exact pending command. If the durable owner
-    // is not yet present, Host acquires it after validation/reservation and
-    // before Worker dispatch; a competing owner always fails closed.
+    // Arbitration must name the exact pending command. Existing relinquish
+    // ownership is allowed to retain its original write-Lease identity.
     match (&authority.owner, &admission.arbitration.owner) {
         (Some(durable), Some(arbitrated))
-            if durable.point_id == point_id
+            if durable == &durable_owner
                 && durable.command_id == arbitrated.command_id
                 && durable.principal_id == principal_id
-                && durable.principal_id == arbitrated.principal_id
-                && durable.lease_id == admission.lease.lease_id
-                && durable.generation == record.prepared.artifact_generation
-                && durable.fencing_epoch == active.epoch
-                && u64::from(durable.priority) == priority => {}
+                && durable.principal_id == arbitrated.principal_id => {}
         (None, Some(arbitrated))
             if arbitrated.command_id == durable_owner.command_id
                 && arbitrated.principal_id == principal_id => {}
