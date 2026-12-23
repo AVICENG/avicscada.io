@@ -71,6 +71,11 @@ pub struct CompiledStationApplication {
     pub station_revision: u64,
     pub station_document_revision: u64,
     pub binding_document_revision: u64,
+    /// Canonical Station configuration captured from the same committed snapshot.
+    /// It is copied into the signed artifact; command admission must never infer
+    /// point access or BACnet ProxyExt bindings from Worker discovery data.
+    pub station: crate::station_model::Station,
+    pub driver_catalog: Vec<crate::station_model::DriverManifest>,
     pub bindings: Vec<FbdPointBinding>,
     pub ir: crate::FbdIr,
 }
@@ -2060,6 +2065,8 @@ impl TransactionalEngineeringStore {
                     binding_document_revision: bindings
                         .first()
                         .map_or(0, |binding| binding.revision),
+                    station: station.clone(),
+                    driver_catalog: station_document.driver_catalog.clone(),
                     bindings: bindings
                         .iter()
                         .flat_map(|binding| binding.bindings.iter().cloned())
