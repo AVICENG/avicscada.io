@@ -13,6 +13,8 @@ pub mod command_ledger;
 // reservation; WorkerSupervisor keeps ordinary protocol commands read-only.
 pub mod bacnet_device_handler_store;
 pub mod bacnet_priority;
+/// Station-scoped BACnet/IP peer grants and service/object authorization.
+pub mod bacnet_peer_registry;
 pub mod bacnet_server_dispatch;
 /// Typed BACnet server APDU request/response RPC envelope and fencing.
 pub mod bacnet_server_rpc;
