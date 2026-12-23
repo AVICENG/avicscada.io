@@ -542,6 +542,39 @@ mod tests {
     }
 
     #[test]
+    fn station_derived_bacnet_contract_remains_fail_closed_without_interlock_evaluator() {
+        let (mut request, mut lease, arbitration, _) = fixture();
+        request.deadline_ns = 150_000;
+        lease.expires_at_ns = 200_000;
+        let station_point = physical_bacnet_point();
+        let contract =
+            point_contract_from_station(&station_point, true, 9, 90_000, 100_000, 20_000)
+                .expect("valid physical Station Point must produce a contract");
+
+        // Fresh, writable, good-quality telemetry is not sufficient to authorize
+        // a physical write while no Station-owned interlock evaluator is wired.
+        assert!(contract.writable);
+        assert!(contract.quality_good);
+        assert!(contract.fresh);
+        assert!(!contract.interlocks_permissive);
+        assert_eq!(
+            admit_bacnet_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &contract,
+                CommandPriority::Operator,
+                16,
+                100_000,
+            ),
+            Err(AdmissionFailure {
+                stage: AdmissionStage::Validation,
+                reason: AdmissionDenial::InterlockNotPermissive,
+            })
+        );
+    }
+
+    #[test]
     fn bacnet_priority_slots_are_explicitly_scoped_by_access_lease() {
         let (_, lease, _, _) = fixture();
         assert!(lease_allows_bacnet_priority(&lease, 1));
