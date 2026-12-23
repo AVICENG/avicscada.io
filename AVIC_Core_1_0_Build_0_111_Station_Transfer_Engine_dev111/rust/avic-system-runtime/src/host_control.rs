@@ -5318,6 +5318,8 @@ fn run_bacnet_point_worker_command(
                         v.len() <= 14 && v.len() % 2 == 0 && v.bytes().all(|b| b.is_ascii_hexdigit()))
                     && row.get("source_address_hex").and_then(Value::as_str).is_some_and(|v|
                         v.len() <= 14 && v.len() % 2 == 0 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                    && row.get("source_address").and_then(Value::as_str).is_some_and(|v|
+                        !v.is_empty() && v.len() <= 95 && v.bytes().all(|b| b.is_ascii_graphic()))
             }));
             if results.is_none() || truncated.is_none()
                 || response_window_ms.is_none_or(|v| !(100..=30_000).contains(&v))
