@@ -83,6 +83,8 @@ pub enum ControlMessageType {
     WorkerReadyAccepted = 11,
     LeaseRenewed = 12,
     BindingRevoking = 13,
+    StationRpcRequest = 14,
+    StationRpcResponse = 15,
 }
 
 impl TryFrom<u16> for ControlMessageType {
@@ -103,6 +105,8 @@ impl TryFrom<u16> for ControlMessageType {
             11 => Ok(Self::WorkerReadyAccepted),
             12 => Ok(Self::LeaseRenewed),
             13 => Ok(Self::BindingRevoking),
+            14 => Ok(Self::StationRpcRequest),
+            15 => Ok(Self::StationRpcResponse),
             _ => Err(ControlProtocolError::UnknownMessageType),
         }
     }
