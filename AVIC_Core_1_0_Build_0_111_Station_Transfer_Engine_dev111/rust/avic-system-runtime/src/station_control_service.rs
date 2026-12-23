@@ -1977,6 +1977,13 @@ fn run_owner(
         let command = match receiver.recv_timeout(wait) {
             Ok(command) => command,
             Err(RecvTimeoutError::Timeout) => {
+                // Lease expiry is an owner event, not something that may wait
+                // for an API stop request. Fence expired sessions before draining
+                // telemetry so no queued frame can refresh a stale Good value.
+                expire_due_worker_bindings(&mut runtime, &mut ingress, clock.now_ms(), clock.now_ns());
+                if !matches!(runtime.state(), StationRuntimeState::Running) {
+                    continue;
+                }
                 if let Some(dispatcher) = bacnet_server_dispatcher.as_mut() {
                     dispatcher.tick(&mut runtime);
                 }
@@ -2786,6 +2793,52 @@ fn pump_due_bacnet_polls(
         Err(error) => {
             eprintln!("AVIC BACnet PollList scheduler failed; faulting Station: {error:?}");
             runtime.fault_owner();
+        }
+    }
+}
+
+fn expire_due_worker_bindings(
+    runtime: &mut StationRuntime,
+    ingress: &mut WorkerIngressHub,
+    now_monotonic_ms: u64,
+    received_monotonic_ns: u64,
+) {
+    let expired = runtime
+        .control_bindings_mut()
+        .take_expired_active_bindings(now_monotonic_ms);
+    for snapshot in expired {
+        // Disable the expired session before touching point state. This keeps
+        // all later ingress checks fenced even if durable quality publication
+        // fails and forces the Station owner into Faulted.
+        if runtime
+            .control_bindings_mut()
+            .revoke(&snapshot.descriptor.session_id)
+            .is_err()
+        {
+            runtime.fault_owner();
+            return;
+        }
+        if let Some((source_id, point_ids)) =
+            ingress.worker_point_ownership(&snapshot.descriptor.worker_id)
+        {
+            if !point_ids.is_empty() {
+                let now_unix_ns = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
+                    .unwrap_or(0);
+                if runtime
+                    .mark_worker_points_comm_lost(
+                        &source_id,
+                        &point_ids,
+                        now_unix_ns,
+                        received_monotonic_ns,
+                    )
+                    .is_err()
+                {
+                    runtime.fault_owner();
+                    return;
+                }
+            }
         }
     }
 }
