@@ -3195,6 +3195,20 @@ fn run_bacnet_point_write_command_for_principal(
             .runtime_client
             .mark_bacnet_priority_uncertain(transition.token);
         return Err("station_runtime_bacnet_priority_transition_incomplete");
+    } else if transition.operation == crate::bacnet_priority::PriorityOperation::Relinquish {
+        release_confirmed_bacnet_point_owner(
+            deps,
+            request_id,
+            &principal_id,
+            station_id,
+            point_id,
+            transition.requested_priority,
+            record.prepared.artifact_generation,
+            active.epoch,
+            active.worker_id(),
+            request_id,
+            &result,
+        )?;
     }
 
     Ok(result)
