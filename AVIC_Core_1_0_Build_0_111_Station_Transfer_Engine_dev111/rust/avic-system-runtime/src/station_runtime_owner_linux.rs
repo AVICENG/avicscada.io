@@ -266,6 +266,49 @@ impl LinuxStationRuntimeOwner {
         )
     }
 
+    /// Production owner with signed Worker admission and a durable
+    /// Station-owned command-authority journal.
+    pub fn start_with_admission_and_command_authority(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+        command_authority: CommandAuthorityStore,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        Self::start_inner(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            None,
+            Some(admission_authority),
+            Some(command_authority),
+        )
+    }
+
+    /// Production BACnet owner with signed Worker admission and durable
+    /// Station command authority in the same sole owner thread.
+    pub fn start_with_bacnet_server_admission_and_command_authority(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
+        admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+        command_authority: CommandAuthorityStore,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        Self::start_inner(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            Some(dispatcher),
+            Some(admission_authority),
+            Some(command_authority),
+        )
+    }
+
     fn start_inner(
         runtime: StationRuntime,
         clock: StationMonotonicClock,
