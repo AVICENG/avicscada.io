@@ -85,6 +85,7 @@ pub enum StationRuntimeBootstrapError {
     FbdInstallRejected,
     FbdBindingRejected,
     FbdScheduleRejected,
+    StationModelRejected,
     DeploymentSignatureInvalid,
     ManifestResolveFailed(&'static str),
     ManifestSet(StationManifestSetError),
@@ -140,6 +141,9 @@ impl VerifiedStationRuntimeDeployment {
             || self.identity.project_id() != payload.project_id.as_str()
             || self.identity.station_id() != payload.station_id.as_str()
             || self.identity.generation() != payload.deployment_generation
+            || payload.station.id != payload.station_id
+            || payload.station.revision != payload.station_revision
+            || payload.station.revision == 0
         {
             return Err(StationRuntimeBootstrapError::ArtifactIdentityMismatch);
         }
@@ -163,6 +167,9 @@ impl VerifiedStationRuntimeDeployment {
 
         let mut runtime = StationRuntime::new_with_deployment_identity(self.identity)
             .map_err(|_| StationRuntimeBootstrapError::RuntimeConstructionRejected)?;
+        runtime
+            .install_station_model(payload.station.clone())
+            .map_err(|_| StationRuntimeBootstrapError::StationModelRejected)?;
         runtime
             .install_fbd_engine(engine)
             .map_err(|_| StationRuntimeBootstrapError::FbdInstallRejected)?;
