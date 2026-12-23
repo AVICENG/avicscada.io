@@ -367,10 +367,13 @@ pub struct StationRuntime {
 
 fn clamp_bacnet_server_deadline_budget_ms(
     request_budget_ms: u32,
-    outer_deadline_ns: u64,
+    rpc_deadline_ns: u64,
+    envelope_deadline_ns: u64,
     now_monotonic_ns: u64,
 ) -> u32 {
-    let remaining_budget_ms = outer_deadline_ns.saturating_sub(now_monotonic_ns) / 1_000_000;
+    let effective_deadline_ns = rpc_deadline_ns.min(envelope_deadline_ns);
+    let remaining_budget_ms =
+        effective_deadline_ns.saturating_sub(now_monotonic_ns) / 1_000_000;
     request_budget_ms.min(u32::try_from(remaining_budget_ms).unwrap_or(u32::MAX))
 }
 
@@ -1817,9 +1820,8 @@ impl StationRuntime {
                     // authenticated outer Station Control RPC deadline.
                     server_request.deadline_budget_ms = clamp_bacnet_server_deadline_budget_ms(
                         server_request.deadline_budget_ms,
-                        rpc_request
-                            .deadline_monotonic_ns
-                            .min(request.deadline_monotonic_ns),
+                        rpc_request.deadline_monotonic_ns,
+                        request.deadline_monotonic_ns,
                         now_monotonic_ns,
                     );
                     let context = self
@@ -2744,19 +2746,48 @@ mod tests {
     #[test]
     fn bacnet_server_deadline_budget_never_exceeds_outer_station_rpc_deadline() {
         assert_eq!(
-            clamp_bacnet_server_deadline_budget_ms(5_000, 3_500_000_000, 1_000_000_000),
+            clamp_bacnet_server_deadline_budget_ms(
+                5_000,
+                3_500_000_000,
+                10_000_000_000,
+                1_000_000_000
+            ),
             2_500
         );
         assert_eq!(
-            clamp_bacnet_server_deadline_budget_ms(2_000, 9_000_000_000, 1_000_000_000),
+            clamp_bacnet_server_deadline_budget_ms(
+                2_000,
+                9_000_000_000,
+                8_000_000_000,
+                1_000_000_000
+            ),
             2_000
         );
         assert_eq!(
-            clamp_bacnet_server_deadline_budget_ms(2_000, 1_000_000_000, 1_000_000_001),
+            clamp_bacnet_server_deadline_budget_ms(
+                2_000,
+                9_000_000_000,
+                2_500_000_000,
+                1_000_000_000
+            ),
+            1_500
+        );
+        assert_eq!(
+            clamp_bacnet_server_deadline_budget_ms(
+                2_000,
+                1_000_000_000,
+                1_000_000_000,
+                1_000_000_001
+            ),
             0
         );
         assert_eq!(
-            clamp_bacnet_server_deadline_budget_ms(2_000, 1_000_500_000, 1_000_000_000),
+            clamp_bacnet_server_deadline_budget_ms(
+                2_000,
+                1_000_500_000,
+                2_000_000_000,
+                1_000_000_000
+            ),
             0
         );
     }
