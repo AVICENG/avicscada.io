@@ -2227,6 +2227,7 @@ impl StationRuntime {
         worker_id: &str,
         epoch: u64,
         now_monotonic_ms: u64,
+        received_monotonic_ns: u64,
         point_id: impl Into<String>,
         point: PointValue,
     ) -> Result<(), PointPublishError> {
@@ -2244,6 +2245,9 @@ impl StationRuntime {
         let now_monotonic_ns = now_monotonic_ms
             .checked_mul(1_000_000)
             .ok_or(PointPublishError::StartupReadinessRejected)?;
+        if received_monotonic_ns == 0 || received_monotonic_ns > now_monotonic_ns {
+            return Err(PointPublishError::StartupReadinessRejected);
+        }
         if let Some(readiness) = self.startup_readiness.as_mut() {
             // Only dependencies explicitly declared by this Artifact participate.
             if readiness.dependency_readiness(&point_id).is_ok() {
@@ -2258,8 +2262,8 @@ impl StationRuntime {
                         &point_id,
                         point.generation,
                         quality,
-                        now_monotonic_ns,
-                        now_monotonic_ns,
+                        received_monotonic_ns,
+                        received_monotonic_ns,
                     )
                     .map_err(|_| PointPublishError::StartupReadinessRejected)?;
             }
@@ -2315,7 +2319,7 @@ impl StationRuntime {
         }
         self.record_point_publication(&point_id, &point)?;
         self.point_receive_monotonic_ns
-            .insert(point_id.clone(), now_monotonic_ns);
+            .insert(point_id.clone(), received_monotonic_ns);
         self.points.insert(point_id, point);
         Ok(())
     }
@@ -4300,7 +4304,7 @@ mod tests {
         good.value = Value::Bool(true);
         good.source_timestamp_ns = Some(900);
         runtime
-            .publish_point_from_binding("session-fbd", "worker-a", 7, 101, "field.binary", good)
+            .publish_point_from_binding("session-fbd", "worker-a", 7, 101, 101_000_000, "field.binary", good)
             .unwrap();
         assert_eq!(
             runtime.point_receive_monotonic_ns.get("field.binary"),
@@ -4327,7 +4331,7 @@ mod tests {
         lost.value = Value::Null;
         lost.quality = PointQuality::CommLost;
         runtime
-            .publish_point_from_binding("session-fbd", "worker-a", 7, 102, "field.binary", lost)
+            .publish_point_from_binding("session-fbd", "worker-a", 7, 102, 102_000_000, "field.binary", lost)
             .unwrap();
         runtime.execute_fbd_tick(1_100).unwrap();
         let output = runtime.point_snapshot("logic.inverted").unwrap();
@@ -4414,6 +4418,7 @@ mod tests {
                 "worker-a",
                 7,
                 101,
+                101_000_000,
                 "space.temp",
                 point(42, 1)
             ),
@@ -4431,7 +4436,7 @@ mod tests {
             Err(PointPublishError::SessionNotAdmitted)
         );
         runtime
-            .publish_point_from_binding("session-7", "worker-a", 7, 101, "space.temp", point(42, 1))
+            .publish_point_from_binding("session-7", "worker-a", 7, 101, 101_000_000, "space.temp", point(42, 1))
             .unwrap();
         assert_eq!(runtime.point_snapshot("space.temp").unwrap().generation, 42);
     }
@@ -4552,6 +4557,7 @@ mod tests {
                 "worker-a",
                 7,
                 102,
+                102_000_000,
                 "space.temp",
                 point(42, 2),
             )
