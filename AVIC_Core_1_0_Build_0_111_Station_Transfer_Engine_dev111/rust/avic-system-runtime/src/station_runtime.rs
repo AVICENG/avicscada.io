@@ -2975,6 +2975,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn station_command_snapshot_cannot_redirect_proxy_or_write_array_element() {
+        let snapshot = StationPointCommandSnapshot {
+            point_id: "ahu.supply_fan.enable".into(),
+            point_revision: 3,
+            generation: 9,
+            proxy: BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 1,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            },
+            contract: PointContract {
+                data_type: crate::command_admission::PointDataType::Boolean,
+                writable: true,
+                quality_good: true,
+                fresh: true,
+                interlocks_permissive: false,
+                minimum: None,
+                maximum: None,
+            },
+        };
+        assert!(snapshot.matches_bacnet_target(1001, 1, 1, 85, 16));
+        assert!(!snapshot.matches_bacnet_target(1002, 1, 1, 85, 16));
+        assert!(!snapshot.matches_bacnet_target(1001, 1, 2, 85, 16));
+        assert!(!snapshot.matches_bacnet_target(1001, 1, 1, 85, 8));
+        let mut array_proxy = snapshot;
+        array_proxy.proxy.array_index = Some(1);
+        assert!(!array_proxy.matches_bacnet_target(1001, 1, 1, 85, 16));
+    }
+
+    #[test]
     fn bacnet_server_deadline_budget_never_exceeds_outer_station_rpc_deadline() {
         assert_eq!(
             clamp_bacnet_server_deadline_budget_ms(
