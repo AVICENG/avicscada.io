@@ -751,6 +751,9 @@ pub trait StationRuntimeControlClient: Send + Sync {
     fn bacnet_rpm_capability(&self, _network_number: u16, _device_instance: u32, _advertised_max_apdu: u32) -> Result<NiagaraRpmCapability, &'static str> {
         Err("station_runtime_bacnet_rpm_capability_not_implemented")
     }
+    fn update_bacnet_rpm_remote_max_apdu(&self, _network_number: u16, _device_instance: u32, _remote_max_apdu: u32) -> Result<(), &'static str> {
+        Err("station_runtime_bacnet_rpm_remote_apdu_not_implemented")
+    }
     fn record_bacnet_rpm_reject(&self, _network_number: u16, _device_instance: u32, _reject: NiagaraRpmReject) -> Result<NiagaraRpmRecovery, &'static str> {
         Err("station_runtime_bacnet_rpm_reject_not_implemented")
     }
@@ -4456,6 +4459,13 @@ pub(crate) fn dispatch_bacnet_poll_list(
         supervisor, table, &installation_id, &project_id, &station_id,
         &driver_instance_id, list.device_instance, &items, capability.enabled, capability.max_apdu,
     )?;
+    if let Some(remote_max_apdu) = first.get("remote_max_apdu").and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok())
+    {
+        runtime.update_bacnet_rpm_remote_max_apdu(
+            list.network_number, list.device_instance, remote_max_apdu,
+        )?;
+    }
     let result = if capability.enabled && bacnet_rpm_unrecognized_service(&first) {
         runtime.record_bacnet_rpm_reject(
             list.network_number, list.device_instance, NiagaraRpmReject::UnrecognizedService,
