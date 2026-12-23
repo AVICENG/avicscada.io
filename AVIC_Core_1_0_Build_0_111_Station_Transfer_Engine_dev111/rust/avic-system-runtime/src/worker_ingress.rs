@@ -69,6 +69,7 @@ pub struct WorkerPoint {
 pub struct TrustedWorkerIngressBinding {
     worker_id: String,
     session_id: String,
+    lease_id: String,
     generation: u64,
     epoch: u64,
     process_identity: ProcessIdentity,
@@ -91,6 +92,7 @@ impl TrustedWorkerIngressBinding {
         Some(Self {
             worker_id: snapshot.descriptor.worker_id.clone(),
             session_id: snapshot.descriptor.session_id.clone(),
+            lease_id: snapshot.descriptor.lease_id.clone(),
             generation: snapshot.descriptor.generation,
             epoch: snapshot.descriptor.epoch,
             process_identity,
@@ -103,6 +105,9 @@ impl TrustedWorkerIngressBinding {
     }
     pub fn session_id(&self) -> &str {
         &self.session_id
+    }
+    pub fn lease_id(&self) -> &str {
+        &self.lease_id
     }
     pub fn generation(&self) -> u64 {
         self.generation
@@ -958,6 +963,7 @@ mod tests {
             generation: descriptor.generation,
             epoch: descriptor.epoch,
             session_id: descriptor.session_id.clone(),
+            lease_id: descriptor.lease_id.clone(),
             control_revision: descriptor.control_revision,
             protocol_version: descriptor.protocol_version,
         };
