@@ -2962,6 +2962,12 @@ fn apply_host_bacnet_write_readback(
     if let Some(previous_priority) = relinquished_priority {
         object.priority_array[usize::from(previous_priority - 1)] = BacnetServerValue::Null;
     }
+    if object.present_value != readback {
+        object.value_revision = object
+            .value_revision
+            .checked_add(1)
+            .ok_or_else(|| "bacnet_server_value_revision_exhausted".to_owned())?;
+    }
     object.present_value = readback.clone();
     event.resulting_value = readback;
     event.resulting_revision = object.value_revision;
