@@ -1811,6 +1811,11 @@ impl TransactionalEngineeringStore {
                 "BACnet Server Device instance cannot change during WriteProperty".into(),
             ));
         }
+        if candidate.device_instance != previous.device_instance {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server WriteProperty cannot change the local Device Instance".into(),
+            ));
+        }
         let record = BacnetServerWriteAuditRecord {
             request_id: request_id.to_owned(),
             principal_id: principal_id.to_owned(),
@@ -5340,6 +5345,30 @@ mod tests {
             resulting_value: outcome.present_value.clone(),
             resulting_revision: outcome.value_revision,
         };
+        // Simulate a concurrent Station transaction that changes device
+        // metadata after this APDU was staged but before its durable commit.
+        let mut concurrent_device = store.load_bacnet_server_projection("s").unwrap().unwrap();
+        concurrent_device.object_name = "AVIC-Station-Renamed".into();
+        let current = store.inner.load_current().unwrap();
+        let projection_id = format!("bacnet-server-projection.{}", hex_id("s"));
+        let mut resources = current.resources.iter().map(|(resource_id, resource)| {
+            ResourceSnapshot {
+                resource_id: resource_id.clone(),
+                revision: resource.revision,
+                bytes: resource.bytes.clone(),
+            }
+        }).collect::<Vec<_>>();
+        let projection = resources.iter_mut()
+            .find(|resource| resource.resource_id == projection_id)
+            .unwrap();
+        projection.revision += 1;
+        projection.bytes = serde_json::to_vec(&concurrent_device).unwrap();
+        store.inner.commit(
+            "concurrent-device-metadata-0001",
+            Some(&current.transaction_id),
+            resources,
+        ).unwrap();
+
         let committed = store.commit_bacnet_server_write(
             "rpc-write-0001", 2, "s", "engineer", 7, "192.0.2.1:47808",
             &candidate, std::slice::from_ref(&event),
@@ -5347,6 +5376,7 @@ mod tests {
         assert_eq!(committed.transaction_id, "bws-7270632d77726974652d30303031");
         assert_eq!(store.load_current_station_generation().unwrap(), Some(2));
         let projection = store.load_bacnet_server_projection("s").unwrap().unwrap();
+        assert_eq!(projection.object_name, "AVIC-Station-Renamed");
         assert_eq!(projection.export_table.get(object).unwrap().present_value, BacnetServerValue::Real(22.0));
         let audit = store.load_bacnet_server_write_audit("s").unwrap();
         assert_eq!(audit.len(), 1);
