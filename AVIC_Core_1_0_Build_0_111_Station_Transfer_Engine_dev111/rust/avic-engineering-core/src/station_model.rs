@@ -1877,12 +1877,27 @@ mod tests {
         target.access = PointAccess::ReadWrite;
         target.bacnet_proxy.as_mut().unwrap().object_instance = 2;
         station.points.push(target);
+        let mut safety_input = station.points[0].clone();
+        safety_input.id = "safety_chain_ok".into();
+        safety_input.name = "Safety Chain OK".into();
+        safety_input.value_type.scalar = ScalarType::Bool;
+        safety_input.value_type.dimension = UnitDimension::Dimensionless;
+        safety_input.value_type.unit_code = "none".into();
+        safety_input.bacnet_proxy = None;
+        safety_input.quality_semantics = QualitySemantics::ReportedBySource;
+        safety_input.owner = PointOwner::Physical {
+            network_id: "network-a".into(),
+            driver_id: "driver-a".into(),
+            device_id: "device-a".into(),
+            source_binding: "binary-input:2/present-value".into(),
+        };
+        station.points.push(safety_input);
         station.interlocks.push(StationInterlock {
             id: "supply_fan_safety".into(),
             target_point_id: "supply_fan_enable".into(),
             max_age_ms: 500,
             conditions: vec![StationInterlockCondition {
-                point_id: "point-virtual".into(),
+                point_id: "safety_chain_ok".into(),
                 expected: true,
             }],
         });
