@@ -75,7 +75,7 @@ impl BacnetOwnerReadbackProof {
   if !CommandAuthorityStore::valid(&point_id)
    || !CommandAuthorityStore::valid(&owner_command_id)
    || !CommandAuthorityStore::valid(&readback_command_id)
-   || !CommandAuthorityStore::valid(&worker_id) || generation == 0 || fencing_epoch == 0
+   || !CommandAuthorityStore::valid(&worker_id) || readback_command_id == owner_command_id || generation == 0 || fencing_epoch == 0
    || !(1..=16).contains(&priority_slot) || !slot_is_null
    || readback_sequence == 0 || observed_at_ns == 0 {
    return Err(AuthorityError::InvalidOwner);
@@ -579,10 +579,21 @@ fn station_restart_requires_current_fence_and_null_priority_array_readback_to_re
   let replacement=PointCommandOwner{command_id:"cmd2".into(),..owner.clone()};
   assert_eq!(s.acquire_owner(replacement,4, |_|Ok(())),Err(AuthorityError::OwnerConflict));
   assert_eq!(s.release_owner("pt1","cmd1", |_|Ok(())),Err(AuthorityError::Fenced));
+  assert_eq!(
+   BacnetOwnerReadbackProof::from_verified_worker_readback(
+    "pt1".into(),"cmd1".into(),"relinquish-1".into(),"worker-1".into(),2,s.fencing_epoch(),8,false,1,5
+   ),
+   Err(AuthorityError::InvalidOwner),
+   "a non-NULL Priority_Array slot can never authorize release"
+  );
   let bad= BacnetOwnerReadbackProof::from_verified_worker_readback(
    "pt1".into(),"cmd1".into(),"relinquish-1".into(),"worker-1".into(),2,s.fencing_epoch(),7,true,1,5
   ).unwrap();
   assert_eq!(s.release_owner_after_readback(bad, |_,_|Ok(())),Err(AuthorityError::OwnerConflict));
+  let stale= BacnetOwnerReadbackProof::from_verified_worker_readback(
+   "pt1".into(),"cmd1".into(),"relinquish-2".into(),"worker-1".into(),2,s.fencing_epoch().saturating_sub(1),8,true,2,6
+  ).unwrap();
+  assert_eq!(s.release_owner_after_readback(stale, |_,_|Ok(())),Err(AuthorityError::Fenced));
   let proof=BacnetOwnerReadbackProof::from_verified_worker_readback(
    "pt1".into(),"cmd1".into(),"relinquish-2".into(),"worker-1".into(),2,s.fencing_epoch(),8,true,2,6
   ).unwrap();
