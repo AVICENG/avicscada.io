@@ -488,4 +488,51 @@ fn write_lease_can_resolve_its_owned_slot_for_relinquish_without_new_priority_gr
  assert_eq!(owner.priority,8);
  assert!(relinquish.lease.as_ref().unwrap().allowed_bacnet_priorities.contains(&8));
 }
+
+#[test]
+fn point_owner_pre_dispatch_rollback_restores_previous_owner_atomically_and_durably() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let previous;
+ let replacement;
+ {
+  let mut store=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+  let epoch=store.fencing_epoch();
+  store.grant(lease(epoch),1, |_|Ok(())).unwrap();
+  previous=PointCommandOwner{
+   point_id:"pt1".into(),command_id:"cmd-before".into(),lease_id:"l1".into(),
+   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into(),
+  };
+  replacement=PointCommandOwner{command_id:"cmd-rejected".into(),..previous.clone()};
+  store.acquire_owner(previous.clone(),2, |_|Ok(())).unwrap();
+  store.transfer_owner(&previous,replacement.clone(),3, |_,_|Ok(())).unwrap();
+
+  // An audit failure must leave the replacement owner intact.
+  assert_eq!(
+   store.transfer_owner(&replacement,previous.clone(),4, |_,_|Err(())),
+   Err(AuthorityError::AuditRejected)
+  );
+  assert_eq!(store.owner("pt1"),Some(&replacement));
+
+  // A stale caller cannot roll back a concurrently changed owner.
+  let mut audit_called=false;
+  assert_eq!(
+   store.transfer_owner(&previous,replacement.clone(),4, |_,_|{audit_called=true;Ok(())}),
+   Err(AuthorityError::OwnerConflict)
+  );
+  assert!(!audit_called);
+  assert_eq!(store.owner("pt1"),Some(&replacement));
+
+  // The actual rollback is one audited reverse Transfer WAL event.
+  store.transfer_owner(&replacement,previous.clone(),5, |old,restored| {
+   assert_eq!(old,&replacement);
+   assert_eq!(restored,&previous);
+   Ok(())
+  }).unwrap();
+  assert_eq!(store.owner("pt1"),Some(&previous));
+ }
+ let reopened=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ assert_eq!(reopened.owner("pt1"),Some(&previous));
+}
+
 }
