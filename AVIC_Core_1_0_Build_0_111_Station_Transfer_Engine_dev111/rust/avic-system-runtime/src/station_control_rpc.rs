@@ -75,7 +75,6 @@ pub struct StationControlRpcResponse {
     pub body: Vec<u8>,
 }
 
-
 /// Remote registration request. Worker identity is deliberately absent:
 /// Station derives it from the mutually authenticated session context.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
