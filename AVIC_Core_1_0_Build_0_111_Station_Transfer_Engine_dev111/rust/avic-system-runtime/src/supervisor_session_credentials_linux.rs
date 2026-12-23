@@ -48,14 +48,21 @@ fn build_linux_station_control_credential_provider(
 pub fn current_linux_process_start_token() -> io::Result<u64> {
     let stat = std::fs::read_to_string(format!("/proc/{}/stat", std::process::id()))?;
     let close = stat.rfind(')').ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "process stat record is malformed")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "process stat record is malformed",
+        )
     })?;
     let token = stat[close + 1..]
         .split_whitespace()
         .nth(19)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "process start token is missing"))?
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "process start token is missing")
+        })?
         .parse::<u64>()
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "process start token is invalid"))?;
+        .map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "process start token is invalid")
+        })?;
     if token == 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
