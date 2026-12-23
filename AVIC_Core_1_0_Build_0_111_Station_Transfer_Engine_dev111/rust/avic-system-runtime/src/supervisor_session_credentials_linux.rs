@@ -141,6 +141,7 @@ pub fn start_linux_station_runtime_host_composition(
 /// dispatcher. The caller supplies the canonical Station device model and
 /// live authority callbacks; this function installs them on the Station owner
 /// thread before any Worker endpoint can be armed.
+#[allow(clippy::too_many_arguments)]
 pub fn start_linux_station_runtime_host_composition_with_bacnet_server(
     runtime: crate::station_runtime::StationRuntime,
     clock: crate::station_control_service::StationMonotonicClock,
@@ -166,6 +167,7 @@ pub fn start_linux_station_runtime_host_composition_with_bacnet_server(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_linux_station_runtime_host_composition_inner(
     runtime: crate::station_runtime::StationRuntime,
     clock: crate::station_control_service::StationMonotonicClock,
