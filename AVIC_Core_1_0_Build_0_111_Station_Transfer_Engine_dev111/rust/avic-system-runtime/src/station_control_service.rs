@@ -2252,12 +2252,25 @@ fn run_owner(
                 response,
             } => {
                 let now_monotonic_ms = clock.now_ms();
-                let result = runtime.apply_supervisor_control_frame_with_reply(
-                    &session_id,
-                    &frame,
-                    now_monotonic_ms,
-                    DEFAULT_CONTROL_REPLY_TTL_NS,
-                );
+                let result = runtime
+                    .apply_supervisor_control_frame_with_reply_and_bacnet_server_dispatcher(
+                        &session_id,
+                        &frame,
+                        now_monotonic_ms,
+                        DEFAULT_CONTROL_REPLY_TTL_NS,
+                        |runtime, request, binding| match bacnet_server_dispatcher.as_mut() {
+                            Some(dispatcher) => dispatcher.dispatch(runtime, request, binding),
+                            None => BacnetServerRpcResponse {
+                                schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+                                rpc_id: request.rpc_id.clone(),
+                                invoke_id: request.invoke_id,
+                                service: request.service,
+                                station_generation: request.station_generation,
+                                worker_epoch: request.worker_epoch,
+                                outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
+                            },
+                        },
+                    );
                 let _ = response.send(result);
             }
             #[cfg(test)]
