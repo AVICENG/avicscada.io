@@ -8171,7 +8171,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 start_token: 99,
                 executable_sha256: "ab".repeat(32),
             }),
-            lease_deadline_ms: Some(10_000),
+            lease_deadline_ms: Some(clock.now_ms().saturating_add(10_000)),
             lease_revision: 1,
             authenticated_key_id: Some("service-key-v1".into()),
             authenticated_transcript_sha256: Some([0x22; 32]),
@@ -8184,7 +8184,10 @@ pub(crate) mod provisioning_fault_injection_tests {
             .unwrap();
         let calls_snapshot = calls.lock().unwrap();
         assert_eq!(calls_snapshot.create, 1);
-        assert!(calls_snapshot.last_now_ms.is_some_and(|now| now < 10_000));
+        assert!(calls_snapshot.last_now_ms.is_some_and(|now| {
+            now >= clock.now_ms().saturating_sub(1_000)
+                && now <= clock.now_ms().saturating_add(1_000)
+        }));
         drop(calls_snapshot);
 
         adapter.cleanup(&prepared.spec.id).unwrap();
