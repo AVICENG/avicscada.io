@@ -3725,6 +3725,13 @@ impl StationHistorySampleWriter {
             options.custom_flags(0x0020_0000);
         }
         let mut file = options.open(path)?;
+        let opened_metadata = file.metadata()?;
+        if !opened_metadata.is_file() || opened_metadata.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station History archive handle is not a regular file",
+            ));
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::{MetadataExt, PermissionsExt};
