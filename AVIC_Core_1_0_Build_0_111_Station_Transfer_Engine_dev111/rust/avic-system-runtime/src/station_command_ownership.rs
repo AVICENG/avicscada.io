@@ -92,12 +92,12 @@ impl StationCommandSourceRegistry {
             .all(|source| self.registered_sources.get(source).is_some_and(|ids| !ids.is_empty()))
     }
 
-    /// The currently implemented physical command ingress is the authenticated
-    /// Operator Host Control path. Other source classes must still register
-    /// explicitly before they can acquire ownership, but their future adapters
-    /// do not block this already-authenticated path merely by being absent.
+    /// A physical write is admissible only when every Station command source
+    /// has registered its trusted adapter. Authentication of the Operator
+    /// alone is insufficient: an unregistered Safety/FBD/Schedule source could
+    /// otherwise be bypassed by an Operator write.
     pub fn ready_for_operator_write(&self) -> bool {
-        self.has_source(StationCommandSource::Operator)
+        self.ready() && self.has_source(StationCommandSource::Operator)
     }
 
     pub fn has_source(&self, source: StationCommandSource) -> bool {
@@ -180,24 +180,23 @@ mod tests {
     }
 
     #[test]
-    fn current_operator_write_ingress_can_be_ready_without_claiming_unwired_sources() {
+    fn operator_write_is_blocked_until_every_station_source_is_registered() {
         let mut registry = StationCommandSourceRegistry::new(7, 3).unwrap();
         registry.register_source(StationCommandSource::Operator, "*".into()).unwrap();
 
-        assert!(registry.ready_for_operator_write());
+        assert!(!registry.ready_for_operator_write());
         assert!(!registry.ready());
         assert_eq!(
             registry.priority_for(StationCommandSource::Operator, "authenticated-user-7"),
             Ok(CommandPriority::Operator)
         );
-        assert_eq!(
-            registry.priority_for(StationCommandSource::Fbd, "fbd-scheduler"),
-            Err(StationCommandSourceError::SourceNotRegistered)
-        );
-        assert_eq!(
-            registry.priority_for(StationCommandSource::Safety, "safety-engine"),
-            Err(StationCommandSourceError::SourceNotRegistered)
-        );
+        for source in StationCommandSource::REQUIRED {
+            if !registry.has_source(source) {
+                let id = if source == StationCommandSource::Operator { "*" } else { "trusted-source" };
+                registry.register_source(source, id.into()).unwrap();
+            }
+        }
+        assert!(registry.ready_for_operator_write());
     }
 
     #[test]
