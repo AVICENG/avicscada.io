@@ -361,7 +361,7 @@ pub struct StationRuntime {
     /// Durable command ID/correlation reservations; owned by this Station Runtime.
     command_ledger: Option<CommandLedgerStore>,
     /// Generic Station command arbitration; separate from BACnet Priority_Array ownership.
-    station_command_ownership: Option<crate::station_command_ownership::StationCommandOwnership>,
+    station_command_ownership: Option<crate::station_command_ownership::StationCommandSourceRegistry>,
     /// Station-owned BACnet lastWriteLevel transition state and durable journal.
     bacnet_priority: BacnetPriorityOwnership,
     bacnet_priority_store: Option<BacnetPriorityJournalStore>,
@@ -3077,20 +3077,17 @@ impl StationRuntime {
         })
     }
 
-    /// Build an owner-consistent BACnet command contract from the signed Station
-    /// model and current Point Runtime value. Interlock permission is evaluated
-    /// only here, by the sole Station Runtime owner.
-    /// Install the durable Station fencing epoch before any command source is admitted.
-    /// The epoch must come from the Station-owned command authority journal.
+    /// Install the Station command-source registry before Runtime activation.
+    /// Durable leases and point owners remain exclusively in CommandAuthorityStore.
     pub fn install_station_command_ownership(
         &mut self,
         fencing_epoch: u64,
-    ) -> Result<(), crate::station_command_ownership::StationCommandOwnershipError> {
+    ) -> Result<(), crate::station_command_ownership::StationCommandSourceError> {
         if self.state != StationRuntimeState::Prepared || self.station_command_ownership.is_some() {
-            return Err(crate::station_command_ownership::StationCommandOwnershipError::InvalidConfiguration);
+            return Err(crate::station_command_ownership::StationCommandSourceError::InvalidConfiguration);
         }
         self.station_command_ownership = Some(
-            crate::station_command_ownership::StationCommandOwnership::new(self.generation, fencing_epoch)?
+            crate::station_command_ownership::StationCommandSourceRegistry::new(self.generation, fencing_epoch)?
         );
         Ok(())
     }
@@ -3101,62 +3098,34 @@ impl StationRuntime {
         &mut self,
         source: crate::station_command_ownership::StationCommandSource,
         source_id: String,
-    ) -> Result<(), crate::station_command_ownership::StationCommandOwnershipError> {
+    ) -> Result<(), crate::station_command_ownership::StationCommandSourceError> {
         self.station_command_ownership
             .as_mut()
-            .ok_or(crate::station_command_ownership::StationCommandOwnershipError::InvalidConfiguration)?
+            .ok_or(crate::station_command_ownership::StationCommandSourceError::InvalidConfiguration)?
             .register_source(source, source_id)
     }
 
-    /// Return the only authoritative generic ARB view. Missing/incomplete source
-    /// registration is an error and must be treated as command denial.
-    pub fn station_command_arbitration_snapshot(
+    pub fn station_command_sources_ready(&self) -> bool {
+        self.station_command_ownership.as_ref().is_some_and(|registry| {
+            registry.ready() && registry.matches_fence(self.generation, self.command_authority_fencing_epoch())
+        })
+    }
+
+    pub fn station_command_source_priority(
         &self,
-        point_id: &str,
-        now_ns: u64,
-    ) -> Result<crate::command_admission::ArbitrationSnapshot, crate::station_command_ownership::StationCommandOwnershipError> {
-        if self.state != StationRuntimeState::Running {
-            return Err(crate::station_command_ownership::StationCommandOwnershipError::InvalidConfiguration);
-        }
+        source: crate::station_command_ownership::StationCommandSource,
+        source_id: &str,
+    ) -> Result<crate::command_authority::CommandPriority, crate::station_command_ownership::StationCommandSourceError> {
         self.station_command_ownership
             .as_ref()
-            .ok_or(crate::station_command_ownership::StationCommandOwnershipError::InvalidConfiguration)?
-            .arbitration_snapshot(point_id, now_ns)
+            .ok_or(crate::station_command_ownership::StationCommandSourceError::InvalidConfiguration)?
+            .priority_for(source, source_id)
     }
 
-    /// Acquire/transfer/release are exposed only on the mutable Station Runtime
-    /// owner. Callers must append the required audit event before each mutation.
-    pub fn acquire_station_command_owner(
-        &mut self,
-        owner: crate::station_command_ownership::StationCommandOwner,
-        now_ns: u64,
-    ) -> Result<(), crate::station_command_ownership::StationCommandOwnershipError> {
-        self.station_command_ownership
-            .as_mut()
-            .ok_or(crate::station_command_ownership::StationCommandOwnershipError::InvalidConfiguration)?
-            .acquire(owner, now_ns)
-    }
-
-    pub fn transfer_station_command_owner(
-        &mut self,
-        previous: &crate::station_command_ownership::StationCommandOwner,
-        next: crate::station_command_ownership::StationCommandOwner,
-        now_ns: u64,
-    ) -> Result<(), crate::station_command_ownership::StationCommandOwnershipError> {
-        self.station_command_ownership
-            .as_mut()
-            .ok_or(crate::station_command_ownership::StationCommandOwnershipError::InvalidConfiguration)?
-            .transfer(previous, next, now_ns)
-    }
-
-    pub fn release_station_command_owner(
-        &mut self,
-        expected: &crate::station_command_ownership::StationCommandOwner,
-    ) -> Result<(), crate::station_command_ownership::StationCommandOwnershipError> {
-        self.station_command_ownership
-            .as_mut()
-            .ok_or(crate::station_command_ownership::StationCommandOwnershipError::InvalidConfiguration)?
-            .release(expected)
+    /// Registry fencing is checked against the live durable command-authority epoch
+    /// by Station Control Owner before it constructs an ARB snapshot.
+    fn command_authority_fencing_epoch(&self) -> u64 {
+        self.station_command_ownership.as_ref().map_or(0, |registry| registry.fencing_epoch())
     }
 
     pub fn bacnet_point_command_snapshot(
