@@ -10360,7 +10360,7 @@ mod real_http_e2e {
             ["site-a".to_owned()],
             [("site-a".to_owned(), "station-a".to_owned())],
         );
-        let response = app.layer(Extension(principal)).oneshot(
+        let response = app.clone().layer(Extension(principal)).oneshot(
             HttpRequest::builder()
                 .method("POST")
                 .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/points/learn")
