@@ -2249,6 +2249,33 @@ mod tests {
     }
 
     #[test]
+    fn point_publication_events_preserve_every_intermediate_value_and_detect_expired_cursor() {
+        let mut runtime = StationRuntime::new("station-history-events", 1).unwrap();
+        let make_point = |sequence, value| PointValue {
+            value: Value::from(value),
+            quality: PointQuality::Good,
+            source_timestamp_ns: Some(sequence * 10),
+            receive_timestamp_ns: sequence * 10 + 1,
+            server_timestamp_ns: sequence * 10 + 2,
+            source_id: "worker-test".into(),
+            generation: 1,
+            sequence,
+            status_flags: 0,
+            schema_version: POINT_VALUE_SCHEMA_VERSION,
+        };
+        runtime.record_point_publication("zone.temperature", &make_point(1, 20));
+        runtime.record_point_publication("zone.temperature", &make_point(2, 21));
+        runtime.record_point_publication("zone.temperature", &make_point(3, 22));
+
+        let events = runtime.point_publications_since(0, 10).unwrap();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events.iter().map(|event| event.point.sequence).collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert_eq!(events.iter().map(|event| event.point.value.as_i64().unwrap()).collect::<Vec<_>>(), vec![20, 21, 22]);
+        assert!(runtime.point_publications_since(3, 10).unwrap().is_empty());
+        assert!(runtime.point_publications_since(0, 0).is_none());
+    }
+
+    #[test]
     fn station_cov_journal_recovers_subscription_baseline_and_in_flight_delivery() {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
