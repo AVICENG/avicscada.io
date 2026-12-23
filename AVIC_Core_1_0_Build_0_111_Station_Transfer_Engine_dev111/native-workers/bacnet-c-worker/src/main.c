@@ -3172,7 +3172,7 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         !json_is_boolean(use_rpm_json) ||
         (max_apdu_json && (!json_is_integer(max_apdu_json) ||
             (max_apdu_value = json_integer_value(max_apdu_json)) < 50 ||
-            max_apdu_value > UINT16_MAX)) ||
+            (uint64_t)max_apdu_value > UINT16_MAX)) ||
         !json_is_array(items) || json_array_size(items) == 0u ||
         json_array_size(items) > BACNET_RPM_MAX_SPECS) {
         *kind = "poll_batch_error";
