@@ -318,6 +318,7 @@ pub struct StationRuntime {
     points: BTreeMap<String, PointValue>,
     /// Runtime-owner event stream. Overflow is detected by cursor readers; events are never silently skipped.
     point_publication_sequence: u64,
+    point_publication_start_cursor: u64,
     point_publications: VecDeque<PointPublicationEvent>,
     /// Runtime-owned binding admission state; Supervisor owns process lifecycle.
     control_bindings: ControlBindingRegistry,
@@ -378,6 +379,10 @@ impl StationRuntime {
         if generation == 0 {
             return Err(RuntimeTransitionError::InvalidGeneration);
         }
+        let point_publication_start_cursor = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
+            .unwrap_or(1);
         Ok(Self {
             command_ledger: None,
             bacnet_priority: BacnetPriorityOwnership::default(),
@@ -387,10 +392,8 @@ impl StationRuntime {
             deployment_identity: None,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
-            point_publication_sequence: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
-                .unwrap_or(1),
+            point_publication_sequence: point_publication_start_cursor,
+            point_publication_start_cursor,
             point_publications: VecDeque::new(),
             control_bindings: ControlBindingRegistry::new(),
             startup_readiness: None,
@@ -1687,13 +1690,18 @@ impl StationRuntime {
         if limit == 0 || limit > 4096 {
             return None;
         }
+        let effective_cursor = if after_event_id == 0 {
+            self.point_publication_start_cursor
+        } else {
+            after_event_id
+        };
         if let Some(first) = self.point_publications.front() {
-            if after_event_id != 0 && after_event_id.saturating_add(1) < first.event_id {
+            if effective_cursor.saturating_add(1) < first.event_id {
                 return None;
             }
         }
         Some(self.point_publications.iter()
-            .filter(|event| event.event_id > after_event_id)
+            .filter(|event| event.event_id > effective_cursor)
             .take(limit)
             .cloned()
             .collect())
