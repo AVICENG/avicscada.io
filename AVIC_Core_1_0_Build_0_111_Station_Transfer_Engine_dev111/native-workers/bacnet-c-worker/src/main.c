@@ -3141,7 +3141,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
 
 static int valid_poll_batch_keys(json_t *payload) {
     static const char *const allowed[] = {
-        "device_instance", "items", "use_rpm", "timeout_ms"
+        "device_instance", "items", "use_rpm", "timeout_ms", "max_apdu"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -3159,9 +3159,10 @@ static int valid_poll_batch_item(json_t *item) {
  * transport strategy and returns one correlated result per requested point. */
 static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
 {
-    json_int_t device_value, timeout_value;
+    json_int_t device_value, timeout_value, max_apdu_value = 0;
     json_t *items = json_object_get(payload, "items");
     json_t *use_rpm_json = json_object_get(payload, "use_rpm");
+    json_t *max_apdu_json = json_object_get(payload, "max_apdu");
     if (!valid_poll_batch_keys(payload) ||
         !intval(payload, "device_instance", &device_value) ||
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
@@ -3169,6 +3170,9 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         timeout_value < 100 || timeout_value > 30000 ||
         (unsigned)timeout_value != w->timeout_ms ||
         !json_is_boolean(use_rpm_json) ||
+        (max_apdu_json && (!json_is_integer(max_apdu_json) ||
+            (max_apdu_value = json_integer_value(max_apdu_json)) < 50 ||
+            max_apdu_value > UINT16_MAX)) ||
         !json_is_array(items) || json_array_size(items) == 0u ||
         json_array_size(items) > BACNET_RPM_MAX_SPECS) {
         *kind = "poll_batch_error";
@@ -3192,6 +3196,13 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         return error_payload("DEVICE_NOT_UNIQUE",
             "PollList requires a discovered device with a unique source address and APDU");
     }
+
+    // Station supplies the per-device adaptive ceiling. Clamp it to the
+    // remote I-Am maximum already held by this Worker; never enlarge the peer's APDU.
+    discovery_entry_t effective_entry = *entry;
+    if (max_apdu_json && (unsigned)max_apdu_value < effective_entry.max_apdu)
+        effective_entry.max_apdu = (unsigned)max_apdu_value;
+    const discovery_entry_t *poll_entry = &effective_entry;
 
     size_t count = json_array_size(items);
     for (size_t i = 0; i < count; ++i) {
@@ -3229,7 +3240,7 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
     if (use_rpm) {
         rpm_last_state = 0;
         rpm_last_error_class = rpm_last_error_code = rpm_last_abort_reason = rpm_last_reject_reason = 0u;
-        rows = read_object_values_rpm_group(entry, items, 0u,
+        rows = read_object_values_rpm_group(poll_entry, items, 0u,
             (unsigned)count, (unsigned)timeout_value, 3);
         if (!rows) {
             json_t *failure = json_pack("{s:s,s:i,s:i,s:i,s:i,s:i}",
@@ -3285,7 +3296,7 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         } else {
             uint8_t raw[MAX_VALUE_BYTES];
             size_t length = 0u;
-            if (read_object_property_raw(entry, (uint32_t)type, (uint32_t)instance,
+            if (read_object_property_raw(poll_entry, (uint32_t)type, (uint32_t)instance,
                     (uint32_t)property, (BACNET_ARRAY_INDEX)(uint32_t)array_index,
                     (unsigned)timeout_value, raw, sizeof(raw), &length)) {
                 typed = avic_bacnet_decode_application_value_or_sequence(raw, length);
