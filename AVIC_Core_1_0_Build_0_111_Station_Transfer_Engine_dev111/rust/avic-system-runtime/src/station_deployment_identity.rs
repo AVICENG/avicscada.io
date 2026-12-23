@@ -149,7 +149,13 @@ mod tests {
                 "project-a",
                 station,
                 7,
-                [("bacnet-1", "manifest-a", hash, "source-a", points.as_slice())],
+                [(
+                    "bacnet-1",
+                    "manifest-a",
+                    hash,
+                    "source-a",
+                    points.as_slice(),
+                )],
                 1,
                 2,
             )
@@ -159,10 +165,7 @@ mod tests {
             identity.worker_point_allowlist("bacnet-1"),
             Some(("source-a", points.as_slice()))
         );
-        assert_ne!(
-            identity,
-            make(&"b".repeat(64), "station-a")
-        );
+        assert_ne!(identity, make(&"b".repeat(64), "station-a"));
         assert_ne!(
             make(&"a".repeat(64), "station-a"),
             make(&"a".repeat(64), "station-b")
