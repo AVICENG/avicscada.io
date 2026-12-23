@@ -854,7 +854,7 @@ impl HostInstanceTable {
                     Some(value) => value
                         .as_u64()
                         .and_then(|index| u32::try_from(index).ok())
-                        .filter(|index| *index != u32::MAX)
+                        .filter(|index| (1..=4_194_303).contains(index))
                         .ok_or("bacnet_poll_manifest_array_index_invalid")?,
                 };
                 let object_type = binding
@@ -1350,8 +1350,8 @@ mod tests {
                     point_ids: vec![
                         "ahu.supply_temp".into(),
                         "ahu.schedule_day_2".into(),
-                        "ahu.schedule_array_length".into(),
-                        "ahu.invalid_array_index".into(),
+                        "ahu.invalid_array_index_zero".into(),
+                        "ahu.invalid_array_index_sentinel".into(),
                     ],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
@@ -1878,7 +1878,7 @@ mod tests {
                 "array_index": 2
             },
             {
-                "point_id": "ahu.schedule_array_length",
+                "point_id": "ahu.invalid_array_index_zero",
                 "device_instance": 1001,
                 "object_type": 17,
                 "object_instance": 4,
@@ -1886,7 +1886,7 @@ mod tests {
                 "array_index": 0
             },
             {
-                "point_id": "ahu.invalid_array_index",
+                "point_id": "ahu.invalid_array_index_sentinel",
                 "device_instance": 1001,
                 "object_type": 17,
                 "object_instance": 4,
@@ -1949,7 +1949,7 @@ mod tests {
                 &[
                     "ahu.supply_temp".to_owned(),
                     "ahu.schedule_day_2".to_owned(),
-                    "ahu.schedule_array_length".to_owned(),
+                    "ahu.invalid_array_index_zero".to_owned(),
                 ],
             )
             .unwrap()
@@ -1976,13 +1976,6 @@ mod tests {
                     "property_id": 123,
                     "array_index": 2
                 }),
-                serde_json::json!({
-                    "point_id": "ahu.schedule_array_length",
-                    "object_type": 17,
-                    "object_instance": 4,
-                    "property_id": 123,
-                    "array_index": 0
-                })
             ]
         );
         assert!(table
@@ -1997,7 +1990,17 @@ mod tests {
             Ok(None)
         );
         assert_eq!(
-            table.resolve_bacnet_poll_target(1001, &["ahu.invalid_array_index".to_owned()]),
+            table.resolve_bacnet_poll_target(
+                1001,
+                &["ahu.invalid_array_index_zero".to_owned()]
+            ),
+            Err("bacnet_poll_manifest_array_index_invalid")
+        );
+        assert_eq!(
+            table.resolve_bacnet_poll_target(
+                1001,
+                &["ahu.invalid_array_index_sentinel".to_owned()]
+            ),
             Err("bacnet_poll_manifest_array_index_invalid")
         );
     }
