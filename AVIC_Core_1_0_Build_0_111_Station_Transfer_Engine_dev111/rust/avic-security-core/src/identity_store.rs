@@ -676,10 +676,19 @@ impl IdentityStore {
         let Some(user_id) = user_id else {
             return Ok(None);
         };
-        let session = database.sessions.values().find(|session| session.user_id == user_id && {
-            let equal = session.token_sha256.as_bytes().ct_eq(token_sha256.as_bytes());
-            bool::from(equal)
-        }).ok_or(IdentityStoreError::Corrupt("matched session disappeared"))?;
+        let session = database
+            .sessions
+            .values()
+            .find(|session| {
+                session.user_id == user_id && {
+                    let equal = session
+                        .token_sha256
+                        .as_bytes()
+                        .ct_eq(token_sha256.as_bytes());
+                    bool::from(equal)
+                }
+            })
+            .ok_or(IdentityStoreError::Corrupt("matched session disappeared"))?;
         if session.revoked_at_unix.is_some()
             || session.idle_expires_at_unix <= now_unix
             || session.absolute_expires_at_unix <= now_unix
@@ -1264,7 +1273,10 @@ mod tests {
         let issued = store.create_session("user-1", 1_000, 300, 3_600).unwrap();
         let revision = store.revision().unwrap();
         assert_eq!(
-            store.validate_session_read_only(&issued.token, 1_075).unwrap().as_deref(),
+            store
+                .validate_session_read_only(&issued.token, 1_075)
+                .unwrap()
+                .as_deref(),
             Some("user-1")
         );
         assert_eq!(store.revision().unwrap(), revision);
