@@ -575,6 +575,35 @@ mod tests {
     }
 
     #[test]
+    fn point_publication_wal_recovers_legacy_ack_records_without_lifecycle_field() {
+        let (path, dir) = test_path("legacy-ack");
+        {
+            let (mut store, _) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+            store.append(&PointPublicationWalPayload {
+                event_id: 101,
+                point_id: "zone.temperature".into(),
+                point: json!({"value": 21}),
+            }).unwrap();
+        }
+        let ack_path = path.with_extension("acks");
+        let tuple = ("history-legacy", 101u64);
+        let record = json!({
+            "consumer_id": "history-legacy",
+            "event_id": 101,
+            "checksum": checksum(&tuple).unwrap(),
+        });
+        let mut bytes = serde_json::to_vec(&record).unwrap();
+        bytes.push(b'\n');
+        std::fs::write(&ack_path, bytes).unwrap();
+        let (store, _) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+        assert_eq!(
+            store.registered_consumers(),
+            vec![("history-legacy".to_owned(), 101)]
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn retired_history_consumer_tombstone_survives_restart_and_unpins_wal() {
         let (path, dir) = test_path("retire-consumer");
         {
