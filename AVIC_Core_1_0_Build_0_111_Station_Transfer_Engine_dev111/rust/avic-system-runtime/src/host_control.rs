@@ -3299,8 +3299,10 @@ fn release_confirmed_bacnet_point_owner(
     let readback_sequence = payload.get("readback_sequence").and_then(Value::as_u64)
         .filter(|sequence| *sequence > 0)
         .ok_or("bacnet_owner_readback_sequence_missing")?;
+    // This timestamp belongs to the Worker monotonic clock. Do not compare
+    // it with Host Instant: Windows and Unix monotonic epochs are not portable.
     let observed_at_ns = payload.get("readback_observed_at_ns").and_then(Value::as_u64)
-        .filter(|observed| *observed > 0 && *observed <= now_ns && now_ns.saturating_sub(*observed) <= 30_000_000_000)
+        .filter(|observed| *observed > 0)
         .ok_or("bacnet_owner_readback_timestamp_invalid")?;
     let slot = payload.get("priority_slot").ok_or("bacnet_owner_readback_slot_missing")?;
     if readback_sequence != reservation_sequence
@@ -4209,9 +4211,6 @@ fn run_bacnet_point_worker_write_command(
     let priority_slot = payload.get("priority_slot");
     let readback_sequence = payload.get("readback_sequence").and_then(Value::as_u64);
     let readback_observed_at_ns = payload.get("readback_observed_at_ns").and_then(Value::as_u64);
-    let command_deadline_ns = now_monotonic_ns.saturating_add(
-        u64::try_from(command_timeout.as_nanos()).unwrap_or(u64::MAX)
-    );
     let requested_value = worker_payload
         .get("value")
         .and_then(|value| value.get("value"));
@@ -4237,7 +4236,7 @@ fn run_bacnet_point_worker_write_command(
     if payload.get("command_id").and_then(Value::as_str) != Some(command_id)
         || payload.get("reservation_sequence").and_then(Value::as_u64) != Some(reservation_sequence)
         || readback_sequence != Some(reservation_sequence)
-        || readback_observed_at_ns.is_none_or(|observed| observed < now_monotonic_ns || observed > command_deadline_ns)
+        || readback_observed_at_ns.is_none_or(|observed| observed == 0)
         || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
         || payload.get("object_type").and_then(Value::as_u64) != Some(expected_object.0)
         || payload.get("object_instance").and_then(Value::as_u64) != Some(expected_object.1)
