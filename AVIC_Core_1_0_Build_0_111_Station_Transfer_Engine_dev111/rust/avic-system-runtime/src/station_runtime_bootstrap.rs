@@ -542,6 +542,7 @@ mod runtime_build_tests {
                 "driver-a",
                 "manifest-a",
                 manifest_hash.as_str(),
+                "worker:driver-a",
                 points.as_slice(),
             )],
             1,
