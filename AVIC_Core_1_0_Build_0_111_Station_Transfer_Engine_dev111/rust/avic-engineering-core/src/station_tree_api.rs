@@ -617,6 +617,19 @@ impl TreeIndex {
                     ConfigState::Configured,
                 ));
             }
+            let has_trend_logs = station.bacnet_trend_logs.iter().any(|item| {
+                item.driver_id == driver.id && item.device_id == device.id
+            });
+            self.add(make_node(
+                format!("{device_id}/manager/bacnet-niagara-log-export-manager"),
+                Some(device_id.clone()),
+                TreeNodeKind::BacnetManager,
+                "Niagara Log Export Manager".into(),
+                has_trend_logs,
+                device.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
             for trend_log in station.bacnet_trend_logs.iter().filter(|item| {
                 item.driver_id == driver.id && item.device_id == device.id
             }) {
