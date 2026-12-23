@@ -4778,10 +4778,11 @@ impl HostControlRequest {
                         }
                         4 | 5 => kind == Some("boolean") && typed_value.is_boolean(),
                         14 | 19 => {
-                            // BACnet Enumerated values are zero-based in the
-                            // protocol; zero is a valid state and must not be
-                            // confused with an absent/invalid value.
-                            kind == Some("enumerated") && typed_value.as_u64().is_some()
+                            // Niagara's MultiStateOutput/MultiStateValue
+                            // Present_Value is a 1-based state ordinal. The C
+                            // Worker also validates it against Number_Of_States.
+                            kind == Some("enumerated")
+                                && typed_value.as_u64().is_some_and(|number| number >= 1)
                         }
                         _ => false,
                     };
@@ -5797,13 +5798,14 @@ mod tests {
         relinquish["payload"]["value"]["kind"] = Value::String("null".into());
         relinquish["payload"]["value"]["value"] = Value::Null;
         assert!(HostControlRequest::parse(&serde_json::to_vec(&relinquish).unwrap()).is_ok());
-        let mut zero_enumerated = write_point.clone();
-        zero_enumerated["payload"]["object_type"] = Value::from(14);
-        zero_enumerated["payload"]["value"] =
+        let mut zero_multistate = write_point.clone();
+        zero_multistate["payload"]["object_type"] = Value::from(14);
+        zero_multistate["payload"]["value"] =
             serde_json::json!({ "kind": "enumerated", "value": 0 });
-        assert!(
-            HostControlRequest::parse(&serde_json::to_vec(&zero_enumerated).unwrap()).is_ok(),
-            "BACnet enumerated state zero is valid"
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&zero_multistate).unwrap()),
+            Err(HostControlError::InvalidPayload),
+            "Niagara MultiState Present_Value is a 1-based state ordinal"
         );
         let mut invalid_relinquish = relinquish.clone();
         invalid_relinquish["payload"]["object_type"] = Value::from(0);
