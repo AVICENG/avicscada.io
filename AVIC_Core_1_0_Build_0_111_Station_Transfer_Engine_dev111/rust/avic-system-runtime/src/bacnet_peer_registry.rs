@@ -191,6 +191,38 @@ impl BacnetPeerRegistry {
         }
     }
 
+    /// Re-check the active Worker lease at authorization time. This is the
+    /// callback suitable for the dispatcher's peer-authorizer closure; it does
+    /// not trust the principal's epoch as its own authority source.
+    pub fn authorize_request_from_binding(
+        &self,
+        principal: &BacnetWritePrincipal,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+        object: Option<(u16, u32)>,
+        now_ms: u64,
+    ) -> Result<(), BacnetPeerRegistryError> {
+        if !binding.lease_is_live_at(now_ms) {
+            return Err(BacnetPeerRegistryError::Expired);
+        }
+        if binding.station_id() != principal.station_id {
+            return Err(BacnetPeerRegistryError::StationMismatch);
+        }
+        if binding.generation() != principal.expected_station_generation {
+            return Err(BacnetPeerRegistryError::GenerationMismatch);
+        }
+        if binding.epoch() != principal.lease_epoch {
+            return Err(BacnetPeerRegistryError::LeaseEpochMismatch);
+        }
+        if request.station_generation != binding.generation() {
+            return Err(BacnetPeerRegistryError::GenerationMismatch);
+        }
+        if request.worker_epoch != binding.epoch() {
+            return Err(BacnetPeerRegistryError::WorkerEpochMismatch);
+        }
+        self.authorize_request(principal, request, object, now_ms)
+    }
+
     fn validate_grant(
         &self,
         grant: &BacnetPeerGrant,
