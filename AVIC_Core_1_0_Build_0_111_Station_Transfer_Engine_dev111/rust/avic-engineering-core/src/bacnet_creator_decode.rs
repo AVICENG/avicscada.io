@@ -92,13 +92,18 @@ impl Parser {
 
 /// Convert the lossless flat tag stream into a nested Creator value.
 /// Context tag numbers and order are retained exactly.
-pub fn decode_creator_value(bytes: &[u8]) -> Result<BacnetCreatorNode, BacnetCreatorDecodeError> {
-    let values = decode_application_values(bytes)?;
-    let mut parser = Parser { values, cursor: 0, nodes: 0 };
+pub fn decode_creator_values(values: &[BacnetApplicationValue]) -> Result<BacnetCreatorNode, BacnetCreatorDecodeError> {
+    if values.is_empty() { return Err(BacnetCreatorDecodeError::ApplicationValue(BacnetApplicationValueDecodeError::EmptyInput)); }
+    let mut parser = Parser { values: values.to_vec(), cursor: 0, nodes: 0 };
     let children = parser.parse_sequence(None, 0)?;
     if parser.cursor != parser.values.len() { return Err(BacnetCreatorDecodeError::InvalidTagNesting); }
-    if children.len() == 1 { Ok(children.into_iter().next().expect("one child")) }
+    if children.len() == 1 { children.into_iter().next().ok_or(BacnetCreatorDecodeError::InvalidPropertyShape) }
     else { Ok(BacnetCreatorNode::Constructed { tag_number: u32::MAX, children }) }
+}
+
+pub fn decode_creator_value(bytes: &[u8]) -> Result<BacnetCreatorNode, BacnetCreatorDecodeError> {
+    let values = decode_application_values(bytes)?;
+    decode_creator_values(&values)
 }
 
 /// Validate the initial-property envelope before any Creator interprets it.
