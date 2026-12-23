@@ -597,6 +597,17 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_command_snapshot_not_implemented")
     }
 
+    /// Revalidate the BACnet Server ingress Worker against the Station owner's
+    /// live lease/generation/epoch before Host accepts an internal point-write request.
+    fn active_worker_binding_matches(
+        &self,
+        _worker_id: &str,
+        _generation: u64,
+        _epoch: u64,
+    ) -> Result<bool, &'static str> {
+        Err("station_runtime_active_binding_check_not_implemented")
+    }
+
     /// Read the durable LEASE/ARB journal from the same Station owner turn.
     /// Implementations without a configured journal fail closed.
     fn command_authority_snapshot(
