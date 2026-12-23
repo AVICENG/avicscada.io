@@ -92,6 +92,14 @@ impl StationCommandSourceRegistry {
             .all(|source| self.registered_sources.get(source).is_some_and(|ids| !ids.is_empty()))
     }
 
+    /// The currently implemented physical command ingress is the authenticated
+    /// Operator Host Control path. Other source classes must still register
+    /// explicitly before they can acquire ownership, but their future adapters
+    /// do not block this already-authenticated path merely by being absent.
+    pub fn ready_for_operator_write(&self) -> bool {
+        self.has_source(StationCommandSource::Operator)
+    }
+
     pub fn has_source(&self, source: StationCommandSource) -> bool {
         self.registered_sources.get(&source).is_some_and(|ids| !ids.is_empty())
     }
