@@ -69,8 +69,8 @@ pub mod station_deployment_journal;
 pub mod station_ingress;
 pub mod station_manifest_set;
 pub mod station_runtime;
-pub mod station_runtime_node;
 pub mod station_runtime_bootstrap;
+pub mod station_runtime_node;
 #[cfg(target_os = "linux")]
 pub mod station_runtime_owner_linux;
 pub mod station_transfer_preflight;
