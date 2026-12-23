@@ -3262,6 +3262,9 @@ fn release_confirmed_bacnet_point_owner(
     expected_priority: u8,
     generation: u64,
     fencing_epoch: u64,
+    expected_worker_id: &str,
+    readback_command_id: &str,
+    worker_result: &Value,
 ) -> Result<(), &'static str> {
     let now_ns = deps.runtime_client.monotonic_now_ms()
         .map_err(|_| "station_runtime_clock_unavailable")?
@@ -3274,19 +3277,65 @@ fn release_confirmed_bacnet_point_owner(
         expected_priority, generation, fencing_epoch, now_ns,
     )?;
     let owner = authority.owner.ok_or("station_command_authority_owner_missing_after_relinquish")?;
+
+    // The Worker response is already authenticated by Supervisor and validated
+    // by run_bacnet_point_worker_write_command. Re-check the exact NULL slot and
+    // correlate the readback to the relinquish request before creating proof.
+    if worker_result.get("worker_id").and_then(Value::as_str) != Some(expected_worker_id) {
+        return Err("bacnet_owner_readback_worker_mismatch");
+    }
+    let payload = worker_result.get("result").ok_or("bacnet_owner_readback_payload_missing")?;
+    if payload.get("command_id").and_then(Value::as_str) != Some(readback_command_id)
+        || payload.get("acknowledged").and_then(Value::as_bool) != Some(true)
+    {
+        return Err("bacnet_owner_readback_command_mismatch");
+    }
+    let reservation_sequence = payload.get("reservation_sequence").and_then(Value::as_u64)
+        .filter(|sequence| *sequence > 0)
+        .ok_or("bacnet_owner_readback_reservation_sequence_missing")?;
+    let readback_sequence = payload.get("readback_sequence").and_then(Value::as_u64)
+        .filter(|sequence| *sequence > 0)
+        .ok_or("bacnet_owner_readback_sequence_missing")?;
+    let observed_at_ns = payload.get("readback_observed_at_ns").and_then(Value::as_u64)
+        .filter(|observed| *observed > 0 && *observed <= now_ns && now_ns.saturating_sub(*observed) <= 30_000_000_000)
+        .ok_or("bacnet_owner_readback_timestamp_invalid")?;
+    let slot = payload.get("priority_slot").ok_or("bacnet_owner_readback_slot_missing")?;
+    if readback_sequence != reservation_sequence
+        || slot.get("value_type").and_then(Value::as_str) != Some("null")
+        || !slot.get("value").is_some_and(Value::is_null)
+    {
+        return Err("bacnet_owner_readback_not_null_or_unmatched");
+    }
+
+    let proof = crate::command_authority::BacnetOwnerReadbackProof::from_verified_worker_readback(
+        point_id.to_owned(),
+        owner.command_id.clone(),
+        readback_command_id.to_owned(),
+        expected_worker_id.to_owned(),
+        generation,
+        fencing_epoch,
+        expected_priority,
+        true,
+        readback_sequence,
+        observed_at_ns,
+    ).map_err(|_| "bacnet_owner_readback_proof_invalid")?;
+
     let expected_owner = owner.clone();
+    let expected_proof = proof.clone();
     let audit = deps.audit_chain.clone();
     let request_id = request_id.to_owned();
     let actor_id = principal_id.to_owned();
     let station_id = station_id.to_owned();
     let point_id = point_id.to_owned();
-    deps.runtime_client.release_command_owner(
-        point_id.clone(),
-        owner.command_id.clone(),
-        Box::new(move |released| {
-            if released != &expected_owner { return Err(()); }
+    deps.runtime_client.release_command_owner_after_readback(
+        proof,
+        Box::new(move |released, proof| {
+            if released != &expected_owner || proof != &expected_proof { return Err(()); }
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
-            let seed = format!("{request_id}:bacnet_point_owner_release_after_relinquish:{}:{actor_id}", released.command_id);
+            let seed = format!(
+                "{request_id}:bacnet_point_owner_release_after_relinquish:{}:{}:{actor_id}",
+                released.command_id, proof.readback_sequence
+            );
             let digest = Sha256::digest(seed.as_bytes());
             let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
             audit.append(AuditEvent {
@@ -3304,10 +3353,15 @@ fn release_confirmed_bacnet_point_owner(
                     "priority": released.priority,
                     "generation": released.generation,
                     "fencing_epoch": released.fencing_epoch,
+                    "readback_command_id": proof.readback_command_id,
+                    "readback_sequence": proof.readback_sequence,
+                    "readback_observed_at_ns": proof.observed_at_ns,
+                    "worker_id": proof.worker_id,
+                    "slot_is_null": proof.slot_is_null,
                 }),
             }).map(|_| ()).map_err(|_| ())
         }),
-    ).map_err(|_| "station_command_authority_owner_release_failed")
+    ).map_err(|_| "station_command_authority_owner_readback_release_failed")
 }
 
 fn bacnet_priority_write_value(
