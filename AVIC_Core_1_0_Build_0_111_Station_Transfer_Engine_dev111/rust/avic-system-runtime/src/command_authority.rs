@@ -259,6 +259,7 @@ impl CommandAuthorityStore{
    || lease.principal_id != owner.principal_id
    || !lease.point_scope.contains(point)
    || !lease.operations.contains(&owner.operation)
+   || (owner.operation == "write" && !lease.allowed_bacnet_priorities.contains(&owner.priority))
   {
    // Expiry/revocation is not evidence that the physical output relinquished.
    // Keep the durable owner blocking until an explicit readback reconciliation.
