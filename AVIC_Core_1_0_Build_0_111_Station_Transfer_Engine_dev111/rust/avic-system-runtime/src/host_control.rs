@@ -22,7 +22,6 @@ use crate::station_control_service::StationMonotonicClock;
 use crate::station_runtime::StationPointCommandSnapshot;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
-use avic_security_core::{identity_store::IdentityStore, rbac::Scope};
 use avic_engineering_core::bacnet_manager_contract::{
     bacnet_schedule_reference_property_asn_types, infer_bacnet_schedule_value_kind_with_references,
     BacnetScheduleTypeEvidence, BacnetScheduleValueKind, NiagaraPollFrequency, NiagaraPollList,
@@ -31,6 +30,7 @@ use avic_engineering_core::bacnet_schedule_import::{
     BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
 };
 use avic_engineering_core::station_model::DeviceOrigin;
+use avic_security_core::{identity_store::IdentityStore, rbac::Scope};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -5882,7 +5882,10 @@ mod tests {
             }
         });
         let mut forged_principal = write_point.clone();
-        forged_principal["payload"].as_object_mut().unwrap().remove("session_token");
+        forged_principal["payload"]
+            .as_object_mut()
+            .unwrap()
+            .remove("session_token");
         forged_principal["payload"]["principal_id"] = Value::from("operator-1");
         assert_eq!(
             HostControlRequest::parse(&serde_json::to_vec(&forged_principal).unwrap()),
