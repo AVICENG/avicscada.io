@@ -3430,6 +3430,7 @@ fn run_bacnet_point_write_command_once(
             lease_id: admission.lease.lease_id.clone(),
             principal_id: principal_id.to_owned(),
             priority: priority_slot,
+            command_priority: crate::command_admission::CommandPriority::Operator,
             generation: record.prepared.artifact_generation,
             fencing_epoch: active.epoch,
             operation: operation.to_owned(),
