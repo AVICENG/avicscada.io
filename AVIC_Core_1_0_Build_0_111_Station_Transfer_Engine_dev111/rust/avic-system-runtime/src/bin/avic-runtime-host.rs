@@ -470,6 +470,7 @@ fn build_linux_station_provisioning(
         operator_identity_store_path: args.path("--identity-store")?,
         runtime_transport,
         worker_runtime_directory,
+        command_authority_journal_path: state_dir.join("command-authority.wal"),
         lease_duration_ms,
     };
     start_linux_station_runtime_host_composition(
