@@ -5,8 +5,10 @@
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
 use crate::bacnet_server_contract::{
-    BacnetExportObjectType as ExportObjectType, BacnetServerDevice,
+    BacnetExportObjectType as ExportObjectType, BacnetObjectId, BacnetServerDevice,
+    BacnetServerValue,
 };
+use crate::bacnet_server_write::BacnetWriteAuditEvent;
 use crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleAuditEvent;
 use crate::bacnet_server_resources::BacnetScheduleDataType as ScheduleDataType;
 use crate::bacnet_server_schedule::ScheduleExceptionDate as ExceptionDate;
@@ -48,6 +50,27 @@ pub struct EngineeringSnapshotMetadata {
     /// Missing on pre-fencing snapshots; the next successful commit advances it to 1.
     #[serde(default)]
     pub station_generation: u64,
+}
+
+/// Durable terminal audit record for one incoming BACnet Server WriteProperty.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetServerWriteAuditRecord {
+    pub request_id: String,
+    pub principal_id: String,
+    pub station_id: String,
+    pub station_generation: u64,
+    pub lease_epoch: u64,
+    pub peer_id: String,
+    pub point_id: String,
+    pub object: BacnetObjectId,
+    pub property_id: u32,
+    pub priority: u8,
+    pub requested_value: BacnetServerValue,
+    pub previous_value: BacnetServerValue,
+    pub resulting_value: BacnetServerValue,
+    pub resulting_revision: u64,
+    pub outcome: String,
 }
 
 #[derive(Clone, Debug)]
@@ -1645,6 +1668,284 @@ impl TransactionalEngineeringStore {
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
         self.inner
             .load_transaction(transaction_id)
+            .map_err(EngineeringSnapshotStoreError::Transaction)
+    }
+
+    /// Commit one Server WriteProperty projection and its audit record without
+    /// advancing the Station engineering generation. Lifecycle/Create/Delete
+    /// transactions use commit_bacnet_server_lifecycle and do advance it.
+    pub fn commit_bacnet_server_write(
+        &self,
+        request_id: &str,
+        expected_station_generation: u64,
+        station_id: &str,
+        principal_id: &str,
+        lease_epoch: u64,
+        peer_id: &str,
+        candidate: &BacnetServerDevice,
+        events: &[BacnetWriteAuditEvent],
+        registry: &BlockTypeRegistry,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if request_id.trim().is_empty()
+            || request_id.len() > 60
+            || station_id.trim().is_empty()
+            || principal_id.trim().is_empty()
+            || peer_id.trim().is_empty()
+            || expected_station_generation == 0
+            || lease_epoch == 0
+            || events.len() != 1
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid BACnet Server WriteProperty transaction context".into(),
+            ));
+        }
+        let event = &events[0];
+        if event.principal_id != principal_id
+            || event.station_id != station_id
+            || event.station_generation != expected_station_generation
+            || event.lease_epoch != lease_epoch
+            || event.property_id != 85
+            || !(1..=16).contains(&event.priority.0)
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server write audit context does not match trusted ingress".into(),
+            ));
+        }
+        candidate.validate().map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "invalid BACnet Server write candidate: {error:?}"
+            ))
+        })?;
+
+        let current = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server WriteProperty requires an existing Station generation".into(),
+                )
+            })?;
+        let metadata_resource = current
+            .resources
+            .get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
+        let metadata: EngineeringSnapshotMetadata =
+            serde_json::from_slice(&metadata_resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        if metadata.station_generation != expected_station_generation {
+            return Err(EngineeringSnapshotStoreError::StationGenerationConflict {
+                expected: expected_station_generation,
+                actual: metadata.station_generation,
+            });
+        }
+
+        let snapshot = decode_snapshot(&current, registry)?;
+        let canonical_station = snapshot
+            .stations
+            .iter()
+            .flat_map(|document| document.stations.iter())
+            .find(|station| station.id == station_id)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server write Station does not exist".into(),
+                )
+            })?;
+        if !canonical_station.points.iter().any(|point| point.id == event.point_id) {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server write Point binding is not in the canonical Station".into(),
+            ));
+        }
+
+        let projection_id = format!("bacnet-server.{}", hex_id(station_id));
+        let previous_resource = current.resources.get(&projection_id).ok_or_else(|| {
+            EngineeringSnapshotStoreError::MissingResource(projection_id.clone())
+        })?;
+        let previous: BacnetServerDevice =
+            serde_json::from_slice(&previous_resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        previous.validate().map_err(|error| {
+            EngineeringSnapshotStoreError::CorruptSnapshot(format!(
+                "invalid committed BACnet Server projection: {error:?}"
+            ))
+        })?;
+        if previous.device_instance != candidate.device_instance {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server Device instance cannot change during WriteProperty".into(),
+            ));
+        }
+        let previous_object = previous.export_table.get(event.object).map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "BACnet Server write target is not exported: {error:?}"
+            ))
+        })?;
+        let candidate_object = candidate.export_table.get(event.object).map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "BACnet Server write candidate lost its export target: {error:?}"
+            ))
+        })?;
+        if previous_object.point.station_id != station_id
+            || previous_object.point.point_id != event.point_id
+            || previous_object.point.generation > expected_station_generation
+            || candidate_object.point != previous_object.point
+            || previous_object.present_value != event.previous_value
+            || candidate_object.present_value != event.resulting_value
+            || candidate_object.value_revision != event.resulting_revision
+            || candidate_object.priority_array[usize::from(event.priority.0 - 1)]
+                != event.requested_value
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server WriteProperty does not match the committed export/Point transition".into(),
+            ));
+        }
+        let expected_revision = if previous_object.present_value != candidate_object.present_value {
+            previous_object.value_revision.checked_add(1)
+        } else {
+            Some(previous_object.value_revision)
+        }
+        .ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server value revision exhausted".into(),
+            )
+        })?;
+        if candidate_object.value_revision != expected_revision {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server value revision is not the expected single-step transition".into(),
+            ));
+        }
+
+        // Prove that the only projection change is the target's Present_Value,
+        // Priority_Array and value revision. A WriteProperty cannot smuggle a
+        // descriptor, object lifecycle, file, schedule or device mutation.
+        let mut expected_candidate = previous.clone();
+        let expected_object = expected_candidate
+            .export_table
+            .objects
+            .values_mut()
+            .find(|object| object.id == event.object)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server write target disappeared during comparison".into(),
+                )
+            })?;
+        expected_object.present_value = candidate_object.present_value.clone();
+        expected_object.priority_array = candidate_object.priority_array.clone();
+        expected_object.value_revision = candidate_object.value_revision;
+        if expected_candidate != *candidate {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server WriteProperty candidate contains unrelated model changes".into(),
+            ));
+        }
+
+        let record = BacnetServerWriteAuditRecord {
+            request_id: request_id.to_owned(),
+            principal_id: principal_id.to_owned(),
+            station_id: station_id.to_owned(),
+            station_generation: expected_station_generation,
+            lease_epoch,
+            peer_id: peer_id.to_owned(),
+            point_id: event.point_id.clone(),
+            object: event.object,
+            property_id: event.property_id,
+            priority: event.priority.0,
+            requested_value: event.requested_value.clone(),
+            previous_value: event.previous_value.clone(),
+            resulting_value: event.resulting_value.clone(),
+            resulting_revision: event.resulting_revision,
+            outcome: "committed".to_owned(),
+        };
+        let audit_id = format!("bacnet-server-write-audit.{}", hex_id(station_id));
+        let mut audit: Vec<BacnetServerWriteAuditRecord> = current
+            .resources
+            .get(&audit_id)
+            .map(|resource| {
+                serde_json::from_slice(&resource.bytes).map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })
+            })
+            .transpose()?
+            .unwrap_or_default();
+        if let Some(existing) = audit.iter().find(|item| item.request_id == request_id) {
+            if existing == &record && previous == *candidate {
+                return self
+                    .inner
+                    .load_transaction(&current.transaction_id)
+                    .map_err(EngineeringSnapshotStoreError::Transaction);
+            }
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server WriteProperty request ID was already used for another operation".into(),
+            ));
+        }
+        if audit.len() >= 100_000 {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server write audit capacity reached".into(),
+            ));
+        }
+        audit.push(record);
+
+        let next_projection_revision = previous_resource.revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server projection revision exhausted".into(),
+            )
+        })?;
+        let previous_audit_revision = current
+            .resources
+            .get(&audit_id)
+            .map(|resource| resource.revision)
+            .unwrap_or(0);
+        let next_audit_revision = previous_audit_revision.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server write audit revision exhausted".into(),
+            )
+        })?;
+
+        // Preserve every existing manifest resource (including lifecycle
+        // audit and Station History) and replace only the projection/audit.
+        let mut resources = current
+            .resources
+            .iter()
+            .map(|(resource_id, resource)| ResourceSnapshot {
+                resource_id: resource_id.clone(),
+                revision: resource.revision,
+                bytes: resource.bytes.clone(),
+            })
+            .collect::<Vec<_>>();
+        let projection_bytes = serde_json::to_vec(candidate)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        let audit_bytes = serde_json::to_vec(&audit)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        let projection = resources
+            .iter_mut()
+            .find(|resource| resource.resource_id == projection_id)
+            .expect("projection resource was resolved above");
+        projection.revision = next_projection_revision;
+        projection.bytes = projection_bytes;
+        if let Some(audit_resource) = resources
+            .iter_mut()
+            .find(|resource| resource.resource_id == audit_id)
+        {
+            audit_resource.revision = next_audit_revision;
+            audit_resource.bytes = audit_bytes;
+        } else {
+            resources.push(ResourceSnapshot {
+                resource_id: audit_id,
+                revision: next_audit_revision,
+                bytes: audit_bytes,
+            });
+        }
+
+        let transaction_id = format!("bws-{}", hex_id(request_id));
+        self.inner
+            .commit(
+                &transaction_id,
+                Some(&current.transaction_id),
+                resources,
+            )
+            .map_err(EngineeringSnapshotStoreError::Transaction)?;
+        self.inner
+            .load_transaction(&transaction_id)
             .map_err(EngineeringSnapshotStoreError::Transaction)
     }
 
