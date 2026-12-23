@@ -767,7 +767,7 @@ impl StationRuntime {
     }
 
     /// Return the Station-owned RPM capability for one BACnet Device.
-    /// A device starts with the remote APDU ceiling advertised during discovery.
+    /// A device starts with the local ceiling; the C Worker's I-Am result is merged after polling.
     pub fn bacnet_rpm_capability(
         &mut self,
         network_number: u16,
@@ -4107,7 +4107,11 @@ mod tests {
     fn bacnet_rpm_reject_one_reduces_station_device_apdu_by_five_until_fallback() {
         let mut runtime = StationRuntime::new("rpm-apdu-adaptation", 1).unwrap();
         runtime.start().unwrap();
-        assert_eq!(runtime.bacnet_rpm_capability(7, 1001, 480).unwrap().max_apdu, 480);
+        assert_eq!(runtime.bacnet_rpm_capability(7, 1001, 1_476).unwrap().max_apdu, 1_476);
+        runtime.update_bacnet_rpm_remote_max_apdu(7, 1001, 480).unwrap();
+        assert_eq!(runtime.bacnet_rpm_capability(7, 1001, 1_476).unwrap().max_apdu, 480);
+        // A later duplicate I-Am cannot raise a ceiling already reduced by a Reject.
+        runtime.update_bacnet_rpm_remote_max_apdu(7, 1001, 1_476).unwrap();
         assert_eq!(
             runtime.record_bacnet_rpm_reject(7, 1001, NiagaraRpmReject::BufferOverflow).unwrap(),
             NiagaraRpmRecovery::ReduceApduAndRetry
