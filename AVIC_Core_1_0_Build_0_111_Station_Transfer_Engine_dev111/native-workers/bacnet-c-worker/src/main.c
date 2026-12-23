@@ -2854,6 +2854,8 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
 {
     json_int_t device_value, type_value, instance_value, property_value;
     json_int_t array_index_value, priority_value, timeout_value, reservation_sequence;
+    uint64_t readback_observed_at_ms = 0u;
+    json_int_t readback_observed_at_ns = 0;
     const discovery_entry_t *entry = NULL;
     json_t *value = json_object_get(payload, "value");
     uint8_t encoded[MAX_VALUE_BYTES];
@@ -3069,9 +3071,23 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             "WriteProperty succeeded but Station Runtime rejected the readback value");
     }
 
-    json_t *result = json_pack("{s:s,s:I,s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:o,s:s}",
+    if (!monotonic_milliseconds(&readback_observed_at_ms) ||
+        readback_observed_at_ms > (uint64_t)INT64_MAX / 1000000u) {
+        json_decref(priority_slot);
+        json_decref(readback);
+        *kind = "write_error";
+        return error_payload("READBACK_CLOCK_UNAVAILABLE",
+            "WriteProperty readback succeeded but its monotonic observation time is unavailable");
+    }
+    readback_observed_at_ns = (json_int_t)(readback_observed_at_ms * 1000000u);
+
+    /* Each reservation produces one independently-read Priority_Array slot.
+     * Echo its unique reservation sequence as the readback correlation sequence. */
+    json_t *result = json_pack("{s:s,s:I,s:I,s:I,s:i,s:i,s:i,s:i,s:b,s:o,s:o,s:s}",
         "command_id", strval(payload, "command_id"),
         "reservation_sequence", (json_int_t)reservation_sequence,
+        "readback_sequence", (json_int_t)reservation_sequence,
+        "readback_observed_at_ns", readback_observed_at_ns,
         "device_instance", (int)device_value,
         "object_type", (int)type_value,
         "object_instance", (int)instance_value,
