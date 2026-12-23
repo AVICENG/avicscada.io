@@ -2573,6 +2573,135 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
     }
 }
 
+fn host_bacnet_point_write_request(
+    runtime: &StationRuntime,
+    binding: &TrustedWorkerIngressBinding,
+    request: &BacnetServerRpcRequest,
+    principal: &BacnetWritePrincipal,
+    event: &BacnetWriteAuditEvent,
+    now_ns: u64,
+) -> Option<HostBacnetPointWriteRequest> {
+    let identity = runtime.deployment_identity()?;
+    if request.rpc_id.trim().is_empty()
+        || request.rpc_id.len() > 60
+        || request.deadline_budget_ms == 0
+        || request.station_generation != runtime.generation()
+        || request.station_generation != identity.generation()
+        || request.station_generation != principal.expected_station_generation
+        || request.worker_epoch != binding.epoch()
+        || principal.lease_epoch != binding.epoch()
+        || principal.station_id != runtime.station_id()
+        || binding.station_id() != runtime.station_id()
+        || identity.station_id() != runtime.station_id()
+        || event.station_id != runtime.station_id()
+        || event.station_generation != runtime.generation()
+        || event.lease_epoch != binding.epoch()
+        || event.principal_id != principal.principal_id
+        || event.property_id != 85
+        || !(1..=16).contains(&event.priority.0)
+    {
+        return None;
+    }
+    let decoded_object = serde_json::from_value::<BacnetObjectId>(
+        request.decoded_request.get("object")?.clone(),
+    )
+    .ok()?;
+    if decoded_object != event.object
+        || request.decoded_request.get("property_id")?.as_u64() != Some(85)
+        || request
+            .decoded_request
+            .get("array_index")
+            .is_some_and(|value| !value.is_null())
+        || request
+            .decoded_request
+            .get("priority")
+            .and_then(Value::as_u64)
+            .unwrap_or(16)
+            != u64::from(event.priority.0)
+    {
+        return None;
+    }
+
+    // The exported Server object only selects the Station Point. The signed
+    // Station ProxyExt is the sole source of the downstream controller target.
+    let point = runtime.bacnet_point_command_snapshot(
+        &event.point_id,
+        now_ns,
+        crate::station_runtime::BACNET_POINT_COMMAND_MAX_AGE_NS,
+    )?;
+    if point.station_id != runtime.station_id()
+        || point.point_id != event.point_id
+        || point.generation != runtime.generation()
+        || !point.proxy.is_valid()
+        || point.proxy.array_index.is_some()
+        || point.proxy.property_id != event.property_id
+        || point.proxy.write_priority != event.priority.0
+        || !point.contract.writable
+        || !point.contract.quality_good
+        || !point.contract.fresh
+        || !point.contract.interlocks_permissive
+        || !matches!(point.proxy.object_type, 1 | 2 | 4 | 5 | 14 | 19)
+    {
+        return None;
+    }
+
+    let value = match &event.requested_value {
+        BacnetServerValue::Null => serde_json::json!({"kind": "null", "value": null}),
+        BacnetServerValue::Real(value) if value.is_finite() => {
+            serde_json::json!({"kind": "real", "value": value})
+        }
+        BacnetServerValue::Boolean(value) => {
+            serde_json::json!({"kind": "boolean", "value": value})
+        }
+        BacnetServerValue::Unsigned(value) if matches!(point.proxy.object_type, 14 | 19) => {
+            serde_json::json!({"kind": "enumerated", "value": value})
+        }
+        _ => return None,
+    };
+    Some(HostBacnetPointWriteRequest {
+        request_id: request.rpc_id.clone(),
+        installation_id: identity.installation_id().to_owned(),
+        project_id: identity.project_id().to_owned(),
+        station_id: identity.station_id().to_owned(),
+        // This is the signed Point Owner's DriverInstance, not the ingress
+        // Server Worker's driver ID. HostInstanceTable revalidates it.
+        driver_instance_id: point.driver_id,
+        principal_id: principal.principal_id.clone(),
+        point_id: event.point_id.clone(),
+        device_instance: u64::from(point.proxy.device_instance),
+        object_type: u64::from(point.proxy.object_type),
+        object_instance: u64::from(point.proxy.object_instance),
+        property_id: u64::from(point.proxy.property_id),
+        // The current Host point-write DTO supports Present_Value only.
+        array_index: u64::from(u32::MAX),
+        priority: u64::from(point.proxy.write_priority),
+        value,
+        timeout_ms: u64::from(request.deadline_budget_ms).min(30_000),
+    })
+}
+
+fn bacnet_write_ack_value(
+    candidate: &BacnetServerDevice,
+    event: &BacnetWriteAuditEvent,
+) -> Option<Value> {
+    let object = candidate.export_table.get(event.object).ok()?;
+    let active_priority = object
+        .priority_array
+        .iter()
+        .position(|value| !matches!(value, BacnetServerValue::Null))
+        .map(|index| (index + 1) as u8);
+    Some(serde_json::json!({
+        "object": event.object,
+        "property_id": event.property_id,
+        "outcome": {
+            "changed": event.previous_value != event.resulting_value,
+            "present_value": event.resulting_value,
+            "value_revision": event.resulting_revision,
+            "active_priority": active_priority,
+        }
+    }))
+}
+
 fn map_object_create_failure(failure: BacnetObjectCreateFailure) -> BacnetServerRpcOutcome {
     match map_object_lifecycle_error(failure.error) {
         BacnetServerRpcOutcome::Error {
