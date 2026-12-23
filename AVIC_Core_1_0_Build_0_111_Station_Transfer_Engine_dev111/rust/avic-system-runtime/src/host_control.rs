@@ -625,6 +625,35 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_principal_command_authority_snapshot_not_configured")
     }
 
+    /// Mutate the Station-owned BACnet command lease journal. Audit callbacks
+    /// execute on the Station owner thread before the durable authority WAL append.
+    fn grant_command_lease(
+        &self,
+        _lease: crate::command_authority::CommandLease,
+        _now_ns: u64,
+        _audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_command_lease_grant_not_configured")
+    }
+
+    fn renew_command_lease(
+        &self,
+        _lease_id: String,
+        _expires_at_ns: u64,
+        _now_ns: u64,
+        _audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_command_lease_renew_not_configured")
+    }
+
+    fn revoke_command_lease(
+        &self,
+        _lease_id: String,
+        _audit: Box<dyn FnOnce(&str) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_command_lease_revoke_not_configured")
+    }
+
     /// Drain due Niagara BACnet PollLists from the Station-owned bounded outbox.
     /// The Host owner remains responsible for resolving an exact active Worker
     /// session and dispatching each batch; Station Runtime never performs I/O.
@@ -2687,6 +2716,59 @@ fn run_bacnet_point_write_command(
         driver_instance_id, &principal_id, point_id, device_instance, object_type,
         object_instance, property_id, array_index, priority, value, timeout_ms,
     )
+}
+
+fn bacnet_lease_audit_callback(
+    deps: &HostControlProvisioningDeps,
+    request_id: String,
+    actor_id: String,
+    action: &'static str,
+    station_id: String,
+    point_id: String,
+) -> Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send> {
+    let audit = deps.audit_chain.clone();
+    Box::new(move |lease| {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+        let seed = format!("{request_id}:{action}:{}:{actor_id}", lease.lease_id);
+        let digest = Sha256::digest(seed.as_bytes());
+        let event_id = format!("bacnet-lease-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let details = serde_json::json!({
+            "station_id": station_id, "point_id": point_id, "lease_id": lease.lease_id,
+            "expires_at_ns": lease.expires_at_ns, "generation": lease.generation,
+            "fencing_epoch": lease.fencing_epoch, "operations": lease.operations,
+            "allowed_bacnet_priorities": lease.allowed_bacnet_priorities,
+        });
+        audit.append(AuditEvent {
+            event_id, occurred_at: format!("unix-seconds:{now}"), actor_id,
+            action: action.to_owned(), resource_type: "bacnet_command_lease".to_owned(),
+            resource_id: lease.lease_id.clone(), outcome: "accepted".to_owned(), details,
+        }).map(|_| ()).map_err(|_| ())
+    })
+}
+
+fn bacnet_lease_revoke_audit_callback(
+    deps: &HostControlProvisioningDeps,
+    request_id: String,
+    actor_id: String,
+    station_id: String,
+    lease_id: String,
+    point_id: String,
+) -> Box<dyn FnOnce(&str) -> Result<(), ()> + Send> {
+    let audit = deps.audit_chain.clone();
+    Box::new(move |revoked_id| {
+        if revoked_id != lease_id { return Err(()); }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+        let seed = format!("{request_id}:bacnet_lease_revoke:{revoked_id}:{actor_id}");
+        let digest = Sha256::digest(seed.as_bytes());
+        let event_id = format!("bacnet-lease-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        audit.append(AuditEvent {
+            event_id, occurred_at: format!("unix-seconds:{now}"), actor_id,
+            action: "bacnet.lease.revoke".to_owned(),
+            resource_type: "bacnet_command_lease".to_owned(), resource_id: revoked_id.to_owned(),
+            outcome: "accepted".to_owned(),
+            details: serde_json::json!({"station_id":station_id,"point_id":point_id,"lease_id":revoked_id}),
+        }).map(|_| ()).map_err(|_| ())
+    })
 }
 
 /// Shared Host-owned BACnet write pipeline for an identity already authenticated
