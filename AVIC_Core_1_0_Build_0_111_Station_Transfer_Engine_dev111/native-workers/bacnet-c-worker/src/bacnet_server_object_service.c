@@ -72,7 +72,7 @@ static int object_send_response(
 }
 
 #define WRITE_PROPERTY_CACHE_CAPACITY 128u
-#define WRITE_PROPERTY_CACHE_TTL_MS 10000u
+#define WRITE_PROPERTY_CACHE_TTL_MS 30000u
 #define WRITE_PROPERTY_FINGERPRINT_MAX 8192u
 
 /* The RPC sequence is allocated per call, so it cannot identify a BACnet
