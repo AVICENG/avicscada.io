@@ -8354,6 +8354,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             generation: attestation.descriptor.generation,
             epoch: attestation.descriptor.epoch,
             session_id: attestation.descriptor.session_id.clone(),
+            lease_id: attestation.descriptor.lease_id.clone(),
             control_revision: attestation.descriptor.control_revision,
             protocol_version: attestation.descriptor.protocol_version,
         };
@@ -9146,6 +9147,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     generation: context.generation,
                     epoch: context.epoch,
                     session_id: context.session_id.clone(),
+                    lease_id: context.lease_id.clone(),
                     control_revision: context.control_revision,
                     protocol_version: context.protocol_version,
                     lease_duration_ms: 30_000,
