@@ -8,10 +8,8 @@ use crate::host_control::{
     DriverAdmissionAuthority, HostControlProvisioningDeps, HostPlatformEndpointAdapter,
     SessionHandshakeAuthority,
 };
-use avic_security_core::identity_store::IdentityStore;
 use crate::ipc::WorkerScope;
 use crate::session_auth::SessionContext;
-use std::path::PathBuf;
 use crate::station_artifact_resolver::TrustStoreConfig;
 use crate::station_control_handshake::{
     EphemeralStationControlSecretStore, PinnedStationControlCredentialProvider,
@@ -29,8 +27,10 @@ use crate::worker_registry::PreparedWorkerInstance;
 use crate::worker_uds::{
     WorkerUdsDataPlaneEndpointAdapter, WorkerUdsEndpointManager, WorkerUdsRuntimeDirectory,
 };
+use avic_security_core::identity_store::IdentityStore;
 use sha2::{Digest, Sha256};
 use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroize;
 
