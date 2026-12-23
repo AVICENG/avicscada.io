@@ -2379,14 +2379,14 @@ impl StationRuntime {
                     return None;
                 }
             }
-            return Some(
+            Some(
                 self.point_publications
                     .iter()
                     .filter(|event| event.event_id > effective_cursor)
                     .take(limit)
                     .cloned()
                     .collect(),
-            );
+            )
         }
         #[cfg(not(test))]
         {
