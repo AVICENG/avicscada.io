@@ -1522,6 +1522,17 @@ impl TransactionalEngineeringStore {
         })?;
         let committed_document_revision = document.revision;
         let committed_station_revision = station.revision;
+        let trend_log_dependencies: Vec<(u32, u32, Vec<String>)> = station
+            .bacnet_trend_logs
+            .iter()
+            .map(|trend_log| (
+                trend_log.device_instance,
+                trend_log.object_instance,
+                trend_log.histories.iter()
+                    .map(|history| history.history_id.clone())
+                    .collect(),
+            ))
+            .collect();
         let project_id = document.project_id.clone();
         let application_id = document.application_id.clone();
         for binding in snapshot.bindings.iter_mut().filter(|binding| {
@@ -1561,17 +1572,6 @@ impl TransactionalEngineeringStore {
             .map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(format!(
                 "Station History Manager generation fence failed: {error:?}"
             )))?;
-        let trend_log_dependencies: Vec<(u32, u32, Vec<String>)> = station
-            .bacnet_trend_logs
-            .iter()
-            .map(|trend_log| (
-                trend_log.device_instance,
-                trend_log.object_instance,
-                trend_log.histories.iter()
-                    .map(|history| history.history_id.clone())
-                    .collect(),
-            ))
-            .collect();
         history_manager.synchronize_trend_logs(&trend_log_dependencies)
             .map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(format!(
                 "Station TrendLog History dependency validation failed: {error:?}"
