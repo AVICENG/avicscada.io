@@ -775,8 +775,10 @@ impl StationRuntime {
         &mut self,
         path: impl AsRef<std::path::Path>,
     ) -> Result<(), RuntimeCommandLedgerError> {
-        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running)
-            || self.point_publication_store.is_some()
+        if !matches!(
+            self.state,
+            StationRuntimeState::Prepared | StationRuntimeState::Running
+        ) || self.point_publication_store.is_some()
         {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
@@ -816,7 +818,9 @@ impl StationRuntime {
                     point_id: event.point_id.clone(),
                     point: event.point.clone(),
                 };
-                store.append(&payload).map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+                store
+                    .append(&payload)
+                    .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
                 last_event_id = event.event_id;
                 events.push_back(event);
             }
@@ -924,7 +928,10 @@ impl StationRuntime {
         consumer_id: &str,
         event_id: u64,
     ) -> Result<(), RuntimeCommandLedgerError> {
-        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+        if !matches!(
+            self.state,
+            StationRuntimeState::Prepared | StationRuntimeState::Running
+        ) {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
         let store = self
@@ -968,7 +975,9 @@ impl StationRuntime {
     }
 
     pub fn minimum_point_publication_consumer_ack(&self) -> Option<u64> {
-        self.point_publication_store.as_ref()?.minimum_consumer_ack()
+        self.point_publication_store
+            .as_ref()?
+            .minimum_consumer_ack()
     }
 
     /// Attach and recover the Station-owned BACnet priority ownership journal before activation.
@@ -2529,9 +2538,14 @@ mod tests {
         assert!(runtime.point_publications_since(0, 0).is_none());
 
         for sequence in 4..=(POINT_PUBLICATION_JOURNAL_CAPACITY as u64 + 4) {
-            runtime.record_point_publication("zone.temperature", &make_point(sequence, 22)).unwrap();
+            runtime
+                .record_point_publication("zone.temperature", &make_point(sequence, 22))
+                .unwrap();
         }
-        assert!(runtime.point_publications_since(0, 1).is_none(), "expired consumers must be told about journal overflow");
+        assert!(
+            runtime.point_publications_since(0, 1).is_none(),
+            "expired consumers must be told about journal overflow"
+        );
     }
 
     #[test]
@@ -2547,10 +2561,16 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let ledger_path = directory.join("command-ledger.log");
         let make_point = |sequence, value| PointValue {
-            value: Value::from(value), quality: PointQuality::Good,
-            source_timestamp_ns: Some(sequence * 10), receive_timestamp_ns: sequence * 10 + 1,
-            server_timestamp_ns: sequence * 10 + 2, source_id: "worker-test".into(),
-            generation: 1, sequence, status_flags: 0, schema_version: POINT_VALUE_SCHEMA_VERSION,
+            value: Value::from(value),
+            quality: PointQuality::Good,
+            source_timestamp_ns: Some(sequence * 10),
+            receive_timestamp_ns: sequence * 10 + 1,
+            server_timestamp_ns: sequence * 10 + 2,
+            source_id: "worker-test".into(),
+            generation: 1,
+            sequence,
+            status_flags: 0,
+            schema_version: POINT_VALUE_SCHEMA_VERSION,
         };
         {
             let mut runtime = StationRuntime::new("station-history-wal", 1).unwrap();
