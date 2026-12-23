@@ -2277,6 +2277,17 @@ impl StationRuntime {
         {
             return Err(PointPublishError::StartupReadinessRejected);
         }
+        self.commit_point_value(point_id, point, received_monotonic_ns)
+    }
+
+    /// Commit an owner-authorized observation through the same readiness, FBD,
+    /// WAL and snapshot path used by authenticated Worker telemetry.
+    fn commit_point_value(
+        &mut self,
+        point_id: String,
+        point: PointValue,
+        received_monotonic_ns: u64,
+    ) -> Result<(), PointPublishError> {
         if let Some(readiness) = self.startup_readiness.as_mut() {
             // Only dependencies explicitly declared by this Artifact participate.
             if readiness.dependency_readiness(&point_id).is_ok() {
@@ -2351,6 +2362,57 @@ impl StationRuntime {
             .insert(point_id.clone(), received_monotonic_ns);
         self.points.insert(point_id, point);
         Ok(())
+    }
+
+        self.points.insert(point_id, point);
+        Ok(())
+    }
+
+    /// Mark only points owned by the revoked Worker lane as communication-lost.
+    /// Last values and source timestamps are retained; each quality transition
+    /// advances the point sequence and is appended to the publication journal.
+    pub fn mark_worker_points_comm_lost(
+        &mut self,
+        source_id: &str,
+        point_ids: &[String],
+        now_unix_ns: u64,
+        received_monotonic_ns: u64,
+    ) -> Result<usize, PointPublishError> {
+        if self.state != StationRuntimeState::Running
+            || source_id.trim().is_empty()
+            || now_unix_ns == 0
+            || received_monotonic_ns == 0
+            || point_ids.len() > 4_096
+        {
+            return Err(PointPublishError::StartupReadinessRejected);
+        }
+        let mut changed = 0usize;
+        for point_id in point_ids {
+            let Some(current) = self.points.get(point_id).cloned() else {
+                continue;
+            };
+            if current.source_id != source_id || current.quality == PointQuality::CommLost {
+                continue;
+            }
+            let sequence = current.sequence.checked_add(1)
+                .ok_or(PointPublishError::PublicationPersistenceFailed)?;
+            let lost = PointValue {
+                value: current.value,
+                quality: PointQuality::CommLost,
+                source_timestamp_ns: current.source_timestamp_ns,
+                receive_timestamp_ns: now_unix_ns,
+                server_timestamp_ns: now_unix_ns,
+                source_id: current.source_id,
+                generation: current.generation,
+                sequence,
+                status_flags: current.status_flags,
+                schema_version: current.schema_version,
+            };
+            self.validate_point(point_id, &lost)?;
+            self.commit_point_value(point_id.clone(), lost, received_monotonic_ns)?;
+            changed += 1;
+        }
+        Ok(changed)
     }
 
     /// Append one accepted publication to the Runtime-owned event stream.
