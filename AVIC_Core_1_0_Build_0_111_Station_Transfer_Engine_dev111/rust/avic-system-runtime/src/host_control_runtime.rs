@@ -794,6 +794,7 @@ fn run_dispatcher_with_watchdog<F>(
                         let dispatch_result = crate::host_control::dispatch_bacnet_poll_list(
                             &mut supervisor,
                             instance_table,
+                            deps.runtime_client.as_ref(),
                             &list,
                         );
                         if let Some(frequency) = frequency {
