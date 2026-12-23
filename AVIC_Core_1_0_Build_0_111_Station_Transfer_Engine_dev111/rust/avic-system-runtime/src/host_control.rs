@@ -3385,6 +3385,7 @@ fn run_bacnet_point_write_command_once(
         priority: priority_slot,
         generation: record.prepared.artifact_generation,
         fencing_epoch: active.epoch,
+        operation: operation.to_owned(),
     };
     match authority_before.owner.as_ref() {
         Some(existing) if existing == &durable_owner => {}
