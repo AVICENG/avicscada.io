@@ -139,6 +139,7 @@ pub enum IdentityStoreError {
     AssignmentNotFound,
     UnknownRole,
     UserDisabled,
+    BootstrapAlreadyCompleted,
     RevisionExhausted,
     PasswordHash,
 }
@@ -161,6 +162,9 @@ impl fmt::Display for IdentityStoreError {
             Self::AssignmentNotFound => formatter.write_str("role assignment not found"),
             Self::UnknownRole => formatter.write_str("unknown role identifier"),
             Self::UserDisabled => formatter.write_str("user account is disabled"),
+            Self::BootstrapAlreadyCompleted => {
+                formatter.write_str("initial administrator provisioning is already complete")
+            }
             Self::RevisionExhausted => formatter.write_str("identity database revision exhausted"),
             Self::PasswordHash => formatter.write_str("stored password hash is invalid"),
         }
@@ -406,6 +410,75 @@ impl IdentityStore {
         };
         let summary = summarize(&record);
         database.users.insert(user_id.to_owned(), record);
+        self.commit_unlocked(database)?;
+        Ok(summary)
+    }
+
+    /// Atomically create the first installation administrator.
+    ///
+    /// This is an offline provisioning operation, not an HTTP bootstrap path.
+    /// It succeeds only while the identity database contains no users,
+    /// assignments or sessions; the user and administrator grant are committed
+    /// together so a partial bootstrap cannot strand the installation.
+    pub fn bootstrap_first_system_administrator(
+        &self,
+        user_id: &str,
+        username: &str,
+        display_name: &str,
+        password: &str,
+        installation_id: &str,
+        timestamp: &str,
+    ) -> Result<UserSummary, IdentityStoreError> {
+        validate_identifier("user_id", user_id)?;
+        validate_identifier("installation_id", installation_id)?;
+        validate_identifier("assigned_by", "offline-bootstrap")?;
+        validate_display_name(display_name)?;
+        validate_timestamp(timestamp)?;
+        let username_key = normalize_username(username)?;
+        if role_permissions("system_administrator").is_empty() {
+            return Err(IdentityStoreError::UnknownRole);
+        }
+        let password_hash = hash_password(password)
+            .map_err(|_| IdentityStoreError::InvalidField("password"))?
+            .as_encoded()
+            .to_owned();
+
+        let _lock = StoreLock::acquire(&self.path)?;
+        let mut database = self.load_unlocked()?;
+        if !database.users.is_empty()
+            || !database.role_assignments.is_empty()
+            || !database.sessions.is_empty()
+        {
+            return Err(IdentityStoreError::BootstrapAlreadyCompleted);
+        }
+
+        let record = UserRecord {
+            user_id: user_id.to_owned(),
+            username: username.to_owned(),
+            username_key,
+            display_name: display_name.to_owned(),
+            password_hash,
+            enabled: true,
+            created_at: timestamp.to_owned(),
+            updated_at: timestamp.to_owned(),
+        };
+        let summary = summarize(&record);
+        let assignment = RoleAssignment {
+            assignment_id: "bootstrap-system-administrator".to_owned(),
+            user_id: user_id.to_owned(),
+            role_id: "system_administrator".to_owned(),
+            scope: RoleAssignmentScope::Installation,
+            installation_id: Some(installation_id.to_owned()),
+            project_id: None,
+            station_id: None,
+            assigned_by: "offline-bootstrap".to_owned(),
+            assigned_at: timestamp.to_owned(),
+        };
+        validate_assignment(&assignment)?;
+        database.users.insert(user_id.to_owned(), record);
+        database
+            .role_assignments
+            .insert(assignment.assignment_id.clone(), assignment);
         self.commit_unlocked(database)?;
         Ok(summary)
     }
