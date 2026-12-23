@@ -58,13 +58,13 @@ use axum::{
     Extension, Json, Router,
 };
 #[cfg(not(windows))]
-use std::{fs::File, io::{Seek, SeekFrom, Write}};
+use std::{fs::{self, File}, io::{Seek, SeekFrom, Write}};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions},
+    fs::OpenOptions,
     io::{self, Read},
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
