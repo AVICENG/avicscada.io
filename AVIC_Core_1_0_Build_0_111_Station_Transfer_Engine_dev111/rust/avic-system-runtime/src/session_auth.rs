@@ -68,6 +68,7 @@ impl SessionContext {
             || self.epoch == 0
             || self.control_revision == 0
             || self.protocol_version == 0
+            || self.lease_id == self.session_id
         {
             return Err(SessionAuthError::InvalidContext);
         }
@@ -440,6 +441,13 @@ mod tests {
 
     fn nonces() -> ([u8; 32], [u8; 32]) {
         ([0x11; 32], [0x22; 32])
+    }
+
+    #[test]
+    fn supervisor_lease_identity_must_be_distinct_from_process_session() {
+        let mut invalid = context();
+        invalid.lease_id = invalid.session_id.clone();
+        assert_eq!(invalid.validate(), Err(SessionAuthError::InvalidContext));
     }
 
     #[test]
