@@ -339,6 +339,11 @@ impl LinuxStationRuntimeOwner {
         admission_authority: Option<crate::driver_admission::SignedDriverAdmissionAuthority>,
         command_authority: Option<CommandAuthorityStore>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        if let Some(store) = command_authority.as_ref() {
+            runtime.install_station_command_ownership(store.fencing_epoch()).map_err(|error| {
+                io::Error::other(format!("Station command-source registry initialization failed: {error:?}"))
+            })?;
+        }
         let request_timeout = config.request_timeout;
         let server = StationControlUdsServer::bind(config)?;
         let service = match (dispatcher, admission_authority, command_authority) {
