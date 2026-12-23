@@ -3745,8 +3745,8 @@ impl StationHistorySampleWriter {
         // A crash may leave only the final JSONL record incomplete. Preserve
         // every newline-terminated, checksum-verified record and truncate only
         // that unterminated tail; a malformed complete line remains fail-closed.
-        if !contents.is_empty() && !contents.ends_with('\\n') {
-            let valid_len = contents.rfind('\\n').map_or(0, |index| index + 1);
+        if !contents.is_empty() && !contents.ends_with('\n') {
+            let valid_len = contents.rfind('\n').map_or(0, |index| index + 1);
             file.set_len(valid_len as u64)?;
             file.sync_all()?;
             contents.truncate(valid_len);
