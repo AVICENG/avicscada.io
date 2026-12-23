@@ -145,7 +145,27 @@ impl CommandAuthorityStore{
   Ok(())
  }
  fn valid(s:&str)->bool{!s.trim().is_empty()&&s.len()<=256&&!s.bytes().any(|b|b.is_ascii_control())}
- pub fn grant<F>(&mut self,l:CommandLease,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&CommandLease)->Result<(),()>{if l.station_id!=self.station||l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||!Self::valid(&l.lease_id)||!Self::valid(&l.principal_id)||l.point_scope.is_empty()||l.point_scope.iter().any(|p|!Self::valid(p))||l.operations.is_empty()||l.operations.iter().any(|x|!matches!(x.as_str(),"write"|"start"|"stop"|"relinquish"))||l.allowed_bacnet_priorities.iter().any(|p|!(1..=16).contains(p))||self.leases.contains_key(&l.lease_id){return Err(AuthorityError::InvalidLease)}audit(&l).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Grant{lease:l})}
+ pub fn grant<F>(&mut self,l:CommandLease,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&CommandLease)->Result<(),()>{
+  if l.station_id!=self.station||l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now
+   ||!Self::valid(&l.lease_id)||!Self::valid(&l.principal_id)||l.point_scope.is_empty()
+   ||l.point_scope.iter().any(|p|!Self::valid(p))||l.operations.is_empty()
+   ||l.operations.iter().any(|x|!matches!(x.as_str(),"write"|"start"|"stop"|"relinquish"))
+   ||l.allowed_bacnet_priorities.iter().any(|p|!(1..=16).contains(p))
+   ||self.leases.contains_key(&l.lease_id){return Err(AuthorityError::InvalidLease)}
+  // Principal lookup must resolve exactly one active Lease for a point. Reject
+  // overlapping grants before audit/WAL so multi-point grants stay unambiguous.
+  let overlaps_existing=self.leases.values().any(|existing|
+   existing.principal_id==l.principal_id
+    && existing.expires_at_ns>now
+    && existing.generation==self.generation
+    && existing.fencing_epoch==self.epoch
+    && !existing.operations.is_disjoint(&l.operations)
+    && !existing.point_scope.is_disjoint(&l.point_scope)
+  );
+  if overlaps_existing{return Err(AuthorityError::InvalidLease)}
+  audit(&l).map_err(|_|AuthorityError::AuditRejected)?;
+  self.append(Event::Grant{lease:l})
+}
  pub fn renew<F>(&mut self,id:&str,expires:u64,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&CommandLease)->Result<(),()>{let mut l=self.leases.get(id).cloned().ok_or(AuthorityError::LeaseUnavailable)?;if l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||expires<=l.expires_at_ns||expires<=now{return Err(AuthorityError::Fenced)}l.expires_at_ns=expires;audit(&l).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Renew{lease:l})}
  pub fn revoke<F>(&mut self,id:&str,audit:F)->Result<(),AuthorityError>where F:FnOnce(&str)->Result<(),()>{if !self.leases.contains_key(id){return Err(AuthorityError::LeaseUnavailable)}audit(id).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Revoke{id:id.into()})}
  pub fn acquire_owner<F>(&mut self,o:PointCommandOwner,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&PointCommandOwner)->Result<(),()>{let l=self.leases.get(&o.lease_id).ok_or(AuthorityError::LeaseUnavailable)?;if o.generation!=self.generation||o.fencing_epoch!=self.epoch||l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||l.principal_id!=o.principal_id||!l.point_scope.contains(&o.point_id)||!matches!(o.operation.as_str(),"write"|"relinquish")||!l.operations.contains(&o.operation)||!(1..=16).contains(&o.priority)||(o.operation=="write"&&!l.allowed_bacnet_priorities.contains(&o.priority))||!Self::valid(&o.point_id)||!Self::valid(&o.command_id){return Err(AuthorityError::Fenced)}if self.owners.contains_key(&o.point_id){return Err(AuthorityError::OwnerConflict)}audit(&o).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Acquire{owner:o})}
@@ -400,3 +420,39 @@ fn relinquish_owner_does_not_require_current_priority_delegation() {
  assert!(reopened.owner("pt1").is_none());
 }
 #[test]fn restart_invalidates_old_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let e;{let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();e=s.fencing_epoch();s.grant(lease(e),1, |_|Ok(())).unwrap();}let s=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert!(s.fencing_epoch()>e);assert!(s.active_lease("l1",2).is_none());}#[test]fn audit_failure_denies_grant(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let l=lease(s.fencing_epoch());assert_eq!(s.grant(l,1, |_|Err(())),Err(AuthorityError::AuditRejected));assert!(s.active_lease("l1",2).is_none());}}
+#[test]
+fn grant_rejects_overlapping_active_lease_for_same_principal_before_audit() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ let epoch=s.fencing_epoch();
+ let mut first=lease(epoch);
+ first.point_scope=["pt1".to_owned(),"pt2".to_owned()].into_iter().collect();
+ s.grant(first,1, |_|Ok(())).unwrap();
+ let mut overlapping=lease(epoch);
+ overlapping.lease_id="l2".into();
+ overlapping.point_scope=["pt2".to_owned(),"pt3".to_owned()].into_iter().collect();
+ let mut audit_called=false;
+ assert_eq!(s.grant(overlapping,2, |_|{audit_called=true;Ok(())}),Err(AuthorityError::InvalidLease));
+ assert!(!audit_called,"rejected overlapping grant must not append an audit event");
+ assert!(s.admission_snapshot_for_principal("p1","pt2","write",2).lease.is_some());
+ assert!(s.admission_snapshot_for_principal("p1","pt3","write",2).lease.is_none());
+}
+#[test]
+fn expired_or_disjoint_leases_do_not_block_new_grants() {
+ let d=tempfile::tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ let epoch=s.fencing_epoch();
+ let mut expired=lease(epoch);
+ expired.expires_at_ns=2;
+ s.grant(expired,1, |_|Ok(())).unwrap();
+ let mut next=lease(epoch);
+ next.lease_id="l2".into();
+ next.point_scope=["pt2".to_owned()].into_iter().collect();
+ s.grant(next,2, |_|Ok(())).unwrap();
+ let mut third=lease(epoch);
+ third.lease_id="l3".into();
+ third.point_scope=["pt1".to_owned()].into_iter().collect();
+ s.grant(third,3, |_|Ok(())).unwrap();
+}
