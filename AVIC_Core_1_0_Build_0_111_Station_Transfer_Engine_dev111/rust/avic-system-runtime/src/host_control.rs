@@ -3207,7 +3207,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
     if discovery_observation_protocol_for_driver(&driver_id) != Some("bacnet") {
         return Err("bacnet_poll_driver_protocol_mismatch");
     }
-    run_niagara_rpm_with_reject9_fallback(true, |use_rpm| {
+    let result = run_niagara_rpm_with_reject9_fallback(true, |use_rpm| {
         run_bacnet_point_worker_command(
             supervisor,
             table,
@@ -3225,7 +3225,15 @@ pub(crate) fn dispatch_bacnet_poll_list(
             }),
             None,
         )
-    })
+    })?;
+
+    // A protocol-level poll_batch_error is returned as structured data so the
+    // Reject-9 fallback can inspect it. Once fallback is exhausted, it must not
+    // look like a successful dispatch: preserve the Station PollList obligation.
+    if result.get("batch_error").is_some() {
+        return Err("bacnet_poll_worker_batch_failed");
+    }
+    Ok(result)
 }
 
 fn run_bacnet_point_worker_command(
