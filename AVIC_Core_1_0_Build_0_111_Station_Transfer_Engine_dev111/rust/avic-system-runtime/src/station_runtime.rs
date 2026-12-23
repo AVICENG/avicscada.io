@@ -1954,18 +1954,14 @@ impl StationRuntime {
             frame,
             now_monotonic_ms,
             response_ttl_ns,
-            |_runtime, request, _binding| {
-                crate::bacnet_server_rpc::BacnetServerRpcResponse {
-                    schema_version: crate::bacnet_server_rpc::BACNET_SERVER_RPC_SCHEMA_VERSION,
-                    rpc_id: request.rpc_id.clone(),
-                    invoke_id: request.invoke_id,
-                    service: request.service,
-                    station_generation: request.station_generation,
-                    worker_epoch: request.worker_epoch,
-                    outcome: crate::bacnet_server_rpc::BacnetServerRpcOutcome::Abort {
-                        reason: 0,
-                    },
-                }
+            |_runtime, request, _binding| crate::bacnet_server_rpc::BacnetServerRpcResponse {
+                schema_version: crate::bacnet_server_rpc::BACNET_SERVER_RPC_SCHEMA_VERSION,
+                rpc_id: request.rpc_id.clone(),
+                invoke_id: request.invoke_id,
+                service: request.service,
+                station_generation: request.station_generation,
+                worker_epoch: request.worker_epoch,
+                outcome: crate::bacnet_server_rpc::BacnetServerRpcOutcome::Abort { reason: 0 },
             },
         )
     }
@@ -4339,7 +4335,8 @@ mod tests {
             station_id: context.station_id.clone(),
             generation: context.generation,
             epoch: context.epoch,
-            operation: crate::station_control_rpc::StationControlRpcOperation::RecordBacnetPollDuration,
+            operation:
+                crate::station_control_rpc::StationControlRpcOperation::RecordBacnetPollDuration,
             body: serde_json::to_vec(
                 &crate::station_control_rpc::StationControlRecordPollDuration {
                     frequency: "normal".to_owned(),
@@ -4383,11 +4380,13 @@ mod tests {
             1_000_000_000,
         )
         .unwrap();
-        let response = crate::station_control_rpc::StationControlRpcResponse::decode(
-            &decoded.payload,
-        )
-        .unwrap();
-        assert_eq!(response.status, crate::station_control_rpc::StationControlRpcStatus::Ok);
+        let response =
+            crate::station_control_rpc::StationControlRpcResponse::decode(&decoded.payload)
+                .unwrap();
+        assert_eq!(
+            response.status,
+            crate::station_control_rpc::StationControlRpcStatus::Ok
+        );
         assert!(response.body.is_empty());
     }
 
