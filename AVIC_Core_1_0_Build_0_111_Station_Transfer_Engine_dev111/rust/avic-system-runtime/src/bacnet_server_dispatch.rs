@@ -784,18 +784,18 @@ impl BacnetServerRuntimeDispatcher {
                 }
                 let component =
                     avic_engineering_core::bacnet_server_contract::BacnetServerComponentBinding {
-                    station_id: principal.station_id.clone(),
-                    component_id: match request.object_type {
-                        6 => format!("bacnet-calendar-{}", object_id.instance),
-                        15 => format!("bacnet-notification-class-{}", object_id.instance),
-                        _ => unreachable!("object type was checked above"),
-                    },
-                    generation: principal.expected_station_generation,
-                };
+                        station_id: principal.station_id.clone(),
+                        component_id: match request.object_type {
+                            6 => format!("bacnet-calendar-{}", object_id.instance),
+                            15 => format!("bacnet-notification-class-{}", object_id.instance),
+                            _ => unreachable!("object type was checked above"),
+                        },
+                        generation: principal.expected_station_generation,
+                    };
                 match request.object_type {
                     6 => Ok(BacnetStationObjectCreatePlan::Calendar(
-                        avic_engineering_core::bacnet_server_object_lifecycle::BacnetCalendarCreateSpec
-                        {
+                        avic_engineering_core::bacnet_server_object_lifecycle::BacnetCalendarCreateSpec {
+
                             object_name,
                             description,
                             component,
@@ -804,8 +804,8 @@ impl BacnetServerRuntimeDispatcher {
                         },
                     )),
                     15 => Ok(BacnetStationObjectCreatePlan::NotificationClass(
-                        avic_engineering_core::bacnet_server_events::BacnetNotificationClassDescriptor
-                        {
+                        avic_engineering_core::bacnet_server_events::BacnetNotificationClassDescriptor {
+
                             id: object_id,
                             object_name,
                             description,
