@@ -247,6 +247,25 @@ impl CommandAuthorityStore{
    owner:self.owners.get(point).cloned(),
   }
  }
+ pub fn arbitration_owner(&self, point: &str, now: u64) -> Result<Option<PointCommandOwner>, AuthorityError> {
+  let Some(owner) = self.owners.get(point) else { return Ok(None); };
+  if owner.generation != self.generation || owner.fencing_epoch != self.epoch {
+   return Err(AuthorityError::Fenced);
+  }
+  let lease = self.leases.get(&owner.lease_id).ok_or(AuthorityError::Fenced)?;
+  if lease.generation != self.generation
+   || lease.fencing_epoch != self.epoch
+   || lease.expires_at_ns <= now
+   || lease.principal_id != owner.principal_id
+   || !lease.point_scope.contains(point)
+   || !lease.operations.contains(&owner.operation)
+  {
+   // Expiry/revocation is not evidence that the physical output relinquished.
+   // Keep the durable owner blocking until an explicit readback reconciliation.
+   return Err(AuthorityError::Fenced);
+  }
+  Ok(Some(owner.clone()))
+ }
  pub fn owner(&self,p:&str)->Option<&PointCommandOwner>{self.owners.get(p)}pub fn fencing_epoch(&self)->u64{self.epoch}pub fn generation(&self)->u64{self.generation}
 }
 impl Drop for CommandAuthorityStore{fn drop(&mut self){let _=FileExt::unlock(&self.file);}}
