@@ -679,6 +679,7 @@ pub enum StationDataPlaneError {
     NoActiveBinding,
     ProcessIdentityMismatch,
     BindingRevokeFailed,
+    PointPublicationFailed,
     Ingress(WorkerIngressError),
     Binding(ControlSyncError),
     CommandLedger(String),
