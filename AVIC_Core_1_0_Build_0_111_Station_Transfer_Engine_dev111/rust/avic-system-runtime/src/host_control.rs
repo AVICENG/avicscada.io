@@ -597,14 +597,13 @@ pub trait StationRuntimeControlClient: Send + Sync {
     }
 
     /// Obtain the signed ProxyExt and live Point contract from the sole Station
-    /// owner. Callers must provide trusted monotonic time, an explicit freshness
-    /// bound and an interlock decision; missing policy/evidence must fail closed.
+    /// owner. Interlock permission is not caller-supplied: until a Station-owned
+    /// evaluator is wired into this owner, the snapshot remains non-permissive.
     fn bacnet_point_command_snapshot(
         &self,
         _point_id: &str,
         _now_ns: u64,
         _max_age_ns: u64,
-        _interlocks_permissive: bool,
     ) -> Result<Option<StationPointCommandSnapshot>, &'static str> {
         Err("station_runtime_bacnet_command_snapshot_not_implemented")
     }
