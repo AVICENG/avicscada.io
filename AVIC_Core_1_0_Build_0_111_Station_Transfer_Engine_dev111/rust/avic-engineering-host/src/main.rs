@@ -4,10 +4,12 @@
 //! identity store have been opened and verified. User provisioning is an
 //! explicit offline/deployment step; this binary never creates a default user.
 
+use avic_engineering_api::SupervisorStationKey;
 use avic_engineering_core::BlockTypeRegistry;
 use avic_engineering_host::{
     EngineeringHost, EngineeringHostConfig, PersistentBearerAuthenticator,
 };
+use avic_system_runtime::host_control_uds::UdsPeerCredentials;
 use std::{
     env,
     error::Error,
@@ -28,6 +30,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .unwrap_or_else(|_| "3600".to_owned())
         .parse::<u64>()?;
 
+    let installation_id = required_value("AVIC_INSTALLATION_ID")?;
+    let station_key = SupervisorStationKey {
+        project_id: required_value("AVIC_PROJECT_ID")?,
+        application_id: required_value("AVIC_APPLICATION_ID")?,
+        station_id: required_value("AVIC_STATION_ID")?,
+    };
+    let runtime_socket = required_path("AVIC_RUNTIME_HOST_SOCKET")?;
+    let runtime_uid = required_number::<u32>("AVIC_RUNTIME_HOST_UID")?;
+    let runtime_gid = required_number::<u32>("AVIC_RUNTIME_HOST_GID")?;
+
     let authenticator = Arc::new(PersistentBearerAuthenticator::open(
         identity_path,
         idle_ttl_secs,
@@ -40,10 +52,48 @@ async fn main() -> Result<(), Box<dyn Error>> {
         BlockTypeRegistry::default(),
         authenticator,
     )?;
+    host.register_supervisor_uds_station(
+        station_key,
+        installation_id,
+        runtime_socket,
+        UdsPeerCredentials {
+            uid: runtime_uid,
+            gid: runtime_gid,
+        },
+    )?;
 
-    eprintln!("AVIC Engineering Host listening on {bind_addr}");
+    eprintln!("AVIC Engineering Host listening on {bind_addr}; supervisor_station_registered=true");
     host.serve().await?;
     Ok(())
+}
+
+fn required_value(name: &str) -> Result<String, Box<dyn Error>> {
+    let value = env::var(name)?;
+    if value.trim().is_empty()
+        || value.len() > 256
+        || value.bytes().any(|byte| byte.is_ascii_control())
+    {
+        return Err(IoError::new(
+            ErrorKind::InvalidInput,
+            format!("environment variable {name} is invalid"),
+        )
+        .into());
+    }
+    Ok(value)
+}
+
+fn required_number<T>(name: &str) -> Result<T, Box<dyn Error>>
+where
+    T: std::str::FromStr,
+{
+    let value = required_value(name)?;
+    value.parse().map_err(|_| {
+        IoError::new(
+            ErrorKind::InvalidInput,
+            format!("environment variable {name} must be a valid number"),
+        )
+        .into()
+    })
 }
 
 fn required_path(name: &str) -> Result<PathBuf, Box<dyn Error>> {
