@@ -39,12 +39,12 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     error::Error,
     fmt,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::{Arc, Mutex},
-    collections::HashMap,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
@@ -629,14 +629,25 @@ async fn logout(
     audit: Arc<AuditChain>,
 ) -> Response {
     let principal = authenticator.authenticate(&headers);
-    let actor = principal.as_ref().map(|p| p.subject.as_str()).unwrap_or("anonymous");
+    let actor = principal
+        .as_ref()
+        .map(|principal| principal.subject.as_str())
+        .unwrap_or("anonymous");
     let outcome = match authenticator.logout(&headers) {
         Ok(()) => "success",
         Err(AuthenticationFailure::Unauthorized) => "denied",
         Err(AuthenticationFailure::Unavailable) => "unavailable",
     };
-    if append_host_audit(&audit, actor, "engineering.http.logout", "POST",
-        "/api/v1/auth/logout", outcome).is_err() {
+    if append_host_audit(
+        &audit,
+        actor,
+        "engineering.http.logout",
+        "POST",
+        "/api/v1/auth/logout",
+        outcome,
+    )
+    .is_err()
+    {
         return secured_error(StatusCode::SERVICE_UNAVAILABLE);
     }
     match outcome {
