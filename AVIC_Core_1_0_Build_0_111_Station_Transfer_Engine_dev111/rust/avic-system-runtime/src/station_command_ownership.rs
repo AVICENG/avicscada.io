@@ -92,6 +92,10 @@ impl StationCommandSourceRegistry {
             .all(|source| self.registered_sources.get(source).is_some_and(|ids| !ids.is_empty()))
     }
 
+    pub fn has_source(&self, source: StationCommandSource) -> bool {
+        self.registered_sources.get(&source).is_some_and(|ids| !ids.is_empty())
+    }
+
     pub fn matches_fence(&self, generation: u64, fencing_epoch: u64) -> bool {
         self.generation == generation && self.fencing_epoch == fencing_epoch
     }
