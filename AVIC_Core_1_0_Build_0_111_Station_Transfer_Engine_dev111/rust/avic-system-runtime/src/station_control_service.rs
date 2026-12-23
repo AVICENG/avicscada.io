@@ -1299,7 +1299,9 @@ impl StationRuntimeControlClient {
             initial_cursor,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 
     pub fn acknowledge_point_publications(
@@ -1321,7 +1323,9 @@ impl StationRuntimeControlClient {
             event_id,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 
     pub fn unregister_point_publication_consumer(
@@ -1337,7 +1341,9 @@ impl StationRuntimeControlClient {
             consumer_id,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 
     pub fn point_publication_consumers(
@@ -1348,7 +1354,9 @@ impl StationRuntimeControlClient {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::ListPointPublicationConsumers { response: response_tx })?;
+        self.enqueue_command(Command::ListPointPublicationConsumers {
+            response: response_tx,
+        })?;
         response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
     }
 
