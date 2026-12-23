@@ -662,9 +662,10 @@ impl WorkerIngressHub {
         session_id: impl Into<String>,
         epoch: u64,
         items: Vec<WorkerPoint>,
+        received_monotonic_ns: u64,
     ) -> Result<(), WorkerIngressError> {
         let session_id = session_id.into();
-        if !valid_id(&session_id) || epoch == 0 {
+        if !valid_id(&session_id) || epoch == 0 || received_monotonic_ns == 0 {
             return Err(WorkerIngressError::InvalidSessionBinding);
         }
         self.validate_point_allowlist(worker_id, &items)?;
@@ -672,7 +673,7 @@ impl WorkerIngressHub {
             worker_id,
             items,
             Some(WorkerBindingContext { session_id, epoch }),
-            None,
+            Some(received_monotonic_ns),
         )
     }
 
