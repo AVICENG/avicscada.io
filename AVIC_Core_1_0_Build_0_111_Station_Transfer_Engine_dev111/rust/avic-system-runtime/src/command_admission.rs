@@ -460,6 +460,73 @@ mod tests {
         (request, lease, arbitration, point)
     }
 
+    fn physical_bacnet_point() -> StationPoint {
+        StationPoint {
+            id: "ahu.supply_fan.enable".into(),
+            name: "Supply Fan Enable".into(),
+            revision: 3,
+            value_type: avic_engineering_core::station_model::PointValueType {
+                scalar: ScalarType::Bool,
+                dimension: avic_engineering_core::station_model::UnitDimension::Dimensionless,
+                unit_code: "none".into(),
+            },
+            direction: PointDirection::Output,
+            access: PointAccess::ReadWrite,
+            owner: PointOwner::Physical {
+                network_id: "bacnet-net".into(),
+                driver_id: "bacnet-driver".into(),
+                device_id: "ahu-1".into(),
+                source_binding: "analog-output:1/present-value".into(),
+            },
+            quality_semantics: avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
+            bacnet_proxy: Some(avic_engineering_core::station_model::BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 1,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            }),
+        }
+    }
+
+    #[test]
+    fn point_contract_uses_signed_point_model_and_explicit_runtime_evidence() {
+        let point = physical_bacnet_point();
+        let contract = point_contract_from_station(
+            &point,
+            true,
+            9,
+            90_000,
+            100_000,
+            20_000,
+            false,
+        )
+        .unwrap();
+        assert_eq!(contract.data_type, PointDataType::Boolean);
+        assert!(contract.writable);
+        assert!(contract.quality_good);
+        assert!(contract.fresh);
+        assert!(!contract.interlocks_permissive);
+
+        assert!(point_contract_from_station(&point, true, 9, 70_000, 100_000, 20_000, true)
+            .unwrap()
+            .fresh
+            == false);
+        assert!(point_contract_from_station(&point, true, 9, 90_000, 100_000, 0, true).is_none());
+
+        let mut read_only = point.clone();
+        read_only.access = PointAccess::ReadOnly;
+        assert!(!point_contract_from_station(&read_only, true, 9, 90_000, 100_000, 20_000, true)
+            .unwrap()
+            .writable);
+
+        let mut unsupported = point;
+        unsupported.value_type.scalar = ScalarType::String;
+        assert!(point_contract_from_station(&unsupported, true, 9, 90_000, 100_000, 20_000, true)
+            .is_none());
+    }
+
     #[test]
     fn bacnet_priority_slots_are_explicitly_scoped_by_access_lease() {
         let (_, lease, _, _) = fixture();
