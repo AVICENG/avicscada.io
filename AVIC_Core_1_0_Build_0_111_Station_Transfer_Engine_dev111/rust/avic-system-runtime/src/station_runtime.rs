@@ -394,7 +394,7 @@ pub struct StationRuntime {
     /// Niagara-compatible BACnet PollList queues; the Station Runtime is the single owner.
     bacnet_poll_scheduler: NiagaraPollScheduler,
     /// Per-device RPM negotiation state; Reject 9/1 is isolated to that BACnet Device.
-    bacnet_rpm_capabilities: BTreeMap<u32, NiagaraRpmCapability>,
+    bacnet_rpm_capabilities: BTreeMap<(u16, u32), NiagaraRpmCapability>,
     /// Station-owned execution gate mirrored from the durable Niagara DeviceHandler state.
     bacnet_device_communication: BacnetDeviceCommunicationState,
     /// Station-owned bounded TrendLog buffers, configured from the validated Niagara Log Export table.
@@ -770,6 +770,7 @@ impl StationRuntime {
     /// A device starts with the remote APDU ceiling advertised during discovery.
     pub fn bacnet_rpm_capability(
         &mut self,
+        network_number: u16,
         device_instance: u32,
         advertised_max_apdu: u32,
     ) -> Result<NiagaraRpmCapability, StationFbdError> {
@@ -779,7 +780,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationFbdError::InvalidRuntimeState(self.state));
         }
-        Ok(*self.bacnet_rpm_capabilities.entry(device_instance)
+        Ok(*self.bacnet_rpm_capabilities.entry((network_number, device_instance))
             .or_insert_with(|| NiagaraRpmCapability::new(advertised_max_apdu)))
     }
 
@@ -788,6 +789,7 @@ impl StationRuntime {
     /// rebuilds the capability from the next BACnet discovery session.
     pub fn record_bacnet_rpm_reject(
         &mut self,
+        network_number: u16,
         device_instance: u32,
         reject: NiagaraRpmReject,
     ) -> Result<NiagaraRpmRecovery, StationFbdError> {
@@ -798,7 +800,7 @@ impl StationRuntime {
             return Err(StationFbdError::InvalidRuntimeState(self.state));
         }
         let capability = self.bacnet_rpm_capabilities
-            .get_mut(&device_instance)
+            .get_mut(&(network_number, device_instance))
             .ok_or(StationFbdError::InvalidOutputBinding)?;
         Ok(avic_engineering_core::bacnet_manager_contract::niagara_apply_rpm_reject(capability, reject))
     }
@@ -4068,22 +4070,22 @@ mod tests {
     fn bacnet_rpm_reject_nine_disables_only_the_station_device() {
         let mut runtime = StationRuntime::new("rpm-device-scope", 1).unwrap();
         runtime.start().unwrap();
-        let first = runtime.bacnet_rpm_capability(1001, 1_476).unwrap();
+        let first = runtime.bacnet_rpm_capability(7, 1001, 1_476).unwrap();
         assert!(first.enabled);
         assert_eq!(first.max_apdu, 1_476);
         assert_eq!(
-            runtime.record_bacnet_rpm_reject(1001, NiagaraRpmReject::UnrecognizedService).unwrap(),
+            runtime.record_bacnet_rpm_reject(7, 1001, NiagaraRpmReject::UnrecognizedService).unwrap(),
             NiagaraRpmRecovery::UseReadPropertyFallback
         );
         assert!(!runtime.bacnet_rpm_capability(1001, 1_476).unwrap().enabled);
-        assert!(runtime.bacnet_rpm_capability(1002, 1_476).unwrap().enabled);
+        assert!(runtime.bacnet_rpm_capability(7, 1002, 1_476).unwrap().enabled);
     }
 
     #[test]
     fn bacnet_rpm_reject_one_reduces_station_device_apdu_by_five_until_fallback() {
         let mut runtime = StationRuntime::new("rpm-apdu-adaptation", 1).unwrap();
         runtime.start().unwrap();
-        assert_eq!(runtime.bacnet_rpm_capability(1001, 480).unwrap().max_apdu, 480);
+        assert_eq!(runtime.bacnet_rpm_capability(7, 1001, 480).unwrap().max_apdu, 480);
         assert_eq!(
             runtime.record_bacnet_rpm_reject(1001, NiagaraRpmReject::BufferOverflow).unwrap(),
             NiagaraRpmRecovery::ReduceApduAndRetry
