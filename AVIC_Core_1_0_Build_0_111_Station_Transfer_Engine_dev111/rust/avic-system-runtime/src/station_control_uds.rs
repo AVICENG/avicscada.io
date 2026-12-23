@@ -504,6 +504,7 @@ pub fn call_station_runtime_identity_uds(
 /// Send one bounded BACnet poll timing measurement over the existing authenticated
 /// Station UDS/AVCS channel. The Station owner remains the only scheduler writer.
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 pub fn call_station_runtime_record_bacnet_poll_duration_uds(
     socket_path: &std::path::Path,
     key_id: &str,
@@ -540,6 +541,7 @@ pub fn call_station_runtime_record_bacnet_poll_duration_uds(
 /// Remove the Worker lane bound to the authenticated Station session.
 /// The worker identity is taken from SessionContext, never from caller input.
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 pub fn call_station_runtime_unregister_worker_lane_uds(
     socket_path: &std::path::Path,
     key_id: &str,
@@ -573,6 +575,7 @@ pub fn call_station_runtime_unregister_worker_lane_uds(
 /// Station RPC. The response is accepted only when every AVCS fencing field
 /// matches the authenticated request context.
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 fn call_station_runtime_rpc_uds(
     socket_path: &std::path::Path,
     key_id: &str,
@@ -600,6 +603,7 @@ fn call_station_runtime_rpc_uds(
 /// authenticated transport tests. The stream must already enforce the same
 /// absolute I/O deadline as the caller.
 #[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
 fn call_station_runtime_rpc_on_stream<S: Read + Write>(
     io: &mut S,
     key_id: &str,
