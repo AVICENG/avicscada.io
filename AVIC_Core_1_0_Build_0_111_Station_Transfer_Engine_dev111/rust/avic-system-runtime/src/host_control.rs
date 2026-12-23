@@ -2788,7 +2788,7 @@ fn reconcile_bacnet_priority_before_write(
         let digest = Sha256::digest(seed.as_bytes());
         let digest_hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
         let relinquish_request_id = format!("bacnet-recovery-{digest_hex}");
-        if run_bacnet_point_write_command_once(
+        let recovery_worker_result = match run_bacnet_point_write_command_once(
             supervisor,
             table,
             deps,
@@ -2808,14 +2808,15 @@ fn reconcile_bacnet_priority_before_write(
             serde_json::json!({"kind": "null", "value": null}),
             timeout_ms,
             false,
-        )
-        .is_err()
-        {
-            let _ = deps
-                .runtime_client
-                .mark_bacnet_priority_uncertain(release.token);
-            return Err("bacnet_priority_previous_relinquish_recovery_failed");
-        }
+        ) {
+            Ok((worker_result, None)) => worker_result,
+            _ => {
+                let _ = deps
+                    .runtime_client
+                    .mark_bacnet_priority_uncertain(release.token);
+                return Err("bacnet_priority_previous_relinquish_recovery_failed");
+            }
+        };
         confirm_then_release_bacnet_point_owner(
             "station_runtime_bacnet_priority_recovery_confirmation_failed",
             || deps.runtime_client.confirm_bacnet_priority_previous_relinquished(release.token).map_err(|_| ()),
@@ -2823,6 +2824,7 @@ fn reconcile_bacnet_priority_before_write(
             || release_confirmed_bacnet_point_owner(
                 deps, &relinquish_request_id, principal_id, station_id, point_id,
                 transition.requested_priority, record.prepared.artifact_generation, active.epoch,
+                active.worker_id(), &relinquish_request_id, &recovery_worker_result,
             ).map_err(|_| ()),
         )?;
     }
@@ -3178,6 +3180,7 @@ fn run_bacnet_point_write_command_for_principal(
             || release_confirmed_bacnet_point_owner(
                 deps, &relinquish_request_id, &principal_id, station_id, point_id,
                 transition.requested_priority, record.prepared.artifact_generation, active.epoch,
+                active.worker_id(), &relinquish_request_id, &relinquish_result,
             ).map_err(|_| ()),
         )?;
         if let Some(object) = result.as_object_mut() {
