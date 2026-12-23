@@ -850,6 +850,19 @@ pub struct StationBacnetServerRpcPending {
 }
 
 impl StationBacnetServerRpcPending {
+    /// Observe completion without blocking an endpoint/event-loop thread.
+    /// None means the Station owner has not completed the RPC; it is never
+    /// treated as an ACK or permission to retry the physical operation.
+    pub fn try_wait(
+        &self,
+    ) -> Result<Option<Result<BacnetServerRpcResponse, StationDataPlaneError>>, StationDataPlaneError> {
+        match self.receiver.try_recv() {
+            Ok(result) => Ok(Some(result)),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => Err(StationDataPlaneError::Stopped),
+        }
+    }
+
     pub fn wait(self, timeout: Duration) -> Result<BacnetServerRpcResponse, StationDataPlaneError> {
         if timeout.is_zero() {
             return Err(StationDataPlaneError::InvalidRequest);
@@ -3443,6 +3456,28 @@ fn drain_automatic_telemetry(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bacnet_server_rpc_pending_can_be_polled_without_blocking_or_retrying() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let pending = StationBacnetServerRpcPending { receiver };
+
+        assert_eq!(pending.try_wait(), Ok(None));
+        sender.send(Err(StationDataPlaneError::Timeout)).unwrap();
+        assert_eq!(
+            pending.try_wait(),
+            Ok(Some(Err(StationDataPlaneError::Timeout)))
+        );
+    }
+
+    #[test]
+    fn bacnet_server_rpc_pending_reports_owner_disconnect() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let pending = StationBacnetServerRpcPending { receiver };
+        drop(sender);
+
+        assert_eq!(pending.try_wait(), Err(StationDataPlaneError::Stopped));
+    }
+
     use super::*;
     use crate::control_protocol::{
         read_control_stream_frame, write_control_stream_frame, ControlEnvelope, ControlMessageType,
