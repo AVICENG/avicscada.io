@@ -942,7 +942,9 @@ fn valid_point_id(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command_channel::{BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, COMMAND_CHANNEL_MAJOR};
+    use crate::command_channel::{
+        BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, COMMAND_CHANNEL_MAJOR,
+    };
     use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
     use crate::station_runtime::{PointQuality, POINT_VALUE_SCHEMA_VERSION};
     use serde_json::Value;
@@ -1475,21 +1477,11 @@ mod tests {
         let mut forged = binding.clone();
         forged.lease_id = "lease-forged".into();
         assert_eq!(
-            runtime.reserve_command_from_active_worker(
-                &frame,
-                &forged,
-                101,
-                101_000_000,
-            ),
+            runtime.reserve_command_from_active_worker(&frame, &forged, 101, 101_000_000,),
             Err(crate::station_runtime::RuntimeCommandLedgerError::WorkerBindingNotActive)
         );
         assert_eq!(
-            runtime.reserve_command_from_active_worker(
-                &frame,
-                &binding,
-                101,
-                101_000_000,
-            ),
+            runtime.reserve_command_from_active_worker(&frame, &binding, 101, 101_000_000,),
             Ok(1)
         );
         assert_eq!(runtime.command_reservation_count(), Some(1));

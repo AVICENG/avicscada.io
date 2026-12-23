@@ -997,6 +997,8 @@ pub(crate) struct StagedStartDriverInstance {
     phase: StagedStartPhase,
     session_id: Option<String>,
     process_identity: Option<ProcessIdentity>,
+    /// Station-issued ACTIVE token retained through endpoint activation and durable Host attach.
+    active_binding: Option<TrustedWorkerIngressBinding>,
     binding_prepare_attempted: bool,
     /// A bounded PrepareBinding reply timeout is ambiguous: the owner may still apply it.
     /// Keep the exact-session compensation path active; quarantine if revoke/reap
@@ -1263,6 +1265,7 @@ impl StagedStartDriverInstance {
             phase: StagedStartPhase::AwaitReady,
             session_id: None,
             process_identity: None,
+            active_binding: None,
             binding_prepare_attempted: false,
             binding_prepare_uncertain: false,
             worker_ready_confirmed: false,
@@ -1513,6 +1516,7 @@ impl StagedStartDriverInstance {
         if !descriptor_matches_binding {
             return Err("driver_instance_endpoint_descriptor_identity_mismatch");
         }
+        self.active_binding = Some(binding.clone());
 
         let mut configured = self.prepared.clone();
         let point_ids = configured
@@ -1575,6 +1579,29 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_table_point_manifest_mismatch");
         }
 
+        let binding = self
+            .active_binding
+            .as_ref()
+            .ok_or("driver_instance_active_runtime_binding_missing")?;
+        if binding.worker_id() != self.prepared.spec.id
+            || binding.station_id() != self.station_id
+            || binding.driver_instance_id() != self.driver_instance_id
+            || binding.artifact_id() != self.manifest.verified_identity.artifact_id
+            || binding.session_id() != session_id
+            || binding.generation() != self.prepared.artifact_generation
+            || binding.epoch() != self.runtime_epoch
+            || binding.process_identity() != &process_identity
+        {
+            return Err("driver_instance_active_runtime_binding_changed");
+        }
+        let now_monotonic_ms = deps
+            .runtime_client
+            .monotonic_now_ms()
+            .map_err(|_| "driver_instance_runtime_clock_unavailable")?;
+        if !binding.lease_is_live(now_monotonic_ms) {
+            return Err("driver_instance_active_runtime_lease_expired");
+        }
+
         table
             .attach_active_runtime_session(
                 &self.installation_id,
@@ -1582,9 +1609,15 @@ impl StagedStartDriverInstance {
                 &self.station_id,
                 &self.driver_instance_id,
                 crate::host_instance_table::ActiveRuntimeSession {
-                    runtime_generation: self.runtime_epoch,
+                    runtime_generation: binding.runtime_generation(),
+                    generation: binding.generation(),
+                    worker_id: binding.worker_id().to_owned(),
+                    station_id: binding.station_id().to_owned(),
+                    driver_instance_id: binding.driver_instance_id().to_owned(),
+                    artifact_id: binding.artifact_id().to_owned(),
+                    lease_id: binding.lease_id().to_owned(),
                     session_id,
-                    epoch: self.runtime_epoch,
+                    epoch: binding.epoch(),
                     process_identity,
                     data_plane_descriptor: descriptor,
                 },

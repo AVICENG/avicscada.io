@@ -13,12 +13,12 @@ use std::fmt;
 use zeroize::Zeroize;
 
 const MAGIC: &[u8; 4] = b"AVCH";
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 const HEADER_BYTES: usize = 12;
 pub const MAX_HANDSHAKE_FRAME_BYTES: usize = 4096;
 const NONCE_BYTES: usize = 32;
 const PROOF_BYTES: usize = 32;
-const CONFIRM_DOMAIN: &[u8] = b"AVIC/CONTROL-SESSION/V1/CONFIRM";
+const CONFIRM_DOMAIN: &[u8] = b"AVIC/CONTROL-SESSION/V2/CONFIRM";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u16)]
@@ -242,6 +242,7 @@ fn encode_context(out: &mut Vec<u8>, context: &SessionContext) -> Result<(), Han
     out.extend_from_slice(&context.generation.to_be_bytes());
     out.extend_from_slice(&context.epoch.to_be_bytes());
     put_string(out, &context.session_id)?;
+    put_string(out, &context.lease_id)?;
     out.extend_from_slice(&context.control_revision.to_be_bytes());
     out.extend_from_slice(&context.protocol_version.to_be_bytes());
     Ok(())
@@ -256,6 +257,7 @@ fn decode_context(input: &[u8], cursor: &mut usize) -> Result<SessionContext, Ha
         generation: read_u64(input, cursor)?,
         epoch: read_u64(input, cursor)?,
         session_id: read_string(input, cursor)?,
+        lease_id: read_string(input, cursor)?,
         control_revision: read_u64(input, cursor)?,
         protocol_version: read_u16(input, cursor)?,
     };

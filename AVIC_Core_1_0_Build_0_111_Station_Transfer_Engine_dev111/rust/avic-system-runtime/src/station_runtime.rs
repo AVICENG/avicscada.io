@@ -1286,6 +1286,14 @@ impl StationRuntime {
                         .try_into()
                         .map_err(|_| RuntimeControlError::InvalidPayload)?,
                 );
+                // The authenticated pre-session handshake binds the lease ID to
+                // this session key. Recover it from that verified context; never
+                // infer it from session_id or accept it from the lifecycle frame.
+                let lease_id = self
+                    .control_session_keys
+                    .get(session_id)
+                    .map(|key| key.context().lease_id.clone())
+                    .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?;
                 let descriptor = BindingDescriptor {
                     station_id: envelope.station_id.clone(),
                     worker_id: envelope.worker_id.clone(),
@@ -1295,6 +1303,7 @@ impl StationRuntime {
                     generation: envelope.generation,
                     epoch: envelope.epoch,
                     session_id: envelope.session_id.clone(),
+                    lease_id,
                     control_revision: envelope.control_revision,
                     protocol_version: CONTROL_PROTOCOL_VERSION,
                     lease_duration_ms,
@@ -3552,6 +3561,7 @@ mod tests {
             generation: 42,
             epoch: 7,
             session_id: session_id.into(),
+            lease_id: "lease-control-test".into(),
             control_revision: 1,
             protocol_version: CONTROL_PROTOCOL_VERSION,
         }

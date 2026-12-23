@@ -102,10 +102,26 @@ pub struct ProvisionedManifestState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ActiveRuntimeSession {
     pub runtime_generation: u64,
+    /// Exact Station Artifact generation admitted by the active Runtime binding.
+    pub generation: u64,
+    pub worker_id: String,
+    pub station_id: String,
+    pub driver_instance_id: String,
+    pub artifact_id: String,
+    /// Supervisor-issued lease identity, distinct from the process session.
+    pub lease_id: String,
     pub session_id: String,
     pub epoch: u64,
     pub process_identity: ProcessIdentity,
     pub data_plane_descriptor: Value,
+}
+
+impl ActiveRuntimeSession {
+    pub fn worker_id(&self) -> &str { &self.worker_id }
+    pub fn station_id(&self) -> &str { &self.station_id }
+    pub fn driver_instance_id(&self) -> &str { &self.driver_instance_id }
+    pub fn artifact_id(&self) -> &str { &self.artifact_id }
+    pub fn lease_id(&self) -> &str { &self.lease_id }
 }
 
 #[derive(Clone, Debug)]
@@ -503,12 +519,26 @@ impl HostInstanceTable {
             return Err(InstanceTableError::SessionAlreadyActive);
         }
         if session.runtime_generation == 0
+            || session.generation != record.prepared.artifact_generation
+            || session.worker_id != record.prepared.spec.id
+            || session.station_id != station_id
+            || session.driver_instance_id != driver_instance_id
+            || session.artifact_id.trim().is_empty()
+            || session.lease_id.trim().is_empty()
+            || session.lease_id == session.session_id
             || session.epoch == 0
             || session.runtime_generation != session.epoch
             || session.session_id.trim().is_empty()
             || session.process_identity.validate().is_err()
             || session.data_plane_descriptor.as_object().is_none()
         {
+            return Err(InstanceTableError::InvalidSessionIdentity);
+        }
+        let expected_artifact_id = record
+            .provisioned_manifest
+            .as_ref()
+            .map(|manifest| manifest.verified_identity.artifact_id.as_str());
+        if expected_artifact_id != Some(session.artifact_id.as_str()) {
             return Err(InstanceTableError::InvalidSessionIdentity);
         }
         record.active_session = Some(session);
@@ -1253,6 +1283,12 @@ mod tests {
     ) -> ActiveRuntimeSession {
         ActiveRuntimeSession {
             runtime_generation: 1,
+            generation,
+            worker_id: worker_id.to_owned(),
+            station_id: "station-a".into(),
+            driver_instance_id: "instance-a".into(),
+            artifact_id: "artifact-a".into(),
+            lease_id: "lease-test".into(),
             session_id: session_id.to_owned(),
             epoch: 1,
             process_identity: ProcessIdentity {
