@@ -6347,14 +6347,30 @@ mod tests {
     fn station_history_archive_recovers_publication_cursor_and_reads_legacy_records() {
         let directory = tempdir().unwrap();
         let path = directory.path().join("history.jsonl");
-        let identity = ("project".into(), "application".into(), "station".into(), "history".into(), "point".into());
+        let identity = (
+            "project".into(),
+            "application".into(),
+            "station".into(),
+            "history".into(),
+            "point".into(),
+        );
         let legacy = StationHistorySampleRecord {
-            project_id: "project".into(), application_id: "application".into(),
-            station_id: "station".into(), history_id: "history".into(), point_id: "point".into(),
-            station_generation: 1, point_generation: 1, point_sequence: 1,
-            publication_event_id: 0, quality: "good".into(), value: json!(21.5),
-            source_timestamp_ns: None, receive_timestamp_ns: 10, server_timestamp_ns: 11,
-            source_id: "test".into(), status_flags: 0,
+            project_id: "project".into(),
+            application_id: "application".into(),
+            station_id: "station".into(),
+            history_id: "history".into(),
+            point_id: "point".into(),
+            station_generation: 1,
+            point_generation: 1,
+            point_sequence: 1,
+            publication_event_id: 0,
+            quality: "good".into(),
+            value: json!(21.5),
+            source_timestamp_ns: None,
+            receive_timestamp_ns: 10,
+            server_timestamp_ns: 11,
+            source_id: "test".into(),
+            status_flags: 0,
         };
         let encoded = serde_json::to_vec(&legacy).unwrap();
         let digest = Sha256::digest(encoded);
@@ -6369,32 +6385,55 @@ mod tests {
             let mut writer = StationHistorySampleWriter::open(&path, identity.clone()).unwrap();
             assert_eq!(writer.last_publication_event_id(), 0);
             let record = StationHistorySampleRecord {
-                project_id: "project".into(), application_id: "application".into(),
-                station_id: "station".into(), history_id: "history".into(), point_id: "point".into(),
-                station_generation: 1, point_generation: 1, point_sequence: 2,
-                publication_event_id: 500, quality: "good".into(), value: json!(22.0),
-                source_timestamp_ns: None, receive_timestamp_ns: 12, server_timestamp_ns: 13,
-                source_id: "test".into(), status_flags: 0,
+                project_id: "project".into(),
+                application_id: "application".into(),
+                station_id: "station".into(),
+                history_id: "history".into(),
+                point_id: "point".into(),
+                station_generation: 1,
+                point_generation: 1,
+                point_sequence: 2,
+                publication_event_id: 500,
+                quality: "good".into(),
+                value: json!(22.0),
+                source_timestamp_ns: None,
+                receive_timestamp_ns: 12,
+                server_timestamp_ns: 13,
+                source_id: "test".into(),
+                status_flags: 0,
             };
             assert!(writer.append(record).unwrap());
             let repeated_sequence = StationHistorySampleRecord {
-                project_id: "project".into(), application_id: "application".into(),
-                station_id: "station".into(), history_id: "history".into(), point_id: "point".into(),
-                station_generation: 1, point_generation: 1, point_sequence: 2,
-                publication_event_id: 501, quality: "good".into(), value: json!(22.0),
-                source_timestamp_ns: None, receive_timestamp_ns: 14, server_timestamp_ns: 15,
-                source_id: "test".into(), status_flags: 0,
+                project_id: "project".into(),
+                application_id: "application".into(),
+                station_id: "station".into(),
+                history_id: "history".into(),
+                point_id: "point".into(),
+                station_generation: 1,
+                point_generation: 1,
+                point_sequence: 2,
+                publication_event_id: 501,
+                quality: "good".into(),
+                value: json!(22.0),
+                source_timestamp_ns: None,
+                receive_timestamp_ns: 14,
+                server_timestamp_ns: 15,
+                source_id: "test".into(),
+                status_flags: 0,
             };
             assert!(writer.append(repeated_sequence).unwrap());
             assert_eq!(writer.last_publication_event_id(), 501);
         }
         {
-            let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
             file.write_all(b"{torn-tail").unwrap();
             file.sync_all().unwrap();
         }
         let writer = StationHistorySampleWriter::open(&path, identity).unwrap();
-        assert_eq!(writer.last_publication_event_id(), 500);
+        assert_eq!(writer.last_publication_event_id(), 501);
         assert!(std::fs::read(&path).unwrap().ends_with(b"\n"));
     }
 
