@@ -938,6 +938,117 @@ impl BacnetServerRuntimeDispatcher {
         self
     }
 
+    /// Route one confirmed BACnet Server WriteProperty through the Supervisor's
+    /// existing LEASE/ARB/VALID, durable command-ledger and physical Worker path.
+    /// WritePropertyMultiple remains fail-closed until a batch command can be
+    /// committed and verified as one atomic operation.
+    pub fn with_host_control_point_write_client(
+        mut self,
+        client: Arc<dyn crate::host_control_runtime::HostControlRequestClient>,
+    ) -> Self {
+        self.point_write_dispatcher = Some(Box::new(
+            move |runtime, binding, request, _candidate, events, principal| {
+                if request.service != BacnetServerRpcService::WriteProperty || events.len() != 1 {
+                    return Err("bacnet_server_write_requires_single_write_property".to_owned());
+                }
+                let identity = runtime
+                    .deployment_identity()
+                    .filter(|identity| {
+                        identity.station_id() == runtime.station_id()
+                            && identity.generation() == runtime.generation()
+                    })
+                    .ok_or_else(|| "bacnet_server_deployment_identity_unavailable".to_owned())?;
+                let station = runtime
+                    .station_model()
+                    .ok_or_else(|| "bacnet_server_station_model_unavailable".to_owned())?;
+                let event = &events[0];
+                if event.station_id != runtime.station_id()
+                    || event.station_generation != runtime.generation()
+                    || event.principal_id != principal.principal_id
+                    || event.property_id != 85
+                    || event.priority.0 == 0
+                    || event.priority.0 > 16
+                {
+                    return Err("bacnet_server_write_audit_scope_mismatch".to_owned());
+                }
+                let point = station.points.iter()
+                    .find(|point| point.id == event.point_id)
+                    .ok_or_else(|| "bacnet_server_export_point_missing_from_station".to_owned())?;
+                if point.access == avic_engineering_core::station_model::PointAccess::ReadOnly
+                    || !matches!(
+                        point.direction,
+                        avic_engineering_core::station_model::PointDirection::Output
+                            | avic_engineering_core::station_model::PointDirection::Bidirectional
+                    )
+                {
+                    return Err("bacnet_server_export_point_not_writable".to_owned());
+                }
+                let driver_instance_id = match &point.owner {
+                    avic_engineering_core::station_model::PointOwner::Physical { driver_id, .. } => driver_id,
+                    _ => return Err("bacnet_server_export_point_not_physical".to_owned()),
+                };
+                let proxy = point.bacnet_proxy.as_ref()
+                    .filter(|proxy| {
+                        proxy.is_valid()
+                            && proxy.property_id == 85
+                            && proxy.array_index.is_none()
+                            && proxy.write_priority == event.priority.0
+                    })
+                    .ok_or_else(|| "bacnet_server_point_proxy_not_commandable".to_owned())?;
+                let timeout_ms = u64::from(request.deadline_budget_ms.min(10_000));
+                if timeout_ms < 100 {
+                    return Err("bacnet_server_write_deadline_too_short".to_owned());
+                }
+                let value = serde_json::to_value(&event.requested_value)
+                    .map_err(|_| "bacnet_server_write_value_encode_failed".to_owned())?;
+                let digest = sha2::Sha256::digest(request.rpc_id.as_bytes());
+                let command_id = format!(
+                    "bacnet-server-{}",
+                    digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+                );
+                let body = serde_json::json!({
+                    "contract": crate::host_control::HOST_CONTROL_CONTRACT,
+                    "version": crate::host_control::HOST_CONTROL_MUTATION_VERSION,
+                    "request_id": command_id,
+                    "operation": "write_bacnet_server_point",
+                    "payload": {
+                        "installation_id": identity.installation_id(),
+                        "project_id": identity.project_id(),
+                        "station_id": identity.station_id(),
+                        "driver_instance_id": driver_instance_id,
+                        "principal_id": principal.principal_id,
+                        "server_worker_id": binding.worker_id(),
+                        "server_generation": binding.generation(),
+                        "server_epoch": binding.epoch(),
+                        "point_id": point.id,
+                        "device_instance": proxy.device_instance,
+                        "object_type": proxy.object_type,
+                        "object_instance": proxy.object_instance,
+                        "property_id": proxy.property_id,
+                        "array_index": u32::MAX,
+                        "priority": event.priority.0,
+                        "value": value,
+                        "timeout_ms": timeout_ms
+                    }
+                });
+                let bytes = serde_json::to_vec(&body)
+                    .map_err(|_| "bacnet_server_host_request_encode_failed".to_owned())?;
+                let response = client
+                    .request(bytes, std::time::Duration::from_millis(timeout_ms))
+                    .map_err(|_| "bacnet_server_host_command_failed".to_owned())?;
+                let response: Value = serde_json::from_slice(&response)
+                    .map_err(|_| "bacnet_server_host_response_invalid".to_owned())?;
+                if response.get("ok").and_then(Value::as_bool) != Some(true)
+                    || response.get("request_id").and_then(Value::as_str) != Some(command_id.as_str())
+                {
+                    return Err("bacnet_server_host_command_rejected".to_owned());
+                }
+                Ok(())
+            },
+        ));
+        self
+    }
+
     /// Attach the Station-owned FileStore snapshot resolver. The callback must
     /// resolve the canonical file Ord and return a revision-fenced immutable
     /// snapshot; it must not accept a Worker-supplied path.
