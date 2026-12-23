@@ -214,11 +214,15 @@ impl PointPublicationJournalStore {
     #[cfg(unix)]
     pub fn compact_acknowledged(&mut self) -> Result<bool, PointPublicationStoreError> {
         let Some(minimum_ack) = self.minimum_consumer_ack() else { return Ok(false); };
-        let prefix = self.index.partition_point(|(event_id, _, _)| *event_id <= minimum_ack);
+        let acknowledged = self.index.partition_point(|(event_id, _, _)| *event_id <= minimum_ack);
+        // Retain the newest acknowledged record as a sequence checkpoint so
+        // recovery can restore last_event_id even when every consumer caught up.
+        let prefix = acknowledged.saturating_sub(1);
         if prefix == 0 || (prefix < 4096 && prefix.saturating_mul(2) < self.index.len()) { return Ok(false); }
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| PointPublicationStoreError::InvalidConfiguration)?.as_nanos();
         let temp_path = self.path.with_extension(format!("compact-{}-{nonce}", std::process::id()));
+        use std::os::unix::fs::OpenOptionsExt;
         let mut temp = OpenOptions::new().create_new(true).read(true).write(true).mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&temp_path)
             .map_err(|e| ioerr("compact_create", e))?;
@@ -227,7 +231,7 @@ impl PointPublicationJournalStore {
         let header = Header { kind: "header".into(), magic: MAGIC.into(), version: VERSION,
             station_id: self.station_id.clone(), checksum: checksum(&tuple)? };
         let mut header_bytes = serde_json::to_vec(&header).map_err(|_| PointPublicationStoreError::Corrupt)?;
-        header_bytes.push(b'\\n');
+        header_bytes.push(b'\n');
         temp.write_all(&header_bytes).map_err(|e| ioerr("compact_header", e))?;
         let mut new_index = Vec::with_capacity(self.index.len() - prefix);
         let mut new_bytes = header_bytes.len() as u64;
@@ -239,7 +243,7 @@ impl PointPublicationJournalStore {
             if record.payload.event_id != event_id || checksum(&record.payload)? != record.checksum {
                 return Err(PointPublicationStoreError::Corrupt);
             }
-            temp.write_all(&line).and_then(|_| temp.write_all(b"\\n"))
+            temp.write_all(&line).and_then(|_| temp.write_all(b"\n"))
                 .map_err(|e| ioerr("compact_record", e))?;
             new_index.push((event_id, new_bytes, length));
             new_bytes = new_bytes.saturating_add(length as u64 + 1);
