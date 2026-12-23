@@ -5602,6 +5602,27 @@ mod tests {
     use tower::ServiceExt;
 
     #[test]
+    fn station_history_create_request_is_strict_and_station_scoped() {
+        let request: CreateStationHistoryCommand = serde_json::from_value(json!({
+            "transaction_id": "history-tx-2",
+            "expected_parent_transaction": "manifest-tx-1",
+            "history_id": "history.ahu01.supply_temp",
+            "point_id": "point.ahu01.supply_temp"
+        }))
+        .expect("Station History creation command");
+        assert_eq!(request.history_id, "history.ahu01.supply_temp");
+        assert_eq!(request.point_id, "point.ahu01.supply_temp");
+        assert!(serde_json::from_value::<CreateStationHistoryCommand>(json!({
+            "transaction_id": "history-tx-2",
+            "expected_parent_transaction": "manifest-tx-1",
+            "history_id": "history.ahu01.supply_temp",
+            "point_id": "point.ahu01.supply_temp",
+            "station_id": "attacker-selected-station"
+        }))
+        .is_err());
+    }
+
+    #[test]
     fn bacnet_priority_probe_grants_write_only_to_present_value_scalar_binding() {
         use std::collections::BTreeSet;
 
