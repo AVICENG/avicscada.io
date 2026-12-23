@@ -145,31 +145,18 @@ impl EngineeringPrincipal {
     /// Build an API identity from persisted IdentityStore assignments.
     /// The coarse scope set is only a route-level capability hint; resource
     /// authorization must still call the exact scoped check below.
+    /// Build an API identity from persisted IdentityStore assignments.
+    /// The current API has legacy route-level permission gates that do not all
+    /// carry installation/project/station context. Do not project persisted
+    /// grants into those global gates: keep them empty until each route uses
+    /// an exact scoped authorization check. BACnet WriteProperty uses the
+    /// exact Station check in can_write_point_at().
     pub fn from_scoped_identity_principal(
         principal: avic_security_core::identity_store::ScopedPrincipal,
     ) -> Self {
-        let mut scopes = BTreeSet::new();
-        if principal.has_permission("project.read") || principal.has_permission("station.read") {
-            scopes.insert(TREE_READ_SCOPE.to_owned());
-        }
-        if principal.has_permission("point.read") {
-            scopes.insert(RUNTIME_READ_SCOPE.to_owned());
-        }
-        if principal.has_permission("point.write") {
-            scopes.insert(POINT_WRITE_SCOPE.to_owned());
-        }
-        if principal.has_permission("driver.read") || principal.has_permission("driver.configure") {
-            scopes.insert(DRIVER_READ_SCOPE.to_owned());
-        }
-        if principal.has_permission("driver.configure") {
-            scopes.insert(DRIVER_CONFIGURE_SCOPE.to_owned());
-        }
-        if principal.has_permission("history.configure") {
-            scopes.insert(HISTORY_CONFIGURE_SCOPE.to_owned());
-        }
         Self {
             subject: principal.user_id.clone(),
-            scopes,
+            scopes: BTreeSet::new(),
             installation_ids: BTreeSet::new(),
             project_ids: BTreeSet::new(),
             station_grants: BTreeSet::new(),
