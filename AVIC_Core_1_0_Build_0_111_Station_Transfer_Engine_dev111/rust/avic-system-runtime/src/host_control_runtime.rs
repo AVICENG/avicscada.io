@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 
 /// Maximum interval between autonomous Supervisor watchdog cycles.
 pub const SUPERVISOR_WATCHDOG_INTERVAL: Duration = Duration::from_millis(100);
+/// Renew 30-second Station leases well before their deadline.
+pub const WORKER_BINDING_RENEW_INTERVAL: Duration = Duration::from_secs(10);
 
 pub const HOST_CONTROL_QUEUE_CAPACITY: usize = 128;
 
@@ -447,6 +449,9 @@ fn run_dispatcher_with_watchdog<F>(
         SyncSender<Result<Vec<u8>, HostControlError>>,
     );
     let mut pending_starts: BTreeMap<String, PendingStart> = BTreeMap::new();
+    // Revision 1 is installed by ActivateBinding. Keep the next revision and
+    // last renewal time per exact active session; sessions are process-ephemeral.
+    let mut lease_renewals: BTreeMap<String, (u64, Instant)> = BTreeMap::new();
 
     'dispatcher: loop {
         let mut watchdog_events = watchdog_tick(&mut supervisor);
@@ -521,6 +526,48 @@ fn run_dispatcher_with_watchdog<F>(
                 if let Some((_transaction, response)) = pending_starts.remove(&worker_id) {
                     let _ = response.send(Ok(bytes));
                 }
+            }
+        }
+
+        // Keep every ACTIVE Station lease alive from the sole Supervisor
+        // owner. A renewal failure is fail-closed: dropping Supervisor reaps
+        // Workers, while Station independently expires and marks their points
+        // CommLost if the owner channel is unavailable.
+        if let Some(deps) = provisioning_deps.as_ref() {
+            let active_sessions = instance_table.active_runtime_sessions();
+            lease_renewals.retain(|session_id, _| {
+                active_sessions
+                    .iter()
+                    .any(|session| &session.session_id == session_id)
+            });
+            for session in active_sessions {
+                let entry = lease_renewals
+                    .entry(session.session_id.clone())
+                    .or_insert((1, Instant::now()));
+                if entry.1.elapsed() < WORKER_BINDING_RENEW_INTERVAL {
+                    continue;
+                }
+                let Some(next_revision) = entry.0.checked_add(1) else {
+                    eprintln!("AVIC Runtime Host Worker lease revision overflow");
+                    if let Some(signal) = shutdown_signal.as_ref() {
+                        signal.store(true, Ordering::Release);
+                    }
+                    break 'dispatcher;
+                };
+                if let Err(error) = deps
+                    .runtime_client
+                    .renew_worker_binding_lease(&session.session_id, next_revision)
+                {
+                    eprintln!(
+                        "AVIC Runtime Host could not renew Worker lease {}; entering fail-closed shutdown: {error}",
+                        session.worker_id
+                    );
+                    if let Some(signal) = shutdown_signal.as_ref() {
+                        signal.store(true, Ordering::Release);
+                    }
+                    break 'dispatcher;
+                }
+                *entry = (next_revision, Instant::now());
             }
         }
 
