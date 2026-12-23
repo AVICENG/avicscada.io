@@ -2807,25 +2807,14 @@ fn reconcile_bacnet_priority_before_write(
                 .mark_bacnet_priority_uncertain(release.token);
             return Err("bacnet_priority_previous_relinquish_recovery_failed");
         }
-        if deps
-            .runtime_client
-            .confirm_bacnet_priority_previous_relinquished(release.token)
-            .is_err()
-        {
-            let _ = deps
-                .runtime_client
-                .mark_bacnet_priority_uncertain(release.token);
-            return Err("station_runtime_bacnet_priority_recovery_confirmation_failed");
-        }
-        release_confirmed_bacnet_point_owner(
-            deps,
-            &relinquish_request_id,
-            principal_id,
-            station_id,
-            point_id,
-            transition.requested_priority,
-            record.prepared.artifact_generation,
-            active.epoch,
+        confirm_then_release_bacnet_point_owner(
+            "station_runtime_bacnet_priority_recovery_confirmation_failed",
+            || deps.runtime_client.confirm_bacnet_priority_previous_relinquished(release.token).map_err(|_| ()),
+            || { let _ = deps.runtime_client.mark_bacnet_priority_uncertain(release.token); },
+            || release_confirmed_bacnet_point_owner(
+                deps, &relinquish_request_id, principal_id, station_id, point_id,
+                transition.requested_priority, record.prepared.artifact_generation, active.epoch,
+            ).map_err(|_| ()),
         )?;
     }
     Ok(())
@@ -3173,25 +3162,14 @@ fn run_bacnet_point_write_command_for_principal(
             }
         };
 
-        if deps
-            .runtime_client
-            .confirm_bacnet_priority_previous_relinquished(transition.token)
-            .is_err()
-        {
-            let _ = deps
-                .runtime_client
-                .mark_bacnet_priority_uncertain(transition.token);
-            return Err("station_runtime_bacnet_priority_relinquish_confirmation_failed");
-        }
-        release_confirmed_bacnet_point_owner(
-            deps,
-            &relinquish_request_id,
-            &principal_id,
-            station_id,
-            point_id,
-            transition.requested_priority,
-            record.prepared.artifact_generation,
-            active.epoch,
+        confirm_then_release_bacnet_point_owner(
+            "station_runtime_bacnet_priority_relinquish_confirmation_failed",
+            || deps.runtime_client.confirm_bacnet_priority_previous_relinquished(transition.token).map_err(|_| ()),
+            || { let _ = deps.runtime_client.mark_bacnet_priority_uncertain(transition.token); },
+            || release_confirmed_bacnet_point_owner(
+                deps, &relinquish_request_id, &principal_id, station_id, point_id,
+                transition.requested_priority, record.prepared.artifact_generation, active.epoch,
+            ).map_err(|_| ()),
         )?;
         if let Some(object) = result.as_object_mut() {
             object.insert(
@@ -3210,6 +3188,24 @@ fn run_bacnet_point_write_command_for_principal(
     Ok(result)
 }
 #[allow(clippy::too_many_arguments)]
+
+fn confirm_then_release_bacnet_point_owner<C, U, R>(
+    confirmation_error: &'static str,
+    confirm: C,
+    mark_uncertain: U,
+    release_owner: R,
+) -> Result<(), &'static str>
+where
+    C: FnOnce() -> Result<(), ()>,
+    U: FnOnce(),
+    R: FnOnce() -> Result<(), ()>,
+{
+    if confirm().is_err() {
+        mark_uncertain();
+        return Err(confirmation_error);
+    }
+    release_owner().map_err(|_| "bacnet_confirmed_point_owner_release_failed")
+}
 
 fn validate_bacnet_owner_release_snapshot(
     authority: &crate::command_authority::CommandAuthoritySnapshot,
@@ -11704,3 +11700,49 @@ mod bacnet_owner_release_validation_tests {
         assert!(validate(&authority, 1).is_err());
     }
 }
+
+#[cfg(test)]
+mod bacnet_owner_release_order_tests {
+    use super::confirm_then_release_bacnet_point_owner;
+    use std::cell::RefCell;
+
+    #[test]
+    fn owner_release_runs_only_after_station_confirmation() {
+        let events = RefCell::new(Vec::new());
+        let result = confirm_then_release_bacnet_point_owner(
+            "confirmation_failed",
+            || { events.borrow_mut().push("station_confirm"); Ok(()) },
+            || { events.borrow_mut().push("mark_uncertain"); },
+            || { events.borrow_mut().push("owner_release"); Ok(()) },
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(*events.borrow(), vec!["station_confirm", "owner_release"]);
+    }
+
+    #[test]
+    fn failed_station_confirmation_keeps_owner_and_marks_transition_uncertain() {
+        let events = RefCell::new(Vec::new());
+        let result = confirm_then_release_bacnet_point_owner(
+            "confirmation_failed",
+            || { events.borrow_mut().push("station_confirm"); Err(()) },
+            || { events.borrow_mut().push("mark_uncertain"); },
+            || { events.borrow_mut().push("owner_release"); Ok(()) },
+        );
+        assert_eq!(result, Err("confirmation_failed"));
+        assert_eq!(*events.borrow(), vec!["station_confirm", "mark_uncertain"]);
+    }
+
+    #[test]
+    fn owner_release_failure_is_reported_after_station_confirmation() {
+        let events = RefCell::new(Vec::new());
+        let result = confirm_then_release_bacnet_point_owner(
+            "confirmation_failed",
+            || { events.borrow_mut().push("station_confirm"); Ok(()) },
+            || { events.borrow_mut().push("mark_uncertain"); },
+            || { events.borrow_mut().push("owner_release"); Err(()) },
+        );
+        assert_eq!(result, Err("bacnet_confirmed_point_owner_release_failed"));
+        assert_eq!(*events.borrow(), vec!["station_confirm", "owner_release"]);
+    }
+}
+
