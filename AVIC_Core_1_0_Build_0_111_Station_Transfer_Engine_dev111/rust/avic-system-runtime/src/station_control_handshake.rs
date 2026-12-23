@@ -566,22 +566,16 @@ pub fn serve_authenticated_control_stream_until<S: Read + Write>(
     // Every UDS connection authenticates one RPC. Release only its temporary
     // MAC/replay state after the owner has processed the request; the Worker
     // binding and its lease remain untouched.
-    let cleanup_timeout = deadline.saturating_duration_since(Instant::now());
-    let cleanup_result = if cleanup_timeout.is_zero() {
-        Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "Station Control deadline expired before session cleanup",
-        ))
-    } else {
-        client
-            .unregister_session_key(transport_session_id, cleanup_timeout)
-            .map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "Station Runtime refused control-session cleanup",
-                )
-            })
-    };
+    // Cleanup has its own short bound: an expired request deadline must
+    // not strand a key and make the next authenticated RPC impossible.
+    let cleanup_result = client
+        .unregister_session_key(transport_session_id, Duration::from_secs(1))
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Runtime refused control-session cleanup",
+            )
+        });
 
     match (request_result, cleanup_result) {
         (Err(error), _) => Err(error),
