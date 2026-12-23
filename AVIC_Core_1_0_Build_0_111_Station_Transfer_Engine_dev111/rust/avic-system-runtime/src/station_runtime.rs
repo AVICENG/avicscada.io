@@ -97,9 +97,13 @@ pub const POINT_PUBLICATION_JOURNAL_CAPACITY: usize = 65_536;
 /// model and the current Point Runtime observation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StationPointCommandSnapshot {
+    pub station_id: String,
     pub point_id: String,
     pub point_revision: u64,
     pub generation: u64,
+    pub network_id: String,
+    pub driver_id: String,
+    pub device_id: String,
     pub proxy: BacnetProxyExt,
     pub contract: PointContract,
 }
@@ -2942,6 +2946,19 @@ impl StationRuntime {
             .iter()
             .find(|point| point.id == point_id)?;
         let proxy = configured.bacnet_proxy.clone()?;
+        let (network_id, driver_id, device_id) = match &configured.owner {
+            avic_engineering_core::station_model::PointOwner::Physical {
+                network_id,
+                driver_id,
+                device_id,
+                ..
+            } => (
+                network_id.clone(),
+                driver_id.clone(),
+                device_id.clone(),
+            ),
+            _ => return None,
+        };
         let runtime = self.points.get(point_id)?;
         if runtime.generation != self.generation {
             return None;
@@ -2956,9 +2973,13 @@ impl StationRuntime {
             interlocks_permissive,
         )?;
         Some(StationPointCommandSnapshot {
+            station_id: self.station_id.clone(),
             point_id: point_id.to_owned(),
             point_revision: configured.revision,
             generation: self.generation,
+            network_id,
+            driver_id,
+            device_id,
             proxy,
             contract,
         })
@@ -2976,9 +2997,13 @@ mod tests {
     #[test]
     fn station_command_snapshot_cannot_redirect_proxy_or_write_array_element() {
         let snapshot = StationPointCommandSnapshot {
+            station_id: "station-a".into(),
             point_id: "ahu.supply_fan.enable".into(),
             point_revision: 3,
             generation: 9,
+            network_id: "bacnet-net".into(),
+            driver_id: "bacnet-driver".into(),
+            device_id: "ahu-1".into(),
             proxy: BacnetProxyExt {
                 device_instance: 1001,
                 object_type: 1,
