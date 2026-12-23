@@ -387,6 +387,44 @@ mod tests {
     }
 
     #[test]
+    fn point_publication_wal_compacts_only_fully_acknowledged_prefix() {
+        let (path, dir) = test_path("compact");
+        {
+            let (mut store, _) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+            for event_id in [101, 102, 103] {
+                store.append(&PointPublicationWalPayload {
+                    event_id,
+                    point_id: "zone.temperature".into(),
+                    point: json!({"value": event_id}),
+                }).unwrap();
+            }
+            store.register_consumer("history-a", 100).unwrap();
+            store.register_consumer("history-b", 100).unwrap();
+            store.acknowledge_consumer("history-a", 103).unwrap();
+            assert!(!store.compact_acknowledged().unwrap());
+            store.acknowledge_consumer("history-b", 103).unwrap();
+            assert!(store.compact_acknowledged().unwrap());
+            assert_eq!(store.last_event_id(), 103);
+            let pending: Vec<PointPublicationWalPayload<serde_json::Value>> = store.read_after(103, 10).unwrap();
+            assert!(pending.is_empty());
+            store.append(&PointPublicationWalPayload {
+                event_id: 104,
+                point_id: "zone.temperature".into(),
+                point: json!({"value": 104}),
+            }).unwrap();
+        }
+        {
+            let (mut store, recovered) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+            assert_eq!(store.last_event_id(), 104);
+            assert_eq!(recovered.iter().map(|event| event.event_id).collect::<Vec<_>>(), vec![103, 104]);
+            let pending: Vec<PointPublicationWalPayload<serde_json::Value>> = store.read_after(103, 10).unwrap();
+            assert_eq!(pending.iter().map(|event| event.event_id).collect::<Vec<_>>(), vec![104]);
+            assert_eq!(store.minimum_consumer_ack(), Some(103));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn point_publication_wal_rejects_station_mismatch() {
         let (path, dir) = test_path("identity");
         let (store, _) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
