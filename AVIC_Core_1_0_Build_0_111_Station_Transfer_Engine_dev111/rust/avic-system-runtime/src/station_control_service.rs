@@ -2253,7 +2253,7 @@ fn run_owner(
             } => {
                 let now_monotonic_ms = clock.now_ms();
                 let result = runtime
-                    .apply_supervisor_control_frame_with_reply_and_bacnet_server_dispatcher(
+                    .apply_supervisor_control_frame_with_reply_and_dispatchers(
                         &session_id,
                         &frame,
                         now_monotonic_ms,
@@ -2269,6 +2269,29 @@ fn run_owner(
                                 worker_epoch: request.worker_epoch,
                                 outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
                             },
+                        },
+                        |runtime, rpc_request, context, now_monotonic_ns| {
+                            use crate::station_control_rpc::{StationControlRpcOperation, StationControlRpcStatus};
+                            match rpc_request.operation {
+                                StationControlRpcOperation::UnregisterWorkerLane => {
+                                    if !rpc_request.body.is_empty() {
+                                        return Some((StationControlRpcStatus::Rejected, Some("unregister_worker_lane_body_not_empty".to_owned()), Vec::new()));
+                                    }
+                                    if runtime.active_worker_ingress_binding(&context.worker_id, now_monotonic_ns / 1_000_000).is_some() {
+                                        return Some((StationControlRpcStatus::Rejected, Some("worker_lane_active_binding".to_owned()), Vec::new()));
+                                    }
+                                    match ingress.unregister_worker(&context.worker_id) {
+                                        Ok(()) => Some((StationControlRpcStatus::Ok, None, Vec::new())),
+                                        Err(_) => Some((StationControlRpcStatus::Rejected, Some("worker_lane_not_registered_or_busy".to_owned()), Vec::new())),
+                                    }
+                                }
+                                StationControlRpcOperation::RegisterWorkerLane => Some((
+                                    StationControlRpcStatus::Rejected,
+                                    Some("signed_station_admission_authority_not_injected".to_owned()),
+                                    Vec::new(),
+                                )),
+                                _ => None,
+                            }
                         },
                     );
                 let _ = response.send(result);
