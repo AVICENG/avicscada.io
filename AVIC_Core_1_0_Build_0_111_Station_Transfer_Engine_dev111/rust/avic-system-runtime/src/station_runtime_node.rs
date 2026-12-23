@@ -10,6 +10,10 @@ use crate::station_control_service::{
     StationRuntimeControlService,
 };
 use crate::station_deployment_identity::StationDeploymentIdentity;
+use crate::station_runtime_bootstrap::{
+    StationRuntimeBootstrapError, VerifiedStationRuntimeDeployment,
+};
+use std::time::{Duration, Instant};
 use crate::station_runtime::StationRuntime;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -25,6 +29,31 @@ pub struct StationRuntimeNode {
 }
 
 impl StationRuntimeNode {
+    /// Start the Linux Station process from a deployment that has already
+    /// crossed signature, manifest-set, Artifact-digest and FBD-IR validation.
+    /// Journals are attached before Runtime activation and the UDS endpoint
+    /// becomes visible only after the Station owner is running.
+    #[cfg(target_os = "linux")]
+    pub fn start_uds_from_verified_deployment(
+        deployment: VerifiedStationRuntimeDeployment,
+        clock: StationMonotonicClock,
+        config: crate::station_control_uds::StationControlUdsConfig,
+        journal_path: impl AsRef<std::path::Path>,
+        scan_period: Duration,
+        first_deadline: Instant,
+        execution_budget: Duration,
+    ) -> io::Result<Self> {
+        let runtime = deployment
+            .build_station_runtime(scan_period, first_deadline, execution_budget)
+            .map_err(|error: StationRuntimeBootstrapError| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("verified Station deployment rejected: {error:?}"),
+                )
+            })?;
+        Self::start_uds_with_cov_journal(runtime, clock, config, journal_path)
+    }
+
     /// Production BACnet/IP server entrypoint: attach durable COV/command
     /// journals and move the Station-owned BACnet Server dispatcher into the
     /// same exclusive owner thread before the UDS endpoint becomes active.
