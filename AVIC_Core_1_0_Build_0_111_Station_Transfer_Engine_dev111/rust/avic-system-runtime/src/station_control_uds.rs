@@ -542,9 +542,17 @@ pub fn call_station_runtime_identity_uds(
         .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC response authentication failed"))?;
     if reply.message_type != ControlMessageType::StationRpcResponse
         || reply.correlation_id != request_id
+        || reply.sequence != 1
+        || reply.control_revision != context.control_revision
+        || reply.capability_digest != capability_digest
         || reply.station_id != context.station_id
+        || reply.worker_id != context.worker_id
+        || reply.driver_instance_id != context.driver_instance_id
+        || reply.artifact_id != context.artifact_id
         || reply.generation != context.generation
         || reply.epoch != context.epoch
+        || reply.session_id != context.session_id
+        || reply.key_id != key_id
     {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC response correlation or fencing mismatch"));
     }
