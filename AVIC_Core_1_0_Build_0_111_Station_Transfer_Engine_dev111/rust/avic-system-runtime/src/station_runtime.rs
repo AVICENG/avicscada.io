@@ -5045,7 +5045,7 @@ mod tests {
             "project-a",
             station_id,
             generation,
-            [("bacnet-1", "manifest-a", digest.as_str(), points.as_slice())],
+            [("bacnet-1", "manifest-a", digest.as_str(), "worker:bacnet-1", points.as_slice())],
             1,
             1,
         )
