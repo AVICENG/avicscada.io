@@ -3848,11 +3848,17 @@ impl StationHistorySampleWriter {
         }
         if let Some((generation, sequence)) = self.last_sample {
             if record.station_generation < generation
-                || (record.station_generation == generation && record.point_sequence <= sequence)
+                || (record.station_generation == generation && record.point_sequence < sequence)
             {
-                return Ok(false);
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Station History Point sequence moved backwards",
+                ));
             }
         }
+        // Equal Point sequences can still be distinct accepted Runtime
+        // publications. Persist their event cursor instead of silently
+        // advancing the collector past a cursor that the archive cannot recover.
         let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
         if bytes.len() > STATION_HISTORY_MAX_RECORD_BYTES {
             return Err(io::Error::new(
