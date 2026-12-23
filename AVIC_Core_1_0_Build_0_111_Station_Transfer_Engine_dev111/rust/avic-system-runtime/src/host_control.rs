@@ -3335,6 +3335,7 @@ fn validate_bacnet_owner_release_snapshot(
         || authority.fencing_epoch != fencing_epoch
         || owner.point_id != point_id
         || owner.principal_id != principal_id
+        || owner.command_priority != crate::command_admission::CommandPriority::Operator
         || owner.priority != expected_priority
         // The owner may be from an earlier Station fence. Only the current
         // authenticated NULL readback proof may retire that stale tombstone.
