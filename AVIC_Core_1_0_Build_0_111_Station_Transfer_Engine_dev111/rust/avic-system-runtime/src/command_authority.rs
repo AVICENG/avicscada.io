@@ -652,6 +652,27 @@ fn station_restart_requires_current_fence_and_null_priority_array_readback_to_re
  }
 }
 #[test]
+fn stale_owner_is_visible_only_to_explicit_relinquish_arb() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let owner;
+ {
+  let mut store=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+  let epoch=store.fencing_epoch();
+  store.grant(lease(epoch),1, |_|Ok(())).unwrap();
+  owner=PointCommandOwner{
+   point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),
+   principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,
+   generation:2,fencing_epoch:epoch,operation:"write".into(),
+  };
+  store.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
+ }
+ let store=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ assert_eq!(store.arbitration_owner("pt1","write",3),Err(AuthorityError::Fenced));
+ assert_eq!(store.arbitration_owner("pt1","relinquish",3),Ok(Some(owner)));
+}
+
+#[test]
 fn relinquish_owner_does_not_require_current_priority_delegation() {
  let d=tempdir().unwrap();
  let p=d.path().join("authority.wal");
