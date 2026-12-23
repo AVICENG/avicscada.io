@@ -109,6 +109,20 @@ impl HostControlClientSlot {
     pub(crate) fn client(&self) -> Option<HostControlClient> {
         self.client.read().ok()?.clone()
     }
+
+    /// Submit a typed BACnet point write through the sole Host Owner without
+    /// exposing the underlying client or waiting on the Station owner thread.
+    /// An unattached slot fails closed; callers must retain the pending handle
+    /// and poll it from their continuation rather than blocking the Station.
+    pub(crate) fn submit_bacnet_point_write(
+        &self,
+        request: HostBacnetPointWriteRequest,
+    ) -> Result<HostControlPendingRequest, HostControlSubmitError> {
+        let client = self
+            .client()
+            .ok_or(HostControlSubmitError::ServiceStopped)?;
+        client.submit_bacnet_point_write_for_principal(request)
+    }
 }
 
 /// One accepted Host request whose result can be awaited by a non-owner thread.
@@ -1387,6 +1401,32 @@ mod tests {
         }).unwrap();
         assert_eq!(pending.wait(Duration::from_secs(2)).unwrap(), b"host-owner-internal-result".to_vec());
         runtime.shutdown().unwrap();
+    }
+
+    #[test]
+    fn bacnet_point_write_slot_fails_closed_until_host_owner_is_attached() {
+        let slot = HostControlClientSlot::default();
+        let request = HostBacnetPointWriteRequest {
+            request_id: "bacnet-write-slot-test".to_owned(),
+            installation_id: "installation".to_owned(),
+            project_id: "project".to_owned(),
+            station_id: "station".to_owned(),
+            driver_instance_id: "driver".to_owned(),
+            principal_id: "principal".to_owned(),
+            point_id: "point".to_owned(),
+            device_instance: 1,
+            object_type: 0,
+            object_instance: 1,
+            property_id: 85,
+            array_index: u64::MAX,
+            priority: 8,
+            value: serde_json::json!(42),
+            timeout_ms: 1_000,
+        };
+        assert_eq!(
+            slot.submit_bacnet_point_write(request).unwrap_err(),
+            HostControlSubmitError::ServiceStopped
+        );
     }
 
     #[test]
