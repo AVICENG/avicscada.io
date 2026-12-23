@@ -457,65 +457,6 @@ json_t *avic_bacnet_decode_application_value_or_sequence(
 
 
 
-json_t *avic_bacnet_value_codec_to_station_rpc(const json_t *decoded)
-{
-    const char *value_type;
-    const char *kind;
-    json_t *value;
-    json_t *result;
-    if (!json_is_object((json_t *)decoded))
-        return NULL;
-    value_type = json_string_value(json_object_get((json_t *)decoded, "value_type"));
-    value = json_object_get((json_t *)decoded, "value");
-    if (!value_type || !value)
-        return NULL;
-    if (strcmp(value_type, "enumerated") == 0) {
-        kind = "unsigned";
-        if (!json_is_integer(value) || json_integer_value(value) < 0)
-            return NULL;
-    } else if (strcmp(value_type, "character_string") == 0) {
-        kind = "text";
-        if (!json_is_string(value))
-            return NULL;
-    } else if (strcmp(value_type, "null") == 0) {
-        kind = "null";
-        if (!json_is_null(value))
-            return NULL;
-    } else if (strcmp(value_type, "real") == 0) {
-        kind = "real";
-        if (!json_is_number(value))
-            return NULL;
-    } else if (strcmp(value_type, "boolean") == 0) {
-        kind = "boolean";
-        if (!json_is_boolean(value))
-            return NULL;
-    } else if (strcmp(value_type, "unsigned") == 0) {
-        kind = "unsigned";
-        if (!json_is_integer(value) || json_integer_value(value) < 0)
-            return NULL;
-    } else if (strcmp(value_type, "signed") == 0) {
-        kind = "signed";
-        if (!json_is_integer(value))
-            return NULL;
-    } else {
-        /* Double, octet/bit strings, dates and sequences are not the current
-         * Station WriteProperty value contract. Reject rather than coerce. */
-        return NULL;
-    }
-    result = json_object();
-    if (!result
-        || json_object_set_new(result, "kind", json_string(kind)) != 0) {
-        json_decref(result);
-        return NULL;
-    }
-    if (strcmp(kind, "null") != 0
-        && json_object_set(result, "value", value) != 0) {
-        json_decref(result);
-        return NULL;
-    }
-    return result;
-}
-
 int avic_bacnet_priority_slot_matches_write_value(uint32_t object_type,
                                                     const json_t *slot,
                                                     const json_t *requested)
