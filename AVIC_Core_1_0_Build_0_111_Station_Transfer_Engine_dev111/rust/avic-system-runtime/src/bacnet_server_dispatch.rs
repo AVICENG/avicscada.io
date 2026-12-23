@@ -2770,6 +2770,155 @@ fn stable_bacnet_server_write_command_id(
     Some(format!("bwp-{digest_hex}"))
 }
 
+fn parse_host_bacnet_server_value(value: &Value) -> Result<BacnetServerValue, String> {
+    if value.is_null() {
+        return Ok(BacnetServerValue::Null);
+    }
+    let kind = value
+        .get("value_type")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("kind").and_then(Value::as_str))
+        .ok_or_else(|| "host_bacnet_readback_type_missing".to_owned())?;
+    let raw = value
+        .get("value")
+        .ok_or_else(|| "host_bacnet_readback_value_missing".to_owned())?;
+    match kind {
+        "null" if raw.is_null() => Ok(BacnetServerValue::Null),
+        "real" => raw
+            .as_f64()
+            .filter(|number| number.is_finite())
+            .map(BacnetServerValue::Real)
+            .ok_or_else(|| "host_bacnet_readback_real_invalid".to_owned()),
+        "boolean" => raw
+            .as_bool()
+            .map(BacnetServerValue::Boolean)
+            .ok_or_else(|| "host_bacnet_readback_boolean_invalid".to_owned()),
+        "unsigned" | "enumerated" => raw
+            .as_u64()
+            .and_then(|number| u32::try_from(number).ok())
+            .map(BacnetServerValue::Unsigned)
+            .ok_or_else(|| "host_bacnet_readback_unsigned_invalid".to_owned()),
+        "signed" => raw
+            .as_i64()
+            .and_then(|number| i32::try_from(number).ok())
+            .map(BacnetServerValue::Signed)
+            .ok_or_else(|| "host_bacnet_readback_signed_invalid".to_owned()),
+        "text" => raw
+            .as_str()
+            .map(|value| BacnetServerValue::Text(value.to_owned()))
+            .ok_or_else(|| "host_bacnet_readback_text_invalid".to_owned()),
+        _ => Err("host_bacnet_readback_type_unsupported".to_owned()),
+    }
+}
+
+fn host_write_payload<'a>(wrapper: &'a Value) -> Result<&'a Value, String> {
+    wrapper
+        .get("result")
+        .filter(|result| result.is_object())
+        .ok_or_else(|| "host_bacnet_write_payload_missing".to_owned())
+}
+
+fn validate_host_write_payload(
+    payload: &Value,
+    event: &BacnetWriteAuditEvent,
+    expected_priority: u8,
+) -> Result<(), String> {
+    if payload.get("acknowledged").and_then(Value::as_bool) != Some(true)
+        || payload.get("object_type").and_then(Value::as_u64)
+            != Some(u64::from(event.object.object_type))
+        || payload.get("object_instance").and_then(Value::as_u64)
+            != Some(u64::from(event.object.instance))
+        || payload.get("property_id").and_then(Value::as_u64)
+            != Some(u64::from(event.property_id))
+        || payload.get("priority").and_then(Value::as_u64)
+            != Some(u64::from(expected_priority))
+        || payload
+            .get("readback_sequence")
+            .and_then(Value::as_u64)
+            .is_none_or(|sequence| sequence == 0)
+        || payload
+            .get("readback_observed_at_ns")
+            .and_then(Value::as_u64)
+            .is_none_or(|observed| observed == 0)
+    {
+        return Err("host_bacnet_write_readback_evidence_mismatch".to_owned());
+    }
+    Ok(())
+}
+
+fn apply_host_bacnet_write_readback(
+    candidate: &mut BacnetServerDevice,
+    events: &mut [BacnetWriteAuditEvent],
+    command_id: &str,
+    host_result: &Value,
+) -> Result<(), String> {
+    let event = events
+        .first_mut()
+        .ok_or_else(|| "host_bacnet_write_audit_event_missing".to_owned())?;
+    let write_payload = host_write_payload(host_result)?;
+    if write_payload.get("command_id").and_then(Value::as_str) != Some(command_id) {
+        return Err("host_bacnet_write_command_id_mismatch".to_owned());
+    }
+    validate_host_write_payload(write_payload, event, event.priority.0)?;
+    let priority_slot = parse_host_bacnet_server_value(
+        write_payload
+            .get("priority_slot")
+            .ok_or_else(|| "host_bacnet_priority_slot_missing".to_owned())?,
+    )?;
+    if priority_slot != event.requested_value {
+        return Err("host_bacnet_priority_slot_does_not_match_request".to_owned());
+    }
+
+    let (final_payload, relinquished_priority) =
+        if let Some(previous_priority) = host_result
+            .get("relinquished_priority")
+            .and_then(Value::as_u64)
+        {
+            let previous_priority = u8::try_from(previous_priority)
+                .ok()
+                .filter(|priority| (1..=16).contains(priority))
+                .filter(|priority| *priority != event.priority.0)
+                .ok_or_else(|| "host_bacnet_previous_priority_invalid".to_owned())?;
+            let relinquish_wrapper = host_result
+                .get("relinquish_result")
+                .ok_or_else(|| "host_bacnet_relinquish_result_missing".to_owned())?;
+            let relinquish_payload = host_write_payload(relinquish_wrapper)?;
+            validate_host_write_payload(relinquish_payload, event, previous_priority)?;
+            let relinquished_slot = parse_host_bacnet_server_value(
+                relinquish_payload
+                    .get("priority_slot")
+                    .ok_or_else(|| "host_bacnet_relinquish_slot_missing".to_owned())?,
+            )?;
+            if relinquished_slot != BacnetServerValue::Null {
+                return Err("host_bacnet_previous_priority_not_relinquished".to_owned());
+            }
+            (relinquish_payload, Some(previous_priority))
+        } else {
+            (write_payload, None)
+        };
+
+    let readback = parse_host_bacnet_server_value(
+        final_payload
+            .get("readback")
+            .ok_or_else(|| "host_bacnet_present_value_readback_missing".to_owned())?,
+    )?;
+    let object = candidate
+        .export_table
+        .get_mut(event.object)
+        .map_err(|error| format!("host_bacnet_export_object_missing:{error:?}"))?;
+    if object.point.point_id != event.point_id {
+        return Err("host_bacnet_export_point_binding_changed".to_owned());
+    }
+    object.priority_array[usize::from(event.priority.0 - 1)] = priority_slot;
+    if let Some(previous_priority) = relinquished_priority {
+        object.priority_array[usize::from(previous_priority - 1)] = BacnetServerValue::Null;
+    }
+    object.present_value = readback.clone();
+    event.resulting_value = readback;
+    event.resulting_revision = object.value_revision;
+    Ok(())
+}
+
 fn bacnet_write_audit_ack_value(
     device: &BacnetServerDevice,
     record: &BacnetServerWriteAuditRecord,
