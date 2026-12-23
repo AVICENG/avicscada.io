@@ -4409,7 +4409,10 @@ pub(crate) fn dispatch_bacnet_poll_list(
         runtime.record_bacnet_rpm_reject(
             list.device_instance, NiagaraRpmReject::UnrecognizedService,
         )?;
-        run_bacnet_poll_batch(supervisor, table, &installation_id, &project_id, &station_id, &driver_instance_id, list.device_instance, &items, false)?
+        run_bacnet_poll_batch(
+            supervisor, table, &installation_id, &project_id, &station_id,
+            &driver_instance_id, list.device_instance, &items, false, capability.max_apdu,
+        )?
     } else if capability.enabled && first.get("batch_error").and_then(Value::as_object).is_some_and(|error| {
         error.get("code").and_then(Value::as_str) == Some("BACNET_REJECT")
             && error.get("reject_reason").and_then(Value::as_u64) == Some(1)
@@ -4423,7 +4426,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
         if recovery == NiagaraRpmRecovery::UseReadPropertyFallback {
             run_bacnet_poll_batch(
                 supervisor, table, &installation_id, &project_id, &station_id,
-                &driver_instance_id, list.device_instance, &items, false,
+                &driver_instance_id, list.device_instance, &items, false, capability.max_apdu,
             )?
         } else if let Some((left, right)) =
             niagara_split_failed_poll_list(list, 1, 0)
