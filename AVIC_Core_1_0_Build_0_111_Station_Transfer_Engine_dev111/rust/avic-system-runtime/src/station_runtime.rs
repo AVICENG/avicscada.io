@@ -1742,9 +1742,15 @@ impl StationRuntime {
                         return Err(RuntimeControlError::InvalidPayload);
                     }
                     let frequency = match measurement.frequency.as_str() {
-                        "fast" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Fast,
-                        "normal" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Normal,
-                        "slow" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Slow,
+                        "fast" => {
+                            avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Fast
+                        }
+                        "normal" => {
+                            avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Normal
+                        }
+                        "slow" => {
+                            avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Slow
+                        }
                         _ => return Err(RuntimeControlError::InvalidPayload),
                     };
                     self.record_bacnet_poll_duration(frequency, measurement.duration_ms)
@@ -4221,7 +4227,12 @@ mod tests {
             generation: context.generation,
             epoch: context.epoch,
             session_id: context.session_id.clone(),
-            key_id: runtime.control_session_keys.get(session_id).unwrap().key_id().to_owned(),
+            key_id: runtime
+                .control_session_keys
+                .get(session_id)
+                .unwrap()
+                .key_id()
+                .to_owned(),
             capability_digest: [0x33; 32],
             payload: rpc.encode().unwrap(),
         }
