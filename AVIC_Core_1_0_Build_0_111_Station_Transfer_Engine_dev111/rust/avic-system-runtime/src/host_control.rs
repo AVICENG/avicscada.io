@@ -2693,6 +2693,67 @@ fn reconcile_bacnet_priority_before_write(
         .runtime_client
         .reconcile_bacnet_priority(point_id, observations)
         .map_err(|_| "station_runtime_bacnet_priority_reconcile_failed")?;
+
+    // Priority reconciliation has now independently established the remote
+    // slot state. Retire only the durable command owner belonging to the
+    // interrupted transition; a different owner remains a hard conflict.
+    let authority_now_ns = deps.runtime_client.monotonic_now_ms()
+        .map_err(|_| "station_runtime_clock_unavailable")?
+        .saturating_mul(1_000_000);
+    let authority = deps.runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, "write", authority_now_ns)
+        .map_err(|_| "station_runtime_command_authority_unavailable")?;
+    if let Some(owner) = authority.owner {
+        if owner.point_id != point_id
+            || owner.command_id != transition.command_id
+            || owner.principal_id != principal_id
+            || owner.generation != record.prepared.artifact_generation
+            || owner.fencing_epoch != active.epoch
+        {
+            return Err("bacnet_priority_recovery_command_owner_conflict");
+        }
+        let expected_owner = owner.clone();
+        let audit = deps.audit_chain.clone();
+        let audit_request_id = request_id.to_owned();
+        let audit_actor_id = principal_id.to_owned();
+        let audit_station_id = station_id.to_owned();
+        let audit_point_id = point_id.to_owned();
+        deps.runtime_client.release_command_owner(
+            point_id.to_owned(),
+            owner.command_id.clone(),
+            Box::new(move |released| {
+                if released != &expected_owner { return Err(()); }
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+                let seed = format!(
+                    "{audit_request_id}:priority_reconciliation_owner_release:{}:{audit_actor_id}",
+                    released.command_id
+                );
+                let digest = Sha256::digest(seed.as_bytes());
+                let event_id = format!(
+                    "bacnet-owner-{}",
+                    digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+                );
+                audit.append(AuditEvent {
+                    event_id,
+                    occurred_at: format!("unix-seconds:{now}"),
+                    actor_id: audit_actor_id,
+                    action: "bacnet.point_owner.reconciliation_release".to_owned(),
+                    resource_type: "bacnet_point_command_owner".to_owned(),
+                    resource_id: released.command_id.clone(),
+                    outcome: "reconciled".to_owned(),
+                    details: serde_json::json!({
+                        "station_id": audit_station_id,
+                        "point_id": audit_point_id,
+                        "lease_id": released.lease_id,
+                        "priority": released.priority,
+                        "generation": released.generation,
+                        "fencing_epoch": released.fencing_epoch,
+                        "transition_token": transition.token,
+                    }),
+                }).map(|_| ()).map_err(|_| ())
+            }),
+        ).map_err(|_| "bacnet_priority_recovery_owner_release_failed")?;
+    }
     if let Some(release) = release {
         if release.phase != crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot {
             return Err("station_runtime_bacnet_priority_reconcile_phase_invalid");
