@@ -1984,9 +1984,11 @@ function renderDiscoveryObservation(node,host) {
   if(!context || context.projectId!==state.projectId || context.appId!==appId || context.stationId!==stationId) return;
   const objectNameEvidence=evidence.find(item=>item.field==="object_name")?.value;
   const deviceInstanceMatch=String(node.protocol_address||"").match(/(?:device:|device-instance\/)(\d+)$/);
-  const suggestedName=typeof objectNameEvidence==="string"&&objectNameEvidence.trim()
+  const bacnetSuggestedName=typeof objectNameEvidence==="string"&&objectNameEvidence.trim()
     ?objectNameEvidence.trim()
     :"BACnet Device "+String(deviceInstanceMatch?.[1]||"");
+  const suggestedName=node.discovery_protocol==="bacnet"
+    ?bacnetSuggestedName:node.display_name;
   const nameLabel=document.createElement("label");
   nameLabel.textContent="Station Device Name";
   const nameInput=document.createElement("input");
