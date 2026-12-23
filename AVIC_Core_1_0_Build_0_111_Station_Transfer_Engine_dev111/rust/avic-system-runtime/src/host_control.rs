@@ -2365,6 +2365,10 @@ fn reconcile_bacnet_priority_before_write(
         .map_err(|_| "supervisor_runtime_binding_unavailable")?;
     if worker_binding.generation != active.runtime_generation
         || worker_binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+        || active.worker_id() != worker_id
+        || active.station_id() != station_id
+        || active.driver_instance_id() != driver_instance_id
+        || active.artifact_id() != manifest.manifest_id
     {
         return Err("bacnet_write_worker_generation_mismatch");
     }
@@ -2868,7 +2872,7 @@ fn run_bacnet_point_write_command_once(
             .clone(),
         station_id: record.prepared.spec.expected_scope.station_id.clone(),
         artifact_id: manifest.manifest_id.clone(),
-        lease_id: active.session_id.clone(),
+        lease_id: active.lease_id().to_owned(),
         generation: record.prepared.artifact_generation,
         fencing_epoch: active.epoch,
     };
@@ -2886,7 +2890,7 @@ fn run_bacnet_point_write_command_once(
             .clone(),
         station_id: record.prepared.spec.expected_scope.station_id.clone(),
         artifact_id: manifest.manifest_id.clone(),
-        lease_id: active.session_id.clone(),
+        lease_id: active.lease_id().to_owned(),
         point_id: point_id.to_owned(),
         generation: record.prepared.artifact_generation,
         fencing_epoch: active.epoch,
