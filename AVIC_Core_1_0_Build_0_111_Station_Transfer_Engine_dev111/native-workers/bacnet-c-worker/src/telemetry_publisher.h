@@ -55,6 +55,11 @@ int avic_bacnet_cov_delivery_rpc(
     uint64_t delivery_id,
     json_t **response);
 
+uint64_t avic_bacnet_telemetry_publisher_generation(
+    const avic_bacnet_telemetry_publisher *publisher);
+uint64_t avic_bacnet_telemetry_publisher_worker_epoch(
+    const avic_bacnet_telemetry_publisher *publisher);
+
 void avic_bacnet_telemetry_publisher_destroy(
     avic_bacnet_telemetry_publisher *publisher);
 
