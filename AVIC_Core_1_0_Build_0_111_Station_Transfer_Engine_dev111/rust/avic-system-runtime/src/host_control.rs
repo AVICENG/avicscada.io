@@ -2748,67 +2748,104 @@ fn reconcile_bacnet_priority_before_write(
         .reconcile_bacnet_priority(point_id, observations)
         .map_err(|_| "station_runtime_bacnet_priority_reconcile_failed")?;
 
-    // If reconciliation found no pending previous-slot relinquish, remote
-    // state is already settled and the interrupted owner can retire. When a
-    // follow-up NULL write is needed, keep ownership until its ACK/readback.
+    // If no follow-up NULL write is needed, the independent Priority_Array
+    // readback must itself prove the currently-owned slot is NULL before the
+    // stale owner can be retired.
     if release.is_none() {
-    let authority_now_ns = deps.runtime_client.monotonic_now_ms()
-        .map_err(|_| "station_runtime_clock_unavailable")?
-        .saturating_mul(1_000_000);
-    let authority = deps.runtime_client
-        .command_authority_snapshot_for_principal(principal_id, point_id, "write", authority_now_ns)
-        .map_err(|_| "station_runtime_command_authority_unavailable")?;
-    if let Some(owner) = authority.owner {
-        if owner.point_id != point_id
-            || owner.principal_id != principal_id
-            || owner.priority != transition.requested_priority
-            || owner.generation != record.prepared.artifact_generation
-            || owner.fencing_epoch != active.epoch
-        {
-            return Err("bacnet_priority_recovery_command_owner_conflict");
+        let slot_is_null = requested_readback.typed_value.get("value_type").and_then(Value::as_str) == Some("null")
+            && requested_readback.typed_value.get("value").is_some_and(Value::is_null);
+        if !slot_is_null {
+            return Err("bacnet_priority_recovery_owner_slot_not_null");
         }
-        let expected_owner = owner.clone();
-        let audit = deps.audit_chain.clone();
-        let audit_request_id = request_id.to_owned();
-        let audit_actor_id = principal_id.to_owned();
-        let audit_station_id = station_id.to_owned();
-        let audit_point_id = point_id.to_owned();
-        deps.runtime_client.release_command_owner(
-            point_id.to_owned(),
-            owner.command_id.clone(),
-            Box::new(move |released| {
-                if released != &expected_owner { return Err(()); }
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
-                let seed = format!(
-                    "{audit_request_id}:priority_reconciliation_owner_release:{}:{audit_actor_id}",
-                    released.command_id
-                );
-                let digest = Sha256::digest(seed.as_bytes());
-                let event_id = format!(
-                    "bacnet-owner-{}",
-                    digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
-                );
-                audit.append(AuditEvent {
-                    event_id,
-                    occurred_at: format!("unix-seconds:{now}"),
-                    actor_id: audit_actor_id,
-                    action: "bacnet.point_owner.reconciliation_release".to_owned(),
-                    resource_type: "bacnet_point_command_owner".to_owned(),
-                    resource_id: released.command_id.clone(),
-                    outcome: "reconciled".to_owned(),
-                    details: serde_json::json!({
-                        "station_id": audit_station_id,
-                        "point_id": audit_point_id,
-                        "lease_id": released.lease_id,
-                        "priority": released.priority,
-                        "generation": released.generation,
-                        "fencing_epoch": released.fencing_epoch,
-                        "transition_token": transition.token,
-                    }),
-                }).map(|_| ()).map_err(|_| ())
-            }),
-        ).map_err(|_| "bacnet_priority_recovery_owner_release_failed")?;
-    }
+        if requested_readback.worker_id != active.worker_id()
+            || requested_readback.generation != generation
+        {
+            return Err("bacnet_priority_recovery_readback_worker_mismatch");
+        }
+        let authority_now_ns = deps.runtime_client.monotonic_now_ms()
+            .map_err(|_| "station_runtime_clock_unavailable")?
+            .saturating_mul(1_000_000);
+        let authority = deps.runtime_client
+            .command_authority_snapshot_for_principal(principal_id, point_id, "write", authority_now_ns)
+            .map_err(|_| "station_runtime_command_authority_unavailable")?;
+        if let Some(owner) = authority.owner {
+            validate_bacnet_owner_release_snapshot(
+                &authority,
+                principal_id,
+                station_id,
+                point_id,
+                transition.requested_priority,
+                record.prepared.artifact_generation,
+                active.epoch,
+                authority_now_ns,
+            )?;
+            let readback_command_id = format!(
+                "priority-array-readback-{}-{}",
+                requested_readback.worker_id,
+                requested_readback.sequence,
+            );
+            let proof = crate::command_authority::BacnetOwnerReadbackProof::from_verified_worker_readback(
+                point_id.to_owned(),
+                owner.command_id.clone(),
+                readback_command_id.clone(),
+                requested_readback.worker_id.clone(),
+                record.prepared.artifact_generation,
+                active.epoch,
+                transition.requested_priority,
+                true,
+                requested_readback.sequence,
+                requested_readback.observed_at_ns,
+            ).map_err(|_| "bacnet_priority_recovery_readback_proof_invalid")?;
+            let expected_owner = owner.clone();
+            let expected_proof = proof.clone();
+            let audit = deps.audit_chain.clone();
+            let audit_request_id = request_id.to_owned();
+            let audit_actor_id = principal_id.to_owned();
+            let audit_station_id = station_id.to_owned();
+            let audit_point_id = point_id.to_owned();
+            let audit_worker_id = requested_readback.worker_id.clone();
+            let audit_sequence = requested_readback.sequence;
+            let audit_observed_at_ns = requested_readback.observed_at_ns;
+            deps.runtime_client.release_command_owner_after_readback(
+                proof,
+                Box::new(move |released, proof| {
+                    if released != &expected_owner || proof != &expected_proof { return Err(()); }
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+                    let seed = format!(
+                        "{audit_request_id}:priority_reconciliation_owner_release:{}:{audit_sequence}:{audit_actor_id}",
+                        released.command_id
+                    );
+                    let digest = Sha256::digest(seed.as_bytes());
+                    let event_id = format!(
+                        "bacnet-owner-{}",
+                        digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+                    );
+                    audit.append(AuditEvent {
+                        event_id,
+                        occurred_at: format!("unix-seconds:{now}"),
+                        actor_id: audit_actor_id,
+                        action: "bacnet.point_owner.reconciliation_release".to_owned(),
+                        resource_type: "bacnet_point_command_owner".to_owned(),
+                        resource_id: released.command_id.clone(),
+                        outcome: "reconciled_after_null_readback".to_owned(),
+                        details: serde_json::json!({
+                            "station_id": audit_station_id,
+                            "point_id": audit_point_id,
+                            "lease_id": released.lease_id,
+                            "priority": released.priority,
+                            "generation": released.generation,
+                            "fencing_epoch": released.fencing_epoch,
+                            "transition_token": transition.token,
+                            "readback_command_id": readback_command_id,
+                            "readback_sequence": audit_sequence,
+                            "readback_observed_at_ns": audit_observed_at_ns,
+                            "worker_id": audit_worker_id,
+                            "slot_is_null": true,
+                        }),
+                    }).map(|_| ()).map_err(|_| ())
+                }),
+            ).map_err(|_| "bacnet_priority_recovery_owner_release_failed")?;
+        }
     }
     if let Some(release) = release {
         if release.phase != crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot {
