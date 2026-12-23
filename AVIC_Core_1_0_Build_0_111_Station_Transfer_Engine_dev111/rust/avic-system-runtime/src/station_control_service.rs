@@ -436,6 +436,16 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         ).map_err(|_| "station_runtime_command_authority_snapshot_failed")
     }
 
+    /// Administrative lookup preserves expired records for authorized revoke.
+    /// It is not used by command admission and never returns fenced records.
+    fn station_admin_lease(
+        &self, lease_id: &str, point_id: &str,
+    ) -> Result<Option<crate::command_authority::CommandLease>, &'static str> {
+        self.client.station_admin_lease(
+            lease_id.to_owned(), point_id.to_owned(), self.timeout,
+        ).map_err(|_| "station_runtime_station_admin_lease_lookup_failed")
+    }
+
     fn command_authority_snapshot_for_principal(
         &self, principal_id: &str, point_id: &str, operation: &str, now_ns: u64,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
@@ -1435,6 +1445,19 @@ impl StationRuntimeControlClient {
             return Err(AuthorityError::InvalidConfiguration);
         }
         self.with_command_authority(timeout, move |store| store.admission_snapshot(&lease_id, &point_id, now_ns))
+    }
+
+    /// Resolve a current-generation lease record for Station administration,
+    /// regardless of expiry. The caller must enforce Station-scoped RBAC.
+    pub fn station_admin_lease(
+        &self, lease_id: String, point_id: String, timeout: Duration,
+    ) -> Result<Option<crate::command_authority::CommandLease>, AuthorityError> {
+        if lease_id.trim().is_empty() || point_id.trim().is_empty() || timeout.is_zero() {
+            return Err(AuthorityError::InvalidConfiguration);
+        }
+        self.with_command_authority(timeout, move |store| {
+            store.lease_for_station_admin(&lease_id, &point_id).cloned()
+        })
     }
 
     /// Resolve exactly one active write lease for an authenticated principal and point.
