@@ -78,6 +78,7 @@ pub enum StationRuntimeBootstrapError {
     ArtifactInputPointBindingUnresolved(String),
     DeploymentIdentityMissing,
     ArtifactDigestInvalid,
+    ArtifactSchemaUnsupported,
     ArtifactIdentityMismatch,
     FbdRegistryUnavailable,
     FbdEngineRejected,
@@ -137,6 +138,9 @@ impl VerifiedStationRuntimeDeployment {
         }
 
         let payload = &self.station_artifact.payload;
+        if payload.schema_version != avic_engineering_core::station_artifact_draft::STATION_ARTIFACT_DRAFT_SCHEMA_VERSION {
+            return Err(StationRuntimeBootstrapError::ArtifactSchemaUnsupported);
+        }
         if self.identity.station_artifact_id() != Some(self.station_artifact.artifact_id.as_str())
             || self.identity.project_id() != payload.project_id.as_str()
             || self.identity.station_id() != payload.station_id.as_str()
