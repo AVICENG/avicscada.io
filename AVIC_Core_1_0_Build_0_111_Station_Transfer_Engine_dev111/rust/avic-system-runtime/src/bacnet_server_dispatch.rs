@@ -1590,6 +1590,14 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             return response(BacnetServerRpcOutcome::Abort { reason: 0 });
         }
 
+        // WPM cannot use the single-point Host command executor: it has no
+        // atomic multi-point admission/dispatch/readback transaction. Reject it
+        // before any candidate model mutation or point-write callback so a
+        // partially executed batch can never be acknowledged as successful.
+        if request.service == BacnetServerRpcService::WritePropertyMultiple {
+            return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+        }
+
         self.tick(runtime);
 
         // Resolve a BACnet/IP source endpoint to a configured Station principal.
