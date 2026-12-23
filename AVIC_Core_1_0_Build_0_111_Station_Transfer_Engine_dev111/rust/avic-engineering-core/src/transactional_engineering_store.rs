@@ -1685,6 +1685,31 @@ impl TransactionalEngineeringStore {
         candidate: &BacnetServerDevice,
         events: &[BacnetWriteAuditEvent],
     ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        self.commit_bacnet_server_write_attempt(
+            request_id,
+            expected_station_generation,
+            station_id,
+            principal_id,
+            lease_epoch,
+            peer_id,
+            candidate,
+            events,
+            0,
+        )
+    }
+
+    fn commit_bacnet_server_write_attempt(
+        &self,
+        request_id: &str,
+        expected_station_generation: u64,
+        station_id: &str,
+        principal_id: &str,
+        lease_epoch: u64,
+        peer_id: &str,
+        candidate: &BacnetServerDevice,
+        events: &[BacnetWriteAuditEvent],
+        retry_attempt: usize,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
         if request_id.trim().is_empty()
             || request_id.len() > 60
             || station_id.trim().is_empty()
@@ -1955,13 +1980,32 @@ impl TransactionalEngineeringStore {
         }
 
         let transaction_id = format!("bws-{}", hex_id(request_id));
-        self.inner
-            .commit(
-                &transaction_id,
-                Some(&current.transaction_id),
-                resources,
-            )
-            .map_err(EngineeringSnapshotStoreError::Transaction)?;
+        match self.inner.commit(
+            &transaction_id,
+            Some(&current.transaction_id),
+            resources,
+        ) {
+            Ok(_) => {}
+            Err(TransactionStoreError::Conflict { .. }) if retry_attempt < 3 => {
+                // A concurrent schedule/history/lifecycle transaction advanced
+                // the manifest after our snapshot. Reload and revalidate the
+                // same Station generation and target transition before retry.
+                return self.commit_bacnet_server_write_attempt(
+                    request_id,
+                    expected_station_generation,
+                    station_id,
+                    principal_id,
+                    lease_epoch,
+                    peer_id,
+                    candidate,
+                    events,
+                    retry_attempt + 1,
+                );
+            }
+            Err(error) => {
+                return Err(EngineeringSnapshotStoreError::Transaction(error));
+            }
+        }
         self.inner
             .load_transaction(&transaction_id)
             .map_err(EngineeringSnapshotStoreError::Transaction)
