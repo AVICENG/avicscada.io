@@ -14,11 +14,11 @@ use crate::station_runtime::StationRuntime;
 use crate::station_runtime_bootstrap::{
     StationRuntimeBootstrapError, VerifiedStationRuntimeDeployment,
 };
-use std::time::{Duration, Instant};
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 pub struct StationRuntimeNode {
     shutdown: Arc<AtomicBool>,
