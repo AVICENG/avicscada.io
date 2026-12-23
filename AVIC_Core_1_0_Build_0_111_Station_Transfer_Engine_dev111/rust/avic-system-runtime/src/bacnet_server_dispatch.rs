@@ -2696,17 +2696,70 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
     }
 }
 
+fn stable_bacnet_server_write_command_id(
+    request: &BacnetServerRpcRequest,
+    principal: &BacnetWritePrincipal,
+    now_ns: u64,
+) -> Option<String> {
+    // BACnet invoke IDs are reusable. Bound the durable dedupe key to the
+    // confirmed-service retry window while excluding the C Worker epoch so a
+    // Worker restart cannot turn the same in-flight APDU into a new command.
+    const DEDUPE_WINDOW_NS: u64 = 30_000_000_000;
+    let canonical = serde_json::to_vec(&(
+        request.source.as_str(),
+        request.source_port,
+        request.invoke_id,
+        request.station_generation,
+        &request.decoded_request,
+        principal.station_id.as_str(),
+        principal.principal_id.as_str(),
+        now_ns / DEDUPE_WINDOW_NS,
+    ))
+    .ok()?;
+    let digest = Sha256::digest(&canonical);
+    let digest_hex = digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    Some(format!("bwp-{digest_hex}"))
+}
+
+fn bacnet_write_audit_ack_value(
+    device: &BacnetServerDevice,
+    record: &BacnetServerWriteAuditRecord,
+) -> Option<Value> {
+    let object = device.export_table.get(record.object).ok()?;
+    let active_priority = object
+        .priority_array
+        .iter()
+        .position(|value| !matches!(value, BacnetServerValue::Null))
+        .map(|index| (index + 1) as u8);
+    Some(serde_json::json!({
+        "object": record.object,
+        "property_id": record.property_id,
+        "outcome": {
+            "changed": record.previous_value != record.resulting_value,
+            "present_value": record.resulting_value,
+            "value_revision": record.resulting_revision,
+            "active_priority": active_priority,
+        }
+    }))
+}
+
 fn host_bacnet_point_write_request(
     runtime: &StationRuntime,
     binding: &TrustedWorkerIngressBinding,
     request: &BacnetServerRpcRequest,
     principal: &BacnetWritePrincipal,
     event: &BacnetWriteAuditEvent,
+    command_id: &str,
     now_ns: u64,
 ) -> Option<HostBacnetPointWriteRequest> {
     let identity = runtime.deployment_identity()?;
     if request.rpc_id.trim().is_empty()
         || request.rpc_id.len() > 60
+        || command_id.trim().is_empty()
+        || command_id.len() > 60
         || request.deadline_budget_ms == 0
         || request.station_generation != runtime.generation()
         || request.station_generation != identity.generation()
@@ -2781,7 +2834,7 @@ fn host_bacnet_point_write_request(
         _ => return None,
     };
     Some(HostBacnetPointWriteRequest {
-        request_id: request.rpc_id.clone(),
+        request_id: command_id.to_owned(),
         installation_id: identity.installation_id().to_owned(),
         project_id: identity.project_id().to_owned(),
         station_id: identity.station_id().to_owned(),
