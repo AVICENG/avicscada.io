@@ -197,24 +197,33 @@ static void write_property_cache_complete(
 static json_t *write_property_rpc_value(const json_t *decoded)
 {
     const char *value_type;
+    const char *kind;
     json_t *value;
     json_t *result;
     if (!json_is_object((json_t *)decoded))
         return NULL;
     value_type = json_string_value(json_object_get((json_t *)decoded, "value_type"));
     value = json_object_get((json_t *)decoded, "value");
-    if (!value_type
-        || (strcmp(value_type, "null") != 0
-            && strcmp(value_type, "real") != 0
-            && strcmp(value_type, "boolean") != 0
-            && strcmp(value_type, "unsigned") != 0
-            && strcmp(value_type, "signed") != 0
-            && strcmp(value_type, "text") != 0)
-        || !value)
+    if (!value_type || !value)
+        return NULL;
+    // BACnet enumerated values are encoded as application Unsigned; the Rust
+    // Station model intentionally has one canonical Unsigned representation.
+    if (strcmp(value_type, "enumerated") == 0)
+        kind = "unsigned";
+    else if (strcmp(value_type, "character_string") == 0)
+        kind = "text";
+    else if (strcmp(value_type, "null") == 0
+        || strcmp(value_type, "real") == 0
+        || strcmp(value_type, "boolean") == 0
+        || strcmp(value_type, "unsigned") == 0
+        || strcmp(value_type, "signed") == 0
+        || strcmp(value_type, "text") == 0)
+        kind = value_type;
+    else
         return NULL;
     result = json_object();
     if (!result
-        || json_object_set_new(result, "kind", json_string(value_type)) != 0) {
+        || json_object_set_new(result, "kind", json_string(kind)) != 0) {
         json_decref(result);
         return NULL;
     }
