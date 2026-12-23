@@ -1717,7 +1717,7 @@ impl StationRuntime {
     /// Read events after an exclusive cursor. Returns None when the cursor has
     /// fallen behind the bounded journal; callers must fail closed and reconcile.
     pub fn point_publications_since(
-        &self,
+        &mut self,
         after_event_id: u64,
         limit: usize,
     ) -> Option<Vec<PointPublicationEvent>> {
@@ -1729,6 +1729,19 @@ impl StationRuntime {
         } else {
             after_event_id
         };
+        if let Some(store) = self.point_publication_store.as_mut() {
+            let records = store.read_after::<Value>(effective_cursor, limit).ok()?;
+            let mut events = Vec::with_capacity(records.len());
+            for record in records {
+                let point = serde_json::from_value(record.point).ok()?;
+                events.push(PointPublicationEvent {
+                    event_id: record.event_id,
+                    point_id: record.point_id,
+                    point,
+                });
+            }
+            return Some(events);
+        }
         if let Some(first) = self.point_publications.front() {
             if effective_cursor.saturating_add(1) < first.event_id {
                 return None;
