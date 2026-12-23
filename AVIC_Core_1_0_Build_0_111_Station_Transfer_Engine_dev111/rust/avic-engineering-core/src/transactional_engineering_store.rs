@@ -1909,28 +1909,60 @@ impl TransactionalEngineeringStore {
             ));
         }
 
-        // Prove that the only projection change is the target's Present_Value,
-        // Priority_Array and value revision. A WriteProperty cannot smuggle a
-        // descriptor, object lifecycle, file, schedule or device mutation.
-        let mut expected_candidate = previous.clone();
-        let expected_object = expected_candidate
-            .export_table
-            .objects
-            .values_mut()
-            .find(|object| object.id == event.object)
-            .ok_or_else(|| {
-                EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "BACnet Server write target disappeared during comparison".into(),
-                )
-            })?;
-        expected_object.present_value = candidate_object.present_value.clone();
-        expected_object.priority_array = candidate_object.priority_array.clone();
-        expected_object.value_revision = candidate_object.value_revision;
-        if expected_candidate != *candidate {
+        // Merge only the target value/priority transition into the latest
+        // projection. Other objects may have changed concurrently while Host
+        // was performing the physical write; preserve those committed changes
+        // instead of rejecting a valid target write or overwriting them.
+        if previous.export_table.objects.len() != candidate.export_table.objects.len()
+            || !previous
+                .export_table
+                .objects
+                .keys()
+                .eq(candidate.export_table.objects.keys())
+        {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server WriteProperty candidate contains unrelated model changes".into(),
+                "BACnet Server WriteProperty cannot create or remove exported objects".into(),
             ));
         }
+        let mut expected_table_metadata = previous.export_table.clone();
+        expected_table_metadata.objects = candidate.export_table.objects.clone();
+        if expected_table_metadata != candidate.export_table {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server WriteProperty changed export table metadata".into(),
+            ));
+        }
+        let mut expected_device_metadata = previous.clone();
+        expected_device_metadata.export_table = candidate.export_table.clone();
+        if expected_device_metadata != *candidate {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server WriteProperty changed device metadata".into(),
+            ));
+        }
+        let mut expected_target = previous_object.clone();
+        expected_target.present_value = candidate_object.present_value.clone();
+        expected_target.priority_array = candidate_object.priority_array.clone();
+        expected_target.value_revision = candidate_object.value_revision;
+        if expected_target != *candidate_object {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server WriteProperty changed target fields outside Present_Value".into(),
+            ));
+        }
+        let mut committed_device = previous.clone();
+        let committed_target = committed_device
+            .export_table
+            .objects
+            .get_mut(&event.object)
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server write target disappeared during merge".into(),
+                )
+            })?;
+        *committed_target = expected_target;
+        committed_device.validate().map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "BACnet Server merged projection is invalid: {error:?}"
+            ))
+        })?;
 
         audit.push(record);
 
@@ -1961,7 +1993,7 @@ impl TransactionalEngineeringStore {
                 bytes: resource.bytes.clone(),
             })
             .collect::<Vec<_>>();
-        let projection_bytes = serde_json::to_vec(candidate)
+        let projection_bytes = serde_json::to_vec(&committed_device)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         let audit_bytes = serde_json::to_vec(&audit)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
