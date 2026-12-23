@@ -6261,6 +6261,47 @@ mod tests {
     use tempfile::{tempdir, TempDir};
     use tower::ServiceExt;
 
+    #[cfg(not(windows))]
+    #[test]
+    fn station_history_archive_recovers_publication_cursor_and_reads_legacy_records() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("history.jsonl");
+        let identity = ("project".into(), "application".into(), "station".into(), "history".into(), "point".into());
+        let legacy = StationHistorySampleRecord {
+            project_id: "project".into(), application_id: "application".into(),
+            station_id: "station".into(), history_id: "history".into(), point_id: "point".into(),
+            station_generation: 1, point_generation: 1, point_sequence: 1,
+            publication_event_id: 0, quality: "good".into(), value: json!(21.5),
+            source_timestamp_ns: None, receive_timestamp_ns: 10, server_timestamp_ns: 11,
+            source_id: "test".into(), status_flags: 0,
+        };
+        let encoded = serde_json::to_vec(&legacy).unwrap();
+        let digest = Sha256::digest(encoded);
+        let envelope = StationHistorySampleEnvelope {
+            record: legacy,
+            sha256: digest.iter().map(|byte| format!("{byte:02x}")).collect(),
+        };
+        let mut bytes = serde_json::to_vec(&envelope).unwrap();
+        bytes.push(b'\\n');
+        std::fs::write(&path, bytes).unwrap();
+        {
+            let mut writer = StationHistorySampleWriter::open(&path, identity.clone()).unwrap();
+            assert_eq!(writer.last_publication_event_id(), 0);
+            let record = StationHistorySampleRecord {
+                project_id: "project".into(), application_id: "application".into(),
+                station_id: "station".into(), history_id: "history".into(), point_id: "point".into(),
+                station_generation: 1, point_generation: 1, point_sequence: 2,
+                publication_event_id: 500, quality: "good".into(), value: json!(22.0),
+                source_timestamp_ns: None, receive_timestamp_ns: 12, server_timestamp_ns: 13,
+                source_id: "test".into(), status_flags: 0,
+            };
+            assert!(writer.append(record).unwrap());
+            assert_eq!(writer.last_publication_event_id(), 500);
+        }
+        let writer = StationHistorySampleWriter::open(&path, identity).unwrap();
+        assert_eq!(writer.last_publication_event_id(), 500);
+    }
+
     #[test]
     fn station_history_create_request_is_strict_and_station_scoped() {
         let request: CreateStationHistoryCommand = serde_json::from_value(json!({
