@@ -502,10 +502,29 @@ mod tests {
         assert!(contract.fresh);
         assert!(!contract.interlocks_permissive);
 
-        assert!(
-            !point_contract_from_station(&point, true, 9, 70_000, 100_000, 20_000, true)
-                .unwrap()
-                .fresh
+        let stale_contract =
+            point_contract_from_station(&point, true, 9, 70_000, 100_000, 20_000, true)
+                .unwrap();
+        assert!(!stale_contract.fresh);
+
+        // A stale Station observation must be rejected by the real BACnet
+        // admission gate, not merely marked stale in the derived contract.
+        let (mut request, lease, arbitration, _) = fixture();
+        request.deadline_ns = 90_000;
+        assert_eq!(
+            admit_bacnet_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &stale_contract,
+                CommandPriority::Operator,
+                16,
+                70_000,
+            ),
+            Err(AdmissionFailure {
+                stage: AdmissionStage::Validation,
+                reason: AdmissionDenial::PointStale,
+            })
         );
         assert!(point_contract_from_station(&point, true, 9, 90_000, 100_000, 0, true).is_none());
 
