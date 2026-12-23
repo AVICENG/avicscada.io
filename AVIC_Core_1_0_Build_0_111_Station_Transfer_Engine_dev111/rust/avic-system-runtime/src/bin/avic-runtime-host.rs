@@ -197,6 +197,8 @@ fn run() -> io::Result<()> {
     // audit-journal failure can stop both the owner thread and IPC listener.
     let bridge = ShutdownBridge::start()?;
     let shutdown = bridge.shutdown.clone();
+    let host_client_slot =
+        avic_system_runtime::host_control_runtime::HostControlClientSlot::default();
     #[cfg(target_os = "linux")]
     let (host, runtime_owner) = {
         let (runtime_owner, provisioning) = build_linux_station_provisioning(
@@ -205,6 +207,7 @@ fn run() -> io::Result<()> {
             &runtime_dir,
             &installation_id,
             Arc::clone(&shutdown),
+            host_client_slot.clone(),
         )?;
         let host = match HostControlRuntime::start_production_with_provisioning(
             &state_dir,
@@ -224,6 +227,9 @@ fn run() -> io::Result<()> {
     #[cfg(windows)]
     let host = HostControlRuntime::start_production(&state_dir, registry, Arc::clone(&shutdown))?;
     let client = host.client();
+    host_client_slot.attach(client.clone()).map_err(|error| {
+        io::Error::other(format!("Station BACnet Host bridge attach failed: {error}"))
+    })?;
 
     #[cfg(target_os = "linux")]
     let result = {
@@ -311,6 +317,7 @@ fn build_linux_station_provisioning(
     runtime_dir: &Path,
     installation_id: &str,
     shutdown: Arc<AtomicBool>,
+    host_client_slot: avic_system_runtime::host_control_runtime::HostControlClientSlot,
 ) -> io::Result<(
     avic_system_runtime::station_runtime_owner_linux::LinuxStationRuntimeOwner,
     HostControlProvisioningDeps,
@@ -481,6 +488,18 @@ fn build_linux_station_provisioning(
                 peer_registry_store,
                 move || dispatcher_clock.now_ms(),
             )
+            .with_host_control_client_slot(host_client_slot)
+            .with_transactional_server_write_store(Arc::new(
+                avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore::open(
+                    &engineering_store_dir,
+                )
+                .map_err(|error| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("BACnet Server write store rejected: {error}"),
+                    )
+                })?,
+            ))
             .with_station_generation_guard(engineering_store, station_generation),
         ) as Box<dyn avic_system_runtime::station_control_service::BacnetServerRpcDispatcher>)
     } else {
