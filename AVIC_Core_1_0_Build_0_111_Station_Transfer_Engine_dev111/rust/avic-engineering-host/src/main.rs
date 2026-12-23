@@ -8,7 +8,14 @@ use avic_engineering_core::BlockTypeRegistry;
 use avic_engineering_host::{
     EngineeringHost, EngineeringHostConfig, PersistentBearerAuthenticator,
 };
-use std::{env, error::Error, net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{
+    env,
+    error::Error,
+    io::{Error as IoError, ErrorKind},
+    net::SocketAddr,
+    path::PathBuf,
+    sync::Arc,
+};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -40,9 +47,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn required_path(name: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let value = env::var_os(name).ok_or_else(|| format!("required environment variable {name} is not set"))?;
+    let value = env::var_os(name).ok_or_else(|| {
+        IoError::new(
+            ErrorKind::NotFound,
+            format!("required environment variable {name} is not set"),
+        )
+    })?;
     if value.is_empty() {
-        return Err(format!("environment variable {name} must not be empty").into());
+        return Err(IoError::new(
+            ErrorKind::InvalidInput,
+            format!("environment variable {name} must not be empty"),
+        )
+        .into());
     }
     Ok(PathBuf::from(value))
 }
