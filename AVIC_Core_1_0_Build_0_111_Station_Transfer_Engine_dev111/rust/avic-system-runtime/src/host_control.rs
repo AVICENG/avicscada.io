@@ -608,6 +608,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_command_snapshot_not_implemented")
     }
 
+    /// Resolve the generic Station ARB owner from the same owner thread and
+    /// durable command-authority journal. Incomplete source registration denies.
+    fn station_command_arbitration_snapshot(
+        &self,
+        _point_id: &str,
+        _now_ns: u64,
+    ) -> Result<ArbitrationSnapshot, &'static str> {
+        Err("station_command_arbitration_snapshot_not_configured")
+    }
+
     /// Read the durable LEASE/ARB journal from the same Station owner turn.
     /// Implementations without a configured journal fail closed.
     fn command_authority_snapshot(
