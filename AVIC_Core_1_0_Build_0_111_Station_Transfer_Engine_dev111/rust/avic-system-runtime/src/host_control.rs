@@ -748,10 +748,10 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_poll_timing_not_implemented")
     }
 
-    fn bacnet_rpm_capability(&self, _device_instance: u32, _advertised_max_apdu: u32) -> Result<NiagaraRpmCapability, &'static str> {
+    fn bacnet_rpm_capability(&self, _network_number: u16, _device_instance: u32, _advertised_max_apdu: u32) -> Result<NiagaraRpmCapability, &'static str> {
         Err("station_runtime_bacnet_rpm_capability_not_implemented")
     }
-    fn record_bacnet_rpm_reject(&self, _device_instance: u32, _reject: NiagaraRpmReject) -> Result<NiagaraRpmRecovery, &'static str> {
+    fn record_bacnet_rpm_reject(&self, _network_number: u16, _device_instance: u32, _reject: NiagaraRpmReject) -> Result<NiagaraRpmRecovery, &'static str> {
         Err("station_runtime_bacnet_rpm_reject_not_implemented")
     }
 
@@ -4400,14 +4400,14 @@ pub(crate) fn dispatch_bacnet_poll_list(
     // The device capability is Station-owned and survives Worker replacement.
     // The C stack still owns the live I-Am source/APDU negotiation; 1476 here
     // is only the bounded initial ceiling used by the Station capability record.
-    let capability = runtime.bacnet_rpm_capability(list.device_instance, 1_476)?;
+    let capability = runtime.bacnet_rpm_capability(list.network_number, list.device_instance, 1_476)?;
     let first = run_bacnet_poll_batch(
         supervisor, table, &installation_id, &project_id, &station_id,
         &driver_instance_id, list.device_instance, &items, capability.enabled, capability.max_apdu,
     )?;
     let result = if capability.enabled && bacnet_rpm_unrecognized_service(&first) {
         runtime.record_bacnet_rpm_reject(
-            list.device_instance, NiagaraRpmReject::UnrecognizedService,
+            list.network_number, list.device_instance, NiagaraRpmReject::UnrecognizedService,
         )?;
         run_bacnet_poll_batch(
             supervisor, table, &installation_id, &project_id, &station_id,
@@ -4421,7 +4421,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
         // Keep the downgrade per Device in Station and retry smaller lists;
         // never discard the original scheduler obligation on a partial failure.
         let recovery = runtime.record_bacnet_rpm_reject(
-            list.device_instance, NiagaraRpmReject::BufferOverflow,
+            list.network_number, list.device_instance, NiagaraRpmReject::BufferOverflow,
         )?;
         if recovery == NiagaraRpmRecovery::UseReadPropertyFallback {
             run_bacnet_poll_batch(
