@@ -759,6 +759,7 @@ fn bacnet_poll_dispatch_error_is_retryable(error: &str) -> bool {
         error,
         "bacnet_poll_target_not_active"
             | "bacnet_point_worker_command_failed"
+            | "bacnet_poll_worker_batch_failed"
             | "driver_instance_not_registered"
             | "driver_instance_not_active"
             | "driver_instance_worker_not_running"
@@ -890,6 +891,7 @@ mod tests {
         for error in [
             "bacnet_poll_target_not_active",
             "bacnet_point_worker_command_failed",
+            "bacnet_poll_worker_batch_failed",
             "driver_instance_not_registered",
             "driver_instance_not_active",
             "driver_instance_worker_not_running",
