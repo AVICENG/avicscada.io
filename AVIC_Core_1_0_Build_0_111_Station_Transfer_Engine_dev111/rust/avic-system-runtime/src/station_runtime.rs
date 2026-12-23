@@ -881,6 +881,38 @@ impl StationRuntime {
         self.point_publication_store.is_some()
     }
 
+    pub fn register_point_publication_consumer(
+        &mut self,
+        consumer_id: &str,
+        initial_cursor: u64,
+    ) -> Result<u64, RuntimeCommandLedgerError> {
+        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+            return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
+        }
+        self.point_publication_store.as_mut()
+            .ok_or(RuntimeCommandLedgerError::NotConfigured)?
+            .register_consumer(consumer_id, initial_cursor)
+            .map_err(|_| RuntimeCommandLedgerError::NotConfigured)
+    }
+
+    pub fn acknowledge_point_publications(
+        &mut self,
+        consumer_id: &str,
+        event_id: u64,
+    ) -> Result<(), RuntimeCommandLedgerError> {
+        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+            return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
+        }
+        self.point_publication_store.as_mut()
+            .ok_or(RuntimeCommandLedgerError::NotConfigured)?
+            .acknowledge_consumer(consumer_id, event_id)
+            .map_err(|_| RuntimeCommandLedgerError::NotConfigured)
+    }
+
+    pub fn minimum_point_publication_consumer_ack(&self) -> Option<u64> {
+        self.point_publication_store.as_ref()?.minimum_consumer_ack()
+    }
+
     /// Attach and recover the Station-owned BACnet priority ownership journal before activation.
     /// The path is trusted Host configuration; a Worker or UI request cannot select it.
     pub fn attach_bacnet_priority_journal(
