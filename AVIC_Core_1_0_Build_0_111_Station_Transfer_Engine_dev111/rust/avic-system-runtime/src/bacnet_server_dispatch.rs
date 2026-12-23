@@ -2524,6 +2524,81 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         }
     }
 
+    fn begin_dispatch_with_command_authority(
+        &mut self,
+        runtime: &mut StationRuntime,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+        authority: Option<&CommandAuthorityStore>,
+        now_ns: u64,
+    ) -> BacnetServerRpcDispatch {
+        if request.service == BacnetServerRpcService::WriteProperty {
+            let abort = || BacnetServerRpcResponse {
+                schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+                rpc_id: request.rpc_id.clone(),
+                invoke_id: request.invoke_id,
+                service: request.service,
+                station_generation: request.station_generation,
+                worker_epoch: request.worker_epoch,
+                outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
+            };
+            let Some(authority) = authority else {
+                return BacnetServerRpcDispatch::Complete(abort());
+            };
+            if self
+                .preflight_station_command_authority(runtime, request, binding, authority, now_ns)
+                .is_err()
+            {
+                return BacnetServerRpcDispatch::Complete(abort());
+            }
+            return self.begin_host_point_write(runtime, request, binding, now_ns);
+        }
+        BacnetServerRpcDispatch::Complete(self.dispatch_with_command_authority(
+            runtime, request, binding, authority, now_ns,
+        ))
+    }
+
+    fn complete_pending(
+        &mut self,
+        _runtime: &mut StationRuntime,
+        request: &BacnetServerRpcRequest,
+        response: BacnetServerRpcResponse,
+    ) -> BacnetServerRpcResponse {
+        let abort = || BacnetServerRpcResponse {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: request.rpc_id.clone(),
+            invoke_id: request.invoke_id,
+            service: request.service,
+            station_generation: request.station_generation,
+            worker_epoch: request.worker_epoch,
+            outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
+        };
+        let Some(pending) = self.pending_point_writes.remove(&request.rpc_id) else {
+            return abort();
+        };
+        if pending.request.rpc_id != request.rpc_id {
+            return abort();
+        }
+        if !matches!(&response.outcome, BacnetServerRpcOutcome::Ack { .. }) {
+            return response;
+        }
+        let Some(commit) = self.durable_point_write_commit.as_mut() else {
+            return abort();
+        };
+        if commit(
+            &pending.request,
+            &pending.principal,
+            &pending.candidate,
+            &pending.events,
+        )
+        .is_err()
+        {
+            return abort();
+        }
+        self.device = pending.candidate;
+        response
+    }
+
     fn dispatch_with_command_authority(
         &mut self,
         runtime: &mut StationRuntime,
