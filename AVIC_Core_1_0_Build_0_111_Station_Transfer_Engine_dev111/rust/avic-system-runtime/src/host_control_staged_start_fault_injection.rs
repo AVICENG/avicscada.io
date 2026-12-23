@@ -377,6 +377,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
             .unwrap();
     let provision_calls = Arc::new(Mutex::new(Calls::default()));
     let provision_dependencies = HostControlProvisioningDeps {
+        operator_identity_store: crate::host_control::test_identity_store(),
         manifest_resolver: Box::new(Resolver(provision_calls.clone())),
         admission_authority: Box::new(Admission),
         handshake_authority: Arc::new(RejectingHandshakeAuthority),
@@ -410,6 +411,7 @@ fn dev568_ambiguous_prepare_timeout_case(release_after_prepare_timeout: bool) {
         &normal_adapter,
     );
     let dependencies = HostControlProvisioningDeps {
+        operator_identity_store: crate::host_control::test_identity_store(),
         manifest_resolver: Box::new(Resolver(Arc::new(Mutex::new(Calls::default())))),
         admission_authority: Box::new(Admission),
         handshake_authority: Arc::new(Dev568HandshakeAuthority),
