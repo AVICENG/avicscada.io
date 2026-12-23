@@ -1850,7 +1850,8 @@ mod tests {
                 folder_id: None,
                 descriptor: serde_json::json!({
                     "id": {"object_type": 9, "instance": 3},
-                    "notification_class": {"object_type": 15, "instance": 7}
+                    "notification_class": {"object_type": 15, "instance": 7},
+                    "event_enable_mask": 7
                 }),
             });
         station.bacnet_trend_logs.push(BacnetTrendLog {
