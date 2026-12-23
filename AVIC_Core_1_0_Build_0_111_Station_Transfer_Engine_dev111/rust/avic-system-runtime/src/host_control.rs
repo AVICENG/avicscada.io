@@ -3011,12 +3011,20 @@ fn run_bacnet_point_write_command_once(
     {
         return Err("station_command_authority_lease_mismatch");
     }
+    // A write is never admitted on an empty arbitration state. The durable
+    // Station owner must already hold this exact command reservation; otherwise
+    // a parallel writer could pass the gate without an exclusive point owner.
     match (&authority.owner, &admission.arbitration.owner) {
-        (None, None) => {}
         (Some(durable), Some(arbitrated))
-            if durable.command_id == arbitrated.command_id
+            if durable.point_id == point_id
+                && durable.command_id == request_id
+                && durable.command_id == arbitrated.command_id
+                && durable.principal_id == principal_id
                 && durable.principal_id == arbitrated.principal_id
-                && durable.lease_id == admission.lease.lease_id => {}
+                && durable.lease_id == admission.lease.lease_id
+                && durable.generation == record.prepared.artifact_generation
+                && durable.fencing_epoch == active.epoch
+                && u64::from(durable.priority) == priority => {}
         _ => return Err("station_command_authority_arbitration_mismatch"),
     }
     if admission.station_point.station_id != station_id
