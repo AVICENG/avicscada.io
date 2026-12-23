@@ -1127,7 +1127,6 @@ async fn record_discovery_inbox(
     let actor = principal.subject;
     let response_project_id = project_id.clone();
     let store = command.store.clone();
-    let collector_store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
         let mut batch = current_discovery_batch(
@@ -3983,6 +3982,7 @@ async fn create_station_history(
     }
 
     let store = command.store.clone();
+    let collector_store = command.store.clone();
     let registry = command.registry.clone();
     let transaction_id = request.transaction_id;
     let expected_parent = request.expected_parent_transaction;
