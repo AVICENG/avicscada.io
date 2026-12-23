@@ -306,7 +306,11 @@ pub fn admit_command(
                 AdmissionDenial::CommandAlreadyOwned,
             );
         }
-        if trusted_priority <= owner.priority {
+        let same_principal_continuation =
+            trusted_priority == owner.priority && owner.principal_id == request.principal_id;
+        if trusted_priority < owner.priority
+            || (trusted_priority == owner.priority && !same_principal_continuation)
+        {
             return deny(
                 AdmissionStage::Arbitration,
                 AdmissionDenial::PriorityNotPermitted,
