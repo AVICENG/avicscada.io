@@ -4223,6 +4223,10 @@ mod tests {
         assert_eq!(point.quality, PointQuality::Good);
         assert_eq!(point.generation, 9);
         assert_eq!(point.sequence, 1);
+        assert_eq!(
+            station.point_receive_monotonic_ns.get("FBD/NOT"),
+            Some(&200)
+        );
         assert_eq!(point.source_id, "fbd:artifact-9:not:OUT");
     }
 
