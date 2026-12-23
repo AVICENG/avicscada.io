@@ -6158,8 +6158,16 @@ fn request_supervisor_station_point_snapshot(
     station_id: &str,
     point_ids: Vec<String>,
 ) -> Result<(u64, &'static str, Vec<RuntimePointDto>), ApiError> {
+    // Keep the entire multi-page read inside the API's bounded read window.
+    // Per-page timeouts alone allowed a large tree to outlive the caller timeout.
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
     let mut combined: Option<(u64, &'static str, Vec<RuntimePointDto>)> = None;
     for page in point_ids.chunks(128) {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(ApiError::Unavailable);
+        }
+        let request_timeout = remaining.min(Duration::from_secs(3));
         let request_id = next_supervisor_request_id();
         let body = serde_json::to_vec(&serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
@@ -6173,7 +6181,7 @@ fn request_supervisor_station_point_snapshot(
         }))
         .map_err(|_| ApiError::Internal)?;
         let response = client
-            .request(body, Duration::from_secs(3))
+            .request(body, request_timeout)
             .map_err(|_| ApiError::Unavailable)?;
         let response: serde_json::Value =
             serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
@@ -6256,8 +6264,12 @@ fn request_supervisor_station_point_snapshot(
                     Some(RuntimePointValueDto {
                         value: value.get("value").cloned().ok_or(ApiError::Unavailable)?,
                         quality,
-                        source_timestamp_ns: value.get("source_timestamp_ns")
-                            .and_then(serde_json::Value::as_u64),
+                        source_timestamp_ns: match value.get("source_timestamp_ns") {
+                            None | Some(serde_json::Value::Null) => None,
+                            Some(timestamp) => Some(
+                                timestamp.as_u64().ok_or(ApiError::Unavailable)?
+                            ),
+                        },
                         receive_timestamp_ns: read_u64("receive_timestamp_ns")?,
                         server_timestamp_ns: read_u64("server_timestamp_ns")?,
                         source_id: source_id.to_owned(),
