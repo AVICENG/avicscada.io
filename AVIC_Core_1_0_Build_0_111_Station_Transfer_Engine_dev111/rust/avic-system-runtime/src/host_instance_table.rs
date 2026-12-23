@@ -80,10 +80,10 @@ impl std::fmt::Display for InstanceTableError {
 impl std::error::Error for InstanceTableError {}
 
 /// In-memory projection only; full recovery requires HostGenerationLedger v3.
-#[derive(Clone, Debug, PartialEq)]
 /// Fully signed BACnet PollList target resolved from one active Station manifest.
 pub type ResolvedBacnetPollTarget = (String, String, String, String, String, Vec<Value>);
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct ProvisionedManifestState {
     /// Resolver-minted identity retained across Provision → staged Start.
     pub verified_identity: crate::host_control::VerifiedStationArtifactIdentity,
