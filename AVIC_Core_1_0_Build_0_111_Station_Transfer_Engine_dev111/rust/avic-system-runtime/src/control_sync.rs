@@ -859,6 +859,12 @@ mod tests {
             registry.authenticate_session("s1", verified_session(&wrong)),
             Err(ControlSyncError::SessionContextMismatch)
         );
+        let mut wrong_lease = expected.clone();
+        wrong_lease.lease_id = "another-supervisor-lease".into();
+        assert_eq!(
+            registry.authenticate_session("s1", verified_session(&wrong_lease)),
+            Err(ControlSyncError::SessionContextMismatch)
+        );
         assert_eq!(
             registry.process_started("s1", process()),
             Err(ControlSyncError::SessionNotAuthenticated)
