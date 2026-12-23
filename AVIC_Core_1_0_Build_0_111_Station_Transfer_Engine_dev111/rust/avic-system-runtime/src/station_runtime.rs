@@ -5117,6 +5117,45 @@ mod tests {
         assert!(runtime.deployment_identity().is_none());
     }
 
+    fn canonical_station_model(station_id: &str) -> Station {
+        Station {
+            id: station_id.to_owned(),
+            name: "Station".to_owned(),
+            revision: 1,
+            networks: vec![],
+            points: vec![],
+            bacnet_schedules: vec![],
+            bacnet_calendars: vec![],
+            bacnet_notification_classes: vec![],
+            bacnet_event_enrollments: vec![],
+            bacnet_trend_logs: vec![],
+        }
+    }
+
+    #[test]
+    fn canonical_station_model_requires_matching_verified_identity_and_is_installed_once() {
+        let mut runtime = StationRuntime::new("station-a", 7).unwrap();
+        assert_eq!(
+            runtime.install_station_model(canonical_station_model("station-a")),
+            Err(RuntimeTransitionError::DeploymentIdentityMismatch)
+        );
+        runtime
+            .bind_deployment_identity(deployment_identity("station-a", 7))
+            .unwrap();
+        assert_eq!(
+            runtime.install_station_model(canonical_station_model("station-b")),
+            Err(RuntimeTransitionError::StationModelMismatch)
+        );
+        runtime
+            .install_station_model(canonical_station_model("station-a"))
+            .unwrap();
+        assert_eq!(runtime.station_model().unwrap().id, "station-a");
+        assert_eq!(
+            runtime.install_station_model(canonical_station_model("station-a")),
+            Err(RuntimeTransitionError::StationModelMismatch)
+        );
+    }
+
     #[test]
     fn dcc_disable_initiation_pauses_station_poll_lists_until_reenabled() {
         let mut runtime = StationRuntime::new("station-a", 5).unwrap();
