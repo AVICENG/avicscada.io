@@ -784,17 +784,30 @@ impl From<RuntimeControlError> for StationControlServiceError {
     }
 }
 
+/// Accepted BACnet server RPC. The response can be awaited by the endpoint
+/// thread without making the Station owner wait for the caller.
+pub struct StationBacnetServerRpcPending {
+    receiver: Receiver<Result<BacnetServerRpcResponse, StationDataPlaneError>>,
+}
+
+impl StationBacnetServerRpcPending {
+    pub fn wait(self, timeout: Duration) -> Result<BacnetServerRpcResponse, StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        self.receiver.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+}
+
 impl StationRuntimeControlClient {
-    /// Submit one authenticated BACnet server APDU to the single Station owner.
-    /// The caller cannot supply a principal; the owner rechecks the live binding.
-    pub fn dispatch_bacnet_server_rpc(
+    /// Queue one authenticated BACnet server APDU and return immediately.
+    /// Queue admission is bounded; completion is delivered only by the owner.
+    pub fn submit_bacnet_server_rpc(
         &self,
         request: BacnetServerRpcRequest,
         binding: TrustedWorkerIngressBinding,
-        timeout: Duration,
-    ) -> Result<BacnetServerRpcResponse, StationDataPlaneError> {
-        if timeout.is_zero()
-            || request.validate().is_err()
+    ) -> Result<StationBacnetServerRpcPending, StationDataPlaneError> {
+        if request.validate().is_err()
             || request.station_generation != binding.generation()
             || request.worker_epoch != binding.epoch()
         {
@@ -806,9 +819,18 @@ impl StationRuntimeControlClient {
             binding,
             response: response_tx,
         })?;
-        response_rx
-            .recv_timeout(timeout)
-            .map_err(map_owner_timeout)?
+        Ok(StationBacnetServerRpcPending { receiver: response_rx })
+    }
+
+    /// Submit one authenticated BACnet server APDU to the single Station owner.
+    /// The caller cannot supply a principal; the owner rechecks the live binding.
+    pub fn dispatch_bacnet_server_rpc(
+        &self,
+        request: BacnetServerRpcRequest,
+        binding: TrustedWorkerIngressBinding,
+        timeout: Duration,
+    ) -> Result<BacnetServerRpcResponse, StationDataPlaneError> {
+        self.submit_bacnet_server_rpc(request, binding)?.wait(timeout)
     }
 
     /// Serialize a BACnet priority ownership transition on the Station owner.
