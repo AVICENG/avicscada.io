@@ -1641,7 +1641,7 @@ mod tests {
         let mut station = station_fixture();
         let owner = &mut station.stations[0];
         owner.bacnet_notification_classes.push(crate::station_model::BacnetNotificationClass {
-            id: "notification-class-7".into(),
+            id: "notification_class_7".into(),
             origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
             name: "Plant Alarms".into(),
             revision: 1,
@@ -1652,7 +1652,7 @@ mod tests {
             descriptor: serde_json::json!({"id":{"object_type":15,"instance":7}}),
         });
         owner.bacnet_event_enrollments.push(crate::station_model::BacnetEventEnrollment {
-            id: "event-enrollment-3".into(),
+            id: "event_enrollment_3".into(),
             origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
             name: "Supply Air High".into(),
             revision: 1,
