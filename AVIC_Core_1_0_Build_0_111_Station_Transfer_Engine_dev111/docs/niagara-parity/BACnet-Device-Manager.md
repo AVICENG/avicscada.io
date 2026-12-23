@@ -273,3 +273,14 @@ Typed request contracts and validation were added:
 **Important boundary:** these jobs are now represented and validated in Rust, and are listed in the Niagara Device Manager catalog. They deliberately return no Worker IPC kind yet. The C Worker does not currently expose the three complete job handlers with response correlation, listener lifecycle, collision checks and cleanup. The Engineering UI must not present them as executable until that transport path exists. This is a contract/validation increment, not a claim that the Niagara Device Manager commands are operational.
 
 The next implementation step is the C BACnet/IP Worker job lifecycle and versioned IPC for Who-Has first (read-only), followed by explicit-scope Time Synchronization, then the batch Change Device ID job with collision checks and remote-write/local-commit ordering.
+## 13. Who-Has / I-Have execution path — 2026-12-23
+
+Niagara Device Manager Who-Has is now wired through one BACnet/IP path:
+- HTML5 Device Manager exposes Object Name or Object Identifier search, optional paired Device Instance range and a bounded response window.
+- Engineering API validates the typed request and requires the authenticated `DRIVER_CONFIGURE_SCOPE` plus project/Station and installation access.
+- Host Control accepts only the strict `who_has_bacnet_objects` v2 operation, validates selector/range/window and dispatches to the active BACnet Worker through the existing Supervisor channel.
+- C Worker sends BACnet Who-Has using the pinned stack's `Send_WhoHas_Name` / `Send_WhoHas_Object`, registers an I-Have handler, collects only responses matching the active selector and requested Device Instance range, deduplicates by Device/Object/source/name, and returns bounded results with source MAC/address.
+- Collection is bounded to 128 distinct responses. Overflow is explicit as `truncated=true`; response window is 100..30000 ms and uses a monotonic deadline. Unsolicited I-Have traffic outside an active query is ignored.
+- Simulator E2E now exercises both Object Identifier and Object Name queries and verifies returned Device ID, Object ID, Object Name and BACnet/IP source address.
+
+**Remaining verification gate:** the C Worker and Rust Supervisor CI jobs must pass on the exact current HEAD, then the simulator E2E must run successfully. No physical BACnet device acceptance is implied by simulator coverage. Time Synchronization and Change Device ID remain contract-only and are not executable.
