@@ -171,16 +171,19 @@ impl EngineeringPrincipal {
         station_id: &str,
     ) -> bool {
         if let Some(identity) = &self.scoped_identity {
-            return identity.require(
-                "point.write",
-                avic_security_core::rbac::Scope::Station,
-                Some(installation_id),
-                Some(project_id),
-                Some(station_id),
-            ).is_ok();
+            return identity
+                .require(
+                    "point.write",
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
         }
         self.scopes.contains(POINT_WRITE_SCOPE)
-            && (self.installation_ids.contains("*") || self.installation_ids.contains(installation_id))
+            && (self.installation_ids.contains("*")
+                || self.installation_ids.contains(installation_id))
             && self.can_read_station(project_id, station_id)
     }
 
@@ -5269,11 +5272,7 @@ async fn write_bacnet_point(
         .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
-    if !principal.can_write_point_at(
-        &supervisor_entry.installation_id,
-        &project_id,
-        &station_id,
-    ) {
+    if !principal.can_write_point_at(&supervisor_entry.installation_id, &project_id, &station_id) {
         return Err(ApiError::Forbidden);
     }
     let client = supervisor_entry.client.clone();
@@ -9122,36 +9121,42 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let store = IdentityStore::open(directory.path().join("identity.json")).unwrap();
-        store.create_user(
-            "engineer-1",
-            "engineer.one",
-            "Engineer One",
-            "CorrectHorseBattery9",
-            "2026-12-23T00:00:00Z",
-        ).unwrap();
+        store
+            .create_user(
+                "engineer-1",
+                "engineer.one",
+                "Engineer One",
+                "CorrectHorseBattery9",
+                "2026-12-23T00:00:00Z",
+            )
+            .unwrap();
 
-        store.assign_role(RoleAssignment {
-            assignment_id: "project-viewer".into(),
-            user_id: "engineer-1".into(),
-            role_id: "viewer".into(),
-            scope: RoleAssignmentScope::Project,
-            installation_id: Some("install-A".into()),
-            project_id: Some("project-A".into()),
-            station_id: None,
-            assigned_by: "admin-1".into(),
-            assigned_at: "2026-12-23T00:00:00Z".into(),
-        }).unwrap();
-        store.assign_role(RoleAssignment {
-            assignment_id: "station-engineer".into(),
-            user_id: "engineer-1".into(),
-            role_id: "engineer".into(),
-            scope: RoleAssignmentScope::Station,
-            installation_id: Some("install-A".into()),
-            project_id: Some("project-A".into()),
-            station_id: Some("station-A".into()),
-            assigned_by: "admin-1".into(),
-            assigned_at: "2026-12-23T00:00:00Z".into(),
-        }).unwrap();
+        store
+            .assign_role(RoleAssignment {
+                assignment_id: "project-viewer".into(),
+                user_id: "engineer-1".into(),
+                role_id: "viewer".into(),
+                scope: RoleAssignmentScope::Project,
+                installation_id: Some("install-A".into()),
+                project_id: Some("project-A".into()),
+                station_id: None,
+                assigned_by: "admin-1".into(),
+                assigned_at: "2026-12-23T00:00:00Z".into(),
+            })
+            .unwrap();
+        store
+            .assign_role(RoleAssignment {
+                assignment_id: "station-engineer".into(),
+                user_id: "engineer-1".into(),
+                role_id: "engineer".into(),
+                scope: RoleAssignmentScope::Station,
+                installation_id: Some("install-A".into()),
+                project_id: Some("project-A".into()),
+                station_id: Some("station-A".into()),
+                assigned_by: "admin-1".into(),
+                assigned_at: "2026-12-23T00:00:00Z".into(),
+            })
+            .unwrap();
 
         let persisted = store.principal_for_user("engineer-1").unwrap();
         let principal = EngineeringPrincipal::from_scoped_identity_principal(persisted);
