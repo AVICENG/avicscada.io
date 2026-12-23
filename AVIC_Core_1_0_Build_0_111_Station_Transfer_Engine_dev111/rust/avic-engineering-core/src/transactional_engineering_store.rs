@@ -2018,6 +2018,44 @@ impl TransactionalEngineeringStore {
         Ok(events)
     }
 
+    /// Recover the durable incoming BACnet Server WriteProperty audit ledger.
+    pub fn load_bacnet_server_write_audit(
+        &self,
+        station_id: &str,
+    ) -> Result<Vec<BacnetServerWriteAuditRecord>, EngineeringSnapshotStoreError> {
+        if station_id.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet write audit Station ID is empty".into(),
+            ));
+        }
+        let Some(manifest) = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        else {
+            return Ok(Vec::new());
+        };
+        let resource_id = format!("bacnet-server-write-audit.{}", hex_id(station_id));
+        let Some(resource) = manifest.resources.get(&resource_id) else {
+            return Ok(Vec::new());
+        };
+        let records: Vec<BacnetServerWriteAuditRecord> =
+            serde_json::from_slice(&resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        if records.iter().any(|record| {
+            record.station_id != station_id
+                || record.outcome != "committed"
+                || record.request_id.trim().is_empty()
+                || record.lease_epoch == 0
+        }) {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "BACnet write audit contains an uncommitted or cross-Station record".into(),
+            ));
+        }
+        Ok(records)
+    }
+
     /// Load the Station History Manager from the currently committed manifest.
     /// Missing history state is initialized in memory for the current Station generation;
     /// it is not silently persisted until the caller commits it.
