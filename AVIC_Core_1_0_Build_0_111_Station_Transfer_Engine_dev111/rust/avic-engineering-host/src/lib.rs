@@ -67,6 +67,10 @@ pub trait EngineeringAuthenticator: Send + Sync + 'static {
         headers: &HeaderMap,
     ) -> Result<EngineeringPrincipal, AuthenticationFailure>;
 
+    /// Attach the host-owned durable audit chain before authentication is exposed.
+    /// Custom authenticators may ignore this when they do not own mutable roles.
+    fn bind_audit_chain(&self, _audit: Arc<AuditChain>) {}
+
     /// Issue a durable bearer session after validating user credentials.
     /// Non-password authenticators remain closed to this login endpoint.
     fn login(
@@ -105,6 +109,7 @@ struct LoginRequest {
 /// cookies and client-supplied identity/role headers are deliberately ignored.
 pub struct PersistentBearerAuthenticator {
     identity: IdentityStore,
+    audit: Mutex<Option<Arc<AuditChain>>>,
     idle_ttl_secs: u64,
     // Five failures per 60-second account window; bounded to 4096 active keys.
     // The host is a single loopback process, so this throttle is process-local.
@@ -126,6 +131,7 @@ impl PersistentBearerAuthenticator {
         }
         Ok(Self {
             identity: IdentityStore::open(database_path)?,
+            audit: Mutex::new(None),
             idle_ttl_secs,
             login_failures: Mutex::new(HashMap::new()),
         })
@@ -137,6 +143,12 @@ impl PersistentBearerAuthenticator {
 }
 
 impl EngineeringAuthenticator for PersistentBearerAuthenticator {
+    fn bind_audit_chain(&self, audit: Arc<AuditChain>) {
+        if let Ok(mut slot) = self.audit.lock() {
+            *slot = Some(audit);
+        }
+    }
+
     fn login(
         &self,
         username: &str,
@@ -238,6 +250,24 @@ impl EngineeringAuthenticator for PersistentBearerAuthenticator {
             .validate_session(token, now_unix, self.idle_ttl_secs)
             .map_err(|_| AuthenticationFailure::Unavailable)?
             .ok_or(AuthenticationFailure::Unauthorized)?;
+        let audit = self
+            .audit
+            .lock()
+            .map_err(|_| AuthenticationFailure::Unavailable)?
+            .clone();
+        if let Some(audit) = audit {
+            self.identity
+                .flush_audit_outbox(&audit)
+                .map_err(|_| AuthenticationFailure::Unavailable)?;
+        } else if self
+            .identity
+            .pending_audit_outbox_len()
+            .map_err(|_| AuthenticationFailure::Unavailable)? > 0
+        {
+            // Without the host-owned journal, pending role grants cannot become
+            // effective. This preserves fail-closed behavior in standalone use.
+            return Err(AuthenticationFailure::Unavailable);
+        }
         let principal = self
             .identity
             .principal_for_user(&user_id)
@@ -389,6 +419,7 @@ impl EngineeringHost {
             .join("engineering-host.jsonl");
         let audit = Arc::new(AuditChain::open(audit_path).map_err(EngineeringHostError::Audit)?);
         audit.verify().map_err(EngineeringHostError::Audit)?;
+        authenticator.bind_audit_chain(Arc::clone(&audit));
 
         let store = TransactionalEngineeringStore::open(config.store_root)
             .map_err(EngineeringHostError::Store)?;
@@ -846,6 +877,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("identity.json");
         let authenticator = PersistentBearerAuthenticator::open(&database, 300).unwrap();
+        let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
+        authenticator.bind_audit_chain(audit);
         let identity = authenticator.identity_store();
         identity
             .bootstrap_first_system_administrator(
