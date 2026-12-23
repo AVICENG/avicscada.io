@@ -17,7 +17,7 @@ use crate::control_sync::{BindingDescriptor, ProcessIdentity};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::driver_instance::DriverInstanceDescriptor;
 use crate::host_generation_ledger::HostGenerationLedger;
-use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
+use crate::host_instance_table::{ActiveRuntimeSession, HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
 use crate::session_auth::VerifiedSession;
 use crate::station_control_service::StationMonotonicClock;
@@ -835,6 +835,19 @@ pub(crate) fn fence_worker_data_plane(
     disarm_result?;
     release_result?;
     credential_result
+}
+
+/// Fence a Worker after the Supervisor watchdog has synchronously terminated
+/// and reaped its process. The exact READY ProcessIdentity is required before
+/// the Station owner may release the exclusive DriverInstance reservation.
+pub(crate) fn fence_reaped_worker_data_plane(
+    deps: &HostControlProvisioningDeps,
+    session: &ActiveRuntimeSession,
+) -> Result<(), &'static str> {
+    fence_worker_data_plane(deps, &session.worker_id)?;
+    deps.runtime_client
+        .confirm_process_reaped(&session.session_id, session.process_identity.clone())?;
+    Ok(())
 }
 
 /// Run Provision on the Host owner thread. Resolve and admission are read-only;
