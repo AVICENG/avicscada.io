@@ -1746,16 +1746,26 @@ impl StationRuntime {
             }
             return Some(events);
         }
-        if let Some(first) = self.point_publications.front() {
-            if effective_cursor.saturating_add(1) < first.event_id {
-                return None;
+        #[cfg(test)]
+        {
+            if let Some(first) = self.point_publications.front() {
+                if effective_cursor.saturating_add(1) < first.event_id {
+                    return None;
+                }
             }
+            return Some(self.point_publications.iter()
+                .filter(|event| event.event_id > effective_cursor)
+                .take(limit)
+                .cloned()
+                .collect());
         }
-        Some(self.point_publications.iter()
-            .filter(|event| event.event_id > effective_cursor)
-            .take(limit)
-            .cloned()
-            .collect())
+        #[cfg(not(test))]
+        {
+            // Production History must never silently fall back to a volatile ring.
+            // The owner must have attached its Station-owned durable WAL first.
+            let _ = effective_cursor;
+            None
+        }
     }
 
     /// Test-only direct publication helper. Production telemetry must enter
