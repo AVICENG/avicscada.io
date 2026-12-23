@@ -1840,7 +1840,13 @@ impl TransactionalEngineeringStore {
             .transpose()?
             .unwrap_or_default();
         if let Some(existing) = audit.iter().find(|item| item.request_id == request_id) {
-            if existing == &record && previous == *candidate {
+            let same_target_state = previous
+                .export_table
+                .get(event.object)
+                .ok()
+                .zip(candidate.export_table.get(event.object).ok())
+                .is_some_and(|(current, proposed)| current == proposed);
+            if existing == &record && same_target_state {
                 return self
                     .inner
                     .load_transaction(&current.transaction_id)
