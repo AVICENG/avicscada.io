@@ -432,10 +432,10 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
     }
 
     fn command_authority_snapshot_for_principal(
-        &self, principal_id: &str, point_id: &str, now_ns: u64,
+        &self, principal_id: &str, point_id: &str, operation: &str, now_ns: u64,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
         self.client.command_authority_snapshot_for_principal(
-            principal_id.to_owned(), point_id.to_owned(), now_ns, self.timeout,
+            principal_id.to_owned(), point_id.to_owned(), operation.to_owned(), now_ns, self.timeout,
         ).map_err(|_| "station_runtime_principal_command_authority_snapshot_failed")
     }
 
@@ -1362,13 +1362,16 @@ impl StationRuntimeControlClient {
     /// Resolve exactly one active write lease for an authenticated principal and point.
     /// Ambiguous grants return a snapshot without a lease and therefore deny admission.
     pub fn command_authority_snapshot_for_principal(
-        &self, principal_id: String, point_id: String, now_ns: u64, timeout: Duration,
+        &self, principal_id: String, point_id: String, operation: String, now_ns: u64, timeout: Duration,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, AuthorityError> {
-        if principal_id.trim().is_empty() || point_id.trim().is_empty() || now_ns == 0 || timeout.is_zero() {
+        if principal_id.trim().is_empty() || point_id.trim().is_empty()
+            || !matches!(operation.as_str(), "write" | "relinquish")
+            || now_ns == 0 || timeout.is_zero()
+        {
             return Err(AuthorityError::InvalidConfiguration);
         }
         self.with_command_authority(timeout, move |store| {
-            store.admission_snapshot_for_principal(&principal_id, &point_id, now_ns)
+            store.admission_snapshot_for_principal(&principal_id, &point_id, &operation, now_ns)
         })
     }
 
