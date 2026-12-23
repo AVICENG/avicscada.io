@@ -127,8 +127,8 @@ pub struct PointContract {
 }
 
 /// Derive the static part of a command contract from the signed Station
-/// point model and the live Runtime observation. Freshness and interlock
-/// evidence are explicit inputs; this helper never invents either policy.
+/// point model and the live Runtime observation. Until a Station-owned
+/// interlock evaluator is connected, this helper always denies interlocks.
 pub fn point_contract_from_station(
     configured: &StationPoint,
     runtime_quality_good: bool,
@@ -136,7 +136,6 @@ pub fn point_contract_from_station(
     runtime_receive_timestamp_ns: u64,
     now_ns: u64,
     max_age_ns: u64,
-    interlocks_permissive: bool,
 ) -> Option<PointContract> {
     let proxy = configured.bacnet_proxy.as_ref()?;
     if !proxy.is_valid()
@@ -170,9 +169,8 @@ pub fn point_contract_from_station(
         writable,
         quality_good: runtime_quality_good,
         fresh: now_ns.saturating_sub(runtime_receive_timestamp_ns) <= max_age_ns,
-        // This is deliberately supplied by the caller from a trusted interlock
-        // evaluator; no interlock configuration means callers must pass false.
-        interlocks_permissive,
+        // No trusted Station-owned evaluator is wired into this contract yet.
+        interlocks_permissive: false,
         // Station Point currently has no signed engineering min/max limits.
         minimum: None,
         maximum: None,
@@ -495,7 +493,7 @@ mod tests {
     fn point_contract_uses_signed_point_model_and_explicit_runtime_evidence() {
         let point = physical_bacnet_point();
         let contract =
-            point_contract_from_station(&point, true, 9, 90_000, 100_000, 20_000, false).unwrap();
+            point_contract_from_station(&point, true, 9, 90_000, 100_000, 20_000).unwrap();
         assert_eq!(contract.data_type, PointDataType::Boolean);
         assert!(contract.writable);
         assert!(contract.quality_good);
@@ -503,7 +501,7 @@ mod tests {
         assert!(!contract.interlocks_permissive);
 
         let stale_contract =
-            point_contract_from_station(&point, true, 9, 70_000, 100_000, 20_000, true).unwrap();
+            point_contract_from_station(&point, true, 9, 70_000, 100_000, 20_000).unwrap();
         assert!(!stale_contract.fresh);
 
         // A stale Station observation must be rejected by the real BACnet
@@ -525,12 +523,12 @@ mod tests {
                 reason: AdmissionDenial::PointStale,
             })
         );
-        assert!(point_contract_from_station(&point, true, 9, 90_000, 100_000, 0, true).is_none());
+        assert!(point_contract_from_station(&point, true, 9, 90_000, 100_000, 0).is_none());
 
         let mut read_only = point.clone();
         read_only.access = PointAccess::ReadOnly;
         assert!(
-            !point_contract_from_station(&read_only, true, 9, 90_000, 100_000, 20_000, true)
+            !point_contract_from_station(&read_only, true, 9, 90_000, 100_000, 20_000)
                 .unwrap()
                 .writable
         );
@@ -538,7 +536,7 @@ mod tests {
         let mut unsupported = point;
         unsupported.value_type.scalar = ScalarType::String;
         assert!(
-            point_contract_from_station(&unsupported, true, 9, 90_000, 100_000, 20_000, true)
+            point_contract_from_station(&unsupported, true, 9, 90_000, 100_000, 20_000)
                 .is_none()
         );
     }
