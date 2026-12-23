@@ -844,11 +844,21 @@ impl HostInstanceTable {
                 if matching.next().is_some()
                     || binding.get("device_instance").and_then(Value::as_u64)
                         != Some(device_instance)
-                    || binding.get("array_index").is_some()
                 {
                     matches_all = false;
                     break;
                 }
+                // Niagara proxy identity includes the optional BACnet array index.
+                // Keep array index 0 (array length) distinct from an unindexed
+                // property (BACNET_ARRAY_ALL / u32::MAX).
+                let array_index = match binding.get("array_index") {
+                    None | Some(Value::Null) => u32::MAX,
+                    Some(value) => value
+                        .as_u64()
+                        .and_then(|index| u32::try_from(index).ok())
+                        .filter(|index| *index != u32::MAX)
+                        .ok_or("bacnet_poll_manifest_array_index_invalid")?,
+                };
                 let object_type = binding
                     .get("object_type")
                     .and_then(Value::as_u64)
@@ -869,7 +879,7 @@ impl HostInstanceTable {
                     "object_type": object_type,
                     "object_instance": object_instance,
                     "property_id": property_id,
-                    "array_index": u32::MAX
+                    "array_index": array_index
                 }));
             }
             if !matches_all {
@@ -1339,7 +1349,11 @@ mod tests {
                     manifest_sha256: "c".repeat(64),
                     source_id: "source-a".into(),
                     point_bindings: point_bindings.clone(),
-                    point_ids: vec!["ahu.supply_temp".into()],
+                    point_ids: vec![
+                    "ahu.supply_temp".into(),
+                    "ahu.schedule_day_2".into(),
+                    "ahu.schedule_array_length".into(),
+                ],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
                 },
@@ -1844,13 +1858,31 @@ mod tests {
         table
             .insert_prepared(worker, descriptor_digest(&descriptor).unwrap())
             .unwrap();
-        let point_bindings = serde_json::json!([{
-            "point_id": "ahu.supply_temp",
-            "device_instance": 1001,
-            "object_type": 0,
-            "object_instance": 7,
-            "property_id": 85
-        }]);
+        let point_bindings = serde_json::json!([
+            {
+                "point_id": "ahu.supply_temp",
+                "device_instance": 1001,
+                "object_type": 0,
+                "object_instance": 7,
+                "property_id": 85
+            },
+            {
+                "point_id": "ahu.schedule_day_2",
+                "device_instance": 1001,
+                "object_type": 17,
+                "object_instance": 4,
+                "property_id": 123,
+                "array_index": 2
+            },
+            {
+                "point_id": "ahu.schedule_array_length",
+                "device_instance": 1001,
+                "object_type": 17,
+                "object_instance": 4,
+                "property_id": 123,
+                "array_index": 0
+            }
+        ]);
         let session_id = "bacnet-poll-session-12";
         table
             .attach_manifest_provisioning(
@@ -1914,13 +1946,29 @@ mod tests {
         assert_eq!(resolved.4, "bacnet-ip");
         assert_eq!(
             resolved.5,
-            vec![serde_json::json!({
-                "point_id": "ahu.supply_temp",
-                "object_type": 0,
-                "object_instance": 7,
-                "property_id": 85,
-                "array_index": u32::MAX
-            })]
+            vec![
+                serde_json::json!({
+                    "point_id": "ahu.supply_temp",
+                    "object_type": 0,
+                    "object_instance": 7,
+                    "property_id": 85,
+                    "array_index": u32::MAX
+                }),
+                serde_json::json!({
+                    "point_id": "ahu.schedule_day_2",
+                    "object_type": 17,
+                    "object_instance": 4,
+                    "property_id": 123,
+                    "array_index": 2
+                }),
+                serde_json::json!({
+                    "point_id": "ahu.schedule_array_length",
+                    "object_type": 17,
+                    "object_instance": 4,
+                    "property_id": 123,
+                    "array_index": 0
+                })
+            ]
         );
         assert!(table
             .resolve_bacnet_poll_target(1002, &["ahu.supply_temp".to_owned()])
