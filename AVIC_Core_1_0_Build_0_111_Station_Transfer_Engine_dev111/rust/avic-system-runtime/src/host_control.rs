@@ -577,6 +577,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_poll_requeue_not_implemented")
     }
 
+    fn record_bacnet_poll_duration(
+        &self,
+        _frequency: NiagaraPollFrequency,
+        _duration_ms: u64,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_bacnet_poll_timing_not_implemented")
+    }
+
     /// Registration is atomic: Err guarantees that no lane was installed.
     fn register_worker_lane(
         &self,
