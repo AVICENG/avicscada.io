@@ -232,6 +232,42 @@ mod tests {
     }
 
     #[test]
+    fn synchronizes_trendlog_dependencies_and_rejects_missing_history() {
+        let mut manager = manager();
+        assert_eq!(
+            manager.synchronize_trend_logs(&[(123, 9, vec!["history-a".into()])]),
+            Ok(())
+        );
+        assert_eq!(
+            manager.remove("history-a", 1),
+            Err(StationHistoryError::HistoryInUse)
+        );
+        assert_eq!(
+            manager.synchronize_trend_logs(&[(123, 10, vec!["missing".into()])]),
+            Err(StationHistoryError::HistoryNotFound)
+        );
+        // A failed replacement is atomic: the last valid dependency remains.
+        assert_eq!(
+            manager.remove("history-a", 1),
+            Err(StationHistoryError::HistoryInUse)
+        );
+        manager.synchronize_trend_logs(&[]).unwrap();
+        assert!(manager.remove("history-a", 1).is_ok());
+    }
+
+    #[test]
+    fn trendlog_dependency_key_includes_device_instance() {
+        let mut manager = manager();
+        assert_eq!(
+            manager.synchronize_trend_logs(&[
+                (100, 9, vec!["history-a".into()]),
+                (101, 9, vec!["history-a".into()]),
+            ]),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn rejects_duplicate_ids_and_stale_generation() {
         let mut manager = manager();
         assert_eq!(manager.resolve_bindings(&["history-a".into(), "history-a".into()]), Err(StationHistoryError::DuplicateHistory));
