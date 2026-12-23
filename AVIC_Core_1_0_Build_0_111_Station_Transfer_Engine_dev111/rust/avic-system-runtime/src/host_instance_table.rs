@@ -169,6 +169,16 @@ impl HostInstanceTable {
         Self::default()
     }
 
+    /// Snapshot the exact live sessions owned by this Host dispatcher.
+    /// Returned sessions are ephemeral and are never restored from the ledger.
+    pub fn active_runtime_sessions(&self) -> Vec<ActiveRuntimeSession> {
+        self.current
+            .values()
+            .filter(|record| record.state == HostInstanceState::Active)
+            .filter_map(|record| record.active_session.clone())
+            .collect()
+    }
+
     /// The caller must be the single Host Control owner thread. The API accepts
     /// only a parsed descriptor; executable and launch policy come from registry.
     pub fn register(
