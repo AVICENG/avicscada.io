@@ -481,6 +481,7 @@ struct Queued {
     item: WorkerPoint,
     bytes: usize,
     binding: Option<WorkerBindingContext>,
+    received_monotonic_ns: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -671,6 +672,7 @@ impl WorkerIngressHub {
             worker_id,
             items,
             Some(WorkerBindingContext { session_id, epoch }),
+            None,
         )
     }
 
@@ -681,7 +683,11 @@ impl WorkerIngressHub {
         &mut self,
         binding: &TrustedWorkerIngressBinding,
         items: Vec<WorkerPoint>,
+        received_monotonic_ns: u64,
     ) -> Result<(), WorkerIngressError> {
+        if received_monotonic_ns == 0 {
+            return Err(WorkerIngressError::InvalidSessionBinding);
+        }
         if items.is_empty()
             || items
                 .iter()
@@ -697,6 +703,7 @@ impl WorkerIngressHub {
                 session_id: binding.session_id().to_owned(),
                 epoch: binding.epoch(),
             }),
+            Some(received_monotonic_ns),
         )
     }
 
@@ -707,7 +714,7 @@ impl WorkerIngressHub {
         worker_id: &str,
         items: Vec<WorkerPoint>,
     ) -> Result<(), WorkerIngressError> {
-        self.enqueue_batch_with_binding(worker_id, items, None)
+        self.enqueue_batch_with_binding(worker_id, items, None, None)
     }
 
     fn enqueue_batch_with_binding(
@@ -715,6 +722,7 @@ impl WorkerIngressHub {
         worker_id: &str,
         items: Vec<WorkerPoint>,
         binding: Option<WorkerBindingContext>,
+        received_monotonic_ns: Option<u64>,
     ) -> Result<(), WorkerIngressError> {
         if items.is_empty() {
             return Err(WorkerIngressError::EmptyBatch);
@@ -771,6 +779,7 @@ impl WorkerIngressHub {
                 item,
                 bytes,
                 binding: binding.clone(),
+                received_monotonic_ns,
             });
         }
         let lane = self.lanes.get(worker_id).expect("registered lane");
@@ -820,14 +829,18 @@ impl WorkerIngressHub {
         };
         let item = head.item.clone();
         let publish_result = match head.binding.as_ref() {
-            Some(binding) => runtime.publish_point_from_binding(
-                &binding.session_id,
-                &worker_id,
-                binding.epoch,
-                now_monotonic_ms,
-                item.point_id,
-                item.point,
-            ),
+            Some(binding) => match head.received_monotonic_ns {
+                Some(received_monotonic_ns) => runtime.publish_point_from_binding(
+                    &binding.session_id,
+                    &worker_id,
+                    binding.epoch,
+                    now_monotonic_ms,
+                    received_monotonic_ns,
+                    item.point_id,
+                    item.point,
+                ),
+                None => Err(PointPublishError::SessionNotAdmitted),
+            },
             None => Err(PointPublishError::SessionNotAdmitted),
         };
         match publish_result {
@@ -1340,6 +1353,7 @@ mod tests {
                 point_id: "ahu.supply_temp".into(),
                 point: point("bacnet", 42, 1),
             }],
+            100_000_000,
         )
         .unwrap();
         assert_eq!(hub.stats().queued_items, 1);
@@ -1355,7 +1369,7 @@ mod tests {
             point: point("bacnet", 43, 2),
         }];
         assert_eq!(
-            hub.enqueue_trusted_batch(&binding, wrong_generation),
+            hub.enqueue_trusted_batch(&binding, wrong_generation, 100_000_000),
             Err(WorkerIngressError::InvalidSessionBinding)
         );
         assert_eq!(hub.stats().queued_items, 0);
@@ -1365,7 +1379,7 @@ mod tests {
             point: point("bacnet", 42, 2),
         }];
         assert_eq!(
-            hub.enqueue_trusted_batch(&binding, unauthorized_point),
+            hub.enqueue_trusted_batch(&binding, unauthorized_point, 100_000_000),
             Err(WorkerIngressError::PointNotAllowed(
                 "ahu.exhaust_temp".into()
             ))
@@ -1390,6 +1404,7 @@ mod tests {
                     point_id: "ahu.supply_temp".into(),
                     point: point("bacnet", 42, 1),
                 }],
+                100_000_000,
             ),
             Err(WorkerIngressError::MissingPointAllowlist)
         );
