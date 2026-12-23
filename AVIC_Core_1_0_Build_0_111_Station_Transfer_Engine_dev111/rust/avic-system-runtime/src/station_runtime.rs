@@ -2952,11 +2952,7 @@ impl StationRuntime {
                 driver_id,
                 device_id,
                 ..
-            } => (
-                network_id.clone(),
-                driver_id.clone(),
-                device_id.clone(),
-            ),
+            } => (network_id.clone(), driver_id.clone(), device_id.clone()),
             _ => return None,
         };
         let runtime = self.points.get(point_id)?;
