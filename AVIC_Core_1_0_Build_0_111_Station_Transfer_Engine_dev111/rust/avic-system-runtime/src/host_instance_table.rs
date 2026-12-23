@@ -127,6 +127,10 @@ pub struct HostInstanceTable {
     current: BTreeMap<InstanceKey, HostInstanceRecord>,
 }
 
+fn is_bacnet_poll_protocol(protocol: Option<&str>) -> bool {
+    matches!(protocol, Some("bacnet-ip" | "bacnet-mstp"))
+}
+
 impl HostInstanceTable {
     pub fn new() -> Self {
         Self::default()
@@ -783,8 +787,10 @@ impl HostInstanceTable {
     }
 
     /// Resolve one complete device-scoped PollList against exactly one ACTIVE,
-    /// provisioned Station Artifact. Every item is rebuilt from signed bindings;
-    /// no object/property identity is accepted from the polling queue.
+    /// provisioned BACnet Station Artifact. Non-BACnet Workers are excluded before
+    /// identity matching so an unrelated protocol cannot create false ambiguity.
+    /// Every item is rebuilt from signed bindings; no object/property identity is
+    /// accepted from the polling queue.
     pub fn resolve_bacnet_poll_target(
         &self,
         device_instance: u64,
@@ -806,6 +812,17 @@ impl HostInstanceTable {
         let mut resolved = None;
         for (key, record) in &self.current {
             if record.state != HostInstanceState::Active || record.active_session.is_none() {
+                continue;
+            }
+            let protocol_name = record
+                .prepared
+                .spec
+                .initial_config
+                .as_ref()
+                .and_then(Value::as_object)
+                .and_then(|config| config.get("protocol"))
+                .and_then(Value::as_str);
+            if !is_bacnet_poll_protocol(protocol_name) {
                 continue;
             }
             let Some(manifest) = record.provisioned_manifest.as_ref() else {
@@ -1917,5 +1934,14 @@ mod tests {
             Ok(None)
         );
     }
+    #[test]
+    fn bacnet_poll_protocol_filter_excludes_other_driver_families() {
+        assert!(is_bacnet_poll_protocol(Some("bacnet-ip")));
+        assert!(is_bacnet_poll_protocol(Some("bacnet-mstp")));
+        assert!(!is_bacnet_poll_protocol(Some("modbus-tcp")));
+        assert!(!is_bacnet_poll_protocol(Some("mqtt")));
+        assert!(!is_bacnet_poll_protocol(None));
+    }
+
 
 }
