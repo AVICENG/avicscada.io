@@ -19,10 +19,9 @@ use crate::project_model::{decode_project_document, encode_project_document, Sys
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
     validate_station_write, BacnetCalendar, BacnetCalendarOrigin, BacnetProxyExt, BacnetSchedule,
-    BacnetScheduleOrigin, BacnetScheduleValueKind, Device, DiscoveryObservation, Point, PointAccess,
-    PointDirection,
-    PointOwner, PointValueType, QualitySemantics, StationDomainDocument,
-    StationWritePrecondition,
+    BacnetScheduleOrigin, BacnetScheduleValueKind, Device, DiscoveryObservation, Point,
+    PointAccess, PointDirection, PointOwner, PointValueType, QualitySemantics,
+    StationDomainDocument, StationWritePrecondition,
 };
 use crate::transaction_manifest::{
     ResourceSnapshot, TransactionManifest, TransactionManifestStore, TransactionStoreError,
@@ -555,7 +554,10 @@ impl TransactionalEngineeringStore {
         // are document-scoped; mixing the selected Station with another
         // document's catalog could accidentally authorize a foreign Device.
         let mut owning_documents = snapshot.stations.iter().filter(|document| {
-            document.stations.iter().any(|station| station.id == station_id)
+            document
+                .stations
+                .iter()
+                .any(|station| station.id == station_id)
         });
         let document = owning_documents.next().ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot(
@@ -591,8 +593,7 @@ impl TransactionalEngineeringStore {
             .count();
         if matching_devices != 1 {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server Device instance must resolve to one configured BACnet Device"
-                .into(),
+                "BACnet Server Device instance must resolve to one configured BACnet Device".into(),
             ));
         }
         let (server_driver_id, server_device_id) = station
@@ -600,9 +601,7 @@ impl TransactionalEngineeringStore {
             .iter()
             .flat_map(|network| network.drivers.iter())
             .filter(|driver| bacnet_driver_ids.contains(driver.manifest_id.as_str()))
-            .flat_map(|driver| {
-                driver.devices.iter().map(move |device| (driver, device))
-            })
+            .flat_map(|driver| driver.devices.iter().map(move |device| (driver, device)))
             .find(|(_, device)| {
                 bacnet_device_instance_from_protocol_address(&device.protocol_address)
                     == Some(candidate.device_instance)
@@ -617,14 +616,12 @@ impl TransactionalEngineeringStore {
         // Niagara's model. Mirror their typed state into the canonical Station
         // collections in this same transaction; the server projection alone
         // is not an engineering object.
-        let previous_calendar = previous_projection
-            .as_ref()
-            .and_then(|previous| {
-                previous
-                    .calendars
-                    .descriptors
-                    .get(&format!("6:{}", event.object.instance))
-            });
+        let previous_calendar = previous_projection.as_ref().and_then(|previous| {
+            previous
+                .calendars
+                .descriptors
+                .get(&format!("6:{}", event.object.instance))
+        });
         let next_calendar = candidate
             .calendars
             .descriptors
@@ -684,9 +681,7 @@ impl TransactionalEngineeringStore {
                     let station = snapshot
                         .stations
                         .iter_mut()
-                        .find(|document| {
-                            document.stations.iter().any(|item| item.id == station_id)
-                        })
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
                         .and_then(|document| {
                             document
                                 .stations
@@ -729,9 +724,7 @@ impl TransactionalEngineeringStore {
                     let station = snapshot
                         .stations
                         .iter_mut()
-                        .find(|document| {
-                            document.stations.iter().any(|item| item.id == station_id)
-                        })
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
                         .and_then(|document| {
                             document
                                 .stations
@@ -798,7 +791,10 @@ impl TransactionalEngineeringStore {
                 .descriptors
                 .get(&event.object.instance)
         });
-        let next_schedule = candidate.schedule_exports.descriptors.get(&event.object.instance);
+        let next_schedule = candidate
+            .schedule_exports
+            .descriptors
+            .get(&event.object.instance);
         if event.object.object_type == 17 {
             match event.operation {
                 crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create => {
@@ -818,56 +814,59 @@ impl TransactionalEngineeringStore {
                     }
                     let program = descriptor.program.as_ref();
                     if program.is_some_and(|program| {
-                        program.list_of_object_property_references.iter().any(|reference| {
-                            if reference.property_id != 85 || reference.array_index.is_some() {
-                                return true;
-                            }
-                            !candidate.export_table.objects.values().any(|exported| {
-                                if exported.id.object_type != reference.object_type
-                                    || exported.id.instance != reference.object_instance
-                                {
-                                    return false;
+                        program
+                            .list_of_object_property_references
+                            .iter()
+                            .any(|reference| {
+                                if reference.property_id != 85 || reference.array_index.is_some() {
+                                    return true;
                                 }
-                                match descriptor.data_type {
-                                    ScheduleDataType::Boolean => {
-                                        matches!(
-                                            exported.object_type,
-                                            ExportObjectType::BinaryOutput
-                                                | ExportObjectType::BinaryValue
-                                        )
+                                !candidate.export_table.objects.values().any(|exported| {
+                                    if exported.id.object_type != reference.object_type
+                                        || exported.id.instance != reference.object_instance
+                                    {
+                                        return false;
                                     }
-                                    ScheduleDataType::Unsigned => {
-                                        matches!(
-                                            exported.object_type,
-                                            ExportObjectType::MultiStateOutput
-                                                | ExportObjectType::MultiStateValue
-                                                | ExportObjectType::PositiveIntegerValue
-                                        )
+                                    match descriptor.data_type {
+                                        ScheduleDataType::Boolean => {
+                                            matches!(
+                                                exported.object_type,
+                                                ExportObjectType::BinaryOutput
+                                                    | ExportObjectType::BinaryValue
+                                            )
+                                        }
+                                        ScheduleDataType::Unsigned => {
+                                            matches!(
+                                                exported.object_type,
+                                                ExportObjectType::MultiStateOutput
+                                                    | ExportObjectType::MultiStateValue
+                                                    | ExportObjectType::PositiveIntegerValue
+                                            )
+                                        }
+                                        ScheduleDataType::Signed => {
+                                            matches!(
+                                                exported.object_type,
+                                                ExportObjectType::IntegerValue
+                                            )
+                                        }
+                                        ScheduleDataType::Real => {
+                                            matches!(
+                                                exported.object_type,
+                                                ExportObjectType::AnalogOutput
+                                                    | ExportObjectType::AnalogValue
+                                            )
+                                        }
+                                        ScheduleDataType::Enumerated => {
+                                            matches!(
+                                                exported.object_type,
+                                                ExportObjectType::MultiStateOutput
+                                                    | ExportObjectType::MultiStateValue
+                                            )
+                                        }
+                                        ScheduleDataType::Null => false,
                                     }
-                                    ScheduleDataType::Signed => {
-                                        matches!(
-                                            exported.object_type,
-                                            ExportObjectType::IntegerValue
-                                        )
-                                    }
-                                    ScheduleDataType::Real => {
-                                        matches!(
-                                            exported.object_type,
-                                            ExportObjectType::AnalogOutput
-                                                | ExportObjectType::AnalogValue
-                                        )
-                                    }
-                                    ScheduleDataType::Enumerated => {
-                                        matches!(
-                                            exported.object_type,
-                                            ExportObjectType::MultiStateOutput
-                                                | ExportObjectType::MultiStateValue
-                                        )
-                                    }
-                                    ScheduleDataType::Null => false,
-                                }
+                                })
                             })
-                        })
                     }) {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                             "Schedule target reference does not resolve to an exported object"
@@ -887,20 +886,12 @@ impl TransactionalEngineeringStore {
                             )
                         })?;
                     let value_kind = match descriptor.data_type {
-                        ScheduleDataType::Boolean => {
-                            BacnetScheduleValueKind::Boolean
-                        }
+                        ScheduleDataType::Boolean => BacnetScheduleValueKind::Boolean,
                         ScheduleDataType::Unsigned
                         | ScheduleDataType::Signed
-                        | ScheduleDataType::Real => {
-                            BacnetScheduleValueKind::Numeric
-                        }
-                        ScheduleDataType::Enumerated => {
-                            BacnetScheduleValueKind::Enumerated
-                        }
-                        ScheduleDataType::Null => {
-                            BacnetScheduleValueKind::Unknown
-                        }
+                        | ScheduleDataType::Real => BacnetScheduleValueKind::Numeric,
+                        ScheduleDataType::Enumerated => BacnetScheduleValueKind::Enumerated,
+                        ScheduleDataType::Null => BacnetScheduleValueKind::Unknown,
                     };
                     let schedule_default = program.map(|program| {
                         let (value_type, value) = match &program.schedule_default {
@@ -978,9 +969,7 @@ impl TransactionalEngineeringStore {
                     let station = snapshot
                         .stations
                         .iter_mut()
-                        .find(|document| {
-                            document.stations.iter().any(|item| item.id == station_id)
-                        })
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
                         .and_then(|document| {
                             document
                                 .stations
@@ -1038,9 +1027,8 @@ impl TransactionalEngineeringStore {
                         schedule_default,
                         present_value: None,
                         weekly_schedule,
-                        exception_count: program.map_or(0, |program| {
-                            program.exception_schedule.len() as u16
-                        }),
+                        exception_count: program
+                            .map_or(0, |program| program.exception_schedule.len() as u16),
                         exception_events,
                         reference_list,
                     });
@@ -1054,9 +1042,7 @@ impl TransactionalEngineeringStore {
                     let station = snapshot
                         .stations
                         .iter_mut()
-                        .find(|document| {
-                            document.stations.iter().any(|item| item.id == station_id)
-                        })
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
                         .and_then(|document| {
                             document
                                 .stations
@@ -1257,13 +1243,12 @@ impl TransactionalEngineeringStore {
         let Some(resource) = manifest.resources.get(&resource_id) else {
             return Ok(Vec::new());
         };
-        let events: Vec<BacnetObjectLifecycleAuditEvent> =
-            serde_json::from_slice(&resource.bytes).map_err(|error| {
-                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-            })?;
-        if events.iter().any(|event| {
-            event.station_id != station_id || event.outcome != "committed"
-        }) {
+        let events: Vec<BacnetObjectLifecycleAuditEvent> = serde_json::from_slice(&resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if events
+            .iter()
+            .any(|event| event.station_id != station_id || event.outcome != "committed")
+        {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "BACnet lifecycle audit contains an uncommitted or cross-Station event".into(),
             ));
@@ -4254,16 +4239,14 @@ mod tests {
                     component_id: "calendar.holidays".into(),
                     generation: 1,
                 },
-                date_list: vec![
-                    crate::bacnet_server_calendar::BacnetCalendarEntry::Date {
-                        date: crate::bacnet_server_calendar::BacnetCalendarDate {
-                            year: 255,
-                            month: 12,
-                            day: 25,
-                            weekday: 255,
-                        },
+                date_list: vec![crate::bacnet_server_calendar::BacnetCalendarEntry::Date {
+                    date: crate::bacnet_server_calendar::BacnetCalendarDate {
+                        year: 255,
+                        month: 12,
+                        day: 25,
+                        weekday: 255,
                     },
-                ],
+                }],
                 folder_id: None,
                 revision: 1,
             })
@@ -4297,53 +4280,55 @@ mod tests {
 
         candidate
             .schedule_exports
-            .insert(crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
-                object_instance: 7,
-                object_name: "Occupied Schedule".into(),
-                description: "Building occupancy".into(),
-                source_mode:
-                    crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
-                data_type: ScheduleDataType::Real,
-                binding: crate::bacnet_server_resources::BacnetScheduleBinding {
-                    station_id: "s".into(),
-                    schedule_id: "schedule.occupied".into(),
-                    generation: 2,
-                },
-                folder_id: None,
-                property_revision: 1,
-                program: Some(crate::bacnet_server_schedule::BacnetScheduleProgram {
-                    value_type: crate::bacnet_server_schedule::ScheduleValueType::Real,
-                    effective_period: crate::bacnet_server_schedule::ScheduleDateRange {
-                        start: crate::bacnet_server_schedule::ScheduleDate {
-                            year: 2026,
-                            month: 1,
-                            day: 1,
-                        },
-                        end: crate::bacnet_server_schedule::ScheduleDate {
-                            year: 2154,
-                            month: 12,
-                            day: 31,
-                        },
+            .insert(
+                crate::bacnet_server_resources::BacnetScheduleExportDescriptor {
+                    object_instance: 7,
+                    object_name: "Occupied Schedule".into(),
+                    description: "Building occupancy".into(),
+                    source_mode:
+                        crate::bacnet_server_resources::BacnetScheduleSourceMode::StationSchedule,
+                    data_type: ScheduleDataType::Real,
+                    binding: crate::bacnet_server_resources::BacnetScheduleBinding {
+                        station_id: "s".into(),
+                        schedule_id: "schedule.occupied".into(),
+                        generation: 2,
                     },
-                    weekly_schedule: std::array::from_fn(|_| {
-                        crate::bacnet_server_schedule::ScheduleDailyProgram {
-                            entries: Vec::new(),
-                        }
-                    }),
-                    exception_schedule: Vec::new(),
-                    schedule_default: crate::bacnet_server_schedule::ScheduleValue::Real(21.5),
-                    list_of_object_property_references: vec![
-                        crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
-                            object_type: 2,
-                            object_instance: 2,
-                            property_id: 85,
-                            array_index: None,
+                    folder_id: None,
+                    property_revision: 1,
+                    program: Some(crate::bacnet_server_schedule::BacnetScheduleProgram {
+                        value_type: crate::bacnet_server_schedule::ScheduleValueType::Real,
+                        effective_period: crate::bacnet_server_schedule::ScheduleDateRange {
+                            start: crate::bacnet_server_schedule::ScheduleDate {
+                                year: 2026,
+                                month: 1,
+                                day: 1,
+                            },
+                            end: crate::bacnet_server_schedule::ScheduleDate {
+                                year: 2154,
+                                month: 12,
+                                day: 31,
+                            },
                         },
-                    ],
-                    priority_for_writing: 16,
-                    calendar_reference: Some(4),
-                }),
-            })
+                        weekly_schedule: std::array::from_fn(|_| {
+                            crate::bacnet_server_schedule::ScheduleDailyProgram {
+                                entries: Vec::new(),
+                            }
+                        }),
+                        exception_schedule: Vec::new(),
+                        schedule_default: crate::bacnet_server_schedule::ScheduleValue::Real(21.5),
+                        list_of_object_property_references: vec![
+                            crate::bacnet_server_schedule::ScheduleObjectPropertyReference {
+                                object_type: 2,
+                                object_instance: 2,
+                                property_id: 85,
+                                array_index: None,
+                            },
+                        ],
+                        priority_for_writing: 16,
+                        calendar_reference: Some(4),
+                    }),
+                },
+            )
             .unwrap();
         let schedule_event = BacnetObjectLifecycleAuditEvent {
             principal_id: "engineer".into(),
@@ -4443,7 +4428,11 @@ mod tests {
         }));
 
         let mut calendar_delete_candidate = candidate.clone();
-        calendar_delete_candidate.calendars.descriptors.remove("6:4").unwrap();
+        calendar_delete_candidate
+            .calendars
+            .descriptors
+            .remove("6:4")
+            .unwrap();
         let premature_calendar_delete = BacnetObjectLifecycleAuditEvent {
             principal_id: "engineer".into(),
             station_id: "s".into(),
