@@ -68,6 +68,9 @@ pub struct WorkerPoint {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrustedWorkerIngressBinding {
     worker_id: String,
+    station_id: String,
+    driver_instance_id: String,
+    artifact_id: String,
     session_id: String,
     lease_id: String,
     generation: u64,
@@ -91,6 +94,9 @@ impl TrustedWorkerIngressBinding {
         let process_identity = snapshot.process_identity.clone()?;
         Some(Self {
             worker_id: snapshot.descriptor.worker_id.clone(),
+            station_id: snapshot.descriptor.station_id.clone(),
+            driver_instance_id: snapshot.descriptor.driver_instance_id.clone(),
+            artifact_id: snapshot.descriptor.artifact_id.clone(),
             session_id: snapshot.descriptor.session_id.clone(),
             lease_id: snapshot.descriptor.lease_id.clone(),
             generation: snapshot.descriptor.generation,
@@ -102,6 +108,15 @@ impl TrustedWorkerIngressBinding {
 
     pub fn worker_id(&self) -> &str {
         &self.worker_id
+    }
+    pub fn station_id(&self) -> &str {
+        &self.station_id
+    }
+    pub fn driver_instance_id(&self) -> &str {
+        &self.driver_instance_id
+    }
+    pub fn artifact_id(&self) -> &str {
+        &self.artifact_id
     }
     pub fn session_id(&self) -> &str {
         &self.session_id
@@ -946,6 +961,7 @@ mod tests {
             generation: 42,
             epoch: 7,
             session_id: "session-7".into(),
+            lease_id: "lease-7".into(),
             control_revision: 1,
             protocol_version: 1,
             lease_duration_ms: 1_000,
