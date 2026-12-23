@@ -179,11 +179,16 @@ pub struct BacnetNotificationClass {
     pub device_id: String,
     pub device_instance: u32,
     pub object_instance: u32,
-    /// Exact typed Creator descriptor, retained without lossy field conversion.
+    pub description: String,
+    pub priorities: [u8; 3],
+    pub ack_required_mask: u8,
+    pub recipients: Vec<crate::bacnet_server_events::BacnetNotificationRecipient>,
+    pub folder_id: Option<String>,
+    /// Complete source descriptor retained for forward-compatible round trips.
     pub descriptor: serde_json::Value,
 }
 
-/// Lossless canonical Station projection of Niagara BBacnetEventEnrollmentDescriptor.
+/// Canonical Station projection of Niagara BBacnetEventEnrollmentDescriptor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetEventEnrollment {
@@ -196,10 +201,19 @@ pub struct BacnetEventEnrollment {
     pub device_instance: u32,
     pub object_instance: u32,
     pub notification_class_instance: u32,
+    pub description: String,
+    pub monitored_object: crate::bacnet_server_contract::BacnetObjectId,
+    pub monitored_property: crate::bacnet_server_events::BacnetEventPropertyReference,
+    pub event_type: crate::bacnet_server_events::BacnetEventType,
+    /// The BACnet event-parameter CHOICE is retained as a tagged typed envelope.
+    pub event_parameters: serde_json::Value,
+    pub notify_type: crate::bacnet_server_events::BacnetNotifyType,
+    pub event_enable_mask: u8,
+    pub folder_id: Option<String>,
     pub descriptor: serde_json::Value,
 }
 
-/// Lossless canonical Station projection of Niagara BBacnetTrendLogDescriptor.
+/// Canonical Station projection of Niagara BBacnetTrendLogDescriptor.
 /// The bound History identities remain owned by the Station History service.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -212,6 +226,14 @@ pub struct BacnetTrendLog {
     pub device_id: String,
     pub device_instance: u32,
     pub object_instance: u32,
+    pub description: String,
+    pub log_kind: crate::bacnet_server_resources::BacnetTrendLogKind,
+    pub record_mode: crate::bacnet_server_resources::BacnetHistoryRecordMode,
+    pub histories: Vec<crate::bacnet_server_resources::BacnetHistoryBinding>,
+    pub buffer_size: u32,
+    pub stop_when_full: bool,
+    pub enable: bool,
+    pub folder_id: Option<String>,
     pub descriptor: serde_json::Value,
 }
 
