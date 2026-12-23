@@ -189,6 +189,11 @@ enum Command {
         session_id: String,
         response: SyncSender<Result<(), StationDataPlaneError>>,
     },
+    RenewBindingLease {
+        session_id: String,
+        renewal_revision: u64,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
     ConfirmProcessReaped {
         session_id: String,
         process_identity: ProcessIdentity,
@@ -1150,6 +1155,26 @@ impl StationRuntimeControlClient {
         let (tx, rx) = mpsc::sync_channel(1);
         self.enqueue_command(Command::RevokeBinding {
             session_id,
+            response: tx,
+        })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    /// Extend the exact active Worker lease using a strictly increasing revision.
+    pub(crate) fn renew_binding_lease(
+        &self,
+        session_id: impl Into<String>,
+        renewal_revision: u64,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        let session_id = session_id.into();
+        if session_id.trim().is_empty() || renewal_revision == 0 || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RenewBindingLease {
+            session_id,
+            renewal_revision,
             response: tx,
         })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
@@ -2149,6 +2174,17 @@ fn run_owner(
                         .revoke(&session_id)
                         .map_err(StationDataPlaneError::Binding),
                 });
+                let _ = response.send(result);
+            }
+            Command::RenewBindingLease {
+                session_id,
+                renewal_revision,
+                response,
+            } => {
+                let result = runtime
+                    .control_bindings_mut()
+                    .renew_lease(&session_id, renewal_revision, clock.now_ms())
+                    .map_err(StationDataPlaneError::Binding);
                 let _ = response.send(result);
             }
             Command::ConfirmProcessReaped {
