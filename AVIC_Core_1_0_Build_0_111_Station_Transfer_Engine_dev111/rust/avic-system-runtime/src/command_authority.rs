@@ -308,6 +308,37 @@ fn replay_rejects_checksummed_owner_without_prior_lease() {
  assert_eq!(reopened.owner("pt1"),None);
 }
 use super::*;use tempfile::tempdir;fn lease(e:u64)->CommandLease{CommandLease{lease_id:"l1".into(),principal_id:"p1".into(),station_id:"s1".into(),point_scope:["pt1".into()].into_iter().collect(),operations:["write".into()].into_iter().collect(),allowed_bacnet_priorities:[8].into_iter().collect(),expires_at_ns:100,generation:2,fencing_epoch:e}}#[test]
+fn arbitration_snapshot_preserves_typed_station_priority_and_fences_expired_owner() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("authority.wal");
+    let mut store = CommandAuthorityStore::open(&path, "s1", 2).unwrap();
+    let epoch = store.fencing_epoch();
+    let mut command_lease = lease(epoch);
+    command_lease.expires_at_ns = 50;
+    store.grant(command_lease, 1, |_| Ok(())).unwrap();
+
+    let owner = PointCommandOwner {
+        point_id: "pt1".into(),
+        command_id: "safety-command-1".into(),
+        lease_id: "l1".into(),
+        principal_id: "p1".into(),
+        priority: 8,
+        command_priority: CommandPriority::Safety,
+        generation: 2,
+        fencing_epoch: epoch,
+        operation: "write".into(),
+    };
+    store.acquire_owner(owner.clone(), 2, |_| Ok(())).unwrap();
+
+    let active = store.arbitration_owner("pt1", 49).unwrap().unwrap();
+    assert_eq!(active.command_priority, CommandPriority::Safety);
+    assert_eq!(active.command_id, "safety-command-1");
+    assert_eq!(store.arbitration_owner("pt1", 50), Err(AuthorityError::Fenced));
+    // Expiry does not silently erase the durable point owner.
+    assert_eq!(store.owner("pt1"), Some(&owner));
+}
+
+#[test]
 fn admission_snapshot_is_owner_consistent_and_hides_expired_lease() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("authority.wal");
