@@ -3024,14 +3024,13 @@ impl StationRuntime {
     }
 
     /// Build an owner-consistent BACnet command contract from the signed Station
-    /// model and current Point Runtime value. Interlock permission is supplied
-    /// explicitly by a trusted evaluator; absent evidence must be false.
+    /// model and current Point Runtime value. No caller may assert interlock
+    /// permission; until Station-owned evaluation is integrated, it is false.
     pub fn bacnet_point_command_snapshot(
         &self,
         point_id: &str,
         now_ns: u64,
         max_age_ns: u64,
-        interlocks_permissive: bool,
     ) -> Option<StationPointCommandSnapshot> {
         if self.state != StationRuntimeState::Running
             || max_age_ns == 0
@@ -3066,7 +3065,7 @@ impl StationRuntime {
             *self.point_receive_monotonic_ns.get(point_id)?,
             now_ns,
             max_age_ns,
-            interlocks_permissive,
+            false,
         )?;
         Some(StationPointCommandSnapshot {
             station_id: self.station_id.clone(),
