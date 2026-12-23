@@ -2741,10 +2741,22 @@ mod tests {
 
     #[test]
     fn bacnet_server_deadline_budget_never_exceeds_outer_station_rpc_deadline() {
-        assert_eq!(clamp_bacnet_server_deadline_budget_ms(5_000, 3_500_000_000, 1_000_000_000), 2_500);
-        assert_eq!(clamp_bacnet_server_deadline_budget_ms(2_000, 9_000_000_000, 1_000_000_000), 2_000);
-        assert_eq!(clamp_bacnet_server_deadline_budget_ms(2_000, 1_000_000_000, 1_000_000_001), 0);
-        assert_eq!(clamp_bacnet_server_deadline_budget_ms(2_000, 1_000_500_000, 1_000_000_000), 0);
+        assert_eq!(
+            clamp_bacnet_server_deadline_budget_ms(5_000, 3_500_000_000, 1_000_000_000),
+            2_500
+        );
+        assert_eq!(
+            clamp_bacnet_server_deadline_budget_ms(2_000, 9_000_000_000, 1_000_000_000),
+            2_000
+        );
+        assert_eq!(
+            clamp_bacnet_server_deadline_budget_ms(2_000, 1_000_000_000, 1_000_000_001),
+            0
+        );
+        assert_eq!(
+            clamp_bacnet_server_deadline_budget_ms(2_000, 1_000_500_000, 1_000_000_000),
+            0
+        );
     }
 
     fn bacnet_poll_list(device_instance: u32, point_id: &str) -> NiagaraPollList {
