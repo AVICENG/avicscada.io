@@ -2359,13 +2359,6 @@ fn run_owner(
                                             .executable_sha256
                                             .bytes()
                                             .all(|b| b.is_ascii_hexdigit())
-                                        || dto.allowed_point_ids.is_empty()
-                                        || dto.allowed_point_ids.len() > 4096
-                                        || dto.allowed_point_ids.iter().any(|id| {
-                                            id.trim().is_empty()
-                                                || id.len() > 256
-                                                || id.bytes().any(|b| b.is_ascii_control())
-                                        })
                                     {
                                         return Some((
                                             StationControlRpcStatus::Rejected,
@@ -2421,10 +2414,31 @@ fn run_owner(
                                             ));
                                         }
                                     };
+                                    let (source_id, allowed_point_ids) = match runtime
+                                        .deployment_identity()
+                                        .and_then(|identity| {
+                                            identity.worker_point_allowlist(
+                                                &context.driver_instance_id,
+                                            )
+                                        }) {
+                                        Some((source_id, point_ids)) if !point_ids.is_empty() => {
+                                            (source_id.to_owned(), point_ids.to_vec())
+                                        }
+                                        _ => {
+                                            return Some((
+                                                StationControlRpcStatus::Rejected,
+                                                Some(
+                                                    "station_manifest_point_allowlist_unavailable"
+                                                        .to_owned(),
+                                                ),
+                                                Vec::new(),
+                                            ));
+                                        }
+                                    };
                                     match ingress.register_worker_with_point_allowlist(
                                         approval,
-                                        context.driver_instance_id.clone(),
-                                        dto.allowed_point_ids,
+                                        source_id,
+                                        allowed_point_ids,
                                     ) {
                                         Ok(()) => Some((
                                             StationControlRpcStatus::Ok,
