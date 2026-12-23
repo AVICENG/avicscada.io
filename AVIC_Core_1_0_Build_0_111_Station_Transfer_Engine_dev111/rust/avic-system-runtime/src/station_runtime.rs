@@ -1566,6 +1566,31 @@ impl StationRuntime {
         Ok(())
     }
 
+    /// Close a one-request authenticated transport session after its reply has
+    /// been produced. The Worker binding/lease remains owned by ControlBindingRegistry;
+    /// only the connection-scoped MAC key and replay state are discarded.
+    pub fn unregister_control_session_key(
+        &mut self,
+        session_id: &str,
+    ) -> Result<(), RuntimeControlError> {
+        // BindingRevoked already moved the key into a bounded idempotency tombstone.
+        if self.revoked_control_tombstones.contains_key(session_id) {
+            return Ok(());
+        }
+        if !self.control_session_keys.contains_key(session_id)
+            || !self.control_capability_digests.contains_key(session_id)
+            || !self.control_replay_guards.contains_key(session_id)
+            || !self.control_outbound_sequences.contains_key(session_id)
+        {
+            return Err(RuntimeControlError::UnknownSession(session_id.to_owned()));
+        }
+        self.control_session_keys.remove(session_id);
+        self.control_capability_digests.remove(session_id);
+        self.control_replay_guards.remove(session_id);
+        self.control_outbound_sequences.remove(session_id);
+        Ok(())
+    }
+
     /// Apply one Supervisor → Station Runtime lifecycle frame. The channel is
     /// control-plane only: telemetry and physical commands never pass through it.
     pub fn apply_supervisor_control_frame(
