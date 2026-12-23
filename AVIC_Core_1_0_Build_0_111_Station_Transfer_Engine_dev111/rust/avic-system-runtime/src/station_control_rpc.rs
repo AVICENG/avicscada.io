@@ -429,6 +429,105 @@ mod tests {
     }
 
     #[test]
+    fn avcs_authenticated_rpc_round_trips_through_uds_owner_submission_path() {
+        use crate::control_protocol::{ControlEnvelope, ControlMessageType};
+        use crate::session_auth::derive_session_key;
+        use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
+        use crate::station_runtime::{RuntimeControlOutcome, StationRuntime};
+
+        let mut runtime = StationRuntime::new("station-rpc-wire-test", 9).unwrap();
+        runtime.start().unwrap();
+        let clock = StationMonotonicClock::new();
+        let service = StationRuntimeControlService::start(runtime, clock.clone()).unwrap();
+        let context = SessionContext {
+            station_id: "station-rpc-wire-test".to_owned(),
+            worker_id: "worker-wire".to_owned(),
+            driver_instance_id: "driver-wire".to_owned(),
+            artifact_id: "artifact-wire".to_owned(),
+            generation: 9,
+            epoch: 5,
+            session_id: "session-wire".to_owned(),
+            lease_id: "lease-wire".to_owned(),
+            control_revision: 1,
+            protocol_version: crate::control_protocol::CONTROL_PROTOCOL_VERSION,
+        };
+        let capability_digest = [0x5a; 32];
+        let key = derive_session_key(
+            "rpc-test-key",
+            &[0x33; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap();
+        service
+            .client()
+            .register_session_key(
+                key.clone(),
+                context.clone(),
+                capability_digest,
+                Duration::from_secs(2),
+            )
+            .unwrap();
+
+        let now_ns = clock.now_ns();
+        let request = StationControlRpcRequest {
+            version: STATION_CONTROL_RPC_VERSION,
+            request_id: [0x44; ID_BYTES],
+            sequence: 1,
+            deadline_monotonic_ns: now_ns + 2_000_000_000,
+            station_id: context.station_id.clone(),
+            generation: context.generation,
+            epoch: context.epoch,
+            operation: StationControlRpcOperation::RuntimeIdentity,
+            body: Vec::new(),
+        };
+        let envelope = ControlEnvelope {
+            message_type: ControlMessageType::StationRpcRequest,
+            message_id: request.request_id,
+            correlation_id: [0; ID_BYTES],
+            control_revision: context.control_revision,
+            sequence: request.sequence,
+            deadline_monotonic_ns: request.deadline_monotonic_ns,
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            key_id: key.key_id().to_owned(),
+            capability_digest,
+            payload: request.encode().unwrap(),
+        };
+        let frame = envelope.encode_authenticated(&key).unwrap();
+        let (outcome, reply_frame) = service
+            .client()
+            .submit_frame(frame, Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(outcome, RuntimeControlOutcome::StationRpc);
+
+        let reply = ControlEnvelope::decode_authenticated(
+            &reply_frame,
+            &key,
+            clock.now_ns(),
+        )
+        .unwrap();
+        assert_eq!(reply.message_type, ControlMessageType::StationRpcResponse);
+        assert_eq!(reply.correlation_id, request.request_id);
+        let rpc_response = StationControlRpcResponse::decode(&reply.payload).unwrap();
+        assert_eq!(rpc_response.request_id, request.request_id);
+        assert_eq!(rpc_response.sequence, request.sequence);
+        assert_eq!(rpc_response.status, StationControlRpcStatus::Ok);
+        let identity: StationControlRuntimeIdentity =
+            serde_json::from_slice(&rpc_response.body).unwrap();
+        assert_eq!(identity.station_id, context.station_id);
+        assert_eq!(identity.generation, context.generation);
+        assert_eq!(identity.runtime_state, "Running");
+        service.shutdown().unwrap();
+    }
+
+    #[test]
     fn rejects_unknown_fields_instead_of_silently_accepting_contract_drift() {
         let bytes = br#"{"version":1,"request_id":[7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7],"sequence":1,"deadline_monotonic_ns":10,"station_id":"station-1","generation":1,"epoch":1,"operation":"runtime_identity","body":[],"trusted":true}"#;
         assert!(StationControlRpcRequest::decode(bytes).is_err());
