@@ -449,7 +449,7 @@ fn read_service_file(path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
     let canonical = path.canonicalize()?;
-    if canonical != path {
+    if canonical.as_path() != path {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "trusted Host input path must be canonical and must not traverse symlinks",
