@@ -2928,6 +2928,37 @@ fn run_bacnet_point_write_command_once(
         .admission_authority
         .point_command_admission(&admission_request)
         .map_err(|_| "bacnet_point_command_admission_unavailable")?;
+    // The independently authenticated RBAC lease must exactly match the
+    // durable Station-owner lease; a callback-only or stale lease is not enough.
+    let authority = deps.runtime_client
+        .command_authority_snapshot(&admission.lease.lease_id, point_id, now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    let durable_lease = authority.lease.as_ref().ok_or("station_command_lease_missing_or_expired")?;
+    let operation = if matches!(&protocol_value, BacnetWriteValue::Null) { "relinquish" } else { "write" };
+    let priority_slot = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
+    if authority.generation != record.prepared.artifact_generation
+        || authority.fencing_epoch != active.epoch
+        || durable_lease.lease_id != admission.lease.lease_id
+        || durable_lease.principal_id != principal_id
+        || durable_lease.station_id != station_id
+        || durable_lease.generation != record.prepared.artifact_generation
+        || durable_lease.fencing_epoch != active.epoch
+        || durable_lease.expires_at_ns <= now_ns
+        || !durable_lease.point_scope.contains(point_id)
+        || !durable_lease.operations.contains(operation)
+        || (!matches!(&protocol_value, BacnetWriteValue::Null)
+            && !durable_lease.allowed_bacnet_priorities.contains(&priority_slot))
+    {
+        return Err("station_command_authority_lease_mismatch");
+    }
+    match (&authority.owner, &admission.arbitration.owner) {
+        (None, None) => {}
+        (Some(durable), Some(arbitrated))
+            if durable.command_id == arbitrated.command_id
+                && durable.principal_id == arbitrated.principal_id
+                && durable.lease_id == admission.lease.lease_id => {}
+        _ => return Err("station_command_authority_arbitration_mismatch"),
+    }
     if admission.station_point.station_id != station_id
         || admission.station_point.point_id != point_id
         || admission.station_point.driver_id != driver_instance_id
