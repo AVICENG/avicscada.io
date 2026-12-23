@@ -3406,14 +3406,13 @@ fn run_bacnet_point_worker_command(
             let priority_slot = payload.get("priority_slot");
             let readback_valid = readback.is_some_and(|value| {
                 let actual_kind = value.get("value_type").and_then(Value::as_str);
-                let expected_kind = match expected_object.map(|target| target.0) {
-                    Some(1 | 2) => Some("real"),
-                    Some(4 | 5) => Some("boolean"),
-                    Some(14 | 19) => Some("enumerated" | "unsigned"),
-                    _ => None,
+                let expected_kinds = match expected_object.map(|target| target.0) {
+                    Some(1 | 2) => &["real"][..],
+                    Some(4 | 5) => &["boolean"][..],
+                    Some(14 | 19) => &["enumerated", "unsigned"][..],
+                    _ => &[],
                 };
-                expected_kind.is_some()
-                    && actual_kind == expected_kind
+                actual_kind.is_some_and(|kind| expected_kinds.contains(&kind))
                     && value.get("value").is_some()
             });
             let priority_slot_valid = bacnet_priority_slot_matches(
@@ -6690,7 +6689,7 @@ impl HostControlRequest {
                 } else if let Some((table, _)) = instance_state.as_ref() {
                     // Niagara BBacnetDevice.poll(): retry the same device-scoped
                     // PollList with ReadProperty only for Reject reason 9.
-                    let result = run_niagara_rpm_with_reject9_fallback(use_rpm, |rpm| {
+                    match run_niagara_rpm_with_reject9_fallback(use_rpm, |rpm| {
                         run_bacnet_point_worker_command(
                             supervisor, table, &installation_id, &project_id,
                             &station_id, &driver_instance_id, "poll_batch",
@@ -6703,11 +6702,11 @@ impl HostControlRequest {
                             }),
                             None,
                         )
-                    })?;
-                    if result.get("batch_error").is_some() {
-                        Err("bacnet_poll_worker_batch_failed")
-                    } else {
-                        Ok(result)
+                    }) {
+                        Ok(result) if result.get("batch_error").is_some() => {
+                            Err("bacnet_poll_worker_batch_failed")
+                        }
+                        result => result,
                     }
                 } else {
                     Err("durable_instance_state_unavailable")
