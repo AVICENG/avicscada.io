@@ -29,6 +29,7 @@ function requireLogin(message = "Требуется повторный вход.
   state.accessToken = null;
   $("login-form").hidden = false;
   $("project-form").hidden = true;
+  if ($("logout-button")) $("logout-button").hidden = true;
   $("tree-root").replaceChildren();
   $("login-error").textContent = message;
   setStatus(message, false);
@@ -57,9 +58,10 @@ async function postJson(path, body) {
     const detail = await response.text().catch(() => "");
     const error = new Error(detail || `HTTP ${response.status}`);
     error.status = response.status;
+    if (response.status === 401) requireLogin("Сессия истекла. Войдите снова.");
     throw error;
   }
-  return response.json();
+  return response.status === 204 ? null : response.json();
 }
 function makeTreeUrl(parentId, offset = 0) {
   const q = new URLSearchParams({ parent_id:parentId, offset:String(offset), limit:"100" });
@@ -2350,11 +2352,30 @@ $("login-form").addEventListener("submit",async event=>{
     $("login-password").value="";
     $("login-form").hidden=true;
     $("project-form").hidden=false;
+    $("logout-button").hidden=false;
     setStatus("Вход выполнен. Введите Project ID.",true);
     if($("project-id").value.trim()) await openProject($("project-id").value);
   } catch(error) {
     $("login-error").textContent=error.message||"Не удалось войти.";
     setStatus("Ошибка входа",false);
+  } finally { button.disabled=false; }
+});
+$("logout-button").addEventListener("click",async()=>{
+  const token=state.accessToken;
+  if(!token) { requireLogin("Сессия завершена."); return; }
+  const button=$("logout-button");
+  button.disabled=true;
+  try {
+    const response=await fetch("/api/v1/auth/logout",{
+      method:"POST",
+      credentials:"same-origin",
+      headers:authorizationHeaders(),
+      cache:"no-store"
+    });
+    if(!response.ok && response.status!==401) throw new Error(`HTTP ${response.status}`);
+    requireLogin("Сессия завершена. Для продолжения войдите снова.");
+  } catch(error) {
+    setStatus(`Не удалось подтвердить выход: ${error.message}`,false);
   } finally { button.disabled=false; }
 });
 $("project-form").addEventListener("submit",event=>{event.preventDefault();openProject($("project-id").value);});
@@ -2397,7 +2418,8 @@ $("close-view").addEventListener("click",()=>{
   $("refresh-runtime").disabled=true;
 });
 const params=new URLSearchParams(location.search);const initial=params.get("project");
-if(initial)openProject(initial);else setStatus("Введите Project ID для подключения к Rust API");
+if(initial) $("project-id").value=initial;
+requireLogin("Войдите в Engineering Host для продолжения.");
 
 /* Workbench shell: persistent RU/EN preference and accessible resizable docks. */
 const workbenchI18n = {
