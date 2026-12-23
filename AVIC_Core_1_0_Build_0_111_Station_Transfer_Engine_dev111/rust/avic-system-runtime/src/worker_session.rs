@@ -49,6 +49,8 @@ pub struct WorkerSessionGuard {
     last_sequence: u64,
     last_telemetry_correlation_id: Option<u64>,
     last_telemetry_payload_hash: Option<[u8; 32]>,
+    last_app_request1_correlation_id: Option<u64>,
+    last_app_request1_payload_hash: Option<[u8; 32]>,
     diagnostics: WorkerSequenceDiagnostics,
 }
 
@@ -72,6 +74,8 @@ impl WorkerSessionGuard {
             last_sequence: 0,
             last_telemetry_correlation_id: None,
             last_telemetry_payload_hash: None,
+            last_app_request1_correlation_id: None,
+            last_app_request1_payload_hash: None,
             diagnostics: WorkerSequenceDiagnostics {
                 generation,
                 ..Default::default()
@@ -125,11 +129,23 @@ impl WorkerSessionGuard {
         if frame.sequence == 0 {
             return Err(WorkerSessionError::InvalidSequence);
         }
-        if frame.sequence == self.last_sequence
-            && frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch
-            && self.last_telemetry_correlation_id == Some(frame.correlation_id)
-        {
-            if payload_hash.is_some() && payload_hash == self.last_telemetry_payload_hash {
+        let retry_hash = match frame.kind {
+            crate::worker_contract::WorkerFrameKind::TelemetryBatch
+                if frame.sequence == self.last_sequence
+                    && self.last_telemetry_correlation_id == Some(frame.correlation_id) =>
+            {
+                Some(self.last_telemetry_payload_hash)
+            }
+            crate::worker_contract::WorkerFrameKind::AppRequest1
+                if frame.sequence == self.last_sequence
+                    && self.last_app_request1_correlation_id == Some(frame.correlation_id) =>
+            {
+                Some(self.last_app_request1_payload_hash)
+            }
+            _ => None,
+        };
+        if let Some(expected_hash) = retry_hash {
+            if payload_hash.is_some() && payload_hash == expected_hash {
                 return Ok(SequenceAcceptance {
                     gap: None,
                     duplicate: true,
@@ -198,6 +214,11 @@ impl WorkerSessionGuard {
                 frame.kind == crate::worker_contract::WorkerFrameKind::TelemetryBatch;
             self.last_telemetry_correlation_id = is_telemetry.then_some(frame.correlation_id);
             self.last_telemetry_payload_hash = if is_telemetry { payload_hash } else { None };
+            let is_app_request1 =
+                frame.kind == crate::worker_contract::WorkerFrameKind::AppRequest1;
+            self.last_app_request1_correlation_id =
+                is_app_request1.then_some(frame.correlation_id);
+            self.last_app_request1_payload_hash = if is_app_request1 { payload_hash } else { None };
         }
         Ok(acceptance)
     }
@@ -221,6 +242,8 @@ impl WorkerSessionGuard {
         self.last_sequence = 0;
         self.last_telemetry_correlation_id = None;
         self.last_telemetry_payload_hash = None;
+        self.last_app_request1_correlation_id = None;
+        self.last_app_request1_payload_hash = None;
         self.diagnostics = WorkerSequenceDiagnostics {
             generation,
             ..Default::default()
@@ -311,6 +334,23 @@ mod tests {
             guard.accept(&frame("worker-a", 7, 2)),
             Err(WorkerSessionError::ReplayOrOutOfOrder { .. })
         ));
+    }
+
+    #[test]
+    fn exact_retry_of_last_app_request1_frame_is_idempotently_accepted() {
+        use crate::worker_contract::WorkerFrameKind;
+        let mut guard = WorkerSessionGuard::new("worker-a", 7).unwrap();
+        let mut request = frame("worker-a", 7, 1);
+        request.kind = WorkerFrameKind::AppRequest1;
+        request.correlation_id = 9002;
+        let payload = br#"{"rpc_id":"one","value":42}"#;
+        assert!(!guard.preview_with_payload(&request, payload).unwrap().duplicate);
+        guard.commit_with_payload(&request, payload).unwrap();
+        assert!(guard.preview_with_payload(&request, payload).unwrap().duplicate);
+        assert_eq!(
+            guard.preview_with_payload(&request, br#"{"rpc_id":"one","value":43}"#),
+            Err(WorkerSessionError::CorrelationIdPayloadMismatch)
+        );
     }
 
     #[test]
