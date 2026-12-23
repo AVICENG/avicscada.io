@@ -474,12 +474,45 @@ impl WorkerUdsEndpoint {
             self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 4)?;
             return Err(WorkerUdsError::UnsupportedFrameKind);
         }
-        // Unlike telemetry, a BACnet request can mutate Station state. A
-        // duplicate frame must never be dispatched again: if its earlier
-        // response was lost, fail closed until a bounded response cache exists.
+        // A BACnet request can mutate Station state. Exact retries are
+        // served from the bounded response cache and never dispatched twice.
+        let mut response_cache = self
+            .app_response_cache
+            .lock()
+            .map_err(|_| WorkerUdsError::Io("BACnet RPC response cache poisoned".into()))?;
         if sequence.duplicate {
-            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
-            return Err(WorkerUdsError::DuplicateAppRequest1);
+            let cached = response_cache
+                .get(&header.sequence)
+                .filter(|(correlation_id, response_kind, _)| {
+                    *correlation_id == header.correlation_id
+                        && *response_kind == WorkerFrameKind::AppResponse1
+                })
+                .map(|(_, _, payload)| payload.clone());
+            let Some(payload) = cached else {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
+                return Err(WorkerUdsError::DuplicateAppRequest1);
+            };
+            let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+            reply[0..4]
+                .copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+            reply[4..6]
+                .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+            reply[6..8]
+                .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+            reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+            reply[10..12]
+                .copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
+            reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+            reply[20..20 + header.worker_id.len()]
+                .copy_from_slice(header.worker_id.as_bytes());
+            reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
+            reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
+            reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
+            reply[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
+            validate_worker_frame(&reply)?;
+            stream.set_write_timeout(Some(self.io_timeout))?;
+            stream.write_all(&reply)?;
+            return Ok((peer, header));
         }
         let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
             Ok(Some(binding)) => binding,
@@ -535,6 +568,18 @@ impl WorkerUdsEndpoint {
         reply[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
         validate_worker_frame(&reply)?;
         self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
+        response_cache.insert(
+            header.sequence,
+            (header.correlation_id, WorkerFrameKind::AppResponse1, payload.clone()),
+        );
+        while response_cache.len() > MAX_CACHED_APP_RESPONSES {
+            if let Some(oldest_sequence) = response_cache.keys().next().copied() {
+                response_cache.remove(&oldest_sequence);
+            } else {
+                break;
+            }
+        }
+        drop(response_cache);
         stream.set_write_timeout(Some(self.io_timeout))?;
         stream.write_all(&reply)?;
         Ok((peer, header))
