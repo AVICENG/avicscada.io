@@ -1,3 +1,6 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "bacnet_server_file_service.h"
 #include "bacnet_server_value_codec.h"
 
@@ -5,7 +8,16 @@
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 #include "bacnet_server_file_rpc.h"
 #include "bacnet_server_read_range.h"
@@ -678,6 +690,143 @@ static json_t *write_value_json(const BACNET_APPLICATION_DATA_VALUE *value)
         /* Complex/context values are never coerced into lossy scalars. */
         return NULL;
     }
+}
+
+#define WRITE_PROPERTY_CACHE_CAPACITY 128u
+#define WRITE_PROPERTY_CACHE_TTL_MS 30000u
+#define WRITE_PROPERTY_FINGERPRINT_MAX 8192u
+
+/* The RPC sequence is allocated per call, so it cannot identify a BACnet
+ * retransmission. Cache by peer/invoke/payload and the current Station fence. */
+typedef struct {
+    char source[16];
+    uint16_t source_port;
+    uint8_t invoke_id;
+    uint64_t station_generation;
+    uint64_t worker_epoch;
+    char *fingerprint;
+    json_t *response;
+    uint64_t stored_at_ms;
+} write_property_cache_entry_t;
+
+static write_property_cache_entry_t write_property_cache[WRITE_PROPERTY_CACHE_CAPACITY];
+static size_t write_property_cache_next;
+
+static uint64_t write_property_monotonic_ms(void)
+{
+#ifdef _WIN32
+    return (uint64_t)GetTickCount64();
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return 0u;
+    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
+#endif
+}
+
+static void write_property_cache_clear(write_property_cache_entry_t *entry)
+{
+    if (!entry)
+        return;
+    free(entry->fingerprint);
+    json_decref(entry->response);
+    memset(entry, 0, sizeof(*entry));
+}
+
+/* 1 = cached response, -1 = same transaction still pending, 0 = miss. */
+static int write_property_cache_lookup(
+    const char *source,
+    uint16_t source_port,
+    uint8_t invoke_id,
+    uint64_t station_generation,
+    uint64_t worker_epoch,
+    const char *fingerprint,
+    uint64_t now_ms,
+    json_t **response)
+{
+    if (!source || !fingerprint || !response)
+        return 0;
+    *response = NULL;
+    for (size_t i = 0; i < WRITE_PROPERTY_CACHE_CAPACITY; ++i) {
+        write_property_cache_entry_t *entry = &write_property_cache[i];
+        if (!entry->fingerprint)
+            continue;
+        if (now_ms < entry->stored_at_ms
+            || now_ms - entry->stored_at_ms > WRITE_PROPERTY_CACHE_TTL_MS) {
+            write_property_cache_clear(entry);
+            continue;
+        }
+        if (entry->source_port != source_port
+            || entry->invoke_id != invoke_id
+            || strcmp(entry->source, source) != 0)
+            continue;
+        if (entry->station_generation != station_generation
+            || entry->worker_epoch != worker_epoch
+            || strcmp(entry->fingerprint, fingerprint) != 0) {
+            write_property_cache_clear(entry);
+            continue;
+        }
+        if (!entry->response)
+            return -1;
+        *response = json_incref(entry->response);
+        entry->stored_at_ms = now_ms;
+        return 1;
+    }
+    return 0;
+}
+
+static write_property_cache_entry_t *write_property_cache_reserve(
+    const char *source,
+    uint16_t source_port,
+    uint8_t invoke_id,
+    uint64_t station_generation,
+    uint64_t worker_epoch,
+    const char *fingerprint,
+    uint64_t now_ms)
+{
+    size_t fingerprint_length;
+    write_property_cache_entry_t *entry;
+    if (!source || !fingerprint)
+        return NULL;
+    fingerprint_length = strlen(fingerprint);
+    if (fingerprint_length == 0u
+        || fingerprint_length > WRITE_PROPERTY_FINGERPRINT_MAX)
+        return NULL;
+    for (size_t i = 0; i < WRITE_PROPERTY_CACHE_CAPACITY; ++i) {
+        write_property_cache_entry_t *candidate = &write_property_cache[i];
+        if (candidate->fingerprint
+            && candidate->source_port == source_port
+            && candidate->invoke_id == invoke_id
+            && strcmp(candidate->source, source) == 0)
+            write_property_cache_clear(candidate);
+    }
+    entry = &write_property_cache[write_property_cache_next];
+    write_property_cache_next =
+        (write_property_cache_next + 1u) % WRITE_PROPERTY_CACHE_CAPACITY;
+    write_property_cache_clear(entry);
+    entry->fingerprint = (char *)malloc(fingerprint_length + 1u);
+    if (!entry->fingerprint)
+        return NULL;
+    memcpy(entry->fingerprint, fingerprint, fingerprint_length + 1u);
+    (void)snprintf(entry->source, sizeof(entry->source), "%s", source);
+    entry->source_port = source_port;
+    entry->invoke_id = invoke_id;
+    entry->station_generation = station_generation;
+    entry->worker_epoch = worker_epoch;
+    entry->stored_at_ms = now_ms;
+    return entry;
+}
+
+static void write_property_cache_complete(
+    write_property_cache_entry_t *entry,
+    json_t *response,
+    uint64_t now_ms)
+{
+    if (!entry || !entry->fingerprint || !response)
+        return;
+    json_decref(entry->response);
+    entry->response = json_incref(response);
+    entry->stored_at_ms = now_ms;
 }
 
 static void handler_write_property_rust(
