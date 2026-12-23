@@ -1685,7 +1685,7 @@ mod tests {
             notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
             event_enable_mask: 0b111,
             folder_id: None,
-            descriptor: serde_json::json!({"id":{"object_type":9,"instance":3}}),
+            descriptor: serde_json::json!({"id":{"object_type":9,"instance":3},"notification_class":{"object_type":15,"instance":7},"event_enable_mask":7}),
         });
         owner.bacnet_trend_logs.push(crate::station_model::BacnetTrendLog {
             id: "trendLog5".into(),
@@ -1708,7 +1708,7 @@ mod tests {
             stop_when_full: false,
             enable: true,
             folder_id: None,
-            descriptor: serde_json::json!({"log_kind":"trend_log","record_mode":"timestamped_value","object_instance":5}),
+            descriptor: serde_json::json!({"log_kind":"trend_log","record_mode":"timestamped_value","object_instance":5,"buffer_size":100,"stop_when_full":false,"enable":true}),
         });
 
         let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/devices/device/device-a";
