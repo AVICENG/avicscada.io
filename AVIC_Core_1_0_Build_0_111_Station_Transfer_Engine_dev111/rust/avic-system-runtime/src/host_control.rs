@@ -2871,8 +2871,8 @@ fn run_grant_bacnet_command_lease(
         return Err("bacnet_lease_point_outside_station_artifact");
     }
     let now_ns = station_now_ns(deps)?;
-    let first_point = point_ids.first().ok_or("bacnet_lease_point_scope_empty")?;
-    let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, first_point, "write", now_ns)
+    let first_point = point_ids.first().cloned().ok_or("bacnet_lease_point_scope_empty")?;
+    let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, &first_point, "write", now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
     if snapshot.lease.is_some() { return Err("bacnet_lease_already_active_for_point"); }
     let expires_at_ns = now_ns.checked_add(duration_ms.saturating_mul(1_000_000))
@@ -2886,8 +2886,7 @@ fn run_grant_bacnet_command_lease(
         allowed_bacnet_priorities: allowed_priorities.into_iter().collect(),
         expires_at_ns, generation: snapshot.generation, fencing_epoch: snapshot.fencing_epoch,
     };
-    let point_id = first_point.clone();
-    let audit = bacnet_lease_audit_callback(deps, request_id.to_owned(), principal_id, "bacnet.lease.grant", station_id.to_owned(), point_id);
+    let audit = bacnet_lease_audit_callback(deps, request_id.to_owned(), principal_id, "bacnet.lease.grant", station_id.to_owned(), first_point);
     deps.runtime_client.grant_command_lease(lease, now_ns, audit)
         .map_err(|_| "station_command_lease_grant_failed")?;
     Ok(serde_json::json!({"lease_id":lease_id,"station_id":station_id,"expires_at_ns":expires_at_ns,"generation":snapshot.generation,"fencing_epoch":snapshot.fencing_epoch}))
@@ -2910,7 +2909,9 @@ fn run_renew_bacnet_command_lease(
     let snapshot = deps.runtime_client.command_authority_snapshot(lease_id, point_id, now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
     let current = snapshot.lease.ok_or("bacnet_lease_not_owned_or_active")?;
-    if current.lease_id != lease_id || current.station_id != station_id { return Err("bacnet_lease_not_owned_or_active"); }
+    if current.lease_id != lease_id || current.station_id != station_id
+        || !current.point_scope.contains(point_id)
+    { return Err("bacnet_lease_not_owned_or_active"); }
     let expires_at_ns = now_ns.checked_add(duration_ms.saturating_mul(1_000_000))
         .filter(|expiry| *expiry > current.expires_at_ns).ok_or("bacnet_lease_expiry_not_increasing")?;
     let audit = bacnet_lease_audit_callback(deps, request_id.to_owned(), principal_id, "bacnet.lease.renew", station_id.to_owned(), point_id.to_owned());
@@ -2929,7 +2930,9 @@ fn run_revoke_bacnet_command_lease(
     let snapshot = deps.runtime_client.command_authority_snapshot(lease_id, point_id, now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
     let current = snapshot.lease.ok_or("bacnet_lease_not_owned_or_active")?;
-    if current.lease_id != lease_id || current.station_id != station_id { return Err("bacnet_lease_not_owned_or_active"); }
+    if current.lease_id != lease_id || current.station_id != station_id
+        || !current.point_scope.contains(point_id)
+    { return Err("bacnet_lease_not_owned_or_active"); }
     let audit = bacnet_lease_revoke_audit_callback(deps, request_id.to_owned(), principal_id, station_id.to_owned(), lease_id.to_owned(), point_id.to_owned());
     deps.runtime_client.revoke_command_lease(lease_id.to_owned(), audit)
         .map_err(|_| "station_command_lease_revoke_failed")?;
