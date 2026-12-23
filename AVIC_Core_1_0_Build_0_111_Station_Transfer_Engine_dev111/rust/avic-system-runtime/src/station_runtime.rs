@@ -233,6 +233,7 @@ pub enum StationFbdError {
     ScheduleNotConfigured,
     GenerationMismatch { expected: u64, received: u64 },
     InvalidOutputBinding,
+    InvalidMonotonicTimestamp,
     Engine(FbdExecutionError),
     Schedule(FbdExecutionError),
     Point(PointPublishError),
@@ -656,7 +657,7 @@ impl StationRuntime {
             return Ok(None);
         }
         if now_monotonic_ns == 0 {
-            return Err(StationFbdError::InvalidOutputBinding);
+            return Err(StationFbdError::InvalidMonotonicTimestamp);
         }
         self.execute_fbd_tick(now_monotonic_ns, now_unix_ns)
             .map(|result| Some((decision.skipped_periods, result)))
@@ -846,6 +847,9 @@ impl StationRuntime {
     ) -> Result<FbdTickResult, StationFbdError> {
         if self.state != StationRuntimeState::Running {
             return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        if now_monotonic_ns == 0 {
+            return Err(StationFbdError::InvalidMonotonicTimestamp);
         }
         let result = match self
             .fbd_engine
