@@ -423,6 +423,39 @@ impl BacnetServerRuntimeDispatcher {
         Self::new_read_only_with_station_peer_registry(device, store.shared_registry(), now_ms)
     }
 
+    /// Construct a read-only dispatcher while retaining the durable Store
+    /// (and its exclusive process lock) for the full dispatcher lifetime.
+    pub fn new_read_only_with_owned_station_peer_registry_store<Clock>(
+        device: BacnetServerDevice,
+        store: Arc<BacnetPeerRegistryStore>,
+        now_ms: Clock,
+    ) -> Self
+    where
+        Clock: Fn() -> u64 + Send + Sync + 'static,
+    {
+        let registry = store.shared_registry();
+        let store_guard = Arc::clone(&store);
+        let now_for_resolve = Arc::new(now_ms);
+        let clock_for_resolve = Arc::clone(&now_for_resolve);
+        let dispatcher = Self::new(
+            device,
+            move |request, binding| {
+                let _store_lock_lifetime = &store_guard;
+                let now = clock_for_resolve();
+                let guard = registry
+                    .read()
+                    .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
+                guard
+                    .resolve_from_binding(request, binding, now)
+                    .map_err(|error| format!("bacnet_peer_resolve:{error:?}"))
+            },
+            |_principal, _request| Ok(()),
+            |_request| Err("bacnet_server_write_authority_not_configured".to_owned()),
+            |_device, _events| Err("bacnet_server_durable_commit_not_configured".to_owned()),
+        );
+        dispatcher.with_station_peer_registry(registry, move || now_for_resolve())
+    }
+
     /// Construct a BACnet Server dispatcher that permits only registry-scoped
     /// reads. Every write and lifecycle mutation remains explicitly denied
     /// until a Station-owned command authority and durable model/audit commit
