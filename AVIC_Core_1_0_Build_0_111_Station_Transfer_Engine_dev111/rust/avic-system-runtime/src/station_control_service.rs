@@ -511,6 +511,14 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         self.client.release_command_owner(point_id, command_id, self.timeout, audit)
             .map_err(|_| "station_runtime_command_owner_release_failed")
     }
+    fn release_command_owner_after_readback(
+        &self,
+        proof: crate::command_authority::BacnetOwnerReadbackProof,
+        audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::BacnetOwnerReadbackProof) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        self.client.release_command_owner_after_readback(proof, self.timeout, audit)
+            .map_err(|_| "station_runtime_command_owner_readback_release_failed")
+    }
     fn transfer_command_owner(
         &self,
         previous: crate::command_authority::PointCommandOwner,
@@ -1663,6 +1671,20 @@ impl StationRuntimeControlClient {
     pub fn release_command_owner<F>(&self, point_id: String, command_id: String, timeout: Duration, audit: F) -> Result<(), AuthorityError>
     where F: FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
         self.with_command_authority(timeout, move |store| store.release_owner(&point_id, &command_id, audit))?
+    }
+    pub fn release_command_owner_after_readback<F>(
+        &self,
+        proof: crate::command_authority::BacnetOwnerReadbackProof,
+        timeout: Duration,
+        audit: F,
+    ) -> Result<(), AuthorityError>
+    where F: FnOnce(
+        &crate::command_authority::PointCommandOwner,
+        &crate::command_authority::BacnetOwnerReadbackProof,
+    ) -> Result<(), ()> + Send + 'static {
+        self.with_command_authority(timeout, move |store| {
+            store.release_owner_after_readback(proof, audit)
+        })?
     }
     pub fn transfer_command_owner<F>(&self, previous: crate::command_authority::PointCommandOwner, owner: crate::command_authority::PointCommandOwner, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
     where F: FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
