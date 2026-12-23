@@ -1,7 +1,7 @@
 import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
 const $ = (id) => document.getElementById(id);
 const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
-const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",bacnet_network:"⌁",bacnet_device_folder:"▤",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",calendar:"▦",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
+const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",bacnet_network:"⌁",bacnet_device_folder:"▤",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",calendar:"▦",notification_class:"♧",event_enrollment:"⚑",trend_log:"▥",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
   $("status-message").textContent = message;
@@ -1733,6 +1733,12 @@ function addBacnetManagerDetails(node,host) {
     if(entry) addBacnetScheduleTable(node,host,entry,note);
   } else if(node.node_id.endsWith("/manager/bacnet-schedule-export")) {
     note.textContent="Schedule Export follows Niagara WriteProperty targets (Schedule_Default, Weekly_Schedule, Exception_Schedule; Calendar Date_List). Schedule/Calendar writes remain disabled until the same Station command ledger, priority arbitration, fencing, audit and remote readback path is implemented for schedule objects.";
+    host.append(note);
+  } else if(node.node_id.endsWith("/manager/bacnet-export-manager")) {
+    note.textContent="Niagara BACnet Export Manager: Notification Class и Event Enrollment — серверные BACnet-объекты, принадлежащие Station. Их Creator/Delete переходы фиксируются вместе с канонической Station-моделью и аудитом; ссылки Event Enrollment на Notification Class проверяются до commit. Объекты отображаются ниже.";
+    host.append(note);
+  } else if(node.node_id.endsWith("/manager/bacnet-niagara-log-export-manager")) {
+    note.textContent="Niagara Log Export Manager: TrendLog связан с идентификаторами Station History, а не с локальной копией записей. Буфер, режим записи, enable и History bindings сохраняются как единая Station-конфигурация. Ниже показаны созданные TrendLog-объекты; интерактивное редактирование пока не открывается без полного Manager command path.";
     host.append(note);
   } else if(node.node_id.endsWith("/manager/bacnet-history-import")) {
     note.textContent="Niagara TrendLog: C Worker читает Log_Buffer через ReadRange, Rust проверяет sequence/generation и сохраняет записи в Station History. Ниже доступны импорт и чтение архива.";
