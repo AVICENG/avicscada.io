@@ -2985,12 +2985,16 @@ fn run_renew_bacnet_command_lease(
     if !manifest.point_ids.iter().any(|candidate| candidate == point_id) {
         return Err("bacnet_lease_point_outside_station_artifact");
     }
+    let now_ns = station_now_ns(deps)?;
     let current = deps.runtime_client.station_admin_lease(lease_id, point_id)
         .map_err(|_| "station_command_authority_unavailable")?
         .ok_or("bacnet_lease_not_found_or_fenced")?;
     if current.lease_id != lease_id || current.station_id != station_id
         || !current.point_scope.contains(point_id)
     { return Err("bacnet_lease_not_found_or_fenced"); }
+    if current.expires_at_ns <= now_ns {
+        return Err("bacnet_lease_expired_cannot_renew");
+    }
     let expires_at_ns = now_ns.checked_add(duration_ms.saturating_mul(1_000_000))
         .filter(|expiry| *expiry > current.expires_at_ns).ok_or("bacnet_lease_expiry_not_increasing")?;
     let audit = bacnet_lease_audit_callback(deps, request_id.to_owned(), principal_id, "bacnet.lease.renew", station_id.to_owned(), point_id.to_owned());
