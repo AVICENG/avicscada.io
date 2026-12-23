@@ -478,7 +478,8 @@ mod tests {
                 device_id: "ahu-1".into(),
                 source_binding: "analog-output:1/present-value".into(),
             },
-            quality_semantics: avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
+            quality_semantics:
+                avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
             bacnet_proxy: Some(avic_engineering_core::station_model::BacnetProxyExt {
                 device_instance: 1001,
                 object_type: 1,
@@ -493,16 +494,8 @@ mod tests {
     #[test]
     fn point_contract_uses_signed_point_model_and_explicit_runtime_evidence() {
         let point = physical_bacnet_point();
-        let contract = point_contract_from_station(
-            &point,
-            true,
-            9,
-            90_000,
-            100_000,
-            20_000,
-            false,
-        )
-        .unwrap();
+        let contract =
+            point_contract_from_station(&point, true, 9, 90_000, 100_000, 20_000, false).unwrap();
         assert_eq!(contract.data_type, PointDataType::Boolean);
         assert!(contract.writable);
         assert!(contract.quality_good);
@@ -514,27 +507,21 @@ mod tests {
                 .unwrap()
                 .fresh
         );
-        assert!(
-            point_contract_from_station(&point, true, 9, 90_000, 100_000, 0, true).is_none()
-        );
+        assert!(point_contract_from_station(&point, true, 9, 90_000, 100_000, 0, true).is_none());
 
         let mut read_only = point.clone();
         read_only.access = PointAccess::ReadOnly;
         assert!(
-            !point_contract_from_station(
-                &read_only, true, 9, 90_000, 100_000, 20_000, true
-            )
-            .unwrap()
-            .writable
+            !point_contract_from_station(&read_only, true, 9, 90_000, 100_000, 20_000, true)
+                .unwrap()
+                .writable
         );
 
         let mut unsupported = point;
         unsupported.value_type.scalar = ScalarType::String;
         assert!(
-            point_contract_from_station(
-                &unsupported, true, 9, 90_000, 100_000, 20_000, true
-            )
-            .is_none()
+            point_contract_from_station(&unsupported, true, 9, 90_000, 100_000, 20_000, true)
+                .is_none()
         );
     }
 
