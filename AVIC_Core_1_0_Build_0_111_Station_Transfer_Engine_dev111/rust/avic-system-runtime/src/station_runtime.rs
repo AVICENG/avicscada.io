@@ -3083,8 +3083,15 @@ impl StationRuntime {
         &mut self,
         fencing_epoch: u64,
     ) -> Result<(), crate::station_command_ownership::StationCommandSourceError> {
-        if self.state != StationRuntimeState::Prepared || self.station_command_ownership.is_some() {
+        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
             return Err(crate::station_command_ownership::StationCommandSourceError::InvalidConfiguration);
+        }
+        if let Some(existing) = self.station_command_ownership.as_ref() {
+            return if existing.matches_fence(self.generation, fencing_epoch) {
+                Ok(())
+            } else {
+                Err(crate::station_command_ownership::StationCommandSourceError::FencingMismatch)
+            };
         }
         self.station_command_ownership = Some(
             crate::station_command_ownership::StationCommandSourceRegistry::new(self.generation, fencing_epoch)?
