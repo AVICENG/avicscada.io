@@ -2559,6 +2559,14 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         ))
     }
 
+    fn abandon_pending(
+        &mut self,
+        _runtime: &mut StationRuntime,
+        request: &BacnetServerRpcRequest,
+    ) {
+        self.pending_point_writes.remove(&request.rpc_id);
+    }
+
     fn complete_pending(
         &mut self,
         _runtime: &mut StationRuntime,
