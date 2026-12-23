@@ -481,6 +481,50 @@ static int expect_multistate_present_value_ranges(void)
     return ok;
 }
 
+static int expect_station_rpc_value(
+    const char *name,
+    const char *value_type,
+    json_t *value,
+    const char *expected_kind,
+    int expect_content)
+{
+    json_t *decoded = json_object();
+    json_t *converted;
+    int ok;
+    if (!decoded || !value) {
+        json_decref(decoded);
+        json_decref(value);
+        return 0;
+    }
+    json_object_set_new(decoded, "value_type", json_string(value_type));
+    json_object_set_new(decoded, "value", value);
+    json_object_set_new(decoded, "raw_hex", json_string(""));
+    converted = avic_bacnet_value_codec_to_station_rpc(decoded);
+    ok = converted
+        && json_is_string(json_object_get(converted, "kind"))
+        && strcmp(json_string_value(json_object_get(converted, "kind")), expected_kind) == 0
+        && (expect_content
+            ? json_object_get(converted, "value") != NULL
+            : json_object_get(converted, "value") == NULL)
+        && json_object_get(converted, "raw_hex") == NULL;
+    if (!ok)
+        fprintf(stderr, "%s: Station RPC value conversion mismatch\n", name);
+    json_decref(converted);
+    json_decref(decoded);
+    return ok;
+}
+
+static int expect_station_rpc_value_rejected(const char *name, json_t *decoded)
+{
+    json_t *converted = avic_bacnet_value_codec_to_station_rpc(decoded);
+    int ok = converted == NULL;
+    if (!ok)
+        fprintf(stderr, "%s: unsupported Station RPC value was accepted\n", name);
+    json_decref(converted);
+    json_decref(decoded);
+    return ok;
+}
+
 int main(void)
 {
     int failures = 0;
@@ -513,6 +557,16 @@ int main(void)
     const uint8_t object_id[] = { 0xc4, 0x00, 0x00, 0x00, 0x2a };
     const uint8_t unsigned_array[] = { 0x21, 0x01, 0x21, 0x02 };
 
+    failures += !expect_station_rpc_value("station-null", "null", json_null(), "null", 0);
+    failures += !expect_station_rpc_value("station-real", "real", json_real(21.5), "real", 1);
+    failures += !expect_station_rpc_value("station-boolean", "boolean", json_true(), "boolean", 1);
+    failures += !expect_station_rpc_value("station-unsigned", "unsigned", json_integer(4), "unsigned", 1);
+    failures += !expect_station_rpc_value("station-enumerated", "enumerated", json_integer(7), "unsigned", 1);
+    failures += !expect_station_rpc_value("station-character-string", "character_string", json_string("OK"), "text", 1);
+    json_t *unsupported_double = json_object();
+    json_object_set_new(unsupported_double, "value_type", json_string("double"));
+    json_object_set_new(unsupported_double, "value", json_real(1.25));
+    failures += !expect_station_rpc_value_rejected("station-double-rejected", unsupported_double);
     failures += !expect_priority_slot_comparisons();
     failures += !expect_multistate_wire_encoding();
     failures += !expect_multistate_present_value_ranges();
