@@ -3128,6 +3128,33 @@ mod tests {
     fn station_owned_interlock_requires_good_fresh_current_generation_boolean_inputs() {
         let mut runtime = StationRuntime::new("station-interlocks", 7).unwrap();
         let mut station = canonical_station_model("station-interlocks");
+        station.points.push(avic_engineering_core::station_model::Point {
+            id: "ahu.supply_fan.enable".into(),
+            name: "Supply Fan Enable".into(),
+            revision: 1,
+            value_type: avic_engineering_core::station_model::PointValueType {
+                scalar: avic_engineering_core::station_model::ScalarType::Bool,
+                dimension: avic_engineering_core::station_model::UnitDimension::Dimensionless,
+                unit_code: "none".into(),
+            },
+            direction: avic_engineering_core::station_model::PointDirection::Output,
+            access: avic_engineering_core::station_model::PointAccess::ReadWrite,
+            owner: avic_engineering_core::station_model::PointOwner::Physical {
+                network_id: "network-1".into(),
+                driver_id: "bacnet-driver".into(),
+                device_id: "ahu-1".into(),
+                source_binding: "binary-value:1/present-value".into(),
+            },
+            quality_semantics: avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
+            bacnet_proxy: Some(BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 5,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            }),
+        });
         station.interlocks.push(
             avic_engineering_core::station_model::StationInterlock {
                 id: "supply-fan-safety".into(),
@@ -3146,6 +3173,7 @@ mod tests {
             },
         );
         runtime.station_model = Some(station);
+        runtime.state = StationRuntimeState::Running;
         let point = |value: bool, quality: PointQuality, generation: u64| PointValue {
             value: Value::Bool(value),
             quality,
@@ -3159,6 +3187,11 @@ mod tests {
             schema_version: POINT_VALUE_SCHEMA_VERSION,
         };
         runtime.points.insert(
+            "ahu.supply_fan.enable".into(),
+            point(false, PointQuality::Good, 7),
+        );
+        runtime.point_receive_monotonic_ns.insert("ahu.supply_fan.enable".into(), 500);
+        runtime.points.insert(
             "safety.chain_ok".into(),
             point(true, PointQuality::Good, 7),
         );
@@ -3170,6 +3203,10 @@ mod tests {
         runtime.point_receive_monotonic_ns.insert("smoke.detector_clear".into(), 500);
 
         assert!(runtime.interlocks_permissive_for_point("ahu.supply_fan.enable", 600));
+        let snapshot = runtime
+            .bacnet_point_command_snapshot("ahu.supply_fan.enable", 600, 1_000_000)
+            .unwrap();
+        assert!(snapshot.contract.interlocks_permissive);
         assert!(!runtime.interlocks_permissive_for_point("unconfigured.point", 600));
 
         runtime.points.insert(
