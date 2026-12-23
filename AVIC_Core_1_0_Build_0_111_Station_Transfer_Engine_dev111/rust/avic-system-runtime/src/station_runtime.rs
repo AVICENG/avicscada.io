@@ -92,7 +92,6 @@ pub struct PointPublicationEvent {
 pub const POINT_PUBLICATION_JOURNAL_CAPACITY: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PointQuality#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointQuality {
     Good,
     Uncertain,
