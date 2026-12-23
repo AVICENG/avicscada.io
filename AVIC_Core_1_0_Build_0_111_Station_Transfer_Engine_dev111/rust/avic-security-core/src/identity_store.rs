@@ -591,17 +591,6 @@ impl IdentityStore {
         // database revision that will receive the role change.
         let current_actor = principal_from_database(&database, &actor.user_id)?;
         require_role_assignment_authority(&current_actor, &assignment)?;
-        self.insert_role_assignment_unlocked(&mut database, assignment)
-    }
-
-    fn insert_role_assignment_unlocked(
-        &self,
-        database: &mut IdentityDatabase,
-        assignment: RoleAssignment,
-    ) -> Result<(), IdentityStoreError> {
-        if role_permissions(&assignment.role_id).is_empty() {
-            return Err(IdentityStoreError::UnknownRole);
-        }
         if !database.users.contains_key(&assignment.user_id) {
             return Err(IdentityStoreError::UserNotFound);
         }
@@ -617,7 +606,7 @@ impl IdentityStore {
         database
             .role_assignments
             .insert(assignment.assignment_id.clone(), assignment);
-        self.commit_unlocked(database.clone())
+        self.commit_unlocked(database)
     }
 
     /// Revoke a role only when the persisted actor principal grants role.assign
@@ -1644,6 +1633,48 @@ mod tests {
         assert!(matches!(store.assign_role_authorized(&engineer_actor, unauthorized),
             Err(IdentityStoreError::AccessDenied)));
         assert!(store.role_assignments_for_user("user-2").unwrap().is_empty());
+    }
+
+    #[test]
+    fn stale_role_assignment_principal_cannot_mutate_roles_after_authority_revocation() {
+        let (_directory, store) = store();
+        create_user(&store);
+        store.create_user(
+            "user-2",
+            "operator.two",
+            "Operator Two",
+            "IndustrialAVIC2026",
+            "2026-12-23T00:02:00Z",
+        ).unwrap();
+
+        let mut administrator = assignment(RoleAssignmentScope::Installation);
+        administrator.assignment_id = "administrator-grant".into();
+        administrator.role_id = "system_administrator".into();
+        store.assign_role(administrator).unwrap();
+        let stale_actor = store.principal_for_user("user-1").unwrap();
+
+        let mut target = assignment(RoleAssignmentScope::Station);
+        target.assignment_id = "target-station-grant".into();
+        target.user_id = "user-2".into();
+        store.assign_role(target.clone()).unwrap();
+
+        // Revoke the actor's authority after its principal snapshot was issued.
+        store.revoke_role("administrator-grant").unwrap();
+
+        let mut attempted = target.clone();
+        attempted.assignment_id = "stale-actor-new-grant".into();
+        assert!(matches!(
+            store.assign_role_authorized(&stale_actor, attempted),
+            Err(IdentityStoreError::AccessDenied)
+        ));
+        assert!(matches!(
+            store.revoke_role_authorized(&stale_actor, "target-station-grant"),
+            Err(IdentityStoreError::AccessDenied)
+        ));
+        assert_eq!(
+            store.role_assignments_for_user("user-2").unwrap(),
+            vec![target]
+        );
     }
 
     #[test]
