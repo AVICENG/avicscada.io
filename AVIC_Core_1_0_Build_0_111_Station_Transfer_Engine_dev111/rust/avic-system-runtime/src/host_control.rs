@@ -2737,7 +2737,6 @@ fn run_bacnet_point_write_command_once(
         "unsigned" => BacnetWriteValue::Unsigned(
             raw_value
                 .as_u64()
-                .filter(|value| *value > 0)
                 .ok_or("bacnet_write_unsigned_invalid")?,
         ),
         "enumerated" => BacnetWriteValue::Enumerated(
@@ -4779,8 +4778,10 @@ impl HostControlRequest {
                         }
                         4 | 5 => kind == Some("boolean") && typed_value.is_boolean(),
                         14 | 19 => {
-                            kind == Some("enumerated")
-                                && typed_value.as_u64().is_some_and(|number| number > 0)
+                            // BACnet Enumerated values are zero-based in the
+                            // protocol; zero is a valid state and must not be
+                            // confused with an absent/invalid value.
+                            kind == Some("enumerated") && typed_value.as_u64().is_some()
                         }
                         _ => false,
                     };
@@ -5796,6 +5797,14 @@ mod tests {
         relinquish["payload"]["value"]["kind"] = Value::String("null".into());
         relinquish["payload"]["value"]["value"] = Value::Null;
         assert!(HostControlRequest::parse(&serde_json::to_vec(&relinquish).unwrap()).is_ok());
+        let mut zero_enumerated = write_point.clone();
+        zero_enumerated["payload"]["object_type"] = Value::from(14);
+        zero_enumerated["payload"]["value"] =
+            serde_json::json!({ "kind": "enumerated", "value": 0 });
+        assert!(
+            HostControlRequest::parse(&serde_json::to_vec(&zero_enumerated).unwrap()).is_ok(),
+            "BACnet enumerated state zero is valid"
+        );
         let mut invalid_relinquish = relinquish.clone();
         invalid_relinquish["payload"]["object_type"] = Value::from(0);
         assert!(
