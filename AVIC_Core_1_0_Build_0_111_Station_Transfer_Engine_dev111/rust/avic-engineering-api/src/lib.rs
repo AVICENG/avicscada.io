@@ -3927,6 +3927,22 @@ fn station_history_archive_path(root: &Path, key: &RuntimeStationKey, history_id
     ))
 }
 
+async fn retire_station_history_consumer(
+    state: &ApiState,
+    key: &RuntimeStationKey,
+    history_id: &str,
+) {
+    let Ok(Some(runtime_entry)) = state.runtimes.get(key) else {
+        return;
+    };
+    let client = runtime_entry.client.clone();
+    let consumer_id = format!("station-history:{history_id}");
+    let _ = task::spawn_blocking(move || {
+        client.unregister_point_publication_consumer(consumer_id, Duration::from_secs(2))
+    })
+    .await;
+}
+
 fn start_station_history_collector(
     state: ApiState,
     store: TransactionalEngineeringStore,
@@ -3963,11 +3979,12 @@ fn start_station_history_collector(
                 }
             };
             let Some(descriptor) = manager.histories().get(&history_id).cloned() else {
+                retire_station_history_consumer(&state, &key, &history_id).await;
                 break;
             };
             if !descriptor.enabled || descriptor.generation != manager.generation {
-                time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
-                continue;
+                retire_station_history_consumer(&state, &key, &history_id).await;
+                break;
             }
 
             let runtime_entry = state.runtimes.get(&key).ok().flatten();
