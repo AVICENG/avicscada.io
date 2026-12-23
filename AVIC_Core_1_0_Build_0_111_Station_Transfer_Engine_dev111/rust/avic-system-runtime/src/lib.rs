@@ -7,6 +7,7 @@
 
 pub mod ai_point_context;
 pub mod command_admission;
+pub mod command_authority;
 pub mod command_channel;
 pub mod command_ledger;
 // Physical BACnet writes enter only through Host Control after durable Station
