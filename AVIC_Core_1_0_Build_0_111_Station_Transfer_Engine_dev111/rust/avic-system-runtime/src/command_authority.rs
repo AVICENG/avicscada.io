@@ -558,7 +558,7 @@ fn point_owner_release_requires_current_fence_null_readback_and_audit() {
   assert_eq!(s.acquire_owner(competing,3, |_|Ok(())),Err(AuthorityError::OwnerConflict));
   assert_eq!(s.release_owner("pt1","cmd1", |_|Ok(())),Err(AuthorityError::Fenced));
   let failed_audit=BacnetOwnerReadbackProof::from_verified_worker_readback(
-   "pt1".into(),"cmd1".into(),"worker-1".into(),2,epoch,8,true,1,3
+   "pt1".into(),"cmd1".into(),"relinquish-1".into(),"worker-1".into(),2,epoch,8,true,1,3
   ).unwrap();
   assert_eq!(s.release_owner_after_readback(failed_audit, |_,_|Err(())),Err(AuthorityError::AuditRejected));
   assert_eq!(s.owner("pt1"),Some(&owner));
@@ -568,7 +568,7 @@ fn point_owner_release_requires_current_fence_null_readback_and_audit() {
   assert_eq!(s.owner("pt1"),Some(&owner));
   assert_eq!(s.arbitration_owner("pt1", "write", 4),Err(AuthorityError::Fenced));
   let proof=BacnetOwnerReadbackProof::from_verified_worker_readback(
-   "pt1".into(),"cmd1".into(),"worker-1".into(),2,s.fencing_epoch(),8,true,2,5
+   "pt1".into(),"cmd1".into(),"relinquish-1".into(),"worker-1".into(),2,s.fencing_epoch(),8,true,2,5
   ).unwrap();
   s.release_owner_after_readback(proof, |released,proof| {
    if released==&owner && proof.worker_id=="worker-1" {Ok(())} else {Err(())}
