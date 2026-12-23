@@ -607,6 +607,7 @@ mod windows_tests {
                 "driver-test",
                 "manifest-test",
                 digest.as_str(),
+                "station-source-test",
                 points.as_slice(),
             )],
             1,
