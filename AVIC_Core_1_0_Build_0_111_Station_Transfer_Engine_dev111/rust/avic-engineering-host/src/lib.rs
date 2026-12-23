@@ -848,16 +848,23 @@ mod tests {
         let authenticator = PersistentBearerAuthenticator::open(&database, 300).unwrap();
         let identity = authenticator.identity_store();
         identity
+            .bootstrap_first_system_administrator(
+                "admin-1", "admin.one", "Admin One", "CorrectHorseBattery9",
+                "install-A", "2026-12-23T00:00:00Z",
+            )
+            .unwrap();
+        identity
             .create_user(
                 "engineer-1",
                 "engineer.one",
                 "Engineer One",
-                "CorrectHorseBattery9",
+                "CorrectHorseBattery10",
                 "2026-12-23T00:00:00Z",
             )
             .unwrap();
+        let administrator = identity.principal_for_user("admin-1").unwrap();
         identity
-            .assign_role(RoleAssignment {
+            .assign_role_authorized(&administrator, RoleAssignment {
                 assignment_id: "station-engineer".into(),
                 user_id: "engineer-1".into(),
                 role_id: "engineer".into(),
