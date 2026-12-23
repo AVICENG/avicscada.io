@@ -168,7 +168,14 @@ impl LinuxStationRuntimeOwner {
         runtime.start().map_err(|error| {
             io::Error::other(format!("Station Runtime activation failed: {error:?}"))
         })?;
-        Self::start_inner(runtime, clock, config, shutdown, Some(Box::new(dispatcher)), None)
+        Self::start_inner(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            Some(Box::new(dispatcher)),
+            None,
+        )
     }
 
     /// Start the single Station owner with its BACnet Server dispatcher attached.
@@ -190,7 +197,14 @@ impl LinuxStationRuntimeOwner {
         shutdown: Arc<AtomicBool>,
         admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
-        Self::start_inner(runtime, clock, config, shutdown, None, Some(admission_authority))
+        Self::start_inner(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            None,
+            Some(admission_authority),
+        )
     }
 
     /// Start the Station owner with both BACnet Server dispatch and signed Worker admission.
@@ -202,7 +216,14 @@ impl LinuxStationRuntimeOwner {
         dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
         admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
-        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), Some(admission_authority))
+        Self::start_inner(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            Some(dispatcher),
+            Some(admission_authority),
+        )
     }
 
     fn start_inner(
