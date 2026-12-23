@@ -539,8 +539,9 @@ pub fn serve_authenticated_control_stream_until<S: Read + Write>(
         let Some(control_frame) = read_control_stream_frame(stream)? else {
             return Ok(None);
         };
-        let session_id = ControlEnvelope::peek_session_id(&control_frame)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid AVCS control frame"))?;
+        let session_id = ControlEnvelope::peek_session_id(&control_frame).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "invalid AVCS control frame")
+        })?;
         if session_id != transport_session_id {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
