@@ -106,7 +106,7 @@ impl CommandAuthorityStore{
   let r=Record{seq,prev:self.prev.clone(),event:event.clone(),checksum:checksum.clone()};
   let mut b=serde_json::to_vec(&r).map_err(|_|AuthorityError::CorruptJournal)?;
   if b.len()>MAX_RECORD{return Err(AuthorityError::CorruptJournal)}
-  b.push(b'\\n');
+  b.push(b'\n');
   if self.file.metadata().map_err(ioerr)?.len()+b.len() as u64>MAX_BYTES{return Err(AuthorityError::JournalFull)}
 
   // Validate and stage the state transition before making the record durable.
