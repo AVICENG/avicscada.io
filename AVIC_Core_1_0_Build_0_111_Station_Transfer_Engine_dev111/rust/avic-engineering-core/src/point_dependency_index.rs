@@ -550,6 +550,9 @@ mod tests {
                 points: vec![point, derived],
                 bacnet_schedules: vec![],
                 bacnet_calendars: vec![],
+                bacnet_notification_classes: vec![],
+                bacnet_event_enrollments: vec![],
+                bacnet_trend_logs: vec![],
             }],
             discovery_inbox: vec![],
         };
