@@ -3916,6 +3916,30 @@ mod tests {
     }
 
     #[test]
+    fn worker_revoke_preserves_last_value_and_publishes_comm_lost() {
+        let mut runtime = StationRuntime::new("station-comm-lost", 9).unwrap();
+        runtime.start().unwrap();
+        runtime.publish_point("zone.temperature", point(9, 4)).unwrap();
+
+        let changed = runtime.mark_worker_points_comm_lost(
+            "worker:hvac-01",
+            &vec!["zone.temperature".to_owned()],
+            2_000,
+            2_000,
+        ).unwrap();
+
+        assert_eq!(changed, 1);
+        let snapshot = runtime.point_snapshot("zone.temperature").unwrap();
+        assert_eq!(snapshot.value, Value::from(21.5));
+        assert_eq!(snapshot.quality, PointQuality::CommLost);
+        assert_eq!(snapshot.sequence, 5);
+        assert_eq!(snapshot.source_timestamp_ns, None);
+        let events = runtime.point_publications_since(0, 10).unwrap();
+        assert_eq!(events.last().unwrap().point.quality, PointQuality::CommLost);
+        assert_eq!(events.last().unwrap().point.sequence, 5);
+    }
+
+    #[test]
     fn station_scheduler_runs_only_when_due_and_skips_missed_periods() {
         use crate::fbd_runtime::{FbdExecutionEngine, FbdSignal};
         use avic_engineering_core::{
