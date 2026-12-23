@@ -9128,6 +9128,52 @@ mod tests {
     }
 
     #[test]
+    fn persisted_station_point_write_grant_does_not_expand_to_neighbor_station() {
+        use avic_security_core::identity_store::{
+            IdentityStore, RoleAssignment, RoleAssignmentScope,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let store = IdentityStore::open(directory.path().join("identity.json")).unwrap();
+        store.create_user(
+            "engineer-1",
+            "engineer.one",
+            "Engineer One",
+            "CorrectHorseBattery9",
+            "2026-12-23T00:00:00Z",
+        ).unwrap();
+
+        store.assign_role(RoleAssignment {
+            assignment_id: "project-viewer".into(),
+            user_id: "engineer-1".into(),
+            role_id: "viewer".into(),
+            scope: RoleAssignmentScope::Project,
+            installation_id: Some("install-A".into()),
+            project_id: Some("project-A".into()),
+            station_id: None,
+            assigned_by: "admin-1".into(),
+            assigned_at: "2026-12-23T00:00:00Z".into(),
+        }).unwrap();
+        store.assign_role(RoleAssignment {
+            assignment_id: "station-engineer".into(),
+            user_id: "engineer-1".into(),
+            role_id: "engineer".into(),
+            scope: RoleAssignmentScope::Station,
+            installation_id: Some("install-A".into()),
+            project_id: Some("project-A".into()),
+            station_id: Some("station-A".into()),
+            assigned_by: "admin-1".into(),
+            assigned_at: "2026-12-23T00:00:00Z".into(),
+        }).unwrap();
+
+        let persisted = store.principal_for_user("engineer-1").unwrap();
+        let principal = EngineeringPrincipal::from_scoped_identity_principal(persisted);
+        assert!(principal.can_write_point_at("install-A", "project-A", "station-A"));
+        assert!(!principal.can_write_point_at("install-A", "project-A", "station-B"));
+        assert!(!principal.can_write_point_at("install-B", "project-A", "station-A"));
+    }
+
+    #[test]
     fn security_core_point_write_permission_maps_to_explicit_point_write_scope() {
         let security_principal = avic_security_core::rbac::Principal::from_roles_and_grants(
             "station-operator",
