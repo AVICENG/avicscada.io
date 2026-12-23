@@ -3125,6 +3125,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn station_owned_interlock_requires_good_fresh_current_generation_boolean_inputs() {
+        let mut runtime = StationRuntime::new("station-interlocks", 7).unwrap();
+        let mut station = canonical_station_model("station-interlocks");
+        station.interlocks.push(
+            avic_engineering_core::station_model::StationInterlock {
+                id: "supply-fan-safety".into(),
+                target_point_id: "ahu.supply_fan.enable".into(),
+                max_age_ms: 1,
+                conditions: vec![
+                    avic_engineering_core::station_model::StationInterlockCondition {
+                        point_id: "safety.chain_ok".into(),
+                        expected: true,
+                    },
+                    avic_engineering_core::station_model::StationInterlockCondition {
+                        point_id: "smoke.detector_clear".into(),
+                        expected: true,
+                    },
+                ],
+            },
+        );
+        runtime.station_model = Some(station);
+        let point = |value: bool, quality: PointQuality, generation: u64| PointValue {
+            value: Value::Bool(value),
+            quality,
+            source_timestamp_ns: None,
+            receive_timestamp_ns: 1,
+            server_timestamp_ns: 1,
+            source_id: "station-test".into(),
+            generation,
+            sequence: 1,
+            status_flags: 0,
+            schema_version: POINT_VALUE_SCHEMA_VERSION,
+        };
+        runtime.points.insert(
+            "safety.chain_ok".into(),
+            point(true, PointQuality::Good, 7),
+        );
+        runtime.points.insert(
+            "smoke.detector_clear".into(),
+            point(true, PointQuality::Good, 7),
+        );
+        runtime.point_receive_monotonic_ns.insert("safety.chain_ok".into(), 500);
+        runtime.point_receive_monotonic_ns.insert("smoke.detector_clear".into(), 500);
+
+        assert!(runtime.interlocks_permissive_for_point("ahu.supply_fan.enable", 600));
+        assert!(!runtime.interlocks_permissive_for_point("unconfigured.point", 600));
+
+        runtime.points.insert(
+            "smoke.detector_clear".into(),
+            point(false, PointQuality::Good, 7),
+        );
+        assert!(!runtime.interlocks_permissive_for_point("ahu.supply_fan.enable", 600));
+        runtime.points.insert(
+            "smoke.detector_clear".into(),
+            point(true, PointQuality::Uncertain, 7),
+        );
+        assert!(!runtime.interlocks_permissive_for_point("ahu.supply_fan.enable", 600));
+        runtime.points.insert(
+            "smoke.detector_clear".into(),
+            point(true, PointQuality::Good, 6),
+        );
+        assert!(!runtime.interlocks_permissive_for_point("ahu.supply_fan.enable", 600));
+        runtime.points.insert(
+            "smoke.detector_clear".into(),
+            point(true, PointQuality::Good, 7),
+        );
+        assert!(!runtime.interlocks_permissive_for_point("ahu.supply_fan.enable", 1_000_501));
+    }
+
+    #[test]
     fn station_command_snapshot_cannot_redirect_proxy_or_write_array_element() {
         let snapshot = StationPointCommandSnapshot {
             station_id: "station-a".into(),
