@@ -82,6 +82,7 @@ struct AckRecord { consumer_id: String, event_id: u64, checksum: String }
 pub struct PointPublicationJournalStore {
     path: PathBuf,
     station_id: String,
+    lock_file: File,
     file: File,
     ack_file: File,
     consumer_acks: BTreeMap<String, u64>,
@@ -91,12 +92,17 @@ pub struct PointPublicationJournalStore {
     index: Vec<(u64, u64, u32)>,
     poisoned: bool,
 }
-impl Drop for PointPublicationJournalStore { fn drop(&mut self) { let _ = FileExt::unlock(&self.file); let _ = FileExt::unlock(&self.ack_file); } }
+impl Drop for PointPublicationJournalStore { fn drop(&mut self) { let _ = FileExt::unlock(&self.file); let _ = FileExt::unlock(&self.ack_file); let _ = FileExt::unlock(&self.lock_file); } }
 impl PointPublicationJournalStore {
     pub fn open(path: impl AsRef<Path>, station_id: &str) -> Result<(Self, Vec<PointPublicationWalPayload<serde_json::Value>>), PointPublicationStoreError> {
         let path = path.as_ref().to_path_buf();
         if !path.is_absolute() || station_id.is_empty() || station_id.len() > 128 || station_id.bytes().any(|b| b.is_ascii_control()) { return Err(PointPublicationStoreError::InvalidConfiguration); }
         if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|e| ioerr("create_parent", e))?; }
+        // A stable sidecar lock survives atomic WAL replacement during compaction.
+        let lock_path = path.with_extension("lock");
+        let lock_file = open_file(&lock_path)?;
+        FileExt::try_lock_exclusive(&lock_file).map_err(|_| PointPublicationStoreError::LockUnavailable)?;
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; lock_file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(|e| ioerr("lock_secure", e))?; }
         let file = open_file(&path)?;
         if !file.metadata().map_err(|e| ioerr("metadata", e))?.is_file() { return Err(PointPublicationStoreError::InvalidConfiguration); }
         FileExt::try_lock_exclusive(&file).map_err(|_| PointPublicationStoreError::LockUnavailable)?;
@@ -106,7 +112,7 @@ impl PointPublicationJournalStore {
         if !ack_file.metadata().map_err(|e| ioerr("ack_metadata", e))?.is_file() { return Err(PointPublicationStoreError::InvalidConfiguration); }
         FileExt::try_lock_exclusive(&ack_file).map_err(|_| PointPublicationStoreError::LockUnavailable)?;
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; ack_file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(|e| ioerr("ack_secure", e))?; }
-        let mut store = Self { path, station_id: station_id.to_owned(), file, ack_file, consumer_acks: BTreeMap::new(), last_event_id: 0, record_count: 0, valid_bytes: 0, index: Vec::new(), poisoned: false };
+        let mut store = Self { path, station_id: station_id.to_owned(), lock_file, file, ack_file, consumer_acks: BTreeMap::new(), last_event_id: 0, record_count: 0, valid_bytes: 0, index: Vec::new(), poisoned: false };
         let recovered = store.recover()?;
         store.recover_acks()?;
         Ok((store, recovered))
@@ -202,6 +208,54 @@ impl PointPublicationJournalStore {
     pub fn minimum_consumer_ack(&self) -> Option<u64> {
         self.consumer_acks.values().copied().min()
     }
+
+    /// Atomically discard only the WAL prefix acknowledged by every registered
+    /// History consumer. A stable sidecar lock serializes open/compact across rename.
+    #[cfg(unix)]
+    pub fn compact_acknowledged(&mut self) -> Result<bool, PointPublicationStoreError> {
+        let Some(minimum_ack) = self.minimum_consumer_ack() else { return Ok(false); };
+        let prefix = self.index.partition_point(|(event_id, _, _)| *event_id <= minimum_ack);
+        if prefix == 0 || (prefix < 4096 && prefix.saturating_mul(2) < self.index.len()) { return Ok(false); }
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| PointPublicationStoreError::InvalidConfiguration)?.as_nanos();
+        let temp_path = self.path.with_extension(format!("compact-{}-{nonce}", std::process::id()));
+        let mut temp = OpenOptions::new().create_new(true).read(true).write(true).mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&temp_path)
+            .map_err(|e| ioerr("compact_create", e))?;
+        FileExt::try_lock_exclusive(&temp).map_err(|_| PointPublicationStoreError::LockUnavailable)?;
+        let tuple = ("header", MAGIC, VERSION, self.station_id.as_str());
+        let header = Header { kind: "header".into(), magic: MAGIC.into(), version: VERSION,
+            station_id: self.station_id.clone(), checksum: checksum(&tuple)? };
+        let mut header_bytes = serde_json::to_vec(&header).map_err(|_| PointPublicationStoreError::Corrupt)?;
+        header_bytes.push(b'\\n');
+        temp.write_all(&header_bytes).map_err(|e| ioerr("compact_header", e))?;
+        let mut new_index = Vec::with_capacity(self.index.len() - prefix);
+        let mut new_bytes = header_bytes.len() as u64;
+        for (event_id, offset, length) in self.index.iter().copied().skip(prefix) {
+            let mut line = vec![0u8; length as usize];
+            self.file.seek(SeekFrom::Start(offset)).map_err(|e| ioerr("compact_seek", e))?;
+            self.file.read_exact(&mut line).map_err(|e| ioerr("compact_read", e))?;
+            let record: Record<serde_json::Value> = serde_json::from_slice(&line).map_err(|_| PointPublicationStoreError::Corrupt)?;
+            if record.payload.event_id != event_id || checksum(&record.payload)? != record.checksum {
+                return Err(PointPublicationStoreError::Corrupt);
+            }
+            temp.write_all(&line).and_then(|_| temp.write_all(b"\\n"))
+                .map_err(|e| ioerr("compact_record", e))?;
+            new_index.push((event_id, new_bytes, length));
+            new_bytes = new_bytes.saturating_add(length as u64 + 1);
+        }
+        temp.sync_all().map_err(|e| ioerr("compact_sync", e))?;
+        fs::rename(&temp_path, &self.path).map_err(|e| ioerr("compact_rename", e))?;
+        sync_parent(&self.path)?;
+        self.file = temp;
+        self.index = new_index;
+        self.record_count = self.index.len();
+        self.valid_bytes = new_bytes;
+        Ok(true)
+    }
+
+    #[cfg(windows)]
+    pub fn compact_acknowledged(&mut self) -> Result<bool, PointPublicationStoreError> { Ok(false) }
 
     pub fn last_event_id(&self) -> u64 { self.last_event_id }
     pub fn append<T: Serialize>(&mut self, payload: &PointPublicationWalPayload<T>) -> Result<(), PointPublicationStoreError> {
