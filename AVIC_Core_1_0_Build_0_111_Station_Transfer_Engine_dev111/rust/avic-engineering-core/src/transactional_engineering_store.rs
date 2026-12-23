@@ -16,6 +16,7 @@ use crate::point_dependency_index::{
     StationFbdCompileError,
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
+use crate::station_history_manager::{StationHistoryManager, StationHistoryError, STATION_HISTORY_SCHEMA_VERSION};
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
     validate_station_write, BacnetCalendar, BacnetCalendarOrigin, BacnetProxyExt, BacnetSchedule,
@@ -1621,6 +1622,119 @@ impl TransactionalEngineeringStore {
             ));
         }
         Ok(events)
+    }
+
+    /// Load the Station History Manager from the currently committed manifest.
+    /// Missing history state is initialized in memory for the current Station generation;
+    /// it is not silently persisted until the caller commits it.
+    pub fn load_station_history_manager(
+        &self,
+        station_id: &str,
+    ) -> Result<StationHistoryManager, EngineeringSnapshotStoreError> {
+        if station_id.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station History Manager Station ID is empty".into(),
+            ));
+        }
+        let manifest = self.inner.load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station History Manager requires a committed Station snapshot".into(),
+            ))?;
+        let metadata_resource = manifest.resources.get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
+        let metadata: EngineeringSnapshotMetadata = serde_json::from_slice(&metadata_resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION || metadata.actor.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "invalid snapshot metadata while loading Station History Manager".into(),
+            ));
+        }
+        let resource_id = format!("station-history.{}", hex_id(station_id));
+        let Some(resource) = manifest.resources.get(&resource_id) else {
+            return StationHistoryManager::new(station_id, metadata.station_generation)
+                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(
+                    format!("cannot initialize Station History Manager: {error:?}")
+                ));
+        };
+        let manager: StationHistoryManager = serde_json::from_slice(&resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if manager.schema_version != STATION_HISTORY_SCHEMA_VERSION
+            || manager.station_id != station_id
+            || manager.generation != metadata.station_generation
+        {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "Station History Manager identity or generation does not match the committed Station".into(),
+            ));
+        }
+        Ok(manager)
+    }
+
+    /// Persist the complete History catalog as one immutable manifest generation.
+    /// The caller supplies the current manifest transaction ID as a CAS parent;
+    /// a concurrent engineering or BACnet lifecycle commit therefore wins or
+    /// rejects this write rather than losing either resource set.
+    pub fn commit_station_history_manager(
+        &self,
+        transaction_id: &str,
+        expected_parent_transaction: &str,
+        manager: &StationHistoryManager,
+    ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
+        if manager.station_id.trim().is_empty()
+            || manager.schema_version != STATION_HISTORY_SCHEMA_VERSION
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "invalid Station History Manager identity or schema".into(),
+            ));
+        }
+        let current = self.inner.load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station History Manager commit requires an existing Station snapshot".into(),
+            ))?;
+        if current.transaction_id != expected_parent_transaction {
+            return Err(EngineeringSnapshotStoreError::Transaction(
+                TransactionStoreError::Conflict {
+                    expected: Some(expected_parent_transaction.to_owned()),
+                    actual: Some(current.transaction_id),
+                },
+            ));
+        }
+        let metadata_resource = current.resources.get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
+        let metadata: EngineeringSnapshotMetadata = serde_json::from_slice(&metadata_resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if manager.generation != metadata.station_generation {
+            return Err(EngineeringSnapshotStoreError::StationGenerationConflict {
+                expected: metadata.station_generation,
+                actual: manager.generation,
+            });
+        }
+        // Validate round-trip and all internal identity/dependency invariants
+        // before publishing. Deserialization alone is not sufficient.
+        let encoded = serde_json::to_vec(manager)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        let decoded: StationHistoryManager = serde_json::from_slice(&encoded)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        if decoded != *manager {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "Station History Manager round-trip mismatch".into(),
+            ));
+        }
+        let resource_id = format!("station-history.{}", hex_id(&manager.station_id));
+        let mut resources: Vec<ResourceSnapshot> = current.resources.values()
+            .filter(|resource| resource.resource_id != resource_id)
+            .cloned()
+            .collect();
+        resources.push(ResourceSnapshot {
+            resource_id,
+            revision: manager.generation.max(1),
+            bytes: encoded,
+        });
+        self.inner.commit(transaction_id, Some(expected_parent_transaction), resources)
+            .map_err(EngineeringSnapshotStoreError::Transaction)?;
+        self.inner.load_transaction(transaction_id)
+            .map_err(EngineeringSnapshotStoreError::Transaction)
     }
 
     /// One-time import of a caller-supplied, already-consistent legacy snapshot.
