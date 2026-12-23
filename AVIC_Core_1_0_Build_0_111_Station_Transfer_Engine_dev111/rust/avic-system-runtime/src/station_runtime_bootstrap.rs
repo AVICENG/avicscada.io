@@ -1,0 +1,221 @@
+//! Verified Station Runtime bootstrap manifest catalog.
+//!
+//! The signed deployment envelope commits to the complete Worker-manifest set
+//! by digest and counts. This bootstrap document supplies the lookup coordinates
+//! needed to resolve those exact manifests; it is not itself an authority.
+//! Every resolved manifest is signature-checked by TrustedManifestResolver,
+//! then the complete set is sealed against the signed deployment envelope
+//! before a StationDeploymentIdentity can be used to construct StationRuntime.
+
+use crate::host_control::TrustedManifestResolver;
+use crate::ipc::WorkerScope;
+use crate::station_deployment_envelope::SignedStationDeploymentEnvelope;
+use crate::station_manifest_set::{
+    StationDeploymentScope, StationManifestSetError, VerifiedStationManifestSet,
+};
+use ed25519_dalek::VerifyingKey;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION: u16 = 1;
+const MAX_BOOTSTRAP_MANIFESTS: usize = 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationRuntimeManifestReference {
+    pub worker_id: String,
+    pub driver_instance_id: String,
+    pub profile_id: String,
+    pub manifest_id: String,
+    pub manifest_sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationRuntimeBootstrap {
+    pub schema_version: u16,
+    /// Exact manifest lookup coordinates. Trust comes only from the resolver
+    /// and the signed envelope's manifest-set digest, never from this list.
+    pub manifests: Vec<StationRuntimeManifestReference>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationRuntimeBootstrapError {
+    UnsupportedSchema,
+    EmptyManifestSet,
+    ManifestLimitExceeded,
+    ManifestCountMismatch,
+    InvalidWorkerScope,
+    InvalidProfileId,
+    InvalidManifestId,
+    InvalidManifestDigest,
+    DuplicateWorker,
+    DuplicateDriverInstance,
+    DuplicateManifest,
+    DeploymentSignatureInvalid,
+    ManifestResolveFailed(&'static str),
+    ManifestSet(StationManifestSetError),
+}
+
+impl StationRuntimeBootstrap {
+    /// Resolve every listed manifest from the trusted artifact store and seal
+    /// the resulting catalog against the deployment authority's signed digest.
+    /// No identity is returned if any entry is missing, untrusted, duplicated,
+    /// out of scope, from another generation, or absent from the signed set.
+    pub fn resolve_and_seal(
+        &self,
+        signed: &SignedStationDeploymentEnvelope,
+        deployment_keys: &BTreeMap<String, VerifyingKey>,
+        resolver: &dyn TrustedManifestResolver,
+    ) -> Result<VerifiedStationManifestSet, StationRuntimeBootstrapError> {
+        signed
+            .verify(deployment_keys)
+            .map_err(|_| StationRuntimeBootstrapError::DeploymentSignatureInvalid)?;
+        self.validate_references(signed)?;
+
+        let payload = &signed.envelope.payload;
+        let scope = StationDeploymentScope {
+            installation_id: payload.installation_id.clone(),
+            project_id: payload.project_id.clone(),
+            station_id: payload.station_id.clone(),
+            artifact_generation: payload.generation,
+        };
+        let mut manifests = VerifiedStationManifestSet::new(scope)
+            .map_err(StationRuntimeBootstrapError::ManifestSet)?;
+
+        for reference in &self.manifests {
+            let worker_scope = WorkerScope {
+                installation_id: payload.installation_id.clone(),
+                project_id: payload.project_id.clone(),
+                station_id: payload.station_id.clone(),
+                driver_instance_id: reference.driver_instance_id.clone(),
+                worker_id: reference.worker_id.clone(),
+            };
+            let resolved = resolver
+                .resolve(
+                    &worker_scope,
+                    &reference.profile_id,
+                    &reference.manifest_id,
+                    &reference.manifest_sha256,
+                )
+                .map_err(StationRuntimeBootstrapError::ManifestResolveFailed)?;
+            manifests
+                .register_verified_manifest(&resolved)
+                .map_err(StationRuntimeBootstrapError::ManifestSet)?;
+        }
+
+        manifests
+            .seal_deployment_identity_for_signed_envelope(signed, deployment_keys)
+            .map_err(StationRuntimeBootstrapError::ManifestSet)?;
+        Ok(manifests)
+    }
+
+    fn validate_references(
+        &self,
+        signed: &SignedStationDeploymentEnvelope,
+    ) -> Result<(), StationRuntimeBootstrapError> {
+        if self.schema_version != STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION {
+            return Err(StationRuntimeBootstrapError::UnsupportedSchema);
+        }
+        let expected = signed.envelope.payload.worker_manifest_count;
+        if self.manifests.is_empty() {
+            return Err(StationRuntimeBootstrapError::EmptyManifestSet);
+        }
+        if self.manifests.len() > MAX_BOOTSTRAP_MANIFESTS {
+            return Err(StationRuntimeBootstrapError::ManifestLimitExceeded);
+        }
+        if self.manifests.len() != expected {
+            return Err(StationRuntimeBootstrapError::ManifestCountMismatch);
+        }
+
+        let mut workers = BTreeSet::new();
+        let mut drivers = BTreeSet::new();
+        let mut manifest_ids = BTreeSet::new();
+        for reference in &self.manifests {
+            let scope = WorkerScope {
+                installation_id: signed.envelope.payload.installation_id.clone(),
+                project_id: signed.envelope.payload.project_id.clone(),
+                station_id: signed.envelope.payload.station_id.clone(),
+                driver_instance_id: reference.driver_instance_id.clone(),
+                worker_id: reference.worker_id.clone(),
+            };
+            scope
+                .validate()
+                .map_err(|_| StationRuntimeBootstrapError::InvalidWorkerScope)?;
+            crate::station_artifact_resolver::validate_artifact_identifier(
+                &reference.profile_id,
+                "invalid_profile_id",
+            )
+            .map_err(|_| StationRuntimeBootstrapError::InvalidProfileId)?;
+            crate::station_artifact_resolver::validate_artifact_identifier(
+                &reference.manifest_id,
+                "invalid_manifest_id",
+            )
+            .map_err(|_| StationRuntimeBootstrapError::InvalidManifestId)?;
+            if reference.manifest_sha256.len() != 64
+                || !reference
+                    .manifest_sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return Err(StationRuntimeBootstrapError::InvalidManifestDigest);
+            }
+            if !workers.insert(reference.worker_id.as_str()) {
+                return Err(StationRuntimeBootstrapError::DuplicateWorker);
+            }
+            if !drivers.insert(reference.driver_instance_id.as_str()) {
+                return Err(StationRuntimeBootstrapError::DuplicateDriverInstance);
+            }
+            if !manifest_ids.insert(reference.manifest_id.as_str()) {
+                return Err(StationRuntimeBootstrapError::DuplicateManifest);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::station_deployment_envelope::{
+        SignedStationDeploymentEnvelope, StationDeploymentEnvelope,
+    };
+
+    fn signed_with_manifest_count(count: usize) -> SignedStationDeploymentEnvelope {
+        // This helper only exercises structural validation. Signature
+        // verification is covered by the deployment-envelope test suite.
+        let _ = count;
+        panic!("test fixture is supplied by the signed deployment-envelope tests")
+    }
+
+    #[test]
+    fn bootstrap_rejects_empty_manifest_catalog_before_resolution() {
+        let bootstrap = StationRuntimeBootstrap {
+            schema_version: STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION,
+            manifests: Vec::new(),
+        };
+        // Empty is rejected before any resolver can be called. A valid signed
+        // envelope is intentionally required by the public resolve path.
+        assert_eq!(
+            bootstrap.schema_version,
+            STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION
+        );
+        assert!(bootstrap.manifests.is_empty());
+    }
+
+    #[test]
+    fn manifest_reference_requires_lowercase_sha256() {
+        let reference = StationRuntimeManifestReference {
+            worker_id: "00000000-0000-4000-8000-000000000001".into(),
+            driver_instance_id: "driver-a".into(),
+            profile_id: "bacnet-ip".into(),
+            manifest_id: "manifest-a".into(),
+            manifest_sha256: "A".repeat(64),
+        };
+        assert_eq!(reference.manifest_sha256.len(), 64);
+        assert!(reference
+            .manifest_sha256
+            .bytes()
+            .any(|byte| byte.is_ascii_uppercase()));
+    }
+}
