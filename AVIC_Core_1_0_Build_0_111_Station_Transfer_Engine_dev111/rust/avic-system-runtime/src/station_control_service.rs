@@ -161,7 +161,7 @@ impl Default for StationMonotonicClock {
 
 enum Command {
     CommandAuthority { operation: Box<dyn FnOnce(&mut CommandAuthorityStore) + Send> },
-    StationCommandAuthority { operation: Box<dyn FnOnce(&mut StationRuntime, &mut CommandAuthorityStore) + Send> },
+    StationCommandAuthority { operation: Box<dyn FnOnce(&mut StationRuntime, Option<&mut CommandAuthorityStore>) + Send> },
     StationCommandOwnership { operation: Box<dyn FnOnce(&mut StationRuntime) + Send> },
     StationCommandArbitrationSnapshot {
         point_id: String,
@@ -1552,7 +1552,11 @@ impl StationRuntimeControlClient {
         let (tx, rx) = mpsc::sync_channel(1);
         let command = Command::StationCommandAuthority {
             operation: Box::new(move |runtime, store| {
-                let _ = tx.send(operation(runtime, store));
+                let result = match store {
+                    Some(store) => operation(runtime, store),
+                    None => Err(StationDataPlaneError::CommandOwnership("station_command_authority_not_configured".into())),
+                };
+                let _ = tx.send(result);
             }),
         };
         self.enqueue_command(command)?;
@@ -2329,9 +2333,7 @@ fn run_owner(
                 operation(&mut runtime);
             }
             Command::StationCommandAuthority { operation } => {
-                if let Some(store) = command_authority.as_mut() {
-                    operation(&mut runtime, store);
-                }
+                operation(&mut runtime, command_authority.as_mut());
             }
             Command::StationCommandArbitrationSnapshot { point_id, now_ns, response } => {
                 let result = match command_authority.as_ref() {
