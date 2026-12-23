@@ -394,6 +394,15 @@ impl HostStationRuntimeControlAdapter {
 }
 
 impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeControlAdapter {
+    fn point_snapshot_page(
+        &self,
+        point_ids: Vec<String>,
+    ) -> Result<StationPointSnapshotBatch, &'static str> {
+        self.client
+            .point_snapshot_page(point_ids, self.timeout)
+            .map_err(|_| "station_runtime_point_snapshot_failed")
+    }
+
     fn bacnet_point_command_snapshot(
         &self,
         point_id: &str,
