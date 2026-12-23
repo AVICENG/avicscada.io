@@ -1258,6 +1258,28 @@ mod tests {
     }
 
     #[test]
+    fn read_only_session_validation_never_refreshes_idle_expiry() {
+        let (_directory, store) = store();
+        create_user(&store);
+        let issued = store.create_session("user-1", 1_000, 300, 3_600).unwrap();
+        let revision = store.revision().unwrap();
+        assert_eq!(
+            store.validate_session_read_only(&issued.token, 1_075).unwrap().as_deref(),
+            Some("user-1")
+        );
+        assert_eq!(store.revision().unwrap(), revision);
+        assert!(store
+            .validate_session_read_only(&issued.token, 1_300)
+            .unwrap()
+            .is_none());
+        assert!(store.revoke_session(&issued.token, 1_200).unwrap());
+        assert!(store
+            .validate_session_read_only(&issued.token, 1_201)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
     fn session_token_survives_reopen_but_only_digest_is_persisted() {
         let (directory, store) = store();
         create_user(&store);
