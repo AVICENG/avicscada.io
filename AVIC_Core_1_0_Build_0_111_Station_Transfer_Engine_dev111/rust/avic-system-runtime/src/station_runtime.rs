@@ -5178,7 +5178,7 @@ mod tests {
             Err(RuntimeTransitionError::StationModelMismatch)
         );
         runtime
-            .install_station_model(canonical_station_model("station-a"))
+            .install_station_model(canonical_station_model("station-a"), vec![])
             .unwrap();
         assert_eq!(runtime.station_model().unwrap().id, "station-a");
         assert_eq!(
