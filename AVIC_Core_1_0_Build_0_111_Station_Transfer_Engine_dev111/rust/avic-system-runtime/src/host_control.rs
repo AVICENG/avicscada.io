@@ -3359,18 +3359,46 @@ fn run_bacnet_point_write_command_once(
         deadline_ns: deadline_monotonic_ns,
         now_ns,
     };
-    let admission = deps
-        .admission_authority
-        .point_command_admission(&admission_request)
-        .map_err(|_| "bacnet_point_command_admission_unavailable")?;
-
-    // Never trust the Point contract returned by the admission plugin as the
-    // authoritative safety decision. Re-read it through the sole Station owner
-    // in the same monotonic time domain and require semantic equality, including
-    // its evaluated interlock result. This prevents an injected/test authority
-    // from asserting interlocks_permissive=true.
-    let station_owned_point = deps
-        .runtime_client
+    // LEASE and ARB are resolved from the durable Station-owner WAL, not
+    // from an injectable admission plugin. The caller is already authenticated
+    // as an operator at this Host boundary; this route therefore has Operator
+    // command priority. Worker provisioning approval never grants point access.
+    let operation = if matches!(admission_value, CommandValue::Null) { "relinquish" } else { "write" };
+    let authority = deps.runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    if authority.generation != record.prepared.artifact_generation
+        || authority.fencing_epoch != active.epoch
+    {
+        return Err("station_command_authority_fenced");
+    }
+    let durable_lease = authority.lease
+        .ok_or("station_command_lease_missing_or_expired")?;
+    let admission_lease = crate::command_admission::AccessLease {
+        lease_id: durable_lease.lease_id,
+        principal_id: durable_lease.principal_id,
+        station_id: durable_lease.station_id,
+        point_scope: durable_lease.point_scope,
+        operations: durable_lease.operations.iter().filter_map(|operation| match operation.as_str() {
+            "write" => Some(crate::command_admission::CommandOperation::Write),
+            "relinquish" => Some(crate::command_admission::CommandOperation::Relinquish),
+            _ => None,
+        }).collect(),
+        allowed_bacnet_priorities: durable_lease.allowed_bacnet_priorities,
+        expires_at_ns: durable_lease.expires_at_ns,
+        revoked: false,
+    };
+    let arbitration = crate::command_admission::ArbitrationSnapshot {
+        active_generation: authority.generation,
+        active_fencing_epoch: authority.fencing_epoch,
+        owner: authority.owner.map(|owner| crate::command_admission::CommandOwner {
+            command_id: owner.command_id,
+            principal_id: owner.principal_id,
+            // This Host endpoint only accepts authenticated operator commands.
+            priority: crate::command_admission::CommandPriority::Operator,
+        }),
+    };
+    let station_owned_point = deps.runtime_client
         .bacnet_point_command_snapshot(
             point_id,
             now_ns,
@@ -3378,9 +3406,12 @@ fn run_bacnet_point_write_command_once(
         )
         .map_err(|_| "station_runtime_bacnet_command_snapshot_unavailable")?
         .ok_or("station_runtime_bacnet_command_snapshot_missing")?;
-    if admission.station_point != station_owned_point {
-        return Err("bacnet_point_command_station_snapshot_mismatch");
-    }
+    let admission = PointCommandAdmissionContext {
+        lease: admission_lease,
+        arbitration,
+        station_point: station_owned_point.clone(),
+        trusted_priority: crate::command_admission::CommandPriority::Operator,
+    };
     // The independently authenticated RBAC lease must exactly match the
     // durable Station-owner lease; a callback-only or stale lease is not enough.
     let operation = if matches!(&protocol_value, BacnetWriteValue::Null) { "relinquish" } else { "write" };
