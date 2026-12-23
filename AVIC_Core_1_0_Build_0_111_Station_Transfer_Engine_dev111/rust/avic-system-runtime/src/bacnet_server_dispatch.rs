@@ -615,6 +615,36 @@ impl BacnetServerRuntimeDispatcher {
         self
     }
 
+    /// Re-check the canonical Engineering Store generation for every
+    /// incoming APDU. A redeployment or concurrent engineering commit makes
+    /// this dispatcher fail closed rather than serving a stale projection.
+    pub fn with_station_generation_guard(
+        mut self,
+        store: TransactionalEngineeringStore,
+        expected_generation: u64,
+    ) -> Self {
+        let Some(mut peer_authorizer) = self.authorize_peer_with_binding.take() else {
+            self.authorize_peer_with_binding = Some(Box::new(
+                |_principal, _request, _binding, _objects| {
+                    Err("bacnet_station_generation_guard_requires_peer_authorizer".to_owned())
+                },
+            ));
+            return self;
+        };
+        self.authorize_peer_with_binding = Some(Box::new(
+            move |principal, request, binding, objects| {
+                let current_generation = store
+                    .load_current_station_generation()
+                    .map_err(|error| format!("bacnet_engineering_generation_read:{error:?}"))?;
+                if current_generation != Some(expected_generation) {
+                    return Err("bacnet_engineering_station_generation_changed".to_owned());
+                }
+                peer_authorizer(principal, request, binding, objects)
+            },
+        ));
+        self
+    }
+
     pub fn device(&self) -> &BacnetServerDevice {
         &self.device
     }
