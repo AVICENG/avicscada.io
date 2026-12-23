@@ -479,18 +479,88 @@ pub fn call_station_runtime_identity_uds(
     replay_guard: &mut SessionReplayGuard,
     timeout: Duration,
 ) -> io::Result<StationControlRuntimeIdentity> {
-    if timeout.is_zero() || timeout > Duration::from_secs(30) {
+    let response = call_station_runtime_rpc_uds(
+        socket_path,
+        key_id,
+        secret,
+        context.clone(),
+        capability_digest,
+        replay_guard,
+        timeout,
+        StationControlRpcOperation::RuntimeIdentity,
+        Vec::new(),
+    )?;
+    let identity: StationControlRuntimeIdentity = serde_json::from_slice(&response.body)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Station Runtime identity response body"))?;
+    if identity.station_id != context.station_id || identity.generation != context.generation {
         return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid Station RPC timeout",
+            io::ErrorKind::PermissionDenied,
+            "Station Runtime identity response is outside authenticated generation",
         ));
+    }
+    Ok(identity)
+}
+
+/// Send one bounded BACnet poll timing measurement over the existing authenticated
+/// Station UDS/AVCS channel. The Station owner remains the only scheduler writer.
+#[cfg(target_os = "linux")]
+pub fn call_station_runtime_record_bacnet_poll_duration_uds(
+    socket_path: &std::path::Path,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    replay_guard: &mut SessionReplayGuard,
+    timeout: Duration,
+    frequency: &str,
+    duration_ms: u64,
+) -> io::Result<()> {
+    let body = serde_json::to_vec(&crate::station_control_rpc::StationControlRecordPollDuration {
+        frequency: frequency.to_owned(),
+        duration_ms,
+    })
+    .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "cannot encode BACnet poll timing"))?;
+    let response = call_station_runtime_rpc_uds(
+        socket_path,
+        key_id,
+        secret,
+        context,
+        capability_digest,
+        replay_guard,
+        timeout,
+        StationControlRpcOperation::RecordBacnetPollDuration,
+        body,
+    )?;
+    if !response.body.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected BACnet poll timing response body"));
+    }
+    Ok(())
+}
+
+/// Open a fresh UDS connection, mutually authenticate, and submit one bounded
+/// Station RPC. The response is accepted only when every AVCS fencing field
+/// matches the authenticated request context.
+#[cfg(target_os = "linux")]
+fn call_station_runtime_rpc_uds(
+    socket_path: &std::path::Path,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    replay_guard: &mut SessionReplayGuard,
+    timeout: Duration,
+    operation: StationControlRpcOperation,
+    body: Vec<u8>,
+) -> io::Result<StationControlRpcResponse> {
+    if timeout.is_zero() || timeout > Duration::from_secs(30) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Station RPC timeout"));
     }
     let mut stream = UnixStream::connect(socket_path)?;
     stream.set_nonblocking(true)?;
     let deadline = Instant::now() + timeout;
     let mut io = DeadlineUnixStream { stream: &mut stream, deadline };
-    call_station_runtime_identity_on_stream(
-        &mut io, key_id, secret, context, capability_digest, replay_guard, timeout,
+    call_station_runtime_rpc_on_stream(
+        &mut io, key_id, secret, context, capability_digest, replay_guard, timeout, operation, body,
     )
 }
 
@@ -498,7 +568,7 @@ pub fn call_station_runtime_identity_uds(
 /// authenticated transport tests. The stream must already enforce the same
 /// absolute I/O deadline as the caller.
 #[cfg(target_os = "linux")]
-fn call_station_runtime_identity_on_stream<S: Read + Write>(
+fn call_station_runtime_rpc_on_stream<S: Read + Write>(
     io: &mut S,
     key_id: &str,
     secret: Vec<u8>,
@@ -506,15 +576,14 @@ fn call_station_runtime_identity_on_stream<S: Read + Write>(
     capability_digest: [u8; 32],
     replay_guard: &mut SessionReplayGuard,
     timeout: Duration,
-) -> io::Result<StationControlRuntimeIdentity> {
+    operation: StationControlRpcOperation,
+    body: Vec<u8>,
+) -> io::Result<StationControlRpcResponse> {
     if timeout.is_zero()
         || timeout > Duration::from_secs(30)
         || capability_digest.iter().all(|b| *b == 0)
     {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "invalid Station RPC timeout or capability scope",
-        ));
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Station RPC timeout or capability scope"));
     }
     let (verified, session_key) = perform_supervisor_handshake_with_key(
         io, key_id, secret, context.clone(), replay_guard,
@@ -532,12 +601,7 @@ fn call_station_runtime_identity_on_stream<S: Read + Write>(
     let now_ns = station_control_monotonic_ns()?;
     let deadline_ns = now_ns
         .checked_add(timeout.as_nanos().min(u64::MAX as u128) as u64)
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Station RPC deadline overflow",
-            )
-        })?;
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Station RPC deadline overflow"))?;
     let request = StationControlRpcRequest {
         version: STATION_CONTROL_RPC_VERSION,
         request_id,
@@ -546,8 +610,8 @@ fn call_station_runtime_identity_on_stream<S: Read + Write>(
         station_id: context.station_id.clone(),
         generation: context.generation,
         epoch: context.epoch,
-        operation: StationControlRpcOperation::RuntimeIdentity,
-        body: Vec::new(),
+        operation,
+        body,
     };
     let envelope = ControlEnvelope {
         message_type: ControlMessageType::StationRpcRequest,
@@ -568,10 +632,7 @@ fn call_station_runtime_identity_on_stream<S: Read + Write>(
         payload: request.encode()?,
     };
     let frame = envelope.encode_authenticated(&session_key).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Station RPC request authentication failed",
-        )
+        io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC request authentication failed")
     })?;
     write_control_stream_frame(io, &frame)?;
     io.flush()?;
@@ -594,37 +655,16 @@ fn call_station_runtime_identity_on_stream<S: Read + Write>(
         || reply.session_id != context.session_id
         || reply.key_id != key_id
     {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Station RPC response correlation or fencing mismatch",
-        ));
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC response correlation or fencing mismatch"));
     }
     let response = StationControlRpcResponse::decode(&reply.payload)?;
-    if response.request_id != request_id
-        || response.sequence != 1
-        || response.status != StationControlRpcStatus::Ok
-    {
+    if response.request_id != request_id || response.sequence != 1 || response.status != StationControlRpcStatus::Ok {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            response
-                .error_code
-                .unwrap_or_else(|| "Station Runtime identity RPC rejected".to_owned()),
+            response.error_code.unwrap_or_else(|| "Station Runtime RPC rejected".to_owned()),
         ));
     }
-    let identity: StationControlRuntimeIdentity =
-        serde_json::from_slice(&response.body).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "invalid Station Runtime identity response body",
-            )
-        })?;
-    if identity.station_id != context.station_id || identity.generation != context.generation {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Station Runtime identity response is outside authenticated generation",
-        ));
-    }
-    Ok(identity)
+    Ok(response)
 }
 
 #[cfg(target_os = "linux")]
