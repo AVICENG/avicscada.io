@@ -3337,28 +3337,6 @@ fn run_bacnet_point_write_command_once(
     let deadline_monotonic_ns = now_ns
         .saturating_add(command_budget_ns)
         .saturating_add(5_000_000_000);
-    let admission_request = PointCommandAdmissionRequest {
-        command_id: request_id.to_owned(),
-        installation_id: installation_id.to_owned(),
-        project_id: project_id.to_owned(),
-        station_id: station_id.to_owned(),
-        driver_instance_id: driver_instance_id.to_owned(),
-        principal_id: principal_id.to_owned(),
-        worker_id: worker_id.clone(),
-        artifact_id: manifest.manifest_id.clone(),
-        worker_session_id: active.session_id.clone(),
-        generation: record.prepared.artifact_generation,
-        fencing_epoch: active.epoch,
-        point_id: point_id.to_owned(),
-        device_instance,
-        object_type,
-        object_instance,
-        property_id,
-        bacnet_priority: priority,
-        value: admission_value,
-        deadline_ns: deadline_monotonic_ns,
-        now_ns,
-    };
     // LEASE and ARB are resolved from the durable Station-owner WAL, not
     // from an injectable admission plugin. The caller is already authenticated
     // as an operator at this Host boundary; this route therefore has Operator
@@ -3412,9 +3390,8 @@ fn run_bacnet_point_write_command_once(
         station_point: station_owned_point.clone(),
         trusted_priority: crate::command_admission::CommandPriority::Operator,
     };
-    // The independently authenticated RBAC lease must exactly match the
-    // durable Station-owner lease; a callback-only or stale lease is not enough.
-    let operation = if matches!(&protocol_value, BacnetWriteValue::Null) { "relinquish" } else { "write" };
+    // Re-read the same principal/point grant after the Station snapshot.
+    // The WAL owner and lease must still match the admission evidence above.
     // Resolve the durable grant from the authenticated principal, point and
     // requested operation. The admission callback cannot select a different lease.
     let authority_before = deps.runtime_client
