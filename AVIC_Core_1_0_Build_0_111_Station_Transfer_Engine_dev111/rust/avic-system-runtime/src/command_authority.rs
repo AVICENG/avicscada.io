@@ -247,4 +247,25 @@ fn principal_admission_snapshot_requires_one_unambiguous_active_write_lease() {
  let expired=s.admission_snapshot_for_principal("p1","pt1","write",100);
  assert!(expired.lease.is_none());
 }
+#[test]
+fn revoking_operator_lease_atomically_clears_point_owner() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ let epoch=s.fencing_epoch();
+ s.grant(lease(epoch),1, |_|Ok(())).unwrap();
+ let owner=PointCommandOwner{
+  point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),
+  principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,
+ };
+ s.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
+ assert_eq!(s.admission_snapshot_for_principal("p1","pt1","write",3).owner,Some(owner));
+ assert_eq!(s.revoke("l1", |_|Err(())),Err(AuthorityError::AuditRejected));
+ assert!(s.admission_snapshot_for_principal("p1","pt1","write",3).owner.is_some());
+ s.revoke("l1", |_|Ok(())).unwrap();
+ let snapshot=s.admission_snapshot_for_principal("p1","pt1","write",3);
+ assert!(snapshot.lease.is_none());
+ assert!(snapshot.owner.is_none());
+ assert!(s.owner("pt1").is_none());
+}
 #[test]fn restart_invalidates_old_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let e;{let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();e=s.fencing_epoch();s.grant(lease(e),1, |_|Ok(())).unwrap();}let s=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert!(s.fencing_epoch()>e);assert!(s.active_lease("l1",2).is_none());}#[test]fn audit_failure_denies_grant(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let l=lease(s.fencing_epoch());assert_eq!(s.grant(l,1, |_|Err(())),Err(AuthorityError::AuditRejected));assert!(s.active_lease("l1",2).is_none());}}
