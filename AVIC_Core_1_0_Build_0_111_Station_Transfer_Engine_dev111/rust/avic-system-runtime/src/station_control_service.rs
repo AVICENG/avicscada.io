@@ -162,6 +162,11 @@ impl Default for StationMonotonicClock {
 enum Command {
     CommandAuthority { operation: Box<dyn FnOnce(&mut CommandAuthorityStore) + Send> },
     StationCommandOwnership { operation: Box<dyn FnOnce(&mut StationRuntime) + Send> },
+    StationCommandArbitrationSnapshot {
+        point_id: String,
+        now_ns: u64,
+        response: SyncSender<Result<crate::command_admission::ArbitrationSnapshot, StationDataPlaneError>>,
+    },
     RegisterWorkerLane {
         approval: DriverAdmissionApproval,
         source_id: String,
@@ -1517,61 +1522,16 @@ impl StationRuntimeControlClient {
         now_ns: u64,
         timeout: Duration,
     ) -> Result<crate::command_admission::ArbitrationSnapshot, StationDataPlaneError> {
-        self.with_station_command_ownership(timeout, move |runtime| {
-            runtime.station_command_arbitration_snapshot(&point_id, now_ns)
-                .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
-        })
-    }
-
-    pub(crate) fn acquire_station_command_owner<F>(
-        &self,
-        owner: crate::station_command_ownership::StationCommandOwner,
-        now_ns: u64,
-        timeout: Duration,
-        audit: F,
-    ) -> Result<(), StationDataPlaneError>
-    where
-        F: FnOnce(&crate::station_command_ownership::StationCommandOwner) -> Result<(), ()> + Send + 'static,
-    {
-        self.with_station_command_ownership(timeout, move |runtime| {
-            audit(&owner).map_err(|_| StationDataPlaneError::CommandOwnership("audit rejected acquire".into()))?;
-            runtime.acquire_station_command_owner(owner, now_ns)
-                .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
-        })
-    }
-
-    pub(crate) fn transfer_station_command_owner<F>(
-        &self,
-        previous: crate::station_command_ownership::StationCommandOwner,
-        next: crate::station_command_ownership::StationCommandOwner,
-        now_ns: u64,
-        timeout: Duration,
-        audit: F,
-    ) -> Result<(), StationDataPlaneError>
-    where
-        F: FnOnce(&crate::station_command_ownership::StationCommandOwner, &crate::station_command_ownership::StationCommandOwner) -> Result<(), ()> + Send + 'static,
-    {
-        self.with_station_command_ownership(timeout, move |runtime| {
-            audit(&previous, &next).map_err(|_| StationDataPlaneError::CommandOwnership("audit rejected transfer".into()))?;
-            runtime.transfer_station_command_owner(&previous, next, now_ns)
-                .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
-        })
-    }
-
-    pub(crate) fn release_station_command_owner<F>(
-        &self,
-        expected: crate::station_command_ownership::StationCommandOwner,
-        timeout: Duration,
-        audit: F,
-    ) -> Result<(), StationDataPlaneError>
-    where
-        F: FnOnce(&crate::station_command_ownership::StationCommandOwner) -> Result<(), ()> + Send + 'static,
-    {
-        self.with_station_command_ownership(timeout, move |runtime| {
-            audit(&expected).map_err(|_| StationDataPlaneError::CommandOwnership("audit rejected release".into()))?;
-            runtime.release_station_command_owner(&expected)
-                .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
-        })
+        if point_id.trim().is_empty() || point_id.len() > 256 || now_ns == 0 || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response, receive) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::StationCommandArbitrationSnapshot {
+            point_id,
+            now_ns,
+            response,
+        })?;
+        receive.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
     pub fn grant_command_lease<F>(&self, lease: crate::command_authority::CommandLease, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
@@ -2262,6 +2222,26 @@ fn run_owner(
         match command {
             Command::StationCommandOwnership { operation } => {
                 operation(&mut runtime);
+            }
+            Command::StationCommandArbitrationSnapshot { point_id, now_ns, response } => {
+                let result = match command_authority.as_ref() {
+                    Some(store) if runtime.station_command_sources_ready_for(store.generation(), store.fencing_epoch()) => {
+                        store.arbitration_owner(&point_id, now_ns).map(|owner| {
+                            crate::command_admission::ArbitrationSnapshot {
+                                active_generation: store.generation(),
+                                active_fencing_epoch: store.fencing_epoch(),
+                                owner: owner.map(|owner| crate::command_admission::CommandOwner {
+                                    command_id: owner.command_id,
+                                    principal_id: owner.principal_id,
+                                    priority: owner.command_priority,
+                                }),
+                            }
+                        }).map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
+                    }
+                    Some(_) => Err(StationDataPlaneError::CommandOwnership("station_command_sources_not_ready_or_fenced".into())),
+                    None => Err(StationDataPlaneError::CommandOwnership("station_command_authority_not_configured".into())),
+                };
+                let _ = response.send(result);
             }
             Command::CommandAuthority { operation } => {
                 if let Some(store) = command_authority.as_mut() { operation(store); }
