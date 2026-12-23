@@ -56,6 +56,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use zeroize::Zeroize;
 
+use crate::command_authority::CommandAuthorityStore;
 use crate::bacnet_peer_registry::BacnetPeerRegistry;
 use crate::bacnet_peer_registry_store::BacnetPeerRegistryStore;
 use crate::bacnet_server_rpc::{
@@ -1319,6 +1320,144 @@ impl BacnetServerRuntimeDispatcher {
     {
         self.file_write_commit = Some(Box::new(commit));
         self
+    }
+
+    /// Check every exported Point target against the durable Station LEASE
+    /// before a server WriteProperty/WPM can reach the normal service handler.
+    /// This is deliberately only a preflight: the dispatcher still requires
+    /// its separate point-write gateway and durable model/audit transaction.
+    fn preflight_station_command_authority(
+        &mut self,
+        runtime: &StationRuntime,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+        authority: &CommandAuthorityStore,
+        now_ns: u64,
+    ) -> Result<(), String> {
+        if now_ns == 0
+            || request.station_generation != runtime.generation()
+            || request.worker_epoch != binding.epoch()
+        {
+            return Err("bacnet_command_authority_fence_mismatch".to_owned());
+        }
+        let principal = (self.resolve_principal)(request, binding)?;
+        if principal.station_id != runtime.station_id()
+            || principal.expected_station_generation != runtime.generation()
+            || principal.lease_epoch != binding.epoch()
+        {
+            return Err("bacnet_command_authority_principal_fence_mismatch".to_owned());
+        }
+
+        let service_name = match &request.service {
+            BacnetServerRpcService::WriteProperty => "write_property",
+            BacnetServerRpcService::WritePropertyMultiple => "write_property_multiple",
+            _ => return Ok(()),
+        };
+        let mut decoded = request.decoded_request.clone();
+        let Some(fields) = decoded.as_object_mut() else {
+            return Err("bacnet_command_authority_invalid_write_payload".to_owned());
+        };
+        fields.insert("service".to_owned(), Value::String(service_name.to_owned()));
+        let service_request: BacnetServerServiceRequest =
+            serde_json::from_value(decoded)
+                .map_err(|_| "bacnet_command_authority_invalid_write_payload".to_owned())?;
+        service_request
+            .validate_bounds()
+            .map_err(|_| "bacnet_command_authority_write_bounds_rejected".to_owned())?;
+
+        let writes: Vec<(BacnetObjectId, u32, Option<u32>, avic_engineering_core::bacnet_server_contract::BacnetServerValue, u8)> =
+            match service_request {
+                BacnetServerServiceRequest::WriteProperty {
+                    object,
+                    property_id,
+                    array_index,
+                    value,
+                    priority,
+                } => vec![(object, property_id, array_index, value, priority.unwrap_or(16))],
+                BacnetServerServiceRequest::WritePropertyMultiple { writes } => writes
+                    .into_iter()
+                    .map(|write| (
+                        write.object,
+                        write.property_id,
+                        write.array_index,
+                        write.value,
+                        write.priority.unwrap_or(16),
+                    ))
+                    .collect(),
+                _ => return Err("bacnet_command_authority_service_mismatch".to_owned()),
+            };
+
+        for (object_id, property_id, array_index, value, priority) in writes {
+            if !(1..=16).contains(&priority) || array_index.is_some() {
+                return Err("bacnet_command_authority_priority_or_array_denied".to_owned());
+            }
+            let exported = self.device.export_table
+                .get(object_id)
+                .map_err(|_| "bacnet_command_authority_export_object_missing".to_owned())?;
+            if exported.point.station_id != runtime.station_id()
+                || exported.point.generation != runtime.generation()
+                || exported.point.point_id.trim().is_empty()
+            {
+                return Err("bacnet_command_authority_point_binding_mismatch".to_owned());
+            }
+            let point = runtime
+                .bacnet_point_command_snapshot(
+                    &exported.point.point_id,
+                    now_ns,
+                    5_000_000_000,
+                )
+                .ok_or_else(|| "bacnet_command_authority_point_snapshot_unavailable".to_owned())?;
+            if point.station_id != runtime.station_id()
+                || point.generation != runtime.generation()
+                || point.point_id != exported.point.point_id
+                || !point.matches_bacnet_target(
+                    u64::from(point.proxy.device_instance),
+                    u64::from(object_id.object_type),
+                    u64::from(object_id.instance),
+                    u64::from(property_id),
+                    u64::from(priority),
+                )
+                || !point.contract.writable
+                || !point.contract.quality_good
+                || !point.contract.fresh
+                || !point.contract.interlocks_permissive
+            {
+                return Err("bacnet_command_authority_point_contract_denied".to_owned());
+            }
+
+            let operation = if matches!(
+                value,
+                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Null
+            ) {
+                "relinquish"
+            } else {
+                "write"
+            };
+            let snapshot = authority.admission_snapshot_for_principal(
+                &principal.principal_id,
+                &exported.point.point_id,
+                operation,
+                now_ns,
+            );
+            let lease = snapshot.lease.ok_or_else(|| {
+                "bacnet_command_authority_lease_missing_or_expired".to_owned()
+            })?;
+            if snapshot.generation != runtime.generation()
+                || snapshot.fencing_epoch != binding.epoch()
+                || lease.principal_id != principal.principal_id
+                || lease.station_id != runtime.station_id()
+                || lease.generation != runtime.generation()
+                || lease.fencing_epoch != binding.epoch()
+                || lease.expires_at_ns <= now_ns
+                || !lease.point_scope.contains(&exported.point.point_id)
+                || !lease.operations.contains(operation)
+                || (operation == "write" && !lease.allowed_bacnet_priorities.contains(&priority))
+                || snapshot.owner.is_some()
+            {
+                return Err("bacnet_command_authority_lease_scope_or_owner_denied".to_owned());
+            }
+        }
+        Ok(())
     }
 }
 
