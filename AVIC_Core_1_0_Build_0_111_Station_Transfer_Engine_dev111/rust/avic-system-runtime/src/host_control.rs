@@ -572,6 +572,11 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_poll_drain_not_implemented")
     }
 
+    /// Return a temporarily undispatchable PollList to the Station DIBS queue.
+    fn requeue_bacnet_poll_list(&self, _list: NiagaraPollList) -> Result<(), &'static str> {
+        Err("station_runtime_bacnet_poll_requeue_not_implemented")
+    }
+
     /// Registration is atomic: Err guarantees that no lane was installed.
     fn register_worker_lane(
         &self,
