@@ -3121,7 +3121,7 @@ impl StationRuntime {
         self.station_command_ownership.as_ref().is_some_and(|registry| {
             registry.matches_fence(generation, fencing_epoch)
                 && match operation {
-                    "write" => registry.ready(),
+                    "write" => registry.ready_for_operator_write(),
                     "relinquish" => registry.has_source(
                         crate::station_command_ownership::StationCommandSource::Operator
                     ),
