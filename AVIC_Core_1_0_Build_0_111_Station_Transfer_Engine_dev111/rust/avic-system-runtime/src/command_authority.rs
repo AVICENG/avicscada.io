@@ -65,6 +65,25 @@ impl CommandAuthorityStore{
    owner:self.owners.get(point).cloned(),
   }
  }
+ /// Resolve a lease only when exactly one active grant matches the authenticated
+ /// principal and point. Ambiguous grants deliberately produce no lease.
+ pub fn admission_snapshot_for_principal(&self,principal:&str,point:&str,now:u64)->CommandAuthoritySnapshot {
+  let mut matches=self.leases.values().filter(|lease|
+   lease.principal_id==principal
+    && lease.point_scope.contains(point)
+    && lease.operations.contains("write")
+    && lease.generation==self.generation
+    && lease.fencing_epoch==self.epoch
+    && lease.expires_at_ns>now
+  );
+  let lease=matches.next().cloned().filter(|_|matches.next().is_none());
+  CommandAuthoritySnapshot {
+   generation:self.generation,
+   fencing_epoch:self.epoch,
+   lease,
+   owner:self.owners.get(point).cloned(),
+  }
+ }
  pub fn owner(&self,p:&str)->Option<&PointCommandOwner>{self.owners.get(p)}pub fn fencing_epoch(&self)->u64{self.epoch}pub fn generation(&self)->u64{self.generation}
 }
 impl Drop for CommandAuthorityStore{fn drop(&mut self){let _=FileExt::unlock(&self.file);}}
@@ -88,4 +107,34 @@ fn admission_snapshot_is_owner_consistent_and_hides_expired_lease() {
 
     let expired = store.admission_snapshot("l1", "pt1", 50);
     assert!(expired.lease.is_none());
-}#[test]fn restart_invalidates_old_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let e;{let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();e=s.fencing_epoch();s.grant(lease(e),1, |_|Ok(())).unwrap();}let s=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert!(s.fencing_epoch()>e);assert!(s.active_lease("l1",2).is_none());}#[test]fn audit_failure_denies_grant(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let l=lease(s.fencing_epoch());assert_eq!(s.grant(l,1, |_|Err(())),Err(AuthorityError::AuditRejected));assert!(s.active_lease("l1",2).is_none());}}
+}#[test]
+fn principal_admission_snapshot_requires_one_unambiguous_active_write_lease() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ let epoch=s.fencing_epoch();
+ let mut first=lease(epoch);
+ first.expires_at_ns=100;
+ s.grant(first.clone(),1, |_|Ok(())).unwrap();
+
+ let unique=s.admission_snapshot_for_principal("p1","pt1",50);
+ assert_eq!(unique.lease,Some(first.clone()));
+ assert_eq!(unique.generation,2);
+ assert_eq!(unique.fencing_epoch,epoch);
+
+ let mut second=first;
+ second.lease_id="l2".into();
+ s.grant(second,2, |_|Ok(())).unwrap();
+ let ambiguous=s.admission_snapshot_for_principal("p1","pt1",50);
+ assert!(ambiguous.lease.is_none());
+ assert_eq!(ambiguous.generation,2);
+ assert_eq!(ambiguous.fencing_epoch,epoch);
+
+ let wrong_principal=s.admission_snapshot_for_principal("other","pt1",50);
+ assert!(wrong_principal.lease.is_none());
+ let wrong_point=s.admission_snapshot_for_principal("p1","pt2",50);
+ assert!(wrong_point.lease.is_none());
+ let expired=s.admission_snapshot_for_principal("p1","pt1",100);
+ assert!(expired.lease.is_none());
+}
+#[test]fn restart_invalidates_old_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let e;{let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();e=s.fencing_epoch();s.grant(lease(e),1, |_|Ok(())).unwrap();}let s=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert!(s.fencing_epoch()>e);assert!(s.active_lease("l1",2).is_none());}#[test]fn audit_failure_denies_grant(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let l=lease(s.fencing_epoch());assert_eq!(s.grant(l,1, |_|Err(())),Err(AuthorityError::AuditRejected));assert!(s.active_lease("l1",2).is_none());}}
