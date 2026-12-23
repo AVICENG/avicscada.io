@@ -62,6 +62,7 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 
 #define MAX_FRAME (1024u * 1024u)
 #define MAX_VALUE_BYTES 4096u
+static int monotonic_milliseconds(uint64_t *value);
 
 /* Monotonic per-process sequence for independently completed BACnet readbacks.
  * Worker identity + Station generation fence the sequence across restarts. */
