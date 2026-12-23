@@ -1456,6 +1456,7 @@ impl BacnetServerRuntimeDispatcher {
             outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
         };
         if self.durable_point_write_commit.is_none()
+            || self.durable_point_write_replay_lookup.is_none()
             || request.rpc_id.len() > 60
             || self.pending_point_writes.contains_key(&request.rpc_id)
         {
@@ -1506,12 +1507,43 @@ impl BacnetServerRuntimeDispatcher {
         let Some(event) = events.first() else {
             return BacnetServerRpcDispatch::Complete(abort());
         };
+        let Some(command_id) =
+            stable_bacnet_server_write_command_id(request, &principal, now_ns)
+        else {
+            return BacnetServerRpcDispatch::Complete(abort());
+        };
+        let replay_result = match self.durable_point_write_replay_lookup.as_mut() {
+            Some(lookup) => lookup(&command_id, request, &principal, event),
+            None => return BacnetServerRpcDispatch::Complete(abort()),
+        };
+        match replay_result {
+            Ok(Some((device, record))) => {
+                let Some(encoded_ack) = bacnet_write_audit_ack_value(&device, &record) else {
+                    return BacnetServerRpcDispatch::Complete(abort());
+                };
+                self.device = device;
+                return BacnetServerRpcDispatch::Complete(BacnetServerRpcResponse {
+                    schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+                    rpc_id: request.rpc_id.clone(),
+                    invoke_id: request.invoke_id,
+                    service: request.service,
+                    station_generation: request.station_generation,
+                    worker_epoch: request.worker_epoch,
+                    outcome: BacnetServerRpcOutcome::Ack {
+                        encoded_value: encoded_ack,
+                    },
+                });
+            }
+            Ok(None) => {}
+            Err(_) => return BacnetServerRpcDispatch::Complete(abort()),
+        }
         let Some(host_request) = host_bacnet_point_write_request(
             runtime,
             binding,
             request,
             &principal,
             event,
+            &command_id,
             now_ns,
         ) else {
             return BacnetServerRpcDispatch::Complete(abort());
@@ -1538,6 +1570,7 @@ impl BacnetServerRuntimeDispatcher {
         self.pending_point_writes.insert(
             request.rpc_id.clone(),
             PendingPointWriteCommit {
+                command_id,
                 request: request.clone(),
                 principal,
                 candidate,
@@ -2633,6 +2666,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             return abort();
         };
         let committed_device = match commit(
+            &pending.command_id,
             &pending.request,
             &pending.principal,
             &pending.candidate,
