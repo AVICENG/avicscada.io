@@ -434,6 +434,7 @@ impl BacnetServerRuntimeDispatcher {
         Clock: Fn() -> u64 + Send + Sync + 'static,
     {
         let registry = store.shared_registry();
+        let registry_for_resolve = Arc::clone(&registry);
         let store_guard = Arc::clone(&store);
         let now_for_resolve = Arc::new(now_ms);
         let clock_for_resolve = Arc::clone(&now_for_resolve);
@@ -442,7 +443,7 @@ impl BacnetServerRuntimeDispatcher {
             move |request, binding| {
                 let _store_lock_lifetime = &store_guard;
                 let now = clock_for_resolve();
-                let guard = registry
+                let guard = registry_for_resolve
                     .read()
                     .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
                 guard
