@@ -4143,17 +4143,17 @@ mod tests {
             .unwrap();
 
         assert!(station
-            .tick_fbd_scheduled(start + Duration::from_millis(9), 100)
+            .tick_fbd_scheduled(start + Duration::from_millis(9), 100, 100)
             .unwrap()
             .is_none());
         let tick = station
-            .tick_fbd_scheduled(start + Duration::from_millis(45), 200)
+            .tick_fbd_scheduled(start + Duration::from_millis(45), 200, 200)
             .unwrap()
             .unwrap();
         assert_eq!(tick.0, 3);
         assert_eq!(tick.1.tick_sequence, 1);
         assert!(station
-            .tick_fbd_scheduled(start + Duration::from_millis(45), 300)
+            .tick_fbd_scheduled(start + Duration::from_millis(45), 300, 300)
             .unwrap()
             .is_none());
         assert_eq!(
@@ -4212,7 +4212,7 @@ mod tests {
             )
             .unwrap();
         let result = station
-            .tick_fbd_scheduled(start + Duration::from_millis(10), 200)
+            .tick_fbd_scheduled(start + Duration::from_millis(10), 200, 200)
             .unwrap()
             .unwrap()
             .1;
@@ -4589,7 +4589,7 @@ mod tests {
                     .receive_timestamp_ns
             )
         );
-        runtime.execute_fbd_tick(1_000).unwrap();
+        runtime.execute_fbd_tick(1_000, 1_000).unwrap();
         let output = runtime.point_snapshot("logic.inverted").unwrap();
         assert_eq!(output.value, Value::Bool(false));
         assert_eq!(output.quality, PointQuality::Good);
@@ -4611,7 +4611,7 @@ mod tests {
                 lost,
             )
             .unwrap();
-        runtime.execute_fbd_tick(1_100).unwrap();
+        runtime.execute_fbd_tick(1_100, 1_100).unwrap();
         let output = runtime.point_snapshot("logic.inverted").unwrap();
         assert_eq!(output.value, Value::Null);
         assert_eq!(output.quality, PointQuality::CommLost);
