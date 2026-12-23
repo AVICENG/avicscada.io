@@ -81,6 +81,9 @@ impl std::error::Error for InstanceTableError {}
 
 /// In-memory projection only; full recovery requires HostGenerationLedger v3.
 #[derive(Clone, Debug, PartialEq)]
+/// Fully signed BACnet PollList target resolved from one active Station manifest.
+pub type ResolvedBacnetPollTarget = (String, String, String, String, String, Vec<Value>);
+
 pub struct ProvisionedManifestState {
     /// Resolver-minted identity retained across Provision → staged Start.
     pub verified_identity: crate::host_control::VerifiedStationArtifactIdentity,
@@ -797,7 +800,7 @@ impl HostInstanceTable {
         &self,
         device_instance: u64,
         point_ids: &[String],
-    ) -> Result<Option<(String, String, String, String, String, Vec<Value>)>, &'static str> {
+    ) -> Result<Option<ResolvedBacnetPollTarget>, &'static str> {
         if device_instance > 4_194_302 || point_ids.is_empty() || point_ids.len() > 128 {
             return Err("bacnet_poll_list_invalid");
         }
