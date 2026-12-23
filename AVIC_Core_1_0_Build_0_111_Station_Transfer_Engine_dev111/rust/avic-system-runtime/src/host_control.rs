@@ -575,6 +575,15 @@ impl DataPlaneEndpointManager for HostPlatformEndpointAdapter {
 /// Narrow adapter over the single Station Runtime owner. No mutable Runtime or
 /// WorkerIngressHub reference is exposed to Host Control.
 pub trait StationRuntimeControlClient: Send + Sync {
+    /// Read a bounded, owner-consistent page of explicitly selected Points.
+    /// The caller validates station identity and Generation before publishing it.
+    fn point_snapshot_page(
+        &self,
+        _point_ids: Vec<String>,
+    ) -> Result<crate::station_control_service::StationPointSnapshotBatch, &'static str> {
+        Err("station_runtime_point_snapshot_not_implemented")
+    }
+
     /// Obtain the signed ProxyExt and live Point contract from the sole Station
     /// owner. Callers must provide trusted monotonic time, an explicit freshness
     /// bound and an interlock decision; missing policy/evidence must fail closed.
@@ -1873,6 +1882,10 @@ pub(crate) fn host_control_success_response_bytes(
 pub enum HostControlOperation {
     Ping,
     ListWorkers,
+    StationPointSnapshotPage {
+        station_id: String,
+        point_ids: Vec<String>,
+    },
     StationWorkerInventory {
         installation_id: String,
         project_id: String,
@@ -4233,6 +4246,45 @@ impl HostControlRequest {
             .ok_or(HostControlError::InvalidPayload)?;
 
         let operation = match operation {
+            "station_point_snapshot_page"
+                if (version == HOST_CONTROL_VERSION || version == HOST_CONTROL_MUTATION_VERSION)
+                    && payload.len() == 2
+                    && payload.contains_key("station_id")
+                    && payload.contains_key("point_ids") =>
+            {
+                let station_id = payload
+                    .get("station_id")
+                    .and_then(Value::as_str)
+                    .filter(|value| {
+                        !value.trim().is_empty()
+                            && value.len() <= 128
+                            && value.bytes().all(|byte| byte.is_ascii_graphic())
+                    })
+                    .ok_or(HostControlError::InvalidPayload)?
+                    .to_owned();
+                let values = payload
+                    .get("point_ids")
+                    .and_then(Value::as_array)
+                    .filter(|values| !values.is_empty() && values.len() <= 4096)
+                    .ok_or(HostControlError::InvalidPayload)?;
+                let mut point_ids = Vec::with_capacity(values.len());
+                let mut unique = std::collections::BTreeSet::new();
+                for value in values {
+                    let point_id = value
+                        .as_str()
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 256
+                                && !value.bytes().any(|byte| byte.is_ascii_control())
+                        })
+                        .ok_or(HostControlError::InvalidPayload)?;
+                    if !unique.insert(point_id) {
+                        return Err(HostControlError::InvalidPayload);
+                    }
+                    point_ids.push(point_id.to_owned());
+                }
+                HostControlOperation::StationPointSnapshotPage { station_id, point_ids }
+            }
             "ping" | "list_workers"
                 if payload.is_empty()
                     && (version == HOST_CONTROL_VERSION
@@ -6353,6 +6405,35 @@ impl HostControlRequest {
         let request_id = self.request_id;
         let version = self.version;
         let result: Result<Value, &'static str> = match self.operation {
+            HostControlOperation::StationPointSnapshotPage { station_id, point_ids } => {
+                match provisioning_deps {
+                    Some(deps) => match deps.runtime_client.point_snapshot_page(point_ids) {
+                        Ok(snapshot) if snapshot.station_id == station_id => {
+                            let runtime_state = match snapshot.runtime_state {
+                                crate::station_runtime::StationRuntimeState::Prepared => "prepared",
+                                crate::station_runtime::StationRuntimeState::Running => "running",
+                                crate::station_runtime::StationRuntimeState::Stopped => "stopped",
+                                crate::station_runtime::StationRuntimeState::Faulted => "faulted",
+                            };
+                            let points = snapshot.points.into_iter().map(|point| {
+                                serde_json::json!({
+                                    "point_id": point.point_id,
+                                    "value": point.value,
+                                })
+                            }).collect::<Vec<_>>();
+                            Ok(serde_json::json!({
+                                "station_id": snapshot.station_id,
+                                "generation": snapshot.generation,
+                                "runtime_state": runtime_state,
+                                "points": points,
+                            }))
+                        }
+                        Ok(_) => Err("station_runtime_identity_mismatch"),
+                        Err(_) => Err("station_runtime_point_snapshot_failed"),
+                    },
+                    None => Err("station_runtime_control_unavailable"),
+                }
+            }
             HostControlOperation::Ping => Ok(serde_json::json!({
                 "service": HOST_CONTROL_CONTRACT,
                 "api_version": version,
