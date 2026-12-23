@@ -56,7 +56,7 @@ pub struct BacnetNotificationRecipient {
 }
 
 impl BacnetNotificationRecipient {
-    fn validate(&self) -> Result<(), BacnetEventError> {
+    pub fn validate(&self) -> Result<(), BacnetEventError> {
         if self.device_instance > BACNET_MAX_OBJECT_INSTANCE
             || self.valid_days_mask == 0
             || self.valid_days_mask & !0x7f != 0
@@ -173,7 +173,7 @@ pub enum BacnetEventParameters {
 }
 
 impl BacnetEventParameters {
-    fn validate_for(&self, event_type: BacnetEventType) -> Result<(), BacnetEventError> {
+    pub fn validate_for(&self, event_type: BacnetEventType) -> Result<(), BacnetEventError> {
         let valid = match (event_type, self) {
             (BacnetEventType::ChangeOfValue, Self::ChangeOfValue { increment }) => {
                 increment.is_finite() && *increment >= 0.0
