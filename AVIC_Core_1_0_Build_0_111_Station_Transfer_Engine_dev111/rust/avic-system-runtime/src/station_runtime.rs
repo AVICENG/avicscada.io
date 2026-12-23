@@ -4730,7 +4730,7 @@ mod tests {
         let frame = ControlEnvelope {
             message_type: ControlMessageType::StationRpcRequest,
             message_id: rpc.request_id,
-            correlation_id: [0; 16],
+            correlation_id: rpc.request_id,
             control_revision: context.control_revision,
             sequence: rpc.sequence,
             deadline_monotonic_ns: rpc.deadline_monotonic_ns,
