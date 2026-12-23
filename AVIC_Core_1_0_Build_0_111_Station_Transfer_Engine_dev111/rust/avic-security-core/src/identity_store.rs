@@ -7,12 +7,14 @@
 //! endpoints and applies a bounded in-process account-keyed failure throttle.
 
 use crate::{
+    audit::{AuditChain, AuditError, AuditEvent},
     identity::{hash_password, PasswordHashRecord},
     rbac::{role_permissions, Scope},
 };
 use fs2::FileExt;
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -22,6 +24,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use subtle::ConstantTimeEq;
 
@@ -31,6 +34,7 @@ const MAX_DATABASE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_USERS: usize = 100_000;
 const MAX_ROLE_ASSIGNMENTS: usize = 500_000;
 const MAX_SESSIONS: usize = 500_000;
+const MAX_AUDIT_OUTBOX_EVENTS: usize = 10_000;
 const MAX_IDENTIFIER_BYTES: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +116,10 @@ struct IdentityDatabase {
     role_assignments: BTreeMap<String, RoleAssignment>,
     #[serde(default)]
     sessions: BTreeMap<String, SessionRecord>,
+    // Added compatibly to schema v1: old databases deserialize this as empty.
+    // Role grants remain ineffective while their event is still in this map.
+    #[serde(default)]
+    audit_outbox: BTreeMap<String, AuditEvent>,
 }
 
 impl Default for IdentityDatabase {
@@ -122,6 +130,7 @@ impl Default for IdentityDatabase {
             users: BTreeMap::new(),
             role_assignments: BTreeMap::new(),
             sessions: BTreeMap::new(),
+            audit_outbox: BTreeMap::new(),
         }
     }
 }
@@ -143,6 +152,7 @@ pub enum IdentityStoreError {
     BootstrapAlreadyCompleted,
     RevisionExhausted,
     PasswordHash,
+    Audit(AuditError),
 }
 
 impl fmt::Display for IdentityStoreError {
@@ -169,11 +179,18 @@ impl fmt::Display for IdentityStoreError {
             }
             Self::RevisionExhausted => formatter.write_str("identity database revision exhausted"),
             Self::PasswordHash => formatter.write_str("stored password hash is invalid"),
+            Self::Audit(error) => write!(formatter, "identity audit outbox delivery failed: {error}"),
         }
     }
 }
 
 impl Error for IdentityStoreError {}
+
+impl From<AuditError> for IdentityStoreError {
+    fn from(error: AuditError) -> Self {
+        Self::Audit(error)
+    }
+}
 
 impl From<std::io::Error> for IdentityStoreError {
     fn from(error: std::io::Error) -> Self {
@@ -603,9 +620,14 @@ impl IdentityStore {
         if database.role_assignments.len() >= MAX_ROLE_ASSIGNMENTS {
             return Err(IdentityStoreError::InvalidField("role_assignment_capacity"));
         }
+        if database.audit_outbox.len() >= MAX_AUDIT_OUTBOX_EVENTS {
+            return Err(IdentityStoreError::InvalidField("audit_outbox_capacity"));
+        }
+        let event = role_assignment_audit_event(&current_actor.user_id, &assignment);
         database
             .role_assignments
             .insert(assignment.assignment_id.clone(), assignment);
+        database.audit_outbox.insert(event.event_id.clone(), event);
         self.commit_unlocked(database)
     }
 
@@ -627,7 +649,12 @@ impl IdentityStore {
             .get(assignment_id)
             .ok_or(IdentityStoreError::AssignmentNotFound)?;
         require_role_assignment_authority(&current_actor, assignment)?;
+        if database.audit_outbox.len() >= MAX_AUDIT_OUTBOX_EVENTS {
+            return Err(IdentityStoreError::InvalidField("audit_outbox_capacity"));
+        }
+        let event = role_revocation_audit_event(&current_actor.user_id, assignment);
         database.role_assignments.remove(assignment_id);
+        database.audit_outbox.insert(event.event_id.clone(), event);
         self.commit_unlocked(database)
     }
 
@@ -895,6 +922,30 @@ impl IdentityStore {
         Ok(revoked)
     }
 
+    /// Deliver role-mutation audit events idempotently, then acknowledge them
+    /// in the same identity database. A crash between append and acknowledgement
+    /// safely retries because AuditChain::append is idempotent by event_id.
+    pub fn flush_audit_outbox(&self, audit: &AuditChain) -> Result<usize, IdentityStoreError> {
+        let _lock = StoreLock::acquire(&self.path)?;
+        let mut database = self.load_unlocked()?;
+        if database.audit_outbox.is_empty() {
+            return Ok(0);
+        }
+        let pending: Vec<AuditEvent> = database.audit_outbox.values().cloned().collect();
+        for event in &pending {
+            audit.append(event.clone())?;
+        }
+        let delivered = pending.len();
+        database.audit_outbox.clear();
+        self.commit_unlocked(database)?;
+        Ok(delivered)
+    }
+
+    pub fn pending_audit_outbox_len(&self) -> Result<usize, IdentityStoreError> {
+        let _lock = StoreLock::acquire(&self.path)?;
+        Ok(self.load_unlocked()?.audit_outbox.len())
+    }
+
     pub fn role_assignments_for_user(
         &self,
         user_id: &str,
@@ -978,6 +1029,7 @@ fn validate_database(database: &IdentityDatabase) -> Result<(), IdentityStoreErr
     if database.users.len() > MAX_USERS
         || database.role_assignments.len() > MAX_ROLE_ASSIGNMENTS
         || database.sessions.len() > MAX_SESSIONS
+        || database.audit_outbox.len() > MAX_AUDIT_OUTBOX_EVENTS
     {
         return Err(IdentityStoreError::Corrupt("record capacity exceeded"));
     }
@@ -1009,6 +1061,11 @@ fn validate_database(database: &IdentityDatabase) -> Result<(), IdentityStoreErr
             return Err(IdentityStoreError::Corrupt(
                 "invalid role assignment reference",
             ));
+        }
+    }
+    for (key, event) in &database.audit_outbox {
+        if key != &event.event_id || event.action != "role.assign" && event.action != "role.revoke" {
+            return Err(IdentityStoreError::Corrupt("invalid audit outbox event"));
         }
     }
     for (key, session) in &database.sessions {
@@ -1076,6 +1133,51 @@ fn validate_assignment(assignment: &RoleAssignment) -> Result<(), IdentityStoreE
     }
 }
 
+fn role_assignment_audit_event(actor_id: &str, assignment: &RoleAssignment) -> AuditEvent {
+    AuditEvent {
+        event_id: format!("role-assigned:{}", assignment.assignment_id),
+        occurred_at: assignment.assigned_at.clone(),
+        actor_id: actor_id.to_owned(),
+        action: "role.assign".to_owned(),
+        resource_type: "role_assignment".to_owned(),
+        resource_id: assignment.assignment_id.clone(),
+        outcome: "success".to_owned(),
+        details: json!({
+            "user_id": assignment.user_id,
+            "role_id": assignment.role_id,
+            "scope": assignment.scope,
+            "installation_id": assignment.installation_id,
+            "project_id": assignment.project_id,
+            "station_id": assignment.station_id
+        }),
+    }
+}
+
+fn role_revocation_audit_event(actor_id: &str, assignment: &RoleAssignment) -> AuditEvent {
+    let occurred_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+        .to_string();
+    AuditEvent {
+        event_id: format!("role-revoked:{}", assignment.assignment_id),
+        occurred_at,
+        actor_id: actor_id.to_owned(),
+        action: "role.revoke".to_owned(),
+        resource_type: "role_assignment".to_owned(),
+        resource_id: assignment.assignment_id.clone(),
+        outcome: "success".to_owned(),
+        details: json!({
+            "user_id": assignment.user_id,
+            "role_id": assignment.role_id,
+            "scope": assignment.scope,
+            "installation_id": assignment.installation_id,
+            "project_id": assignment.project_id,
+            "station_id": assignment.station_id
+        }),
+    }
+}
+
 fn principal_from_database(
     database: &IdentityDatabase,
     user_id: &str,
@@ -1092,7 +1194,10 @@ fn principal_from_database(
     for assignment in database
         .role_assignments
         .values()
-        .filter(|item| item.user_id == user_id)
+        .filter(|item| {
+            item.user_id == user_id
+                && !database.audit_outbox.contains_key(&format!("role-assigned:{}", item.assignment_id))
+        })
     {
         for permission_id in role_permissions(&assignment.role_id) {
             grants.push(ScopedPermissionGrant {
