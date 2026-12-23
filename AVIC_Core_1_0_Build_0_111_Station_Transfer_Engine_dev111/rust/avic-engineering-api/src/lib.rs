@@ -6529,6 +6529,9 @@ mod tests {
             writer.file.write_all(b"{torn-tail").unwrap();
             writer.file.sync_all().unwrap();
             FileExt::unlock(&writer.file).unwrap();
+            // Close the Windows file handle before reopening the archive; an
+            // unlocked byte-range lock still leaves the original handle live.
+            drop(writer);
         }
         let writer = StationHistorySampleWriter::open(&path, identity).unwrap();
         assert_eq!(writer.last_publication_event_id(), 501);
