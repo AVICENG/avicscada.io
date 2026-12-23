@@ -3083,7 +3083,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
 
     /* Each reservation produces one independently-read Priority_Array slot.
      * Echo its unique reservation sequence as the readback correlation sequence. */
-    json_t *result = json_pack("{s:s,s:I,s:I,s:I,s:i,s:i,s:i,s:i,s:b,s:o,s:o,s:s}",
+    json_t *result = json_pack("{s:s,s:I,s:I,s:I,s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:o,s:s}",
         "command_id", strval(payload, "command_id"),
         "reservation_sequence", (json_int_t)reservation_sequence,
         "readback_sequence", (json_int_t)reservation_sequence,
