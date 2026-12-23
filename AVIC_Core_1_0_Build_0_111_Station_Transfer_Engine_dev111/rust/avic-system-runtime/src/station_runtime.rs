@@ -2343,6 +2343,36 @@ mod tests {
     }
 
     #[test]
+    fn point_publication_wal_recovers_events_after_runtime_restart() {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!("avic-point-runtime-recovery-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let ledger_path = directory.join("command-ledger.log");
+        let make_point = |sequence, value| PointValue {
+            value: Value::from(value), quality: PointQuality::Good,
+            source_timestamp_ns: Some(sequence * 10), receive_timestamp_ns: sequence * 10 + 1,
+            server_timestamp_ns: sequence * 10 + 2, source_id: "worker-test".into(),
+            generation: 1, sequence, status_flags: 0, schema_version: POINT_VALUE_SCHEMA_VERSION,
+        };
+        {
+            let mut runtime = StationRuntime::new("station-history-wal", 1).unwrap();
+            runtime.attach_command_ledger(&ledger_path).unwrap();
+            runtime.start().unwrap();
+            runtime.publish_point("zone.temperature", make_point(1, 20)).unwrap();
+            runtime.publish_point("zone.temperature", make_point(2, 21)).unwrap();
+            runtime.publish_point("zone.temperature", make_point(3, 22)).unwrap();
+        }
+        {
+            let mut recovered = StationRuntime::new("station-history-wal", 1).unwrap();
+            recovered.attach_command_ledger(&ledger_path).unwrap();
+            let events = recovered.point_publications_since(0, 10).unwrap();
+            assert_eq!(events.iter().map(|event| event.point.sequence).collect::<Vec<_>>(), vec![1, 2, 3]);
+            assert_eq!(events.iter().map(|event| event.point.value.as_i64().unwrap()).collect::<Vec<_>>(), vec![20, 21, 22]);
+        }
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn station_cov_journal_recovers_subscription_baseline_and_in_flight_delivery() {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
