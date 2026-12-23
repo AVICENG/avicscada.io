@@ -507,6 +507,7 @@ pub fn serve_authenticated_control_stream_until<S: Read + Write>(
     // to the Supervisor. If registration fails, the peer never receives a
     // successful Confirm and no control frame can be admitted.
     let expected_context = session_key.context().clone();
+    let transport_session_id = expected_context.session_id.clone();
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err(io::Error::new(
@@ -527,7 +528,6 @@ pub fn serve_authenticated_control_stream_until<S: Read + Write>(
                 "Station Runtime refused session registration",
             )
         })?;
-    let transport_session_id = expected_context.session_id.clone();
     let request_result = (|| -> io::Result<Option<Vec<u8>>> {
         write_handshake_frame(
             stream,
