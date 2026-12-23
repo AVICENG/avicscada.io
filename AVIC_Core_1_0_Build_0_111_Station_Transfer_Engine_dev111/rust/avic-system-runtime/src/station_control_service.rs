@@ -23,8 +23,8 @@ use crate::driver_admission::DriverAdmissionApproval;
 use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{
-    PointValue, RuntimeControlError, RuntimeControlOutcome, StationCovError, StationRuntime,
-    StationRuntimeState,
+    PointPublicationEvent, PointValue, RuntimeControlError, RuntimeControlOutcome, StationCovError,
+    StationRuntime, StationRuntimeState,
 };
 use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
@@ -201,6 +201,11 @@ enum Command {
     PointSnapshots {
         point_ids: Vec<String>,
         response: SyncSender<StationPointSnapshotBatch>,
+    },
+    PointPublicationsSince {
+        after_event_id: u64,
+        limit: usize,
+        response: SyncSender<Option<Vec<PointPublicationEvent>>>,
     },
     QueueBacnetPollNow {
         list: NiagaraPollList,
@@ -584,6 +589,7 @@ pub enum StationDataPlaneError {
     Stopped,
     Timeout,
     SnapshotIdentityChanged,
+    PublicationCursorExpired,
     NoActiveBinding,
     ProcessIdentityMismatch,
     BindingRevokeFailed,
@@ -1237,6 +1243,27 @@ impl StationRuntimeControlClient {
         response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
     }
 
+    /// Read every accepted Point publication after an exclusive Runtime event cursor.
+    /// None means the bounded owner journal overflowed and the consumer must reconcile.
+    pub fn point_publications_since(
+        &self,
+        after_event_id: u64,
+        limit: usize,
+        timeout: Duration,
+    ) -> Result<Vec<PointPublicationEvent>, StationDataPlaneError> {
+        if limit == 0 || limit > 4096 || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::PointPublicationsSince {
+            after_event_id,
+            limit,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+            .ok_or(StationDataPlaneError::PublicationCursorExpired)
+    }
+
     /// Read one bounded page across multiple owner-consistent batches.
     ///
     /// Each individual owner turn is capped at MAX_POINT_SNAPSHOT_BATCH.
@@ -1837,6 +1864,13 @@ fn run_owner(
                     deployment_identity: runtime.deployment_identity().cloned(),
                     points,
                 });
+            }
+            Command::PointPublicationsSince {
+                after_event_id,
+                limit,
+                response,
+            } => {
+                let _ = response.send(runtime.point_publications_since(after_event_id, limit));
             }
             Command::Reserve {
                 frame,
