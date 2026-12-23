@@ -107,7 +107,10 @@ fn print_help() {
     println!(
         "AVIC Runtime Host\n\
          Required: --config PATH --config-sha256 HEX --state-dir PATH --runtime-dir PATH --installation-id ID\n\
-         Linux:    --core-uid UID --core-gid GID\n\
+         Linux: --station-bootstrap PATH --deployment-key-id ID --deployment-public-key-hex HEX\n\
+         --trust-root PATH --manifest-key-ids ID[,ID] --admission-catalog PATH\n\
+         --admission-key-id ID --admission-public-key-hex HEX --scan-period-ms N\n\
+         --execution-budget-ms N --lease-duration-ms N --core-uid UID --core-gid GID\n\
          Windows:  --host-sid SID --core-sid SID\n\
          Host Control v1 is read-only; v2 is DriverInstance-scoped. Linux requires a signed Station bootstrap and admission catalog for provisioning; Windows provisioning composition is not yet available."
     );
@@ -457,7 +460,7 @@ fn read_service_file(path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
     let file = options.open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file()
-        || metadata.uid() != unsafe { libc::geteuid() }
+        || (metadata.uid() != unsafe { libc::geteuid() } && metadata.uid() != 0)
         || metadata.mode() & 0o022 != 0
         || metadata.len() > max_bytes as u64
     {
