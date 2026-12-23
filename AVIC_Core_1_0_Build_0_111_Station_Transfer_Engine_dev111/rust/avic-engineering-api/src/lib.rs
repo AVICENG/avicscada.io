@@ -4199,7 +4199,11 @@ fn start_station_history_recovery_service(state: ApiState, store: TransactionalE
                     }
                 }
 
-                for descriptor in manager.histories().values().filter(|item| item.enabled && item.generation == manager.generation) {
+                for descriptor in manager
+                    .histories()
+                    .values()
+                    .filter(|item| item.enabled && item.generation == manager.generation)
+                {
                     let path = station_history_archive_path(
                         &store.root_dir(),
                         &key,
