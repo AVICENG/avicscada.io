@@ -2139,7 +2139,6 @@ pub enum HostControlOperation {
         installation_id: String,
         project_id: String,
         station_id: String,
-        driver_instance_id: String,
         session_token: String,
         lease_id: String,
         point_id: String,
@@ -2791,7 +2790,7 @@ fn bacnet_lease_audit_callback(
         audit.append(AuditEvent {
             event_id, occurred_at: format!("unix-seconds:{now}"), actor_id,
             action: action.to_owned(), resource_type: "bacnet_command_lease".to_owned(),
-            resource_id: lease.lease_id.clone(), outcome: "accepted".to_owned(), details,
+            resource_id: lease.lease_id.clone(), outcome: "authorized".to_owned(), details,
         }).map(|_| ()).map_err(|_| ())
     })
 }
@@ -2815,7 +2814,7 @@ fn bacnet_lease_revoke_audit_callback(
             event_id, occurred_at: format!("unix-seconds:{now}"), actor_id,
             action: "bacnet.lease.revoke".to_owned(),
             resource_type: "bacnet_command_lease".to_owned(), resource_id: revoked_id.to_owned(),
-            outcome: "accepted".to_owned(),
+            outcome: "authorized".to_owned(),
             details: serde_json::json!({"station_id":station_id,"point_id":point_id,"lease_id":revoked_id}),
         }).map(|_| ()).map_err(|_| ())
     })
@@ -2874,6 +2873,7 @@ fn run_grant_bacnet_command_lease(
     let first_point = point_ids.first().ok_or("bacnet_lease_point_scope_empty")?;
     let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, first_point, "write", now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
+    if snapshot.lease.is_some() { return Err("bacnet_lease_already_active_for_point"); }
     let expires_at_ns = now_ns.checked_add(duration_ms.saturating_mul(1_000_000))
         .ok_or("bacnet_lease_expiry_overflow")?;
     let digest = Sha256::digest(request_id.as_bytes());
@@ -2919,18 +2919,11 @@ fn run_renew_bacnet_command_lease(
 }
 
 fn run_revoke_bacnet_command_lease(
-    table: &HostInstanceTable, deps: &HostControlProvisioningDeps, request_id: &str,
-    installation_id: &str, project_id: &str, station_id: &str, driver_instance_id: &str,
+    deps: &HostControlProvisioningDeps, request_id: &str,
+    installation_id: &str, project_id: &str, station_id: &str,
     session_token: &str, lease_id: &str, point_id: &str,
 ) -> Result<Value, &'static str> {
     let principal_id = authenticate_bacnet_lease_operator(deps, session_token, installation_id, project_id, station_id)?;
-    let record = table.get(installation_id, project_id, station_id, driver_instance_id)
-        .ok_or("driver_instance_not_registered")?;
-    if record.state != HostInstanceState::Active { return Err("driver_instance_not_active"); }
-    let manifest = record.provisioned_manifest.as_ref().ok_or("driver_instance_manifest_not_provisioned")?;
-    if !manifest.point_ids.iter().any(|candidate| candidate == point_id) {
-        return Err("bacnet_lease_point_outside_station_artifact");
-    }
     let now_ns = station_now_ns(deps)?;
     let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, point_id, "write", now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
@@ -5358,8 +5351,8 @@ impl HostControlRequest {
                 }
             }
             "revoke_bacnet_command_lease" if version == HOST_CONTROL_MUTATION_VERSION
-                && payload.len() == 7
-                && ["installation_id","project_id","station_id","driver_instance_id","session_token","lease_id","point_id"]
+                && payload.len() == 6
+                && ["installation_id","project_id","station_id","session_token","lease_id","point_id"]
                     .iter().all(|key| payload.contains_key(*key)) =>
             {
                 let identifier = |key: &str| payload.get(key).and_then(Value::as_str)
@@ -5369,8 +5362,8 @@ impl HostControlRequest {
                 if session_token.len() != 64 || !session_token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(HostControlError::InvalidPayload); }
                 HostControlOperation::RevokeBacnetCommandLease {
                     installation_id: identifier("installation_id")?, project_id: identifier("project_id")?,
-                    station_id: identifier("station_id")?, driver_instance_id: identifier("driver_instance_id")?,
-                    session_token, lease_id: identifier("lease_id")?, point_id: identifier("point_id")?,
+                    station_id: identifier("station_id")?, session_token,
+                    lease_id: identifier("lease_id")?, point_id: identifier("point_id")?,
                 }
             }
             "write_bacnet_point"
@@ -7414,13 +7407,12 @@ impl HostControlRequest {
                 } else { Err("durable_instance_state_unavailable") }
             }
             HostControlOperation::RevokeBacnetCommandLease {
-                installation_id, project_id, station_id, driver_instance_id, session_token,
-                lease_id, point_id,
+                installation_id, project_id, station_id, session_token, lease_id, point_id,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION { Err("unsupported_version") }
-                else if let (Some((table, _)), Some(deps)) = (instance_state.as_ref(), provisioning_deps) {
-                    run_revoke_bacnet_command_lease(table, deps, &request_id, &installation_id, &project_id,
-                        &station_id, &driver_instance_id, &session_token, &lease_id, &point_id)
+                else if let Some(deps) = provisioning_deps {
+                    run_revoke_bacnet_command_lease(deps, &request_id, &installation_id, &project_id,
+                        &station_id, &session_token, &lease_id, &point_id)
                 } else { Err("durable_instance_state_unavailable") }
             }
             HostControlOperation::WriteBacnetPoint {
@@ -11102,5 +11094,43 @@ mod bacnet_write_readback_tests {
             &json!(27.5),
             &json!("27.5")
         ));
+    }
+}
+
+#[cfg(test)]
+mod bacnet_command_lease_request_tests {
+    use super::{HostControlOperation, HostControlRequest, HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION};
+    use serde_json::json;
+
+    #[test]
+    fn lease_grant_requires_station_scope_and_valid_priorities() {
+        let request = json!({
+            "contract": HOST_CONTROL_CONTRACT, "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "lease-grant-01", "operation": "grant_bacnet_command_lease",
+            "payload": {
+                "installation_id":"install-1","project_id":"project-1","station_id":"station-1",
+                "driver_instance_id":"bacnet-driver-1","session_token":"a".repeat(64),
+                "point_ids":["point-1","point-2"],"allowed_priorities":[8,16],"duration_ms":60000
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
+        assert!(matches!(parsed.operation, HostControlOperation::GrantBacnetCommandLease { duration_ms: 60000, .. }));
+        let mut invalid = request;
+        invalid["payload"]["allowed_priorities"] = json!([0,17]);
+        assert!(HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()).is_err());
+    }
+
+    #[test]
+    fn lease_revoke_does_not_depend_on_live_worker_registration() {
+        let request = json!({
+            "contract": HOST_CONTROL_CONTRACT, "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "lease-revoke-01", "operation": "revoke_bacnet_command_lease",
+            "payload": {
+                "installation_id":"install-1","project_id":"project-1","station_id":"station-1",
+                "session_token":"b".repeat(64),"lease_id":"lease-1","point_id":"point-1"
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
+        assert!(matches!(parsed.operation, HostControlOperation::RevokeBacnetCommandLease { .. }));
     }
 }
