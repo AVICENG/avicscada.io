@@ -74,6 +74,22 @@ pub struct HostControlPendingRequest {
 }
 
 impl HostControlPendingRequest {
+    /// Poll completion without blocking an owner/event-loop thread.
+    /// A missing result means the Host request is still in flight; it is never
+    /// interpreted as success and does not consume the pending handle.
+    pub fn try_wait(&self) -> io::Result<Option<Vec<u8>>> {
+        match self.receiver.try_recv() {
+            Ok(result) => result
+                .map(Some)
+                .map_err(|error| io::Error::other(format!("{error:?}"))),
+            Err(mpsc::TryRecvError::Empty) => Ok(None),
+            Err(mpsc::TryRecvError::Disconnected) => Err(io::Error::new(
+                io::ErrorKind::ConnectionAborted,
+                "Host Control dispatcher stopped",
+            )),
+        }
+    }
+
     pub fn wait(self, timeout: Duration) -> io::Result<Vec<u8>> {
         self.receiver
             .recv_timeout(timeout)
@@ -1190,6 +1206,27 @@ mod tests {
         let response: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(response["ok"], true);
         runtime.shutdown().unwrap();
+    }
+
+    #[test]
+    fn pending_try_wait_is_nonblocking_and_reports_only_real_completion() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let pending = HostControlPendingRequest { receiver };
+
+        assert!(pending.try_wait().unwrap().is_none());
+
+        sender.send(Ok(b"host-result".to_vec())).unwrap();
+        assert_eq!(pending.try_wait().unwrap(), Some(b"host-result".to_vec()));
+    }
+
+    #[test]
+    fn pending_try_wait_reports_dispatcher_disconnect() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let pending = HostControlPendingRequest { receiver };
+        drop(sender);
+
+        let error = pending.try_wait().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
     }
 
     #[test]
