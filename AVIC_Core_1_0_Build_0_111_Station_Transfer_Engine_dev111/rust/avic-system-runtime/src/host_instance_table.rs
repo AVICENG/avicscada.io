@@ -792,7 +792,7 @@ impl HostInstanceTable {
     ) -> Result<Option<(String, String, String, String, String, Vec<Value>)>, &'static str> {
         if device_instance > 4_194_302
             || point_ids.is_empty()
-            || point_ids.len() > 256
+            || point_ids.len() > 128
         {
             return Err("bacnet_poll_list_invalid");
         }
@@ -805,7 +805,7 @@ impl HostInstanceTable {
 
         let mut resolved = None;
         for (key, record) in &self.current {
-            if record.state != HostInstanceState::Active {
+            if record.state != HostInstanceState::Active || record.active_session.is_none() {
                 continue;
             }
             let Some(manifest) = record.provisioned_manifest.as_ref() else {
