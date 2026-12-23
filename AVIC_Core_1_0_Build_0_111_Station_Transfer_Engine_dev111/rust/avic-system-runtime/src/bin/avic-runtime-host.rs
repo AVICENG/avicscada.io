@@ -439,7 +439,8 @@ fn build_linux_station_provisioning(
         runtime_uds_config,
         shutdown,
         host_config,
-        Box::new(admission_authority),
+        Box::new(admission_authority.clone()),
+        admission_authority,
     )
 }
 
