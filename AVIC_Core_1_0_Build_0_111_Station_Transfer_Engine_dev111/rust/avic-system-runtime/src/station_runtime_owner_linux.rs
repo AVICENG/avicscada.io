@@ -331,7 +331,7 @@ impl LinuxStationRuntimeOwner {
     }
 
     fn start_inner(
-        runtime: StationRuntime,
+        mut runtime: StationRuntime,
         clock: StationMonotonicClock,
         config: StationControlUdsConfig,
         shutdown: Arc<AtomicBool>,
