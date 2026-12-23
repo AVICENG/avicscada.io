@@ -454,6 +454,14 @@ fn build_linux_station_provisioning(
                     format!("BACnet Server lifecycle audit recovery failed: {error:?}"),
                 )
             })?;
+        engineering_store
+            .load_bacnet_server_write_audit(&station_id)
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Server WriteProperty audit recovery failed: {error:?}"),
+                )
+            })?;
         let device = engineering_store
             .load_bacnet_server_projection(&station_id)
             .map_err(|error| {
