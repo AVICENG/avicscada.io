@@ -15,7 +15,7 @@ use crate::station_manifest_set::{
 };
 use crate::fbd_runtime::{FbdExecutionEngine, MAX_FBD_BLOCKS_PER_TICK};
 use crate::station_deployment_identity::StationDeploymentIdentity;
-use crate::station_runtime::{StationFbdError, StationRuntime};
+use crate::station_runtime::StationRuntime;
 use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
@@ -136,8 +136,8 @@ impl VerifiedStationRuntimeDeployment {
 
         let payload = &self.station_artifact.payload;
         if self.identity.station_artifact_id() != Some(self.station_artifact.artifact_id.as_str())
-            || self.identity.project_id() != payload.project_id
-            || self.identity.station_id() != payload.station_id
+            || self.identity.project_id() != payload.project_id.as_str()
+            || self.identity.station_id() != payload.station_id.as_str()
             || self.identity.generation() != payload.deployment_generation
         {
             return Err(StationRuntimeBootstrapError::ArtifactIdentityMismatch);
@@ -163,22 +163,21 @@ impl VerifiedStationRuntimeDeployment {
             .map_err(|_| StationRuntimeBootstrapError::FbdInstallRejected)?;
 
         for binding in &payload.bindings {
-            let bound = if runtime
-                .fbd_engine_has_external_input(&binding.block_id)
-            {
-                binding.port_id == "OUT"
-                    && runtime
-                        .bind_fbd_input(&binding.point_id, &binding.block_id)
-                        .is_ok()
-            } else {
-                runtime
+            // Input bindings target the OUT port of a typed external-input
+            // block. Other bindings must resolve to a real compiled output port.
+            // A failed input bind has no side effect, so it is safe to try the
+            // output mapping next.
+            let bound = (binding.port_id == "OUT"
+                && runtime
+                    .bind_fbd_input(&binding.point_id, &binding.block_id)
+                    .is_ok())
+                || runtime
                     .bind_fbd_output(
                         &binding.point_id,
                         &binding.block_id,
                         &binding.port_id,
                     )
-                    .is_ok()
-            };
+                    .is_ok();
             if !bound {
                 return Err(StationRuntimeBootstrapError::FbdBindingRejected);
             }
