@@ -13,7 +13,9 @@ use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_STREAM_LENGTH_PREFIX_BYTES,
 };
-use crate::session_auth::{SessionContext, SessionKeyMaterial, SessionReplayGuard, VerifiedSession};
+use crate::session_auth::{
+    SessionContext, SessionKeyMaterial, SessionReplayGuard, VerifiedSession,
+};
 use crate::session_handshake::{
     HandshakeChallenge, HandshakeConfirm, HandshakeFinish, HandshakeHello, RuntimeHandshake,
     SupervisorHandshake, MAX_HANDSHAKE_FRAME_BYTES,
