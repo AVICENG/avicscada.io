@@ -505,6 +505,9 @@ static int expect_station_rpc_value(
         && strcmp(json_string_value(json_object_get(converted, "kind")), expected_kind) == 0
         && (expect_content
             ? json_object_get(converted, "value") != NULL
+                && json_equal(
+                    json_object_get(decoded, "value"),
+                    json_object_get(converted, "value"))
             : json_object_get(converted, "value") == NULL)
         && json_object_get(converted, "raw_hex") == NULL;
     if (!ok)
