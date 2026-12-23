@@ -706,15 +706,6 @@ impl WorkerUdsEndpoint {
                 reply[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
                 validate_worker_frame(&reply)?;
                 self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
-                response_cache.insert(header.sequence, (header.correlation_id, payload.clone()));
-                while response_cache.len() > MAX_CACHED_APP_RESPONSES {
-                    if let Some(oldest_sequence) = response_cache.keys().next().copied() {
-                        response_cache.remove(&oldest_sequence);
-                    } else {
-                        break;
-                    }
-                }
-                drop(response_cache);
                 stream.set_write_timeout(Some(self.io_timeout))?;
                 stream.write_all(&reply)?;
                 Ok((peer, header, 1))
@@ -811,6 +802,15 @@ impl WorkerUdsEndpoint {
                 reply[WORKER_HEADER_SIZE..].copy_from_slice(&payload);
                 validate_worker_frame(&reply)?;
                 self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
+                response_cache.insert(header.sequence, (header.correlation_id, payload.clone()));
+                while response_cache.len() > MAX_CACHED_APP_RESPONSES {
+                    if let Some(oldest_sequence) = response_cache.keys().next().copied() {
+                        response_cache.remove(&oldest_sequence);
+                    } else {
+                        break;
+                    }
+                }
+                drop(response_cache);
                 stream.set_write_timeout(Some(self.io_timeout))?;
                 stream.write_all(&reply)?;
                 Ok((peer, header, 1))
