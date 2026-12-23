@@ -1859,6 +1859,43 @@ mod tests {
     }
 
     #[test]
+    fn station_interlocks_are_signed_validated_station_configuration() {
+        let mut document = fixture();
+        let station = &mut document.stations[0];
+        let mut target = station.points[0].clone();
+        target.id = "supply_fan_enable".into();
+        target.name = "Supply Fan Enable".into();
+        target.direction = PointDirection::Output;
+        target.access = PointAccess::ReadWrite;
+        target.bacnet_proxy.as_mut().unwrap().object_instance = 2;
+        station.points.push(target);
+        station.interlocks.push(StationInterlock {
+            id: "supply_fan_safety".into(),
+            target_point_id: "supply_fan_enable".into(),
+            max_age_ms: 500,
+            conditions: vec![StationInterlockCondition {
+                point_id: "point-virtual".into(),
+                expected: true,
+            }],
+        });
+        validate_station_document(&document).unwrap();
+
+        let mut invalid = document.clone();
+        invalid.stations[0].interlocks[0].conditions[0].point_id = "missing-safety-input".into();
+        assert!(matches!(
+            validate_station_document(&invalid),
+            Err(StationModelError::InvalidInterlock(_))
+        ));
+
+        let mut invalid_age = document;
+        invalid_age.stations[0].interlocks[0].max_age_ms = 60_001;
+        assert!(matches!(
+            validate_station_document(&invalid_age),
+            Err(StationModelError::InvalidInterlock(_))
+        ));
+    }
+
+    #[test]
     fn canonical_bacnet_server_creator_objects_validate_and_keep_station_links() {
         let mut document = fixture();
         let station = &mut document.stations[0];
