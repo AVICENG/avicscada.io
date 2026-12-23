@@ -16,7 +16,9 @@ use crate::point_dependency_index::{
     StationFbdCompileError,
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
-use crate::station_history_manager::{StationHistoryDescriptor, StationHistoryManager, STATION_HISTORY_SCHEMA_VERSION};
+use crate::station_history_manager::{
+    StationHistoryDescriptor, StationHistoryManager, STATION_HISTORY_SCHEMA_VERSION,
+};
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
     validate_station_write, BacnetCalendar, BacnetCalendarOrigin, BacnetProxyExt, BacnetSchedule,
@@ -1525,13 +1527,17 @@ impl TransactionalEngineeringStore {
         let trend_log_dependencies: Vec<(u32, u32, Vec<String>)> = station
             .bacnet_trend_logs
             .iter()
-            .map(|trend_log| (
-                trend_log.device_instance,
-                trend_log.object_instance,
-                trend_log.histories.iter()
-                    .map(|history| history.history_id.clone())
-                    .collect(),
-            ))
+            .map(|trend_log| {
+                (
+                    trend_log.device_instance,
+                    trend_log.object_instance,
+                    trend_log
+                        .histories
+                        .iter()
+                        .map(|history| history.history_id.clone())
+                        .collect(),
+                )
+            })
             .collect();
         let project_id = document.project_id.clone();
         let application_id = document.application_id.clone();
@@ -1555,27 +1561,39 @@ impl TransactionalEngineeringStore {
         let history_resource_id = format!("station-history.{}", hex_id(station_id));
         let mut history_manager = match current.resources.get(&history_resource_id) {
             Some(resource) => serde_json::from_slice::<StationHistoryManager>(&resource.bytes)
-                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?,
-            None => StationHistoryManager::new(station_id, expected_station_generation)
-                .map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(format!(
-                    "cannot initialize Station History Manager: {error:?}"
-                )))?,
+                .map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })?,
+            None => StationHistoryManager::new(station_id, expected_station_generation).map_err(
+                |error| {
+                    EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                        "cannot initialize Station History Manager: {error:?}"
+                    ))
+                },
+            )?,
         };
         if history_manager.station_id != station_id
             || history_manager.schema_version != STATION_HISTORY_SCHEMA_VERSION
         {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
-                "Station History Manager identity or schema mismatch during BACnet lifecycle".into(),
+                "Station History Manager identity or schema mismatch during BACnet lifecycle"
+                    .into(),
             ));
         }
-        history_manager.advance_generation(expected_station_generation, next_generation)
-            .map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(format!(
-                "Station History Manager generation fence failed: {error:?}"
-            )))?;
-        history_manager.synchronize_trend_logs(&trend_log_dependencies)
-            .map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(format!(
-                "Station TrendLog History dependency validation failed: {error:?}"
-            )))?;
+        history_manager
+            .advance_generation(expected_station_generation, next_generation)
+            .map_err(|error| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                    "Station History Manager generation fence failed: {error:?}"
+                ))
+            })?;
+        history_manager
+            .synchronize_trend_logs(&trend_log_dependencies)
+            .map_err(|error| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                    "Station TrendLog History dependency validation failed: {error:?}"
+                ))
+            })?;
         let history_bytes = serde_json::to_vec(&history_manager)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         resources.push(ResourceSnapshot {
@@ -1696,15 +1714,23 @@ impl TransactionalEngineeringStore {
                 "Station History Manager Station ID is empty".into(),
             ));
         }
-        let manifest = self.inner.load_current()
+        let manifest = self
+            .inner
+            .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Station History Manager requires a committed Station snapshot".into(),
-            ))?;
-        let metadata_resource = manifest.resources.get("metadata")
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station History Manager requires a committed Station snapshot".into(),
+                )
+            })?;
+        let metadata_resource = manifest
+            .resources
+            .get("metadata")
             .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
-        let metadata: EngineeringSnapshotMetadata = serde_json::from_slice(&metadata_resource.bytes)
-            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        let metadata: EngineeringSnapshotMetadata =
+            serde_json::from_slice(&metadata_resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
         if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION || metadata.actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "invalid snapshot metadata while loading Station History Manager".into(),
@@ -1712,10 +1738,13 @@ impl TransactionalEngineeringStore {
         }
         let resource_id = format!("station-history.{}", hex_id(station_id));
         let Some(resource) = manifest.resources.get(&resource_id) else {
-            return StationHistoryManager::new(station_id, metadata.station_generation)
-                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(
-                    format!("cannot initialize Station History Manager: {error:?}")
-                ));
+            return StationHistoryManager::new(station_id, metadata.station_generation).map_err(
+                |error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(format!(
+                        "cannot initialize Station History Manager: {error:?}"
+                    ))
+                },
+            );
         };
         let manager: StationHistoryManager = serde_json::from_slice(&resource.bytes)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
@@ -1747,11 +1776,15 @@ impl TransactionalEngineeringStore {
                 "invalid Station History Manager identity or schema".into(),
             ));
         }
-        let current = self.inner.load_current()
+        let current = self
+            .inner
+            .load_current()
             .map_err(EngineeringSnapshotStoreError::Transaction)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Station History Manager commit requires an existing Station snapshot".into(),
-            ))?;
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station History Manager commit requires an existing Station snapshot".into(),
+                )
+            })?;
         if current.transaction_id != expected_parent_transaction {
             return Err(EngineeringSnapshotStoreError::Transaction(
                 TransactionStoreError::Conflict {
@@ -1760,10 +1793,14 @@ impl TransactionalEngineeringStore {
                 },
             ));
         }
-        let metadata_resource = current.resources.get("metadata")
+        let metadata_resource = current
+            .resources
+            .get("metadata")
             .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
-        let metadata: EngineeringSnapshotMetadata = serde_json::from_slice(&metadata_resource.bytes)
-            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        let metadata: EngineeringSnapshotMetadata =
+            serde_json::from_slice(&metadata_resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
         if manager.generation != metadata.station_generation {
             return Err(EngineeringSnapshotStoreError::StationGenerationConflict {
                 expected: metadata.station_generation,
@@ -1782,7 +1819,9 @@ impl TransactionalEngineeringStore {
             ));
         }
         let resource_id = format!("station-history.{}", hex_id(&manager.station_id));
-        let mut resources: Vec<ResourceSnapshot> = current.resources.values()
+        let mut resources: Vec<ResourceSnapshot> = current
+            .resources
+            .values()
             .filter(|resource| resource.resource_id != resource_id)
             .cloned()
             .collect();
@@ -1791,9 +1830,11 @@ impl TransactionalEngineeringStore {
             revision: manager.generation.max(1),
             bytes: encoded,
         });
-        self.inner.commit(transaction_id, Some(expected_parent_transaction), resources)
+        self.inner
+            .commit(transaction_id, Some(expected_parent_transaction), resources)
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
-        self.inner.load_transaction(transaction_id)
+        self.inner
+            .load_transaction(transaction_id)
             .map_err(EngineeringSnapshotStoreError::Transaction)
     }
 
@@ -1810,7 +1851,8 @@ impl TransactionalEngineeringStore {
         history_id: &str,
         point_id: &str,
         registry: &BlockTypeRegistry,
-    ) -> Result<(TransactionManifest, StationHistoryDescriptor), EngineeringSnapshotStoreError> {
+    ) -> Result<(TransactionManifest, StationHistoryDescriptor), EngineeringSnapshotStoreError>
+    {
         if transaction_id.trim().is_empty()
             || expected_parent_transaction.trim().is_empty()
             || station_id.trim().is_empty()
@@ -1821,10 +1863,12 @@ impl TransactionalEngineeringStore {
                 "Station History creation identity is incomplete".into(),
             ));
         }
-        let (current_transaction, snapshot, _actor) = self.load_current(registry)?
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Station History creation requires a committed Station".into(),
-            ))?;
+        let (current_transaction, snapshot, _actor) =
+            self.load_current(registry)?.ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "Station History creation requires a committed Station".into(),
+                )
+            })?;
         if current_transaction != expected_parent_transaction {
             return Err(EngineeringSnapshotStoreError::Transaction(
                 TransactionStoreError::Conflict {
@@ -1833,7 +1877,9 @@ impl TransactionalEngineeringStore {
                 },
             ));
         }
-        let station_exists = snapshot.stations.iter()
+        let station_exists = snapshot
+            .stations
+            .iter()
             .flat_map(|document| document.stations.iter())
             .any(|station| station.id == station_id);
         if !station_exists {
@@ -1841,7 +1887,9 @@ impl TransactionalEngineeringStore {
                 "Station History target Station does not exist in the committed snapshot".into(),
             ));
         }
-        let point_exists = snapshot.stations.iter()
+        let point_exists = snapshot
+            .stations
+            .iter()
             .flat_map(|document| document.stations.iter())
             .find(|station| station.id == station_id)
             .is_some_and(|station| station.points.iter().any(|point| point.id == point_id));
@@ -1850,10 +1898,9 @@ impl TransactionalEngineeringStore {
                 "Station History target Point does not belong to the target Station".into(),
             ));
         }
-        let generation = self.load_current_station_generation()?
-            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                "Station generation is missing".into(),
-            ))?;
+        let generation = self.load_current_station_generation()?.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("Station generation is missing".into())
+        })?;
         let mut manager = self.load_station_history_manager(station_id)?;
         if manager.generation != generation {
             return Err(EngineeringSnapshotStoreError::StationGenerationConflict {
@@ -1868,10 +1915,11 @@ impl TransactionalEngineeringStore {
             revision: 1,
             enabled: true,
         };
-        manager.register(descriptor.clone())
-            .map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(
-                format!("Station History registration rejected: {error:?}")
-            ))?;
+        manager.register(descriptor.clone()).map_err(|error| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "Station History registration rejected: {error:?}"
+            ))
+        })?;
         let manifest = self.commit_station_history_manager(
             transaction_id,
             expected_parent_transaction,
