@@ -285,8 +285,18 @@ static void handler_write_property_rust(
     decoded.array_index = BACNET_ARRAY_ALL;
     decoded.priority = BACNET_NO_PRIORITY;
     decoded_length = wp_decode_service_request(service_request, service_length, &decoded);
-    if (decoded_length <= 0
-        || (unsigned)decoded_length != (unsigned)service_length
+    if (decoded_length <= 0) {
+        if (decoded.error_code != ERROR_CODE_SUCCESS) {
+            response_length = bacerror_encode_apdu(response_apdu,
+                service_data->invoke_id, SERVICE_CONFIRMED_WRITE_PROPERTY,
+                decoded.error_class, decoded.error_code);
+        } else {
+            response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+                ABORT_REASON_OTHER, true);
+        }
+        goto send;
+    }
+    if ((unsigned)decoded_length != (unsigned)service_length
         || decoded.application_data_len <= 0
         || (unsigned)decoded.application_data_len > MAX_APDU) {
         response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
