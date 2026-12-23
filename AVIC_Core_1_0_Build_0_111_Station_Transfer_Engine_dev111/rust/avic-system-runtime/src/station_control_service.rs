@@ -2250,6 +2250,42 @@ impl StationRuntimeControlService {
                 "Station Runtime must be running before control service startup",
             ));
         }
+        // Bind the command-source registry to the exact durable authority
+        // epoch before the owner thread starts. The only physical command
+        // ingress currently wired end-to-end is authenticated Operator Host
+        // Control; Schedule/FBD/Safety/Remote/Internal sources remain disabled
+        // until their own trusted adapters register them.
+        if let Some(authority) = command_authority.as_ref() {
+            if authority.generation() != runtime.generation() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Station command authority generation does not match Runtime",
+                ));
+            }
+            runtime
+                .install_station_command_ownership(authority.fencing_epoch())
+                .map_err(|error| io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("Station command-source registry initialization failed: {error:?}"),
+                ))?;
+            if runtime
+                .station_command_source_priority(
+                    crate::station_command_ownership::StationCommandSource::Operator,
+                    "*",
+                )
+                .is_err()
+            {
+                runtime
+                    .register_station_command_source(
+                        crate::station_command_ownership::StationCommandSource::Operator,
+                        "*".to_owned(),
+                    )
+                    .map_err(|error| io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("Station Operator source registration failed: {error:?}"),
+                    ))?;
+            }
+        }
         let ingress = WorkerIngressHub::new(DEFAULT_WORKER_INGRESS_LIMITS).map_err(|error| {
             io::Error::other(format!("Worker ingress initialization failed: {error:?}"))
         })?;
