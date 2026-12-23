@@ -769,6 +769,53 @@ impl StationRuntime {
         Ok(result)
     }
 
+    /// Attach a trusted Station-owned Point publication WAL. This may also be
+    /// called by a Runtime endpoint that receives an already-running Station;
+    /// the in-memory tail is first committed before the WAL becomes authoritative.
+    pub fn attach_point_publication_journal(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<(), RuntimeCommandLedgerError> {
+        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running)
+            || self.point_publication_store.is_some()
+        {
+            return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
+        }
+        let existing_events = self.point_publications.clone();
+        let (mut store, recovered) = PointPublicationJournalStore::open(&path, &self.station_id)
+            .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+        let recovered_last = store.last_event_id();
+        let mut events = VecDeque::new();
+        for payload in recovered.into_iter().rev().take(POINT_PUBLICATION_JOURNAL_CAPACITY).collect::<Vec<_>>().into_iter().rev() {
+            let point: PointValue = serde_json::from_value(payload.point)
+                .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+            events.push_back(PointPublicationEvent { event_id: payload.event_id, point_id: payload.point_id, point });
+        }
+        let mut last_event_id = recovered_last;
+        for event in existing_events {
+            if event.event_id > last_event_id {
+                let payload = PointPublicationWalPayload {
+                    event_id: event.event_id,
+                    point_id: event.point_id.clone(),
+                    point: event.point.clone(),
+                };
+                store.append(&payload).map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+                last_event_id = event.event_id;
+                events.push_back(event);
+            }
+        }
+        while events.len() > POINT_PUBLICATION_JOURNAL_CAPACITY { events.pop_front(); }
+        self.point_publication_sequence = self.point_publication_sequence.max(last_event_id);
+        self.point_publication_start_cursor = if last_event_id == 0 {
+            self.point_publication_sequence
+        } else {
+            0
+        };
+        self.point_publications = events;
+        self.point_publication_store = Some(store);
+        Ok(())
+    }
+
     /// Attach the durable command ledger before activation. The path must be
     /// supplied by trusted Host configuration, never by an API request.
     pub fn attach_command_ledger(
