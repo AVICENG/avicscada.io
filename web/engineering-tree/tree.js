@@ -270,16 +270,21 @@ async function discoverBacnetPointFromManager(managerNode,context,object) {
   state.bacnetPointDiscoverResults.set(bacnetLearnBranchKey(managerNode,object),{context,object,result});
   /* Niagara doDiscover() obtains one BFacets set and attaches it to every
    * BDiscoveryPoint whose PropertyInfo.facetControl is not "no". */
+  let facetsError=null;
   try {
     await runBacnetPointManagerAction(managerNode,context,object,"facets");
   } catch(error) {
-    if(!isAbortError(error)) {
-      setStatus("BACnet Point Discover завершён; Facets не получены: "+error.message);
-    }
+    if(isAbortError(error)) throw error;
+    facetsError=error;
   }
   if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
-  setStatus("BACnet Point Discover завершён · свойств: "
-    +String(result.worker?.result?.properties?.length||0),true);
+  const propertyCount=String(result.worker?.result?.properties?.length||0);
+  if(facetsError) {
+    setStatus("BACnet Point Discover: свойства получены ("+propertyCount
+      +"), Facets не получены: "+facetsError.message);
+  } else {
+    setStatus("BACnet Point Discover завершён · свойств: "+propertyCount,true);
+  }
 }
 async function runBacnetPointManagerAction(managerNode,context,object,action) {
   const endpoint=action==="facets" ? "facets" : "priority-array/check";
