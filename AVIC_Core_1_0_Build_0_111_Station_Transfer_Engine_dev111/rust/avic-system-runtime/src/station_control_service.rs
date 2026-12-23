@@ -345,6 +345,12 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map_err(|_| "station_runtime_bacnet_poll_drain_failed")
     }
 
+    fn requeue_bacnet_poll_list(&self, list: NiagaraPollList) -> Result<(), &'static str> {
+        self.client
+            .queue_bacnet_poll_now(list, self.timeout)
+            .map_err(|_| "station_runtime_bacnet_poll_requeue_failed")
+    }
+
     fn register_worker_lane(
         &self,
         approval: DriverAdmissionApproval,
