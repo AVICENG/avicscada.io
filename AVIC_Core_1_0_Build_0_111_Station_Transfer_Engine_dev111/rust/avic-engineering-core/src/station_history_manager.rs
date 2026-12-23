@@ -44,7 +44,7 @@ pub struct StationHistoryManager {
     pub generation: u64,
     histories: BTreeMap<String, StationHistoryDescriptor>,
     #[serde(default)]
-    trend_log_bindings: BTreeMap<u32, BTreeSet<String>>,
+    trend_log_bindings: BTreeMap<u64, BTreeSet<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,12 +146,12 @@ impl StationHistoryManager {
     pub fn attach_trend_log(&mut self, object_instance: u32, history_ids: &[String]) -> Result<Vec<BacnetHistoryBinding>, StationHistoryError> {
         if self.trend_log_bindings.contains_key(&object_instance) { return Err(StationHistoryError::DuplicateTrendLog); }
         let bindings = self.resolve_bindings(history_ids)?;
-        self.trend_log_bindings.insert(object_instance, history_ids.iter().cloned().collect());
+        self.trend_log_bindings.insert(u64::from(object_instance), history_ids.iter().cloned().collect());
         Ok(bindings)
     }
 
     pub fn detach_trend_log(&mut self, object_instance: u32) -> Result<(), StationHistoryError> {
-        self.trend_log_bindings.remove(&object_instance).map(|_| ()).ok_or(StationHistoryError::HistoryNotFound)
+        self.trend_log_bindings.remove(&u64::from(object_instance)).map(|_| ()).ok_or(StationHistoryError::HistoryNotFound)
     }
 
     /// Rebuild the dependency index from the canonical Station TrendLog
