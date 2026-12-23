@@ -93,7 +93,7 @@ const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
 ///
 /// Never construct this value from client-supplied headers, query parameters,
 /// cookies or JSON. The host must validate its signed session/token first.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct EngineeringPrincipal {
     pub subject: String,
     pub scopes: BTreeSet<String>,
@@ -107,6 +107,22 @@ pub struct EngineeringPrincipal {
     /// at the exact resource scope. Legacy constructors remain for trusted
     /// test/deployment adapters and are not used by the persistent authenticator.
     scoped_identity: Option<avic_security_core::identity_store::ScopedPrincipal>,
+    /// Opaque Core bearer token retained only from trusted host authentication middleware.
+    session_token: Option<String>,
+}
+
+impl std::fmt::Debug for EngineeringPrincipal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EngineeringPrincipal")
+            .field("subject", &self.subject)
+            .field("scopes", &self.scopes)
+            .field("installation_ids", &self.installation_ids)
+            .field("project_ids", &self.project_ids)
+            .field("station_grants", &self.station_grants)
+            .field("session_authenticated", &self.session_token.is_some())
+            .finish()
+    }
 }
 
 impl EngineeringPrincipal {
@@ -139,6 +155,7 @@ impl EngineeringPrincipal {
             project_ids: project_ids.into_iter().collect(),
             station_grants: station_grants.into_iter().collect(),
             scoped_identity: None,
+            session_token: None,
         }
     }
 
@@ -161,7 +178,24 @@ impl EngineeringPrincipal {
             project_ids: BTreeSet::new(),
             station_grants: BTreeSet::new(),
             scoped_identity: Some(principal),
+            session_token: None,
         }
+    }
+
+    /// Construct an API principal only after the trusted HTTP host has validated
+    /// the bearer session against IdentityStore. The token is forwarded to Runtime
+    /// Host for independent validation; it is never read from request JSON.
+    pub fn from_authenticated_session(
+        token: impl Into<String>,
+        principal: avic_security_core::identity_store::ScopedPrincipal,
+    ) -> Result<Self, &'static str> {
+        let token = token.into();
+        if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("authenticated_session_token_invalid");
+        }
+        let mut identity = Self::from_scoped_identity_principal(principal);
+        identity.session_token = Some(token);
+        Ok(identity)
     }
 
     fn can_write_point_at(
@@ -5278,7 +5312,7 @@ async fn write_bacnet_point(
     let client = supervisor_entry.client.clone();
     let installation_id = supervisor_entry.installation_id.clone();
     let request_id = next_supervisor_request_id();
-    let principal_id = principal.subject.clone();
+    let session_token = principal.session_token.clone().ok_or(ApiError::Unauthorized)?;
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
@@ -5304,7 +5338,7 @@ async fn write_bacnet_point(
             request_id,
             "write_bacnet_point",
             serde_json::json!({
-                "principal_id": principal_id,
+                "session_token": session_token,
                 "point_id": request.point_id,
                 "device_instance": request.device_instance,
                 "object_type": request.object_type,
