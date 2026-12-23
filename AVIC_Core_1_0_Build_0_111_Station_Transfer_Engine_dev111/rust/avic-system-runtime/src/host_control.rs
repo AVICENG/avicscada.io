@@ -3256,6 +3256,18 @@ fn validate_bacnet_owner_release_snapshot(
 ) -> Result<(), &'static str> {
     let owner = authority.owner.as_ref()
         .ok_or("station_command_authority_owner_missing_after_relinquish")?;
+    if let Some(lease) = authority.lease.as_ref() {
+        if lease.principal_id != principal_id
+            || lease.station_id != station_id
+            || !lease.point_scope.contains(point_id)
+            || !lease.operations.contains("write")
+            || lease.generation != generation
+            || lease.fencing_epoch != fencing_epoch
+            || lease.expires_at_ns <= now_ns
+        {
+            return Err("station_command_authority_release_lease_mismatch");
+        }
+    }
     if authority.generation != generation
         || authority.fencing_epoch != fencing_epoch
         || owner.point_id != point_id
