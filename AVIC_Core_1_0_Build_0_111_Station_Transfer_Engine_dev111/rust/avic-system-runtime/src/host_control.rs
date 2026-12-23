@@ -3366,13 +3366,12 @@ fn run_bacnet_point_write_command_once(
     // in the same monotonic time domain and require semantic equality, including
     // its evaluated interlock result. This prevents an injected/test authority
     // from asserting interlocks_permissive=true.
-    const BACNET_POINT_COMMAND_MAX_AGE_NS: u64 = 5_000_000_000;
     let station_owned_point = deps
         .runtime_client
         .bacnet_point_command_snapshot(
             point_id,
             now_ns,
-            BACNET_POINT_COMMAND_MAX_AGE_NS,
+            crate::station_runtime::BACNET_POINT_COMMAND_MAX_AGE_NS,
         )
         .map_err(|_| "station_runtime_bacnet_command_snapshot_unavailable")?
         .ok_or("station_runtime_bacnet_command_snapshot_missing")?;
