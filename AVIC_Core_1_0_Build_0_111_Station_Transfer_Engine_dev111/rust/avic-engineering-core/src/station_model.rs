@@ -1458,9 +1458,14 @@ pub fn validate_station_document(
                 }
                 let input = station.points.iter().find(|point| point.id == condition.point_id)
                     .ok_or_else(|| StationModelError::InvalidInterlock(rule.id.clone()))?;
+                let trusted_interlock_source = matches!(
+                    (&input.owner, input.direction),
+                    (PointOwner::Physical { .. }, PointDirection::Input)
+                        | (PointOwner::FbdDerived { .. }, PointDirection::Output)
+                );
                 if input.value_type.scalar != ScalarType::Bool
-                    || input.access == PointAccess::WriteOnly
-                    || input.direction == PointDirection::Output && !matches!(&input.owner, PointOwner::FbdDerived { .. })
+                    || input.access != PointAccess::ReadOnly
+                    || !trusted_interlock_source
                 {
                     return Err(StationModelError::InvalidInterlock(rule.id.clone()));
                 }
