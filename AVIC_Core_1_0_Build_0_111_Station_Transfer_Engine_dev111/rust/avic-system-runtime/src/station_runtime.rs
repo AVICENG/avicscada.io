@@ -3112,9 +3112,21 @@ impl StationRuntime {
             .register_source(source, source_id)
     }
 
-    pub fn station_command_sources_ready_for(&self, generation: u64, fencing_epoch: u64) -> bool {
+    pub fn station_command_sources_ready_for_operation(
+        &self,
+        operation: &str,
+        generation: u64,
+        fencing_epoch: u64,
+    ) -> bool {
         self.station_command_ownership.as_ref().is_some_and(|registry| {
-            registry.ready() && registry.matches_fence(generation, fencing_epoch)
+            registry.matches_fence(generation, fencing_epoch)
+                && match operation {
+                    "write" => registry.ready(),
+                    "relinquish" => registry.has_source(
+                        crate::station_command_ownership::StationCommandSource::Operator
+                    ),
+                    _ => false,
+                }
         })
     }
 
