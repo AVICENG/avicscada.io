@@ -204,6 +204,7 @@ enum Command {
         worker_id: String,
         binding: TrustedWorkerIngressBinding,
         items: Vec<WorkerPoint>,
+        received_monotonic_ns: u64,
         response: SyncSender<Result<(), StationDataPlaneError>>,
     },
     DrainTelemetry {
@@ -1221,11 +1222,16 @@ impl StationRuntimeControlClient {
         {
             return Err(StationDataPlaneError::InvalidRequest);
         }
+        let received_monotonic_ns = self.clock.now_ns();
+        if received_monotonic_ns == 0 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
         self.enqueue_command(Command::EnqueueActiveBatch {
             worker_id,
             binding,
             items,
+            received_monotonic_ns,
             response: response_tx,
         })?;
         response_rx
@@ -1997,12 +2003,13 @@ fn run_owner(
                 worker_id,
                 binding,
                 items,
+                received_monotonic_ns,
                 response,
             } => {
                 let result = match runtime.active_worker_ingress_binding(&worker_id, clock.now_ms())
                 {
                     Some(active) if active == binding => ingress
-                        .enqueue_trusted_batch(&binding, items)
+                        .enqueue_trusted_batch(&binding, items, received_monotonic_ns)
                         .map_err(StationDataPlaneError::Ingress),
                     Some(_) => Err(StationDataPlaneError::ProcessIdentityMismatch),
                     None => Err(StationDataPlaneError::NoActiveBinding),
