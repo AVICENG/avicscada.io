@@ -4039,7 +4039,6 @@ async fn create_station_history(
 }
 
 async fn read_station_history_samples(
-    State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
     Extension(command): Extension<Arc<DiscoveryCommandContext>>,
     Path((project_id, application_id, station_id, history_id)): Path<(
@@ -4072,14 +4071,17 @@ async fn read_station_history_samples(
         read_station_history_archive(&path, &identity, limit)
     });
     match time::timeout(READ_TIMEOUT, task).await {
-        Ok(Ok(Ok(records))) => Ok(Json(serde_json::json!({
+        Ok(Ok(Ok(records))) => {
+            let count = records.len();
+            Ok(Json(serde_json::json!({
             "project_id": project_id,
             "application_id": application_id,
             "station_id": station_id,
             "history_id": history_id,
             "records": records,
-            "count": records.len()
-        }))),
+            "count": count
+        })))
+        },
         Ok(Ok(Err(_))) => Err(ApiError::Unavailable),
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
