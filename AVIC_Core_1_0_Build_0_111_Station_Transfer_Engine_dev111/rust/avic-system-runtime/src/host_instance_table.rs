@@ -1424,7 +1424,7 @@ mod tests {
         let identity = set.deployment_identity().unwrap();
         assert_eq!(identity.generation(), 7);
         assert_eq!(identity.manifest_count(), 1);
-        assert_eq!(identity.point_count(), 1);
+        assert_eq!(identity.point_count(), 4);
         assert_eq!(
             set.point_source("ahu.supply_temp").unwrap().source_id,
             "source-a"
@@ -1565,7 +1565,7 @@ mod tests {
                 "project-a",
                 "station-a",
                 "instance-a",
-                test_active_runtime_session(worker_id, 42, session_id),
+                test_active_runtime_session(worker_id, 7, session_id),
             )
             .unwrap();
         table
@@ -1967,7 +1967,12 @@ mod tests {
                     manifest_sha256: "d".repeat(64),
                     source_id: "bacnet-source".into(),
                     point_bindings: point_bindings.clone(),
-                    point_ids: vec!["ahu.supply_temp".into()],
+                    point_ids: vec![
+                        "ahu.supply_temp".into(),
+                        "ahu.schedule_day_2".into(),
+                        "ahu.invalid_array_index_zero".into(),
+                        "ahu.invalid_array_index_sentinel".into(),
+                    ],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
                 },
