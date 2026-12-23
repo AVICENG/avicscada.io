@@ -3764,7 +3764,7 @@ pub mod niagara_point_manager_parity {
     /// index. Classic Workbench PointLearn returns no candidates for that
     /// unindexed array row. Keep the two client contracts distinct.
     pub fn html5_to_types(candidate: &PointLearnCandidate) -> Vec<LearnTargetType> {
-        if candidate.asn_type == -2 && !candidate.array_index.is_some_and(|index| index > 0) {
+        if candidate.asn_type == -2 && candidate.array_index.is_none_or(|index| index == 0) {
             return vec![
                 LearnTargetType::StringPoint,
                 LearnTargetType::StringWritable,
@@ -3831,7 +3831,7 @@ pub mod niagara_point_manager_parity {
         match candidate.asn_type {
             0 | -1 | -3 => return out,
             -2 => {
-                if !candidate.array_index.is_some_and(|index| index > 0) {
+                if candidate.array_index.is_none_or(|index| index == 0) {
                     return out;
                 }
                 match object_type {
