@@ -1,0 +1,253 @@
+//! Durable, Station-scoped storage for BACnet/IP peer grants.
+//!
+//! A replacement snapshot is checksummed and fsynced to a sibling temporary
+//! file before atomic rename. The in-memory registry is published only after
+//! the durable replacement succeeds. The configured path must come from
+//! trusted Host/Station configuration, never from an RPC or Worker request.
+
+use crate::bacnet_peer_registry::{
+    BacnetPeerGrant, BacnetPeerRegistry, BacnetPeerRegistryError,
+};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+
+const MAGIC: &str = "AVIC-BACNET-PEER-REGISTRY";
+const VERSION: u32 = 1;
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_GRANTS: usize = 4096;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapshotPayload {
+    station_id: String,
+    station_generation: u64,
+    grants: Vec<BacnetPeerGrant>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SnapshotEnvelope {
+    magic: String,
+    version: u32,
+    payload: SnapshotPayload,
+    checksum: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BacnetPeerRegistryStoreError {
+    InvalidConfiguration,
+    Io { operation: &'static str, kind: io::ErrorKind },
+    LockUnavailable,
+    NotRegularFile,
+    TooLarge,
+    Corrupt,
+    UnsupportedVersion,
+    StationMismatch,
+    GenerationMismatch,
+    TooManyGrants,
+    Registry(BacnetPeerRegistryError),
+}
+
+impl From<BacnetPeerRegistryError> for BacnetPeerRegistryStoreError {
+    fn from(value: BacnetPeerRegistryError) -> Self { Self::Registry(value) }
+}
+impl std::fmt::Display for BacnetPeerRegistryStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "BACnet peer registry store error: {self:?}")
+    }
+}
+impl std::error::Error for BacnetPeerRegistryStoreError {}
+
+fn ioerr(operation: &'static str, error: io::Error) -> BacnetPeerRegistryStoreError {
+    BacnetPeerRegistryStoreError::Io { operation, kind: error.kind() }
+}
+fn digest<T: Serialize>(value: &T) -> Result<String, BacnetPeerRegistryStoreError> {
+    let bytes = serde_json::to_vec(value).map_err(|_| BacnetPeerRegistryStoreError::Corrupt)?;
+    let mut out = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        use std::fmt::Write as _;
+        let _ = write!(out, "{byte:02x}");
+    }
+    Ok(out)
+}
+fn lock_file(path: &Path) -> Result<File, BacnetPeerRegistryStoreError> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000);
+    }
+    let file = options.open(path).map_err(|e| ioerr("open_lock", e))?;
+    if !file.metadata().map_err(|e| ioerr("lock_metadata", e))?.is_file() {
+        return Err(BacnetPeerRegistryStoreError::NotRegularFile);
+    }
+    FileExt::try_lock_exclusive(&file).map_err(|_| BacnetPeerRegistryStoreError::LockUnavailable)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|e| ioerr("secure_lock", e))?;
+    }
+    Ok(file)
+}
+fn sync_parent(path: &Path) -> Result<(), BacnetPeerRegistryStoreError> {
+    #[cfg(unix)]
+    {
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        File::open(parent).and_then(|f| f.sync_all()).map_err(|e| ioerr("sync_parent", e))?;
+    }
+    #[cfg(windows)]
+    let _ = path;
+    Ok(())
+}
+
+/// Holds the exclusive lock for the registry's lifetime. This prevents two
+/// Host processes from racing revocation/publication for one Station file.
+pub struct BacnetPeerRegistryStore {
+    path: PathBuf,
+    station_id: String,
+    generation: u64,
+    _lock: File,
+    registry: BacnetPeerRegistry,
+}
+
+impl BacnetPeerRegistryStore {
+    pub fn open(
+        path: impl AsRef<Path>, station_id: &str, generation: u64,
+    ) -> Result<Self, BacnetPeerRegistryStoreError> {
+        let path = path.as_ref().to_path_buf();
+        if !path.is_absolute() || station_id.trim().is_empty() || generation == 0 {
+            return Err(BacnetPeerRegistryStoreError::InvalidConfiguration);
+        }
+        let parent = path.parent().ok_or(BacnetPeerRegistryStoreError::InvalidConfiguration)?;
+        fs::create_dir_all(parent).map_err(|e| ioerr("create_parent", e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let metadata = fs::symlink_metadata(parent).map_err(|e| ioerr("inspect_parent", e))?;
+            if !metadata.is_dir() || metadata.file_type().is_symlink() || metadata.permissions().mode() & 0o077 != 0 {
+                return Err(BacnetPeerRegistryStoreError::Io { operation: "secure_parent", kind: io::ErrorKind::PermissionDenied });
+            }
+        }
+        let lock_path = path.with_extension("peer-registry.lock");
+        let lock = lock_file(&lock_path)?;
+        let registry = if path.exists() {
+            let file = OpenOptions::new().read(true).open(&path).map_err(|e| ioerr("open_snapshot", e))?;
+            if !file.metadata().map_err(|e| ioerr("snapshot_metadata", e))?.is_file() {
+                return Err(BacnetPeerRegistryStoreError::NotRegularFile);
+            }
+            let length = file.metadata().map_err(|e| ioerr("snapshot_length", e))?.len();
+            if length > MAX_BYTES { return Err(BacnetPeerRegistryStoreError::TooLarge); }
+            let mut bytes = Vec::with_capacity(length as usize);
+            file.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|e| ioerr("read_snapshot", e))?;
+            let envelope: SnapshotEnvelope = serde_json::from_slice(&bytes).map_err(|_| BacnetPeerRegistryStoreError::Corrupt)?;
+            if envelope.magic != MAGIC { return Err(BacnetPeerRegistryStoreError::Corrupt); }
+            if envelope.version != VERSION { return Err(BacnetPeerRegistryStoreError::UnsupportedVersion); }
+            if envelope.payload.station_id != station_id { return Err(BacnetPeerRegistryStoreError::StationMismatch); }
+            if envelope.payload.station_generation != generation { return Err(BacnetPeerRegistryStoreError::GenerationMismatch); }
+            if envelope.payload.grants.len() > MAX_GRANTS { return Err(BacnetPeerRegistryStoreError::TooManyGrants); }
+            if digest(&envelope.payload)? != envelope.checksum { return Err(BacnetPeerRegistryStoreError::Corrupt); }
+            for grant in &envelope.payload.grants {
+                if grant.station_id != station_id || grant.station_generation != generation {
+                    return Err(BacnetPeerRegistryStoreError::GenerationMismatch);
+                }
+            }
+            BacnetPeerRegistry::from_grants(envelope.payload.grants)?
+        } else {
+            BacnetPeerRegistry::default()
+        };
+        Ok(Self { path, station_id: station_id.to_owned(), generation, _lock: lock, registry })
+    }
+
+    pub fn registry(&self) -> &BacnetPeerRegistry { &self.registry }
+
+    /// Commit the complete replacement snapshot before exposing it in memory.
+    pub fn replace_grants(&mut self, grants: Vec<BacnetPeerGrant>) -> Result<(), BacnetPeerRegistryStoreError> {
+        if grants.len() > MAX_GRANTS { return Err(BacnetPeerRegistryStoreError::TooManyGrants); }
+        if grants.iter().any(|g| g.station_id != self.station_id || g.station_generation != self.generation) {
+            return Err(BacnetPeerRegistryStoreError::GenerationMismatch);
+        }
+        let next = BacnetPeerRegistry::from_grants(grants.clone())?;
+        let payload = SnapshotPayload { station_id: self.station_id.clone(), station_generation: self.generation, grants };
+        let envelope = SnapshotEnvelope { magic: MAGIC.into(), version: VERSION, checksum: digest(&payload)?, payload };
+        let bytes = serde_json::to_vec(&envelope).map_err(|_| BacnetPeerRegistryStoreError::Corrupt)?;
+        if bytes.len() as u64 > MAX_BYTES { return Err(BacnetPeerRegistryStoreError::TooLarge); }
+        let temp = self.path.with_extension("peer-registry.tmp");
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(0x0020_0000);
+        }
+        let mut file = options.open(&temp).map_err(|e| ioerr("create_temp", e))?;
+        file.write_all(&bytes).and_then(|_| file.sync_all()).map_err(|e| ioerr("write_sync_temp", e))?;
+        fs::rename(&temp, &self.path).map_err(|e| ioerr("atomic_replace", e))?;
+        sync_parent(&self.path)?;
+        self.registry = next;
+        Ok(())
+    }
+
+    /// Revocation is durable before the updated immutable registry is visible.
+    pub fn revoke_source_ip(&mut self, source_ip: IpAddr) -> Result<bool, BacnetPeerRegistryStoreError> {
+        let mut grants = self.registry.grants();
+        let Some(grant) = grants.iter_mut().find(|grant| grant.source_ip == source_ip) else { return Ok(false); };
+        if grant.revoked { return Ok(true); }
+        grant.revoked = true;
+        self.replace_grants(grants)?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bacnet_peer_registry::{BacnetPeerObjectScope, BacnetPeerGrant};
+    use crate::bacnet_server_rpc::BacnetServerRpcService;
+
+    fn grant() -> BacnetPeerGrant {
+        BacnetPeerGrant { peer_id: "peer-a".into(), source_ip: "192.0.2.5".parse().unwrap(), principal_id: "bacnet:peer-a".into(), station_id: "station-a".into(), station_generation: 4, lease_epoch: 2, expires_at_ms: 99_000, allowed_services: vec![BacnetServerRpcService::ReadProperty], allowed_objects: vec![BacnetPeerObjectScope { object_type: 0, instance: 1 }], revoked: false }
+    }
+
+    #[test]
+    fn persists_and_recovers_grants_and_durable_revocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("peers.json");
+        {
+            let mut store = BacnetPeerRegistryStore::open(&path, "station-a", 4).unwrap();
+            store.replace_grants(vec![grant()]).unwrap();
+            assert!(store.revoke_source_ip(grant().source_ip).unwrap());
+            assert!(store.registry().grants()[0].revoked);
+        }
+        let recovered = BacnetPeerRegistryStore::open(&path, "station-a", 4).unwrap();
+        assert!(recovered.registry().grants()[0].revoked);
+    }
+
+    #[test]
+    fn refuses_wrong_station_generation_and_corrupt_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("peers.json");
+        let mut store = BacnetPeerRegistryStore::open(&path, "station-a", 4).unwrap();
+        store.replace_grants(vec![grant()]).unwrap();
+        drop(store);
+        assert_eq!(BacnetPeerRegistryStore::open(&path, "station-a", 5).err(), Some(BacnetPeerRegistryStoreError::GenerationMismatch));
+        fs::write(&path, b"not-json").unwrap();
+        assert_eq!(BacnetPeerRegistryStore::open(&path, "station-a", 4).err(), Some(BacnetPeerRegistryStoreError::Corrupt));
+    }
+}
