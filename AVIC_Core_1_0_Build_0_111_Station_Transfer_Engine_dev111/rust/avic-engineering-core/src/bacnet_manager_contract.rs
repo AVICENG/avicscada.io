@@ -55,6 +55,9 @@ pub enum BacnetManagerOwner {
 pub enum BacnetManagerOperation {
     DiscoverDevices,
     AcceptDiscoveredDevice,
+    ChangeDeviceIds,
+    TimeSynchronize,
+    WhoHas,
     LearnPoints,
     DiscoverPoints,
     DiscoverPointFacets,
@@ -108,6 +111,9 @@ pub enum BacnetManagerOperation {
 #[serde(rename_all = "snake_case")]
 pub enum BacnetDiscoveryJob {
     Devices,
+    ChangeDeviceIds,
+    TimeSynchronize,
+    WhoHas,
     PointLearn,
     PointDiscover,
     PointFacets,
@@ -164,6 +170,9 @@ const EXPORT_OWNER: &[BacnetManagerOwner] = &[BacnetManagerOwner::BacnetExportFo
 const DEVICE_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::DiscoverDevices,
     BacnetManagerOperation::AcceptDiscoveredDevice,
+    BacnetManagerOperation::ChangeDeviceIds,
+    BacnetManagerOperation::TimeSynchronize,
+    BacnetManagerOperation::WhoHas,
 ];
 const POINT_OPS: &[BacnetManagerOperation] = &[
     BacnetManagerOperation::LearnPoints,
@@ -376,6 +385,12 @@ pub fn manager_descriptors_for(owner: BacnetManagerOwner) -> Vec<&'static Bacnet
 pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Option<&'static str> {
     match job_for_operation(operation)? {
         BacnetDiscoveryJob::Devices => Some("discover"),
+        // These Niagara jobs have validated Rust contracts but are deliberately
+        // not exposed as Worker IPC until their C transport implementation and
+        // end-to-end response correlation are present.
+        BacnetDiscoveryJob::ChangeDeviceIds
+        | BacnetDiscoveryJob::TimeSynchronize
+        | BacnetDiscoveryJob::WhoHas => None,
         BacnetDiscoveryJob::PointLearn => Some("enumerate_point_objects"),
         BacnetDiscoveryJob::PointDiscover => Some("discover_point_properties"),
         BacnetDiscoveryJob::PointFacets => Some("discover_point_facets"),
@@ -392,6 +407,9 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
 pub fn job_for_operation(operation: BacnetManagerOperation) -> Option<BacnetDiscoveryJob> {
     match operation {
         BacnetManagerOperation::DiscoverDevices => Some(BacnetDiscoveryJob::Devices),
+        BacnetManagerOperation::ChangeDeviceIds => Some(BacnetDiscoveryJob::ChangeDeviceIds),
+        BacnetManagerOperation::TimeSynchronize => Some(BacnetDiscoveryJob::TimeSynchronize),
+        BacnetManagerOperation::WhoHas => Some(BacnetDiscoveryJob::WhoHas),
         BacnetManagerOperation::LearnPoints => Some(BacnetDiscoveryJob::PointLearn),
         BacnetManagerOperation::DiscoverPoints => Some(BacnetDiscoveryJob::PointDiscover),
         BacnetManagerOperation::DiscoverPointFacets => Some(BacnetDiscoveryJob::PointFacets),
@@ -5582,5 +5600,235 @@ mod niagara_schedule_reference_catalog_tests {
             inferred.evidence,
             BacnetScheduleTypeEvidence::ReferencedObjectProperty
         );
+    }
+}
+
+
+/// Niagara Device Manager time synchronization target. Time synchronization is
+/// never implicit: callers must choose local-network or global broadcast scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetTimeSyncMode {
+    Local,
+    Utc,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetTimeSyncScope {
+    LocalNetworkPorts,
+    GlobalBroadcast,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BacnetTimeSyncRequest {
+    pub mode: BacnetTimeSyncMode,
+    pub scope: BacnetTimeSyncScope,
+}
+
+/// Niagara Who-Has accepts exactly one object selector and an optional
+/// inclusive device-instance range. It is a read-only diagnostic query.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetWhoHasRequest {
+    pub object_identifier: Option<BacnetObjectIdentity>,
+    pub object_name: Option<String>,
+    pub low_device_instance: Option<u32>,
+    pub high_device_instance: Option<u32>,
+    pub response_window_ms: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BacnetDeviceManagerRequestError {
+    EmptyBatch,
+    BatchLengthMismatch,
+    InvalidDeviceInstance,
+    DuplicateTargetInstance,
+    InvalidWhoHasSelector,
+    InvalidWhoHasName,
+    InvalidDeviceRange,
+    InvalidResponseWindow,
+}
+
+/// Niagara Change Device ID performs a batch-wide validation before any
+/// network write. The caller must still resolve every current ID, check local
+/// Station collisions and perform remote Who-Is collision checks before write.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetChangeDeviceIdsRequest {
+    pub current_device_instances: Vec<u32>,
+    pub new_device_instances: Vec<u32>,
+}
+
+impl BacnetChangeDeviceIdsRequest {
+    pub fn validate(&self) -> Result<(), BacnetDeviceManagerRequestError> {
+        if self.current_device_instances.is_empty() || self.new_device_instances.is_empty() {
+            return Err(BacnetDeviceManagerRequestError::EmptyBatch);
+        }
+        if self.current_device_instances.len() != self.new_device_instances.len() {
+            return Err(BacnetDeviceManagerRequestError::BatchLengthMismatch);
+        }
+        let mut targets = std::collections::BTreeSet::new();
+        for instance in &self.current_device_instances {
+            if *instance > 4_194_302 {
+                return Err(BacnetDeviceManagerRequestError::InvalidDeviceInstance);
+            }
+        }
+        for instance in &self.new_device_instances {
+            if *instance > 4_194_302 {
+                return Err(BacnetDeviceManagerRequestError::InvalidDeviceInstance);
+            }
+            if !targets.insert(*instance) {
+                return Err(BacnetDeviceManagerRequestError::DuplicateTargetInstance);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl BacnetWhoHasRequest {
+    pub fn validate(&self) -> Result<(), BacnetDeviceManagerRequestError> {
+        if self.object_identifier.is_some() == self.object_name.is_some() {
+            return Err(BacnetDeviceManagerRequestError::InvalidWhoHasSelector);
+        }
+        if self.object_name.as_ref().is_some_and(|name| {
+            name.trim().is_empty() || name.len() > 255 || name.chars().any(char::is_control)
+        }) {
+            return Err(BacnetDeviceManagerRequestError::InvalidWhoHasName);
+        }
+        match (self.low_device_instance, self.high_device_instance) {
+            (None, None) => {}
+            (Some(low), Some(high)) if low <= high && high <= 4_194_302 => {}
+            _ => return Err(BacnetDeviceManagerRequestError::InvalidDeviceRange),
+        }
+        if !(100..=30_000).contains(&self.response_window_ms) {
+            return Err(BacnetDeviceManagerRequestError::InvalidResponseWindow);
+        }
+        if let Some(identity) = self.object_identifier {
+            if identity.object_type > 1023 || identity.object_instance > 4_194_302 {
+                return Err(BacnetDeviceManagerRequestError::InvalidWhoHasSelector);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl BacnetTimeSyncRequest {
+    /// Explicitly require the mode and recipient scope; there is no default
+    /// that can silently broadcast a station clock to the whole BACnet network.
+    pub fn validate(&self) -> Result<(), BacnetDeviceManagerRequestError> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod niagara_device_manager_job_contract_tests {
+    use super::*;
+
+    #[test]
+    fn change_device_id_validates_the_entire_batch_before_network_work() {
+        let valid = BacnetChangeDeviceIdsRequest {
+            current_device_instances: vec![10, 11],
+            new_device_instances: vec![20, 21],
+        };
+        assert_eq!(valid.validate(), Ok(()));
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                new_device_instances: vec![20],
+                ..valid.clone()
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::BatchLengthMismatch)
+        );
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                new_device_instances: vec![20, 20],
+                ..valid.clone()
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::DuplicateTargetInstance)
+        );
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                new_device_instances: vec![20, 4_194_303],
+                ..valid
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::InvalidDeviceInstance)
+        );
+    }
+
+    #[test]
+    fn who_has_requires_one_selector_and_a_bounded_response_window() {
+        let by_name = BacnetWhoHasRequest {
+            object_identifier: None,
+            object_name: Some("AHU Supply Fan".into()),
+            low_device_instance: Some(100),
+            high_device_instance: Some(200),
+            response_window_ms: 5_000,
+        };
+        assert_eq!(by_name.validate(), Ok(()));
+        assert_eq!(
+            BacnetWhoHasRequest {
+                object_identifier: Some(BacnetObjectIdentity {
+                    object_type: 0,
+                    object_instance: 1
+                }),
+                ..by_name.clone()
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::InvalidWhoHasSelector)
+        );
+        assert_eq!(
+            BacnetWhoHasRequest {
+                object_name: Some("  ".into()),
+                ..by_name.clone()
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::InvalidWhoHasName)
+        );
+        assert_eq!(
+            BacnetWhoHasRequest {
+                low_device_instance: Some(200),
+                high_device_instance: Some(100),
+                ..by_name.clone()
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::InvalidDeviceRange)
+        );
+        assert_eq!(
+            BacnetWhoHasRequest {
+                response_window_ms: 30_001,
+                ..by_name
+            }
+            .validate(),
+            Err(BacnetDeviceManagerRequestError::InvalidResponseWindow)
+        );
+    }
+
+    #[test]
+    fn device_manager_jobs_are_catalogued_but_not_falsely_claimed_as_worker_ready() {
+        for operation in [
+            BacnetManagerOperation::ChangeDeviceIds,
+            BacnetManagerOperation::TimeSynchronize,
+            BacnetManagerOperation::WhoHas,
+        ] {
+            assert_eq!(job_for_operation(operation).is_some(), true);
+            assert_eq!(worker_ipc_kind_for_operation(operation), None);
+            assert!(BACNET_MANAGER_CATALOG
+                .iter()
+                .find(|entry| entry.id == BacnetManagerId::Device
+                    && entry.is_attached_to(BacnetManagerOwner::BacnetNetwork))
+                .is_some_and(|entry| entry.supports(operation)));
+        }
+    }
+
+    #[test]
+    fn time_sync_requires_an_explicit_mode_and_scope_in_the_wire_contract() {
+        let request = BacnetTimeSyncRequest {
+            mode: BacnetTimeSyncMode::Utc,
+            scope: BacnetTimeSyncScope::LocalNetworkPorts,
+        };
+        assert_eq!(request.validate(), Ok(()));
     }
 }
