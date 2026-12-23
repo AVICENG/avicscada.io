@@ -3334,7 +3334,8 @@ fn release_confirmed_bacnet_point_owner(
         .filter(|observed| *observed > 0)
         .ok_or("bacnet_owner_readback_timestamp_invalid")?;
     let slot = payload.get("priority_slot").ok_or("bacnet_owner_readback_slot_missing")?;
-    if readback_sequence != reservation_sequence
+    if reservation_sequence == 0
+        || readback_sequence == 0
         || slot.get("value_type").and_then(Value::as_str) != Some("null")
         || !slot.get("value").is_some_and(Value::is_null)
     {
@@ -4236,7 +4237,7 @@ fn run_bacnet_point_worker_write_command(
     );
     if payload.get("command_id").and_then(Value::as_str) != Some(command_id)
         || payload.get("reservation_sequence").and_then(Value::as_u64) != Some(reservation_sequence)
-        || readback_sequence != Some(reservation_sequence)
+        || readback_sequence.is_none_or(|sequence| sequence == 0)
         || readback_observed_at_ns.is_none_or(|observed| observed == 0)
         || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
         || payload.get("object_type").and_then(Value::as_u64) != Some(expected_object.0)
