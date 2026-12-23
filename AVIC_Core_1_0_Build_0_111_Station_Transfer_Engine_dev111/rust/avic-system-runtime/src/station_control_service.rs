@@ -2400,7 +2400,9 @@ fn run_owner(
             }
             Command::StationCommandArbitrationSnapshot { point_id, operation, now_ns, response } => {
                 let result = match command_authority.as_ref() {
-                    Some(store) if runtime.station_command_sources_ready_for(store.generation(), store.fencing_epoch()) => {
+                    Some(store) if runtime.station_command_sources_ready_for_operation(
+                        &operation, store.generation(), store.fencing_epoch()
+                    ) => {
                         store.arbitration_owner(&point_id, &operation, now_ns).map(|owner| {
                             crate::command_admission::ArbitrationSnapshot {
                                 active_generation: store.generation(),
