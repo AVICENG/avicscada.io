@@ -1662,6 +1662,64 @@ mod tests {
     }
 
     #[test]
+    fn canonical_bacnet_server_creator_objects_validate_and_keep_station_links() {
+        let mut document = fixture();
+        let station = &mut document.stations[0];
+        station.bacnet_notification_classes.push(BacnetNotificationClass {
+            id: "notification-class-7".into(),
+            origin: BacnetServerObjectOrigin::StationExport,
+            name: "Plant Alarms".into(),
+            revision: 1,
+            driver_id: "driver-a".into(),
+            device_id: "device-a".into(),
+            device_instance: 1001,
+            object_instance: 7,
+            descriptor: serde_json::json!({
+                "id": {"object_type": 15, "instance": 7},
+                "object_name": "Plant Alarms"
+            }),
+        });
+        station.bacnet_event_enrollments.push(BacnetEventEnrollment {
+            id: "event-enrollment-3".into(),
+            origin: BacnetServerObjectOrigin::StationExport,
+            name: "Supply Air High".into(),
+            revision: 1,
+            driver_id: "driver-a".into(),
+            device_id: "device-a".into(),
+            device_instance: 1001,
+            object_instance: 3,
+            notification_class_instance: 7,
+            descriptor: serde_json::json!({
+                "id": {"object_type": 9, "instance": 3},
+                "notification_class": {"object_type": 15, "instance": 7}
+            }),
+        });
+        station.bacnet_trend_logs.push(BacnetTrendLog {
+            id: "trendLog5".into(),
+            origin: BacnetServerObjectOrigin::StationExport,
+            name: "Supply Air History".into(),
+            revision: 1,
+            driver_id: "driver-a".into(),
+            device_id: "device-a".into(),
+            device_instance: 1001,
+            object_instance: 5,
+            descriptor: serde_json::json!({
+                "log_kind": "trend_log",
+                "object_instance": 5
+            }),
+        });
+
+        validate_station_document(&document).unwrap();
+
+        document.stations[0].bacnet_notification_classes.clear();
+        assert!(matches!(
+            validate_station_document(&document),
+            Err(StationModelError::InvalidBacnetServerObject(id))
+                if id == "event-enrollment-3"
+        ));
+    }
+
+    #[test]
     fn bacnet_device_instance_parser_accepts_compact_and_niagara_addresses() {
         assert_eq!(
             bacnet_device_instance_from_protocol_address("device:1001"),
