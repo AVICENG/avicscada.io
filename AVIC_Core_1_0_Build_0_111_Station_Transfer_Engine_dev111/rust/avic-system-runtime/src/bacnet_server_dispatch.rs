@@ -52,6 +52,7 @@ use avic_engineering_core::transactional_engineering_store::TransactionalEnginee
 use avic_engineering_core::BlockTypeRegistry;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use zeroize::Zeroize;
@@ -64,7 +65,8 @@ use crate::bacnet_server_rpc::{
     BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
 };
 use crate::station_bacnet_file_store::StationBacnetFileStore;
-use crate::station_control_service::BacnetServerRpcDispatcher;
+use crate::host_control_runtime::{HostBacnetPointWriteRequest, HostControlClientSlot, HostControlPendingRequest};
+use crate::station_control_service::{BacnetServerRpcContinuation, BacnetServerRpcDispatch, BacnetServerRpcDispatcher};
 use crate::station_runtime::StationRuntime;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 
@@ -93,6 +95,41 @@ type WriteAuthorizer =
     Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>;
 type DurableModelAuditCommit =
     Box<dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send>;
+type ContextualDurableWriteCommit = Box<
+    dyn FnMut(
+            &BacnetServerRpcRequest,
+            &BacnetWritePrincipal,
+            &BacnetServerDevice,
+            &[BacnetWriteAuditEvent],
+        ) -> Result<(), String>
+        + Send,
+>;
+
+struct PendingPointWriteCommit {
+    request: BacnetServerRpcRequest,
+    principal: BacnetWritePrincipal,
+    candidate: BacnetServerDevice,
+    events: Vec<BacnetWriteAuditEvent>,
+}
+
+struct HostBacnetServerWriteContinuation {
+    pending: HostControlPendingRequest,
+    response: BacnetServerRpcResponse,
+    failure_response: BacnetServerRpcResponse,
+}
+
+impl BacnetServerRpcContinuation for HostBacnetServerWriteContinuation {
+    fn poll(
+        &mut self,
+        _runtime: &mut StationRuntime,
+    ) -> Option<Result<BacnetServerRpcResponse, crate::station_control_service::StationDataPlaneError>> {
+        match self.pending.try_wait_bacnet_point_write() {
+            Ok(None) => None,
+            Ok(Some(Ok(_verified_host_result))) => Some(Ok(self.response.clone())),
+            Ok(Some(Err(_))) | Err(_) => Some(Ok(self.failure_response.clone())),
+        }
+    }
+}
 /// Must route every point write through LEASE -> ARB -> VALID, reserve the
 /// Station command ledger, dispatch to the owning (non-server) Worker, and
 /// validate DEVICE_ACK plus independent Present_Value READBACK before success.
@@ -407,6 +444,9 @@ pub struct BacnetServerRuntimeDispatcher {
     contextual_object_lifecycle_commit: Option<ContextualObjectLifecycleCommitter>,
     authorize_object_create: Option<ObjectCreateAuthorizer>,
     object_create_manager: Option<ObjectCreateManager>,
+    host_control_client_slot: Option<HostControlClientSlot>,
+    durable_point_write_commit: Option<ContextualDurableWriteCommit>,
+    pending_point_writes: BTreeMap<String, PendingPointWriteCommit>,
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -541,7 +581,41 @@ impl BacnetServerRuntimeDispatcher {
             contextual_object_lifecycle_commit: None,
             authorize_object_create: None,
             object_create_manager: None,
+            host_control_client_slot: None,
+            durable_point_write_commit: None,
+            pending_point_writes: BTreeMap::new(),
         }
+    }
+
+    /// Bind the Station owner to the sole Host Supervisor queue after both
+    /// owners have started. An empty slot is fail-closed for physical writes.
+    pub fn with_host_control_client_slot(mut self, slot: HostControlClientSlot) -> Self {
+        self.host_control_client_slot = Some(slot);
+        self
+    }
+
+    /// Install the durable Server projection + write-audit transaction. It
+    /// preserves Station generation; Create/Delete use the lifecycle commit.
+    pub fn with_transactional_server_write_store(
+        mut self,
+        store: Arc<TransactionalEngineeringStore>,
+    ) -> Self {
+        self.durable_point_write_commit = Some(Box::new(move |request, principal, candidate, events| {
+            store
+                .commit_bacnet_server_write(
+                    &request.rpc_id,
+                    request.station_generation,
+                    &principal.station_id,
+                    &principal.principal_id,
+                    principal.lease_epoch,
+                    &format!("{}:{}", request.source, request.source_port),
+                    candidate,
+                    events,
+                )
+                .map(|_| ())
+                .map_err(|error| format!("bacnet_server_write_commit:{error:?}"))
+        }));
+        self
     }
 
     /// Add a binding-aware peer authorization stage. This is intended for
