@@ -968,6 +968,24 @@ mod tests {
     }
 
     #[test]
+    fn owner_expiry_sweep_returns_binding_and_fences_it_until_reap() {
+        let mut registry = ControlBindingRegistry::new();
+        let identity = activate(&mut registry, "s1");
+        assert!(registry.take_expired_active_bindings(1_099).is_empty());
+        let expired = registry.take_expired_active_bindings(1_100);
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].descriptor.session_id, "s1");
+        assert_eq!(expired[0].state, BindingState::Expired);
+        assert!(registry.take_expired_active_bindings(1_101).is_empty());
+        registry.revoke("s1").unwrap();
+        assert!(matches!(
+            registry.prepare(descriptor("s2", 2, 2)),
+            Err(ControlSyncError::DriverInstanceBusy(_))
+        ));
+        registry.confirm_process_reaped("s1", &identity).unwrap();
+    }
+
+    #[test]
     fn revoke_immediately_blocks_admission_but_keeps_exclusive_owner_until_reap() {
         let mut registry = ControlBindingRegistry::new();
         let identity = activate(&mut registry, "s1");
