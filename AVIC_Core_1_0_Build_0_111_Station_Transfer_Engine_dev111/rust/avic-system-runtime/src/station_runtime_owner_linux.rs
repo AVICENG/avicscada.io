@@ -65,7 +65,7 @@ impl LinuxStationRuntimeOwner {
         runtime.start().map_err(|error| {
             io::Error::other(format!("Station Runtime activation failed: {error:?}"))
         })?;
-        Self::start_inner(runtime, clock, config, shutdown, None)
+        Self::start_inner(runtime, clock, config, shutdown, None, None)
     }
 
     /// Start a real Station Runtime owner and its mutual-authentication UDS
@@ -102,7 +102,7 @@ impl LinuxStationRuntimeOwner {
         runtime.start().map_err(|error| {
             io::Error::other(format!("Station Runtime activation failed: {error:?}"))
         })?;
-        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher))
+        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), None)
     }
 
     /// Production BACnet Server owner entrypoint. Both durable journals are
@@ -168,7 +168,7 @@ impl LinuxStationRuntimeOwner {
         runtime.start().map_err(|error| {
             io::Error::other(format!("Station Runtime activation failed: {error:?}"))
         })?;
-        Self::start_inner(runtime, clock, config, shutdown, Some(Box::new(dispatcher)))
+        Self::start_inner(runtime, clock, config, shutdown, Some(Box::new(dispatcher)), None)
     }
 
     /// Start the single Station owner with its BACnet Server dispatcher attached.
@@ -182,20 +182,49 @@ impl LinuxStationRuntimeOwner {
         Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher))
     }
 
+    /// Start the single Station owner with a trusted signed admission catalog.
+    pub fn start_with_admission_authority(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        Self::start_inner(runtime, clock, config, shutdown, None, Some(admission_authority))
+    }
+
+    /// Start the Station owner with both BACnet Server dispatch and signed Worker admission.
+    pub fn start_with_bacnet_server_dispatcher_and_admission_authority(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
+        admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), Some(admission_authority))
+    }
+
     fn start_inner(
         runtime: StationRuntime,
         clock: StationMonotonicClock,
         config: StationControlUdsConfig,
         shutdown: Arc<AtomicBool>,
         dispatcher: Option<Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>>,
+        admission_authority: Option<crate::driver_admission::SignedDriverAdmissionAuthority>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
         let request_timeout = config.request_timeout;
         let server = StationControlUdsServer::bind(config)?;
-        let service = match dispatcher {
-            Some(dispatcher) => StationRuntimeControlService::start_with_bacnet_server_dispatcher(
-                runtime, clock, dispatcher,
-            )?,
-            None => StationRuntimeControlService::start(runtime, clock)?,
+        let service = match (dispatcher, admission_authority) {
+            (Some(dispatcher), Some(authority)) =>
+                StationRuntimeControlService::start_with_bacnet_server_dispatcher_and_admission_authority(
+                    runtime, clock, dispatcher, authority,
+                )?,
+            (None, Some(authority)) =>
+                StationRuntimeControlService::start_with_admission_authority(runtime, clock, authority)?,
+            (Some(dispatcher), None) =>
+                StationRuntimeControlService::start_with_bacnet_server_dispatcher(runtime, clock, dispatcher)?,
+            (None, None) => StationRuntimeControlService::start(runtime, clock)?,
         };
         let adapter = HostStationRuntimeControlAdapter::new(service.client(), request_timeout)
             .map_err(|_| {
