@@ -792,6 +792,7 @@ enum BacnetServerRpcDispatch {
 struct PendingStationBacnetServerRpc {
     request: BacnetServerRpcRequest,
     binding: TrustedWorkerIngressBinding,
+    deadline: Instant,
     response: SyncSender<Result<BacnetServerRpcResponse, StationDataPlaneError>>,
     continuation: Box<dyn BacnetServerRpcContinuation>,
 }
@@ -2445,21 +2446,20 @@ fn poll_pending_bacnet_server_rpcs(
     pending: &mut Vec<PendingStationBacnetServerRpc>,
     runtime: &mut StationRuntime,
     now_ms: u64,
+    now: Instant,
 ) {
     pending.retain_mut(|entry| {
-        let active = runtime.active_worker_ingress_binding(entry.binding.worker_id(), now_ms);
-        let binding_is_current = active.as_ref().is_some_and(|current| {
-            current.worker_id() == entry.binding.worker_id()
-                && current.generation() == entry.binding.generation()
-                && current.epoch() == entry.binding.epoch()
-                && current.process_identity() == entry.binding.process_identity()
-                && current.endpoint_identity() == entry.binding.endpoint_identity()
-        });
-        if !binding_is_current
-            || runtime.state() != StationRuntimeState::Running
+        // Expiry only terminates the APDU wait. It does not retry or cancel an
+        // accepted Host command whose physical outcome may already be unknown.
+        if now >= entry.deadline {
+            let _ = entry.response.send(Err(StationDataPlaneError::Timeout));
+            return false;
+        }
+        if runtime.state() != StationRuntimeState::Running
             || entry.request.station_generation != runtime.generation()
             || entry.request.station_generation != entry.binding.generation()
             || entry.request.worker_epoch != entry.binding.epoch()
+            || !runtime.validate_worker_ingress_binding(&entry.binding, now_ms)
         {
             let _ = entry.response.send(Err(StationDataPlaneError::NoActiveBinding));
             return false;
@@ -2498,6 +2498,7 @@ fn run_owner(
             &mut pending_bacnet_server_rpcs,
             &mut runtime,
             clock.now_ms(),
+            Instant::now(),
         );
         let wait = runtime
             .next_fbd_deadline()
@@ -3071,9 +3072,15 @@ fn run_owner(
                             if pending_bacnet_server_rpcs.len() >= MAX_PENDING_BACNET_SERVER_RPCS {
                                 Err(StationDataPlaneError::QueueFull)
                             } else {
+                                let deadline = Instant::now()
+                                    .checked_add(Duration::from_millis(u64::from(
+                                        request.deadline_budget_ms,
+                                    )))
+                                    .unwrap_or_else(Instant::now);
                                 pending_bacnet_server_rpcs.push(PendingStationBacnetServerRpc {
                                     request,
                                     binding,
+                                    deadline,
                                     response,
                                     continuation,
                                 });
