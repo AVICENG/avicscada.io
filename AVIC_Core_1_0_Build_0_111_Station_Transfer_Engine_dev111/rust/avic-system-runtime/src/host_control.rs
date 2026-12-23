@@ -2693,9 +2693,10 @@ fn reconcile_bacnet_priority_before_write(
         .reconcile_bacnet_priority(point_id, observations)
         .map_err(|_| "station_runtime_bacnet_priority_reconcile_failed")?;
 
-    // Priority reconciliation has now independently established the remote
-    // slot state. Retire only the durable command owner belonging to the
-    // interrupted transition; a different owner remains a hard conflict.
+    // If reconciliation found no pending previous-slot relinquish, remote
+    // state is already settled and the interrupted owner can retire. When a
+    // follow-up NULL write is needed, keep ownership until its ACK/readback.
+    if release.is_none() {
     let authority_now_ns = deps.runtime_client.monotonic_now_ms()
         .map_err(|_| "station_runtime_clock_unavailable")?
         .saturating_mul(1_000_000);
@@ -2752,6 +2753,7 @@ fn reconcile_bacnet_priority_before_write(
                 }).map(|_| ()).map_err(|_| ())
             }),
         ).map_err(|_| "bacnet_priority_recovery_owner_release_failed")?;
+    }
     }
     if let Some(release) = release {
         if release.phase != crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot {
