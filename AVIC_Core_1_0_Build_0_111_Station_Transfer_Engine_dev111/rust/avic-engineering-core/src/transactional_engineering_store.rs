@@ -1421,7 +1421,8 @@ impl TransactionalEngineeringStore {
                     });
                     if station.bacnet_trend_logs.len() == before {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "TrendLog Creator component is missing from canonical Station model".into(),
+                            "TrendLog Creator component is missing from canonical Station model"
+                                .into(),
                         ));
                     }
                 }
