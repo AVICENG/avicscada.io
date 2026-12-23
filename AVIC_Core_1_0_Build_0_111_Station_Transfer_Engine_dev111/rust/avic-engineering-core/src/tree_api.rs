@@ -81,9 +81,18 @@ pub struct TreeNode {
     /// Present only for physical Device nodes; Unknown is explicit and safe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_origin: Option<crate::station_model::DeviceOrigin>,
-    /// Protocol-native address from the canonical Station Device record.
+    /// Protocol-native address from the canonical Station Device record or discovery observation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_address: Option<String>,
+    /// Read-only discovery evidence; never implies that device identity is verified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery_protocol: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery_observed_at_unix_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery_confidence_basis_points: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub discovery_identity_evidence: Vec<crate::station_model::IdentityEvidence>,
     pub display_name: String,
     pub has_children: bool,
     pub object_revision: u64,
@@ -344,6 +353,10 @@ fn node(
         niagara_extensions: Vec::new(),
         device_origin: None,
         protocol_address: None,
+        discovery_protocol: None,
+        discovery_observed_at_unix_ms: None,
+        discovery_confidence_basis_points: None,
+        discovery_identity_evidence: Vec::new(),
         display_name,
         has_children,
         object_revision,
