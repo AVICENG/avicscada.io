@@ -683,6 +683,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<(), &'static str> {
         Err("station_command_owner_release_not_configured")
     }
+    /// Atomically transfer ownership from the exact current command to a new command.
+    fn transfer_command_owner(
+        &self,
+        _previous: crate::command_authority::PointCommandOwner,
+        _owner: crate::command_authority::PointCommandOwner,
+        _now_ns: u64,
+        _audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_command_owner_transfer_not_configured")
+    }
 
     /// Drain due Niagara BACnet PollLists from the Station-owned bounded outbox.
     /// The Host owner remains responsible for resolving an exact active Worker
