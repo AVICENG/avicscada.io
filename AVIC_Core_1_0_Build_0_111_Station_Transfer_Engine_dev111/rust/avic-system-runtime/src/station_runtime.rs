@@ -70,7 +70,7 @@ use avic_engineering_core::bacnet_server_resources::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Version of the canonical Point/Signal value envelope.
 pub const POINT_VALUE_SCHEMA_VERSION: u16 = 1;
@@ -387,7 +387,10 @@ impl StationRuntime {
             deployment_identity: None,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
-            point_publication_sequence: 0,
+            point_publication_sequence: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
+                .unwrap_or(1),
             point_publications: VecDeque::new(),
             control_bindings: ControlBindingRegistry::new(),
             startup_readiness: None,
