@@ -573,6 +573,19 @@ impl DataPlaneEndpointManager for HostPlatformEndpointAdapter {
 /// Narrow adapter over the single Station Runtime owner. No mutable Runtime or
 /// WorkerIngressHub reference is exposed to Host Control.
 pub trait StationRuntimeControlClient: Send + Sync {
+    /// Obtain the signed ProxyExt and live Point contract from the sole Station
+    /// owner. Callers must provide trusted monotonic time, an explicit freshness
+    /// bound and an interlock decision; missing policy/evidence must fail closed.
+    fn bacnet_point_command_snapshot(
+        &self,
+        _point_id: &str,
+        _now_ns: u64,
+        _max_age_ns: u64,
+        _interlocks_permissive: bool,
+    ) -> Result<Option<StationPointCommandSnapshot>, &'static str> {
+        Err("station_runtime_bacnet_command_snapshot_not_implemented")
+    }
+
     /// Drain due Niagara BACnet PollLists from the Station-owned bounded outbox.
     /// The Host owner remains responsible for resolving an exact active Worker
     /// session and dispatching each batch; Station Runtime never performs I/O.
