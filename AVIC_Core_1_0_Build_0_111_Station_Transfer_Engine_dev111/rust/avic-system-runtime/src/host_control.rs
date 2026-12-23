@@ -616,6 +616,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_command_authority_snapshot_not_configured")
     }
 
+    /// Resolve a unique active write lease using the authenticated principal
+    /// already bound to this Host Control request. Default implementations deny.
+    fn command_authority_snapshot_for_principal(
+        &self, _principal_id: &str, _point_id: &str, _now_ns: u64,
+    ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
+        Err("station_principal_command_authority_snapshot_not_configured")
+    }
+
     /// Drain due Niagara BACnet PollLists from the Station-owned bounded outbox.
     /// The Host owner remains responsible for resolving an exact active Worker
     /// session and dispatching each batch; Station Runtime never performs I/O.
