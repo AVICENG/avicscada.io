@@ -1512,6 +1512,17 @@ impl BacnetServerRuntimeDispatcher {
         else {
             return BacnetServerRpcDispatch::Complete(abort());
         };
+        let Some(host_request) = host_bacnet_point_write_request(
+            runtime,
+            binding,
+            request,
+            &principal,
+            event,
+            &command_id,
+            now_ns,
+        ) else {
+            return BacnetServerRpcDispatch::Complete(abort());
+        };
         let replay_result = match self.durable_point_write_replay_lookup.as_mut() {
             Some(lookup) => lookup(&command_id, request, &principal, event),
             None => return BacnetServerRpcDispatch::Complete(abort()),
@@ -1537,17 +1548,6 @@ impl BacnetServerRuntimeDispatcher {
             Ok(None) => {}
             Err(_) => return BacnetServerRpcDispatch::Complete(abort()),
         }
-        let Some(host_request) = host_bacnet_point_write_request(
-            runtime,
-            binding,
-            request,
-            &principal,
-            event,
-            &command_id,
-            now_ns,
-        ) else {
-            return BacnetServerRpcDispatch::Complete(abort());
-        };
         let Some(encoded_ack) = bacnet_write_ack_value(&candidate, event) else {
             return BacnetServerRpcDispatch::Complete(abort());
         };
