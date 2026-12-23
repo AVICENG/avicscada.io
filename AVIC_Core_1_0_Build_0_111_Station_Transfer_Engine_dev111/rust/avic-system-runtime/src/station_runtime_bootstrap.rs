@@ -150,8 +150,7 @@ impl VerifiedStationRuntimeDeployment {
             .fbd_ir
             .blocks
             .len()
-            .max(1)
-            .min(MAX_FBD_BLOCKS_PER_TICK);
+            .clamp(1, MAX_FBD_BLOCKS_PER_TICK);
         let engine = FbdExecutionEngine::new(
             &registry,
             payload.fbd_ir.clone(),
