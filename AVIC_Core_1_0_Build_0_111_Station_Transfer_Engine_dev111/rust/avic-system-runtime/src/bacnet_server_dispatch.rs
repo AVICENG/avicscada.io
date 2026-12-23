@@ -707,7 +707,7 @@ impl BacnetServerRuntimeDispatcher {
                 };
                 let descriptor_error = match request.object_type {
                     6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
-                    15 => descriptor_error,
+                    15 => BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
                     _ => BacnetObjectLifecycleError::UnsupportedCreator,
                 };
                 let mut object_name = default_name;
