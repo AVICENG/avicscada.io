@@ -2705,8 +2705,8 @@ fn reconcile_bacnet_priority_before_write(
         .map_err(|_| "station_runtime_command_authority_unavailable")?;
     if let Some(owner) = authority.owner {
         if owner.point_id != point_id
-            || owner.command_id != transition.command_id
             || owner.principal_id != principal_id
+            || owner.priority != transition.requested_priority
             || owner.generation != record.prepared.artifact_generation
             || owner.fencing_epoch != active.epoch
         {
