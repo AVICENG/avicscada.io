@@ -1806,6 +1806,7 @@ mod tests {
             folder_id: None,
             descriptor: serde_json::json!({
                 "log_kind": "trend_log",
+                "record_mode": "timestamped_value",
                 "object_instance": 5
             }),
         });
