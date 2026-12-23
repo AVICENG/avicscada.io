@@ -465,4 +465,27 @@ fn expired_or_disjoint_leases_do_not_block_new_grants() {
  assert!(s.admission_snapshot_for_principal("p1","pt1","write",4).lease.is_some());
  assert!(s.admission_snapshot_for_principal("p1","pt1","relinquish",4).lease.is_some());
 }
+
+#[test]
+fn write_lease_can_resolve_its_owned_slot_for_relinquish_without_new_priority_grant() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let mut store=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ let epoch=store.fencing_epoch();
+ let mut grant=lease(epoch);
+ grant.operations.insert("relinquish".to_owned());
+ store.grant(grant.clone(),1, |_|Ok(())).unwrap();
+ let owner=PointCommandOwner{
+  point_id:"pt1".into(),command_id:"write-command".into(),lease_id:"l1".into(),
+  principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into(),
+ };
+ store.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
+
+ let relinquish=store.admission_snapshot_for_principal("p1","pt1","relinquish",3);
+ assert_eq!(relinquish.lease,Some(grant));
+ assert_eq!(relinquish.owner,Some(owner.clone()));
+ assert_eq!(owner.operation,"write");
+ assert_eq!(owner.priority,8);
+ assert!(relinquish.lease.as_ref().unwrap().allowed_bacnet_priorities.contains(&8));
+}
 }
