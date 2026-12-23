@@ -652,6 +652,33 @@ fn station_restart_requires_current_fence_and_null_priority_array_readback_to_re
  }
 }
 #[test]
+fn predispatch_release_requires_exact_station_fenced_abort_proof_and_audit() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let mut store=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ let epoch=store.fencing_epoch();
+ store.grant(lease(epoch),1, |_|Ok(())).unwrap();
+ let owner=PointCommandOwner{
+  point_id:"pt1".into(),command_id:"cmd-before-dispatch".into(),lease_id:"l1".into(),
+  principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,
+  generation:2,fencing_epoch:epoch,operation:"write".into(),
+ };
+ store.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
+ let proof=PreDispatchOwnerReleaseProof::from_host_pre_dispatch_abort(
+  "pt1".into(),"cmd-before-dispatch".into(),"worker-1".into(),2,epoch,7
+ ).unwrap();
+ assert_eq!(
+  store.release_owner_before_dispatch(proof.clone(), |_,_|Err(())),
+  Err(AuthorityError::AuditRejected)
+ );
+ assert_eq!(store.owner("pt1"),Some(&owner));
+ store.release_owner_before_dispatch(proof, |released,proof| {
+  if released==&owner && proof.reservation_sequence==7 {Ok(())} else {Err(())}
+ }).unwrap();
+ assert_eq!(store.owner("pt1"),None);
+}
+
+#[test]
 fn stale_owner_is_visible_only_to_explicit_relinquish_arb() {
  let d=tempdir().unwrap();
  let p=d.path().join("authority.wal");
