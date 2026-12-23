@@ -82,8 +82,8 @@ impl CommandAuthorityStore{
     if owner.generation!=self.generation||owner.fencing_epoch!=self.epoch
      ||lease.generation!=self.generation||lease.fencing_epoch!=self.epoch
      ||lease.principal_id!=owner.principal_id||!lease.point_scope.contains(&owner.point_id)
-     ||!lease.operations.contains("write")||!(1..=16).contains(&owner.priority)
-     ||!lease.allowed_bacnet_priorities.contains(&owner.priority)
+     ||!(lease.operations.contains("write")||lease.operations.contains("relinquish"))||!(1..=16).contains(&owner.priority)
+     ||(!lease.allowed_bacnet_priorities.contains(&owner.priority)&&!lease.operations.contains("relinquish"))
      ||!Self::valid(&owner.point_id)||!Self::valid(&owner.command_id)
      ||self.owners.contains_key(&owner.point_id) {
       return Err(AuthorityError::CorruptJournal);
@@ -94,8 +94,8 @@ impl CommandAuthorityStore{
     if previous.point_id!=owner.point_id||self.owners.get(&previous.point_id)!=Some(previous){return Err(AuthorityError::CorruptJournal)}
     let lease=self.leases.get(&owner.lease_id).ok_or(AuthorityError::CorruptJournal)?;
     if owner.generation!=self.generation||owner.fencing_epoch!=self.epoch||lease.generation!=self.generation||lease.fencing_epoch!=self.epoch
-     ||lease.principal_id!=owner.principal_id||!lease.point_scope.contains(&owner.point_id)||!lease.operations.contains("write")
-     ||!(1..=16).contains(&owner.priority)||!lease.allowed_bacnet_priorities.contains(&owner.priority)
+     ||lease.principal_id!=owner.principal_id||!lease.point_scope.contains(&owner.point_id)||!(lease.operations.contains("write")||lease.operations.contains("relinquish"))
+     ||!(1..=16).contains(&owner.priority)||(!lease.allowed_bacnet_priorities.contains(&owner.priority)&&!lease.operations.contains("relinquish"))
      ||!Self::valid(&owner.point_id)||!Self::valid(&owner.command_id)||owner.command_id==previous.command_id{return Err(AuthorityError::CorruptJournal)}
     self.owners.insert(owner.point_id.clone(),owner.clone());
    },
@@ -147,7 +147,7 @@ impl CommandAuthorityStore{
  pub fn grant<F>(&mut self,l:CommandLease,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&CommandLease)->Result<(),()>{if l.station_id!=self.station||l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||!Self::valid(&l.lease_id)||!Self::valid(&l.principal_id)||l.point_scope.is_empty()||l.point_scope.iter().any(|p|!Self::valid(p))||l.operations.is_empty()||l.operations.iter().any(|x|!matches!(x.as_str(),"write"|"start"|"stop"|"relinquish"))||l.allowed_bacnet_priorities.iter().any(|p|!(1..=16).contains(p))||self.leases.contains_key(&l.lease_id){return Err(AuthorityError::InvalidLease)}audit(&l).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Grant{lease:l})}
  pub fn renew<F>(&mut self,id:&str,expires:u64,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&CommandLease)->Result<(),()>{let mut l=self.leases.get(id).cloned().ok_or(AuthorityError::LeaseUnavailable)?;if l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||expires<=l.expires_at_ns||expires<=now{return Err(AuthorityError::Fenced)}l.expires_at_ns=expires;audit(&l).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Renew{lease:l})}
  pub fn revoke<F>(&mut self,id:&str,audit:F)->Result<(),AuthorityError>where F:FnOnce(&str)->Result<(),()>{if !self.leases.contains_key(id){return Err(AuthorityError::LeaseUnavailable)}audit(id).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Revoke{id:id.into()})}
- pub fn acquire_owner<F>(&mut self,o:PointCommandOwner,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&PointCommandOwner)->Result<(),()>{let l=self.leases.get(&o.lease_id).ok_or(AuthorityError::LeaseUnavailable)?;if o.generation!=self.generation||o.fencing_epoch!=self.epoch||l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||l.principal_id!=o.principal_id||!l.point_scope.contains(&o.point_id)||!l.operations.contains("write")||!(1..=16).contains(&o.priority)||!l.allowed_bacnet_priorities.contains(&o.priority)||!Self::valid(&o.point_id)||!Self::valid(&o.command_id){return Err(AuthorityError::Fenced)}if self.owners.contains_key(&o.point_id){return Err(AuthorityError::OwnerConflict)}audit(&o).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Acquire{owner:o})}
+ pub fn acquire_owner<F>(&mut self,o:PointCommandOwner,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&PointCommandOwner)->Result<(),()>{let l=self.leases.get(&o.lease_id).ok_or(AuthorityError::LeaseUnavailable)?;if o.generation!=self.generation||o.fencing_epoch!=self.epoch||l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||l.principal_id!=o.principal_id||!l.point_scope.contains(&o.point_id)||!(l.operations.contains("write")||l.operations.contains("relinquish"))||!(1..=16).contains(&o.priority)||(!l.allowed_bacnet_priorities.contains(&o.priority)&&!l.operations.contains("relinquish"))||!Self::valid(&o.point_id)||!Self::valid(&o.command_id){return Err(AuthorityError::Fenced)}if self.owners.contains_key(&o.point_id){return Err(AuthorityError::OwnerConflict)}audit(&o).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Acquire{owner:o})}
  /// Atomically replace the exact current point owner after durable audit.
  pub fn transfer_owner<F>(&mut self,previous:&PointCommandOwner,owner:PointCommandOwner,now:u64,audit:F)->Result<(),AuthorityError>
  where F:FnOnce(&PointCommandOwner,&PointCommandOwner)->Result<(),()> {
