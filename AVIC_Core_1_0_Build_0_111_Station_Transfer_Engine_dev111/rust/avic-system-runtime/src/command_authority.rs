@@ -8,9 +8,14 @@ const MAGIC:&str="AVIC-COMMAND-AUTHORITY"; const VERSION:u32=1; const MAX_BYTES:
 #[serde(deny_unknown_fields)]
 pub struct CommandLease{pub lease_id:String,pub principal_id:String,pub station_id:String,pub point_scope:BTreeSet<String>,pub operations:BTreeSet<String>,pub allowed_bacnet_priorities:BTreeSet<u8>,pub expires_at_ns:u64,pub generation:u64,pub fencing_epoch:u64}
 fn default_owner_operation()->String{"write".to_owned()}
+#[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum CommandPriority { Schedule=10, Fbd=20, Operator=30, Safety=40 }
+fn default_command_priority()->CommandPriority { CommandPriority::Operator }
+fn is_operator_priority(priority:&CommandPriority)->bool { *priority==CommandPriority::Operator }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PointCommandOwner{pub point_id:String,pub command_id:String,pub lease_id:String,pub principal_id:String,pub priority:u8,pub generation:u64,pub fencing_epoch:u64,#[serde(default="default_owner_operation")]pub operation:String}
+pub struct PointCommandOwner{pub point_id:String,pub command_id:String,pub lease_id:String,pub principal_id:String,pub priority:u8,#[serde(default="default_command_priority",skip_serializing_if="is_operator_priority")]pub command_priority:CommandPriority,pub generation:u64,pub fencing_epoch:u64,#[serde(default="default_owner_operation")]pub operation:String}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum AuthorityError{InvalidConfiguration,Io(io::ErrorKind),LockUnavailable,CorruptJournal,UnsupportedVersion,StationMismatch,JournalFull,InvalidLease,InvalidOwner,LeaseUnavailable,OwnerConflict,Fenced,AuditRejected,Poisoned}
 impl std::fmt::Display for AuthorityError{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{write!(f,"command authority WAL error: {self:?}")}}
@@ -238,7 +243,7 @@ fn replay_rejects_checksummed_owner_without_prior_lease() {
   let mut store=CommandAuthorityStore::open(&p,"s1",2).unwrap();
   let forged=PointCommandOwner{
    point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"missing".into(),
-   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:store.fencing_epoch(),operation:"write".into(),
+   principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,generation:2,fencing_epoch:store.fencing_epoch(),operation:"write".into(),
   };
   assert_eq!(store.append(Event::Acquire{owner:forged}),Err(AuthorityError::CorruptJournal));
   assert_eq!(store.owner("pt1"),None);
