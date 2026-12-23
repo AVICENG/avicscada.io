@@ -1420,7 +1420,6 @@ impl BacnetServerRuntimeDispatcher {
                 || !point.contract.writable
                 || !point.contract.quality_good
                 || !point.contract.fresh
-                || !point.contract.interlocks_permissive
             {
                 return Err("bacnet_command_authority_point_contract_denied".to_owned());
             }
@@ -1433,6 +1432,45 @@ impl BacnetServerRuntimeDispatcher {
             } else {
                 "write"
             };
+            let value_matches_contract = match (&value, point.contract.data_type) {
+                (
+                    avic_engineering_core::bacnet_server_contract::BacnetServerValue::Null,
+                    _,
+                ) => operation == "relinquish",
+                (
+                    avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(value),
+                    crate::command_admission::PointDataType::Number,
+                ) => value.is_finite(),
+                (
+                    avic_engineering_core::bacnet_server_contract::BacnetServerValue::Boolean(_),
+                    crate::command_admission::PointDataType::Boolean,
+                ) => true,
+                (
+                    avic_engineering_core::bacnet_server_contract::BacnetServerValue::Signed(_),
+                    crate::command_admission::PointDataType::Signed,
+                ) => true,
+                (
+                    avic_engineering_core::bacnet_server_contract::BacnetServerValue::Unsigned(_),
+                    crate::command_admission::PointDataType::Unsigned,
+                ) => true,
+                _ => false,
+            };
+            let numeric_value = match value {
+                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(value) => Some(value),
+                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Signed(value) => Some(f64::from(value)),
+                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Unsigned(value) => Some(f64::from(value)),
+                _ => None,
+            };
+            if !value_matches_contract
+                || numeric_value.is_some_and(|value| {
+                    !value.is_finite()
+                        || point.contract.minimum.is_some_and(|minimum| value < minimum)
+                        || point.contract.maximum.is_some_and(|maximum| value > maximum)
+                })
+                || !point.contract.interlocks_permissive
+            {
+                return Err("bacnet_command_authority_point_validation_denied".to_owned());
+            }
             let snapshot = authority.admission_snapshot_for_principal(
                 &principal.principal_id,
                 &exported.point.point_id,
