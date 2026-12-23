@@ -211,28 +211,40 @@ impl StationHistoryManager {
     /// Register the dependency edge from one BACnet TrendLog object to
     /// existing Station History identities. This prevents deleting a History
     /// while an exported log still refers to it.
+    fn trend_log_key(
+        device_instance: u32,
+        object_instance: u32,
+    ) -> Result<u64, StationHistoryError> {
+        if device_instance > 4_194_303 || object_instance > 4_194_302 {
+            return Err(StationHistoryError::InvalidIdentity);
+        }
+        Ok((u64::from(device_instance) << 22) | u64::from(object_instance))
+    }
+
     pub fn attach_trend_log(
         &mut self,
+        device_instance: u32,
         object_instance: u32,
         history_ids: &[String],
     ) -> Result<Vec<BacnetHistoryBinding>, StationHistoryError> {
-        if self
-            .trend_log_bindings
-            .contains_key(&u64::from(object_instance))
-        {
+        let key = Self::trend_log_key(device_instance, object_instance)?;
+        if self.trend_log_bindings.contains_key(&key) {
             return Err(StationHistoryError::DuplicateTrendLog);
         }
         let bindings = self.resolve_bindings(history_ids)?;
-        self.trend_log_bindings.insert(
-            u64::from(object_instance),
-            history_ids.iter().cloned().collect(),
-        );
+        self.trend_log_bindings
+            .insert(key, history_ids.iter().cloned().collect());
         Ok(bindings)
     }
 
-    pub fn detach_trend_log(&mut self, object_instance: u32) -> Result<(), StationHistoryError> {
+    pub fn detach_trend_log(
+        &mut self,
+        device_instance: u32,
+        object_instance: u32,
+    ) -> Result<(), StationHistoryError> {
+        let key = Self::trend_log_key(device_instance, object_instance)?;
         self.trend_log_bindings
-            .remove(&u64::from(object_instance))
+            .remove(&key)
             .map(|_| ())
             .ok_or(StationHistoryError::HistoryNotFound)
     }
@@ -339,12 +351,12 @@ mod tests {
     #[test]
     fn attached_trendlog_prevents_history_deletion_until_detached() {
         let mut manager = manager();
-        manager.attach_trend_log(9, &["history-a".into()]).unwrap();
+        manager.attach_trend_log(123, 9, &["history-a".into()]).unwrap();
         assert_eq!(
             manager.remove("history-a", 1),
             Err(StationHistoryError::HistoryInUse)
         );
-        manager.detach_trend_log(9).unwrap();
+        manager.detach_trend_log(123, 9).unwrap();
         assert!(manager.remove("history-a", 1).is_ok());
     }
 
@@ -382,6 +394,25 @@ mod tests {
             ]),
             Ok(())
         );
+    }
+
+    #[test]
+    fn trendlog_detach_uses_the_same_device_scoped_key_as_synchronization() {
+        let mut manager = manager();
+        manager
+            .synchronize_trend_logs(&[
+                (123, 9, vec!["history-a".into()]),
+                (124, 9, vec!["history-a".into()]),
+            ])
+            .unwrap();
+
+        manager.detach_trend_log(123, 9).unwrap();
+        assert_eq!(
+            manager.remove("history-a", 1),
+            Err(StationHistoryError::HistoryInUse)
+        );
+        manager.detach_trend_log(124, 9).unwrap();
+        assert!(manager.remove("history-a", 1).is_ok());
     }
 
     #[test]
