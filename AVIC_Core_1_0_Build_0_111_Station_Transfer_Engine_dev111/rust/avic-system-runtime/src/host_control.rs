@@ -3847,11 +3847,21 @@ fn run_bacnet_point_write_command_once(
             ).map_err(|_| "station_command_authority_owner_rollback_failed")
         } else {
             let expected_owner = durable_owner.clone();
-            deps.runtime_client.release_command_owner(
+            let proof = crate::command_authority::PreDispatchOwnerReleaseProof::from_host_pre_dispatch_abort(
                 point_id.to_owned(),
                 durable_owner.command_id.clone(),
-                Box::new(move |owner| {
-                    if owner != &expected_owner { return Err(()); }
+                active.worker_id().to_owned(),
+                record.prepared.artifact_generation,
+                active.epoch,
+                reservation_sequence,
+            ).map_err(|_| "station_command_authority_predispatch_proof_invalid")?;
+            let expected_proof = proof.clone();
+            let audit_worker_id = active.worker_id().to_owned();
+            let audit_reservation_sequence = reservation_sequence;
+            deps.runtime_client.release_command_owner_before_dispatch(
+                proof,
+                Box::new(move |owner, proof| {
+                    if owner != &expected_owner || proof != &expected_proof { return Err(()); }
                     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
                     let seed = format!("{audit_request_id}:bacnet_point_owner_pre_dispatch_release:{}:{audit_actor_id}", owner.command_id);
                     let digest = Sha256::digest(seed.as_bytes());
@@ -3872,6 +3882,8 @@ fn run_bacnet_point_write_command_once(
                             "command_priority": format!("{:?}", owner.command_priority).to_ascii_lowercase(),
                             "generation": owner.generation,
                             "fencing_epoch": owner.fencing_epoch,
+                            "worker_id": audit_worker_id,
+                            "reservation_sequence": audit_reservation_sequence,
                         }),
                     }).map(|_| ()).map_err(|_| ())
                 }),
