@@ -89,6 +89,8 @@ pub struct IssuedBearerSession {
     pub token_type: &'static str,
     pub expires_at_unix: u64,
     pub absolute_expires_at_unix: u64,
+    #[serde(skip)]
+    actor_id: String,
 }
 
 #[derive(Deserialize)]
@@ -203,6 +205,7 @@ impl EngineeringAuthenticator for PersistentBearerAuthenticator {
             token_type: "Bearer",
             expires_at_unix: issued.idle_expires_at_unix,
             absolute_expires_at_unix: issued.absolute_expires_at_unix,
+            actor_id: user_id,
         })
     }
 
@@ -581,7 +584,7 @@ async fn login(
 ) -> Response {
     let outcome = authenticator.login(&payload.username, &payload.password);
     let (actor, audit_outcome) = match &outcome {
-        Ok(_) => ("authenticated-session".to_owned(), "success"),
+        Ok(session) => (session.actor_id.clone(), "success"),
         Err(AuthenticationFailure::Unauthorized) => ("anonymous".to_owned(), "denied"),
         Err(AuthenticationFailure::Unavailable) => ("anonymous".to_owned(), "unavailable"),
     };
@@ -1132,6 +1135,50 @@ mod tests {
             "text/javascript; charset=utf-8"
         );
         assert_eq!(audit.verify().unwrap().records, 6);
+    }
+
+    #[tokio::test]
+    async fn login_route_is_public_but_other_routes_remain_authenticated() {
+        let directory = tempfile::tempdir().unwrap();
+        let audit = Arc::new(AuditChain::open(directory.path().join("audit.jsonl")).unwrap());
+        let app = Router::new()
+            .route(
+                "/api/v1/auth/login",
+                axum::routing::post(|| async { StatusCode::OK }),
+            )
+            .route("/protected", get(|| async { StatusCode::OK }))
+            .layer(middleware::from_fn_with_state(
+                HostMiddlewareState {
+                    authenticator: Arc::new(RejectAll),
+                    audit: audit.clone(),
+                },
+                inject_authenticated_principal,
+            ));
+
+        let login = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/auth/login")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login.status(), StatusCode::OK);
+
+        let protected = app
+            .oneshot(
+                Request::builder()
+                    .uri("/protected")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(protected.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(audit.verify().unwrap().records, 1);
     }
 
     #[tokio::test]
