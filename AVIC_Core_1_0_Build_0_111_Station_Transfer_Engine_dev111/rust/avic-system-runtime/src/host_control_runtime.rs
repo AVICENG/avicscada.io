@@ -84,6 +84,26 @@ pub struct HostControlClient {
 
 /// One accepted Host request whose result can be awaited by a non-owner thread.
 /// Holding this value never blocks the Station owner or the Host submitter.
+/// Host-owner-only BACnet point write request. Every identity field must
+/// come from trusted Station/Host state, never from decoded APDU fields.
+pub(crate) struct HostBacnetPointWriteRequest {
+    pub request_id: String,
+    pub installation_id: String,
+    pub project_id: String,
+    pub station_id: String,
+    pub driver_instance_id: String,
+    pub principal_id: String,
+    pub point_id: String,
+    pub device_instance: u64,
+    pub object_type: u64,
+    pub object_instance: u64,
+    pub property_id: u64,
+    pub array_index: u64,
+    pub priority: u64,
+    pub value: serde_json::Value,
+    pub timeout_ms: u64,
+}
+
 pub struct HostControlPendingRequest {
     receiver: Receiver<Result<Vec<u8>, HostControlError>>,
 }
@@ -150,6 +170,46 @@ impl HostControlRequestClient for HostControlClient {
 }
 
 impl HostControlClient {
+    /// Submit an authorized BACnet point write to the sole Host Owner.
+    /// The caller must resolve all identity/scope fields from trusted Station
+    /// bindings and the peer registry before invoking this method. The decoded
+    /// BACnet APDU is not an authority source.
+    pub(crate) fn submit_bacnet_point_write_for_principal(
+        &self,
+        request: HostBacnetPointWriteRequest,
+    ) -> Result<HostControlPendingRequest, HostControlSubmitError> {
+        self.submit_internal(move |supervisor, table, deps| {
+            let Some(deps) = deps else {
+                return Err(HostControlError::InvalidPayload);
+            };
+            let result = crate::host_control::run_bacnet_point_write_command_for_principal(
+                supervisor,
+                table,
+                deps,
+                &request.request_id,
+                &request.installation_id,
+                &request.project_id,
+                &request.station_id,
+                &request.driver_instance_id,
+                &request.principal_id,
+                &request.point_id,
+                request.device_instance,
+                request.object_type,
+                request.object_instance,
+                request.property_id,
+                request.array_index,
+                request.priority,
+                request.value,
+                request.timeout_ms,
+            );
+            let envelope = match result {
+                Ok(value) => serde_json::json!({"ok": value}),
+                Err(reason) => serde_json::json!({"error": reason}),
+            };
+            serde_json::to_vec(&envelope).map_err(|_| HostControlError::InvalidPayload)
+        })
+    }
+
     /// Accept one bounded request and return a one-shot completion handle.
     /// Submission never waits for queue capacity. Callers on an owner thread
     /// must return to their event loop before waiting for this completion.
