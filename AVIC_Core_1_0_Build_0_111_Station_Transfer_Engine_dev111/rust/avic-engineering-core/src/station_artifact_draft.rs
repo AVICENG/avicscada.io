@@ -5,6 +5,7 @@
 //! target compatibility, sign the exact payload, and run Stage/Activate fencing.
 
 use crate::point_binding_store::FbdPointBinding;
+use crate::station_model::{DriverManifest, Station};
 use crate::transactional_engineering_store::CompiledStationApplication;
 use crate::FbdIr;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,10 @@ pub struct StationArtifactDraftPayload {
     pub station_revision: u64,
     pub station_document_revision: u64,
     pub binding_document_revision: u64,
+    /// Canonical Niagara-style Station model captured with this exact compile.
+    /// This is included in the artifact digest and deployment signature.
+    pub station: Station,
+    pub driver_catalog: Vec<DriverManifest>,
     pub bindings: Vec<FbdPointBinding>,
     pub fbd_ir: FbdIr,
 }
@@ -106,6 +111,8 @@ impl StationArtifactDraft {
             station_revision: compiled.station_revision,
             station_document_revision: compiled.station_document_revision,
             binding_document_revision: compiled.binding_document_revision,
+            station: compiled.station.clone(),
+            driver_catalog: compiled.driver_catalog.clone(),
             bindings,
             fbd_ir: compiled.ir.clone(),
         };
@@ -171,6 +178,19 @@ mod tests {
             station_revision: 7,
             station_document_revision: 9,
             binding_document_revision: 11,
+            station: Station {
+                id: "station-a".into(),
+                name: "Station A".into(),
+                revision: 7,
+                networks: vec![],
+                points: vec![],
+                bacnet_schedules: vec![],
+                bacnet_calendars: vec![],
+                bacnet_notification_classes: vec![],
+                bacnet_event_enrollments: vec![],
+                bacnet_trend_logs: vec![],
+            },
+            driver_catalog: vec![],
             bindings: vec![FbdPointBinding {
                 binding_id: "binding-a".into(),
                 point_id: "ahu.sat".into(),
@@ -199,6 +219,8 @@ mod tests {
         assert_eq!(decoded.deployment_generation, 12);
         assert_eq!(decoded.source_snapshot_generation, "cfg-17");
         assert_eq!(decoded.bindings[0].point_id, "ahu.sat");
+        assert_eq!(decoded.station.id, "station-a");
+        assert!(decoded.driver_catalog.is_empty());
     }
 
     #[test]
