@@ -37,14 +37,14 @@ test("Station projection binds live Runtime value and canonical ProxyExt identit
   assert.equal(row.name, "Zone Temperature");
   assert.equal(row.object_id, "0:4");
   assert.equal(row.property_id, "85");
-  assert.equal(row.tuning_policy, "Priority 8");
+  assert.equal(row.tuning_policy, "Not modeled");
   assert.equal(row.data_type, "Not modeled");
   assert.equal(row.out, "21.75");
   assert.equal(row.read_value, "21.75");
   assert.equal(row.read_status, "good");
   assert.match(row.write_status, /Writable/);
-  assert.equal(row.facets, "temperature · degC");
-  assert.equal(row.fault_cause, "—");
+  assert.equal(row.facets, "Not modeled");
+  assert.equal(row.fault_cause, "Not modeled");
 });
 
 test("unmodeled Niagara fields remain explicit and are never fabricated", () => {
@@ -64,7 +64,7 @@ test("unmodeled Niagara fields remain explicit and are never fabricated", () => 
   assert.equal(row.read_value, "—");
   assert.equal(row.read_status, "no-runtime-sample");
   assert.equal(row.write_status, "Writable · Priority Array verified");
-  assert.equal(row.fault_cause, "—");
+  assert.equal(row.fault_cause, "Not modeled");
 });
 
 test("only whole Present_Value proxies with verified write access are commandable", () => {
@@ -88,4 +88,18 @@ test("PointValueType scalar is not mislabeled as Niagara BACnet ASN metadata", (
     property_id: 85,
   }, null);
   assert.equal(row.data_type, "Not modeled");
+});
+
+test("Point Manager does not reinterpret AVIC priority, units or quality as Niagara fields", () => {
+  const row = bacnetPointManagerRow({
+    point_id: "zone.temp",
+    property_id: 85,
+    write_priority: 8,
+    point_dimension: "temperature",
+    unit_code: "degC",
+  }, { value: 21.5, quality: "bad" });
+  assert.equal(row.tuning_policy, "Not modeled");
+  assert.equal(row.facets, "Not modeled");
+  assert.equal(row.fault_cause, "Not modeled");
+  assert.equal(row.read_status, "bad");
 });
