@@ -4045,51 +4045,9 @@ fn run_bacnet_point_write_command_once(
     };
     // Inspect the Station-confirmed transition, not the pre-dispatch
     // WriteNewSlot snapshot: confirm_new_slot may advance it to
-    // RelinquishPreviousSlot only after ACK and independent readback.
-    let retain_owner_for_followup_relinquish = command_result.as_ref().is_ok_and(
-        |(_, transition)| transition.as_ref().is_some_and(
-            |transition| transition.phase == crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot,
-        ),
-    );
-    // Keep ownership when dispatch or readback is ambiguous. It is released
-    // only after the Worker result and any Station priority transition settle.
-    if command_result.is_ok() && manage_priority && !retain_owner_for_followup_relinquish {
-        let audit = deps.audit_chain.clone();
-        let audit_request_id = request_id.to_owned();
-        let audit_actor_id = principal_id.to_owned();
-        let audit_station_id = station_id.to_owned();
-        let audit_point_id = point_id.to_owned();
-        let expected_owner = durable_owner.clone();
-        deps.runtime_client.release_command_owner(
-            point_id.to_owned(),
-            durable_owner.command_id.clone(),
-            Box::new(move |owner| {
-                if owner != &expected_owner { return Err(()); }
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
-                let seed = format!("{audit_request_id}:bacnet_point_owner_release:{}:{audit_actor_id}", owner.command_id);
-                let digest = Sha256::digest(seed.as_bytes());
-                let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
-                audit.append(AuditEvent {
-                    event_id,
-                    occurred_at: format!("unix-seconds:{now}"),
-                    actor_id: audit_actor_id,
-                    action: "bacnet.point_owner.release".to_owned(),
-                    resource_type: "bacnet_point_command_owner".to_owned(),
-                    resource_id: owner.command_id.clone(),
-                    outcome: "completed".to_owned(),
-                    details: serde_json::json!({
-                        "station_id": audit_station_id,
-                        "point_id": audit_point_id,
-                        "lease_id": owner.lease_id,
-                        "priority": owner.priority,
-                            "command_priority": format!("{:?}", owner.command_priority).to_ascii_lowercase(),
-                        "generation": owner.generation,
-                        "fencing_epoch": owner.fencing_epoch,
-                    }),
-                }).map(|_| ()).map_err(|_| ())
-            }),
-        ).map_err(|_| "station_command_authority_owner_release_failed")?;
-    }
+    // A successful non-NULL WriteProperty leaves the BACnet Priority_Array
+    // slot active. Keep Station ownership until a later authenticated NULL
+    // readback proof explicitly retires that owner. Ambiguous results also retain it.
     command_result
 }
 
