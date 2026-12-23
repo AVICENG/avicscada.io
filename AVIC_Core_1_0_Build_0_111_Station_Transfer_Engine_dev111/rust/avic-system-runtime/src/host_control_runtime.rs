@@ -1423,10 +1423,10 @@ mod tests {
             value: serde_json::json!(42),
             timeout_ms: 1_000,
         };
-        assert_eq!(
-            slot.submit_bacnet_point_write(request).unwrap_err(),
-            HostControlSubmitError::ServiceStopped
-        );
+        assert!(matches!(
+            slot.submit_bacnet_point_write(request),
+            Err(HostControlSubmitError::ServiceStopped)
+        ));
     }
 
     #[test]
