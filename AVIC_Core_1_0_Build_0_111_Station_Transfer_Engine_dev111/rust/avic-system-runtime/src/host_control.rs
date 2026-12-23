@@ -3346,6 +3346,8 @@ fn release_confirmed_bacnet_point_owner(
     let actor_id = principal_id.to_owned();
     let station_id = station_id.to_owned();
     let point_id = point_id.to_owned();
+    let audit_readback_command_id = readback_command_id.to_owned();
+    let audit_worker_id = expected_worker_id.to_owned();
     deps.runtime_client.release_command_owner_after_readback(
         proof,
         Box::new(move |released, proof| {
@@ -3372,10 +3374,10 @@ fn release_confirmed_bacnet_point_owner(
                     "priority": released.priority,
                     "generation": released.generation,
                     "fencing_epoch": released.fencing_epoch,
-                    "readback_command_id": readback_command_id,
+                    "readback_command_id": audit_readback_command_id,
                     "readback_sequence": readback_sequence,
                     "readback_observed_at_ns": observed_at_ns,
-                    "worker_id": expected_worker_id,
+                    "worker_id": audit_worker_id,
                     "slot_is_null": true,
                 }),
             }).map(|_| ()).map_err(|_| ())
