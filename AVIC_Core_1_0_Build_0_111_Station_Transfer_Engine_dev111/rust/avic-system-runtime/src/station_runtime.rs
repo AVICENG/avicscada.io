@@ -2245,7 +2245,10 @@ impl StationRuntime {
         let now_monotonic_ns = now_monotonic_ms
             .checked_mul(1_000_000)
             .ok_or(PointPublishError::StartupReadinessRejected)?;
-        if received_monotonic_ns == 0 || received_monotonic_ns > now_monotonic_ns {
+        if received_monotonic_ns == 0
+            || received_monotonic_ns
+                > now_monotonic_ns.saturating_add(999_999)
+        {
             return Err(PointPublishError::StartupReadinessRejected);
         }
         if let Some(readiness) = self.startup_readiness.as_mut() {
@@ -4430,6 +4433,7 @@ mod tests {
                 "worker-a",
                 6,
                 101,
+                101_000_000,
                 "space.temp",
                 point(42, 1)
             ),
@@ -4536,6 +4540,7 @@ mod tests {
                 "worker-a",
                 7,
                 101,
+                101_000_000,
                 "space.temp",
                 uncertain,
             )
