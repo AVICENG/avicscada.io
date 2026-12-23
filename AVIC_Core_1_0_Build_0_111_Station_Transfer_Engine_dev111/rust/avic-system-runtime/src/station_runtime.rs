@@ -278,6 +278,8 @@ pub enum RuntimeCommandLedgerError {
     InvalidRuntimeState(StationRuntimeState),
     NotConfigured,
     StationOrGenerationMismatch,
+    WorkerBindingNotActive,
+    LeaseDeadlineInvalid,
     Ledger(CommandLedgerError),
 }
 
@@ -968,6 +970,39 @@ impl StationRuntime {
         Ok(ledger.reserve(frame, binding, now_monotonic_ns)?)
     }
 
+    /// Reserve a command against the currently active Supervisor-issued Worker
+    /// lease. This is the single conversion boundary from the sealed ingress
+    /// binding to the command-channel identity; callers cannot supply lease IDs.
+    /// The command deadline must not outlive the active lease deadline.
+    pub fn reserve_command_from_active_worker(
+        &mut self,
+        frame: &CommandDispatchFrame,
+        ingress: &TrustedWorkerIngressBinding,
+        now_monotonic_ms: u64,
+        now_monotonic_ns: u64,
+    ) -> Result<u64, RuntimeCommandLedgerError> {
+        if !self.validate_worker_ingress_binding(ingress, now_monotonic_ms) {
+            return Err(RuntimeCommandLedgerError::WorkerBindingNotActive);
+        }
+        let lease_deadline_ns = ingress
+            .lease_deadline_ms()
+            .checked_mul(1_000_000)
+            .ok_or(RuntimeCommandLedgerError::LeaseDeadlineInvalid)?;
+        if frame.deadline_monotonic_ns > lease_deadline_ns
+            || frame.worker_id != ingress.worker_id()
+            || frame.driver_instance_id != ingress.driver_instance_id()
+            || frame.station_id != ingress.station_id()
+            || frame.artifact_id != ingress.artifact_id()
+            || frame.lease_id != ingress.lease_id()
+            || frame.generation != ingress.generation()
+            || frame.fencing_epoch != ingress.epoch()
+        {
+            return Err(RuntimeCommandLedgerError::StationOrGenerationMismatch);
+        }
+        let trusted = ingress.trusted_command_binding();
+        self.reserve_command_before_dispatch(frame, &trusted, now_monotonic_ns)
+    }
+
     /// Host startup preflight: command dispatch is unavailable until the
     /// Station-specific journal has been opened, recovered and exclusively locked.
     pub fn command_ledger_ready(&self) -> bool {
@@ -1113,6 +1148,10 @@ impl StationRuntime {
         if snapshot.state != crate::control_sync::BindingState::Active
             || snapshot.descriptor.station_id != self.station_id
             || snapshot.descriptor.worker_id != binding.worker_id()
+            || snapshot.descriptor.station_id != binding.station_id()
+            || snapshot.descriptor.driver_instance_id != binding.driver_instance_id()
+            || snapshot.descriptor.artifact_id != binding.artifact_id()
+            || snapshot.descriptor.lease_id != binding.lease_id()
             || snapshot.descriptor.generation != binding.generation()
             || snapshot.descriptor.epoch != binding.epoch()
             || snapshot.process_identity.as_ref() != Some(binding.process_identity())
