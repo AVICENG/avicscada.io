@@ -636,6 +636,9 @@ mod tests {
         );
         let principal = authenticator.authenticate(&headers).unwrap();
         assert_eq!(principal.subject, "engineer-1");
+        let debug = format!("{principal:?}");
+        assert!(debug.contains("session_authenticated: true"));
+        assert!(!debug.contains(&issued.token));
         // Persisted grants are not copied into legacy unscoped route gates.
         assert!(principal.scopes.is_empty());
 
