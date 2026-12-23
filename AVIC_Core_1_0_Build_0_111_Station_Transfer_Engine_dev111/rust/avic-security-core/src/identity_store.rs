@@ -420,6 +420,36 @@ impl IdentityStore {
         Ok(summary)
     }
 
+    /// Verify credentials and return the persisted user ID without exposing
+    /// username-to-ID lookup as a separate authentication step.
+    pub fn authenticate_password(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<Option<String>, IdentityStoreError> {
+        let username_key = normalize_username(username)?;
+        let (user_id, password_hash) = {
+            let _lock = StoreLock::acquire(&self.path)?;
+            let database = self.load_unlocked()?;
+            let user = database
+                .users
+                .values()
+                .find(|user| user.username_key == username_key)
+                .ok_or(IdentityStoreError::UserNotFound)?;
+            if !user.enabled {
+                return Err(IdentityStoreError::UserDisabled);
+            }
+            (user.user_id.clone(), user.password_hash.clone())
+        };
+        let record = PasswordHashRecord::from_encoded(password_hash)
+            .map_err(|_| IdentityStoreError::PasswordHash)?;
+        if record.verify(password) {
+            Ok(Some(user_id))
+        } else {
+            Ok(None)
+        }
+    }
+
     pub fn verify_password(
         &self,
         username: &str,
