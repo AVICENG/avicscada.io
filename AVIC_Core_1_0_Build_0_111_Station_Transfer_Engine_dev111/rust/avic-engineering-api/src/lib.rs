@@ -44,7 +44,7 @@ use avic_system_runtime::{
     history_archive::{HistoryArchiveFileStore, HistoryArchiveRecord},
     host_control::{HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION, HOST_CONTROL_VERSION},
     host_control_runtime::HostControlRequestClient,
-    station_control_service::{StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
+    station_control_service::{StationDataPlaneError, StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
     station_runtime::{PointQuality, StationRuntimeState},
     station_runtime_node::StationRuntimeNode,
 };
@@ -3627,7 +3627,7 @@ async fn discover_bacnet_point_array_elements(
 }
 
 #[cfg(not(windows))]
-const STATION_HISTORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+const STATION_HISTORY_EVENT_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 const STATION_HISTORY_MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
 #[cfg(not(windows))]
 const STATION_HISTORY_MAX_RECORD_BYTES: usize = 256 * 1024;
@@ -3882,6 +3882,9 @@ fn start_station_history_collector(
     let active_collectors = state.history_collectors.clone();
     tokio::spawn(async move {
         let mut writer: Option<StationHistorySampleWriter> = None;
+        // Runtime event IDs are restart-scoped; the Runtime seeds them from wall-clock
+        // time so a replacement owner does not reuse the previous cursor.
+        let mut event_cursor = 0u64;
         loop {
             let station_id = key.station_id.clone();
             let load_store = store.clone();
@@ -3891,110 +3894,107 @@ fn start_station_history_collector(
             let manager = match manager {
                 Ok(Ok(manager)) => manager,
                 _ => {
-                    time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                    time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
                     continue;
                 }
             };
             let Some(descriptor) = manager.histories().get(&history_id).cloned() else {
                 break;
             };
-            if !descriptor.enabled {
-                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
-                continue;
-            }
-            if descriptor.generation != manager.generation {
-                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+            if !descriptor.enabled || descriptor.generation != manager.generation {
+                time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
                 continue;
             }
 
             let runtime_entry = state.runtimes.get(&key).ok().flatten();
             let Some(runtime_entry) = runtime_entry else {
-                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
                 continue;
             };
             if runtime_entry
                 .expected_generation
                 .is_some_and(|generation| generation != descriptor.generation)
             {
-                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
                 continue;
             }
             let client = runtime_entry.client;
-            let point_id = descriptor.point_id.clone();
-            let snapshot = task::spawn_blocking(move || {
-                client.point_snapshots(vec![point_id], Duration::from_secs(2))
+            let publications = task::spawn_blocking(move || {
+                client.point_publications_since(event_cursor, 4096, Duration::from_secs(2))
             })
             .await;
-            let Ok(Ok(snapshot)) = snapshot else {
-                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
-                continue;
+            let events = match publications {
+                Ok(Ok(events)) => events,
+                Ok(Err(StationDataPlaneError::PublicationCursorExpired)) => {
+                    // Never silently jump over lost publications. Stop this collector;
+                    // the caller must reconcile the Station History stream explicitly.
+                    break;
+                }
+                _ => {
+                    time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                    continue;
+                }
             };
-            if snapshot.station_id != key.station_id
-                || snapshot.generation != descriptor.generation
-                || snapshot.runtime_state != StationRuntimeState::Running
-            {
-                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+            if events.is_empty() {
+                time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
                 continue;
             }
-            let Some(point) = snapshot
-                .points
-                .into_iter()
-                .next()
-                .and_then(|entry| entry.value)
-            else {
-                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
-                continue;
-            };
-            if point.generation != descriptor.generation || point.sequence == 0 {
-                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
-                continue;
-            }
-            if writer.is_none() {
-                let identity = (
-                    key.project_id.clone(),
-                    key.application_id.clone(),
-                    key.station_id.clone(),
-                    history_id.clone(),
-                    descriptor.point_id.clone(),
-                );
-                match StationHistorySampleWriter::open(&archive_path, identity) {
-                    Ok(opened) => writer = Some(opened),
-                    Err(_) => {
-                        time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
-                        continue;
+            for event in events {
+                event_cursor = event.event_id;
+                if event.point_id != descriptor.point_id {
+                    continue;
+                }
+                let point = event.point;
+                if point.generation != descriptor.generation || point.sequence == 0 {
+                    continue;
+                }
+                if writer.is_none() {
+                    let identity = (
+                        key.project_id.clone(),
+                        key.application_id.clone(),
+                        key.station_id.clone(),
+                        history_id.clone(),
+                        descriptor.point_id.clone(),
+                    );
+                    match StationHistorySampleWriter::open(&archive_path, identity) {
+                        Ok(opened) => writer = Some(opened),
+                        Err(_) => {
+                            writer = None;
+                            break;
+                        }
                     }
                 }
+                let quality = match point.quality {
+                    PointQuality::Good => "good",
+                    PointQuality::Uncertain => "uncertain",
+                    PointQuality::Bad => "bad",
+                    PointQuality::CommLost => "comm_lost",
+                };
+                let record = StationHistorySampleRecord {
+                    project_id: key.project_id.clone(),
+                    application_id: key.application_id.clone(),
+                    station_id: key.station_id.clone(),
+                    history_id: history_id.clone(),
+                    point_id: descriptor.point_id.clone(),
+                    station_generation: descriptor.generation,
+                    point_generation: point.generation,
+                    point_sequence: point.sequence,
+                    quality: quality.to_owned(),
+                    value: point.value,
+                    source_timestamp_ns: point.source_timestamp_ns,
+                    receive_timestamp_ns: point.receive_timestamp_ns,
+                    server_timestamp_ns: point.server_timestamp_ns,
+                    source_id: point.source_id,
+                    status_flags: point.status_flags,
+                };
+                if writer
+                    .as_mut()
+                    .is_some_and(|archive| archive.append(record).is_err())
+                {
+                    writer = None;
+                    break;
+                }
             }
-            let quality = match point.quality {
-                PointQuality::Good => "good",
-                PointQuality::Uncertain => "uncertain",
-                PointQuality::Bad => "bad",
-                PointQuality::CommLost => "comm_lost",
-            };
-            let record = StationHistorySampleRecord {
-                project_id: key.project_id.clone(),
-                application_id: key.application_id.clone(),
-                station_id: key.station_id.clone(),
-                history_id: history_id.clone(),
-                point_id: descriptor.point_id,
-                station_generation: snapshot.generation,
-                point_generation: point.generation,
-                point_sequence: point.sequence,
-                quality: quality.to_owned(),
-                value: point.value,
-                source_timestamp_ns: point.source_timestamp_ns,
-                receive_timestamp_ns: point.receive_timestamp_ns,
-                server_timestamp_ns: point.server_timestamp_ns,
-                source_id: point.source_id,
-                status_flags: point.status_flags,
-            };
-            if writer
-                .as_mut()
-                .is_some_and(|archive| archive.append(record).is_err())
-            {
-                writer = None;
-            }
-            time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
         }
         if let Ok(mut active) = active_collectors.lock() {
             active.remove(&collector_key);
