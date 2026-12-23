@@ -654,6 +654,27 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_command_lease_revoke_not_configured")
     }
 
+    /// Acquire exclusive Station ownership for a point command. The audit
+    /// callback is executed by the Station owner before the WAL transition.
+    fn acquire_command_owner(
+        &self,
+        _owner: crate::command_authority::PointCommandOwner,
+        _now_ns: u64,
+        _audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_command_owner_acquire_not_configured")
+    }
+
+    /// Release only the exact command that currently owns the point.
+    fn release_command_owner(
+        &self,
+        _point_id: String,
+        _command_id: String,
+        _audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_command_owner_release_not_configured")
+    }
+
     /// Drain due Niagara BACnet PollLists from the Station-owned bounded outbox.
     /// The Host owner remains responsible for resolving an exact active Worker
     /// session and dispatching each batch; Station Runtime never performs I/O.
