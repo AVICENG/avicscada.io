@@ -144,7 +144,7 @@ impl StationHistoryManager {
     /// existing Station History identities. This prevents deleting a History
     /// while an exported log still refers to it.
     pub fn attach_trend_log(&mut self, object_instance: u32, history_ids: &[String]) -> Result<Vec<BacnetHistoryBinding>, StationHistoryError> {
-        if self.trend_log_bindings.contains_key(&object_instance) { return Err(StationHistoryError::DuplicateTrendLog); }
+        if self.trend_log_bindings.contains_key(&u64::from(object_instance)) { return Err(StationHistoryError::DuplicateTrendLog); }
         let bindings = self.resolve_bindings(history_ids)?;
         self.trend_log_bindings.insert(u64::from(object_instance), history_ids.iter().cloned().collect());
         Ok(bindings)
