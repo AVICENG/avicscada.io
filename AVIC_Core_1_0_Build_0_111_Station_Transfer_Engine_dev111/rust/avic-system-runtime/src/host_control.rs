@@ -19,6 +19,7 @@ use crate::host_instance_table::{HostInstanceState, HostInstanceTable};
 use crate::ipc::WorkerScope;
 use crate::session_auth::VerifiedSession;
 use crate::station_control_service::StationMonotonicClock;
+use crate::station_runtime::StationPointCommandSnapshot;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use avic_engineering_core::bacnet_manager_contract::{
@@ -211,7 +212,8 @@ pub struct PointCommandAdmissionRequest {
 pub struct PointCommandAdmissionContext {
     pub lease: AccessLease,
     pub arbitration: ArbitrationSnapshot,
-    pub point: PointContract,
+    /// Owner-consistent contract and signed ProxyExt read from Station Runtime.
+    pub station_point: StationPointCommandSnapshot,
     pub trusted_priority: CommandPriority,
 }
 
@@ -2852,6 +2854,18 @@ fn run_bacnet_point_write_command_once(
         .admission_authority
         .point_command_admission(&admission_request)
         .map_err(|_| "bacnet_point_command_admission_unavailable")?;
+    if admission.station_point.point_id != point_id
+        || admission.station_point.generation != record.prepared.artifact_generation
+        || !admission.station_point.matches_bacnet_target(
+            device_instance,
+            object_type,
+            object_instance,
+            property_id,
+            priority,
+        )
+    {
+        return Err("bacnet_point_command_station_binding_mismatch");
+    }
     // A relinquish releases a slot previously owned by this Station. It still
     // passes LEASE/ARB/VALID admission, but must not be blocked by the new-write
     // priority allowlist after that allowlist has changed.
@@ -2878,7 +2892,7 @@ fn run_bacnet_point_write_command_once(
             &command_request,
             Some(&admission.lease),
             &admission.arbitration,
-            &admission.point,
+            &admission.station_point.contract,
             admission.trusted_priority,
             now_ns,
         )
@@ -7637,14 +7651,32 @@ pub(crate) mod provisioning_fault_injection_tests {
                     active_fencing_epoch: request.fencing_epoch,
                     owner: None,
                 },
-                point: PointContract {
-                    data_type,
-                    writable: true,
-                    quality_good: true,
-                    fresh: true,
-                    interlocks_permissive: true,
-                    minimum: None,
-                    maximum: None,
+                station_point: StationPointCommandSnapshot {
+                    point_id: request.point_id.clone(),
+                    point_revision: 1,
+                    generation: request.generation,
+                    proxy: avic_engineering_core::station_model::BacnetProxyExt {
+                        device_instance: u32::try_from(request.device_instance)
+                            .map_err(|_| "test device instance out of range")?,
+                        object_type: u32::try_from(request.object_type)
+                            .map_err(|_| "test object type out of range")?,
+                        object_instance: u32::try_from(request.object_instance)
+                            .map_err(|_| "test object instance out of range")?,
+                        property_id: u32::try_from(request.property_id)
+                            .map_err(|_| "test property id out of range")?,
+                        array_index: None,
+                        write_priority: u8::try_from(request.bacnet_priority)
+                            .map_err(|_| "test priority out of range")?,
+                    },
+                    contract: PointContract {
+                        data_type,
+                        writable: true,
+                        quality_good: true,
+                        fresh: true,
+                        interlocks_permissive: true,
+                        minimum: None,
+                        maximum: None,
+                    },
                 },
                 trusted_priority: CommandPriority::Operator,
             })
