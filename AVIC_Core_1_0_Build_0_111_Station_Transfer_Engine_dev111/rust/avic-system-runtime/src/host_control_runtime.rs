@@ -20,7 +20,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -80,6 +80,35 @@ impl std::error::Error for HostControlSubmitError {}
 #[derive(Clone)]
 pub struct HostControlClient {
     sender: SyncSender<Command>,
+}
+
+/// Late-bound, cloneable Host Owner handle used to break Station/Host startup
+/// ordering without exposing Supervisor. The slot is empty until the Host
+/// Owner is ready; Station BACnet writes fail closed while it is empty.
+#[derive(Clone, Default)]
+pub struct HostControlClientSlot {
+    client: Arc<RwLock<Option<HostControlClient>>>,
+}
+
+impl HostControlClientSlot {
+    /// Install the sole Host Owner client once startup has completed.
+    pub fn attach(&self, client: HostControlClient) -> io::Result<()> {
+        let mut slot = self.client.write().map_err(|_| {
+            io::Error::new(io::ErrorKind::Other, "Host Control client slot poisoned")
+        })?;
+        if slot.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Host Control client already attached",
+            ));
+        }
+        *slot = Some(client);
+        Ok(())
+    }
+
+    pub(crate) fn client(&self) -> Option<HostControlClient> {
+        self.client.read().ok()?.clone()
+    }
 }
 
 /// One accepted Host request whose result can be awaited by a non-owner thread.
