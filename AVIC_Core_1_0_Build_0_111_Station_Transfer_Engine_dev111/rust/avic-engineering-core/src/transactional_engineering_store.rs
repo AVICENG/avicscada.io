@@ -4166,7 +4166,7 @@ mod tests {
             name: "Schedule Target".into(),
             revision: 1,
             value_type: PointValueType {
-                scalar: crate::station_model::StationScalar::F64,
+                scalar: StationScalar::F64,
                 dimension: crate::station_model::UnitDimension::Temperature,
                 unit_code: "degC".into(),
             },
