@@ -265,6 +265,8 @@ pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
             "user.manage",
             "role.assign",
             "security.configure",
+            "bacnet.priority.delegate",
+            "bacnet.lease.manage",
         ],
         _ => &[],
     }
@@ -589,4 +591,60 @@ mod tests {
             })
         );
     }
+
+    #[test]
+    fn point_write_roles_do_not_grant_bacnet_priority_or_lease_authority() {
+        let engineer = Principal::from_roles_and_grants(
+            "engineer-1",
+            ["engineer".to_owned()],
+            Vec::<Grant>::new(),
+        )
+        .unwrap();
+        let operator = Principal::from_roles_and_grants(
+            "operator-1",
+            ["operator".to_owned()],
+            Vec::<Grant>::new(),
+        )
+        .unwrap();
+        let security_admin = Principal::from_roles_and_grants(
+            "security-admin-1",
+            ["avic_security_admin".to_owned()],
+            Vec::<Grant>::new(),
+        )
+        .unwrap();
+        let authorization = AuthorizationService;
+
+        for principal in [&engineer, &operator] {
+            assert!(principal.permissions.contains("point.write"));
+            for permission in ["bacnet.priority.delegate", "bacnet.lease.manage"] {
+                assert_eq!(
+                    authorization.require(
+                        principal,
+                        permission,
+                        Scope::Station,
+                        None,
+                        Some("project-A"),
+                        Some("station-A"),
+                    ),
+                    Err(AccessDenied {
+                        reason: AccessDeniedReason::MissingPermission
+                    })
+                );
+            }
+        }
+
+        for permission in ["bacnet.priority.delegate", "bacnet.lease.manage"] {
+            assert!(authorization
+                .require(
+                    &security_admin,
+                    permission,
+                    Scope::Station,
+                    None,
+                    Some("project-A"),
+                    Some("station-A"),
+                )
+                .is_ok());
+        }
+    }
+
 }
