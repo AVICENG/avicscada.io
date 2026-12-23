@@ -57,6 +57,7 @@ use std::time::Instant;
 use zeroize::Zeroize;
 
 use crate::bacnet_peer_registry::BacnetPeerRegistry;
+use crate::bacnet_peer_registry_store::BacnetPeerRegistryStore;
 use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
     BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
@@ -473,6 +474,21 @@ impl BacnetServerRuntimeDispatcher {
     {
         self.authorize_peer_with_binding = Some(Box::new(authorize));
         self
+    }
+
+    /// Attach the dispatcher's live authorization view directly to the
+    /// durable Station peer-registry store. The store retains the exclusive
+    /// process lock; every later replacement/revocation is published to the
+    /// dispatcher only after the snapshot commit succeeds.
+    pub fn with_station_peer_registry_store<Clock>(
+        self,
+        store: &BacnetPeerRegistryStore,
+        now_ms: Clock,
+    ) -> Self
+    where
+        Clock: Fn() -> u64 + Send + Sync + 'static,
+    {
+        self.with_station_peer_registry(store.shared_registry(), now_ms)
     }
 
     /// Bind peer resolution and per-APDU object authorization to one
