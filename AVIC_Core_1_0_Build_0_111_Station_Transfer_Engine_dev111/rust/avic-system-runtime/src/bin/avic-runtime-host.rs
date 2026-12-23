@@ -110,7 +110,7 @@ fn print_help() {
          Linux: --station-bootstrap PATH --deployment-key-id ID --deployment-public-key-hex HEX\n\
          --trust-root PATH --manifest-key-ids ID[,ID] --admission-catalog PATH\n\
          --admission-key-id ID --admission-public-key-hex HEX --scan-period-ms N\n\
-         --execution-budget-ms N --lease-duration-ms N --core-uid UID --core-gid GID\n\
+         --execution-budget-ms N --lease-duration-ms N --identity-store PATH --core-uid UID --core-gid GID\n\
          Windows:  --host-sid SID --core-sid SID\n\
          Host Control v1 is read-only; v2 is DriverInstance-scoped. Linux requires a signed Station bootstrap and admission catalog for provisioning; Windows provisioning composition is not yet available."
     );
@@ -467,6 +467,7 @@ fn build_linux_station_provisioning(
     };
     let host_config = LinuxHostProvisioningConfig {
         trust_store,
+        operator_identity_store_path: args.path("--identity-store")?,
         runtime_transport,
         worker_runtime_directory,
         lease_duration_ms,
