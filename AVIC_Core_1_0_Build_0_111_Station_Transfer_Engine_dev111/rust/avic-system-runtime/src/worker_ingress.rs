@@ -1582,6 +1582,7 @@ mod tests {
                 point_id: "ahu.supply_temp".into(),
                 point: point("bacnet", 42, 1),
             }],
+            100_000_000,
         )
         .unwrap();
 
@@ -1618,6 +1619,7 @@ mod tests {
                 point_id: "ahu.supply_temp".into(),
                 point: point("bacnet", 42, 1),
             }],
+            100_000_000,
         )
         .unwrap();
 
@@ -1640,11 +1642,11 @@ mod tests {
             point: point("bacnet", 42, 1),
         }];
         assert_eq!(
-            hub.enqueue_bound_batch("bacnet", "", 7, batch.clone()),
+            hub.enqueue_bound_batch("bacnet", "", 7, batch.clone(), 100_000_000),
             Err(WorkerIngressError::InvalidSessionBinding)
         );
         assert_eq!(
-            hub.enqueue_bound_batch("bacnet", "session-7", 0, batch),
+            hub.enqueue_bound_batch("bacnet", "session-7", 0, batch, 100_000_000),
             Err(WorkerIngressError::InvalidSessionBinding)
         );
         assert_eq!(hub.stats().queued_items, 0);
