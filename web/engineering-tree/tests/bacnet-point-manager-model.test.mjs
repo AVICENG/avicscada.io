@@ -9,8 +9,8 @@ import {
 
 test("Point Manager keeps Niagara's 18-column order and field names", () => {
   assert.deepEqual(BACNET_POINT_MANAGER_COLUMNS.map(column => column.label), [
-    "Path", "Name", "Type", "Out", "Enabled", "Object ID", "Property",
-    "Index", "Tuning Policy", "Data Type (ASN)", "Read Status", "Write Status",
+    "Path", "Name", "Type", "Value", "Enabled", "Object ID", "Property",
+    "Index", "Tuning", "ASN Type", "Read Status", "Write Status",
     "Device Facets", "Facets", "Conversion", "Read Value", "Write Value",
     "Fault Cause",
   ]);
