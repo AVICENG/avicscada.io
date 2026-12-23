@@ -19,8 +19,12 @@ pub mod bacnet_cov_delivery_store;
 #[path = "bacnet_priority_store.rs"]
 pub mod bacnet_priority_store;
 
+#[path = "point_publication_store.rs"]
+pub mod point_publication_store;
+
 use self::bacnet_cov_delivery_store::{BacnetCovDeliveryJournalStore, BacnetCovDeliverySnapshot};
 use self::bacnet_priority_store::BacnetPriorityJournalStore;
+use self::point_publication_store::{PointPublicationJournalStore, PointPublicationWalPayload};
 use crate::bacnet_priority::{
     BacnetPriorityOwnership, BacnetPriorityWriteValue, PrioritySlotObservation, PriorityTransition,
     PriorityTransitionError,
@@ -67,6 +71,7 @@ use avic_engineering_core::bacnet_server_history::{
 use avic_engineering_core::bacnet_server_resources::{
     BacnetHistoryExportTable, BacnetTrendLogKind,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, VecDeque};
@@ -86,7 +91,7 @@ pub struct PointPublicationEvent {
 
 pub const POINT_PUBLICATION_JOURNAL_CAPACITY: usize = 65_536;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PointQuality#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointQuality {
     Good,
@@ -103,7 +108,7 @@ pub enum StationRuntimeState {
     Faulted,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PointValue {
     pub value: Value,
     pub quality: PointQuality,
@@ -169,6 +174,7 @@ pub enum PointPublishError {
     StaleSequence { current: u64, received: u64 },
     SessionNotAdmitted,
     StartupReadinessRejected,
+    PublicationPersistenceFailed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -310,6 +316,7 @@ pub struct StationRuntime {
     /// Station-owned BACnet lastWriteLevel transition state and durable journal.
     bacnet_priority: BacnetPriorityOwnership,
     bacnet_priority_store: Option<BacnetPriorityJournalStore>,
+    point_publication_store: Option<PointPublicationJournalStore>,
     station_id: String,
     generation: u64,
     /// Set once from the sealed verified Manifest set before activation.
@@ -387,6 +394,7 @@ impl StationRuntime {
             command_ledger: None,
             bacnet_priority: BacnetPriorityOwnership::default(),
             bacnet_priority_store: None,
+            point_publication_store: None,
             station_id,
             generation,
             deployment_identity: None,
@@ -754,7 +762,8 @@ impl StationRuntime {
         }
 
         for (point_id, point) in pending {
-            self.record_point_publication(&point_id, &point);
+            self.record_point_publication(&point_id, &point)
+                .map_err(StationFbdError::Point)?;
             self.points.insert(point_id, point);
         }
         Ok(result)
@@ -773,6 +782,10 @@ impl StationRuntime {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
         let ledger_path = path.as_ref();
+        let publication_path = ledger_path.with_extension("point-publications.wal");
+        let (mut publication_store, recovered_publications) =
+            PointPublicationJournalStore::open(&publication_path, &self.station_id)
+                .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
         let priority_path = ledger_path.with_extension("bacnet-priority.wal");
         let (priority_store, recovered_priority) =
             BacnetPriorityJournalStore::open(&priority_path, &self.station_id)
@@ -786,6 +799,19 @@ impl StationRuntime {
             state.require_reconciliation_after_restart();
             self.bacnet_priority = state;
         }
+        let recovered_last_event_id = publication_store.last_event_id();
+        let mut recovered_events = VecDeque::new();
+        for payload in recovered_publications.into_iter().rev().take(POINT_PUBLICATION_JOURNAL_CAPACITY).collect::<Vec<_>>().into_iter().rev() {
+            let point: PointValue = serde_json::from_value(payload.point)
+                .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+            recovered_events.push_back(PointPublicationEvent { event_id: payload.event_id, point_id: payload.point_id, point });
+        }
+        self.point_publication_sequence = self.point_publication_sequence.max(recovered_last_event_id);
+        self.point_publication_start_cursor = recovered_events.front()
+            .map(|event| event.event_id.saturating_sub(1))
+            .unwrap_or(self.point_publication_sequence);
+        self.point_publications = recovered_events;
+        self.point_publication_store = Some(publication_store);
         self.bacnet_priority_store = Some(priority_store);
         self.command_ledger = Some(ledger);
         Ok(recovery)
@@ -1661,23 +1687,30 @@ impl StationRuntime {
                 .set_external_input(&block_id, signal)
                 .map_err(|_| PointPublishError::StartupReadinessRejected)?;
         }
-        self.record_point_publication(&point_id, &point);
+        self.record_point_publication(&point_id, &point)?;
         self.points.insert(point_id, point);
         Ok(())
     }
 
     /// Append one accepted publication to the Runtime-owned event stream.
     /// The bounded stream reports cursor expiry instead of returning a partial history.
-    fn record_point_publication(&mut self, point_id: &str, point: &PointValue) {
-        self.point_publication_sequence = self.point_publication_sequence.saturating_add(1);
+    fn record_point_publication(&mut self, point_id: &str, point: &PointValue) -> Result<(), PointPublishError> {
+        let event_id = self.point_publication_sequence.checked_add(1)
+            .ok_or(PointPublishError::PublicationPersistenceFailed)?;
+        let payload = PointPublicationWalPayload { event_id, point_id: point_id.to_owned(), point: point.clone() };
+        if let Some(store) = self.point_publication_store.as_mut() {
+            store.append(&payload).map_err(|_| PointPublishError::PublicationPersistenceFailed)?;
+        }
+        self.point_publication_sequence = event_id;
         self.point_publications.push_back(PointPublicationEvent {
-            event_id: self.point_publication_sequence,
+            event_id,
             point_id: point_id.to_owned(),
             point: point.clone(),
         });
         while self.point_publications.len() > POINT_PUBLICATION_JOURNAL_CAPACITY {
             self.point_publications.pop_front();
         }
+        Ok(())
     }
 
     /// Read events after an exclusive cursor. Returns None when the cursor has
@@ -1718,7 +1751,7 @@ impl StationRuntime {
     ) -> Result<(), PointPublishError> {
         let point_id = point_id.into();
         self.validate_point(&point_id, &point)?;
-        self.record_point_publication(&point_id, &point);
+        self.record_point_publication(&point_id, &point)?;
         self.points.insert(point_id, point);
         Ok(())
     }
