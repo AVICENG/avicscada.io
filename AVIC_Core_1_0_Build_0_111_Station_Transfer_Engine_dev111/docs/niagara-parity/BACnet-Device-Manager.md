@@ -284,3 +284,6 @@ Niagara Device Manager Who-Has is now wired through one BACnet/IP path:
 - Simulator E2E now exercises both Object Identifier and Object Name queries and verifies returned Device ID, Object ID, Object Name and BACnet/IP source address.
 
 **Remaining verification gate:** the C Worker and Rust Supervisor CI jobs must pass on the exact current HEAD, then the simulator E2E must run successfully. No physical BACnet device acceptance is implied by simulator coverage. Time Synchronization and Change Device ID remain contract-only and are not executable.
+Who-Has HTTP acceptance extension:
+- The existing ignored Linux real-worker HTTP E2E now exercises the Device Manager `device-manager/who-has` route after Point Learn, using the same supervised real C Worker and pinned BACnet simulator.
+- The test asserts the API response includes the correlated Device Instance, Object Identifier and source endpoint. It is an executable test gate; it remains unverified until the ignored E2E job is actually run in CI.
