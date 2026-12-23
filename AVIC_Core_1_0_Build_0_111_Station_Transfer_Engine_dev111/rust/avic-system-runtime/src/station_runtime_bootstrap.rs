@@ -74,7 +74,8 @@ pub enum StationRuntimeBootstrapError {
     DuplicateWorker,
     DuplicateDriverInstance,
     DuplicateManifest,
-    ArtifactPointBindingUnresolved(String),
+    ArtifactBindingBlockUnresolved(String),
+    ArtifactInputPointBindingUnresolved(String),
     DeploymentIdentityMissing,
     ArtifactDigestInvalid,
     ArtifactIdentityMismatch,
@@ -295,13 +296,37 @@ impl StationRuntimeBootstrap {
                 .map_err(StationRuntimeBootstrapError::ManifestSet)?;
         }
 
-        // Re-check the Artifact's point bindings at the receiving Station.
-        // Envelope creation validates these too, but the Station is a separate
-        // trust boundary and must not rely on the sender having run that path.
+        // Re-check FBD bindings at the receiving Station. Only bindings
+        // attached to external Worker-input blocks must resolve in the signed
+        // Worker manifest set. FBD-produced Station points are local outputs
+        // and must not be incorrectly required to exist in a Worker manifest.
+        let fbd_blocks = payload
+            .station_artifact
+            .payload
+            .fbd_ir
+            .blocks
+            .iter()
+            .map(|block| (block.id.as_str(), block.type_id.as_str()))
+            .collect::<BTreeMap<_, _>>();
         for binding in &payload.station_artifact.payload.bindings {
-            if manifests.point_source(&binding.point_id).is_none() {
+            let block_type = fbd_blocks
+                .get(binding.block_id.as_str())
+                .copied()
+                .ok_or_else(|| {
+                    StationRuntimeBootstrapError::ArtifactBindingBlockUnresolved(
+                        binding.block_id.clone(),
+                    )
+                })?;
+            let is_worker_input = matches!(
+                block_type,
+                "avic.io.bool_input" | "avic.io.float64_input"
+            );
+            if is_worker_input
+                && (binding.port_id != "OUT"
+                    || manifests.point_source(&binding.point_id).is_none())
+            {
                 return Err(
-                    StationRuntimeBootstrapError::ArtifactPointBindingUnresolved(
+                    StationRuntimeBootstrapError::ArtifactInputPointBindingUnresolved(
                         binding.point_id.clone(),
                     ),
                 );
