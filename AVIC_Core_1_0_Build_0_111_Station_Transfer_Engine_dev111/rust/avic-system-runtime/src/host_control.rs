@@ -3759,6 +3759,13 @@ fn run_bacnet_point_write_command_once(
         (object_type, object_instance),
     );
 
+    // A write that first acquires a new Priority_Array slot may need a
+    // second Worker command to relinquish the previous slot. Keep the durable
+    // point owner across that two-step transition; the follow-up relinquish
+    // releases it only after its own ACK/readback and Station confirmation.
+    let retain_owner_for_followup_relinquish = priority_transition.as_ref().is_some_and(
+        |transition| transition.phase == crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot,
+    );
     let command_result = match (priority_transition, worker_result) {
         (Some(transition), Ok(result)) => {
             let confirmation =
@@ -3790,7 +3797,7 @@ fn run_bacnet_point_write_command_once(
     };
     // Keep ownership when dispatch or readback is ambiguous. It is released
     // only after the Worker result and any Station priority transition settle.
-    if command_result.is_ok() {
+    if command_result.is_ok() && !retain_owner_for_followup_relinquish {
         let audit = deps.audit_chain.clone();
         let audit_request_id = request_id.to_owned();
         let audit_actor_id = principal_id.to_owned();
