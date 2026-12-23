@@ -229,6 +229,106 @@ function nodePath(node) {
   while(parent && guard++<32) { const item=state.nodes.get(parent); if(!item) break; parts.unshift(item.display_name); parent=item.parent_id; }
   return parts.join(" / ");
 }
+
+async function whoHasBacnetFromManager(node,request) {
+  const match=(node.parent_id||"").match(
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+  );
+  if(!match || !node.node_id.endsWith("/manager/bacnet-device-manager")) {
+    throw new Error("Не удалось определить BACnetNetwork для Who-Has.");
+  }
+  const projectId=state.projectId;
+  const [,appId,stationId,networkId,driverId]=match;
+  const detail=await getJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/networks/"+encodeURIComponent(networkId)
+      +"/drivers/"+encodeURIComponent(driverId)
+  );
+  if(detail.manifest?.protocol!=="bacnet" || detail.driver?.transport?.kind!=="ip") {
+    throw new Error("Who-Has разрешён только для BACnet/IP Driver.");
+  }
+  return postJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/drivers/"+encodeURIComponent(driverId)+"/device-manager/who-has",
+    request
+  );
+}
+function addBacnetWhoHasForm(node,host,note) {
+  const title=document.createElement("h4");title.textContent="Who-Has · поиск объекта";host.append(title);
+  const form=document.createElement("form");form.className="manager-command-form";
+  const makeField=(labelText,type,placeholder)=>{
+    const label=document.createElement("label");label.className="manager-command-field";
+    const caption=document.createElement("span");caption.textContent=labelText;
+    const input=document.createElement("input");input.type=type;input.placeholder=placeholder||"";
+    if(type==="number")input.min="0";
+    label.append(caption,input);form.append(label);return input;
+  };
+  const objectName=makeField("Object Name","text","Например AHU Supply Fan");
+  const objectType=makeField("Object Type","number","0");
+  const objectInstance=makeField("Object Instance","number","1");
+  const low=makeField("Low Device Instance (optional)","number","");
+  const high=makeField("High Device Instance (optional)","number","");
+  const window=makeField("Response window (ms)","number","5000");window.value="5000";
+  const submit=document.createElement("button");submit.type="submit";
+  submit.className="discovery-action";submit.textContent="Who-Has";
+  form.append(submit);host.append(form);
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    submit.disabled=true;submit.textContent="Who-Has…";
+    try {
+      const name=objectName.value.trim();
+      const typeText=objectType.value.trim(),instanceText=objectInstance.value.trim();
+      const hasType=typeText!=="",hasInstance=instanceText!=="";
+      if(name && (hasType||hasInstance))throw new Error("Укажите Object Name либо Object Type + Object Instance.");
+      if(!name && !(hasType&&hasInstance))throw new Error("Укажите Object Name либо оба поля Object Identifier.");
+      if((low.value.trim()==="")!==(high.value.trim()===""))throw new Error("Low и High Device Instance должны быть указаны вместе.");
+      const request={
+        object_identifier:!name?{object_type:Number(typeText),object_instance:Number(instanceText)}:null,
+        object_name:name||null,
+        low_device_instance:low.value.trim()===""?null:Number(low.value),
+        high_device_instance:high.value.trim()===""?null:Number(high.value),
+        response_window_ms:Number(window.value)
+      };
+      if(!Number.isSafeInteger(request.response_window_ms))throw new Error("Некорректное окно ответа.");
+      const response=await whoHasBacnetFromManager(node,request);
+      if(state.projectId!==state.projectId)return;
+      const result=response.who_has||{};
+      const rows=Array.isArray(result.results)?result.results:[];
+      const table=document.createElement("table");table.className="driver-detail-table";
+      const head=document.createElement("tr");
+      for(const label of ["Device Instance","Object Identifier","Object Name","Source Address"]) {
+        const th=document.createElement("th");th.textContent=label;head.append(th);
+      }
+      const thead=document.createElement("thead");thead.append(head);table.append(thead);
+      const body=document.createElement("tbody");
+      for(const row of rows) {
+        const tr=document.createElement("tr");
+        const values=[row.device_instance,String(row.object_type)+":"+String(row.object_instance),
+          row.object_name,row.source_mac_hex||row.source_address_hex||"—"];
+        for(const value of values){const td=document.createElement("td");td.textContent=String(value??"—");tr.append(td);}
+        body.append(tr);
+      }
+      table.append(body);
+      const previous=host.querySelector(".bacnet-who-has-results");previous?.remove();
+      const resultsHost=document.createElement("div");resultsHost.className="bacnet-who-has-results";
+      const summary=document.createElement("p");summary.className="notice";
+      summary.textContent="Who-Has: "+String(rows.length)+" I-Have response(s)"
+        +(result.truncated?" · result cap reached":"")
+        +" · window "+String(result.response_window_ms)+" ms";
+      resultsHost.append(summary,table);host.append(resultsHost);
+      note.textContent=rows.length?"Who-Has завершён; ответы получены от BACnet устройств."
+        :"Who-Has завершён; подходящих I-Have ответов не получено.";
+      setStatus("BACnet Who-Has · ответов: "+String(rows.length),true);
+    } catch(error) {
+      if(!isAbortError(error)){note.textContent="Who-Has не выполнен: "+error.message;setStatus("BACnet Who-Has: "+error.message);}
+    } finally {submit.disabled=false;submit.textContent="Повторить Who-Has";}
+  });
+}
+
 async function discoverBacnetFromManager(node) {
   const networkNodeId=node.parent_id||"";
   const match=networkNodeId.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/);
@@ -1731,6 +1831,7 @@ function addBacnetManagerDetails(node,host) {
       finally { button.disabled=false; button.textContent="Повторить BACnet Discovery"; }
     });
     host.append(note,button);
+    addBacnetWhoHasForm(node,host,note);
   } else if(node.node_id.endsWith("/manager/bacnet-point")) {
     note.textContent="Point Manager использует Rust Host Control → BACnet C Worker. Learn показывает Object_List, Object_Name и свойства Niagara; Discover выбранной точки использует RPM ALL с metadata fallback.";
     const button=document.createElement("button"); button.type="button";
