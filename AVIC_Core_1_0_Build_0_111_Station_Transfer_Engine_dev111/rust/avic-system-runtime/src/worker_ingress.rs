@@ -932,6 +932,20 @@ impl WorkerIngressHub {
         self.lanes.get(worker_id).map(|lane| &lane.protocol)
     }
 
+    /// Return the immutable source and Artifact point allowlist for a registered lane.
+    /// Used by Station Runtime when a binding is revoked to invalidate only its points.
+    pub fn worker_point_ownership(&self, worker_id: &str) -> Option<(String, Vec<String>)> {
+        self.lanes.get(worker_id).map(|lane| {
+            (
+                lane.source_id.clone(),
+                lane.allowed_point_ids
+                    .as_ref()
+                    .map(|ids| ids.iter().cloned().collect())
+                    .unwrap_or_default(),
+            )
+        })
+    }
+
     pub fn lane_stats(&self, worker_id: &str) -> Option<WorkerLaneStats> {
         self.lanes.get(worker_id).map(|lane| lane.stats)
     }
