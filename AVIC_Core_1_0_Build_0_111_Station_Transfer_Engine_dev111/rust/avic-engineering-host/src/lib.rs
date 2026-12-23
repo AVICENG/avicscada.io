@@ -30,13 +30,14 @@ use avic_system_runtime::host_control_runtime::HostControlRequestClient;
 use avic_system_runtime::host_control_uds::{UdsHostControlClient, UdsPeerCredentials};
 use axum::{
     body::Body,
-    extract::{Request, State},
+    extract::{Json, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Router,
 };
+use serde::{Deserialize, Serialize};
 use std::{
     error::Error,
     fmt,
@@ -64,6 +65,31 @@ pub trait EngineeringAuthenticator: Send + Sync + 'static {
         &self,
         headers: &HeaderMap,
     ) -> Result<EngineeringPrincipal, AuthenticationFailure>;
+
+    /// Issue a durable bearer session after validating user credentials.
+    /// Non-password authenticators remain closed to this login endpoint.
+    fn login(
+        &self,
+        _username: &str,
+        _password: &str,
+    ) -> Result<IssuedBearerSession, AuthenticationFailure> {
+        Err(AuthenticationFailure::Unauthorized)
+    }
+}
+
+#[derive(Serialize)]
+pub struct IssuedBearerSession {
+    pub access_token: String,
+    pub token_type: &'static str,
+    pub expires_at_unix: u64,
+    pub absolute_expires_at_unix: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoginRequest {
+    username: String,
+    password: String,
 }
 
 /// Production bearer-session authenticator backed by the durable Security Core
@@ -94,6 +120,46 @@ impl PersistentBearerAuthenticator {
 }
 
 impl EngineeringAuthenticator for PersistentBearerAuthenticator {
+    fn login(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<IssuedBearerSession, AuthenticationFailure> {
+        if username.len() > 256 || password.len() > 1024 || username.trim().is_empty() {
+            return Err(AuthenticationFailure::Unauthorized);
+        }
+        let user_id = self
+            .identity
+            .authenticate_password(username, password)
+            .map_err(|error| match error {
+                IdentityStoreError::UserNotFound | IdentityStoreError::UserDisabled => {
+                    AuthenticationFailure::Unauthorized
+                }
+                _ => AuthenticationFailure::Unavailable,
+            })?
+            .ok_or(AuthenticationFailure::Unauthorized)?;
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| AuthenticationFailure::Unavailable)?
+            .as_secs();
+        let absolute_ttl_secs = self.idle_ttl_secs.max(8 * 60 * 60);
+        let issued = self
+            .identity
+            .create_session(
+                &user_id,
+                now_unix,
+                self.idle_ttl_secs,
+                absolute_ttl_secs,
+            )
+            .map_err(|_| AuthenticationFailure::Unavailable)?;
+        Ok(IssuedBearerSession {
+            access_token: issued.token,
+            token_type: "Bearer",
+            expires_at_unix: issued.idle_expires_at_unix,
+            absolute_expires_at_unix: issued.absolute_expires_at_unix,
+        })
+    }
+
     fn authenticate(
         &self,
         headers: &HeaderMap,
@@ -349,11 +415,21 @@ impl EngineeringHost {
 
     /// Build the authenticated, read-only Engineering API router.
     pub fn router(&self) -> Router {
+        let login_authenticator = self.authenticator.clone();
+        let login_audit = self.audit.clone();
         router_with_transactional_store_and_supervisor_registry(
             self.store.clone(),
             self.registry.clone(),
             self.runtimes.clone(),
             self.supervisors.clone(),
+        )
+        .route(
+            "/api/v1/auth/login",
+            post(move |Json(payload): Json<LoginRequest>| {
+                let authenticator = login_authenticator.clone();
+                let audit = login_audit.clone();
+                async move { login(payload, authenticator, audit).await }
+            }),
         )
         .route("/", get(workbench_index))
         .route("/tree.css", get(workbench_stylesheet))
@@ -424,6 +500,62 @@ struct HostMiddlewareState {
     audit: Arc<AuditChain>,
 }
 
+async fn login(
+    payload: LoginRequest,
+    authenticator: Arc<dyn EngineeringAuthenticator>,
+    audit: Arc<AuditChain>,
+) -> Response {
+    let outcome = authenticator.login(&payload.username, &payload.password);
+    let (actor, audit_outcome) = match &outcome {
+        Ok(session) => {
+            let principal = authenticator
+                .authenticate(&HeaderMap::from_iter([(
+                    axum::http::header::AUTHORIZATION,
+                    HeaderValue::from_str(&format!("Bearer {}", session.access_token))
+                        .unwrap_or_else(|_| HeaderValue::from_static("Bearer invalid")),
+                )]));
+            let actor = principal
+                .as_ref()
+                .map(|principal| principal.subject.as_str())
+                .unwrap_or("authenticated-user");
+            (actor.to_owned(), "success")
+        }
+        Err(AuthenticationFailure::Unauthorized) => ("anonymous".to_owned(), "denied"),
+        Err(AuthenticationFailure::Unavailable) => ("anonymous".to_owned(), "unavailable"),
+    };
+    if append_host_audit(
+        &audit,
+        &actor,
+        "engineering.http.login",
+        "POST",
+        "/api/v1/auth/login",
+        audit_outcome,
+    )
+    .is_err()
+    {
+        return secured_error(StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    match outcome {
+        Ok(session) => {
+            let mut response = Json(session).into_response();
+            response.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                HeaderValue::from_static("no-store"),
+            );
+            response.headers_mut().insert(
+                axum::http::header::PRAGMA,
+                HeaderValue::from_static("no-cache"),
+            );
+            response
+        }
+        Err(AuthenticationFailure::Unauthorized) => secured_error(StatusCode::UNAUTHORIZED),
+        Err(AuthenticationFailure::Unavailable) => {
+            secured_error(StatusCode::SERVICE_UNAVAILABLE)
+        }
+    }
+}
+
 async fn inject_authenticated_principal(
     State(state): State<HostMiddlewareState>,
     mut request: Request<Body>,
@@ -431,6 +563,9 @@ async fn inject_authenticated_principal(
 ) -> Response {
     let method = request.method().to_string();
     let path = request.uri().path().to_owned();
+    if method == "POST" && path == "/api/v1/auth/login" {
+        return next.run(request).await;
+    }
     match state.authenticator.authenticate(request.headers()) {
         Ok(principal) if !principal.subject.trim().is_empty() => {
             if append_host_audit(
