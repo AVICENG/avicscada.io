@@ -1094,9 +1094,7 @@ impl TransactionalEngineeringStore {
                     let station = snapshot
                         .stations
                         .iter_mut()
-                        .find(|document| {
-                            document.stations.iter().any(|item| item.id == station_id)
-                        })
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
                         .and_then(|document| {
                             document
                                 .stations
@@ -1370,25 +1368,27 @@ impl TransactionalEngineeringStore {
                             "TrendLog already exists in canonical Station model".into(),
                         ));
                     }
-                    station.bacnet_trend_logs.push(crate::station_model::BacnetTrendLog {
-                        id: descriptor.descriptor_slot_name(),
-                        origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
-                        name: descriptor.object_name.clone(),
-                        revision: descriptor.property_revision,
-                        driver_id: server_driver_id.clone(),
-                        device_id: server_device_id.clone(),
-                        device_instance: candidate.device_instance,
-                        object_instance: event.object.instance,
-                        description: descriptor.description.clone(),
-                        log_kind: descriptor.log_kind,
-                        record_mode: descriptor.record_mode,
-                        histories: descriptor.histories.clone(),
-                        buffer_size: descriptor.buffer_size,
-                        stop_when_full: descriptor.stop_when_full,
-                        enable: descriptor.enable,
-                        folder_id: descriptor.folder_id.clone(),
-                        descriptor: payload,
-                    });
+                    station
+                        .bacnet_trend_logs
+                        .push(crate::station_model::BacnetTrendLog {
+                            id: descriptor.descriptor_slot_name(),
+                            origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
+                            name: descriptor.object_name.clone(),
+                            revision: descriptor.property_revision,
+                            driver_id: server_driver_id.clone(),
+                            device_id: server_device_id.clone(),
+                            device_instance: candidate.device_instance,
+                            object_instance: event.object.instance,
+                            description: descriptor.description.clone(),
+                            log_kind: descriptor.log_kind,
+                            record_mode: descriptor.record_mode,
+                            histories: descriptor.histories.clone(),
+                            buffer_size: descriptor.buffer_size,
+                            stop_when_full: descriptor.stop_when_full,
+                            enable: descriptor.enable,
+                            folder_id: descriptor.folder_id.clone(),
+                            descriptor: payload,
+                        });
                 }
                 crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete => {
                     let descriptor = previous.ok_or_else(|| {
