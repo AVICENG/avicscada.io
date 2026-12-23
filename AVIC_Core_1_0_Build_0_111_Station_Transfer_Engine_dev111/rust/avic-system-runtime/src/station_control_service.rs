@@ -3682,6 +3682,71 @@ mod tests {
     }
 
     use super::*;
+
+    fn idempotency_test_request(rpc_id: &str) -> BacnetServerRpcRequest {
+        BacnetServerRpcRequest {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: rpc_id.to_owned(),
+            invoke_id: 7,
+            transport: crate::bacnet_server_rpc::BacnetServerRpcTransport::BacnetIp,
+            source: "192.0.2.44".to_owned(),
+            source_port: 47808,
+            station_generation: 9,
+            worker_epoch: 3,
+            deadline_budget_ms: 2_000,
+            service: crate::bacnet_server_rpc::BacnetServerRpcService::WriteProperty,
+            decoded_request: serde_json::json!({
+                "object": {"object_type": 2, "instance": 17},
+                "property_id": 85,
+                "value": {"kind": "real", "value": 21.5},
+                "priority": 8
+            }),
+        }
+    }
+
+    #[test]
+    fn bacnet_server_rpc_idempotency_matches_semantics_not_remaining_deadline() {
+        let first = idempotency_test_request("rpc-idempotency-1");
+        let mut retry = idempotency_test_request("rpc-idempotency-1");
+        retry.deadline_budget_ms = 250;
+        assert!(same_bacnet_server_rpc_operation(&first, &retry));
+
+        retry.decoded_request["value"]["value"] = serde_json::json!(22.0);
+        assert!(!same_bacnet_server_rpc_operation(&first, &retry));
+    }
+
+    #[test]
+    fn completed_bacnet_server_rpc_cache_is_bounded_and_replays_result() {
+        let mut completed = VecDeque::new();
+        let request = idempotency_test_request("rpc-cache-0");
+        let response = BacnetServerRpcResponse {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: request.rpc_id.clone(),
+            invoke_id: request.invoke_id,
+            service: request.service,
+            station_generation: request.station_generation,
+            worker_epoch: request.worker_epoch,
+            outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
+        };
+        cache_completed_bacnet_server_rpc(&mut completed, request.clone(), Ok(response.clone()));
+        let cached = completed
+            .iter()
+            .find(|entry| same_bacnet_server_rpc_operation(&entry.request, &request))
+            .expect("completed RPC result must be cached");
+        assert_eq!(cached.result, Ok(response));
+
+        for index in 1..=(MAX_COMPLETED_BACNET_SERVER_RPCS + 1) {
+            let request = idempotency_test_request(&format!("rpc-cache-{index}"));
+            cache_completed_bacnet_server_rpc(
+                &mut completed,
+                request,
+                Err(StationDataPlaneError::Timeout),
+            );
+        }
+        assert_eq!(completed.len(), MAX_COMPLETED_BACNET_SERVER_RPCS);
+        assert!(completed.iter().all(|entry| entry.request.rpc_id != "rpc-cache-0"));
+    }
+
     use crate::control_protocol::{
         read_control_stream_frame, write_control_stream_frame, ControlEnvelope, ControlMessageType,
     };
