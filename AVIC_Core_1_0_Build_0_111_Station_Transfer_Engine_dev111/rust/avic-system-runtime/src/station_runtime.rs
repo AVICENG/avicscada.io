@@ -69,13 +69,25 @@ use avic_engineering_core::bacnet_server_resources::{
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
 /// Version of the canonical Point/Signal value envelope.
 pub const POINT_VALUE_SCHEMA_VERSION: u16 = 1;
 
+/// Immutable event emitted for every accepted canonical Point publication.
+/// event_id is monotonic within one Station Runtime generation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointPublicationEvent {
+    pub event_id: u64,
+    pub point_id: String,
+    pub point: PointValue,
+}
+
+pub const POINT_PUBLICATION_JOURNAL_CAPACITY: usize = 65_536;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointQuality#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointQuality {
     Good,
     Uncertain,
@@ -304,6 +316,9 @@ pub struct StationRuntime {
     deployment_identity: Option<StationDeploymentIdentity>,
     state: StationRuntimeState,
     points: BTreeMap<String, PointValue>,
+    /// Runtime-owner event stream. Overflow is detected by cursor readers; events are never silently skipped.
+    point_publication_sequence: u64,
+    point_publications: VecDeque<PointPublicationEvent>,
     /// Runtime-owned binding admission state; Supervisor owns process lifecycle.
     control_bindings: ControlBindingRegistry,
     /// Per-dependency warm-up policy compiled from the active Artifact manifest.
@@ -372,6 +387,8 @@ impl StationRuntime {
             deployment_identity: None,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
+            point_publication_sequence: 0,
+            point_publications: VecDeque::new(),
             control_bindings: ControlBindingRegistry::new(),
             startup_readiness: None,
             fbd_engine: None,
@@ -731,6 +748,7 @@ impl StationRuntime {
         }
 
         for (point_id, point) in pending {
+            self.record_point_publication(&point_id, &point);
             self.points.insert(point_id, point);
         }
         Ok(result)
@@ -1637,8 +1655,45 @@ impl StationRuntime {
                 .set_external_input(&block_id, signal)
                 .map_err(|_| PointPublishError::StartupReadinessRejected)?;
         }
+        self.record_point_publication(&point_id, &point);
         self.points.insert(point_id, point);
         Ok(())
+    }
+
+    /// Append one accepted publication to the Runtime-owned event stream.
+    /// The bounded stream reports cursor expiry instead of returning a partial history.
+    fn record_point_publication(&mut self, point_id: &str, point: &PointValue) {
+        self.point_publication_sequence = self.point_publication_sequence.saturating_add(1);
+        self.point_publications.push_back(PointPublicationEvent {
+            event_id: self.point_publication_sequence,
+            point_id: point_id.to_owned(),
+            point: point.clone(),
+        });
+        while self.point_publications.len() > POINT_PUBLICATION_JOURNAL_CAPACITY {
+            self.point_publications.pop_front();
+        }
+    }
+
+    /// Read events after an exclusive cursor. Returns None when the cursor has
+    /// fallen behind the bounded journal; callers must fail closed and reconcile.
+    pub fn point_publications_since(
+        &self,
+        after_event_id: u64,
+        limit: usize,
+    ) -> Option<Vec<PointPublicationEvent>> {
+        if limit == 0 || limit > 4096 {
+            return None;
+        }
+        if let Some(first) = self.point_publications.front() {
+            if after_event_id.saturating_add(1) < first.event_id {
+                return None;
+            }
+        }
+        Some(self.point_publications.iter()
+            .filter(|event| event.event_id > after_event_id)
+            .take(limit)
+            .cloned()
+            .collect())
     }
 
     /// Test-only direct publication helper. Production telemetry must enter
@@ -1652,6 +1707,7 @@ impl StationRuntime {
     ) -> Result<(), PointPublishError> {
         let point_id = point_id.into();
         self.validate_point(&point_id, &point)?;
+        self.record_point_publication(&point_id, &point);
         self.points.insert(point_id, point);
         Ok(())
     }
