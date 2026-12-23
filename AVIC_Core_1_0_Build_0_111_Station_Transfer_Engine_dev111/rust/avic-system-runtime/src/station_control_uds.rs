@@ -615,6 +615,7 @@ mod tests {
             generation: 4,
             epoch: 2,
             session_id: "session-uds-test".into(),
+            lease_id: "lease-uds-test".into(),
             control_revision: 1,
             protocol_version: 1,
         }

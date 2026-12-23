@@ -608,6 +608,7 @@ mod supervisor_client_tests {
             generation: 19,
             epoch: 0x1_0000_0007,
             session_id: "session-handshake-test-7".into(),
+            lease_id: "lease-handshake-test-7".into(),
             control_revision: 23,
             protocol_version: 1,
         }
@@ -768,6 +769,7 @@ mod pinned_credential_provider_tests {
             generation: 7,
             epoch: 11,
             session_id: "session-credential-test".into(),
+            lease_id: "lease-credential-test".into(),
             control_revision: 13,
             protocol_version: 1,
         }
