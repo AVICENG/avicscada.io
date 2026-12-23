@@ -4,7 +4,7 @@
 
 use crate::bacnet_server_resources::BacnetHistoryBinding;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const STATION_HISTORY_SCHEMA_VERSION: u16 = 1;
 pub const STATION_HISTORY_MAX_ENTRIES: usize = 100_000;
@@ -43,6 +43,8 @@ pub struct StationHistoryManager {
     pub station_id: String,
     pub generation: u64,
     histories: BTreeMap<String, StationHistoryDescriptor>,
+    #[serde(default)]
+    trend_log_bindings: BTreeMap<u32, BTreeSet<String>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +58,8 @@ pub enum StationHistoryError {
     TooManyHistories,
     RevisionConflict,
     CounterOverflow,
+    HistoryInUse,
+    DuplicateTrendLog,
 }
 
 impl StationHistoryManager {
@@ -64,7 +68,7 @@ impl StationHistoryManager {
         if !valid_history_id(&station_id) || generation == 0 {
             return Err(StationHistoryError::InvalidIdentity);
         }
-        Ok(Self { schema_version: STATION_HISTORY_SCHEMA_VERSION, station_id, generation, histories: BTreeMap::new() })
+        Ok(Self { schema_version: STATION_HISTORY_SCHEMA_VERSION, station_id, generation, histories: BTreeMap::new(), trend_log_bindings: BTreeMap::new() })
     }
 
     pub fn histories(&self) -> &BTreeMap<String, StationHistoryDescriptor> { &self.histories }
@@ -91,6 +95,9 @@ impl StationHistoryManager {
     pub fn remove(&mut self, history_id: &str, expected_revision: u64) -> Result<StationHistoryDescriptor, StationHistoryError> {
         let history = self.histories.get(history_id).ok_or(StationHistoryError::HistoryNotFound)?;
         if history.revision != expected_revision { return Err(StationHistoryError::RevisionConflict); }
+        if self.trend_log_bindings.values().any(|ids| ids.contains(history_id)) {
+            return Err(StationHistoryError::HistoryInUse);
+        }
         self.histories.remove(history_id).ok_or(StationHistoryError::HistoryNotFound)
     }
 
@@ -108,6 +115,20 @@ impl StationHistoryManager {
             bindings.push(BacnetHistoryBinding { station_id: self.station_id.clone(), history_id: history.history_id.clone(), generation: self.generation });
         }
         Ok(bindings)
+    }
+
+    /// Register the dependency edge from one BACnet TrendLog object to
+    /// existing Station History identities. This prevents deleting a History
+    /// while an exported log still refers to it.
+    pub fn attach_trend_log(&mut self, object_instance: u32, history_ids: &[String]) -> Result<Vec<BacnetHistoryBinding>, StationHistoryError> {
+        if self.trend_log_bindings.contains_key(&object_instance) { return Err(StationHistoryError::DuplicateTrendLog); }
+        let bindings = self.resolve_bindings(history_ids)?;
+        self.trend_log_bindings.insert(object_instance, history_ids.iter().cloned().collect());
+        Ok(bindings)
+    }
+
+    pub fn detach_trend_log(&mut self, object_instance: u32) -> Result<(), StationHistoryError> {
+        self.trend_log_bindings.remove(&object_instance).map(|_| ()).ok_or(StationHistoryError::HistoryNotFound)
     }
 
     pub fn validate_bindings(&self, bindings: &[BacnetHistoryBinding]) -> Result<(), StationHistoryError> {
@@ -152,6 +173,15 @@ mod tests {
         assert_eq!(manager.update_enabled("history-a", 9, false), Err(StationHistoryError::RevisionConflict));
         assert_eq!(manager.update_enabled("history-a", 1, false), Ok(2));
         assert_eq!(manager.resolve_bindings(&["history-a".into()]), Err(StationHistoryError::HistoryDisabled));
+    }
+
+    #[test]
+    fn attached_trendlog_prevents_history_deletion_until_detached() {
+        let mut manager = manager();
+        manager.attach_trend_log(9, &["history-a".into()]).unwrap();
+        assert_eq!(manager.remove("history-a", 1), Err(StationHistoryError::HistoryInUse));
+        manager.detach_trend_log(9).unwrap();
+        assert!(manager.remove("history-a", 1).is_ok());
     }
 
     #[test]
