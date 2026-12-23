@@ -3972,6 +3972,42 @@ fn start_station_history_collector(
                 }
             }
             let client = runtime_entry.client;
+            let consumer_id = format!("station-history:{history_id}");
+            let register_client = client.clone();
+            let register_consumer_id = consumer_id.clone();
+            let archive_cursor = event_cursor;
+            let registered = task::spawn_blocking(move || {
+                register_client.register_point_publication_consumer(
+                    register_consumer_id,
+                    archive_cursor,
+                    Duration::from_secs(2),
+                )
+            }).await;
+            let registered_cursor = match registered {
+                Ok(Ok(cursor)) if cursor <= event_cursor => cursor,
+                // An acknowledgement ahead of the durable archive would skip
+                // samples. Stop and require explicit reconciliation.
+                Ok(Ok(_)) => break,
+                _ => {
+                    time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                    continue;
+                }
+            };
+            if registered_cursor < event_cursor {
+                let ack_client = client.clone();
+                let ack_consumer_id = consumer_id.clone();
+                let ack_result = task::spawn_blocking(move || {
+                    ack_client.acknowledge_point_publications(
+                        ack_consumer_id,
+                        event_cursor,
+                        Duration::from_secs(2),
+                    )
+                }).await;
+                if !matches!(ack_result, Ok(Ok(()))) {
+                    time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                    continue;
+                }
+            }
             let publications = task::spawn_blocking(move || {
                 client.point_publications_since(event_cursor, 4096, Duration::from_secs(2))
             })
@@ -4039,6 +4075,21 @@ fn start_station_history_collector(
                 processed_cursor = event.event_id;
             }
             if batch_complete {
+                if processed_cursor > event_cursor {
+                    let ack_client = runtime_entry.client.clone();
+                    let ack_consumer_id = consumer_id.clone();
+                    let ack_result = task::spawn_blocking(move || {
+                        ack_client.acknowledge_point_publications(
+                            ack_consumer_id,
+                            processed_cursor,
+                            Duration::from_secs(2),
+                        )
+                    }).await;
+                    if !matches!(ack_result, Ok(Ok(()))) {
+                        time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                        continue;
+                    }
+                }
                 event_cursor = processed_cursor;
             } else {
                 time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
