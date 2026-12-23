@@ -125,6 +125,29 @@ impl HostControlPendingRequest {
         }
     }
 
+    /// Poll a typed BACnet point-write completion. None remains pending;
+    /// an error envelope is a failed command, never an ACK.
+    pub(crate) fn try_wait_bacnet_point_write(
+        &self,
+    ) -> io::Result<Option<Result<serde_json::Value, String>>> {
+        let Some(bytes) = self.try_wait()? else {
+            return Ok(None);
+        };
+        let envelope: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "invalid Host BACnet write result")
+        })?;
+        if let Some(value) = envelope.get("ok") {
+            return Ok(Some(Ok(value.clone())));
+        }
+        if let Some(reason) = envelope.get("error").and_then(serde_json::Value::as_str) {
+            return Ok(Some(Err(reason.to_owned())));
+        }
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Host BACnet write result has no outcome",
+        ))
+    }
+
     pub fn wait(self, timeout: Duration) -> io::Result<Vec<u8>> {
         self.receiver
             .recv_timeout(timeout)
