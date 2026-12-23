@@ -2295,44 +2295,114 @@ fn run_owner(
                             },
                         },
                         |runtime, rpc_request, context, now_monotonic_ns| {
-                            use crate::station_control_rpc::{StationControlRpcOperation, StationControlRpcStatus};
+                            use crate::station_control_rpc::{
+                                StationControlRpcOperation, StationControlRpcStatus,
+                            };
                             match rpc_request.operation {
                                 StationControlRpcOperation::UnregisterWorkerLane => {
                                     if !rpc_request.body.is_empty() {
-                                        return Some((StationControlRpcStatus::Rejected, Some("unregister_worker_lane_body_not_empty".to_owned()), Vec::new()));
+                                        return Some((
+                                            StationControlRpcStatus::Rejected,
+                                            Some(
+                                                "unregister_worker_lane_body_not_empty".to_owned(),
+                                            ),
+                                            Vec::new(),
+                                        ));
                                     }
-                                    if runtime.active_worker_ingress_binding(&context.worker_id, now_monotonic_ns / 1_000_000).is_some() {
-                                        return Some((StationControlRpcStatus::Rejected, Some("worker_lane_active_binding".to_owned()), Vec::new()));
+                                    if runtime
+                                        .active_worker_ingress_binding(
+                                            &context.worker_id,
+                                            now_monotonic_ns / 1_000_000,
+                                        )
+                                        .is_some()
+                                    {
+                                        return Some((
+                                            StationControlRpcStatus::Rejected,
+                                            Some("worker_lane_active_binding".to_owned()),
+                                            Vec::new(),
+                                        ));
                                     }
                                     match ingress.unregister_worker(&context.worker_id) {
-                                        Ok(()) => Some((StationControlRpcStatus::Ok, None, Vec::new())),
-                                        Err(_) => Some((StationControlRpcStatus::Rejected, Some("worker_lane_not_registered_or_busy".to_owned()), Vec::new())),
+                                        Ok(()) => Some((
+                                            StationControlRpcStatus::Ok,
+                                            None,
+                                            Vec::new(),
+                                        )),
+                                        Err(_) => Some((
+                                            StationControlRpcStatus::Rejected,
+                                            Some(
+                                                "worker_lane_not_registered_or_busy".to_owned(),
+                                            ),
+                                            Vec::new(),
+                                        )),
                                     }
                                 }
                                 StationControlRpcOperation::RegisterWorkerLane => {
                                     let dto: crate::station_control_rpc::StationControlRegisterWorkerLane =
                                         match serde_json::from_slice(&rpc_request.body) {
                                             Ok(dto) => dto,
-                                            Err(_) => return Some((StationControlRpcStatus::Rejected, Some("register_worker_lane_dto_invalid".to_owned()), Vec::new())),
+                                            Err(_) => {
+                                                return Some((
+                                                    StationControlRpcStatus::Rejected,
+                                                    Some(
+                                                        "register_worker_lane_dto_invalid"
+                                                            .to_owned(),
+                                                    ),
+                                                    Vec::new(),
+                                                ));
+                                            }
                                         };
                                     if dto.profile_id.trim().is_empty()
                                         || dto.profile_id.len() > 128
                                         || dto.executable_sha256.len() != 64
-                                        || !dto.executable_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+                                        || !dto
+                                            .executable_sha256
+                                            .bytes()
+                                            .all(|b| b.is_ascii_hexdigit())
                                         || dto.allowed_point_ids.is_empty()
                                         || dto.allowed_point_ids.len() > 4096
-                                        || dto.allowed_point_ids.iter().any(|id| id.trim().is_empty() || id.len() > 256 || id.bytes().any(|b| b.is_ascii_control()))
+                                        || dto.allowed_point_ids.iter().any(|id| {
+                                            id.trim().is_empty()
+                                                || id.len() > 256
+                                                || id.bytes().any(|b| b.is_ascii_control())
+                                        })
                                     {
-                                        return Some((StationControlRpcStatus::Rejected, Some("register_worker_lane_fields_invalid".to_owned()), Vec::new()));
+                                        return Some((
+                                            StationControlRpcStatus::Rejected,
+                                            Some("register_worker_lane_fields_invalid".to_owned()),
+                                            Vec::new(),
+                                        ));
                                     }
                                     let protocol = match dto.protocol.as_str() {
-                                        "bacnet-ip" => crate::driver_admission::DriverProtocol::BacnetIp,
-                                        "bacnet-mstp" => crate::driver_admission::DriverProtocol::BacnetMstp,
-                                        _ => return Some((StationControlRpcStatus::Rejected, Some("register_worker_lane_protocol_not_enabled".to_owned()), Vec::new())),
+                                        "bacnet-ip" => {
+                                            crate::driver_admission::DriverProtocol::BacnetIp
+                                        }
+                                        "bacnet-mstp" => {
+                                            crate::driver_admission::DriverProtocol::BacnetMstp
+                                        }
+                                        _ => {
+                                            return Some((
+                                                StationControlRpcStatus::Rejected,
+                                                Some(
+                                                    "register_worker_lane_protocol_not_enabled"
+                                                        .to_owned(),
+                                                ),
+                                                Vec::new(),
+                                            ));
+                                        }
                                     };
                                     let authority = match admission_authority.as_ref() {
                                         Some(authority) => authority,
-                                        None => return Some((StationControlRpcStatus::Rejected, Some("signed_station_admission_authority_not_injected".to_owned()), Vec::new())),
+                                        None => {
+                                            return Some((
+                                                StationControlRpcStatus::Rejected,
+                                                Some(
+                                                    "signed_station_admission_authority_not_injected"
+                                                        .to_owned(),
+                                                ),
+                                                Vec::new(),
+                                            ));
+                                        }
                                     };
                                     let approval = match authority.approve_station_request(
                                         &context.worker_id,
@@ -2341,17 +2411,33 @@ fn run_owner(
                                         &dto.executable_sha256,
                                     ) {
                                         Ok(approval) => approval,
-                                        Err(_) => return Some((StationControlRpcStatus::Rejected, Some("signed_station_admission_rejected".to_owned()), Vec::new())),
+                                        Err(_) => {
+                                            return Some((
+                                                StationControlRpcStatus::Rejected,
+                                                Some(
+                                                    "signed_station_admission_rejected".to_owned(),
+                                                ),
+                                                Vec::new(),
+                                            ));
+                                        }
                                     };
                                     match ingress.register_worker_with_point_allowlist(
                                         approval,
                                         context.driver_instance_id.clone(),
                                         dto.allowed_point_ids,
                                     ) {
-                                        Ok(()) => Some((StationControlRpcStatus::Ok, None, Vec::new())),
-                                        Err(_) => Some((StationControlRpcStatus::Rejected, Some("worker_lane_registration_rejected".to_owned()), Vec::new())),
+                                        Ok(()) => Some((
+                                            StationControlRpcStatus::Ok,
+                                            None,
+                                            Vec::new(),
+                                        )),
+                                        Err(_) => Some((
+                                            StationControlRpcStatus::Rejected,
+                                            Some("worker_lane_registration_rejected".to_owned()),
+                                            Vec::new(),
+                                        )),
                                     }
-                                },
+                                }
                                 _ => None,
                             }
                         },
