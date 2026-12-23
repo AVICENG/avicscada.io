@@ -1137,7 +1137,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       const propertyTable=document.createElement("table");
       propertyTable.className="driver-detail-table bacnet-learn-property-tree";
       const propertyHead=document.createElement("tr");
-      for(const label of ["Property","Niagara Type","Value","Read Status","Facets","Children"]) {
+      for(const label of ["","Object Name","Object ID","Property Identifier","Index","Value","Description"]) {
         const th=document.createElement("th"); th.textContent=label; propertyHead.append(th);
       }
       const propertyThead=document.createElement("thead"); propertyThead.append(propertyHead);
@@ -1145,24 +1145,39 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       const propertyBody=document.createElement("tbody");
       const facets=state.bacnetPointFacetResults.get(branchKey);
       const deviceFacets=facets?.result.worker?.result?.facets||[];
+      const objectNameRow=names.find(item=>
+        item.object?.object_type===objectType
+        && item.object?.object_instance===objectInstance
+        && item.property_id===77);
+      const objectDescriptionRow=properties.find(item=>
+        item.object?.object_type===objectType
+        && item.object?.object_instance===objectInstance
+        && item.property_id===28);
+      const objectName=bacnetResultValue(objectNameRow);
+      const objectDescription=bacnetResultValue(objectDescriptionRow);
       for(const property of resultRows) {
         const metadata=property.property_metadata||{};
         const propertyId=property.property_id;
         const propertyRow=document.createElement("tr");
-        const values=[String(metadata.name||propertyId),
-          String(metadata.type||("ASN "+String(metadata.asn_type??"—"))),
-          bacnetResultValue(property),String(property.status||"—")];
+        const iconCell=document.createElement("td"); iconCell.textContent="●";
+        iconCell.title="BACnet discovered property"; propertyRow.append(iconCell);
+        const values=[objectName,String(objectType)+":"+String(objectInstance),
+          String(metadata.name||propertyId)];
         for(const value of values) {
           const td=document.createElement("td"); td.textContent=value; propertyRow.append(td);
         }
-        const facetCell=document.createElement("td");
+        const indexCell=document.createElement("td");
+        const valueCell=document.createElement("td");
+        valueCell.textContent=bacnetResultValue(property);
         const applicableFacets=bacnetLearnPropertyFacetRows(metadata,deviceFacets);
-        facetCell.textContent=applicableFacets.length
-          ?applicableFacets.map(item=>String(item.name||item.property_id)+": "
-            +bacnetResultValue({status:item.status,typed_value:item.typed_value})).join("; ")
-          :"—";
-        propertyRow.append(facetCell);
-        const childrenCell=document.createElement("td");
+        valueCell.title="Read status: "+String(property.status||"—")
+          +" · ASN: "+String(metadata.asn_type??"—")
+          +" · Facets: "+(applicableFacets.length
+            ?applicableFacets.map(item=>String(item.name||item.property_id)+": "
+              +bacnetResultValue({status:item.status,typed_value:item.typed_value})).join("; ")
+            :"—");
+        const descriptionCell=document.createElement("td");
+        descriptionCell.textContent=objectDescription;
         const arrayKey=bacnetLearnArrayKey(managerNode,object,propertyId);
         const arrayResult=state.bacnetPointArrayElementResults.get(arrayKey);
         if(metadata.is_array===true) {
@@ -1170,7 +1185,7 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
           expand.className="secondary-button"; expand.textContent=arrayResult?"Collapse elements":"Expand elements";
           expand.setAttribute("aria-expanded",arrayResult?"true":"false");
           const elementRow=document.createElement("tr"); elementRow.hidden=!arrayResult;
-          const elementCell=document.createElement("td"); elementCell.colSpan=6;
+          const elementCell=document.createElement("td"); elementCell.colSpan=7;
           if(arrayResult) {
             const elementsTable=document.createElement("table");
             elementsTable.className="driver-detail-table bacnet-learn-array-tree";
@@ -1204,12 +1219,13 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
             catch(error) { if(!isAbortError(error)) setStatus("BACnet ARRAY: "+error.message); }
             finally { expand.disabled=false; }
           });
-          childrenCell.append(expand);
+          indexCell.append(expand);
           propertyBody.append(propertyRow,elementRow);
         } else {
-          childrenCell.textContent="—"; propertyBody.append(propertyRow);
+          indexCell.textContent="—";
+          propertyBody.append(propertyRow);
         }
-        propertyRow.append(childrenCell);
+        propertyRow.append(indexCell,valueCell,descriptionCell);
       }
       propertyTable.append(propertyBody); branch.append(propertyTable);
       if(facets) {
