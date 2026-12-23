@@ -6326,6 +6326,48 @@ mod tests {
     }
 
     #[test]
+    fn station_point_snapshot_page_is_bounded_and_rejects_duplicate_ids() {
+        let valid = envelope(
+            "station_point_snapshot_page",
+            serde_json::json!({
+                "station_id": "station-a",
+                "point_ids": ["ahu.sat", "ahu.rat"]
+            }),
+        );
+        assert_eq!(
+            HostControlRequest::parse(&valid).unwrap().operation,
+            HostControlOperation::StationPointSnapshotPage {
+                station_id: "station-a".to_owned(),
+                point_ids: vec!["ahu.sat".to_owned(), "ahu.rat".to_owned()],
+            }
+        );
+
+        let duplicate = envelope(
+            "station_point_snapshot_page",
+            serde_json::json!({
+                "station_id": "station-a",
+                "point_ids": ["ahu.sat", "ahu.sat"]
+            }),
+        );
+        assert_eq!(
+            HostControlRequest::parse(&duplicate),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let oversized = envelope(
+            "station_point_snapshot_page",
+            serde_json::json!({
+                "station_id": "station-a",
+                "point_ids": (0..=4096).map(|index| format!("point.{index}")).collect::<Vec<_>>()
+            }),
+        );
+        assert_eq!(
+            HostControlRequest::parse(&oversized),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+
+    #[test]
     fn rejects_invalid_request_ids_and_oversized_frames() {
         let mut invalid: Value =
             serde_json::from_slice(&envelope("ping", serde_json::json!({}))).unwrap();
