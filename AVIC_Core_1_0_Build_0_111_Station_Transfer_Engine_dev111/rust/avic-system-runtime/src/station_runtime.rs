@@ -4315,6 +4315,62 @@ mod tests {
     }
 
     #[test]
+    fn fbd_output_binding_rejects_canonical_physical_station_point() {
+        use crate::fbd_runtime::FbdExecutionEngine;
+        use avic_engineering_core::{standard_logic_block_registry, FbdGraph};
+        use avic_engineering_core::station_model::{
+            Point, PointAccess, PointDirection, PointOwner, PointValueType, ScalarType,
+            UnitDimension,
+        };
+        use std::time::Duration;
+
+        let registry = standard_logic_block_registry().unwrap();
+        let ir = avic_engineering_core::compile_graph(&registry, &FbdGraph::default()).unwrap();
+        let engine = FbdExecutionEngine::new(
+            &registry,
+            ir,
+            9,
+            "artifact-9",
+            100,
+            Duration::from_secs(1),
+        )
+        .unwrap();
+
+        let mut station = StationRuntime::new("station-1", 9).unwrap();
+        let mut model = canonical_station_model("station-1");
+        model.points.push(Point {
+            id: "ahu.supply_fan.enable".into(),
+            name: "Supply Fan Enable".into(),
+            revision: 1,
+            value_type: PointValueType {
+                scalar: ScalarType::Bool,
+                dimension: UnitDimension::Dimensionless,
+                unit_code: "none".into(),
+            },
+            direction: PointDirection::Output,
+            access: PointAccess::ReadWrite,
+            owner: PointOwner::Physical {
+                network_id: "network-1".into(),
+                driver_id: "bacnet-driver".into(),
+                device_id: "ahu-1".into(),
+                source_binding: "binary-value:1/present-value".into(),
+            },
+            quality_semantics:
+                avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
+            bacnet_proxy: None,
+        });
+        // The test installs the already-validated canonical model directly to
+        // isolate the output-binding guard from deployment-manifest fixtures.
+        station.station_model = Some(model);
+        station.install_fbd_engine(engine).unwrap();
+
+        assert_eq!(
+            station.bind_fbd_output("ahu.supply_fan.enable", "not", "OUT"),
+            Err(StationFbdError::InvalidOutputBinding)
+        );
+    }
+
+    #[test]
     fn fbd_engine_is_generation_fenced_and_cannot_tick_before_station_start() {
         use crate::fbd_runtime::FbdExecutionEngine;
         use avic_engineering_core::{standard_logic_block_registry, FbdGraph};
