@@ -1523,6 +1523,57 @@ impl StationRuntimeControlClient {
         })
     }
 
+    pub(crate) fn acquire_station_command_owner<F>(
+        &self,
+        owner: crate::station_command_ownership::StationCommandOwner,
+        now_ns: u64,
+        timeout: Duration,
+        audit: F,
+    ) -> Result<(), StationDataPlaneError>
+    where
+        F: FnOnce(&crate::station_command_ownership::StationCommandOwner) -> Result<(), ()> + Send + 'static,
+    {
+        self.with_station_command_ownership(timeout, move |runtime| {
+            audit(&owner).map_err(|_| StationDataPlaneError::CommandOwnership("audit rejected acquire".into()))?;
+            runtime.acquire_station_command_owner(owner, now_ns)
+                .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
+        })
+    }
+
+    pub(crate) fn transfer_station_command_owner<F>(
+        &self,
+        previous: crate::station_command_ownership::StationCommandOwner,
+        next: crate::station_command_ownership::StationCommandOwner,
+        now_ns: u64,
+        timeout: Duration,
+        audit: F,
+    ) -> Result<(), StationDataPlaneError>
+    where
+        F: FnOnce(&crate::station_command_ownership::StationCommandOwner, &crate::station_command_ownership::StationCommandOwner) -> Result<(), ()> + Send + 'static,
+    {
+        self.with_station_command_ownership(timeout, move |runtime| {
+            audit(&previous, &next).map_err(|_| StationDataPlaneError::CommandOwnership("audit rejected transfer".into()))?;
+            runtime.transfer_station_command_owner(&previous, next, now_ns)
+                .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
+        })
+    }
+
+    pub(crate) fn release_station_command_owner<F>(
+        &self,
+        expected: crate::station_command_ownership::StationCommandOwner,
+        timeout: Duration,
+        audit: F,
+    ) -> Result<(), StationDataPlaneError>
+    where
+        F: FnOnce(&crate::station_command_ownership::StationCommandOwner) -> Result<(), ()> + Send + 'static,
+    {
+        self.with_station_command_ownership(timeout, move |runtime| {
+            audit(&expected).map_err(|_| StationDataPlaneError::CommandOwnership("audit rejected release".into()))?;
+            runtime.release_station_command_owner(&expected)
+                .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
+        })
+    }
+
     pub fn grant_command_lease<F>(&self, lease: crate::command_authority::CommandLease, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
     where F: FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send + 'static {
         self.with_command_authority(timeout, move |store| store.grant(lease, now_ns, audit))?
