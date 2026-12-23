@@ -6693,7 +6693,7 @@ impl HostControlRequest {
                 } else if let Some((table, _)) = instance_state.as_ref() {
                     // Niagara BBacnetDevice.poll(): retry the same device-scoped
                     // PollList with ReadProperty only for Reject reason 9.
-                    run_niagara_rpm_with_reject9_fallback(use_rpm, |rpm| {
+                    let result = run_niagara_rpm_with_reject9_fallback(use_rpm, |rpm| {
                         run_bacnet_point_worker_command(
                             supervisor, table, &installation_id, &project_id,
                             &station_id, &driver_instance_id, "poll_batch",
@@ -6706,7 +6706,12 @@ impl HostControlRequest {
                             }),
                             None,
                         )
-                    })
+                    })?;
+                    if result.get("batch_error").is_some() {
+                        Err("bacnet_poll_worker_batch_failed")
+                    } else {
+                        Ok(result)
+                    }
                 } else {
                     Err("durable_instance_state_unavailable")
                 }
