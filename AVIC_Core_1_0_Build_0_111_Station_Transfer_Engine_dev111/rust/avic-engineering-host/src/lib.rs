@@ -106,6 +106,8 @@ struct LoginRequest {
 pub struct PersistentBearerAuthenticator {
     identity: IdentityStore,
     idle_ttl_secs: u64,
+    // Five failures per 60-second account window; bounded to 4096 active keys.
+    // The host is a single loopback process, so this throttle is process-local.
     login_failures: Mutex<HashMap<String, LoginFailureWindow>>,
 }
 
