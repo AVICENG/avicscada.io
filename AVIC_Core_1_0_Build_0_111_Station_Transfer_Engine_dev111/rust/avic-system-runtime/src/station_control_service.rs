@@ -356,6 +356,16 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map_err(|_| "station_runtime_bacnet_poll_requeue_failed")
     }
 
+    fn record_bacnet_poll_duration(
+        &self,
+        frequency: NiagaraPollFrequency,
+        duration_ms: u64,
+    ) -> Result<(), &'static str> {
+        self.client
+            .record_bacnet_poll_duration(frequency, duration_ms, self.timeout)
+            .map_err(|_| "station_runtime_bacnet_poll_timing_failed")
+    }
+
     fn register_worker_lane(
         &self,
         approval: DriverAdmissionApproval,
