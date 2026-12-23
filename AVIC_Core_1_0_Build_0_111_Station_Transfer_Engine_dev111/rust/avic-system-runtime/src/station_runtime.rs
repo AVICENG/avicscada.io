@@ -53,6 +53,7 @@ use crate::worker_ingress::TrustedWorkerIngressBinding;
 use avic_engineering_core::bacnet_manager_contract::{
     NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
 };
+use avic_engineering_core::station_model::Station;
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovError, BacnetCovSubscribeRequest, BacnetCovSubscriber, BacnetCovSubscription,
     BacnetCovSubscriptionTable,
@@ -288,6 +289,7 @@ pub enum RuntimeTransitionError {
     BindingsStillOwned,
     FbdScheduleNotConfigured,
     DeploymentIdentityMismatch,
+    StationModelMismatch,
 }
 
 /// Errors returned by the Station-owned durable command reservation boundary.
@@ -321,6 +323,8 @@ pub struct StationRuntime {
     generation: u64,
     /// Set once from the sealed verified Manifest set before activation.
     deployment_identity: Option<StationDeploymentIdentity>,
+    /// Canonical engineering model installed only from the verified signed Station Artifact.
+    station_model: Option<Station>,
     state: StationRuntimeState,
     points: BTreeMap<String, PointValue>,
     /// Runtime-owner event stream. Overflow is detected by cursor readers; events are never silently skipped.
@@ -410,6 +414,7 @@ impl StationRuntime {
             station_id,
             generation,
             deployment_identity: None,
+            station_model: None,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
             point_publication_sequence: point_publication_start_cursor,
@@ -464,6 +469,39 @@ impl StationRuntime {
 
     pub fn deployment_identity(&self) -> Option<&StationDeploymentIdentity> {
         self.deployment_identity.as_ref()
+    }
+
+    /// Install the canonical Station model from the same verified Artifact as
+    /// the deployment identity. This is one-way and available only pre-start.
+    pub(crate) fn install_station_model(
+        &mut self,
+        station: Station,
+    ) -> Result<(), RuntimeTransitionError> {
+        let identity = self
+            .deployment_identity
+            .as_ref()
+            .ok_or(RuntimeTransitionError::DeploymentIdentityMismatch)?;
+        if self.state != StationRuntimeState::Prepared
+            || station.id != self.station_id
+            || station.revision == 0
+            || self.station_model.is_some()
+            || identity.station_id() != station.id
+        {
+            return Err(RuntimeTransitionError::StationModelMismatch);
+        }
+        let mut point_ids = std::collections::BTreeSet::new();
+        if station.points.iter().any(|point| {
+            point.id.trim().is_empty() || !point_ids.insert(point.id.as_str())
+        }) {
+            return Err(RuntimeTransitionError::StationModelMismatch);
+        }
+        self.station_model = Some(station);
+        Ok(())
+    }
+
+    /// Read-only canonical Station model sealed into the active deployment.
+    pub fn station_model(&self) -> Option<&Station> {
+        self.station_model.as_ref()
     }
 
     /// Install a compiler-produced FBD IR engine before the Station starts.
