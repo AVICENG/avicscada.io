@@ -428,7 +428,7 @@ impl WorkerUdsEndpoint {
             .into_iter()
             .map(|(point_id, point)| WorkerPoint { point_id, point })
             .collect();
-        if let Err(error) = hub.enqueue_trusted_batch(binding, items) {
+        if let Err(error) = hub.enqueue_trusted_batch(binding, items, receive_timestamp_ns) {
             self.write_delivery_reply(
                 &mut stream,
                 &header,
