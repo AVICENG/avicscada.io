@@ -160,7 +160,9 @@ impl EngineeringPrincipal {
         {
             scopes.insert(DRIVER_CONFIGURE_SCOPE.to_owned());
         }
-        if principal.permissions.contains("history.configure") || principal.permissions.contains("*") {
+        if principal.permissions.contains("history.configure")
+            || principal.permissions.contains("*")
+        {
             scopes.insert(HISTORY_CONFIGURE_SCOPE.to_owned());
         }
         Self::new_scoped(
@@ -3598,19 +3600,30 @@ async fn create_station_history(
     Path((project_id, application_id, station_id)): Path<(String, String, String)>,
     Json(request): Json<CreateStationHistoryCommand>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    for id in [&project_id, &application_id, &station_id, &request.history_id, &request.point_id] {
+    for id in [
+        &project_id,
+        &application_id,
+        &station_id,
+        &request.history_id,
+        &request.point_id,
+    ] {
         validate_id(id)?;
     }
     if !principal.scopes.contains(HISTORY_CONFIGURE_SCOPE) {
         return Err(ApiError::Forbidden);
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
-    for value in [&request.transaction_id, &request.expected_parent_transaction] {
+    for value in [
+        &request.transaction_id,
+        &request.expected_parent_transaction,
+    ] {
         if value.trim().is_empty()
             || value.len() > 128
             || value.bytes().any(|byte| byte.is_ascii_control())
         {
-            return Err(ApiError::BadRequest("Invalid Station History transaction identity"));
+            return Err(ApiError::BadRequest(
+                "Invalid Station History transaction identity",
+            ));
         }
     }
 
@@ -5612,14 +5625,16 @@ mod tests {
         .expect("Station History creation command");
         assert_eq!(request.history_id, "history.ahu01.supply_temp");
         assert_eq!(request.point_id, "point.ahu01.supply_temp");
-        assert!(serde_json::from_value::<CreateStationHistoryCommand>(json!({
-            "transaction_id": "history-tx-2",
-            "expected_parent_transaction": "manifest-tx-1",
-            "history_id": "history.ahu01.supply_temp",
-            "point_id": "point.ahu01.supply_temp",
-            "station_id": "attacker-selected-station"
-        }))
-        .is_err());
+        assert!(
+            serde_json::from_value::<CreateStationHistoryCommand>(json!({
+                "transaction_id": "history-tx-2",
+                "expected_parent_transaction": "manifest-tx-1",
+                "history_id": "history.ahu01.supply_temp",
+                "point_id": "point.ahu01.supply_temp",
+                "station_id": "attacker-selected-station"
+            }))
+            .is_err()
+        );
     }
 
     #[test]
