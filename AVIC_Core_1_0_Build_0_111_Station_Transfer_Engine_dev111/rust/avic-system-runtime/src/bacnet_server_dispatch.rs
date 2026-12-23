@@ -182,7 +182,7 @@ type ContextualObjectLifecycleCommitter = Box<
             &BacnetWritePrincipal,
             &BacnetServerDevice,
             &BacnetObjectLifecycleAuditEvent,
-        ) -> Result<BacnetServerDevice, String>
+        ) -> Result<(), String>
         + Send,
 >;
 type ObjectCreateAuthorizer =
