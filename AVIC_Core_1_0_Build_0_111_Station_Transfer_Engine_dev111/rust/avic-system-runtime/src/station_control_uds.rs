@@ -538,6 +538,52 @@ pub fn call_station_runtime_record_bacnet_poll_duration_uds(
     Ok(())
 }
 
+/// Register the Worker lane using the signed Station-side admission catalog.
+/// Worker identity and source ID are taken from the authenticated session; the
+/// caller supplies only the profile evidence and bounded point allowlist.
+#[cfg(target_os = "linux")]
+#[allow(clippy::too_many_arguments)]
+pub fn call_station_runtime_register_worker_lane_uds(
+    socket_path: &std::path::Path,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    replay_guard: &mut SessionReplayGuard,
+    timeout: Duration,
+    profile_id: &str,
+    protocol: &str,
+    executable_sha256: &str,
+    allowed_point_ids: Vec<String>,
+) -> io::Result<()> {
+    let dto = crate::station_control_rpc::StationControlRegisterWorkerLane {
+        profile_id: profile_id.to_owned(),
+        protocol: protocol.to_owned(),
+        executable_sha256: executable_sha256.to_owned(),
+        allowed_point_ids,
+    };
+    let body = serde_json::to_vec(&dto)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "cannot encode Worker lane registration"))?;
+    let response = call_station_runtime_rpc_uds(
+        socket_path,
+        key_id,
+        secret,
+        context,
+        capability_digest,
+        replay_guard,
+        timeout,
+        StationControlRpcOperation::RegisterWorkerLane,
+        body,
+    )?;
+    if !response.body.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected Worker lane registration response body",
+        ));
+    }
+    Ok(())
+}
+
 /// Remove the Worker lane bound to the authenticated Station session.
 /// The worker identity is taken from SessionContext, never from caller input.
 #[cfg(target_os = "linux")]
