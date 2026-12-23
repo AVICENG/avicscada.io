@@ -1781,6 +1781,40 @@ mod tests {
     }
 
     #[test]
+    fn pending_role_audit_outbox_survives_identity_store_restart() {
+        let (directory, store) = store();
+        create_user(&store);
+        let mut administrator = assignment(RoleAssignmentScope::Installation);
+        administrator.assignment_id = "administrator-grant".into();
+        administrator.role_id = "system_administrator".into();
+        store.assign_role(administrator).unwrap();
+        let actor = store.principal_for_user("user-1").unwrap();
+        store.create_user(
+            "user-2",
+            "operator.two",
+            "Operator Two",
+            "IndustrialAVIC2026",
+            "2026-12-23T00:02:00Z",
+        ).unwrap();
+
+        let mut grant = assignment(RoleAssignmentScope::Station);
+        grant.assignment_id = "restart-pending-grant".into();
+        grant.user_id = "user-2".into();
+        store.assign_role_authorized(&actor, grant).unwrap();
+        assert_eq!(store.pending_audit_outbox_len().unwrap(), 1);
+        drop(store);
+
+        let reopened = IdentityStore::open(directory.path().join("identity.json")).unwrap();
+        assert_eq!(reopened.pending_audit_outbox_len().unwrap(), 1);
+        assert!(reopened.principal_for_user("user-2").unwrap().grants.is_empty());
+
+        let audit = AuditChain::open(directory.path().join("audit.jsonl")).unwrap();
+        assert_eq!(reopened.flush_audit_outbox(&audit).unwrap(), 1);
+        assert!(!reopened.principal_for_user("user-2").unwrap().grants.is_empty());
+        assert_eq!(audit.verify().unwrap().records, 1);
+    }
+
+    #[test]
     fn role_revocation_takes_effect_immediately_and_is_audited() {
         let (directory, store) = store();
         create_user(&store);
