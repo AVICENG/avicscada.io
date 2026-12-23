@@ -47,6 +47,8 @@ pub struct BindingDescriptor {
     /// Runtime process fence: exact WorkerGeneration::value() from Supervisor.
     pub epoch: u64,
     pub session_id: String,
+    /// Opaque Supervisor-issued lease identity; distinct from the authenticated process session.
+    pub lease_id: String,
     /// Monotonic control revision allocated by Supervisor.
     pub control_revision: u64,
     pub protocol_version: u16,
@@ -62,6 +64,7 @@ impl BindingDescriptor {
             &self.driver_instance_id,
             &self.artifact_id,
             &self.session_id,
+            &self.lease_id,
         ] {
             if value.trim().is_empty() || value.len() > 128 {
                 return Err(ControlSyncError::InvalidDescriptor);
@@ -349,6 +352,7 @@ impl ControlBindingRegistry {
             generation: binding.descriptor.generation,
             epoch: binding.descriptor.epoch,
             session_id: binding.descriptor.session_id.clone(),
+            lease_id: binding.descriptor.lease_id.clone(),
             control_revision: binding.descriptor.control_revision,
             protocol_version: binding.descriptor.protocol_version,
         };
@@ -651,6 +655,7 @@ mod tests {
             generation: 42,
             epoch,
             session_id: session.into(),
+            lease_id: format!("lease-{session}"),
             control_revision: revision,
             protocol_version: 1,
             lease_duration_ms: 1_000,
@@ -674,6 +679,7 @@ mod tests {
             generation: descriptor.generation,
             epoch: descriptor.epoch,
             session_id: descriptor.session_id.clone(),
+            lease_id: descriptor.lease_id.clone(),
             control_revision: descriptor.control_revision,
             protocol_version: descriptor.protocol_version,
         };
