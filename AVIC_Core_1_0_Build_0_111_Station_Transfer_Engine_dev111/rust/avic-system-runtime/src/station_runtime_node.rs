@@ -11,6 +11,7 @@ use crate::station_control_service::{
 };
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::StationRuntime;
+#[cfg(target_os = "linux")]
 use crate::station_runtime_bootstrap::{
     StationRuntimeBootstrapError, VerifiedStationRuntimeDeployment,
 };
@@ -18,6 +19,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+#[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
 pub struct StationRuntimeNode {
