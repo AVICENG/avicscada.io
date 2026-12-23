@@ -1845,8 +1845,11 @@ fn run_owner(
                 let active =
                     runtime.active_worker_ingress_binding(&binding.worker_id, clock.now_ms());
                 let binding_is_current = active.as_ref().is_some_and(|current| {
-                    current.worker_id() == binding.worker_id
-                        && current.session_id() == binding.lease_id
+                    current.trusted_command_binding() == binding
+                        && current.station_id() == binding.station_id
+                        && current.driver_instance_id() == binding.driver_instance_id
+                        && current.artifact_id() == binding.artifact_id
+                        && current.lease_id() == binding.lease_id
                         && current.generation() == binding.generation
                         && current.epoch() == binding.fencing_epoch
                 });
@@ -1856,10 +1859,19 @@ fn run_owner(
                     || !binding_is_current
                 {
                     Err(StationDataPlaneError::NoActiveBinding)
-                } else {
+                } else if let Some(active) = active.as_ref() {
                     runtime
-                        .reserve_command_before_dispatch(&frame, &binding, clock.now_ns())
-                        .map_err(|error| StationDataPlaneError::CommandLedger(format!("{error:?}")))
+                        .reserve_command_from_active_worker(
+                            &frame,
+                            active,
+                            clock.now_ms(),
+                            clock.now_ns(),
+                        )
+                        .map_err(|error| {
+                            StationDataPlaneError::CommandLedger(format!("{error:?}"))
+                        })
+                } else {
+                    Err(StationDataPlaneError::NoActiveBinding)
                 };
                 let _ = response.send(result);
             }
