@@ -6362,7 +6362,16 @@ mod tests {
                 source_id: "test".into(), status_flags: 0,
             };
             assert!(writer.append(record).unwrap());
-            assert_eq!(writer.last_publication_event_id(), 500);
+            let repeated_sequence = StationHistorySampleRecord {
+                project_id: "project".into(), application_id: "application".into(),
+                station_id: "station".into(), history_id: "history".into(), point_id: "point".into(),
+                station_generation: 1, point_generation: 1, point_sequence: 2,
+                publication_event_id: 501, quality: "good".into(), value: json!(22.0),
+                source_timestamp_ns: None, receive_timestamp_ns: 14, server_timestamp_ns: 15,
+                source_id: "test".into(), status_flags: 0,
+            };
+            assert!(writer.append(repeated_sequence).unwrap());
+            assert_eq!(writer.last_publication_event_id(), 501);
         }
         {
             let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
