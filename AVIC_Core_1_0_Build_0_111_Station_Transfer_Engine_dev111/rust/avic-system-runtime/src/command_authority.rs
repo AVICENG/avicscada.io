@@ -8,6 +8,7 @@ const MAGIC:&str="AVIC-COMMAND-AUTHORITY"; const VERSION:u32=1; const MAX_BYTES:
 #[serde(deny_unknown_fields)]
 pub struct CommandLease{pub lease_id:String,pub principal_id:String,pub station_id:String,pub point_scope:BTreeSet<String>,pub operations:BTreeSet<String>,pub allowed_bacnet_priorities:BTreeSet<u8>,pub expires_at_ns:u64,pub generation:u64,pub fencing_epoch:u64}
 fn default_owner_operation()->String{"write".to_owned()}
+/// Server-side command arbitration class; distinct from a BACnet Priority_Array slot.
 #[derive(Clone,Copy,Debug,PartialEq,Eq,PartialOrd,Ord,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
 pub enum CommandPriority { Schedule=10, Fbd=20, Operator=30, Safety=40 }
@@ -15,7 +16,21 @@ fn default_command_priority()->CommandPriority { CommandPriority::Operator }
 fn is_operator_priority(priority:&CommandPriority)->bool { *priority==CommandPriority::Operator }
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PointCommandOwner{pub point_id:String,pub command_id:String,pub lease_id:String,pub principal_id:String,pub priority:u8,#[serde(default="default_command_priority",skip_serializing_if="is_operator_priority")]pub command_priority:CommandPriority,pub generation:u64,pub fencing_epoch:u64,#[serde(default="default_owner_operation")]pub operation:String}
+pub struct PointCommandOwner {
+ pub point_id:String,
+ pub command_id:String,
+ pub lease_id:String,
+ pub principal_id:String,
+ /// BACnet Priority_Array slot (1..=16), not the command arbitration class.
+ pub priority:u8,
+ /// Server-assigned source class used by LEASE → ARB → VALID.
+ #[serde(default="default_command_priority",skip_serializing_if="is_operator_priority")]
+ pub command_priority:CommandPriority,
+ pub generation:u64,
+ pub fencing_epoch:u64,
+ #[serde(default="default_owner_operation")]
+ pub operation:String,
+}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum AuthorityError{InvalidConfiguration,Io(io::ErrorKind),LockUnavailable,CorruptJournal,UnsupportedVersion,StationMismatch,JournalFull,InvalidLease,InvalidOwner,LeaseUnavailable,OwnerConflict,Fenced,AuditRejected,Poisoned}
 impl std::fmt::Display for AuthorityError{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{write!(f,"command authority WAL error: {self:?}")}}
