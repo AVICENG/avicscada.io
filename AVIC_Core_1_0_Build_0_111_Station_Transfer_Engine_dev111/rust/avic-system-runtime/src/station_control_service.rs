@@ -4609,6 +4609,21 @@ mod tests {
             "expired-admin-lease".into(), "other-point".into(), Duration::from_secs(2),
         ).unwrap().is_none());
 
+        // Failed audit must preserve the expired record; successful audited
+        // revoke must remove it even though it is no longer active for writes.
+        assert!(client.revoke_command_lease(
+            "expired-admin-lease".into(), Duration::from_secs(2), |_| Err(()),
+        ).is_err());
+        assert!(client.station_admin_lease(
+            "expired-admin-lease".into(), "point-1".into(), Duration::from_secs(2),
+        ).unwrap().is_some());
+        client.revoke_command_lease(
+            "expired-admin-lease".into(), Duration::from_secs(2), |_| Ok(()),
+        ).unwrap();
+        assert!(client.station_admin_lease(
+            "expired-admin-lease".into(), "point-1".into(), Duration::from_secs(2),
+        ).unwrap().is_none());
+
         service.shutdown().unwrap();
     }
 
