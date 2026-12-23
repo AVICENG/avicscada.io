@@ -2397,7 +2397,6 @@ fn run_owner(
                 point_id,
                 now_ns,
                 max_age_ns,
-                interlocks_permissive,
                 response,
             } => {
                 let snapshot = runtime.bacnet_point_command_snapshot(
