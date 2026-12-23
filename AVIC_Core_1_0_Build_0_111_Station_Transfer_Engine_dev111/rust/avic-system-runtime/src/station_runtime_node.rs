@@ -507,6 +507,7 @@ mod linux_tests {
         let runtime = test_runtime();
         let node =
             StationRuntimeNode::start_uds(runtime, StationMonotonicClock::new(), config).unwrap();
+        assert!(directory.join("station-control.point-publications.wal").exists());
         node.shutdown().unwrap();
         assert!(!directory.join("station-control.sock").exists());
         std::fs::remove_dir_all(directory).unwrap();
