@@ -37,22 +37,18 @@ export function bacnetPointManagerRow(point, sample) {
   const writablePresentValue = point?.access === "read_write"
     && Number(point?.property_id) === 85
     && (point?.array_index === null || point?.array_index === undefined);
-  const healthy = quality === "ok" || quality === "good";
-  const proxyPriority = Number.isInteger(point?.write_priority)
-    && point.write_priority >= 1 && point.write_priority <= 16
-    ? "Priority " + String(point.write_priority) : "Not modeled";
 
   return {
     path: point?.path || "—",
     name: point?.name || point?.point_id || "—",
     type: point?.niagara_type || "Not modeled",
     out: displayValue(value),
-    enabled: "Not modeled",
+    enabled: point?.enabled === undefined || point?.enabled === null ? "Not modeled" : String(point.enabled),
     object_id: String(point?.object_type) + ":" + String(point?.object_instance),
     property_id: String(point?.property_id ?? "—"),
     array_index: point?.array_index === null || point?.array_index === undefined
       ? "—" : String(point.array_index),
-    tuning_policy: proxyPriority,
+    tuning_policy: point?.tuning_policy || "Not modeled",
     // Niagara Data Type is BACnet ASN metadata; AVIC PointValueType.scalar
     // is not an ASN type and must not be presented as one.
     data_type: point?.asn_type === undefined || point?.asn_type === null
@@ -61,10 +57,10 @@ export function bacnetPointManagerRow(point, sample) {
     write_status: writablePresentValue
       ? "Writable · Priority Array verified" : "readonly",
     device_facets: "Not modeled",
-    facets: String(point?.point_dimension || "—") + " · " + String(point?.unit_code || "—"),
+    facets: point?.bacnet_facets || point?.facets || "Not modeled",
     conversion: "Not modeled",
     read_value: displayValue(value),
     write_value: "Not modeled",
-    fault_cause: healthy || quality === "no-runtime-sample" ? "—" : String(quality),
+    fault_cause: point?.fault_cause || "Not modeled",
   };
 }
