@@ -211,9 +211,13 @@ mod tests {
             file.write_all(b"{torn").unwrap();
             file.sync_all().unwrap();
         }
-        let (store, recovered) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+        let (mut store, recovered) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
         assert_eq!(store.last_event_id(), 103);
         assert_eq!(recovered.iter().map(|event| event.event_id).collect::<Vec<_>>(), vec![101, 102, 103]);
+        let page: Vec<PointPublicationWalPayload<serde_json::Value>> = store.read_after(101, 1).unwrap();
+        assert_eq!(page.iter().map(|event| event.event_id).collect::<Vec<_>>(), vec![102]);
+        let next: Vec<PointPublicationWalPayload<serde_json::Value>> = store.read_after(102, 10).unwrap();
+        assert_eq!(next.iter().map(|event| event.event_id).collect::<Vec<_>>(), vec![103]);
         drop(store);
         fs::remove_dir_all(dir).unwrap();
     }
