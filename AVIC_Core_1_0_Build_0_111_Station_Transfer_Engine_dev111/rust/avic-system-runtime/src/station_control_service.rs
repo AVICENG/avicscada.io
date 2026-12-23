@@ -1269,10 +1269,8 @@ impl StationRuntimeControlClient {
         max_age_ns: u64,
         interlocks_permissive: bool,
         timeout: Duration,
-    ) -> Result<
-        Option<crate::station_runtime::StationPointCommandSnapshot>,
-        StationDataPlaneError,
-    > {
+    ) -> Result<Option<crate::station_runtime::StationPointCommandSnapshot>, StationDataPlaneError>
+    {
         let point_id = point_id.into();
         if point_id.trim().is_empty()
             || point_id.len() > MAX_POINT_SNAPSHOT_ID_BYTES
