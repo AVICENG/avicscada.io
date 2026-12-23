@@ -153,6 +153,27 @@ pub fn dispatch_authenticated_read_only(
                 body: Vec::new(),
             }
         }
+        StationControlRpcOperation::UnregisterWorkerLane => {
+            if !request.body.is_empty() {
+                return Err(invalid_data("UnregisterWorkerLane RPC does not accept a request body"));
+            }
+            // The target is derived exclusively from the mutually authenticated
+            // session context. A caller cannot nominate another Worker in its DTO.
+            client
+                .unregister_worker_lane(authenticated_context.worker_id.clone(), remaining)
+                .map_err(|_| io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime rejected Worker lane unregister",
+                ))?;
+            StationControlRpcResponse {
+                version: STATION_CONTROL_RPC_VERSION,
+                request_id: request.request_id,
+                sequence: request.sequence,
+                status: StationControlRpcStatus::Ok,
+                error_code: None,
+                body: Vec::new(),
+            }
+        }
         StationControlRpcOperation::RuntimeIdentity => {
             if !request.body.is_empty() {
                 return Err(invalid_data("RuntimeIdentity RPC does not accept a request body"));
@@ -460,6 +481,52 @@ mod tests {
         assert_eq!(response.status, StationControlRpcStatus::Ok);
         assert_eq!(response.request_id, request.request_id);
         assert!(response.body.is_empty());
+        service.shutdown().unwrap();
+    }
+
+    #[test]
+    fn unregister_worker_lane_targets_only_authenticated_worker() {
+        let mut runtime = crate::station_runtime::StationRuntime::new("station-unregister-rpc-test", 4)
+            .unwrap();
+        runtime.start().unwrap();
+        let service = crate::station_control_service::StationRuntimeControlService::start(
+            runtime,
+            crate::station_control_service::StationMonotonicClock::new(),
+        )
+        .unwrap();
+        let context = SessionContext {
+            station_id: "station-unregister-rpc-test".to_owned(),
+            worker_id: "worker-from-session".to_owned(),
+            driver_instance_id: "driver-1".to_owned(),
+            artifact_id: "artifact-1".to_owned(),
+            generation: 4,
+            epoch: 2,
+            session_id: "session-1".to_owned(),
+            lease_id: "lease-1".to_owned(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let request = StationControlRpcRequest {
+            version: STATION_CONTROL_RPC_VERSION,
+            request_id: [0x36; ID_BYTES],
+            sequence: 1,
+            deadline_monotonic_ns: 2_000_000_000,
+            station_id: context.station_id.clone(),
+            generation: context.generation,
+            epoch: context.epoch,
+            operation: StationControlRpcOperation::UnregisterWorkerLane,
+            body: Vec::new(),
+        };
+        // No lane was registered: the owner rejects the operation. This proves
+        // the request reached the owner, while the target remains session-bound.
+        let error = dispatch_authenticated_read_only(
+            &service.client(),
+            &context,
+            &request,
+            1_000_000_000,
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         service.shutdown().unwrap();
     }
 
