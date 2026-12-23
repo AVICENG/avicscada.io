@@ -588,6 +588,18 @@ int avic_bacnet_cov_delivery_rpc(
     return 1;
 }
 
+uint64_t avic_bacnet_telemetry_publisher_generation(
+    const avic_bacnet_telemetry_publisher *publisher)
+{
+    return publisher ? publisher->generation : 0u;
+}
+
+uint64_t avic_bacnet_telemetry_publisher_worker_epoch(
+    const avic_bacnet_telemetry_publisher *publisher)
+{
+    return publisher ? publisher->worker_epoch : 0u;
+}
+
 void avic_bacnet_telemetry_publisher_destroy(
     avic_bacnet_telemetry_publisher *publisher)
 {
