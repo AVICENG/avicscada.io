@@ -1333,6 +1333,15 @@ impl StationRuntimeControlClient {
         self.with_command_authority(timeout, move |store| store.release_owner(&point_id, &command_id, audit))?
     }
 
+    pub fn command_authority_snapshot(
+        &self, lease_id: String, point_id: String, now_ns: u64, timeout: Duration,
+    ) -> Result<crate::command_authority::CommandAuthoritySnapshot, AuthorityError> {
+        if lease_id.trim().is_empty() || point_id.trim().is_empty() || now_ns == 0 || timeout.is_zero() {
+            return Err(AuthorityError::InvalidConfiguration);
+        }
+        self.with_command_authority(timeout, move |store| store.admission_snapshot(&lease_id, &point_id, now_ns))
+    }
+
     pub fn bacnet_point_command_snapshot(
         &self,
         point_id: impl Into<String>,
