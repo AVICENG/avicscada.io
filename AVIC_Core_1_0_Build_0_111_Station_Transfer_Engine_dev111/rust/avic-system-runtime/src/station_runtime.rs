@@ -52,7 +52,8 @@ use crate::startup_grace::{
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 use avic_engineering_core::bacnet_manager_contract::{
-    NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
+    NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler, NiagaraRpmCapability,
+    NiagaraRpmRecovery, NiagaraRpmReject,
 };
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovError, BacnetCovSubscribeRequest, BacnetCovSubscriber, BacnetCovSubscription,
@@ -392,6 +393,8 @@ pub struct StationRuntime {
     fbd_scheduler: Option<FbdScanScheduler>,
     /// Niagara-compatible BACnet PollList queues; the Station Runtime is the single owner.
     bacnet_poll_scheduler: NiagaraPollScheduler,
+    /// Per-device RPM negotiation state; Reject 9/1 is isolated to that BACnet Device.
+    bacnet_rpm_capabilities: BTreeMap<u32, NiagaraRpmCapability>,
     /// Station-owned execution gate mirrored from the durable Niagara DeviceHandler state.
     bacnet_device_communication: BacnetDeviceCommunicationState,
     /// Station-owned bounded TrendLog buffers, configured from the validated Niagara Log Export table.
@@ -479,6 +482,7 @@ impl StationRuntime {
             fbd_engine: None,
             fbd_scheduler: None,
             bacnet_poll_scheduler: NiagaraPollScheduler::default(),
+            bacnet_rpm_capabilities: BTreeMap::new(),
             bacnet_device_communication: BacnetDeviceCommunicationState::Enabled,
             bacnet_history: BacnetHistoryRuntimeTable::default(),
             bacnet_cov_subscriptions: BacnetCovSubscriptionTable::default(),
@@ -760,6 +764,42 @@ impl StationRuntime {
         self.bacnet_poll_scheduler
             .record_poll_duration(frequency, duration_ms);
         Ok(())
+    }
+
+    /// Return the Station-owned RPM capability for one BACnet Device.
+    /// A device starts with the remote APDU ceiling advertised during discovery.
+    pub fn bacnet_rpm_capability(
+        &mut self,
+        device_instance: u32,
+        advertised_max_apdu: u32,
+    ) -> Result<NiagaraRpmCapability, StationFbdError> {
+        if device_instance > 4_194_302 || advertised_max_apdu < 50 || advertised_max_apdu > 65_535 {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        Ok(*self.bacnet_rpm_capabilities.entry(device_instance)
+            .or_insert_with(|| NiagaraRpmCapability::new(advertised_max_apdu)))
+    }
+
+    /// Persist the per-device downgrade after a BACnet Reject. This is a
+    /// Station Runtime state transition, never a Host-local cache mutation.
+    pub fn record_bacnet_rpm_reject(
+        &mut self,
+        device_instance: u32,
+        reject: NiagaraRpmReject,
+    ) -> Result<NiagaraRpmRecovery, StationFbdError> {
+        if device_instance > 4_194_302 {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        let capability = self.bacnet_rpm_capabilities
+            .get_mut(&device_instance)
+            .ok_or(StationFbdError::InvalidOutputBinding)?;
+        Ok(avic_engineering_core::bacnet_manager_contract::niagara_apply_rpm_reject(capability, reject))
     }
 
     /// Bind one compiled FBD output to one canonical Station Point before start.
