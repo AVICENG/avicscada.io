@@ -172,7 +172,10 @@ impl VerifiedStationRuntimeDeployment {
         let mut runtime = StationRuntime::new_with_deployment_identity(self.identity)
             .map_err(|_| StationRuntimeBootstrapError::RuntimeConstructionRejected)?;
         runtime
-            .install_station_model(payload.station.clone())
+            .install_station_model(
+                payload.station.clone(),
+                payload.driver_catalog.clone(),
+            )
             .map_err(|_| StationRuntimeBootstrapError::StationModelRejected)?;
         runtime
             .install_fbd_engine(engine)
