@@ -1798,7 +1798,7 @@ impl StationRuntime {
                     )
                 }
                 crate::station_control_rpc::StationControlRpcOperation::BacnetServerRequest => {
-                    let server_request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
+                    let mut server_request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
                         serde_json::from_slice(&rpc_request.body)
                             .map_err(|_| RuntimeControlError::InvalidPayload)?;
                     server_request
