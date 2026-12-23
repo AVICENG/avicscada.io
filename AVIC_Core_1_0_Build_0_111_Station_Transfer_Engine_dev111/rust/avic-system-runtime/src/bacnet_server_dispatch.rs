@@ -11,7 +11,7 @@ use crate::bacnet_device_handler_store::{
 };
 use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
-use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice};
+use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice, BacnetServerValue};
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
 };
@@ -1398,8 +1398,9 @@ impl BacnetServerRuntimeDispatcher {
 
     /// Check every exported Point target against the durable Station LEASE
     /// before a server WriteProperty/WPM can reach the normal service handler.
-    /// This is deliberately only a preflight: the dispatcher still requires
-    /// its separate point-write gateway and durable model/audit transaction.
+    /// Stage the validated Server-object transition, submit the linked Station
+    /// Point command to Host Owner, and retain the candidate until readback and
+    /// the generation-preserving durable projection/audit commit both succeed.
     fn begin_host_point_write(
         &mut self,
         runtime: &mut StationRuntime,
