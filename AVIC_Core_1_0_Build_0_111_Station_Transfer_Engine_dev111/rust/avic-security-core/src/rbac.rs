@@ -156,6 +156,7 @@ pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
             "logic.deploy",
             "driver.install",
             "driver.configure",
+            "history.configure",
             "alarm.read",
             "alarm.acknowledge",
             "audit.read",
@@ -172,6 +173,7 @@ pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
             "logic.edit",
             "logic.deploy",
             "driver.configure",
+            "history.configure",
             "alarm.read",
             "alarm.acknowledge",
         ],
@@ -249,6 +251,7 @@ pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
             "logic.edit",
             "logic.deploy",
             "driver.configure",
+            "history.configure",
             "network.discovery",
         ],
         "avic_security_admin" => &[
@@ -398,6 +401,7 @@ mod tests {
         )
         .unwrap();
         assert!(principal.permissions.contains("logic.deploy"));
+        assert!(principal.permissions.contains("history.configure"));
         assert!(!principal.permissions.contains("user.manage"));
         assert!(!principal.project_ids.contains("*"));
         assert_eq!(
