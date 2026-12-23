@@ -4276,7 +4276,7 @@ async fn create_station_history(
                 "history": descriptor,
                 "transaction_id": generation,
                 "persisted": true,
-                "runtime_collection": if cfg!(windows) { "platform_disabled" } else { "scheduled" }
+                "runtime_collection": "scheduled"
             })))
         }
         Ok(Ok(Err(error))) => Err(error),
@@ -6362,7 +6362,6 @@ mod tests {
     use tempfile::{tempdir, TempDir};
     use tower::ServiceExt;
 
-    #[cfg(not(windows))]
     #[test]
     fn station_history_archive_recovers_publication_cursor_and_reads_legacy_records() {
         let directory = tempdir().unwrap();
