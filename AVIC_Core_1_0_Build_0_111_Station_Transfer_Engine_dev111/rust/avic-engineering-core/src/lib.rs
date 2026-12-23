@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod ai_assistant;
 /// Niagara BACnet File Export Manager row projection over trusted Station file metadata.
 pub mod bacnet_application_value;
+/// Shared nested-tag decoder and property-envelope validator for all BACnet Creators.
+pub mod bacnet_creator_decode;
 pub mod bacnet_file_manager;
 pub mod bacnet_manager_contract;
 pub mod bacnet_niagara_property_catalog;
@@ -58,6 +60,8 @@ pub mod project_model;
 pub mod project_store;
 pub mod station_artifact_draft;
 pub mod station_model;
+/// Generation-scoped authoritative Station History identity catalog for TrendLog bindings.
+pub mod station_history_manager;
 mod station_tree_api;
 pub mod transaction_manifest;
 pub mod transactional_engineering_store;
