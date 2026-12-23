@@ -114,12 +114,14 @@ pub const DEFAULT_WORKER_INGRESS_LIMITS: WorkerIngressLimits = WorkerIngressLimi
 /// Control IPC. All Runtime subsystems in one Station must receive this handle.
 #[derive(Clone, Debug)]
 pub struct StationMonotonicClock {
+    #[cfg(not(target_os = "linux"))]
     origin: Arc<Instant>,
 }
 
 impl StationMonotonicClock {
     pub fn new() -> Self {
         Self {
+            #[cfg(not(target_os = "linux"))]
             origin: Arc::new(Instant::now()),
         }
     }
