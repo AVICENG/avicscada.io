@@ -3583,48 +3583,79 @@ fn run_bacnet_point_write_command_once(
         .map_err(|_| "station_runtime_clock_unavailable")?;
     let dispatch_now_ns = dispatch_now_ms.saturating_mul(1_000_000);
 
-    // Only an owner acquired by this invocation may be released on a
-    // definitely pre-dispatch failure. A pre-existing owner (notably a
-    // relinquish of a previous write) must remain intact.
-    let owner_acquired_here = authority.owner.is_none();
-    let release_new_owner_before_dispatch = || -> Result<(), &'static str> {
-        if !owner_acquired_here {
-            return Ok(());
-        }
+    // Roll back ownership only while this invocation's owner is still current.
+    // If this invocation transferred ownership, restore the exact previous owner
+    // with one atomic WAL transfer; never emulate rollback as release + acquire.
+    let previous_owner_for_rollback = previous_owner.clone();
+    let rollback_owner_before_dispatch = || -> Result<(), &'static str> {
         let audit = deps.audit_chain.clone();
         let audit_request_id = request_id.to_owned();
         let audit_actor_id = principal_id.to_owned();
         let audit_station_id = station_id.to_owned();
         let audit_point_id = point_id.to_owned();
-        let expected_owner = durable_owner.clone();
-        deps.runtime_client.release_command_owner(
-            point_id.to_owned(),
-            durable_owner.command_id.clone(),
-            Box::new(move |owner| {
-                if owner != &expected_owner { return Err(()); }
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
-                let seed = format!("{audit_request_id}:bacnet_point_owner_pre_dispatch_release:{}:{audit_actor_id}", owner.command_id);
-                let digest = Sha256::digest(seed.as_bytes());
-                let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
-                audit.append(AuditEvent {
-                    event_id,
-                    occurred_at: format!("unix-seconds:{now}"),
-                    actor_id: audit_actor_id,
-                    action: "bacnet.point_owner.release_pre_dispatch".to_owned(),
-                    resource_type: "bacnet_point_command_owner".to_owned(),
-                    resource_id: owner.command_id.clone(),
-                    outcome: "aborted_before_dispatch".to_owned(),
-                    details: serde_json::json!({
-                        "station_id": audit_station_id,
-                        "point_id": audit_point_id,
-                        "lease_id": owner.lease_id,
-                        "priority": owner.priority,
-                        "generation": owner.generation,
-                        "fencing_epoch": owner.fencing_epoch,
-                    }),
-                }).map(|_| ()).map_err(|_| ())
-            }),
-        ).map_err(|_| "station_command_authority_owner_pre_dispatch_release_failed")
+        if let Some(previous) = previous_owner_for_rollback.clone() {
+            let expected_new = durable_owner.clone();
+            let expected_previous = previous.clone();
+            deps.runtime_client.transfer_command_owner(
+                expected_new,
+                previous,
+                now_ns,
+                Box::new(move |old, restored| {
+                    if old != &expected_new || restored != &expected_previous { return Err(()); }
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+                    let seed = format!("{audit_request_id}:bacnet_point_owner_rollback:{}:{}:{audit_actor_id}", old.command_id, restored.command_id);
+                    let digest = Sha256::digest(seed.as_bytes());
+                    let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+                    audit.append(AuditEvent {
+                        event_id,
+                        occurred_at: format!("unix-seconds:{now}"),
+                        actor_id: audit_actor_id,
+                        action: "bacnet.point_owner.rollback_before_dispatch".to_owned(),
+                        resource_type: "bacnet_point_command_owner".to_owned(),
+                        resource_id: restored.command_id.clone(),
+                        outcome: "restored_previous_owner".to_owned(),
+                        details: serde_json::json!({
+                            "station_id": audit_station_id,
+                            "point_id": audit_point_id,
+                            "rejected_command_id": old.command_id,
+                            "restored_command_id": restored.command_id,
+                            "generation": restored.generation,
+                            "fencing_epoch": restored.fencing_epoch,
+                        }),
+                    }).map(|_| ()).map_err(|_| ())
+                }),
+            ).map_err(|_| "station_command_authority_owner_rollback_failed")
+        } else {
+            let expected_owner = durable_owner.clone();
+            deps.runtime_client.release_command_owner(
+                point_id.to_owned(),
+                durable_owner.command_id.clone(),
+                Box::new(move |owner| {
+                    if owner != &expected_owner { return Err(()); }
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+                    let seed = format!("{audit_request_id}:bacnet_point_owner_pre_dispatch_release:{}:{audit_actor_id}", owner.command_id);
+                    let digest = Sha256::digest(seed.as_bytes());
+                    let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+                    audit.append(AuditEvent {
+                        event_id,
+                        occurred_at: format!("unix-seconds:{now}"),
+                        actor_id: audit_actor_id,
+                        action: "bacnet.point_owner.release_pre_dispatch".to_owned(),
+                        resource_type: "bacnet_point_command_owner".to_owned(),
+                        resource_id: owner.command_id.clone(),
+                        outcome: "aborted_before_dispatch".to_owned(),
+                        details: serde_json::json!({
+                            "station_id": audit_station_id,
+                            "point_id": audit_point_id,
+                            "lease_id": owner.lease_id,
+                            "priority": owner.priority,
+                            "generation": owner.generation,
+                            "fencing_epoch": owner.fencing_epoch,
+                        }),
+                    }).map(|_| ()).map_err(|_| ())
+                }),
+            ).map_err(|_| "station_command_authority_owner_pre_dispatch_release_failed")
+        }
     };
 
     if !is_relinquish {
@@ -3703,7 +3734,7 @@ fn run_bacnet_point_write_command_once(
         .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns) {
         Ok(snapshot) => snapshot,
         Err(_) => {
-            release_new_owner_before_dispatch()?;
+            rollback_owner_before_dispatch()?;
             return Err("station_command_authority_unavailable");
         }
     };
