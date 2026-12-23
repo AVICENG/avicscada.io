@@ -2268,6 +2268,54 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             Err(_) => response(BacnetServerRpcOutcome::Abort { reason: 0 }),
         }
     }
+
+    fn dispatch_with_command_authority(
+        &mut self,
+        runtime: &mut StationRuntime,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+        authority: Option<&CommandAuthorityStore>,
+        now_ns: u64,
+    ) -> BacnetServerRpcResponse {
+        if matches!(
+            &request.service,
+            BacnetServerRpcService::WriteProperty
+                | BacnetServerRpcService::WritePropertyMultiple
+        ) {
+            let Some(authority) = authority else {
+                return BacnetServerRpcResponse {
+                    schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+                    rpc_id: request.rpc_id.clone(),
+                    invoke_id: request.invoke_id,
+                    service: request.service,
+                    station_generation: request.station_generation,
+                    worker_epoch: request.worker_epoch,
+                    outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
+                };
+            };
+            if self
+                .preflight_station_command_authority(
+                    runtime,
+                    request,
+                    binding,
+                    authority,
+                    now_ns,
+                )
+                .is_err()
+            {
+                return BacnetServerRpcResponse {
+                    schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+                    rpc_id: request.rpc_id.clone(),
+                    invoke_id: request.invoke_id,
+                    service: request.service,
+                    station_generation: request.station_generation,
+                    worker_epoch: request.worker_epoch,
+                    outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
+                };
+            }
+        }
+        self.dispatch(runtime, request, binding)
+    }
 }
 
 fn map_object_create_failure(failure: BacnetObjectCreateFailure) -> BacnetServerRpcOutcome {
