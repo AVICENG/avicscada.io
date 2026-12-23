@@ -190,6 +190,10 @@ static who_has_entry_t who_has_entries[BACNET_WHO_HAS_MAX_RESULTS];
 static unsigned who_has_count;
 static int who_has_overflow;
 static int who_has_active;
+static int32_t who_has_low, who_has_high;
+static int who_has_filter_by_name;
+static BACNET_OBJECT_ID who_has_expected_object;
+static char who_has_expected_name[256];
 
 static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
     if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
@@ -832,6 +836,8 @@ static void stop_stack(worker_t *w) {
     avic_bacnet_server_object_service_set_publisher(NULL);
     avic_bacnet_cov_transport_reset();
     avic_bacnet_cov_worker_reset();
+    who_has_active = 0;
+    who_has_count = 0u;
     (void)w; datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0; write_invoke_id=0; write_state=0;
 }
 static int valid_bacnet_discover_keys(json_t *payload) {
@@ -1750,7 +1756,12 @@ static void who_has_i_have_handler(
         response.device_id.type != OBJECT_DEVICE ||
         response.device_id.instance > BACNET_MAX_INSTANCE ||
         response.object_id.type > BACNET_MAX_OBJECT ||
-        response.object_id.instance > BACNET_MAX_INSTANCE) {
+        response.object_id.instance > BACNET_MAX_INSTANCE ||
+        (who_has_low >= 0 && response.device_id.instance < (uint32_t)who_has_low) ||
+        (who_has_high >= 0 && response.device_id.instance > (uint32_t)who_has_high) ||
+        (!who_has_filter_by_name &&
+            (response.object_id.type != who_has_expected_object.type ||
+             response.object_id.instance != who_has_expected_object.instance))) {
         return;
     }
     char object_name[256] = { 0 };
@@ -1763,6 +1774,9 @@ static void who_has_i_have_handler(
     }
     memcpy(object_name, utf8_name, object_name_length + 1u);
     free(utf8_name);
+    if (who_has_filter_by_name && strcmp(object_name, who_has_expected_name) != 0) {
+        return;
+    }
     for (size_t i = 0; i < object_name_length; ++i) {
         unsigned char ch = (unsigned char)object_name[i];
         if (ch < 0x20u || ch == 0x7fu) return;
@@ -1872,6 +1886,16 @@ static json_t *do_who_has(json_t *payload, const char **kind)
     who_has_count = 0u;
     who_has_overflow = 0;
     who_has_active = 0;
+    who_has_low = (int32_t)low;
+    who_has_high = (int32_t)high;
+    who_has_filter_by_name = !has_identifier;
+    memset(&who_has_expected_object, 0, sizeof(who_has_expected_object));
+    memset(who_has_expected_name, 0, sizeof(who_has_expected_name));
+    if (has_identifier) {
+        who_has_expected_object = object_id;
+    } else {
+        memcpy(who_has_expected_name, object_name, strlen(object_name) + 1u);
+    }
 
     uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u;
     uint64_t maintenance_ms = 0u;
@@ -1967,21 +1991,22 @@ static json_t *do_who_has(json_t *payload, const char **kind)
             "source_mac_length", (int)entry->source.mac_len,
             "source_address_hex", adr_hex,
             "source_address", source_address);
-        if (!row || json_array_append_new(results, row) != 0) {
+        if (!row || json_array_append(results, row) != 0) {
             if (row) json_decref(row);
             json_decref(results);
             *kind = "who_has_error";
             return error_payload("OUT_OF_MEMORY",
                 "Unable to encode bounded Who-Has response collection");
         }
+        json_decref(row);
     }
     *kind = "who_has_result";
-    json_t *result = json_pack("{s:o,s:b,s:i}",
+    json_t *result = json_pack("{s:O,s:b,s:i}",
         "results", results,
         "truncated", who_has_overflow != 0,
         "response_window_ms", (int)window);
+    json_decref(results);
     if (!result) {
-        json_decref(results);
         *kind = "who_has_error";
         return error_payload("OUT_OF_MEMORY",
             "Unable to encode Who-Has result");
