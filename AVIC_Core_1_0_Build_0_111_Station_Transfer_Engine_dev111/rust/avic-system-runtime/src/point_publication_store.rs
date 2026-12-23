@@ -148,13 +148,13 @@ impl PointPublicationJournalStore {
         let mut bytes = Vec::with_capacity(len as usize);
         self.ack_file.seek(SeekFrom::Start(0)).map_err(|e| ioerr("ack_seek", e))?;
         self.ack_file.read_to_end(&mut bytes).map_err(|e| ioerr("ack_read", e))?;
-        if !bytes.is_empty() && !bytes.ends_with(b"\\n") {
-            let valid = bytes.iter().rposition(|b| *b == b'\\n').map_or(0, |i| i + 1);
+        if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+            let valid = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
             self.ack_file.set_len(valid as u64).map_err(|e| ioerr("ack_truncate", e))?;
             self.ack_file.sync_all().map_err(|e| ioerr("ack_sync_truncate", e))?;
             bytes.truncate(valid);
         }
-        for line in bytes.split(|b| *b == b'\\n').filter(|line| !line.is_empty()) {
+        for line in bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
             let record: AckRecord = serde_json::from_slice(line).map_err(|_| PointPublicationStoreError::Corrupt)?;
             if record.consumer_id.is_empty() || record.consumer_id.len() > 256 || record.event_id > self.last_event_id { return Err(PointPublicationStoreError::Corrupt); }
             let tuple = (&record.consumer_id, record.event_id);
@@ -170,7 +170,7 @@ impl PointPublicationJournalStore {
         let tuple = (consumer_id, event_id);
         let record = AckRecord { consumer_id: consumer_id.to_owned(), event_id, checksum: checksum(&tuple)? };
         let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
-        bytes.push(b'\\n');
+        bytes.push(b'\n');
         let len = self.ack_file.metadata().map_err(|e| ioerr("ack_metadata_append", e))?.len();
         if len.saturating_add(bytes.len() as u64) > MAX_ACK_FILE_BYTES { return Err(PointPublicationStoreError::LimitExceeded); }
         self.ack_file.seek(SeekFrom::End(0)).map_err(|e| ioerr("ack_seek_append", e))?;
