@@ -3123,7 +3123,7 @@ fn run_revoke_bacnet_command_lease(
 /// by a trusted Station-side peer resolver. The caller must additionally prove
 /// that its server Worker ingress binding is still active before invoking this.
 #[allow(clippy::too_many_arguments)]
-fn run_bacnet_point_write_command_for_principal(
+pub(crate) fn run_bacnet_point_write_command_for_principal(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
     deps: &HostControlProvisioningDeps,
