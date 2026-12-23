@@ -1091,12 +1091,24 @@ impl TransactionalEngineeringStore {
                     let payload = serde_json::to_value(descriptor).map_err(|error| {
                         EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
                     })?;
-                    let station = snapshot.stations.iter_mut()
-                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
-                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
-                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "NotificationClass owner Station disappeared during projection".into()
-                        ))?;
+                    let station =  snapshot
+                        .stations
+                        .iter_mut()
+                        .find(|document| {
+                            document.stations.iter().any(|item| item.id == station_id)
+                        })
+                        .and_then(|document| {
+                            document
+                                .stations
+                                .iter_mut()
+                                .find(|item| item.id == station_id)
+                        })
+                        .ok_or_else(|| {
+                            EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "NotificationClass owner Station disappeared during projection"
+                                    .into(),
+                            )
+                        })?;
                     if station.bacnet_notification_classes.iter().any(|item| {
                         item.id == descriptor.component.component_id
                             || (item.device_instance == candidate.device_instance
@@ -1132,12 +1144,24 @@ impl TransactionalEngineeringStore {
                             "NotificationClass Delete has no committed Creator descriptor".into(),
                         )
                     })?;
-                    let station = snapshot.stations.iter_mut()
-                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
-                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
-                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "NotificationClass owner Station disappeared during deletion".into()
-                        ))?;
+                    let station =  snapshot
+                        .stations
+                        .iter_mut()
+                        .find(|document| {
+                            document.stations.iter().any(|item| item.id == station_id)
+                        })
+                        .and_then(|document| {
+                            document
+                                .stations
+                                .iter_mut()
+                                .find(|item| item.id == station_id)
+                        })
+                        .ok_or_else(|| {
+                            EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "NotificationClass owner Station disappeared during deletion"
+                                    .into(),
+                            )
+                        })?;
                     if station.bacnet_event_enrollments.iter().any(|item| {
                         item.device_instance == candidate.device_instance
                             && item.notification_class_instance == event.object.instance
@@ -1180,12 +1204,18 @@ impl TransactionalEngineeringStore {
                             "EventEnrollment component binding Station or generation is stale".into(),
                         ));
                     }
-                    if !snapshot.stations.iter().flat_map(|document| document.stations.iter())
+                    if !snapshot
+                        .stations
+                        .iter()
+                        .flat_map(|document| document.stations.iter())
                         .find(|station| station.id == station_id)
-                        .is_some_and(|station| station.bacnet_notification_classes.iter().any(|class| {
-                            class.device_instance == candidate.device_instance
-                                && class.object_instance == descriptor.notification_class.instance
-                        }))
+                        .is_some_and(|station| {
+                            station.bacnet_notification_classes.iter().any(|class| {
+                                class.device_instance == candidate.device_instance
+                                    && class.object_instance
+                                        == descriptor.notification_class.instance
+                            })
+                        })
                     {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                             "EventEnrollment NotificationClass reference is not present in canonical Station".into(),
@@ -1194,12 +1224,24 @@ impl TransactionalEngineeringStore {
                     let payload = serde_json::to_value(descriptor).map_err(|error| {
                         EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
                     })?;
-                    let station = snapshot.stations.iter_mut()
-                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
-                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
-                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "EventEnrollment owner Station disappeared during projection".into()
-                        ))?;
+                    let station =  snapshot
+                        .stations
+                        .iter_mut()
+                        .find(|document| {
+                            document.stations.iter().any(|item| item.id == station_id)
+                        })
+                        .and_then(|document| {
+                            document
+                                .stations
+                                .iter_mut()
+                                .find(|item| item.id == station_id)
+                        })
+                        .ok_or_else(|| {
+                            EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "EventEnrollment owner Station disappeared during projection"
+                                    .into(),
+                            )
+                        })?;
                     if station.bacnet_event_enrollments.iter().any(|item| {
                         item.id == descriptor.component.component_id
                             || (item.device_instance == candidate.device_instance
@@ -1242,12 +1284,24 @@ impl TransactionalEngineeringStore {
                             "EventEnrollment Delete has no committed Creator descriptor".into(),
                         )
                     })?;
-                    let station = snapshot.stations.iter_mut()
-                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
-                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
-                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "EventEnrollment owner Station disappeared during deletion".into()
-                        ))?;
+                    let station =  snapshot
+                        .stations
+                        .iter_mut()
+                        .find(|document| {
+                            document.stations.iter().any(|item| item.id == station_id)
+                        })
+                        .and_then(|document| {
+                            document
+                                .stations
+                                .iter_mut()
+                                .find(|item| item.id == station_id)
+                        })
+                        .ok_or_else(|| {
+                            EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "EventEnrollment owner Station disappeared during deletion"
+                                    .into(),
+                            )
+                        })?;
                     let before = station.bacnet_event_enrollments.len();
                     station.bacnet_event_enrollments.retain(|item| {
                         item.id != descriptor.component.component_id
@@ -1276,7 +1330,8 @@ impl TransactionalEngineeringStore {
                             "TrendLog Create has no typed Niagara Log Export descriptor".into(),
                         )
                     })?;
-                    if descriptor.log_kind != crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog
+                    if descriptor.log_kind
+                        != crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog
                         || descriptor.histories.iter().any(|binding| {
                             binding.station_id != station_id
                                 || binding.generation > expected_station_generation
@@ -1289,12 +1344,23 @@ impl TransactionalEngineeringStore {
                     let payload = serde_json::to_value(descriptor).map_err(|error| {
                         EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
                     })?;
-                    let station = snapshot.stations.iter_mut()
-                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
-                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
-                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "TrendLog owner Station disappeared during projection".into()
-                        ))?;
+                    let station =  snapshot
+                        .stations
+                        .iter_mut()
+                        .find(|document| {
+                            document.stations.iter().any(|item| item.id == station_id)
+                        })
+                        .and_then(|document| {
+                            document
+                                .stations
+                                .iter_mut()
+                                .find(|item| item.id == station_id)
+                        })
+                        .ok_or_else(|| {
+                            EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "TrendLog owner Station disappeared during projection".into(),
+                            )
+                        })?;
                     if station.bacnet_trend_logs.iter().any(|item| {
                         (item.device_instance == candidate.device_instance
                             && item.object_instance == event.object.instance)
@@ -1330,12 +1396,23 @@ impl TransactionalEngineeringStore {
                             "TrendLog Delete has no committed Niagara Log Export descriptor".into(),
                         )
                     })?;
-                    let station = snapshot.stations.iter_mut()
-                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
-                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
-                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "TrendLog owner Station disappeared during deletion".into()
-                        ))?;
+                    let station =  snapshot
+                        .stations
+                        .iter_mut()
+                        .find(|document| {
+                            document.stations.iter().any(|item| item.id == station_id)
+                        })
+                        .and_then(|document| {
+                            document
+                                .stations
+                                .iter_mut()
+                                .find(|item| item.id == station_id)
+                        })
+                        .ok_or_else(|| {
+                            EngineeringSnapshotStoreError::InvalidSnapshot(
+                                "TrendLog owner Station disappeared during deletion".into(),
+                            )
+                        })?;
                     let before = station.bacnet_trend_logs.len();
                     station.bacnet_trend_logs.retain(|item| {
                         item.id != descriptor.descriptor_slot_name()
