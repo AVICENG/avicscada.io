@@ -129,8 +129,8 @@ AVIC currently has the Rust subscription table and change-candidate/acknowledgem
 The Host PollList resolver now preserves the signed Station Artifact's optional BACnet array index instead of rejecting indexed bindings and forcing every request to `BACNET_ARRAY_ALL`:
 
 - missing or explicit-null `array_index` maps to `u32::MAX` / `BACNET_ARRAY_ALL`;
-- `array_index: 0` remains the BACnet array-length request;
-- positive indices remain exact array-element reads;
-- the reserved `u32::MAX` value is rejected when supplied as an explicit signed index, preventing ambiguity with an unindexed property.
+- positive indices `1..=4_194_303` remain exact array-element reads;
+- index `0` is reserved for Niagara's array-length discovery request, not a Station Point element, so Host PollList resolution rejects it;
+- the reserved `u32::MAX` value is also rejected when supplied explicitly, preventing ambiguity with an unindexed property.
 
 The existing C Worker PollList path already places each item's exact `array_index` into the RPM ReadAccessSpecification and into individual ReadProperty fallback requests. Regression coverage in `host_instance_table.rs` checks unindexed, index-zero, indexed-element, and reserved-sentinel cases. This closes the Host binding-to-Worker identity gap for array-backed points; it does not claim fresh CI execution or physical-device acceptance.
