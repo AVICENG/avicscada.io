@@ -1400,6 +1400,118 @@ impl BacnetServerRuntimeDispatcher {
     /// before a server WriteProperty/WPM can reach the normal service handler.
     /// This is deliberately only a preflight: the dispatcher still requires
     /// its separate point-write gateway and durable model/audit transaction.
+    fn begin_host_point_write(
+        &mut self,
+        runtime: &mut StationRuntime,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+        now_ns: u64,
+    ) -> BacnetServerRpcDispatch {
+        let abort = || BacnetServerRpcResponse {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: request.rpc_id.clone(),
+            invoke_id: request.invoke_id,
+            service: request.service,
+            station_generation: request.station_generation,
+            worker_epoch: request.worker_epoch,
+            outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
+        };
+        if self.durable_point_write_commit.is_none()
+            || request.rpc_id.len() > 60
+            || self.pending_point_writes.contains_key(&request.rpc_id)
+        {
+            return BacnetServerRpcDispatch::Complete(abort());
+        }
+        let Some(client) = self
+            .host_control_client_slot
+            .as_ref()
+            .and_then(HostControlClientSlot::client)
+        else {
+            return BacnetServerRpcDispatch::Complete(abort());
+        };
+
+        // Reuse the normal Niagara Server validation path to resolve the
+        // exported object, peer grant, typed WriteProperty and candidate model.
+        // Intercept the final point-write callback so no synchronous Worker
+        // call or premature durable commit can occur on the Station owner.
+        let captured = Arc::new(Mutex::new(None));
+        let capture_target = Arc::clone(&captured);
+        let previous_point_writer = self.point_write_dispatcher.take();
+        let previous_authorizer =
+            std::mem::replace(&mut self.authorize_write, Box::new(|_| Ok(())));
+        self.point_write_dispatcher = Some(Box::new(
+            move |_runtime, _binding, _request, candidate, events, principal| {
+                if events.len() != 1 {
+                    return Err("bacnet_server_single_write_required".to_owned());
+                }
+                let mut slot = capture_target
+                    .lock()
+                    .map_err(|_| "bacnet_server_pending_write_lock_poisoned".to_owned())?;
+                if slot.is_some() {
+                    return Err("bacnet_server_duplicate_pending_write".to_owned());
+                }
+                *slot = Some((candidate.clone(), events.to_vec(), principal.clone()));
+                // Deliberately stop the synchronous dispatcher before its
+                // generic durable_commit and before it publishes self.device.
+                Err("bacnet_server_host_write_pending".to_owned())
+            },
+        ));
+        let staged_response = self.dispatch(runtime, request, binding);
+        self.point_write_dispatcher = previous_point_writer;
+        self.authorize_write = previous_authorizer;
+
+        let staged = captured.lock().ok().and_then(|mut slot| slot.take());
+        let Some((candidate, events, principal)) = staged else {
+            return BacnetServerRpcDispatch::Complete(staged_response);
+        };
+        let Some(event) = events.first() else {
+            return BacnetServerRpcDispatch::Complete(abort());
+        };
+        let Some(host_request) = host_bacnet_point_write_request(
+            runtime,
+            binding,
+            request,
+            &principal,
+            event,
+            now_ns,
+        ) else {
+            return BacnetServerRpcDispatch::Complete(abort());
+        };
+        let Some(encoded_ack) = bacnet_write_ack_value(&candidate, event) else {
+            return BacnetServerRpcDispatch::Complete(abort());
+        };
+        let pending = match client.submit_bacnet_point_write_for_principal(host_request) {
+            Ok(pending) => pending,
+            Err(_) => return BacnetServerRpcDispatch::Complete(abort()),
+        };
+
+        let success_response = BacnetServerRpcResponse {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: request.rpc_id.clone(),
+            invoke_id: request.invoke_id,
+            service: request.service,
+            station_generation: request.station_generation,
+            worker_epoch: request.worker_epoch,
+            outcome: BacnetServerRpcOutcome::Ack {
+                encoded_value: encoded_ack,
+            },
+        };
+        self.pending_point_writes.insert(
+            request.rpc_id.clone(),
+            PendingPointWriteCommit {
+                request: request.clone(),
+                principal,
+                candidate,
+                events,
+            },
+        );
+        BacnetServerRpcDispatch::Pending(Box::new(HostBacnetServerWriteContinuation {
+            pending,
+            response: success_response,
+            failure_response: abort(),
+        }))
+    }
+
     fn preflight_station_command_authority(
         &mut self,
         runtime: &StationRuntime,
