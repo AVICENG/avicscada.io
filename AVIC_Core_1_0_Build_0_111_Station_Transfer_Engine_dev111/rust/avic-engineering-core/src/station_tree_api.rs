@@ -576,6 +576,63 @@ impl TreeIndex {
             }
         }
         if is_bacnet_driver {
+            // Niagara's BACnet Export Manager owns dynamically-created server
+            // objects. Keep this manager distinct from the Log Export Manager.
+            self.add(make_node(
+                format!("{device_id}/manager/bacnet-export-manager"),
+                Some(device_id.clone()),
+                TreeNodeKind::BacnetManager,
+                "Export Manager".into(),
+                station.bacnet_notification_classes.iter().any(|item| item.driver_id == driver.id && item.device_id == device.id)
+                    || station.bacnet_event_enrollments.iter().any(|item| item.driver_id == driver.id && item.device_id == device.id),
+                device.revision,
+                project.revision,
+                ConfigState::Structural,
+            ));
+            for class in station.bacnet_notification_classes.iter().filter(|item| {
+                item.driver_id == driver.id && item.device_id == device.id
+            }) {
+                self.add(make_node(
+                    format!("notification-class/{}/{}/{}", app.id, station.id, class.id),
+                    Some(format!("{device_id}/manager/bacnet-export-manager")),
+                    TreeNodeKind::NotificationClass,
+                    class.name.clone(),
+                    false,
+                    class.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
+            for enrollment in station.bacnet_event_enrollments.iter().filter(|item| {
+                item.driver_id == driver.id && item.device_id == device.id
+            }) {
+                self.add(make_node(
+                    format!("event-enrollment/{}/{}/{}", app.id, station.id, enrollment.id),
+                    Some(format!("{device_id}/manager/bacnet-export-manager")),
+                    TreeNodeKind::EventEnrollment,
+                    enrollment.name.clone(),
+                    false,
+                    enrollment.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
+            for trend_log in station.bacnet_trend_logs.iter().filter(|item| {
+                item.driver_id == driver.id && item.device_id == device.id
+            }) {
+                self.add(make_node(
+                    format!("trend-log/{}/{}/{}", app.id, station.id, trend_log.id),
+                    Some(format!("{device_id}/manager/bacnet-niagara-log-export-manager")),
+                    TreeNodeKind::TrendLog,
+                    trend_log.name.clone(),
+                    false,
+                    trend_log.revision,
+                    project.revision,
+                    ConfigState::Configured,
+                ));
+            }
+        }
+        if is_bacnet_driver {
             for schedule in station.bacnet_schedules.iter().filter(|schedule| {
                 schedule.driver_id == driver.id && schedule.device_id == device.id
             }) {
