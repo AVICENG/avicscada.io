@@ -5,7 +5,7 @@
 
 use crate::command_admission::{
     admit_bacnet_command, admit_command, AccessLease, ArbitrationSnapshot, CommandOperation,
-    CommandPriority, CommandRequest, CommandValue,
+    CommandPriority, CommandRequest, CommandValue, PointContract,
 };
 use crate::command_channel::{
     BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
@@ -37,6 +37,14 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(test)]
+pub(crate) fn test_identity_store() -> Arc<IdentityStore> {
+    let directory = tempfile::tempdir().expect("create test identity directory");
+    let path = directory.path().join("identity.json");
+    let _ = Box::leak(Box::new(directory));
+    Arc::new(IdentityStore::open(path).expect("open test identity store"))
+}
 
 pub const HOST_CONTROL_CONTRACT: &str = "avic.runtime.host";
 pub const HOST_CONTROL_VERSION: u64 = 1;
@@ -2502,7 +2510,7 @@ fn reconcile_bacnet_priority_before_write(
             project_id,
             station_id,
             driver_instance_id,
-            &principal_id,
+            principal_id,
             point_id,
             device_instance,
             object_type,
@@ -8041,6 +8049,7 @@ pub(crate) mod provisioning_fault_injection_tests {
 
     pub(crate) fn deps(calls: Arc<Mutex<Calls>>) -> HostControlProvisioningDeps {
         HostControlProvisioningDeps {
+            operator_identity_store: test_identity_store(),
             manifest_resolver: Box::new(Resolver(calls.clone())),
             admission_authority: Box::new(Admission),
             handshake_authority: Arc::new(RejectingHandshakeAuthority),
@@ -9475,6 +9484,7 @@ pub(crate) mod provisioning_fault_injection_tests {
 
         let calls = Arc::new(Mutex::new(Calls::default()));
         let dependencies = HostControlProvisioningDeps {
+            operator_identity_store: test_identity_store(),
             manifest_resolver: Box::new(Resolver(calls.clone())),
             admission_authority: Box::new(Admission),
             handshake_authority: Arc::new(RealRuntimeHandshakeAuthority {
@@ -9677,6 +9687,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             let runtime_adapter: Arc<dyn StationRuntimeControlClient> = Arc::new(adapter);
             let calls = Arc::new(Mutex::new(Calls::default()));
             let dependencies = HostControlProvisioningDeps {
+                operator_identity_store: test_identity_store(),
                 manifest_resolver: Box::new(Resolver(calls.clone())),
                 admission_authority: Box::new(Admission),
                 handshake_authority: Arc::new(RealRuntimeHandshakeAuthority {
