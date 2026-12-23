@@ -167,11 +167,20 @@ impl StationRuntimeNode {
 
     #[cfg(target_os = "linux")]
     fn start_uds_with_optional_dispatcher(
-        runtime: StationRuntime,
+        mut runtime: StationRuntime,
         clock: StationMonotonicClock,
         config: crate::station_control_uds::StationControlUdsConfig,
         dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
     ) -> io::Result<Self> {
+        // Every Linux Station endpoint gets a durable Point publication WAL,
+        // not only the BACnet/COV-specialized entrypoint. The socket path is
+        // trusted Host configuration and never comes from Worker/API payloads.
+        if !runtime.has_durable_point_publication_journal() {
+            let command_ledger_path = config.socket_path.with_extension("command-ledger.log");
+            runtime.attach_command_ledger(&command_ledger_path).map_err(|error| {
+                io::Error::other(format!("Station durable journal initialization failed: {error:?}"))
+            })?;
+        }
         let server = crate::station_control_uds::StationControlUdsServer::bind(config)?;
         Self::start_endpoint(
             runtime,
