@@ -271,14 +271,20 @@ impl BacnetPeerRegistry {
                     .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)
             }
             BacnetServerRpcService::ReadPropertyMultiple => {
-                serde_json::from_value::<ObjectList>(payload)
-                    .map(|v| v.specifications.into_iter().map(|x| x.object).collect())
-                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)
+                let value: ObjectList = serde_json::from_value(payload)
+                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
+                if value.specifications.is_empty() {
+                    return Err(BacnetPeerRegistryError::InvalidObjectPayload);
+                }
+                Ok(value.specifications.into_iter().map(|x| x.object).collect())
             }
             BacnetServerRpcService::WritePropertyMultiple => {
-                serde_json::from_value::<WriteList>(payload)
-                    .map(|v| v.writes.into_iter().map(|x| x.object).collect())
-                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)
+                let value: WriteList = serde_json::from_value(payload)
+                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
+                if value.writes.is_empty() {
+                    return Err(BacnetPeerRegistryError::InvalidObjectPayload);
+                }
+                Ok(value.writes.into_iter().map(|x| x.object).collect())
             }
             BacnetServerRpcService::AtomicReadFile | BacnetServerRpcService::AtomicWriteFile => {
                 serde_json::from_value::<FileRequest>(payload)
@@ -579,6 +585,25 @@ mod tests {
         assert_eq!(wpm_objects.len(), 2);
         assert_eq!(wpm_objects[0].instance, 1);
         assert_eq!(wpm_objects[1].instance, 7);
+    }
+
+    #[test]
+    fn rejects_empty_rpm_and_wpm_instead_of_treating_them_as_service_only() {
+        let mut rpm = request();
+        rpm.service = BacnetServerRpcService::ReadPropertyMultiple;
+        rpm.decoded_request = json!({"specifications": []});
+        assert_eq!(
+            BacnetPeerRegistry::request_objects(&rpm),
+            Err(BacnetPeerRegistryError::InvalidObjectPayload)
+        );
+
+        let mut wpm = request();
+        wpm.service = BacnetServerRpcService::WritePropertyMultiple;
+        wpm.decoded_request = json!({"writes": []});
+        assert_eq!(
+            BacnetPeerRegistry::request_objects(&wpm),
+            Err(BacnetPeerRegistryError::InvalidObjectPayload)
+        );
     }
 
     #[test]
