@@ -1881,6 +1881,14 @@ mod tests {
                 "object_instance": 4,
                 "property_id": 123,
                 "array_index": 0
+            },
+            {
+                "point_id": "ahu.invalid_array_index",
+                "device_instance": 1001,
+                "object_type": 17,
+                "object_instance": 4,
+                "property_id": 123,
+                "array_index": u32::MAX
             }
         ]);
         let session_id = "bacnet-poll-session-12";
@@ -1980,6 +1988,13 @@ mod tests {
                 "foreign.point".to_owned()
             ]),
             Ok(None)
+        );
+        assert_eq!(
+            table.resolve_bacnet_poll_target(
+                1001,
+                &["ahu.invalid_array_index".to_owned()]
+            ),
+            Err("bacnet_poll_manifest_array_index_invalid")
         );
     }
 
