@@ -1432,7 +1432,7 @@ mod tests {
                 "missing Niagara device-extension manager: {expected}"
             );
         }
-        assert_eq!(manager_names.len(), 5);
+        assert_eq!(manager_names.len(), 7);
     }
 
     #[test]
