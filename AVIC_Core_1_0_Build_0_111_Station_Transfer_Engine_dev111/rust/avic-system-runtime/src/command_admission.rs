@@ -546,7 +546,7 @@ mod tests {
     }
 
     #[test]
-    fn station_derived_bacnet_contract_remains_fail_closed_without_interlock_evaluator() {
+    fn base_station_bacnet_contract_never_asserts_interlock_permission() {
         let (mut request, mut lease, arbitration, _) = fixture();
         request.deadline_ns = 150_000;
         lease.expires_at_ns = 200_000;
@@ -555,8 +555,9 @@ mod tests {
             point_contract_from_station(&station_point, true, 9, 90_000, 100_000, 20_000)
                 .expect("valid physical Station Point must produce a contract");
 
-        // Fresh, writable, good-quality telemetry is not sufficient to authorize
-        // a physical write while no Station-owned interlock evaluator is wired.
+        // This helper builds only the base point contract. It must never
+        // manufacture interlock permission; Station Runtime adds the evaluated
+        // result from its configured interlock rules.
         assert!(contract.writable);
         assert!(contract.quality_good);
         assert!(contract.fresh);
