@@ -1943,8 +1943,21 @@ static json_t *do_who_has(json_t *payload, const char **kind)
             snprintf(adr_hex + j * 2u, sizeof(adr_hex) - j * 2u,
                 "%02X", entry->source.adr[j]);
         }
+        char source_address[96] = { 0 };
+        if (entry->source.mac_len == 6u) {
+            unsigned source_port =
+                ((unsigned)entry->source.mac[4] << 8) | entry->source.mac[5];
+            (void)snprintf(source_address, sizeof(source_address),
+                "%u.%u.%u.%u:%u",
+                (unsigned)entry->source.mac[0], (unsigned)entry->source.mac[1],
+                (unsigned)entry->source.mac[2], (unsigned)entry->source.mac[3],
+                source_port);
+        } else {
+            (void)snprintf(source_address, sizeof(source_address),
+                "network:%u/mac:%s", (unsigned)entry->source.net, mac_hex);
+        }
         json_t *row = json_pack(
-            "{s:i,s:i,s:i,s:s,s:i,s:s,s:i,s:s}",
+            "{s:i,s:i,s:i,s:s,s:i,s:s,s:i,s:s,s:s}",
             "device_instance", (int)entry->device_instance,
             "object_type", (int)entry->object_type,
             "object_instance", (int)entry->object_instance,
@@ -1952,7 +1965,8 @@ static json_t *do_who_has(json_t *payload, const char **kind)
             "source_network", (int)entry->source.net,
             "source_mac_hex", mac_hex,
             "source_mac_length", (int)entry->source.mac_len,
-            "source_address_hex", adr_hex);
+            "source_address_hex", adr_hex,
+            "source_address", source_address);
         if (!row || json_array_append_new(results, row) != 0) {
             if (row) json_decref(row);
             json_decref(results);
