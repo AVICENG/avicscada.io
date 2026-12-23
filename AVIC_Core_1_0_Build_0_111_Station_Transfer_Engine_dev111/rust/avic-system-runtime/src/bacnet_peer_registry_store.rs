@@ -15,6 +15,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 const MAGIC: &str = "AVIC-BACNET-PEER-REGISTRY";
 const VERSION: u32 = 1;
@@ -138,6 +139,7 @@ pub struct BacnetPeerRegistryStore {
     generation: u64,
     _lock: File,
     registry: BacnetPeerRegistry,
+    shared_registry: Arc<RwLock<BacnetPeerRegistry>>,
 }
 
 impl BacnetPeerRegistryStore {
@@ -201,10 +203,17 @@ impl BacnetPeerRegistryStore {
         } else {
             BacnetPeerRegistry::default()
         };
-        Ok(Self { path, station_id: station_id.to_owned(), generation, _lock: lock, registry })
+        let shared_registry = Arc::new(RwLock::new(registry.clone()));
+        Ok(Self { path, station_id: station_id.to_owned(), generation, _lock: lock, registry, shared_registry })
     }
 
     pub fn registry(&self) -> &BacnetPeerRegistry { &self.registry }
+
+    /// Clone the live registry handle for the BACnet dispatcher. Updates are
+    /// published only after the durable snapshot has been replaced successfully.
+    pub fn shared_registry(&self) -> Arc<RwLock<BacnetPeerRegistry>> {
+        Arc::clone(&self.shared_registry)
+    }
 
     /// Commit the complete replacement snapshot before exposing it in memory.
     pub fn replace_grants(&mut self, grants: Vec<BacnetPeerGrant>) -> Result<(), BacnetPeerRegistryStoreError> {
@@ -213,6 +222,11 @@ impl BacnetPeerRegistryStore {
             return Err(BacnetPeerRegistryStoreError::GenerationMismatch);
         }
         let next = BacnetPeerRegistry::from_grants(grants.clone())?;
+        // Lock before disk mutation so a poisoned publication lock cannot
+        // leave durable and in-memory state divergent.
+        let mut published = self.shared_registry.write().map_err(|_| {
+            BacnetPeerRegistryStoreError::Io { operation: "registry_publication_lock", kind: io::ErrorKind::Other }
+        })?;
         let payload = SnapshotPayload { station_id: self.station_id.clone(), station_generation: self.generation, grants };
         let envelope = SnapshotEnvelope { magic: MAGIC.into(), version: VERSION, checksum: digest(&payload)?, payload };
         let bytes = serde_json::to_vec(&envelope).map_err(|_| BacnetPeerRegistryStoreError::Corrupt)?;
@@ -239,7 +253,8 @@ impl BacnetPeerRegistryStore {
         file.write_all(&bytes).and_then(|_| file.sync_all()).map_err(|e| ioerr("write_sync_temp", e))?;
         atomic_replace(&temp, &self.path)?;
         sync_parent(&self.path)?;
-        self.registry = next;
+        self.registry = next.clone();
+        *published = next;
         Ok(())
     }
 
@@ -276,6 +291,19 @@ mod tests {
         }
         let recovered = BacnetPeerRegistryStore::open(&path, "station-a", 4).unwrap();
         assert!(recovered.registry().grants()[0].revoked);
+    }
+
+    #[test]
+    fn shared_registry_tracks_only_durable_replacements_and_revocations() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("peers.json");
+        let mut store = BacnetPeerRegistryStore::open(&path, "station-a", 4).unwrap();
+        let shared = store.shared_registry();
+        assert!(shared.read().unwrap().grants().is_empty());
+        store.replace_grants(vec![grant()]).unwrap();
+        assert_eq!(shared.read().unwrap().grants().len(), 1);
+        assert!(store.revoke_source_ip(grant().source_ip).unwrap());
+        assert!(shared.read().unwrap().grants()[0].revoked);
     }
 
     #[test]
