@@ -203,7 +203,7 @@ impl PointPublicationJournalStore {
             let tuple = (consumer_id.as_str(), *event_id);
             let record = AckRecord { consumer_id: consumer_id.clone(), event_id: *event_id, checksum: checksum(&tuple)? };
             let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
-            bytes.push(b'\\n');
+            bytes.push(b'\n');
             temp.write_all(&bytes).map_err(|e| ioerr("ack_compact_write", e))?;
         }
         temp.sync_all().map_err(|e| ioerr("ack_compact_sync", e))?;
