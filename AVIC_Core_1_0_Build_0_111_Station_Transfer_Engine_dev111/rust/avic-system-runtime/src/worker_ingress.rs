@@ -1596,6 +1596,10 @@ mod tests {
             runtime.point_snapshot("ahu.supply_temp").unwrap().sequence,
             1
         );
+        assert_eq!(
+            runtime.point_receive_monotonic_ns.get("ahu.supply_temp"),
+            Some(&100_000_000)
+        );
     }
 
     #[test]
