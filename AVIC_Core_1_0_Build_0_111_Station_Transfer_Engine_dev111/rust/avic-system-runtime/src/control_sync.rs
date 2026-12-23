@@ -389,6 +389,7 @@ impl ControlBindingRegistry {
             generation: binding.descriptor.generation,
             epoch: binding.descriptor.epoch,
             session_id: binding.descriptor.session_id.clone(),
+            lease_id: binding.descriptor.lease_id.clone(),
             control_revision: binding.descriptor.control_revision,
             protocol_version: binding.descriptor.protocol_version,
         };
