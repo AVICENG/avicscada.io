@@ -1666,7 +1666,7 @@ mod tests {
         let mut document = fixture();
         let station = &mut document.stations[0];
         station.bacnet_notification_classes.push(BacnetNotificationClass {
-            id: "notification-class-7".into(),
+            id: "notification_class_7".into(),
             origin: BacnetServerObjectOrigin::StationExport,
             name: "Plant Alarms".into(),
             revision: 1,
@@ -1680,7 +1680,7 @@ mod tests {
             }),
         });
         station.bacnet_event_enrollments.push(BacnetEventEnrollment {
-            id: "event-enrollment-3".into(),
+            id: "event_enrollment_3".into(),
             origin: BacnetServerObjectOrigin::StationExport,
             name: "Supply Air High".into(),
             revision: 1,
@@ -1715,7 +1715,7 @@ mod tests {
         assert!(matches!(
             validate_station_document(&document),
             Err(StationModelError::InvalidBacnetServerObject(id))
-                if id == "event-enrollment-3"
+                if id == "event_enrollment_3"
         ));
     }
 
