@@ -70,3 +70,10 @@ body.is-resizing-y{cursor:row-resize!important;user-select:none!important}
 .bacnet-point-manager-grid td[hidden],.bacnet-point-manager-grid th[hidden]{display:none}
 .manager-column-toggle{display:inline-flex;align-items:center;gap:4px;margin-right:8px;font-size:10px;color:#444;white-space:nowrap}
 .manager-column-toggle input{margin:0}
+
+.login-form{display:flex;flex-direction:column;gap:6px}
+.login-form label{font-size:9px;color:#68717b}
+.login-form input{width:100%;min-width:0;border:1px solid #cbd0d6;border-radius:2px;padding:7px;font:inherit;font-size:11px;color:#20242a}
+.login-form button{align-self:flex-start;padding:6px 12px;border:1px solid #9da5ad;background:#f7f8f9;color:#20242a;border-radius:2px;font-size:10px;cursor:pointer}
+.login-form button:disabled{opacity:.55;cursor:wait}
+.login-error{min-height:14px;margin:0;color:#9b3833;font-size:9px;line-height:1.4}
