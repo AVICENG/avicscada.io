@@ -130,7 +130,9 @@ pub fn dispatch_authenticated_read_only(
         || request.generation != authenticated_context.generation
         || request.epoch != authenticated_context.epoch
     {
-        return Err(invalid_data("Station Control RPC authentication scope or deadline mismatch"));
+        return Err(invalid_data(
+            "Station Control RPC authentication scope or deadline mismatch",
+        ));
     }
 
     let remaining = Duration::from_nanos(request.deadline_monotonic_ns - now_monotonic_ns);
@@ -143,16 +145,25 @@ pub fn dispatch_authenticated_read_only(
                 return Err(invalid_data("BACnet poll duration exceeds its bound"));
             }
             let frequency = match measurement.frequency.as_str() {
-                "fast" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Fast,
-                "normal" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Normal,
-                "slow" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Slow,
+                "fast" => {
+                    avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Fast
+                }
+                "normal" => {
+                    avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Normal
+                }
+                "slow" => {
+                    avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Slow
+                }
                 _ => return Err(invalid_data("invalid BACnet poll frequency")),
             };
-            client.record_bacnet_poll_duration(frequency, measurement.duration_ms, remaining)
-                .map_err(|_| io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "Station Runtime rejected BACnet poll timing",
-                ))?;
+            client
+                .record_bacnet_poll_duration(frequency, measurement.duration_ms, remaining)
+                .map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Station Runtime rejected BACnet poll timing",
+                    )
+                })?;
             StationControlRpcResponse {
                 version: STATION_CONTROL_RPC_VERSION,
                 request_id: request.request_id,
@@ -164,10 +175,15 @@ pub fn dispatch_authenticated_read_only(
         }
         StationControlRpcOperation::RuntimeIdentity => {
             if !request.body.is_empty() {
-                return Err(invalid_data("RuntimeIdentity RPC does not accept a request body"));
+                return Err(invalid_data(
+                    "RuntimeIdentity RPC does not accept a request body",
+                ));
             }
             let snapshot = client.runtime_identity(remaining).map_err(|_| {
-                io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime identity read rejected")
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime identity read rejected",
+                )
             })?;
             if snapshot.station_id != authenticated_context.station_id
                 || snapshot.generation != authenticated_context.generation
@@ -191,7 +207,9 @@ pub fn dispatch_authenticated_read_only(
             let body = serde_json::to_vec(&identity)
                 .map_err(|_| invalid_data("cannot encode Station Runtime identity response"))?;
             if body.len() > MAX_STATION_CONTROL_RPC_BODY_BYTES {
-                return Err(invalid_data("Station Runtime identity response exceeds its bound"));
+                return Err(invalid_data(
+                    "Station Runtime identity response exceeds its bound",
+                ));
             }
             StationControlRpcResponse {
                 version: STATION_CONTROL_RPC_VERSION,
@@ -258,7 +276,10 @@ impl StationControlRpcResponse {
     }
 
     fn validate(&self) -> io::Result<()> {
-        let valid_error = self.error_code.as_ref().is_none_or(|value| valid_identifier(value));
+        let valid_error = self
+            .error_code
+            .as_ref()
+            .is_none_or(|value| valid_identifier(value));
         if self.version != STATION_CONTROL_RPC_VERSION
             || self.request_id.iter().all(|byte| *byte == 0)
             || self.sequence == 0
@@ -286,10 +307,11 @@ fn encode_bounded<T: Serialize>(value: &T) -> io::Result<Vec<u8>> {
 
 fn decode_bounded<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> io::Result<T> {
     if bytes.is_empty() || bytes.len() > MAX_STATION_CONTROL_RPC_FRAME_BYTES {
-        return Err(invalid_data("Station Control RPC frame length is outside its bound"));
+        return Err(invalid_data(
+            "Station Control RPC frame length is outside its bound",
+        ));
     }
-    serde_json::from_slice(bytes)
-        .map_err(|_| invalid_data("invalid Station Control RPC frame"))
+    serde_json::from_slice(bytes).map_err(|_| invalid_data("invalid Station Control RPC frame"))
 }
 
 fn valid_identifier(value: &str) -> bool {
@@ -362,7 +384,10 @@ mod tests {
             body: Vec::new(),
         };
         let encoded = response.encode().unwrap();
-        assert_eq!(StationControlRpcResponse::decode(&encoded).unwrap(), response);
+        assert_eq!(
+            StationControlRpcResponse::decode(&encoded).unwrap(),
+            response
+        );
 
         let invalid = StationControlRpcResponse {
             status: StationControlRpcStatus::Ok,
@@ -374,8 +399,8 @@ mod tests {
 
     #[test]
     fn authenticated_runtime_identity_dispatches_through_station_owner() {
-        let mut runtime = crate::station_runtime::StationRuntime::new("station-rpc-test", 4)
-            .unwrap();
+        let mut runtime =
+            crate::station_runtime::StationRuntime::new("station-rpc-test", 4).unwrap();
         runtime.start().unwrap();
         let service = crate::station_control_service::StationRuntimeControlService::start(
             runtime,
@@ -405,13 +430,9 @@ mod tests {
             operation: StationControlRpcOperation::RuntimeIdentity,
             body: Vec::new(),
         };
-        let response = dispatch_authenticated_read_only(
-            &service.client(),
-            &context,
-            &request,
-            1_000_000_000,
-        )
-        .unwrap();
+        let response =
+            dispatch_authenticated_read_only(&service.client(), &context, &request, 1_000_000_000)
+                .unwrap();
         assert_eq!(response.status, StationControlRpcStatus::Ok);
         assert_eq!(response.request_id, request.request_id);
         let identity: StationControlRuntimeIdentity =
@@ -424,8 +445,8 @@ mod tests {
 
     #[test]
     fn authenticated_bacnet_poll_timing_dispatches_through_station_owner() {
-        let mut runtime = crate::station_runtime::StationRuntime::new("station-poll-rpc-test", 4)
-            .unwrap();
+        let mut runtime =
+            crate::station_runtime::StationRuntime::new("station-poll-rpc-test", 4).unwrap();
         runtime.start().unwrap();
         let service = crate::station_control_service::StationRuntimeControlService::start(
             runtime,
@@ -459,13 +480,9 @@ mod tests {
             })
             .unwrap(),
         };
-        let response = dispatch_authenticated_read_only(
-            &service.client(),
-            &context,
-            &request,
-            1_000_000_000,
-        )
-        .unwrap();
+        let response =
+            dispatch_authenticated_read_only(&service.client(), &context, &request, 1_000_000_000)
+                .unwrap();
         assert_eq!(response.status, StationControlRpcStatus::Ok);
         assert_eq!(response.request_id, request.request_id);
         assert!(response.body.is_empty());
@@ -474,8 +491,8 @@ mod tests {
 
     #[test]
     fn read_only_dispatcher_does_not_handle_worker_lane_lifecycle() {
-        let mut runtime = crate::station_runtime::StationRuntime::new("station-unregister-rpc-test", 4)
-            .unwrap();
+        let mut runtime =
+            crate::station_runtime::StationRuntime::new("station-unregister-rpc-test", 4).unwrap();
         runtime.start().unwrap();
         let service = crate::station_control_service::StationRuntimeControlService::start(
             runtime,
@@ -507,22 +524,21 @@ mod tests {
         };
         // Lifecycle mutations are dispatched only inside the Station owner
         // turn, where the WorkerIngressHub and signed admission authority live.
-        let response = dispatch_authenticated_read_only(
-            &service.client(),
-            &context,
-            &request,
-            1_000_000_000,
-        )
-        .unwrap();
+        let response =
+            dispatch_authenticated_read_only(&service.client(), &context, &request, 1_000_000_000)
+                .unwrap();
         assert_eq!(response.status, StationControlRpcStatus::Unsupported);
-        assert_eq!(response.error_code.as_deref(), Some("rpc_operation_not_enabled"));
+        assert_eq!(
+            response.error_code.as_deref(),
+            Some("rpc_operation_not_enabled")
+        );
         service.shutdown().unwrap();
     }
 
     #[test]
     fn authenticated_runtime_identity_rejects_wrong_epoch_before_owner_dispatch() {
-        let mut runtime = crate::station_runtime::StationRuntime::new("station-rpc-fence-test", 4)
-            .unwrap();
+        let mut runtime =
+            crate::station_runtime::StationRuntime::new("station-rpc-fence-test", 4).unwrap();
         runtime.start().unwrap();
         let service = crate::station_control_service::StationRuntimeControlService::start(
             runtime,
@@ -657,12 +673,8 @@ mod tests {
             .unwrap();
         assert_eq!(outcome, RuntimeControlOutcome::StationRpc);
 
-        let reply = ControlEnvelope::decode_authenticated(
-            &reply_frame,
-            &reply_key,
-            clock.now_ns(),
-        )
-        .unwrap();
+        let reply = ControlEnvelope::decode_authenticated(&reply_frame, &reply_key, clock.now_ns())
+            .unwrap();
         assert_eq!(reply.message_type, ControlMessageType::StationRpcResponse);
         assert_eq!(reply.correlation_id, request.request_id);
         let rpc_response = StationControlRpcResponse::decode(&reply.payload).unwrap();
