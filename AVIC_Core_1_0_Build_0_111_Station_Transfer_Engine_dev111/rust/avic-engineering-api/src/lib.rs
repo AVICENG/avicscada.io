@@ -70,7 +70,6 @@ use std::{
     sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
-#[cfg(not(windows))]
 use std::{
     fs::{self, File},
     io::{Seek, SeekFrom, Write},
@@ -3631,10 +3630,8 @@ async fn discover_bacnet_point_array_elements(
     }
 }
 
-#[cfg(not(windows))]
 const STATION_HISTORY_EVENT_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 const STATION_HISTORY_MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
-#[cfg(not(windows))]
 const STATION_HISTORY_MAX_RECORD_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -3666,7 +3663,6 @@ struct StationHistorySampleEnvelope {
     sha256: String,
 }
 
-#[cfg(not(windows))]
 struct StationHistorySampleWriter {
     file: File,
     identity: (String, String, String, String, String),
@@ -3675,7 +3671,6 @@ struct StationHistorySampleWriter {
     file_bytes: u64,
 }
 
-#[cfg(not(windows))]
 impl StationHistorySampleWriter {
     fn open(path: &Path, identity: (String, String, String, String, String)) -> io::Result<Self> {
         let parent = path.parent().ok_or_else(|| {
@@ -3721,6 +3716,13 @@ impl StationHistorySampleWriter {
             options
                 .mode(0o600)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        }
+        #[cfg(windows)]
+        {
+            // Open the reparse point itself instead of following a substituted
+            // symlink/junction between metadata validation and open.
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(0x0020_0000);
         }
         let mut file = options.open(path)?;
         #[cfg(unix)]
@@ -3917,7 +3919,6 @@ fn station_history_archive_path(root: &Path, key: &RuntimeStationKey, history_id
     ))
 }
 
-#[cfg(not(windows))]
 fn start_station_history_collector(
     state: ApiState,
     store: TransactionalEngineeringStore,
@@ -4125,17 +4126,6 @@ fn start_station_history_collector(
     });
 }
 
-#[cfg(windows)]
-fn start_station_history_collector(
-    _state: ApiState,
-    _store: TransactionalEngineeringStore,
-    _key: RuntimeStationKey,
-    _history_id: String,
-    _archive_path: PathBuf,
-) {
-}
-
-#[cfg(not(windows))]
 fn start_station_history_recovery_service(state: ApiState, store: TransactionalEngineeringStore) {
     tokio::spawn(async move {
         loop {
@@ -4202,10 +4192,6 @@ fn start_station_history_recovery_service(state: ApiState, store: TransactionalE
             time::sleep(Duration::from_secs(2)).await;
         }
     });
-}
-
-#[cfg(windows)]
-fn start_station_history_recovery_service(_state: ApiState, _store: TransactionalEngineeringStore) {
 }
 
 async fn create_station_history(
