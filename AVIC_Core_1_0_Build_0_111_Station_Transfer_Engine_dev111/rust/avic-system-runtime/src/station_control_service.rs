@@ -1593,7 +1593,7 @@ impl StationRuntimeControlService {
     /// Transfer exclusive mutable ownership of a started StationRuntime and
     /// its bounded WorkerIngressHub to one dedicated owner thread.
     pub fn start(runtime: StationRuntime, clock: StationMonotonicClock) -> io::Result<Self> {
-        Self::start_inner(runtime, clock, None)
+        Self::start_inner(runtime, clock, None, None)
     }
 
     /// Start with a Station-owned BACnet server dispatcher. The dispatcher is
@@ -1603,13 +1603,25 @@ impl StationRuntimeControlService {
         clock: StationMonotonicClock,
         dispatcher: Box<dyn BacnetServerRpcDispatcher>,
     ) -> io::Result<Self> {
-        Self::start_inner(runtime, clock, Some(dispatcher))
+        Self::start_inner(runtime, clock, Some(dispatcher), None)
+    }
+
+    /// Production startup with the Station-pinned signed driver release catalog.
+    /// The authority is moved into the sole owner thread and never exposed to RPC clients.
+    pub fn start_with_bacnet_server_dispatcher_and_admission_authority(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        dispatcher: Box<dyn BacnetServerRpcDispatcher>,
+        admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+    ) -> io::Result<Self> {
+        Self::start_inner(runtime, clock, Some(dispatcher), Some(admission_authority))
     }
 
     fn start_inner(
         runtime: StationRuntime,
         clock: StationMonotonicClock,
         dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
+        admission_authority: Option<crate::driver_admission::SignedDriverAdmissionAuthority>,
     ) -> io::Result<Self> {
         if runtime.state() != StationRuntimeState::Running {
             return Err(io::Error::new(
@@ -1635,6 +1647,7 @@ impl StationRuntimeControlService {
                     thread_clock,
                     thread_pending_bacnet_polls,
                     dispatcher,
+                    admission_authority,
                 )
             })?;
         Ok(Self {
@@ -1725,6 +1738,7 @@ fn run_owner(
     clock: StationMonotonicClock,
     pending_bacnet_polls: PendingBacnetPollQueue,
     mut bacnet_server_dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
+    admission_authority: Option<crate::driver_admission::SignedDriverAdmissionAuthority>,
 ) {
     loop {
         let wait = runtime
@@ -2285,11 +2299,49 @@ fn run_owner(
                                         Err(_) => Some((StationControlRpcStatus::Rejected, Some("worker_lane_not_registered_or_busy".to_owned()), Vec::new())),
                                     }
                                 }
-                                StationControlRpcOperation::RegisterWorkerLane => Some((
-                                    StationControlRpcStatus::Rejected,
-                                    Some("signed_station_admission_authority_not_injected".to_owned()),
-                                    Vec::new(),
-                                )),
+                                StationControlRpcOperation::RegisterWorkerLane => {
+                                    let dto: crate::station_control_rpc::StationControlRegisterWorkerLane =
+                                        match serde_json::from_slice(&rpc_request.body) {
+                                            Ok(dto) => dto,
+                                            Err(_) => return Some((StationControlRpcStatus::Rejected, Some("register_worker_lane_dto_invalid".to_owned()), Vec::new())),
+                                        };
+                                    if dto.profile_id.trim().is_empty()
+                                        || dto.profile_id.len() > 128
+                                        || dto.executable_sha256.len() != 64
+                                        || !dto.executable_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+                                        || dto.allowed_point_ids.is_empty()
+                                        || dto.allowed_point_ids.len() > 4096
+                                        || dto.allowed_point_ids.iter().any(|id| id.trim().is_empty() || id.len() > 256 || id.bytes().any(|b| b.is_ascii_control()))
+                                    {
+                                        return Some((StationControlRpcStatus::Rejected, Some("register_worker_lane_fields_invalid".to_owned()), Vec::new()));
+                                    }
+                                    let protocol = match dto.protocol.as_str() {
+                                        "bacnet-ip" => crate::driver_admission::DriverProtocol::BacnetIp,
+                                        "bacnet-mstp" => crate::driver_admission::DriverProtocol::BacnetMstp,
+                                        _ => return Some((StationControlRpcStatus::Rejected, Some("register_worker_lane_protocol_not_enabled".to_owned()), Vec::new())),
+                                    };
+                                    let authority = match admission_authority.as_ref() {
+                                        Some(authority) => authority,
+                                        None => return Some((StationControlRpcStatus::Rejected, Some("signed_station_admission_authority_not_injected".to_owned()), Vec::new())),
+                                    };
+                                    let approval = match authority.approve_station_request(
+                                        &context.worker_id,
+                                        &dto.profile_id,
+                                        &protocol,
+                                        &dto.executable_sha256,
+                                    ) {
+                                        Ok(approval) => approval,
+                                        Err(_) => return Some((StationControlRpcStatus::Rejected, Some("signed_station_admission_rejected".to_owned()), Vec::new())),
+                                    };
+                                    match ingress.register_worker_with_point_allowlist(
+                                        approval,
+                                        context.driver_instance_id.clone(),
+                                        dto.allowed_point_ids,
+                                    ) {
+                                        Ok(()) => Some((StationControlRpcStatus::Ok, None, Vec::new())),
+                                        Err(_) => Some((StationControlRpcStatus::Rejected, Some("worker_lane_registration_rejected".to_owned()), Vec::new())),
+                                    }
+                                },
                                 _ => None,
                             }
                         },
