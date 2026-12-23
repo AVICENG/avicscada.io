@@ -16,7 +16,7 @@ use crate::point_dependency_index::{
     StationFbdCompileError,
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
-use crate::station_history_manager::{StationHistoryManager, StationHistoryError, STATION_HISTORY_SCHEMA_VERSION};
+use crate::station_history_manager::{StationHistoryManager, STATION_HISTORY_SCHEMA_VERSION};
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
     validate_station_write, BacnetCalendar, BacnetCalendarOrigin, BacnetProxyExt, BacnetSchedule,
@@ -1523,6 +1523,36 @@ impl TransactionalEngineeringStore {
             EngineeringSnapshotStoreError::InvalidSnapshot("Station generation exhausted".into())
         })?;
         let mut resources = encode_snapshot(&snapshot, actor, registry, next_generation)?;
+        // Keep the Station History catalog in this exact same manifest commit
+        // as every BACnet Creator lifecycle transition. A restart can therefore
+        // never observe the new Station generation with an old History catalog.
+        let history_resource_id = format!("station-history.{}", hex_id(station_id));
+        let mut history_manager = match current.resources.get(&history_resource_id) {
+            Some(resource) => serde_json::from_slice::<StationHistoryManager>(&resource.bytes)
+                .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?,
+            None => StationHistoryManager::new(station_id, expected_station_generation)
+                .map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                    "cannot initialize Station History Manager: {error:?}"
+                )))?,
+        };
+        if history_manager.station_id != station_id
+            || history_manager.schema_version != STATION_HISTORY_SCHEMA_VERSION
+        {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "Station History Manager identity or schema mismatch during BACnet lifecycle".into(),
+            ));
+        }
+        history_manager.advance_generation(expected_station_generation, next_generation)
+            .map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "Station History Manager generation fence failed: {error:?}"
+            )))?;
+        let history_bytes = serde_json::to_vec(&history_manager)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
+        resources.push(ResourceSnapshot {
+            resource_id: history_resource_id,
+            revision: next_generation,
+            bytes: history_bytes,
+        });
         let projection_id = format!("bacnet-server.{}", hex_id(station_id));
         let projection_bytes = serde_json::to_vec(candidate)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
