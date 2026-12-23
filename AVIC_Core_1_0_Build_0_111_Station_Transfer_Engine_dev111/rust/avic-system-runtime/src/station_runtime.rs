@@ -2246,6 +2246,8 @@ impl StationRuntime {
     /// Publish only when the control-plane binding admits this exact Worker,
     /// Generation, Epoch and live lease. Frame sequence validation remains the
     /// responsibility of WorkerSessionGuard at the transport boundary.
+    // This API intentionally carries the complete fencing tuple at the publish boundary.
+    #[allow(clippy::too_many_arguments)]
     pub fn publish_point_from_binding(
         &mut self,
         session_id: &str,
