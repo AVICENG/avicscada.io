@@ -2652,7 +2652,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         &mut self,
         _runtime: &mut StationRuntime,
         request: &BacnetServerRpcRequest,
-        response: BacnetServerRpcResponse,
+        mut response: BacnetServerRpcResponse,
     ) -> BacnetServerRpcResponse {
         let abort = || BacnetServerRpcResponse {
             schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
@@ -2663,7 +2663,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             worker_epoch: request.worker_epoch,
             outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
         };
-        let Some(pending) = self.pending_point_writes.remove(&request.rpc_id) else {
+        let Some(mut pending) = self.pending_point_writes.remove(&request.rpc_id) else {
             return abort();
         };
         if pending.request.rpc_id != request.rpc_id {
@@ -2671,6 +2671,25 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         }
         if !matches!(&response.outcome, BacnetServerRpcOutcome::Ack { .. }) {
             return response;
+        }
+        let host_result = match &response.outcome {
+            BacnetServerRpcOutcome::Ack { encoded_value } => {
+                encoded_value.get("host_result").cloned()
+            }
+            _ => None,
+        };
+        let Some(host_result) = host_result else {
+            return abort();
+        };
+        if apply_host_bacnet_write_readback(
+            &mut pending.candidate,
+            &mut pending.events,
+            &pending.command_id,
+            &host_result,
+        )
+        .is_err()
+        {
+            return abort();
         }
         let Some(commit) = self.durable_point_write_commit.as_mut() else {
             return abort();
@@ -2688,6 +2707,36 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         // Refresh from the committed projection, not the pre-Host candidate:
         // concurrent object/lifecycle updates are preserved by the store merge.
         self.device = committed_device;
+        if let BacnetServerRpcOutcome::Ack { encoded_value } = &mut response.outcome {
+            if let Some(outcome) = encoded_value
+                .get_mut("outcome")
+                .and_then(Value::as_object_mut)
+            {
+                if let Ok(present_value) = serde_json::to_value(
+                    &pending.events[0].resulting_value,
+                ) {
+                    outcome.insert("present_value".to_owned(), present_value);
+                }
+                outcome.insert(
+                    "value_revision".to_owned(),
+                    Value::from(pending.events[0].resulting_revision),
+                );
+                let active_priority = pending.candidate.export_table
+                    .get(pending.events[0].object)
+                    .ok()
+                    .and_then(|object| {
+                        object.priority_array.iter().position(|slot| {
+                            !matches!(slot, BacnetServerValue::Null)
+                        })
+                    })
+                    .map(|index| Value::from((index + 1) as u64))
+                    .unwrap_or(Value::Null);
+                outcome.insert("active_priority".to_owned(), active_priority);
+            }
+            if let Some(encoded_object) = encoded_value.as_object_mut() {
+                encoded_object.remove("host_result");
+            }
+        }
         response
     }
 
