@@ -303,6 +303,10 @@ enum Command {
         capability_digest: [u8; 32],
         response: SyncSender<Result<(), RuntimeControlError>>,
     },
+    UnregisterSessionKey {
+        session_id: String,
+        response: SyncSender<Result<(), RuntimeControlError>>,
+    },
     Apply {
         session_id: String,
         frame: Vec<u8>,
@@ -1597,6 +1601,50 @@ impl StationRuntimeControlClient {
         }
     }
 
+    /// Remove the connection-scoped key after a one-request authenticated RPC.
+    /// This does not revoke the Worker binding or release its driver reservation.
+    pub fn unregister_session_key(
+        &self,
+        session_id: impl Into<String>,
+        timeout: Duration,
+    ) -> Result<(), StationControlServiceError> {
+        let session_id = session_id.into();
+        if session_id.trim().is_empty()
+            || session_id.len() > 128
+            || session_id.bytes().any(|byte| byte.is_ascii_control())
+            || timeout.is_zero()
+        {
+            return Err(StationControlServiceError::InvalidFrame);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        let command = Command::UnregisterSessionKey {
+            session_id,
+            response: response_tx,
+        };
+        {
+            let accepting = self
+                .accepting
+                .lock()
+                .map_err(|_| StationControlServiceError::Stopped)?;
+            if !*accepting {
+                return Err(StationControlServiceError::Stopped);
+            }
+            match self.sender.try_send(command) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => return Err(StationControlServiceError::QueueFull),
+                Err(TrySendError::Disconnected(_)) => {
+                    return Err(StationControlServiceError::Stopped)
+                }
+            }
+        }
+        match response_rx.recv_timeout(timeout) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(StationControlServiceError::Runtime(error)),
+            Err(RecvTimeoutError::Timeout) => Err(StationControlServiceError::Timeout),
+            Err(RecvTimeoutError::Disconnected) => Err(StationControlServiceError::Stopped),
+        }
+    }
+
     /// Submit one candidate frame to the single Runtime owner. A timed-out
     /// request may still finish, so retry the exact same frame/message ID.
     pub fn submit(
@@ -2348,6 +2396,13 @@ fn run_owner(
             } => {
                 let result =
                     runtime.register_control_session_key(key, &expected_context, capability_digest);
+                let _ = response.send(result);
+            }
+            Command::UnregisterSessionKey {
+                session_id,
+                response,
+            } => {
+                let result = runtime.unregister_control_session_key(&session_id);
                 let _ = response.send(result);
             }
             Command::Apply {
