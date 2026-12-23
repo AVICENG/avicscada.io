@@ -180,6 +180,27 @@ mod tests {
     }
 
     #[test]
+    fn current_operator_write_ingress_can_be_ready_without_claiming_unwired_sources() {
+        let mut registry = StationCommandSourceRegistry::new(7, 3).unwrap();
+        registry.register_source(StationCommandSource::Operator, "*".into()).unwrap();
+
+        assert!(registry.ready_for_operator_write());
+        assert!(!registry.ready());
+        assert_eq!(
+            registry.priority_for(StationCommandSource::Operator, "authenticated-user-7"),
+            Ok(CommandPriority::Operator)
+        );
+        assert_eq!(
+            registry.priority_for(StationCommandSource::Fbd, "fbd-scheduler"),
+            Err(StationCommandSourceError::SourceNotRegistered)
+        );
+        assert_eq!(
+            registry.priority_for(StationCommandSource::Safety, "safety-engine"),
+            Err(StationCommandSourceError::SourceNotRegistered)
+        );
+    }
+
+    #[test]
     fn operator_relinquish_source_does_not_enable_new_writes() {
         let mut registry = StationCommandSourceRegistry::new(7, 3).unwrap();
         registry.register_source(StationCommandSource::Operator, "*".into()).unwrap();
