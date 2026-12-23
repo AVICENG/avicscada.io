@@ -259,10 +259,7 @@ impl StationHistoryManager {
     ) -> Result<(), StationHistoryError> {
         let mut next = BTreeMap::new();
         for (device_instance, object_instance, history_ids) in trend_logs {
-            if *device_instance > 4_194_303 || *object_instance > 4_194_302 {
-                return Err(StationHistoryError::InvalidIdentity);
-            }
-            let key = (u64::from(*device_instance) << 22) | u64::from(*object_instance);
+            let key = Self::trend_log_key(*device_instance, *object_instance)?;
             if next.contains_key(&key) {
                 return Err(StationHistoryError::DuplicateTrendLog);
             }
