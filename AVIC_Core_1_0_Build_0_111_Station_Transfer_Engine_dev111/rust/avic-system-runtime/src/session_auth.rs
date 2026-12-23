@@ -27,6 +27,8 @@ pub struct SessionContext {
     pub generation: u64,
     pub epoch: u64,
     pub session_id: String,
+    /// Supervisor-issued opaque lease identity; stable across renewals, distinct from session ID.
+    pub lease_id: String,
     pub control_revision: u64,
     pub protocol_version: u16,
 }
@@ -53,6 +55,7 @@ impl SessionContext {
             &self.driver_instance_id,
             &self.artifact_id,
             &self.session_id,
+            &self.lease_id,
         ] {
             if value.trim().is_empty()
                 || value.len() > 128
@@ -92,6 +95,7 @@ impl SessionContext {
             self.driver_instance_id.as_str(),
             self.artifact_id.as_str(),
             self.session_id.as_str(),
+            self.lease_id.as_str(),
         ] {
             let bytes = value.as_bytes();
             let len = u16::try_from(bytes.len()).map_err(|_| SessionAuthError::InvalidContext)?;
@@ -428,6 +432,7 @@ mod tests {
             generation: 17,
             epoch: 9,
             session_id: "session-17-9".into(),
+            lease_id: "lease-17-9".into(),
             control_revision: 44,
             protocol_version: 1,
         }
