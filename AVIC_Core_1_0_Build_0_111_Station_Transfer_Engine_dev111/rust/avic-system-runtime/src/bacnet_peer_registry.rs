@@ -551,6 +551,59 @@ mod tests {
     }
 
     #[test]
+    fn extracts_every_object_from_rpm_and_wpm_payloads() {
+        let mut rpm = request();
+        rpm.service = BacnetServerRpcService::ReadPropertyMultiple;
+        rpm.decoded_request = json!({
+            "specifications": [
+                {"object": {"object_type": 0, "instance": 1}, "properties": [{"property_id": 85, "array_index": null}]},
+                {"object": {"object_type": 2, "instance": 7}, "properties": [{"property_id": 77, "array_index": null}]}
+            ]
+        });
+        let rpm_objects = BacnetPeerRegistry::request_objects(&rpm).unwrap();
+        assert_eq!(rpm_objects.len(), 2);
+        assert_eq!(rpm_objects[0].object_type, 0);
+        assert_eq!(rpm_objects[0].instance, 1);
+        assert_eq!(rpm_objects[1].object_type, 2);
+        assert_eq!(rpm_objects[1].instance, 7);
+
+        let mut wpm = request();
+        wpm.service = BacnetServerRpcService::WritePropertyMultiple;
+        wpm.decoded_request = json!({
+            "writes": [
+                {"object": {"object_type": 0, "instance": 1}, "property_id": 85, "array_index": null, "value": {"kind": "unsigned", "value": 1}, "priority": null},
+                {"object": {"object_type": 2, "instance": 7}, "property_id": 85, "array_index": null, "value": {"kind": "unsigned", "value": 2}, "priority": null}
+            ]
+        });
+        let wpm_objects = BacnetPeerRegistry::request_objects(&wpm).unwrap();
+        assert_eq!(wpm_objects.len(), 2);
+        assert_eq!(wpm_objects[0].instance, 1);
+        assert_eq!(wpm_objects[1].instance, 7);
+    }
+
+    #[test]
+    fn rejects_malformed_or_unresolved_object_payloads() {
+        let mut malformed = request();
+        malformed.decoded_request = json!({"object": {"object_type": 0}});
+        assert_eq!(
+            BacnetPeerRegistry::request_objects(&malformed),
+            Err(BacnetPeerRegistryError::InvalidObjectPayload)
+        );
+
+        let mut create = request();
+        create.service = BacnetServerRpcService::CreateObject;
+        create.decoded_request = json!({
+            "object_type": 6,
+            "requested_instance": null,
+            "initial_values": []
+        });
+        assert_eq!(
+            BacnetPeerRegistry::request_objects(&create),
+            Err(BacnetPeerRegistryError::UnresolvedObjectTarget)
+        );
+    }
+
+    #[test]
     fn rejects_duplicate_source_ip() {
         assert_eq!(
             BacnetPeerRegistry::from_grants(vec![grant(), grant()]).unwrap_err(),
