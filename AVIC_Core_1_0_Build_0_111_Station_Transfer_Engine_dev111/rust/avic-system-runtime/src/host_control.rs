@@ -3698,8 +3698,13 @@ fn run_bacnet_point_write_command_once(
             if durable.point_id == point_id
                 && durable.command_id == arbitrated.command_id
                 && durable.principal_id == arbitrated.principal_id
-                && durable.generation == record.prepared.artifact_generation
-                && durable.fencing_epoch == active.epoch => {}
+                && (
+                    (durable.generation == record.prepared.artifact_generation
+                        && durable.fencing_epoch == active.epoch)
+                    || (is_relinquish
+                        && durable.generation <= record.prepared.artifact_generation
+                        && durable.fencing_epoch < active.epoch)
+                ) => {}
         _ => return Err("station_command_authority_arbitration_mismatch"),
     }
     let durable_owner = if is_relinquish {
