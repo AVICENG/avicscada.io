@@ -3166,6 +3166,12 @@ mod tests {
             &context.session_id,
         )
         .unwrap();
+        crate::host_control::StationRuntimeControlClient::renew_worker_binding_lease(
+            &adapter,
+            &context.session_id,
+            2,
+        )
+        .expect("Supervisor lease renewal is serialized by the Station owner");
 
         let request = BacnetServerRpcRequest {
             schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
