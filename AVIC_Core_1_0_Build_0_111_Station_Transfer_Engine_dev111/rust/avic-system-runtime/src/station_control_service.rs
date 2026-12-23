@@ -2370,9 +2370,6 @@ fn run_owner(
                                         "bacnet-ip" => {
                                             crate::driver_admission::DriverProtocol::BacnetIp
                                         }
-                                        "bacnet-mstp" => {
-                                            crate::driver_admission::DriverProtocol::BacnetMstp
-                                        }
                                         _ => {
                                             return Some((
                                                 StationControlRpcStatus::Rejected,
