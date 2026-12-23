@@ -230,6 +230,7 @@ pub enum RuntimeControlOutcome {
     LeaseRenewed,
     BindingRevoking,
     BindingRevoked,
+    StationRpc,
     Duplicate,
 }
 
@@ -1577,6 +1578,27 @@ impl StationRuntime {
                 remove_session = true;
                 RuntimeControlOutcome::BindingRevoked
             }
+            ControlMessageType::StationRpcRequest => {
+                let request = crate::station_control_rpc::StationControlRpcRequest::decode(
+                    &envelope.payload,
+                )
+                .map_err(|_| RuntimeControlError::InvalidPayload)?;
+                let context = self
+                    .control_session_keys
+                    .get(session_id)
+                    .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?
+                    .context();
+                if request.request_id != envelope.message_id
+                    || request.sequence != envelope.sequence
+                    || request.deadline_monotonic_ns != envelope.deadline_monotonic_ns
+                    || request.station_id != self.station_id
+                    || request.generation != self.generation
+                    || request.epoch != context.epoch
+                {
+                    return Err(RuntimeControlError::InvalidSessionContext);
+                }
+                RuntimeControlOutcome::StationRpc
+            }
             message_type => {
                 return Err(RuntimeControlError::UnexpectedMessageDirection(
                     message_type,
@@ -1669,6 +1691,7 @@ impl StationRuntime {
             ControlMessageType::RenewBinding => ControlMessageType::LeaseRenewed,
             ControlMessageType::RevokeBinding => ControlMessageType::BindingRevoking,
             ControlMessageType::BindingRevoked => ControlMessageType::BindingRevoked,
+            ControlMessageType::StationRpcRequest => ControlMessageType::StationRpcResponse,
             message_type => {
                 return Err(RuntimeControlError::UnexpectedMessageDirection(
                     message_type,
@@ -1702,6 +1725,53 @@ impl StationRuntime {
         let nonce = crate::session_auth::generate_nonce()
             .map_err(|_| RuntimeControlError::InvalidSessionContext)?;
         message_id.copy_from_slice(&nonce[..16]);
+        let response_payload = if request.message_type == ControlMessageType::StationRpcRequest {
+            let rpc_request = crate::station_control_rpc::StationControlRpcRequest::decode(
+                &request.payload,
+            )
+            .map_err(|_| RuntimeControlError::InvalidPayload)?;
+            let (status, error_code, body) = match rpc_request.operation {
+                crate::station_control_rpc::StationControlRpcOperation::RuntimeIdentity => {
+                    if !rpc_request.body.is_empty() {
+                        return Err(RuntimeControlError::InvalidPayload);
+                    }
+                    let identity = crate::station_control_rpc::StationControlRuntimeIdentity {
+                        schema_version: crate::station_control_service::STATION_RUNTIME_IDENTITY_SCHEMA,
+                        runtime_version: env!("CARGO_PKG_VERSION").to_owned(),
+                        runtime_api_major: crate::station_control_service::STATION_RUNTIME_API_MAJOR,
+                        control_protocol_version: CONTROL_PROTOCOL_VERSION,
+                        station_id: self.station_id.clone(),
+                        generation: self.generation,
+                        runtime_state: format!("{:?}", self.state),
+                        capabilities: vec!["station-control.v1".to_owned()],
+                        readiness: "NotEvaluated".to_owned(),
+                    };
+                    let body = serde_json::to_vec(&identity)
+                        .map_err(|_| RuntimeControlError::InvalidPayload)?;
+                    if body.len() > crate::station_control_rpc::MAX_STATION_CONTROL_RPC_BODY_BYTES {
+                        return Err(RuntimeControlError::InvalidPayload);
+                    }
+                    (crate::station_control_rpc::StationControlRpcStatus::Ok, None, body)
+                }
+                _ => (
+                    crate::station_control_rpc::StationControlRpcStatus::Unsupported,
+                    Some("rpc_operation_not_enabled".to_owned()),
+                    Vec::new(),
+                ),
+            };
+            crate::station_control_rpc::StationControlRpcResponse {
+                version: crate::station_control_rpc::STATION_CONTROL_RPC_VERSION,
+                request_id: rpc_request.request_id,
+                sequence: rpc_request.sequence,
+                status,
+                error_code,
+                body,
+            }
+            .encode()
+            .map_err(|_| RuntimeControlError::InvalidPayload)?
+        } else {
+            Vec::new()
+        };
         let response = ControlEnvelope {
             message_type: response_type,
             message_id,
@@ -1727,7 +1797,7 @@ impl StationRuntime {
                     .to_owned()
             },
             capability_digest,
-            payload: Vec::new(),
+            payload: response_payload,
         };
         if let Some(key) = self.control_session_keys.get(session_id) {
             Ok(response.encode_authenticated(key)?)
