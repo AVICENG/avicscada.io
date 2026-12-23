@@ -3740,7 +3740,7 @@ impl StationHistorySampleWriter {
             }
         }
         file.lock_exclusive()?;
-        let file_bytes = file.metadata()?.len();
+        let mut file_bytes = file.metadata()?.len();
         if file_bytes > STATION_HISTORY_MAX_FILE_BYTES {
             let _ = FileExt::unlock(&file);
             return Err(io::Error::new(
@@ -3758,6 +3758,7 @@ impl StationHistorySampleWriter {
             let valid_len = contents.rfind('\n').map_or(0, |index| index + 1);
             file.set_len(valid_len as u64)?;
             file.sync_all()?;
+            file_bytes = valid_len as u64;
             contents.truncate(valid_len);
         }
         let mut last_sample = None;
