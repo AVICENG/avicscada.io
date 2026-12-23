@@ -358,7 +358,9 @@ impl TransactionalEngineeringStore {
                 })?;
                 let metadata: EngineeringSnapshotMetadata = serde_json::from_slice(&resource.bytes)
                     .map_err(|error| {
-                        EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                        EngineeringSnapshotStoreError::CorruptSnapshot(
+                                        error.to_string(),
+                                    )
                     })?;
                 if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION
                     || metadata.actor.trim().is_empty()
@@ -1085,7 +1087,8 @@ impl TransactionalEngineeringStore {
                         || descriptor.component.generation != expected_station_generation
                     {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "NotificationClass component binding Station or generation is stale".into(),
+                            "NotificationClass component binding Station or generation is stale"
+                                .into(),
                         ));
                     }
                     let payload = serde_json::to_value(descriptor).map_err(|error| {
@@ -1145,9 +1148,7 @@ impl TransactionalEngineeringStore {
                     let station = snapshot
                         .stations
                         .iter_mut()
-                        .find(|document| {
-                            document.stations.iter().any(|item| item.id == station_id)
-                        })
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
                         .and_then(|document| {
                             document
                                 .stations
@@ -1185,9 +1186,15 @@ impl TransactionalEngineeringStore {
 
         if event.object.object_type == 9 {
             let previous = previous_projection.as_ref().and_then(|projection| {
-                projection.event_enrollments.descriptors.get(&event.object.instance)
+                projection
+                    .event_enrollments
+                    .descriptors
+                    .get(&event.object.instance)
             });
-            let next = candidate.event_enrollments.descriptors.get(&event.object.instance);
+            let next = candidate
+                .event_enrollments
+                .descriptors
+                .get(&event.object.instance);
             match event.operation {
                 crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create => {
                     let descriptor = next.ok_or_else(|| {
@@ -1199,7 +1206,8 @@ impl TransactionalEngineeringStore {
                         || descriptor.component.generation != expected_station_generation
                     {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "EventEnrollment component binding Station or generation is stale".into(),
+                            "EventEnrollment component binding Station or generation is stale"
+                                .into(),
                         ));
                     }
                     if !snapshot
@@ -1296,8 +1304,7 @@ impl TransactionalEngineeringStore {
                         })
                         .ok_or_else(|| {
                             EngineeringSnapshotStoreError::InvalidSnapshot(
-                                "EventEnrollment owner Station disappeared during deletion"
-                                    .into(),
+                                "EventEnrollment owner Station disappeared during deletion".into(),
                             )
                         })?;
                     let before = station.bacnet_event_enrollments.len();
@@ -1317,9 +1324,9 @@ impl TransactionalEngineeringStore {
 
         if event.object.object_type == 20 {
             let key = format!("20:{}", event.object.instance);
-            let previous = previous_projection.as_ref().and_then(|projection| {
-                projection.history_exports.descriptors.get(&key)
-            });
+            let previous = previous_projection
+                .as_ref()
+                .and_then(|projection| projection.history_exports.descriptors.get(&key));
             let next = candidate.history_exports.descriptors.get(&key);
             match event.operation {
                 crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create => {
@@ -1336,7 +1343,8 @@ impl TransactionalEngineeringStore {
                         })
                     {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "TrendLog must bind valid histories from the owning Station generation".into(),
+                            "TrendLog must bind valid histories from the owning Station generation"
+                                .into(),
                         ));
                     }
                     let payload = serde_json::to_value(descriptor).map_err(|error| {
