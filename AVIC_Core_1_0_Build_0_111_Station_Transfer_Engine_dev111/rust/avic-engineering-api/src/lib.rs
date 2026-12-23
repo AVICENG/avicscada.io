@@ -44,7 +44,9 @@ use avic_system_runtime::{
     history_archive::{HistoryArchiveFileStore, HistoryArchiveRecord},
     host_control::{HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION, HOST_CONTROL_VERSION},
     host_control_runtime::HostControlRequestClient,
-    station_control_service::{StationDataPlaneError, StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE},
+    station_control_service::{
+        StationDataPlaneError, StationRuntimeControlClient, MAX_POINT_SNAPSHOT_PAGE,
+    },
     station_runtime::{PointQuality, StationRuntimeState},
     station_runtime_node::StationRuntimeNode,
 };
@@ -57,8 +59,6 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
-#[cfg(not(windows))]
-use std::{fs::{self, File}, io::{Seek, SeekFrom, Write}};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -69,6 +69,11 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock},
     time::Duration,
+};
+#[cfg(not(windows))]
+use std::{
+    fs::{self, File},
+    io::{Seek, SeekFrom, Write},
 };
 use tokio::{sync::Semaphore, task, time};
 
@@ -3713,7 +3718,9 @@ impl StationHistorySampleWriter {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+            options
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
         }
         let mut file = options.open(path)?;
         #[cfg(unix)]
@@ -3800,12 +3807,18 @@ impl StationHistorySampleWriter {
                 // remain readable, but no legacy record may follow a WAL record.
                 if last_publication_event_id != 0 {
                     let _ = FileExt::unlock(&file);
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "legacy Station History record follows a WAL cursor"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "legacy Station History record follows a WAL cursor",
+                    ));
                 }
             } else {
                 if record.publication_event_id <= last_publication_event_id {
                     let _ = FileExt::unlock(&file);
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History publication cursor is not monotonic"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Station History publication cursor is not monotonic",
+                    ));
                 }
                 last_publication_event_id = record.publication_event_id;
             }
@@ -3820,7 +3833,9 @@ impl StationHistorySampleWriter {
         })
     }
 
-    fn last_publication_event_id(&self) -> u64 { self.last_publication_event_id }
+    fn last_publication_event_id(&self) -> u64 {
+        self.last_publication_event_id
+    }
 
     fn append(&mut self, record: StationHistorySampleRecord) -> io::Result<bool> {
         if (
@@ -3988,7 +4003,8 @@ fn start_station_history_collector(
                     archive_cursor,
                     Duration::from_secs(2),
                 )
-            }).await;
+            })
+            .await;
             let registered_cursor = match registered {
                 Ok(Ok(cursor)) if cursor <= event_cursor => cursor,
                 // An acknowledgement ahead of the durable archive would skip
@@ -4008,7 +4024,8 @@ fn start_station_history_collector(
                         event_cursor,
                         Duration::from_secs(2),
                     )
-                }).await;
+                })
+                .await;
                 if !matches!(ack_result, Ok(Ok(()))) {
                     time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
                     continue;
@@ -4090,7 +4107,8 @@ fn start_station_history_collector(
                             processed_cursor,
                             Duration::from_secs(2),
                         )
-                    }).await;
+                    })
+                    .await;
                     if !matches!(ack_result, Ok(Ok(()))) {
                         time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
                         continue;
@@ -4114,13 +4132,11 @@ fn start_station_history_collector(
     _key: RuntimeStationKey,
     _history_id: String,
     _archive_path: PathBuf,
-) {}
+) {
+}
 
 #[cfg(not(windows))]
-fn start_station_history_recovery_service(
-    state: ApiState,
-    store: TransactionalEngineeringStore,
-) {
+fn start_station_history_recovery_service(state: ApiState, store: TransactionalEngineeringStore) {
     tokio::spawn(async move {
         loop {
             let keys = state.runtimes.keys().unwrap_or_default();
@@ -4155,10 +4171,8 @@ fn start_station_history_recovery_service(
 }
 
 #[cfg(windows)]
-fn start_station_history_recovery_service(
-    _state: ApiState,
-    _store: TransactionalEngineeringStore,
-) {}
+fn start_station_history_recovery_service(_state: ApiState, _store: TransactionalEngineeringStore) {
+}
 
 async fn create_station_history(
     State(state): State<ApiState>,
@@ -4271,7 +4285,9 @@ async fn read_station_history_samples(
     }
     let limit = query.limit.unwrap_or(500);
     if limit == 0 || limit > 10_000 {
-        return Err(ApiError::BadRequest("Station History limit must be 1..=10000"));
+        return Err(ApiError::BadRequest(
+            "Station History limit must be 1..=10000",
+        ));
     }
     let key = RuntimeStationKey {
         project_id: project_id.clone(),
@@ -4285,8 +4301,7 @@ async fn read_station_history_samples(
         station_id.clone(),
         history_id.clone(),
     );
-    let task =
-        task::spawn_blocking(move || read_station_history_archive(&path, &identity, limit));
+    let task = task::spawn_blocking(move || read_station_history_archive(&path, &identity, limit));
     match time::timeout(READ_TIMEOUT, task).await {
         Ok(Ok(Ok(records))) => {
             let count = records.len();
@@ -4298,7 +4313,7 @@ async fn read_station_history_samples(
                 "records": records,
                 "count": count
             })))
-        },
+        }
         Ok(Ok(Err(_))) => Err(ApiError::Unavailable),
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
