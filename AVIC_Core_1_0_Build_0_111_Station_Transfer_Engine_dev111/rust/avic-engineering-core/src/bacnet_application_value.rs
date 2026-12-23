@@ -367,7 +367,7 @@ mod tests {
             Err(BacnetApplicationValueDecodeError::InvalidHex)
         );
         assert_eq!(
-            decode_application_values_hex("4a0000"),
+            decode_application_values_hex("420000"),
             Err(BacnetApplicationValueDecodeError::InvalidReal)
         );
     }
