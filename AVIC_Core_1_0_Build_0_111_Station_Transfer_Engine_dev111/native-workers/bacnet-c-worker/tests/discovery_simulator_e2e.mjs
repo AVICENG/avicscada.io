@@ -412,6 +412,22 @@ try {
       || finalShortName.length >= middleLongName.length) {
     throw new Error("Simulator did not preserve short/long/short Object_Name payloads across Learn pages");
   }
+
+  response = await request("who_has", {
+    object_identifier: null,
+    object_name: firstShortName,
+    low_device_instance: 123,
+    high_device_instance: 123,
+    response_window_ms: 1500
+  }, 6, 7000);
+  if (response.kind !== "who_has_result"
+      || !response.payload?.results?.some((item) =>
+        item.device_instance === 123
+        && item.object_type === 0
+        && item.object_instance === 1000
+        && item.object_name === firstShortName)) {
+    throw new Error("Name-based Niagara Who-Has did not correlate the I-Have response");
+  }
   const objectProperties = response.payload?.object_properties;
   const propertyObjectPositions = Array.isArray(objectProperties)
     ? objectProperties.map((item) => pointObjects.findIndex((object) =>
