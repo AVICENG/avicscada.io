@@ -4,8 +4,8 @@
 //! trusted driver catalog, client authentication and platform ACL layers exist.
 
 use crate::command_admission::{
-    admit_command, AccessLease, ArbitrationSnapshot, CommandOperation, CommandPriority,
-    CommandRequest, CommandValue, PointContract,
+    admit_bacnet_command, admit_command, AccessLease, ArbitrationSnapshot, CommandOperation,
+    CommandPriority, CommandRequest, CommandValue, PointContract,
 };
 use crate::command_channel::{
     BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
@@ -2855,17 +2855,13 @@ fn run_bacnet_point_write_command_once(
     // A relinquish releases a slot previously owned by this Station. It still
     // passes LEASE/ARB/VALID admission, but must not be blocked by the new-write
     // priority allowlist after that allowlist has changed.
-    if !matches!(&protocol_value, BacnetWriteValue::Null)
-        && !crate::command_admission::lease_allows_bacnet_priority(&admission.lease, priority)
-    {
-        return Err("bacnet_write_priority_not_authorized");
-    }
+    let is_relinquish = matches!(&protocol_value, BacnetWriteValue::Null);
     let command_request = CommandRequest {
         command_id: request_id.to_owned(),
         principal_id: principal_id.to_owned(),
         station_id: station_id.to_owned(),
         point_id: point_id.to_owned(),
-        operation: if matches!(&protocol_value, BacnetWriteValue::Null) {
+        operation: if is_relinquish {
             CommandOperation::Relinquish
         } else {
             CommandOperation::Write
@@ -2875,15 +2871,29 @@ fn run_bacnet_point_write_command_once(
         value: admission_value,
         deadline_ns: deadline_monotonic_ns,
     };
-    let admitted = admit_command(
-        &command_request,
-        Some(&admission.lease),
-        &admission.arbitration,
-        &admission.point,
-        admission.trusted_priority,
-        now_ns,
-    )
-    .map_err(|_| "bacnet_point_command_admission_denied")?;
+    let admission_result = if is_relinquish {
+        // Existing slot ownership is sufficient to request relinquish; current
+        // new-write priority delegation is intentionally not required.
+        admit_command(
+            &command_request,
+            Some(&admission.lease),
+            &admission.arbitration,
+            &admission.point,
+            admission.trusted_priority,
+            now_ns,
+        )
+    } else {
+        admit_bacnet_command(
+            &command_request,
+            Some(&admission.lease),
+            &admission.arbitration,
+            &admission.point,
+            admission.trusted_priority,
+            priority,
+            now_ns,
+        )
+    };
+    let admitted = admission_result.map_err(|_| "bacnet_point_command_admission_denied")?;
     // AccessLease.lease_id is the operator authorization lease. The separate
     // Worker lease ID below is issued by Supervisor and cryptographically bound
     // into the authenticated Worker session; worker_session_id remains the
