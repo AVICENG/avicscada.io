@@ -6485,12 +6485,15 @@ async fn runtime_points(
             .try_acquire_owned()
             .map_err(|_| ApiError::Unavailable)?;
         let station_id_for_request = key.station_id.clone();
+        let project_id_for_request = key.project_id.clone();
+        let installation_id_for_request = supervisor.installation_id.clone();
+        let supervisor_client = supervisor.client;
         let task = task::spawn_blocking(move || {
             let _permit = permit;
             request_supervisor_station_point_snapshot(
-                supervisor.client,
-                &supervisor.installation_id,
-                &key.project_id,
+                supervisor_client,
+                &installation_id_for_request,
+                &project_id_for_request,
                 &station_id_for_request,
                 point_ids,
             )
