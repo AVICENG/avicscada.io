@@ -1134,8 +1134,10 @@ fn validate_assignment(assignment: &RoleAssignment) -> Result<(), IdentityStoreE
 }
 
 fn role_assignment_audit_event(actor_id: &str, assignment: &RoleAssignment) -> AuditEvent {
+    let mut nonce = [0u8; 16];
+    OsRng.fill_bytes(&mut nonce);
     AuditEvent {
-        event_id: format!("role-assigned:{}", assignment.assignment_id),
+        event_id: format!("role-assigned:{}:{}", assignment.assignment_id, hex_encode(&nonce)),
         occurred_at: assignment.assigned_at.clone(),
         actor_id: actor_id.to_owned(),
         action: "role.assign".to_owned(),
@@ -1159,8 +1161,10 @@ fn role_revocation_audit_event(actor_id: &str, assignment: &RoleAssignment) -> A
         .unwrap_or_default()
         .as_secs()
         .to_string();
+    let mut nonce = [0u8; 16];
+    OsRng.fill_bytes(&mut nonce);
     AuditEvent {
-        event_id: format!("role-revoked:{}", assignment.assignment_id),
+        event_id: format!("role-revoked:{}:{}", assignment.assignment_id, hex_encode(&nonce)),
         occurred_at,
         actor_id: actor_id.to_owned(),
         action: "role.revoke".to_owned(),
@@ -1196,7 +1200,9 @@ fn principal_from_database(
         .values()
         .filter(|item| {
             item.user_id == user_id
-                && !database.audit_outbox.contains_key(&format!("role-assigned:{}", item.assignment_id))
+                && !database.audit_outbox.values().any(|event| {
+                    event.action == "role.assign" && event.resource_id == item.assignment_id
+                })
         })
     {
         for permission_id in role_permissions(&assignment.role_id) {
@@ -1738,6 +1744,69 @@ mod tests {
         assert!(matches!(store.assign_role_authorized(&engineer_actor, unauthorized),
             Err(IdentityStoreError::AccessDenied)));
         assert!(store.role_assignments_for_user("user-2").unwrap().is_empty());
+    }
+
+    #[test]
+    fn role_grant_is_not_effective_until_its_audit_event_is_durable() {
+        let (_directory, store) = store();
+        create_user(&store);
+        let mut administrator = assignment(RoleAssignmentScope::Installation);
+        administrator.assignment_id = "administrator-grant".into();
+        administrator.role_id = "system_administrator".into();
+        store.assign_role(administrator).unwrap();
+        let actor = store.principal_for_user("user-1").unwrap();
+
+        store.create_user(
+            "user-2",
+            "operator.two",
+            "Operator Two",
+            "IndustrialAVIC2026",
+            "2026-12-23T00:02:00Z",
+        ).unwrap();
+        let mut grant = assignment(RoleAssignmentScope::Station);
+        grant.assignment_id = "pending-station-grant".into();
+        grant.user_id = "user-2".into();
+        store.assign_role_authorized(&actor, grant).unwrap();
+
+        assert_eq!(store.pending_audit_outbox_len().unwrap(), 1);
+        assert!(store.principal_for_user("user-2").unwrap().grants.is_empty());
+
+        let audit = AuditChain::open(_directory.path().join("audit.jsonl")).unwrap();
+        assert_eq!(store.flush_audit_outbox(&audit).unwrap(), 1);
+        assert_eq!(store.pending_audit_outbox_len().unwrap(), 0);
+        assert_eq!(audit.verify().unwrap().records, 1);
+        assert!(!store.principal_for_user("user-2").unwrap().grants.is_empty());
+    }
+
+    #[test]
+    fn audit_outbox_retry_is_idempotent_after_append_before_acknowledgement() {
+        let (directory, store) = store();
+        create_user(&store);
+        let mut administrator = assignment(RoleAssignmentScope::Installation);
+        administrator.assignment_id = "administrator-grant".into();
+        administrator.role_id = "system_administrator".into();
+        store.assign_role(administrator).unwrap();
+        let actor = store.principal_for_user("user-1").unwrap();
+        store.create_user(
+            "user-2",
+            "operator.two",
+            "Operator Two",
+            "IndustrialAVIC2026",
+            "2026-12-23T00:02:00Z",
+        ).unwrap();
+        let mut grant = assignment(RoleAssignmentScope::Station);
+        grant.assignment_id = "pending-station-grant".into();
+        grant.user_id = "user-2".into();
+        store.assign_role_authorized(&actor, grant).unwrap();
+
+        let audit = AuditChain::open(directory.path().join("audit.jsonl")).unwrap();
+        let pending = {
+            let _lock = StoreLock::acquire(&store.path).unwrap();
+            store.load_unlocked().unwrap().audit_outbox.values().next().unwrap().clone()
+        };
+        audit.append(pending).unwrap(); // Simulate crash before outbox acknowledgement.
+        assert_eq!(store.flush_audit_outbox(&audit).unwrap(), 1);
+        assert_eq!(audit.verify().unwrap().records, 1);
     }
 
     #[test]
