@@ -42,11 +42,63 @@ impl CommandAuthorityStore{
   if len==0{s.header()?}else{let mut b=Vec::new();s.file.seek(SeekFrom::Start(0)).map_err(ioerr)?;s.file.read_to_end(&mut b).map_err(ioerr)?;if !b.ends_with(b"\n"){return Err(AuthorityError::CorruptJournal)}
    let mut it=b.split(|x|*x==b'\n').filter(|x|!x.is_empty());let h:Header=serde_json::from_slice(it.next().ok_or(AuthorityError::CorruptJournal)?).map_err(|_|AuthorityError::CorruptJournal)?;
    if h.kind!="header"||h.magic!=MAGIC{return Err(AuthorityError::CorruptJournal)}if h.version!=VERSION{return Err(AuthorityError::UnsupportedVersion)}if h.station_id!=station{return Err(AuthorityError::StationMismatch)}if h.checksum!=digest(&("header",MAGIC,VERSION,station.as_str()))?{return Err(AuthorityError::CorruptJournal)}
-   for line in it{if line.len()>MAX_RECORD{return Err(AuthorityError::CorruptJournal)}let r:Record=serde_json::from_slice(line).map_err(|_|AuthorityError::CorruptJournal)?;if r.seq!=s.seq+1||r.prev!=s.prev||r.checksum!=digest(&(r.seq,r.prev.as_str(),&r.event))?{return Err(AuthorityError::CorruptJournal)}s.apply(&r.event)?;s.seq=r.seq;s.prev=r.checksum;}s.file.seek(SeekFrom::End(0)).map_err(ioerr)?;}
+   for line in it{if line.len()>MAX_RECORD{return Err(AuthorityError::CorruptJournal)}let r:Record=serde_json::from_slice(line).map_err(|_|AuthorityError::CorruptJournal)?;if s.seq.checked_add(1)!=Some(r.seq)||r.prev!=s.prev||r.checksum!=digest(&(r.seq,r.prev.as_str(),&r.event))?{return Err(AuthorityError::CorruptJournal)}s.apply(&r.event)?;s.seq=r.seq;s.prev=r.checksum;}s.file.seek(SeekFrom::End(0)).map_err(ioerr)?;}
   s.epoch=s.epoch.checked_add(1).ok_or(AuthorityError::CorruptJournal)?;s.generation=generation;s.leases.clear();s.owners.clear();s.append(Event::Fence{generation,epoch:s.epoch})?;Ok(s)
  }
  fn header(&mut self)->Result<(),AuthorityError>{let h=Header{kind:"header".into(),magic:MAGIC.into(),version:VERSION,station_id:self.station.clone(),checksum:digest(&("header",MAGIC,VERSION,self.station.as_str()))?};let mut b=serde_json::to_vec(&h).map_err(|_|AuthorityError::CorruptJournal)?;b.push(b'\n');self.file.write_all(&b).and_then(|_|self.file.sync_all()).map_err(ioerr)?;#[cfg(unix)]if let Some(p)=self.path.parent(){File::open(p).and_then(|f|f.sync_all()).map_err(ioerr)?;}Ok(())}
- fn apply(&mut self,e:&Event)->Result<(),AuthorityError>{match e{Event::Fence{generation,epoch}=>{if *generation==0||*epoch<=self.epoch{return Err(AuthorityError::CorruptJournal)}self.generation=*generation;self.epoch=*epoch;self.leases.clear();self.owners.clear()},Event::Grant{lease}|Event::Renew{lease}=>{if lease.station_id!=self.station{return Err(AuthorityError::StationMismatch)}self.leases.insert(lease.lease_id.clone(),lease.clone());},Event::Revoke{id}=>{self.leases.remove(id);self.owners.retain(|_,o|o.lease_id!=*id);},Event::Acquire{owner}=>{self.owners.insert(owner.point_id.clone(),owner.clone());},Event::Release{point,command}=>{if self.owners.get(point).is_some_and(|o|o.command_id==*command){self.owners.remove(point);}}}Ok(())}
+ fn apply(&mut self,e:&Event)->Result<(),AuthorityError>{
+  match e {
+   Event::Fence{generation,epoch}=>{
+    if *generation==0||*epoch<=self.epoch{return Err(AuthorityError::CorruptJournal)}
+    self.generation=*generation;self.epoch=*epoch;self.leases.clear();self.owners.clear();
+   },
+   Event::Grant{lease}=>{
+    if lease.station_id!=self.station||lease.generation!=self.generation||lease.fencing_epoch!=self.epoch
+     ||lease.expires_at_ns==0||!Self::valid(&lease.lease_id)||!Self::valid(&lease.principal_id)
+     ||lease.point_scope.is_empty()||lease.point_scope.iter().any(|p|!Self::valid(p))
+     ||lease.operations.is_empty()||lease.operations.iter().any(|op|!matches!(op.as_str(),"write"|"start"|"stop"|"relinquish"))
+     ||lease.allowed_bacnet_priorities.iter().any(|p|!(1..=16).contains(p))
+     ||self.leases.contains_key(&lease.lease_id) {
+      return Err(AuthorityError::CorruptJournal);
+    }
+    self.leases.insert(lease.lease_id.clone(),lease.clone());
+   },
+   Event::Renew{lease}=>{
+    let previous=self.leases.get(&lease.lease_id).ok_or(AuthorityError::CorruptJournal)?;
+    if lease.station_id!=self.station||lease.generation!=self.generation||lease.fencing_epoch!=self.epoch
+     ||lease.expires_at_ns<=previous.expires_at_ns||lease.principal_id!=previous.principal_id
+     ||lease.point_scope!=previous.point_scope||lease.operations!=previous.operations
+     ||lease.allowed_bacnet_priorities!=previous.allowed_bacnet_priorities {
+      return Err(AuthorityError::CorruptJournal);
+    }
+    self.leases.insert(lease.lease_id.clone(),lease.clone());
+   },
+   Event::Revoke{id}=>{
+    if self.leases.remove(id).is_none(){return Err(AuthorityError::CorruptJournal)}
+    self.owners.retain(|_,owner|owner.lease_id!=*id);
+   },
+   Event::Acquire{owner}=>{
+    let lease=self.leases.get(&owner.lease_id).ok_or(AuthorityError::CorruptJournal)?;
+    if owner.generation!=self.generation||owner.fencing_epoch!=self.epoch
+     ||lease.generation!=self.generation||lease.fencing_epoch!=self.epoch
+     ||lease.principal_id!=owner.principal_id||!lease.point_scope.contains(&owner.point_id)
+     ||!lease.operations.contains("write")||!(1..=16).contains(&owner.priority)
+     ||!lease.allowed_bacnet_priorities.contains(&owner.priority)
+     ||!Self::valid(&owner.point_id)||!Self::valid(&owner.command_id)
+     ||self.owners.contains_key(&owner.point_id) {
+      return Err(AuthorityError::CorruptJournal);
+    }
+    self.owners.insert(owner.point_id.clone(),owner.clone());
+   },
+   Event::Release{point,command}=>{
+    match self.owners.get(point) {
+     Some(owner) if owner.command_id==*command=>{self.owners.remove(point);},
+     _=>return Err(AuthorityError::CorruptJournal),
+    }
+   },
+  }
+  Ok(())
+ }
  fn append(&mut self,event:Event)->Result<(),AuthorityError>{if self.poisoned{return Err(AuthorityError::Poisoned)}let seq=self.seq.checked_add(1).ok_or(AuthorityError::CorruptJournal)?;let checksum=digest(&(seq,self.prev.as_str(),&event))?;let r=Record{seq,prev:self.prev.clone(),event:event.clone(),checksum:checksum.clone()};let mut b=serde_json::to_vec(&r).map_err(|_|AuthorityError::CorruptJournal)?;if b.len()>MAX_RECORD{return Err(AuthorityError::CorruptJournal)}b.push(b'\n');if self.file.metadata().map_err(ioerr)?.len()+b.len() as u64>MAX_BYTES{return Err(AuthorityError::JournalFull)}if let Err(e)=self.file.seek(SeekFrom::End(0)).and_then(|_|self.file.write_all(&b)).and_then(|_|self.file.sync_all()){self.poisoned=true;return Err(ioerr(e))}self.seq=seq;self.prev=checksum;self.apply(&event)}
  fn valid(s:&str)->bool{!s.trim().is_empty()&&s.len()<=256&&!s.bytes().any(|b|b.is_ascii_control())}
  pub fn grant<F>(&mut self,l:CommandLease,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&CommandLease)->Result<(),()>{if l.station_id!=self.station||l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||!Self::valid(&l.lease_id)||!Self::valid(&l.principal_id)||l.point_scope.is_empty()||l.point_scope.iter().any(|p|!Self::valid(p))||l.operations.is_empty()||l.operations.iter().any(|x|!matches!(x.as_str(),"write"|"start"|"stop"|"relinquish"))||l.allowed_bacnet_priorities.iter().any(|p|!(1..=16).contains(p))||self.leases.contains_key(&l.lease_id){return Err(AuthorityError::InvalidLease)}audit(&l).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Grant{lease:l})}
