@@ -114,17 +114,23 @@ impl StationRuntimeBootstrap {
         &self,
         signed: &SignedStationDeploymentEnvelope,
     ) -> Result<(), StationRuntimeBootstrapError> {
+        self.validate_reference_catalog(signed.envelope.payload.worker_manifest_count)
+    }
+
+    fn validate_reference_catalog(
+        &self,
+        expected_manifest_count: usize,
+    ) -> Result<(), StationRuntimeBootstrapError> {
         if self.schema_version != STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION {
             return Err(StationRuntimeBootstrapError::UnsupportedSchema);
         }
-        let expected = signed.envelope.payload.worker_manifest_count;
         if self.manifests.is_empty() {
             return Err(StationRuntimeBootstrapError::EmptyManifestSet);
         }
         if self.manifests.len() > MAX_BOOTSTRAP_MANIFESTS {
             return Err(StationRuntimeBootstrapError::ManifestLimitExceeded);
         }
-        if self.manifests.len() != expected {
+        if self.manifests.len() != expected_manifest_count {
             return Err(StationRuntimeBootstrapError::ManifestCountMismatch);
         }
 
@@ -133,9 +139,9 @@ impl StationRuntimeBootstrap {
         let mut manifest_ids = BTreeSet::new();
         for reference in &self.manifests {
             let scope = WorkerScope {
-                installation_id: signed.envelope.payload.installation_id.clone(),
-                project_id: signed.envelope.payload.project_id.clone(),
-                station_id: signed.envelope.payload.station_id.clone(),
+                installation_id: "bootstrap-installation".to_owned(),
+                project_id: "bootstrap-project".to_owned(),
+                station_id: "bootstrap-station".to_owned(),
                 driver_instance_id: reference.driver_instance_id.clone(),
                 worker_id: reference.worker_id.clone(),
             };
@@ -177,45 +183,68 @@ impl StationRuntimeBootstrap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::station_deployment_envelope::{
-        SignedStationDeploymentEnvelope, StationDeploymentEnvelope,
-    };
 
-    fn signed_with_manifest_count(count: usize) -> SignedStationDeploymentEnvelope {
-        // This helper only exercises structural validation. Signature
-        // verification is covered by the deployment-envelope test suite.
-        let _ = count;
-        panic!("test fixture is supplied by the signed deployment-envelope tests")
-    }
-
-    #[test]
-    fn bootstrap_rejects_empty_manifest_catalog_before_resolution() {
-        let bootstrap = StationRuntimeBootstrap {
-            schema_version: STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION,
-            manifests: Vec::new(),
-        };
-        // Empty is rejected before any resolver can be called. A valid signed
-        // envelope is intentionally required by the public resolve path.
-        assert_eq!(
-            bootstrap.schema_version,
-            STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION
-        );
-        assert!(bootstrap.manifests.is_empty());
-    }
-
-    #[test]
-    fn manifest_reference_requires_lowercase_sha256() {
-        let reference = StationRuntimeManifestReference {
+    fn reference() -> StationRuntimeManifestReference {
+        StationRuntimeManifestReference {
             worker_id: "00000000-0000-4000-8000-000000000001".into(),
             driver_instance_id: "driver-a".into(),
             profile_id: "bacnet-ip".into(),
             manifest_id: "manifest-a".into(),
-            manifest_sha256: "A".repeat(64),
+            manifest_sha256: "a".repeat(64),
+        }
+    }
+
+    fn bootstrap(reference: StationRuntimeManifestReference) -> StationRuntimeBootstrap {
+        StationRuntimeBootstrap {
+            schema_version: STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION,
+            manifests: vec![reference],
+        }
+    }
+
+    #[test]
+    fn rejects_empty_or_count_mismatched_catalog() {
+        let empty = StationRuntimeBootstrap {
+            schema_version: STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION,
+            manifests: Vec::new(),
         };
-        assert_eq!(reference.manifest_sha256.len(), 64);
-        assert!(reference
-            .manifest_sha256
-            .bytes()
-            .any(|byte| byte.is_ascii_uppercase()));
+        assert_eq!(
+            empty.validate_reference_catalog(0),
+            Err(StationRuntimeBootstrapError::EmptyManifestSet)
+        );
+        assert_eq!(
+            bootstrap(reference()).validate_reference_catalog(2),
+            Err(StationRuntimeBootstrapError::ManifestCountMismatch)
+        );
+    }
+
+    #[test]
+    fn rejects_uppercase_or_malformed_manifest_digest() {
+        let mut entry = reference();
+        entry.manifest_sha256 = "A".repeat(64);
+        assert_eq!(
+            bootstrap(entry).validate_reference_catalog(1),
+            Err(StationRuntimeBootstrapError::InvalidManifestDigest)
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_worker_and_driver_bindings() {
+        let mut entry = reference();
+        entry.worker_id = "00000000-0000-4000-8000-000000000002".into();
+        let mut duplicate_driver = bootstrap(reference());
+        duplicate_driver.manifests.push(entry.clone());
+        assert_eq!(
+            duplicate_driver.validate_reference_catalog(2),
+            Err(StationRuntimeBootstrapError::DuplicateDriverInstance)
+        );
+
+        let mut second = reference();
+        second.driver_instance_id = "driver-b".into();
+        let mut duplicate_worker = bootstrap(reference());
+        duplicate_worker.manifests.push(second);
+        assert_eq!(
+            duplicate_worker.validate_reference_catalog(2),
+            Err(StationRuntimeBootstrapError::DuplicateWorker)
+        );
     }
 }
