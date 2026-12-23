@@ -6282,7 +6282,7 @@ mod tests {
             sha256: digest.iter().map(|byte| format!("{byte:02x}")).collect(),
         };
         let mut bytes = serde_json::to_vec(&envelope).unwrap();
-        bytes.push(b'\\n');
+        bytes.push(b'\n');
         std::fs::write(&path, bytes).unwrap();
         {
             let mut writer = StationHistorySampleWriter::open(&path, identity.clone()).unwrap();
