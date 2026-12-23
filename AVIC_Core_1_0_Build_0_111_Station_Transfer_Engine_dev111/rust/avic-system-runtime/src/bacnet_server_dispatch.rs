@@ -2741,6 +2741,7 @@ fn stable_bacnet_server_write_command_id(
     const DEDUPE_WINDOW_NS: u64 = 30_000_000_000;
     let canonical = serde_json::to_vec(&(
         request.transport,
+        request.service,
         request.source.as_str(),
         request.source_port,
         request.invoke_id,
