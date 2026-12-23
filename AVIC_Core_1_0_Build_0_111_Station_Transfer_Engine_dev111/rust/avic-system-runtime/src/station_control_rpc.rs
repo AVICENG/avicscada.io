@@ -7,6 +7,10 @@
 //! capability locally; serialized Trusted* values and session key material are never accepted.
 use serde::{Deserialize, Serialize};
 use std::io;
+use std::time::Duration;
+
+use crate::session_auth::SessionContext;
+use crate::station_control_service::StationRuntimeControlClient;
 
 pub const STATION_CONTROL_RPC_VERSION: u16 = 1;
 pub const MAX_STATION_CONTROL_RPC_FRAME_BYTES: usize = 64 * 1024;
@@ -69,6 +73,100 @@ pub struct StationControlRpcResponse {
     pub error_code: Option<String>,
     /// Operation-specific response DTO, bounded independently of the transport frame.
     pub body: Vec<u8>,
+}
+
+
+/// Read-only response projection. It deliberately omits mutable internal Runtime
+/// objects and never serializes a deployment capability or session secret.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationControlRuntimeIdentity {
+    pub schema_version: u16,
+    pub runtime_version: String,
+    pub runtime_api_major: u16,
+    pub control_protocol_version: u16,
+    pub station_id: String,
+    pub generation: u64,
+    pub runtime_state: String,
+    pub capabilities: Vec<String>,
+    pub readiness: String,
+}
+
+/// Dispatch the first read-only RPC operation after the UDS handshake.
+///
+/// The caller MUST pass the immutable SessionContext from the just-authenticated
+/// handshake, not values copied from the RPC body. Generation and epoch are
+/// checked against that context before the Station owner queue is touched.
+pub fn dispatch_authenticated_read_only(
+    client: &StationRuntimeControlClient,
+    authenticated_context: &SessionContext,
+    request: &StationControlRpcRequest,
+    now_monotonic_ns: u64,
+) -> io::Result<StationControlRpcResponse> {
+    request.validate()?;
+    if now_monotonic_ns == 0
+        || request.deadline_monotonic_ns <= now_monotonic_ns
+        || request.deadline_monotonic_ns - now_monotonic_ns > 30_000_000_000
+        || request.station_id != authenticated_context.station_id
+        || request.generation != authenticated_context.generation
+        || request.epoch != authenticated_context.epoch
+    {
+        return Err(invalid_data("Station Control RPC authentication scope or deadline mismatch"));
+    }
+
+    let remaining = Duration::from_nanos(request.deadline_monotonic_ns - now_monotonic_ns);
+    let result = match request.operation {
+        StationControlRpcOperation::RuntimeIdentity => {
+            if !request.body.is_empty() {
+                return Err(invalid_data("RuntimeIdentity RPC does not accept a request body"));
+            }
+            let snapshot = client.runtime_identity(remaining).map_err(|_| {
+                io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime identity read rejected")
+            })?;
+            if snapshot.station_id != authenticated_context.station_id
+                || snapshot.generation != authenticated_context.generation
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime identity no longer matches authenticated generation",
+                ));
+            }
+            let identity = StationControlRuntimeIdentity {
+                schema_version: snapshot.schema_version,
+                runtime_version: snapshot.runtime_version,
+                runtime_api_major: snapshot.runtime_api_major,
+                control_protocol_version: snapshot.control_protocol_version,
+                station_id: snapshot.station_id,
+                generation: snapshot.generation,
+                runtime_state: format!("{:?}", snapshot.runtime_state),
+                capabilities: snapshot.capabilities,
+                readiness: format!("{:?}", snapshot.readiness),
+            };
+            let body = serde_json::to_vec(&identity)
+                .map_err(|_| invalid_data("cannot encode Station Runtime identity response"))?;
+            if body.len() > MAX_STATION_CONTROL_RPC_BODY_BYTES {
+                return Err(invalid_data("Station Runtime identity response exceeds its bound"));
+            }
+            StationControlRpcResponse {
+                version: STATION_CONTROL_RPC_VERSION,
+                request_id: request.request_id,
+                sequence: request.sequence,
+                status: StationControlRpcStatus::Ok,
+                error_code: None,
+                body,
+            }
+        }
+        _ => StationControlRpcResponse {
+            version: STATION_CONTROL_RPC_VERSION,
+            request_id: request.request_id,
+            sequence: request.sequence,
+            status: StationControlRpcStatus::Unsupported,
+            error_code: Some("rpc_operation_not_enabled".to_owned()),
+            body: Vec::new(),
+        },
+    };
+    result.validate()?;
+    Ok(result)
 }
 
 impl StationControlRpcRequest {
