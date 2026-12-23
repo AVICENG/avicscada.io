@@ -1429,6 +1429,7 @@ pub fn validate_station_document(
         let mut interlock_targets = BTreeSet::new();
         for rule in &station.interlocks {
             if !valid_id(&rule.id)
+                || !ids.insert(format!("interlock/{}", rule.id))
                 || !valid_id(&rule.target_point_id)
                 || rule.max_age_ms == 0
                 || rule.max_age_ms > 60_000
@@ -1442,6 +1443,7 @@ pub fn validate_station_document(
                 .ok_or_else(|| StationModelError::InvalidInterlock(rule.id.clone()))?;
             if target.bacnet_proxy.is_none()
                 || target.access == PointAccess::ReadOnly
+                || target.direction == PointDirection::Input
                 || !matches!(&target.owner, PointOwner::Physical { .. })
             {
                 return Err(StationModelError::InvalidInterlock(rule.id.clone()));
@@ -1457,6 +1459,7 @@ pub fn validate_station_document(
                 let input = station.points.iter().find(|point| point.id == condition.point_id)
                     .ok_or_else(|| StationModelError::InvalidInterlock(rule.id.clone()))?;
                 if input.value_type.scalar != ScalarType::Bool
+                    || input.access == PointAccess::WriteOnly
                     || input.direction == PointDirection::Output && !matches!(&input.owner, PointOwner::FbdDerived { .. })
                 {
                     return Err(StationModelError::InvalidInterlock(rule.id.clone()));
