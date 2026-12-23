@@ -228,6 +228,20 @@ impl BacnetPeerRegistry {
         self.authorize_request(principal, request, object, now_ms)
     }
 
+    /// Authorize a service-level grant that deliberately has no per-object
+    /// restriction. This is suitable only for BACnet services whose request
+    /// does not identify a target object (for example Who-Is); object-bearing
+    /// services must use authorize_request_from_binding with an exact object.
+    pub fn authorize_service_from_binding(
+        &self,
+        principal: &BacnetWritePrincipal,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+        now_ms: u64,
+    ) -> Result<(), BacnetPeerRegistryError> {
+        self.authorize_request_from_binding(principal, request, binding, None, now_ms)
+    }
+
     fn validate_grant(
         &self,
         grant: &BacnetPeerGrant,
