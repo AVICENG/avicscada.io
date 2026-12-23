@@ -103,8 +103,12 @@ impl EngineeringAuthenticator for PersistentBearerAuthenticator {
         if values.next().is_some() {
             return Err(AuthenticationFailure::Unauthorized);
         }
-        let value = value.to_str().map_err(|_| AuthenticationFailure::Unauthorized)?;
-        let token = value.strip_prefix("Bearer ").ok_or(AuthenticationFailure::Unauthorized)?;
+        let value = value
+            .to_str()
+            .map_err(|_| AuthenticationFailure::Unauthorized)?;
+        let token = value
+            .strip_prefix("Bearer ")
+            .ok_or(AuthenticationFailure::Unauthorized)?;
         if token.is_empty() || token.bytes().any(|byte| byte.is_ascii_whitespace()) {
             return Err(AuthenticationFailure::Unauthorized);
         }
@@ -112,14 +116,18 @@ impl EngineeringAuthenticator for PersistentBearerAuthenticator {
             .duration_since(UNIX_EPOCH)
             .map_err(|_| AuthenticationFailure::Unavailable)?
             .as_secs();
-        let user_id = self.identity
+        let user_id = self
+            .identity
             .validate_session(token, now_unix, self.idle_ttl_secs)
             .map_err(|_| AuthenticationFailure::Unavailable)?
             .ok_or(AuthenticationFailure::Unauthorized)?;
-        let principal = self.identity
+        let principal = self
+            .identity
             .principal_for_user(&user_id)
             .map_err(|_| AuthenticationFailure::Unavailable)?;
-        Ok(EngineeringPrincipal::from_scoped_identity_principal(principal))
+        Ok(EngineeringPrincipal::from_scoped_identity_principal(
+            principal,
+        ))
     }
 }
 
@@ -586,34 +594,41 @@ mod tests {
 
     #[test]
     fn persistent_bearer_authenticator_uses_active_store_session_and_scoped_roles() {
-        use avic_security_core::identity_store::{
-            RoleAssignment, RoleAssignmentScope,
-        };
+        use avic_security_core::identity_store::{RoleAssignment, RoleAssignmentScope};
 
         let directory = tempfile::tempdir().unwrap();
         let database = directory.path().join("identity.json");
         let authenticator = PersistentBearerAuthenticator::open(&database, 300).unwrap();
         let identity = authenticator.identity_store();
-        identity.create_user(
-            "engineer-1",
-            "engineer.one",
-            "Engineer One",
-            "CorrectHorseBattery9",
-            "2026-12-23T00:00:00Z",
-        ).unwrap();
-        identity.assign_role(RoleAssignment {
-            assignment_id: "station-engineer".into(),
-            user_id: "engineer-1".into(),
-            role_id: "engineer".into(),
-            scope: RoleAssignmentScope::Station,
-            installation_id: Some("install-A".into()),
-            project_id: Some("project-A".into()),
-            station_id: Some("station-A".into()),
-            assigned_by: "admin-1".into(),
-            assigned_at: "2026-12-23T00:00:00Z".into(),
-        }).unwrap();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        let issued = identity.create_session("engineer-1", now, 300, 3_600).unwrap();
+        identity
+            .create_user(
+                "engineer-1",
+                "engineer.one",
+                "Engineer One",
+                "CorrectHorseBattery9",
+                "2026-12-23T00:00:00Z",
+            )
+            .unwrap();
+        identity
+            .assign_role(RoleAssignment {
+                assignment_id: "station-engineer".into(),
+                user_id: "engineer-1".into(),
+                role_id: "engineer".into(),
+                scope: RoleAssignmentScope::Station,
+                installation_id: Some("install-A".into()),
+                project_id: Some("project-A".into()),
+                station_id: Some("station-A".into()),
+                assigned_by: "admin-1".into(),
+                assigned_at: "2026-12-23T00:00:00Z".into(),
+            })
+            .unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let issued = identity
+            .create_session("engineer-1", now, 300, 3_600)
+            .unwrap();
 
         let mut headers = HeaderMap::new();
         headers.insert(
