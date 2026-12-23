@@ -30,9 +30,8 @@ use avic_engineering_core::{
     station_model::{
         bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetCalendarOrigin,
         BacnetProxyExt, BacnetSchedule, BacnetScheduleOrigin, BacnetScheduleValueKind,
-        DiscoveryObservation, DriverInstance,
-        DriverManifest, NetworkKind, Point, PointAccess, PointOwner, PointValueType,
-        QualitySemantics, ScalarType, UnitDimension,
+        DiscoveryObservation, DriverInstance, DriverManifest, NetworkKind, Point, PointAccess,
+        PointOwner, PointValueType, QualitySemantics, ScalarType, UnitDimension,
     },
     transactional_engineering_store::{
         BacnetScheduleCalendarAcceptanceBatch, DiscoveredDeviceAcceptance, DiscoveryInboxBatch,
