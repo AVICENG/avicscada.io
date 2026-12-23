@@ -3279,10 +3279,11 @@ mod tests {
                 "password": "secret"
             }),
         };
-        let response = service
+        let pending = service
             .client()
-            .dispatch_bacnet_server_rpc(request, binding, Duration::from_secs(2))
+            .submit_bacnet_server_rpc(request, binding)
             .unwrap();
+        let response = pending.wait(Duration::from_secs(2)).unwrap();
 
         assert!(matches!(
             response.outcome,
