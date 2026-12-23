@@ -793,11 +793,50 @@ struct PendingStationBacnetServerRpc {
     request: BacnetServerRpcRequest,
     binding: TrustedWorkerIngressBinding,
     deadline: Instant,
-    response: SyncSender<Result<BacnetServerRpcResponse, StationDataPlaneError>>,
+    responses: Vec<SyncSender<Result<BacnetServerRpcResponse, StationDataPlaneError>>>,
     continuation: Box<dyn BacnetServerRpcContinuation>,
 }
 
+struct CompletedStationBacnetServerRpc {
+    request: BacnetServerRpcRequest,
+    result: Result<BacnetServerRpcResponse, StationDataPlaneError>,
+}
+
 const MAX_PENDING_BACNET_SERVER_RPCS: usize = STATION_CONTROL_QUEUE_CAPACITY;
+const MAX_COMPLETED_BACNET_SERVER_RPCS: usize = 256;
+
+fn same_bacnet_server_rpc_operation(
+    left: &BacnetServerRpcRequest,
+    right: &BacnetServerRpcRequest,
+) -> bool {
+    left.rpc_id == right.rpc_id
+        && left.invoke_id == right.invoke_id
+        && left.transport == right.transport
+        && left.source == right.source
+        && left.source_port == right.source_port
+        && left.station_generation == right.station_generation
+        && left.worker_epoch == right.worker_epoch
+        && left.service == right.service
+        && left.decoded_request == right.decoded_request
+}
+
+fn cache_completed_bacnet_server_rpc(
+    completed: &mut VecDeque<CompletedStationBacnetServerRpc>,
+    request: BacnetServerRpcRequest,
+    result: Result<BacnetServerRpcResponse, StationDataPlaneError>,
+) {
+    if let Some(existing) = completed.iter_mut().find(|entry| {
+        entry.request.rpc_id == request.rpc_id
+    }) {
+        existing.request = request;
+        existing.result = result;
+        return;
+    }
+    completed.push_back(CompletedStationBacnetServerRpc { request, result });
+    while completed.len() > MAX_COMPLETED_BACNET_SERVER_RPCS {
+        completed.pop_front();
+    }
+}
 
 trait BacnetServerRpcDispatcher: Send {
     /// Periodic Station-owner maintenance for DCC expiry and related DeviceHandler timers.
@@ -2447,12 +2486,17 @@ fn poll_pending_bacnet_server_rpcs(
     runtime: &mut StationRuntime,
     now_ms: u64,
     now: Instant,
+    completed: &mut VecDeque<CompletedStationBacnetServerRpc>,
 ) {
     pending.retain_mut(|entry| {
         // Expiry only terminates the APDU wait. It does not retry or cancel an
         // accepted Host command whose physical outcome may already be unknown.
         if now >= entry.deadline {
-            let _ = entry.response.send(Err(StationDataPlaneError::Timeout));
+            let result = Err(StationDataPlaneError::Timeout);
+            for response in entry.responses.drain(..) {
+                let _ = response.send(result.clone());
+            }
+            cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
             return false;
         }
         if runtime.state() != StationRuntimeState::Running
@@ -2461,21 +2505,37 @@ fn poll_pending_bacnet_server_rpcs(
             || entry.request.worker_epoch != entry.binding.epoch()
             || !runtime.validate_worker_ingress_binding(&entry.binding, now_ms)
         {
-            let _ = entry.response.send(Err(StationDataPlaneError::NoActiveBinding));
+            let result = Err(StationDataPlaneError::NoActiveBinding);
+            for response in entry.responses.drain(..) {
+                let _ = response.send(result.clone());
+            }
+            cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
             return false;
         }
         match entry.continuation.poll(runtime) {
             None => true,
             Some(Ok(response)) if response.validate_for(&entry.request).is_ok() => {
-                let _ = entry.response.send(Ok(response));
+                let result = Ok(response);
+                for response_tx in entry.responses.drain(..) {
+                    let _ = response_tx.send(result.clone());
+                }
+                cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                 false
             }
             Some(Ok(_)) => {
-                let _ = entry.response.send(Err(StationDataPlaneError::InvalidRequest));
+                let result = Err(StationDataPlaneError::InvalidRequest);
+                for response_tx in entry.responses.drain(..) {
+                    let _ = response_tx.send(result.clone());
+                }
+                cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                 false
             }
             Some(Err(error)) => {
-                let _ = entry.response.send(Err(error));
+                let result = Err(error);
+                for response_tx in entry.responses.drain(..) {
+                    let _ = response_tx.send(result.clone());
+                }
+                cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                 false
             }
         }
@@ -2493,12 +2553,15 @@ fn run_owner(
     mut command_authority: Option<CommandAuthorityStore>,
 ) {
     let mut pending_bacnet_server_rpcs: Vec<PendingStationBacnetServerRpc> = Vec::new();
+    let mut completed_bacnet_server_rpcs: VecDeque<CompletedStationBacnetServerRpc> =
+        VecDeque::new();
     loop {
         poll_pending_bacnet_server_rpcs(
             &mut pending_bacnet_server_rpcs,
             &mut runtime,
             clock.now_ms(),
             Instant::now(),
+            &mut completed_bacnet_server_rpcs,
         );
         let wait = runtime
             .next_fbd_deadline()
@@ -3024,6 +3087,31 @@ fn run_owner(
                 binding,
                 response,
             } => {
+                if let Some(cached) = completed_bacnet_server_rpcs
+                    .iter()
+                    .find(|entry| entry.request.rpc_id == request.rpc_id)
+                {
+                    let result = if same_bacnet_server_rpc_operation(&cached.request, &request) {
+                        cached.result.clone()
+                    } else {
+                        Err(StationDataPlaneError::InvalidRequest)
+                    };
+                    let _ = response.send(result);
+                    continue;
+                }
+                if let Some(in_flight) = pending_bacnet_server_rpcs
+                    .iter_mut()
+                    .find(|entry| entry.request.rpc_id == request.rpc_id)
+                {
+                    if same_bacnet_server_rpc_operation(&in_flight.request, &request)
+                        && in_flight.binding == binding
+                    {
+                        in_flight.responses.push(response);
+                    } else {
+                        let _ = response.send(Err(StationDataPlaneError::InvalidRequest));
+                    }
+                    continue;
+                }
                 let active =
                     runtime.active_worker_ingress_binding(binding.worker_id(), clock.now_ms());
                 let binding_is_current = active.as_ref().is_some_and(|current| {
@@ -3081,7 +3169,7 @@ fn run_owner(
                                     request,
                                     binding,
                                     deadline,
-                                    response,
+                                    responses: vec![response],
                                     continuation,
                                 });
                                 continue;
@@ -3089,6 +3177,11 @@ fn run_owner(
                         }
                     }
                 };
+                cache_completed_bacnet_server_rpc(
+                    &mut completed_bacnet_server_rpcs,
+                    request,
+                    result.clone(),
+                );
                 let _ = response.send(result);
             }
             Command::ClaimBacnetCovDelivery {
