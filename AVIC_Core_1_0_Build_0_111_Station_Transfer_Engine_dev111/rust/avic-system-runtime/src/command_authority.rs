@@ -68,4 +68,24 @@ impl CommandAuthorityStore{
  pub fn owner(&self,p:&str)->Option<&PointCommandOwner>{self.owners.get(p)}pub fn fencing_epoch(&self)->u64{self.epoch}pub fn generation(&self)->u64{self.generation}
 }
 impl Drop for CommandAuthorityStore{fn drop(&mut self){let _=FileExt::unlock(&self.file);}}
-#[cfg(test)]mod tests{use super::*;use tempfile::tempdir;fn lease(e:u64)->CommandLease{CommandLease{lease_id:"l1".into(),principal_id:"p1".into(),station_id:"s1".into(),point_scope:["pt1".into()].into_iter().collect(),operations:["write".into()].into_iter().collect(),allowed_bacnet_priorities:[8].into_iter().collect(),expires_at_ns:100,generation:2,fencing_epoch:e}}#[test]fn admission_snapshot_is_owner_consistent_and_hides_expired_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let epoch=s.fencing_epoch();let mut l=lease(epoch);l.expires_at_ns=50;s.grant(l.clone(),1, |_|Ok(())).unwrap();let active=s.admission_snapshot("l1","pt1",49);assert_eq!(active.generation,2);assert_eq!(active.fencing_epoch,epoch);assert_eq!(active.lease,Some(l));assert!(active.owner.is_none());let expired=s.admission_snapshot("l1","pt1",50);assert!(expired.lease.is_none());}#[test]fn restart_invalidates_old_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let e;{let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();e=s.fencing_epoch();s.grant(lease(e),1, |_|Ok(())).unwrap();}let s=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert!(s.fencing_epoch()>e);assert!(s.active_lease("l1",2).is_none());}#[test]fn audit_failure_denies_grant(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let l=lease(s.fencing_epoch());assert_eq!(s.grant(l,1, |_|Err(())),Err(AuthorityError::AuditRejected));assert!(s.active_lease("l1",2).is_none());}}
+#[cfg(test)]mod tests{use super::*;use tempfile::tempdir;fn lease(e:u64)->CommandLease{CommandLease{lease_id:"l1".into(),principal_id:"p1".into(),station_id:"s1".into(),point_scope:["pt1".into()].into_iter().collect(),operations:["write".into()].into_iter().collect(),allowed_bacnet_priorities:[8].into_iter().collect(),expires_at_ns:100,generation:2,fencing_epoch:e}}#[test]
+fn admission_snapshot_is_owner_consistent_and_hides_expired_lease() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("authority.wal");
+    let mut store = CommandAuthorityStore::open(&path, "s1", 2).unwrap();
+    let epoch = store.fencing_epoch();
+    let mut command_lease = lease(epoch);
+    command_lease.expires_at_ns = 50;
+    store
+        .grant(command_lease.clone(), 1, |_| Ok(()))
+        .unwrap();
+
+    let active = store.admission_snapshot("l1", "pt1", 49);
+    assert_eq!(active.generation, 2);
+    assert_eq!(active.fencing_epoch, epoch);
+    assert_eq!(active.lease, Some(command_lease));
+    assert!(active.owner.is_none());
+
+    let expired = store.admission_snapshot("l1", "pt1", 50);
+    assert!(expired.lease.is_none());
+}#[test]fn restart_invalidates_old_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let e;{let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();e=s.fencing_epoch();s.grant(lease(e),1, |_|Ok(())).unwrap();}let s=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert!(s.fencing_epoch()>e);assert!(s.active_lease("l1",2).is_none());}#[test]fn audit_failure_denies_grant(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let l=lease(s.fencing_epoch());assert_eq!(s.grant(l,1, |_|Err(())),Err(AuthorityError::AuditRejected));assert!(s.active_lease("l1",2).is_none());}}
