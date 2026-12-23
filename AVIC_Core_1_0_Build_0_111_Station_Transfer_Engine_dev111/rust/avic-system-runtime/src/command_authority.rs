@@ -99,7 +99,41 @@ impl CommandAuthorityStore{
   }
   Ok(())
  }
- fn append(&mut self,event:Event)->Result<(),AuthorityError>{if self.poisoned{return Err(AuthorityError::Poisoned)}let seq=self.seq.checked_add(1).ok_or(AuthorityError::CorruptJournal)?;let checksum=digest(&(seq,self.prev.as_str(),&event))?;let r=Record{seq,prev:self.prev.clone(),event:event.clone(),checksum:checksum.clone()};let mut b=serde_json::to_vec(&r).map_err(|_|AuthorityError::CorruptJournal)?;if b.len()>MAX_RECORD{return Err(AuthorityError::CorruptJournal)}b.push(b'\n');if self.file.metadata().map_err(ioerr)?.len()+b.len() as u64>MAX_BYTES{return Err(AuthorityError::JournalFull)}if let Err(e)=self.file.seek(SeekFrom::End(0)).and_then(|_|self.file.write_all(&b)).and_then(|_|self.file.sync_all()){self.poisoned=true;return Err(ioerr(e))}self.seq=seq;self.prev=checksum;self.apply(&event)}
+ fn append(&mut self,event:Event)->Result<(),AuthorityError>{
+  if self.poisoned{return Err(AuthorityError::Poisoned)}
+  let seq=self.seq.checked_add(1).ok_or(AuthorityError::CorruptJournal)?;
+  let checksum=digest(&(seq,self.prev.as_str(),&event))?;
+  let r=Record{seq,prev:self.prev.clone(),event:event.clone(),checksum:checksum.clone()};
+  let mut b=serde_json::to_vec(&r).map_err(|_|AuthorityError::CorruptJournal)?;
+  if b.len()>MAX_RECORD{return Err(AuthorityError::CorruptJournal)}
+  b.push(b'\\n');
+  if self.file.metadata().map_err(ioerr)?.len()+b.len() as u64>MAX_BYTES{return Err(AuthorityError::JournalFull)}
+
+  // Validate and stage the state transition before making the record durable.
+  // An invalid transition must never poison an otherwise valid journal.
+  let previous_generation=self.generation;
+  let previous_epoch=self.epoch;
+  let previous_leases=self.leases.clone();
+  let previous_owners=self.owners.clone();
+  if let Err(error)=self.apply(&event){
+   self.generation=previous_generation;
+   self.epoch=previous_epoch;
+   self.leases=previous_leases;
+   self.owners=previous_owners;
+   return Err(error);
+  }
+  if let Err(error)=self.file.seek(SeekFrom::End(0)).and_then(|_|self.file.write_all(&b)).and_then(|_|self.file.sync_all()){
+   self.generation=previous_generation;
+   self.epoch=previous_epoch;
+   self.leases=previous_leases;
+   self.owners=previous_owners;
+   self.poisoned=true;
+   return Err(ioerr(error));
+  }
+  self.seq=seq;
+  self.prev=checksum;
+  Ok(())
+ }
  fn valid(s:&str)->bool{!s.trim().is_empty()&&s.len()<=256&&!s.bytes().any(|b|b.is_ascii_control())}
  pub fn grant<F>(&mut self,l:CommandLease,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&CommandLease)->Result<(),()>{if l.station_id!=self.station||l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||!Self::valid(&l.lease_id)||!Self::valid(&l.principal_id)||l.point_scope.is_empty()||l.point_scope.iter().any(|p|!Self::valid(p))||l.operations.is_empty()||l.operations.iter().any(|x|!matches!(x.as_str(),"write"|"start"|"stop"|"relinquish"))||l.allowed_bacnet_priorities.iter().any(|p|!(1..=16).contains(p))||self.leases.contains_key(&l.lease_id){return Err(AuthorityError::InvalidLease)}audit(&l).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Grant{lease:l})}
  pub fn renew<F>(&mut self,id:&str,expires:u64,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&CommandLease)->Result<(),()>{let mut l=self.leases.get(id).cloned().ok_or(AuthorityError::LeaseUnavailable)?;if l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||expires<=l.expires_at_ns||expires<=now{return Err(AuthorityError::Fenced)}l.expires_at_ns=expires;audit(&l).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Renew{lease:l})}
@@ -153,8 +187,11 @@ fn replay_rejects_checksummed_owner_without_prior_lease() {
    principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:store.fencing_epoch(),
   };
   assert_eq!(store.append(Event::Acquire{owner:forged}),Err(AuthorityError::CorruptJournal));
+  assert_eq!(store.owner("pt1"),None);
  }
- assert!(matches!(CommandAuthorityStore::open(&p,"s1",2),Err(AuthorityError::CorruptJournal)));
+ // Rejected state transitions are not written: the valid journal remains usable.
+ let reopened=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ assert_eq!(reopened.owner("pt1"),None);
 }
 use super::*;use tempfile::tempdir;fn lease(e:u64)->CommandLease{CommandLease{lease_id:"l1".into(),principal_id:"p1".into(),station_id:"s1".into(),point_scope:["pt1".into()].into_iter().collect(),operations:["write".into()].into_iter().collect(),allowed_bacnet_priorities:[8].into_iter().collect(),expires_at_ns:100,generation:2,fencing_epoch:e}}#[test]
 fn admission_snapshot_is_owner_consistent_and_hides_expired_lease() {
