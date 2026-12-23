@@ -637,6 +637,30 @@ mod tests {
     }
 
     #[test]
+    fn same_principal_can_continue_owned_command_but_equal_priority_cannot_take_over() {
+        let (request, lease, mut arbitration, point) = fixture();
+        arbitration.owner = Some(CommandOwner {
+            command_id: "previous-command".into(),
+            principal_id: request.principal_id.clone(),
+            priority: CommandPriority::Operator,
+        });
+        assert!(admit_command(
+            &request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10,
+        ).is_ok());
+
+        arbitration.owner.as_mut().unwrap().principal_id = "another-operator".into();
+        assert_eq!(
+            admit_command(
+                &request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10,
+            ),
+            Err(AdmissionFailure {
+                stage: AdmissionStage::Arbitration,
+                reason: AdmissionDenial::PriorityNotPermitted,
+            })
+        );
+    }
+
+    #[test]
     fn admits_only_after_lease_arbitration_and_validation() {
         let (request, lease, arbitration, point) = fixture();
         let admitted = admit_command(
