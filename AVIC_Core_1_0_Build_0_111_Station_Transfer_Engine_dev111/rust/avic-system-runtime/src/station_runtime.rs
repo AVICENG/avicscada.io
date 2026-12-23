@@ -4180,6 +4180,60 @@ mod tests {
     }
 
     #[test]
+    fn authenticated_station_rpc_records_bacnet_poll_duration_in_station_owner() {
+        let session_id = "station-rpc-poll-duration";
+        let context = control_session_context(session_id);
+        let key = control_session_key(&context);
+        let mut runtime = StationRuntime::new("station-a", 42).unwrap();
+        runtime
+            .register_control_session_key(key, &context, [0x33; 32])
+            .unwrap();
+        runtime.start().unwrap();
+
+        let rpc = crate::station_control_rpc::StationControlRpcRequest {
+            version: crate::station_control_rpc::STATION_CONTROL_RPC_VERSION,
+            request_id: [1; 16],
+            sequence: 1,
+            deadline_monotonic_ns: 2_000_000_000,
+            station_id: context.station_id.clone(),
+            generation: context.generation,
+            epoch: context.epoch,
+            operation: crate::station_control_rpc::StationControlRpcOperation::RecordBacnetPollDuration,
+            body: serde_json::to_vec(
+                &crate::station_control_rpc::StationControlRecordPollDuration {
+                    frequency: "normal".to_owned(),
+                    duration_ms: 125,
+                },
+            )
+            .unwrap(),
+        };
+        let frame = control_frame(
+            &context,
+            ControlMessageType::StationRpcRequest,
+            1,
+            rpc.encode().unwrap(),
+            [0x33; 32],
+            runtime.control_session_keys.get(session_id).unwrap(),
+        );
+        let (outcome, reply) = runtime
+            .apply_supervisor_control_frame_with_reply(session_id, &frame, 1_000, 1_000_000_000)
+            .unwrap();
+        assert_eq!(outcome, RuntimeControlOutcome::StationRpc);
+        let decoded = ControlEnvelope::decode_authenticated(
+            &reply,
+            runtime.control_session_keys.get(session_id).unwrap(),
+            1_000_000_000,
+        )
+        .unwrap();
+        let response = crate::station_control_rpc::StationControlRpcResponse::decode(
+            &decoded.payload,
+        )
+        .unwrap();
+        assert_eq!(response.status, crate::station_control_rpc::StationControlRpcStatus::Ok);
+        assert!(response.body.is_empty());
+    }
+
+    #[test]
     fn authenticated_supervisor_control_dispatch_runs_fenced_binding_lifecycle() {
         use crate::control_sync::BindingState;
 
