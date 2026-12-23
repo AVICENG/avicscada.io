@@ -1606,6 +1606,16 @@ impl StationRuntimeControlService {
         Self::start_inner(runtime, clock, Some(dispatcher), None)
     }
 
+    /// Start with the Station-pinned signed admission catalog and no BACnet server dispatcher.
+    /// Registration remains fail-closed unless this trusted dependency is supplied.
+    pub fn start_with_admission_authority(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+    ) -> io::Result<Self> {
+        Self::start_inner(runtime, clock, None, Some(admission_authority))
+    }
+
     /// Production startup with the Station-pinned signed driver release catalog.
     /// The authority is moved into the sole owner thread and never exposed to RPC clients.
     pub fn start_with_bacnet_server_dispatcher_and_admission_authority(
