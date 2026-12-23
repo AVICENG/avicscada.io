@@ -537,6 +537,47 @@ fn run_dispatcher_with_watchdog<F>(
             break 'dispatcher;
         }
 
+        // The Station Runtime owns PollList timing and DIBS priority. This
+        // Host-owner pump is the only bridge to physical I/O: it resolves each
+        // complete list against one ACTIVE signed manifest before touching a
+        // Worker. No network operation is performed by the Station thread.
+        if let Some(deps) = provisioning_deps.as_ref() {
+            match deps.runtime_client.take_due_bacnet_poll_lists(8) {
+                Ok(due_lists) => {
+                    for (_frequency, list) in due_lists {
+                        if let Err(error) = crate::host_control::dispatch_bacnet_poll_list(
+                            &mut supervisor,
+                            instance_table,
+                            &list,
+                        ) {
+                            eprintln!("AVIC BACnet PollList dispatch failed: {error}");
+                            if matches!(
+                                error,
+                                "bacnet_poll_target_not_active"
+                                    | "driver_instance_worker_not_running"
+                                    | "driver_instance_runtime_binding_unavailable"
+                            ) {
+                                if let Err(requeue_error) =
+                                    deps.runtime_client.requeue_bacnet_poll_list(list)
+                                {
+                                    eprintln!(
+                                        "AVIC BACnet PollList could not be returned to Station queue: {requeue_error}"
+                                    );
+                                    if let Some(signal) = shutdown_signal.as_ref() {
+                                        signal.store(true, Ordering::Release);
+                                    }
+                                    break 'dispatcher;
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("AVIC Station BACnet PollList drain failed: {error}");
+                }
+            }
+        }
+
         match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
             Ok(Command::Request { body, response }) => {
                 match HostControlRequest::parse(&body) {
