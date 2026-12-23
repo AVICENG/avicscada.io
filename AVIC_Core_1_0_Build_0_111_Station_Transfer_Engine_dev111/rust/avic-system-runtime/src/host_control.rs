@@ -2966,11 +2966,20 @@ fn run_bacnet_point_write_command_once(
         .map_err(|_| "bacnet_point_command_admission_unavailable")?;
     // The independently authenticated RBAC lease must exactly match the
     // durable Station-owner lease; a callback-only or stale lease is not enough.
-    let authority = deps.runtime_client
-        .command_authority_snapshot(&admission.lease.lease_id, point_id, now_ns)
-        .map_err(|_| "station_command_authority_unavailable")?;
-    let durable_lease = authority.lease.as_ref().ok_or("station_command_lease_missing_or_expired")?;
     let operation = if matches!(&protocol_value, BacnetWriteValue::Null) { "relinquish" } else { "write" };
+    // Normal writes resolve their lease from the authenticated principal and point,
+    // never from a lease id supplied by the admission callback. This prevents a
+    // callback from selecting another operator's grant. Relinquish retains the
+    // explicit lease lookup until the Station operation-scoped resolver supports it.
+    let authority = if operation == "write" {
+        deps.runtime_client
+            .command_authority_snapshot_for_principal(principal_id, point_id, now_ns)
+    } else {
+        deps.runtime_client
+            .command_authority_snapshot(&admission.lease.lease_id, point_id, now_ns)
+    }
+    .map_err(|_| "station_command_authority_unavailable")?;
+    let durable_lease = authority.lease.as_ref().ok_or("station_command_lease_missing_or_expired")?;
     let priority_slot = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
     if authority.generation != record.prepared.artifact_generation
         || authority.fencing_epoch != active.epoch
