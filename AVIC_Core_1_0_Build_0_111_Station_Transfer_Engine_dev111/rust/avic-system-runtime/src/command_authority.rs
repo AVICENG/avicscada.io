@@ -139,7 +139,21 @@ impl CommandAuthorityStore{
  pub fn owner(&self,p:&str)->Option<&PointCommandOwner>{self.owners.get(p)}pub fn fencing_epoch(&self)->u64{self.epoch}pub fn generation(&self)->u64{self.generation}
 }
 impl Drop for CommandAuthorityStore{fn drop(&mut self){let _=FileExt::unlock(&self.file);}}
-#[cfg(test)]mod tests{use super::*;use tempfile::tempdir;fn lease(e:u64)->CommandLease{CommandLease{lease_id:"l1".into(),principal_id:"p1".into(),station_id:"s1".into(),point_scope:["pt1".into()].into_iter().collect(),operations:["write".into()].into_iter().collect(),allowed_bacnet_priorities:[8].into_iter().collect(),expires_at_ns:100,generation:2,fencing_epoch:e}}#[test]
+#[cfg(test)]mod tests{#[test]
+fn replay_rejects_checksummed_owner_without_prior_lease() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ {
+  let mut store=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+  let forged=PointCommandOwner{
+   point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"missing".into(),
+   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:store.fencing_epoch(),
+  };
+  assert_eq!(store.append(Event::Acquire{owner:forged}),Err(AuthorityError::CorruptJournal));
+ }
+ assert!(matches!(CommandAuthorityStore::open(&p,"s1",2),Err(AuthorityError::CorruptJournal)));
+}
+use super::*;use tempfile::tempdir;fn lease(e:u64)->CommandLease{CommandLease{lease_id:"l1".into(),principal_id:"p1".into(),station_id:"s1".into(),point_scope:["pt1".into()].into_iter().collect(),operations:["write".into()].into_iter().collect(),allowed_bacnet_priorities:[8].into_iter().collect(),expires_at_ns:100,generation:2,fencing_epoch:e}}#[test]
 fn admission_snapshot_is_owner_consistent_and_hides_expired_lease() {
     let directory = tempdir().unwrap();
     let path = directory.path().join("authority.wal");
