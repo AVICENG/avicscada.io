@@ -1,7 +1,7 @@
 //! Durable Station-owned Point publication WAL.
 //! Every accepted Point publication is synced before it becomes visible to readers.
 use fs2::FileExt;
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -79,6 +79,7 @@ pub struct PointPublicationJournalStore {
     last_event_id: u64,
     record_count: usize,
     valid_bytes: u64,
+    index: Vec<(u64, u64, u32)>,
     poisoned: bool,
 }
 impl Drop for PointPublicationJournalStore { fn drop(&mut self) { let _ = FileExt::unlock(&self.file); } }
@@ -91,7 +92,7 @@ impl PointPublicationJournalStore {
         if !file.metadata().map_err(|e| ioerr("metadata", e))?.is_file() { return Err(PointPublicationStoreError::InvalidConfiguration); }
         FileExt::try_lock_exclusive(&file).map_err(|_| PointPublicationStoreError::LockUnavailable)?;
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(|e| ioerr("secure", e))?; }
-        let mut store = Self { path, station_id: station_id.to_owned(), file, last_event_id: 0, record_count: 0, valid_bytes: 0, poisoned: false };
+        let mut store = Self { path, station_id: station_id.to_owned(), file, last_event_id: 0, record_count: 0, valid_bytes: 0, index: Vec::new(), poisoned: false };
         let recovered = store.recover()?;
         Ok((store, recovered))
     }
@@ -114,11 +115,14 @@ impl PointPublicationJournalStore {
         if header.kind != "header" || header.magic != MAGIC || header.version != VERSION || checksum(&tuple)? != header.checksum { return Err(PointPublicationStoreError::Corrupt); }
         if header.station_id != self.station_id { return Err(PointPublicationStoreError::StationMismatch); }
         let mut recovered = Vec::new();
+        let mut offset = line.len() as u64 + 1;
         for line in lines {
             if line.len() > MAX_RECORD_BYTES || self.record_count >= MAX_RECORDS { return Err(PointPublicationStoreError::LimitExceeded); }
             let record: Record<serde_json::Value> = serde_json::from_slice(line).map_err(|_| PointPublicationStoreError::Corrupt)?;
             if record.payload.event_id == 0 || record.payload.event_id <= self.last_event_id || record.payload.point_id.is_empty() || checksum(&record.payload)? != record.checksum { return Err(PointPublicationStoreError::Corrupt); }
+            self.index.push((record.payload.event_id, offset, line.len() as u32));
             self.last_event_id = record.payload.event_id; self.record_count += 1; recovered.push(record.payload);
+            offset = offset.saturating_add(line.len() as u64 + 1);
         }
         self.valid_bytes = bytes.len() as u64; self.file.seek(SeekFrom::End(0)).map_err(|e| ioerr("seek_append", e))?; Ok(recovered)
     }
@@ -138,7 +142,33 @@ impl PointPublicationJournalStore {
             if self.file.set_len(start).and_then(|_| self.file.sync_all()).is_err() { self.poisoned = true; }
             return Err(ioerr("append_sync", error));
         }
+        self.index.push((payload.event_id, start, (bytes.len() - 1) as u32));
         self.valid_bytes += bytes.len() as u64; self.record_count += 1; self.last_event_id = payload.event_id; Ok(())
+    }
+
+    /// Read a bounded page directly from the durable WAL. This lets History
+    /// drain events older than the in-memory ring without losing publications.
+    pub fn read_after<T: DeserializeOwned + Serialize>(
+        &mut self,
+        after_event_id: u64,
+        limit: usize,
+    ) -> Result<Vec<PointPublicationWalPayload<T>>, PointPublicationStoreError> {
+        if self.poisoned || limit == 0 || limit > 4096 { return Err(PointPublicationStoreError::InvalidConfiguration); }
+        let entries: Vec<(u64, u64, u32)> = self.index.iter().copied()
+            .filter(|(event_id, _, _)| *event_id > after_event_id).take(limit).collect();
+        let mut output = Vec::with_capacity(entries.len());
+        for (event_id, offset, length) in entries {
+            let mut line = vec![0u8; length as usize];
+            self.file.seek(SeekFrom::Start(offset)).map_err(|e| ioerr("seek_read", e))?;
+            self.file.read_exact(&mut line).map_err(|e| ioerr("read_record", e))?;
+            let record: Record<T> = serde_json::from_slice(&line).map_err(|_| PointPublicationStoreError::Corrupt)?;
+            if record.payload.event_id != event_id || checksum(&record.payload)? != record.checksum {
+                return Err(PointPublicationStoreError::Corrupt);
+            }
+            output.push(record.payload);
+        }
+        self.file.seek(SeekFrom::End(0)).map_err(|e| ioerr("restore_append_cursor", e))?;
+        Ok(output)
     }
 }
 
