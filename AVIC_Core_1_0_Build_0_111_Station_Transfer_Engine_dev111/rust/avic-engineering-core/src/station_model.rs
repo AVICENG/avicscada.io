@@ -1442,7 +1442,7 @@ pub fn validate_station_document(
                 .ok_or_else(|| StationModelError::InvalidInterlock(rule.id.clone()))?;
             if target.bacnet_proxy.is_none()
                 || target.access == PointAccess::ReadOnly
-                || !matches!(target.owner, PointOwner::Physical { .. })
+                || !matches!(&target.owner, PointOwner::Physical { .. })
             {
                 return Err(StationModelError::InvalidInterlock(rule.id.clone()));
             }
@@ -1457,7 +1457,7 @@ pub fn validate_station_document(
                 let input = station.points.iter().find(|point| point.id == condition.point_id)
                     .ok_or_else(|| StationModelError::InvalidInterlock(rule.id.clone()))?;
                 if input.value_type.scalar != ScalarType::Bool
-                    || input.direction == PointDirection::Output && !matches!(input.owner, PointOwner::FbdDerived { .. })
+                    || input.direction == PointDirection::Output && !matches!(&input.owner, PointOwner::FbdDerived { .. })
                 {
                     return Err(StationModelError::InvalidInterlock(rule.id.clone()));
                 }
