@@ -1136,7 +1136,7 @@ impl TransactionalEngineeringStore {
                             recipients: descriptor.recipients.clone(),
                             folder_id: descriptor.folder_id.clone(),
                             descriptor: payload,
-                        }
+                        },
                     );
                 }
                 crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete => {
@@ -1233,9 +1233,7 @@ impl TransactionalEngineeringStore {
                     let station = snapshot
                         .stations
                         .iter_mut()
-                        .find(|document| {
-                            document.stations.iter().any(|item| item.id == station_id)
-                        })
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
                         .and_then(|document| {
                             document
                                 .stations
@@ -1281,7 +1279,7 @@ impl TransactionalEngineeringStore {
                             event_enable_mask: descriptor.event_enable_mask,
                             folder_id: descriptor.folder_id.clone(),
                             descriptor: payload,
-                        }
+                        },
                     );
                 }
                 crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete => {
@@ -1293,9 +1291,7 @@ impl TransactionalEngineeringStore {
                     let station = snapshot
                         .stations
                         .iter_mut()
-                        .find(|document| {
-                            document.stations.iter().any(|item| item.id == station_id)
-                        })
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
                         .and_then(|document| {
                             document
                                 .stations
@@ -1353,9 +1349,7 @@ impl TransactionalEngineeringStore {
                     let station = snapshot
                         .stations
                         .iter_mut()
-                        .find(|document| {
-                            document.stations.iter().any(|item| item.id == station_id)
-                        })
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
                         .and_then(|document| {
                             document
                                 .stations
@@ -1407,9 +1401,7 @@ impl TransactionalEngineeringStore {
                     let station = snapshot
                         .stations
                         .iter_mut()
-                        .find(|document| {
-                            document.stations.iter().any(|item| item.id == station_id)
-                        })
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
                         .and_then(|document| {
                             document
                                 .stations
