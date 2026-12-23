@@ -27,6 +27,7 @@ use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use avic_engineering_core::bacnet_manager_contract::{
     bacnet_schedule_reference_property_asn_types, infer_bacnet_schedule_value_kind_with_references,
     BacnetScheduleTypeEvidence, BacnetScheduleValueKind, NiagaraPollFrequency, NiagaraPollList,
+    NiagaraRpmCapability, NiagaraRpmRecovery, NiagaraRpmReject,
 };
 use avic_engineering_core::bacnet_schedule_import::{
     BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
@@ -745,6 +746,13 @@ pub trait StationRuntimeControlClient: Send + Sync {
         _duration_ms: u64,
     ) -> Result<(), &'static str> {
         Err("station_runtime_bacnet_poll_timing_not_implemented")
+    }
+
+    fn bacnet_rpm_capability(&self, _device_instance: u32, _advertised_max_apdu: u32) -> Result<NiagaraRpmCapability, &'static str> {
+        Err("station_runtime_bacnet_rpm_capability_not_implemented")
+    }
+    fn record_bacnet_rpm_reject(&self, _device_instance: u32, _reject: NiagaraRpmReject) -> Result<NiagaraRpmRecovery, &'static str> {
+        Err("station_runtime_bacnet_rpm_reject_not_implemented")
     }
 
     /// Registration is atomic: Err guarantees that no lane was installed.
