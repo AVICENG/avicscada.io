@@ -756,6 +756,24 @@ mod tests {
     }
 
     #[test]
+    fn trendlog_buffer_requires_registered_station_history() {
+        let descriptor = descriptor(false, 8);
+        let mut manager = crate::station_history_manager::StationHistoryManager::new("station", 1).unwrap();
+        assert_eq!(
+            BacnetHistoryBuffer::from_descriptor_with_station_manager(&descriptor, &manager),
+            Err(BacnetHistoryError::StationHistoryNotRegistered)
+        );
+        manager.register(crate::station_history_manager::StationHistoryDescriptor {
+            history_id: "zone.temp".into(),
+            point_id: "point.zone_temp".into(),
+            generation: 1,
+            revision: 1,
+            enabled: true,
+        }).unwrap();
+        assert!(BacnetHistoryBuffer::from_descriptor_with_station_manager(&descriptor, &manager).is_ok());
+    }
+
+    #[test]
     fn rolling_buffer_evicts_oldest_and_preserves_cumulative_count() {
         let mut b = BacnetHistoryBuffer::from_descriptor(&descriptor(false, 2)).unwrap();
         b.append(record(1, 20.0)).unwrap();
