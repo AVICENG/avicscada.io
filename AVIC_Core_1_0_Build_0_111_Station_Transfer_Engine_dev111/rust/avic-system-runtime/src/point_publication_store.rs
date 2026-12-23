@@ -277,13 +277,22 @@ impl PointPublicationJournalStore {
 
     #[cfg(unix)]
     fn compact_ack_log(&mut self) -> Result<(), PointPublicationStoreError> {
-        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| PointPublicationStoreError::InvalidConfiguration)?.as_nanos();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| PointPublicationStoreError::InvalidConfiguration)?
+            .as_nanos();
         let ack_path = self.path.with_extension("acks");
-        let temp_path = self.path.with_extension(format!("acks-compact-{}-{nonce}", std::process::id()));
+        let temp_path = self
+            .path
+            .with_extension(format!("acks-compact-{}-{nonce}", std::process::id()));
         use std::os::unix::fs::OpenOptionsExt;
-        let mut temp = OpenOptions::new().create_new(true).read(true).write(true).mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&temp_path)
+        let mut temp = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&temp_path)
             .map_err(|e| ioerr("ack_compact_create", e))?;
         for (consumer_id, event_id) in &self.consumer_acks {
             let tuple = (consumer_id.as_str(), *event_id, true);
@@ -293,11 +302,14 @@ impl PointPublicationJournalStore {
                 active: Some(true),
                 checksum: checksum(&tuple)?,
             };
-            let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
+            let mut bytes =
+                serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
             bytes.push(b'\n');
-            temp.write_all(&bytes).map_err(|e| ioerr("ack_compact_write", e))?;
+            temp.write_all(&bytes)
+                .map_err(|e| ioerr("ack_compact_write", e))?;
         }
-        temp.sync_all().map_err(|e| ioerr("ack_compact_sync", e))?;
+        temp.sync_all()
+            .map_err(|e| ioerr("ack_compact_sync", e))?;
         fs::rename(&temp_path, &ack_path).map_err(|e| ioerr("ack_compact_rename", e))?;
         sync_parent(&ack_path)?;
         self.ack_file = temp;
@@ -311,8 +323,12 @@ impl PointPublicationJournalStore {
         let ack_path = self.path.with_extension("acks");
         let temp_path = self.path.with_extension(format!("acks-compact-{}-{nonce}", std::process::id()));
         use std::os::windows::fs::OpenOptionsExt;
-        let mut temp = OpenOptions::new().create_new(true).read(true).write(true)
-            .custom_flags(0x0020_0000).open(&temp_path)
+        let mut temp = OpenOptions::new()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .custom_flags(0x0020_0000)
+            .open(&temp_path)
             .map_err(|e| ioerr("ack_compact_create", e))?;
         for (consumer_id, event_id) in &self.consumer_acks {
             let tuple = (consumer_id.as_str(), *event_id, true);
@@ -334,20 +350,42 @@ impl PointPublicationJournalStore {
 
     /// Register a stable Station History consumer. Existing durable cursors win;
     /// a new consumer starts at the archive cursor supplied by the API.
-    pub fn register_consumer(&mut self, consumer_id: &str, initial_cursor: u64) -> Result<u64, PointPublicationStoreError> {
-        if consumer_id.is_empty() || consumer_id.len() > 256 || consumer_id.bytes().any(|b| b.is_ascii_control()) || initial_cursor > self.last_event_id {
+    pub fn register_consumer(
+        &mut self,
+        consumer_id: &str,
+        initial_cursor: u64,
+    ) -> Result<u64, PointPublicationStoreError> {
+        if consumer_id.is_empty()
+            || consumer_id.len() > 256
+            || consumer_id.bytes().any(|byte| byte.is_ascii_control())
+            || initial_cursor > self.last_event_id
+        {
             return Err(PointPublicationStoreError::InvalidConfiguration);
         }
-        if let Some(cursor) = self.consumer_acks.get(consumer_id) { return Ok(*cursor); }
+        if let Some(cursor) = self.consumer_acks.get(consumer_id) {
+            return Ok(*cursor);
+        }
         self.append_ack(consumer_id, initial_cursor)?;
         Ok(initial_cursor)
     }
 
     /// Persist the consumer acknowledgement only after its archive has synced.
-    pub fn acknowledge_consumer(&mut self, consumer_id: &str, event_id: u64) -> Result<(), PointPublicationStoreError> {
-        let current = self.consumer_acks.get(consumer_id).copied().ok_or(PointPublicationStoreError::InvalidConfiguration)?;
-        if event_id < current || event_id > self.last_event_id { return Err(PointPublicationStoreError::SequenceMismatch); }
-        if event_id > current { self.append_ack(consumer_id, event_id)?; }
+    pub fn acknowledge_consumer(
+        &mut self,
+        consumer_id: &str,
+        event_id: u64,
+    ) -> Result<(), PointPublicationStoreError> {
+        let current = self
+            .consumer_acks
+            .get(consumer_id)
+            .copied()
+            .ok_or(PointPublicationStoreError::InvalidConfiguration)?;
+        if event_id < current || event_id > self.last_event_id {
+            return Err(PointPublicationStoreError::SequenceMismatch);
+        }
+        if event_id > current {
+            self.append_ack(consumer_id, event_id)?;
+        }
         Ok(())
     }
 
