@@ -202,11 +202,37 @@ impl StationRuntimeNode {
 
     #[cfg(windows)]
     fn start_named_pipe_with_optional_dispatcher(
-        runtime: StationRuntime,
+        mut runtime: StationRuntime,
         clock: StationMonotonicClock,
         config: crate::station_control_named_pipe::StationControlNamedPipeConfig,
         dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
     ) -> io::Result<Self> {
+        // Windows named-pipe Stations need the same durable publication WAL
+        // as Linux UDS Stations; otherwise History consumers would ACK a
+        // non-existent event journal and silently lose crash recovery.
+        if !runtime.has_durable_point_publication_journal() {
+            let program_data = std::env::var_os("ProgramData").ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "ProgramData is required for the Station Point History WAL",
+                )
+            })?;
+            let station_component = runtime.station_id().as_bytes()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            let directory = std::path::PathBuf::from(program_data)
+                .join("AVIC")
+                .join("StationRuntime")
+                .join(station_component);
+            std::fs::create_dir_all(&directory)?;
+            let publication_journal_path = directory.join("point-publications.wal");
+            runtime.attach_point_publication_journal(&publication_journal_path).map_err(|error| {
+                io::Error::other(format!(
+                    "Station Point History WAL initialization failed: {error:?}"
+                ))
+            })?;
+        }
         let server =
             crate::station_control_named_pipe::StationControlNamedPipeServer::bind(config)?;
         Self::start_endpoint(
