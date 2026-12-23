@@ -2903,7 +2903,7 @@ fn run_bacnet_point_write_command_once(
             &command_request,
             Some(&admission.lease),
             &admission.arbitration,
-            &admission.station_point,
+            &admission.station_point.contract,
             admission.trusted_priority,
             priority,
             now_ns,
