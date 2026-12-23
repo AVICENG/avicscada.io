@@ -179,16 +179,29 @@ impl HostControlPendingRequest {
         let envelope: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
             io::Error::new(io::ErrorKind::InvalidData, "invalid Host BACnet write result")
         })?;
-        if let Some(value) = envelope.get("ok") {
-            return Ok(Some(Ok(value.clone())));
+        let Some(object) = envelope.as_object() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Host BACnet write result must be an outcome object",
+            ));
+        };
+        match (object.get("ok"), object.get("error")) {
+            (Some(value), None) if value != &serde_json::Value::Bool(false)
+                && !value.is_null() =>
+            {
+                Ok(Some(Ok(value.clone())))
+            }
+            (Some(serde_json::Value::Bool(false)), None) => {
+                Ok(Some(Err("host_rejected_bacnet_point_write".to_owned())))
+            }
+            (None, Some(serde_json::Value::String(reason))) if !reason.is_empty() => {
+                Ok(Some(Err(reason.clone())))
+            }
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Host BACnet write result must contain exactly one valid outcome",
+            )),
         }
-        if let Some(reason) = envelope.get("error").and_then(serde_json::Value::as_str) {
-            return Ok(Some(Err(reason.to_owned())));
-        }
-        Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Host BACnet write result has no outcome",
-        ))
     }
 
     pub fn wait(self, timeout: Duration) -> io::Result<Vec<u8>> {
@@ -1427,6 +1440,35 @@ mod tests {
             slot.submit_bacnet_point_write(request),
             Err(HostControlSubmitError::ServiceStopped)
         ));
+    }
+
+    #[test]
+    fn bacnet_write_completion_treats_host_ok_false_as_rejection() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let pending = HostControlPendingRequest { receiver };
+        sender.send(Ok(br#"{"ok":false}"#.to_vec())).unwrap();
+        assert_eq!(
+            pending.try_wait_bacnet_point_write().unwrap(),
+            Some(Err("host_rejected_bacnet_point_write".to_owned()))
+        );
+    }
+
+    #[test]
+    fn bacnet_write_completion_rejects_ambiguous_or_malformed_envelopes() {
+        for bytes in [
+            br#"{"ok":null}"#.to_vec(),
+            br#"{"ok":true,"error":"conflict"}"#.to_vec(),
+            br#"{"error":""}"#.to_vec(),
+            br#"[]"#.to_vec(),
+        ] {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            let pending = HostControlPendingRequest { receiver };
+            sender.send(Ok(bytes)).unwrap();
+            assert_eq!(
+                pending.try_wait_bacnet_point_write().unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
     }
 
     #[test]
