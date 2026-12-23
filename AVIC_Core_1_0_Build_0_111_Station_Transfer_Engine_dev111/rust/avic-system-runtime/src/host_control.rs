@@ -3307,42 +3307,7 @@ fn run_bacnet_point_write_command_once(
     match authority_before.owner.as_ref() {
         Some(existing) if existing == &durable_owner => {}
         Some(_) => return Err("station_command_authority_owner_conflict"),
-        None => {
-            let audit = deps.audit_chain.clone();
-            let audit_request_id = request_id.to_owned();
-            let audit_actor_id = principal_id.to_owned();
-            let audit_station_id = station_id.to_owned();
-            let audit_point_id = point_id.to_owned();
-            let audit_owner = durable_owner.clone();
-            deps.runtime_client.acquire_command_owner(
-                durable_owner.clone(),
-                now_ns,
-                Box::new(move |owner| {
-                    if owner != &audit_owner { return Err(()); }
-                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
-                    let seed = format!("{audit_request_id}:bacnet_point_owner_acquire:{}:{audit_actor_id}", owner.command_id);
-                    let digest = Sha256::digest(seed.as_bytes());
-                    let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
-                    audit.append(AuditEvent {
-                        event_id,
-                        occurred_at: format!("unix-seconds:{now}"),
-                        actor_id: audit_actor_id,
-                        action: "bacnet.point_owner.acquire".to_owned(),
-                        resource_type: "bacnet_point_command_owner".to_owned(),
-                        resource_id: owner.command_id.clone(),
-                        outcome: "authorized".to_owned(),
-                        details: serde_json::json!({
-                            "station_id": audit_station_id,
-                            "point_id": audit_point_id,
-                            "lease_id": owner.lease_id,
-                            "priority": owner.priority,
-                            "generation": owner.generation,
-                            "fencing_epoch": owner.fencing_epoch,
-                        }),
-                    }).map(|_| ()).map_err(|_| ())
-                }),
-            ).map_err(|_| "station_command_authority_owner_acquire_failed")?;
-        }
+        None => {}
     }
     let authority = deps.runtime_client
         .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
@@ -3376,6 +3341,9 @@ fn run_bacnet_point_write_command_once(
                 && durable.generation == record.prepared.artifact_generation
                 && durable.fencing_epoch == active.epoch
                 && u64::from(durable.priority) == priority => {}
+        (None, Some(arbitrated))
+            if arbitrated.command_id == durable_owner.command_id
+                && arbitrated.principal_id == principal_id => {}
         _ => return Err("station_command_authority_arbitration_mismatch"),
     }
     if admission.station_point.station_id != station_id
@@ -3535,6 +3503,49 @@ fn run_bacnet_point_write_command_once(
     } else {
         None
     };
+
+    if authority.owner.is_none() {
+        let audit = deps.audit_chain.clone();
+        let audit_request_id = request_id.to_owned();
+        let audit_actor_id = principal_id.to_owned();
+        let audit_station_id = station_id.to_owned();
+        let audit_point_id = point_id.to_owned();
+        let audit_owner = durable_owner.clone();
+        deps.runtime_client.acquire_command_owner(
+            durable_owner.clone(),
+            now_ns,
+            Box::new(move |owner| {
+                if owner != &audit_owner { return Err(()); }
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+                let seed = format!("{audit_request_id}:bacnet_point_owner_acquire:{}:{audit_actor_id}", owner.command_id);
+                let digest = Sha256::digest(seed.as_bytes());
+                let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+                audit.append(AuditEvent {
+                    event_id,
+                    occurred_at: format!("unix-seconds:{now}"),
+                    actor_id: audit_actor_id,
+                    action: "bacnet.point_owner.acquire".to_owned(),
+                    resource_type: "bacnet_point_command_owner".to_owned(),
+                    resource_id: owner.command_id.clone(),
+                    outcome: "authorized".to_owned(),
+                    details: serde_json::json!({
+                        "station_id": audit_station_id,
+                        "point_id": audit_point_id,
+                        "lease_id": owner.lease_id,
+                        "priority": owner.priority,
+                        "generation": owner.generation,
+                        "fencing_epoch": owner.fencing_epoch,
+                    }),
+                }).map(|_| ()).map_err(|_| ())
+            }),
+        ).map_err(|_| "station_command_authority_owner_acquire_failed")?;
+    }
+    let authority_after_acquire = deps.runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    if authority_after_acquire.owner.as_ref() != Some(&durable_owner) {
+        return Err("station_command_authority_owner_not_durable");
+    }
 
     let worker_result = run_bacnet_point_worker_write_command(
         supervisor,
