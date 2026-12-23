@@ -4317,7 +4317,9 @@ mod tests {
     #[test]
     fn fbd_output_binding_rejects_canonical_physical_station_point() {
         use crate::fbd_runtime::FbdExecutionEngine;
-        use avic_engineering_core::{standard_logic_block_registry, FbdGraph};
+        use avic_engineering_core::{
+            standard_logic_block_registry, FbdGraph, GraphBlock,
+        };
         use avic_engineering_core::station_model::{
             Point, PointAccess, PointDirection, PointOwner, PointValueType, ScalarType,
             UnitDimension,
@@ -4325,7 +4327,15 @@ mod tests {
         use std::time::Duration;
 
         let registry = standard_logic_block_registry().unwrap();
-        let ir = avic_engineering_core::compile_graph(&registry, &FbdGraph::default()).unwrap();
+        let graph = FbdGraph {
+            blocks: vec![GraphBlock {
+                id: "not".into(),
+                type_id: "avic.logic.not".into(),
+                type_version: 1,
+            }],
+            connections: vec![],
+        };
+        let ir = avic_engineering_core::compile_graph(&registry, &graph).unwrap();
         let engine = FbdExecutionEngine::new(
             &registry,
             ir,
