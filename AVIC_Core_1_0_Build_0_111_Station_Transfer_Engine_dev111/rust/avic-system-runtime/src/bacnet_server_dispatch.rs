@@ -706,6 +706,7 @@ impl BacnetServerRuntimeDispatcher {
         .with_contextual_typed_station_object_create_services(
             policy,
             authorize_create,
+            // The dispatcher retains this resolver for its lifetime; move the shared store Arc into it.
             move |principal, request, decoded, object_id| {
                 // All BACnet Creators resolve against the same persisted Station
                 // History catalog used by the lifecycle transaction. Loading it
