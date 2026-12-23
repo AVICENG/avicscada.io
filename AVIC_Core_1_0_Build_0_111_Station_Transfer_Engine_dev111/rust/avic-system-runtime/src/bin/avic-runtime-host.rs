@@ -112,7 +112,8 @@ fn print_help() {
          --admission-key-id ID --admission-public-key-hex HEX --scan-period-ms N\n\
          --execution-budget-ms N --lease-duration-ms N --identity-store PATH --core-uid UID --core-gid GID\n\
          Windows:  --host-sid SID --core-sid SID\n\
-         Host Control v1 is read-only; v2 is DriverInstance-scoped. Linux requires a signed Station bootstrap and admission catalog for provisioning; Windows provisioning composition is not yet available."
+         Linux opens the durable Station command-authority WAL in --state-dir before Host Control starts.\n\
+         Host Control v1 is read-only; v2 is DriverInstance-scoped. Windows provisioning composition is not yet available."
     );
 }
 
