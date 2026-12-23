@@ -224,7 +224,7 @@ fn run() -> io::Result<()> {
             connection_workers: 4,
             request_timeout: std::time::Duration::from_secs(5),
         })?;
-        eprintln!("AVIC Runtime Host control endpoint ready: transport=linux-uds; driver_instance_provisioning=disabled; reason=windows_provisioning_composition_unavailable");
+        eprintln!("AVIC Runtime Host control endpoint ready: transport=linux-uds; signed_station_deployment=verified; driver_instance_provisioning=enabled");
         mark_windows_service_running()?;
         server.run(client, shutdown.clone())
     };
@@ -242,7 +242,7 @@ fn run() -> io::Result<()> {
             connection_workers: 4,
             request_timeout: std::time::Duration::from_secs(5),
         })?;
-        eprintln!("AVIC Runtime Host control endpoint ready: transport=windows-named-pipe; driver_instance_provisioning=disabled");
+        eprintln!("AVIC Runtime Host control endpoint ready: transport=windows-named-pipe; driver_instance_provisioning=disabled; reason=windows_provisioning_composition_unavailable");
         mark_windows_service_running()?;
         server.run(client, shutdown.clone())
     };
