@@ -267,6 +267,8 @@ try {
     && item.object_name.length > 0
     && item.source_mac_length === 6
     && typeof item.source_mac_hex === "string"
+    && typeof item.source_address === "string"
+    && /^\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+$/.test(item.source_address)
   );
   if (!whoHasMatch) {
     throw new Error("Who-Has did not correlate the simulator I-Have with Device/Object identity and source address");
