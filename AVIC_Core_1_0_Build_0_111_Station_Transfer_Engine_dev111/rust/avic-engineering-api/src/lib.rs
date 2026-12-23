@@ -6478,11 +6478,13 @@ mod tests {
             };
             assert!(writer.append(repeated_sequence).unwrap());
             assert_eq!(writer.last_publication_event_id(), 501);
-            // Keep the exclusive archive lock and append a simulated torn tail
-            // through the writer's already-open handle. A second Windows handle
-            // is correctly denied while the archive is exclusively locked.
+            // Append a simulated torn tail through the writer's already-open
+            // handle while it owns the exclusive archive lock. Release the lock
+            // explicitly before reopening the archive below (Windows keeps the
+            // byte-range lock until UnlockFileEx completes).
             writer.file.write_all(b"{torn-tail").unwrap();
             writer.file.sync_all().unwrap();
+            FileExt::unlock(&writer.file).unwrap();
         }
         let writer = StationHistorySampleWriter::open(&path, identity).unwrap();
         assert_eq!(writer.last_publication_event_id(), 501);
