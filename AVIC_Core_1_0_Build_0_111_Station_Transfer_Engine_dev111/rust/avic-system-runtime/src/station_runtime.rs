@@ -365,6 +365,15 @@ pub struct StationRuntime {
     revoked_control_order: std::collections::VecDeque<String>,
 }
 
+fn clamp_bacnet_server_deadline_budget_ms(
+    request_budget_ms: u32,
+    outer_deadline_ns: u64,
+    now_monotonic_ns: u64,
+) -> u32 {
+    let remaining_budget_ms = outer_deadline_ns.saturating_sub(now_monotonic_ns) / 1_000_000;
+    request_budget_ms.min(u32::try_from(remaining_budget_ms).unwrap_or(u32::MAX))
+}
+
 impl StationRuntime {
     /// Construct a Runtime already fenced to a sealed, verified deployment.
     pub fn new_with_deployment_identity(
@@ -1806,13 +1815,11 @@ impl StationRuntime {
                         .map_err(|_| RuntimeControlError::InvalidPayload)?;
                     // The inner BACnet service budget must never outlive the
                     // authenticated outer Station Control RPC deadline.
-                    let remaining_budget_ms = rpc_request
-                        .deadline_monotonic_ns
-                        .saturating_sub(now_monotonic_ns)
-                        / 1_000_000;
-                    server_request.deadline_budget_ms = server_request
-                        .deadline_budget_ms
-                        .min(u32::try_from(remaining_budget_ms).unwrap_or(u32::MAX));
+                    server_request.deadline_budget_ms = clamp_bacnet_server_deadline_budget_ms(
+                        server_request.deadline_budget_ms,
+                        rpc_request.deadline_monotonic_ns,
+                        now_monotonic_ns,
+                    );
                     let context = self
                         .control_session_keys
                         .get(session_id)
@@ -2731,6 +2738,14 @@ impl StationRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bacnet_server_deadline_budget_never_exceeds_outer_station_rpc_deadline() {
+        assert_eq!(clamp_bacnet_server_deadline_budget_ms(5_000, 3_500_000_000, 1_000_000_000), 2_500);
+        assert_eq!(clamp_bacnet_server_deadline_budget_ms(2_000, 9_000_000_000, 1_000_000_000), 2_000);
+        assert_eq!(clamp_bacnet_server_deadline_budget_ms(2_000, 1_000_000_000, 1_000_000_001), 0);
+        assert_eq!(clamp_bacnet_server_deadline_budget_ms(2_000, 1_000_500_000, 1_000_000_000), 0);
+    }
 
     fn bacnet_poll_list(device_instance: u32, point_id: &str) -> NiagaraPollList {
         NiagaraPollList {
