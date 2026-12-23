@@ -597,17 +597,6 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_command_snapshot_not_implemented")
     }
 
-    /// Revalidate the BACnet Server ingress Worker against the Station owner's
-    /// live lease/generation/epoch before Host accepts an internal point-write request.
-    fn active_worker_binding_matches(
-        &self,
-        _worker_id: &str,
-        _generation: u64,
-        _epoch: u64,
-    ) -> Result<bool, &'static str> {
-        Err("station_runtime_active_binding_check_not_implemented")
-    }
-
     /// Read the durable LEASE/ARB journal from the same Station owner turn.
     /// Implementations without a configured journal fail closed.
     fn command_authority_snapshot(
@@ -2017,27 +2006,6 @@ pub enum HostControlOperation {
         station_id: String,
         driver_instance_id: String,
         session_token: String,
-        point_id: String,
-        device_instance: u64,
-        object_type: u64,
-        object_instance: u64,
-        property_id: u64,
-        array_index: u64,
-        priority: u64,
-        value: Value,
-        timeout_ms: u64,
-    },
-    /// Internal Station-owner request. The Host revalidates the live BACnet
-    /// Server Worker binding before trusting the Station-resolved principal.
-    WriteBacnetServerPoint {
-        installation_id: String,
-        project_id: String,
-        station_id: String,
-        driver_instance_id: String,
-        principal_id: String,
-        server_worker_id: String,
-        server_generation: u64,
-        server_epoch: u64,
         point_id: String,
         device_instance: u64,
         object_type: u64,
@@ -5117,74 +5085,6 @@ impl HostControlRequest {
                     timeout_ms,
                 }
             }
-            "write_bacnet_server_point"
-                if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 17
-                    && [
-                        "installation_id", "project_id", "station_id", "driver_instance_id",
-                        "principal_id", "server_worker_id", "server_generation", "server_epoch",
-                        "point_id", "device_instance", "object_type", "object_instance",
-                        "property_id", "array_index", "priority", "value", "timeout_ms",
-                    ].iter().all(|key| payload.contains_key(*key)) =>
-            {
-                let identifier = |key: &str| {
-                    payload.get(key).and_then(Value::as_str)
-                        .filter(|value| !value.trim().is_empty()
-                            && value.len() <= 128
-                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
-                        .map(str::to_owned).ok_or(HostControlError::InvalidPayload)
-                };
-                let number = |key: &str| payload.get(key).and_then(Value::as_u64)
-                    .ok_or(HostControlError::InvalidPayload);
-                let device_instance = number("device_instance")?;
-                let object_type = number("object_type")?;
-                let object_instance = number("object_instance")?;
-                let property_id = number("property_id")?;
-                let array_index = number("array_index")?;
-                let priority = number("priority")?;
-                let timeout_ms = number("timeout_ms")?;
-                let server_generation = number("server_generation")?;
-                let server_epoch = number("server_epoch")?;
-                let value = payload.get("value").cloned().ok_or(HostControlError::InvalidPayload)?;
-                let kind = value.get("kind").and_then(Value::as_str);
-                let typed_value = value.get("value").ok_or(HostControlError::InvalidPayload)?;
-                let valid_value = (kind == Some("null") && typed_value.is_null()
-                    && matches!(object_type, 1 | 2 | 4 | 5 | 14 | 19))
-                    || match object_type {
-                        1 | 2 => kind == Some("real") && typed_value.as_f64().is_some_and(f64::is_finite),
-                        4 | 5 => kind == Some("boolean") && typed_value.is_boolean(),
-                        14 | 19 => kind == Some("enumerated") && typed_value.as_u64().is_some_and(|n| n >= 1),
-                        _ => false,
-                    };
-                validate_bacnet_point_probe(device_instance, timeout_ms, Some(object_type), Some(object_instance))?;
-                if device_instance > 4_194_302 || object_instance > 4_194_302
-                    || property_id != 85 || array_index != u64::from(u32::MAX)
-                    || !(1..=16).contains(&priority) || !valid_value
-                    || value.as_object().is_none_or(|fields| fields.len() != 2)
-                    || server_generation == 0 || server_epoch == 0
-                {
-                    return Err(HostControlError::InvalidPayload);
-                }
-                HostControlOperation::WriteBacnetServerPoint {
-                    installation_id: identifier("installation_id")?,
-                    project_id: identifier("project_id")?,
-                    station_id: identifier("station_id")?,
-                    driver_instance_id: identifier("driver_instance_id")?,
-                    principal_id: identifier("principal_id")?,
-                    server_worker_id: identifier("server_worker_id")?,
-                    server_generation,
-                    server_epoch,
-                    point_id: identifier("point_id")?,
-                    device_instance,
-                    object_type,
-                    object_instance,
-                    property_id,
-                    array_index,
-                    priority,
-                    value,
-                    timeout_ms,
-                }
-            }
             "poll_bacnet_batch"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 8
@@ -7126,33 +7026,6 @@ impl HostControlRequest {
                         value,
                         timeout_ms,
                     )
-                } else {
-                    Err("durable_instance_state_unavailable")
-                }
-            }
-            HostControlOperation::WriteBacnetServerPoint {
-                installation_id, project_id, station_id, driver_instance_id, principal_id,
-                server_worker_id, server_generation, server_epoch, point_id, device_instance,
-                object_type, object_instance, property_id, array_index, priority, value, timeout_ms,
-            } => {
-                if version != HOST_CONTROL_MUTATION_VERSION {
-                    Err("unsupported_version")
-                } else if let (Some((table, _)), Some(deps)) =
-                    (instance_state.as_ref(), provisioning_deps)
-                {
-                    let binding_active = deps.runtime_client
-                        .active_worker_binding_matches(&server_worker_id, server_generation, server_epoch)
-                        .unwrap_or(false);
-                    if !binding_active {
-                        Err("bacnet_server_worker_binding_not_active")
-                    } else {
-                        run_bacnet_point_write_command_for_principal(
-                            supervisor, table, deps, &request_id, &installation_id, &project_id,
-                            &station_id, &driver_instance_id, &principal_id, &point_id,
-                            device_instance, object_type, object_instance, property_id,
-                            array_index, priority, value, timeout_ms,
-                        )
-                    }
                 } else {
                     Err("durable_instance_state_unavailable")
                 }
