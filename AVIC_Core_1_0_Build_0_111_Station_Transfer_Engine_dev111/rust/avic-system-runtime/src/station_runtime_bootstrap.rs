@@ -13,12 +13,15 @@ use crate::station_deployment_envelope::SignedStationDeploymentEnvelope;
 use crate::station_manifest_set::{
     StationDeploymentScope, StationManifestSetError, VerifiedStationManifestSet,
 };
+use crate::fbd_runtime::{FbdExecutionEngine, MAX_FBD_BLOCKS_PER_TICK};
 use crate::station_deployment_identity::StationDeploymentIdentity;
+use crate::station_runtime::{StationFbdError, StationRuntime};
 use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
+use std::time::{Duration, Instant};
 use zeroize::Zeroize;
 
 pub const STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION: u16 = 1;
@@ -73,6 +76,14 @@ pub enum StationRuntimeBootstrapError {
     DuplicateManifest,
     ArtifactPointBindingUnresolved(String),
     DeploymentIdentityMissing,
+    ArtifactDigestInvalid,
+    ArtifactIdentityMismatch,
+    FbdRegistryUnavailable,
+    FbdEngineRejected,
+    RuntimeConstructionRejected,
+    FbdInstallRejected,
+    FbdBindingRejected,
+    FbdScheduleRejected,
     DeploymentSignatureInvalid,
     ManifestResolveFailed(&'static str),
     ManifestSet(StationManifestSetError),
@@ -101,6 +112,82 @@ impl VerifiedStationRuntimeDeployment {
 
     pub fn into_parts(self) -> (StationDeploymentIdentity, StationArtifactDraft) {
         (self.identity, self.station_artifact)
+    }
+
+    /// Build the real Station Runtime from this verified deployment.
+    ///
+    /// The FBD IR is recompiled by the Runtime engine, all point bindings are
+    /// installed before start, and the scan schedule is mandatory. The caller
+    /// supplies the site-approved scan period and monotonic first deadline;
+    /// there is deliberately no silent default period in the signed artifact.
+    pub fn build_station_runtime(
+        self,
+        scan_period: Duration,
+        first_deadline: Instant,
+        execution_budget: Duration,
+    ) -> Result<StationRuntime, StationRuntimeBootstrapError> {
+        if !self
+            .station_artifact
+            .verify_digest()
+            .map_err(|_| StationRuntimeBootstrapError::ArtifactDigestInvalid)?
+        {
+            return Err(StationRuntimeBootstrapError::ArtifactDigestInvalid);
+        }
+
+        let payload = &self.station_artifact.payload;
+        if self.identity.station_artifact_id() != Some(self.station_artifact.artifact_id.as_str())
+            || self.identity.project_id() != payload.project_id
+            || self.identity.station_id() != payload.station_id
+            || self.identity.generation() != payload.deployment_generation
+        {
+            return Err(StationRuntimeBootstrapError::ArtifactIdentityMismatch);
+        }
+
+        let registry = avic_engineering_core::standard_logic_block_registry()
+            .map_err(|_| StationRuntimeBootstrapError::FbdRegistryUnavailable)?;
+        let block_limit = payload.fbd_ir.blocks.len().max(1).min(MAX_FBD_BLOCKS_PER_TICK);
+        let engine = FbdExecutionEngine::new(
+            &registry,
+            payload.fbd_ir.clone(),
+            self.identity.generation(),
+            self.station_artifact.artifact_id.clone(),
+            block_limit,
+            execution_budget,
+        )
+        .map_err(|_| StationRuntimeBootstrapError::FbdEngineRejected)?;
+
+        let mut runtime = StationRuntime::new_with_deployment_identity(self.identity)
+            .map_err(|_| StationRuntimeBootstrapError::RuntimeConstructionRejected)?;
+        runtime
+            .install_fbd_engine(engine)
+            .map_err(|_| StationRuntimeBootstrapError::FbdInstallRejected)?;
+
+        for binding in &payload.bindings {
+            let bound = if runtime
+                .fbd_engine_has_external_input(&binding.block_id)
+            {
+                binding.port_id == "OUT"
+                    && runtime
+                        .bind_fbd_input(&binding.point_id, &binding.block_id)
+                        .is_ok()
+            } else {
+                runtime
+                    .bind_fbd_output(
+                        &binding.point_id,
+                        &binding.block_id,
+                        &binding.port_id,
+                    )
+                    .is_ok()
+            };
+            if !bound {
+                return Err(StationRuntimeBootstrapError::FbdBindingRejected);
+            }
+        }
+
+        runtime
+            .configure_fbd_schedule(scan_period, first_deadline)
+            .map_err(|_| StationRuntimeBootstrapError::FbdScheduleRejected)?;
+        Ok(runtime)
     }
 }
 
