@@ -474,6 +474,23 @@ impl WorkerUdsEndpoint {
             self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 4)?;
             return Err(WorkerUdsError::UnsupportedFrameKind);
         }
+        let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
+            Ok(Some(binding)) => binding,
+            _ => {
+                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+                return Err(WorkerUdsError::BindingNotAdmitted);
+            }
+        };
+        if binding.endpoint_identity() != *expected_identity
+            || binding.worker_id() != self.worker_id
+            || binding.generation() != header.station_generation
+            || binding.process_identity().pid != peer.pid
+            || !crate::process_host::verify_process_start_token(binding.process_identity())
+                .unwrap_or(false)
+        {
+            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
+            return Err(WorkerUdsError::BindingNotAdmitted);
+        }
         // A BACnet request can mutate Station state. Exact retries are
         // served from the bounded response cache and never dispatched twice.
         let mut response_cache = self
@@ -513,23 +530,6 @@ impl WorkerUdsEndpoint {
             stream.set_write_timeout(Some(self.io_timeout))?;
             stream.write_all(&reply)?;
             return Ok((peer, header));
-        }
-        let binding = match client.active_ingress_binding(&self.worker_id, owner_timeout) {
-            Ok(Some(binding)) => binding,
-            _ => {
-                self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
-                return Err(WorkerUdsError::BindingNotAdmitted);
-            }
-        };
-        if binding.endpoint_identity() != *expected_identity
-            || binding.worker_id() != self.worker_id
-            || binding.generation() != header.station_generation
-            || binding.process_identity().pid != peer.pid
-            || !crate::process_host::verify_process_start_token(binding.process_identity())
-                .unwrap_or(false)
-        {
-            self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 3)?;
-            return Err(WorkerUdsError::BindingNotAdmitted);
         }
         let request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
             serde_json::from_slice(&frame[WORKER_HEADER_SIZE..])
