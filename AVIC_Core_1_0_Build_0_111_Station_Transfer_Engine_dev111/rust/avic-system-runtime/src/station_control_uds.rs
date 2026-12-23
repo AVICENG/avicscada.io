@@ -554,13 +554,11 @@ pub fn call_station_runtime_register_worker_lane_uds(
     profile_id: &str,
     protocol: &str,
     executable_sha256: &str,
-    allowed_point_ids: Vec<String>,
 ) -> io::Result<()> {
     let dto = crate::station_control_rpc::StationControlRegisterWorkerLane {
         profile_id: profile_id.to_owned(),
         protocol: protocol.to_owned(),
         executable_sha256: executable_sha256.to_owned(),
-        allowed_point_ids,
     };
     let body = serde_json::to_vec(&dto)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "cannot encode Worker lane registration"))?;
