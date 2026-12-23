@@ -3939,9 +3939,11 @@ fn start_station_history_collector(
                 time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
                 continue;
             }
+            let mut processed_cursor = event_cursor;
+            let mut batch_complete = true;
             for event in events {
-                event_cursor = event.event_id;
                 if event.point_id != descriptor.point_id {
+                    processed_cursor = event.event_id;
                     continue;
                 }
                 let point = event.point;
@@ -3960,6 +3962,7 @@ fn start_station_history_collector(
                         Ok(opened) => writer = Some(opened),
                         Err(_) => {
                             writer = None;
+                            batch_complete = false;
                             break;
                         }
                     }
@@ -3992,8 +3995,15 @@ fn start_station_history_collector(
                     .is_some_and(|archive| archive.append(record).is_err())
                 {
                     writer = None;
+                    batch_complete = false;
                     break;
                 }
+                processed_cursor = event.event_id;
+            }
+            if batch_complete {
+                event_cursor = processed_cursor;
+            } else {
+                time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
             }
         }
         if let Ok(mut active) = active_collectors.lock() {
