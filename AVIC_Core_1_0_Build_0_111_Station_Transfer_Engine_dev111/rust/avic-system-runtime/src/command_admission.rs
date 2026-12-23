@@ -632,6 +632,41 @@ mod tests {
     }
 
     #[test]
+    fn operator_arbitration_uses_owner_command_class_not_bacnet_priority_slot() {
+        let (request, lease, mut arbitration, point) = fixture();
+        arbitration.owner = Some(CommandOwner {
+            command_id: "schedule-command".into(),
+            principal_id: "schedule-service".into(),
+            priority: CommandPriority::Schedule,
+        });
+        assert!(admit_command(
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        ).is_ok());
+
+        arbitration.owner = Some(CommandOwner {
+            command_id: "safety-command".into(),
+            principal_id: "safety-service".into(),
+            priority: CommandPriority::Safety,
+        });
+        assert_eq!(
+            admit_command(
+                &request,
+                Some(&lease),
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                10,
+            ).unwrap_err().reason,
+            AdmissionDenial::PriorityNotPermitted,
+        );
+    }
+
+    #[test]
     fn same_principal_can_continue_owned_command_but_equal_priority_cannot_take_over() {
         let (request, lease, mut arbitration, point) = fixture();
         arbitration.owner = Some(CommandOwner {
