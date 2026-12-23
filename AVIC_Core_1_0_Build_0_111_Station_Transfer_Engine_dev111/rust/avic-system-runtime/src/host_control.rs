@@ -680,6 +680,16 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_binding_revoke_not_implemented")
     }
 
+    /// Renew the active Worker lease through the Station Runtime owner. The
+    /// caller supplies a monotonically increasing revision for this session.
+    fn renew_worker_binding_lease(
+        &self,
+        _session_id: &str,
+        _renewal_revision: u64,
+    ) -> Result<(), &'static str> {
+        Err("station_runtime_binding_renew_not_implemented")
+    }
+
     /// The Station owner durably reserves the exact command and current lease
     /// before Host Control can write to a protocol Worker.
     fn reserve_command_before_dispatch(
