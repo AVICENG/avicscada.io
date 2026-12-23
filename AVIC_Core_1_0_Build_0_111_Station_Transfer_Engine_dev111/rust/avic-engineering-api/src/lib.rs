@@ -6153,6 +6153,8 @@ fn request_supervisor_bacnet_point_command_with_timeout(
 
 fn request_supervisor_station_point_snapshot(
     client: Arc<dyn HostControlRequestClient>,
+    installation_id: &str,
+    project_id: &str,
     station_id: &str,
     point_ids: Vec<String>,
 ) -> Result<(u64, &'static str, Vec<RuntimePointDto>), ApiError> {
@@ -6190,6 +6192,16 @@ fn request_supervisor_station_point_snapshot(
             .ok_or(ApiError::Unavailable)?;
         if result.get("station_id").and_then(serde_json::Value::as_str) != Some(station_id) {
             return Err(ApiError::Unavailable);
+        }
+        if let Some(identity) = result.get("deployment_identity").filter(|value| !value.is_null()) {
+            if identity.get("installation_id").and_then(serde_json::Value::as_str) != Some(installation_id)
+                || identity.get("project_id").and_then(serde_json::Value::as_str) != Some(project_id)
+                || identity.get("station_id").and_then(serde_json::Value::as_str) != Some(station_id)
+                || identity.get("generation").and_then(serde_json::Value::as_u64)
+                    != result.get("generation").and_then(serde_json::Value::as_u64)
+            {
+                return Err(ApiError::Unavailable);
+            }
         }
         let generation = result
             .get("generation")
@@ -6477,6 +6489,8 @@ async fn runtime_points(
             let _permit = permit;
             request_supervisor_station_point_snapshot(
                 supervisor.client,
+                &supervisor.installation_id,
+                &key.project_id,
                 &station_id_for_request,
                 point_ids,
             )
