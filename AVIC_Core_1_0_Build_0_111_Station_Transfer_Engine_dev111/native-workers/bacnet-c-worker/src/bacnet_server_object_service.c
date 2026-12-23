@@ -79,6 +79,8 @@ typedef struct {
     char source[16];
     uint16_t source_port;
     uint8_t invoke_id;
+    uint64_t station_generation;
+    uint64_t worker_epoch;
     char *fingerprint;
     json_t *response;
     uint64_t stored_at_ms;
@@ -113,6 +115,8 @@ static int write_property_cache_lookup(
     const char *source,
     uint16_t source_port,
     uint8_t invoke_id,
+    uint64_t station_generation,
+    uint64_t worker_epoch,
     const char *fingerprint,
     uint64_t now_ms,
     json_t **response)
@@ -133,7 +137,9 @@ static int write_property_cache_lookup(
             || entry->invoke_id != invoke_id
             || strcmp(entry->source, source) != 0)
             continue;
-        if (strcmp(entry->fingerprint, fingerprint) != 0) {
+        if (entry->station_generation != station_generation
+            || entry->worker_epoch != worker_epoch
+            || strcmp(entry->fingerprint, fingerprint) != 0) {
             write_property_cache_clear(entry);
             continue;
         }
@@ -150,6 +156,8 @@ static write_property_cache_entry_t *write_property_cache_reserve(
     const char *source,
     uint16_t source_port,
     uint8_t invoke_id,
+    uint64_t station_generation,
+    uint64_t worker_epoch,
     const char *fingerprint,
     uint64_t now_ms)
 {
@@ -180,6 +188,8 @@ static write_property_cache_entry_t *write_property_cache_reserve(
     (void)snprintf(entry->source, sizeof(entry->source), "%s", source);
     entry->source_port = source_port;
     entry->invoke_id = invoke_id;
+    entry->station_generation = station_generation;
+    entry->worker_epoch = worker_epoch;
     entry->stored_at_ms = now_ms;
     return entry;
 }
@@ -267,6 +277,8 @@ static void handler_write_property_rust(
     json_t *response = NULL;
     char *fingerprint = NULL;
     uint64_t now_ms = 0;
+    uint64_t station_generation = 0;
+    uint64_t worker_epoch = 0;
     write_property_cache_entry_t *cache_entry = NULL;
     int cache_status;
 
@@ -280,6 +292,15 @@ static void handler_write_property_rust(
     if (service_data->segmented_message) {
         response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
             ABORT_REASON_SEGMENTATION_NOT_SUPPORTED, true);
+        goto send;
+    }
+    station_generation =
+        avic_bacnet_telemetry_publisher_generation(active_publisher);
+    worker_epoch =
+        avic_bacnet_telemetry_publisher_worker_epoch(active_publisher);
+    if (station_generation == 0u || worker_epoch == 0u) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
         goto send;
     }
     decoded.array_index = BACNET_ARRAY_ALL;
@@ -353,8 +374,8 @@ static void handler_write_property_rust(
         goto send;
     }
     cache_status = write_property_cache_lookup(
-        source_ip, source_port, service_data->invoke_id, fingerprint,
-        now_ms, &response);
+        source_ip, source_port, service_data->invoke_id,
+        station_generation, worker_epoch, fingerprint, now_ms, &response);
     if (cache_status == 1) {
         response_length = encode_write_property_outcome(
             service_data->invoke_id, response, response_apdu, sizeof(response_apdu));
@@ -368,7 +389,8 @@ static void handler_write_property_rust(
         goto send;
     }
     cache_entry = write_property_cache_reserve(
-        source_ip, source_port, service_data->invoke_id, fingerprint, now_ms);
+        source_ip, source_port, service_data->invoke_id,
+        station_generation, worker_epoch, fingerprint, now_ms);
     if (!cache_entry) {
         response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
             ABORT_REASON_OTHER, true);
