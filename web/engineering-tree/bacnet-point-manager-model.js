@@ -53,7 +53,10 @@ export function bacnetPointManagerRow(point, sample) {
     array_index: point?.array_index === null || point?.array_index === undefined
       ? "—" : String(point.array_index),
     tuning_policy: proxyPriority,
-    // Niagara Data Type is BACnet ASN metadata; AVIC PointValueType.scalar\n    // is not an ASN type and must not be presented as one.\n    data_type: point?.asn_type === undefined || point?.asn_type === null\n      ? "Not modeled" : String(point.asn_type),
+    // Niagara Data Type is BACnet ASN metadata; AVIC PointValueType.scalar
+    // is not an ASN type and must not be presented as one.
+    data_type: point?.asn_type === undefined || point?.asn_type === null
+      ? "Not modeled" : String(point.asn_type),
     read_status: String(quality),
     write_status: writablePresentValue
       ? "Writable · Priority Array verified" : "readonly",
