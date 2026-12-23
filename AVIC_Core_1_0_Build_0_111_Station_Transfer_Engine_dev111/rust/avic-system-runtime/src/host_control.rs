@@ -2961,7 +2961,10 @@ fn run_grant_bacnet_command_lease(
     let lease = crate::command_authority::CommandLease {
         lease_id: lease_id.clone(), principal_id: principal_id.clone(), station_id: station_id.to_owned(),
         point_scope: point_ids.into_iter().collect(),
-        operations: ["write".to_owned()].into_iter().collect(),
+        // A write lease must also authorize relinquishing the exact
+        // Priority_Array slot it owns. This does not grant a new write or
+        // bypass owner/principal/slot checks in the relinquish path.
+        operations: ["write".to_owned(), "relinquish".to_owned()].into_iter().collect(),
         allowed_bacnet_priorities: allowed_priorities.into_iter().collect(),
         expires_at_ns, generation: snapshot.generation, fencing_epoch: snapshot.fencing_epoch,
     };
