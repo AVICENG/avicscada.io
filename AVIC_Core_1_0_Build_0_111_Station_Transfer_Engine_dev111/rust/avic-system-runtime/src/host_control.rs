@@ -2539,6 +2539,16 @@ fn bacnet_learn_property_record_matches(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[derive(Clone, Debug)]
+struct BacnetPriorityReadback {
+    generation: u64,
+    typed_value: Value,
+    worker_id: String,
+    sequence: u64,
+    observed_at_ns: u64,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn read_bacnet_priority_slot(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -2551,7 +2561,7 @@ fn read_bacnet_priority_slot(
     object_instance: u64,
     array_index: u64,
     timeout_ms: u64,
-) -> Result<(u64, Value), &'static str> {
+) -> Result<BacnetPriorityReadback, &'static str> {
     let response = run_bacnet_point_worker_command(
         supervisor,
         table,
@@ -2576,12 +2586,26 @@ fn read_bacnet_priority_slot(
         .and_then(Value::as_u64)
         .filter(|generation| *generation > 0)
         .ok_or("bacnet_priority_read_generation_missing")?;
-    let typed_value = response
-        .get("result")
-        .and_then(|result| result.get("typed_value"))
-        .cloned()
+    let worker_id = response.get("worker_id").and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+        .ok_or("bacnet_priority_read_worker_missing")?
+        .to_owned();
+    let result = response.get("result").ok_or("bacnet_priority_read_result_missing")?;
+    let typed_value = result.get("typed_value").cloned()
         .ok_or("bacnet_priority_read_value_missing")?;
-    Ok((generation, typed_value))
+    let sequence = result.get("readback_sequence").and_then(Value::as_u64)
+        .filter(|sequence| *sequence > 0)
+        .ok_or("bacnet_priority_read_sequence_missing")?;
+    let observed_at_ns = result.get("readback_observed_at_ns").and_then(Value::as_u64)
+        .filter(|observed| *observed > 0)
+        .ok_or("bacnet_priority_read_timestamp_missing")?;
+    Ok(BacnetPriorityReadback {
+        generation,
+        typed_value,
+        worker_id,
+        sequence,
+        observed_at_ns,
+    })
 }
 
 // The transition carries independent Station, Worker and authorization context.
