@@ -1065,6 +1065,7 @@ pub fn validate_station_document(
                 || class.object_instance > 4_194_302
                 || class.ack_required_mask & !0x07 != 0
                 || class.recipients.len() > 256
+                || class.recipients.iter().any(|recipient| recipient.validate().is_err())
                 || class.folder_id.as_ref().is_some_and(|id| !valid_id(id))
                 || !notification_class_objects.insert((
                     class.driver_id.as_str(),
@@ -1095,12 +1096,17 @@ pub fn validate_station_document(
 
         let mut event_enrollment_objects = BTreeSet::new();
         for enrollment in &station.bacnet_event_enrollments {
+            let event_parameters_valid =
+                serde_json::from_value::<crate::bacnet_server_events::BacnetEventParameters>(
+                    enrollment.event_parameters.clone(),
+                )
+                .is_ok_and(|parameters| parameters.validate_for(enrollment.event_type).is_ok());
             validate_identity(&mut ids, &enrollment.id, &enrollment.name, enrollment.revision)?;
             if enrollment.device_instance > 4_194_302
                 || enrollment.object_instance > 4_194_302
                 || enrollment.monitored_object.instance > 4_194_302
                 || enrollment.event_enable_mask & !0x07 != 0
-                || !enrollment.event_parameters.is_object()
+                || !event_parameters_valid
                 || enrollment.folder_id.as_ref().is_some_and(|id| !valid_id(id))
                 || enrollment.notification_class_instance > 4_194_302
                 || !event_enrollment_objects.insert((
@@ -1131,6 +1137,17 @@ pub fn validate_station_document(
                 || bacnet_device_instance_from_protocol_address(&device.protocol_address)
                     != Some(enrollment.device_instance)
                 || !descriptor_object_matches(&enrollment.descriptor, 9, enrollment.object_instance)
+                || enrollment
+                    .descriptor
+                    .get("notification_class")
+                    .and_then(|id| id.get("instance"))
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(u64::from(enrollment.notification_class_instance))
+                || enrollment
+                    .descriptor
+                    .get("event_enable_mask")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(u64::from(enrollment.event_enable_mask))
             {
                 return Err(StationModelError::InvalidBacnetServerObject(enrollment.id.clone()));
             }
@@ -1176,6 +1193,21 @@ pub fn validate_station_document(
                     .get("object_instance")
                     .and_then(serde_json::Value::as_u64)
                     != Some(u64::from(trend_log.object_instance))
+                || trend_log
+                    .descriptor
+                    .get("buffer_size")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(u64::from(trend_log.buffer_size))
+                || trend_log
+                    .descriptor
+                    .get("stop_when_full")
+                    .and_then(serde_json::Value::as_bool)
+                    != Some(trend_log.stop_when_full)
+                || trend_log
+                    .descriptor
+                    .get("enable")
+                    .and_then(serde_json::Value::as_bool)
+                    != Some(trend_log.enable)
             {
                 return Err(StationModelError::InvalidBacnetServerObject(trend_log.id.clone()));
             }
