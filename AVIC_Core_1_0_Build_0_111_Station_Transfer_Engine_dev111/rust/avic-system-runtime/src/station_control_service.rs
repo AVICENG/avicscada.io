@@ -3318,6 +3318,8 @@ mod tests {
 
         let mut runtime =
             StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        let station_clock = StationMonotonicClock::new();
+        let subscription_now_ms = station_clock.now_ms();
         runtime.start().unwrap();
         runtime
             .subscribe_bacnet_cov(
@@ -3329,7 +3331,7 @@ mod tests {
                     lifetime_seconds: 120,
                     cov_increment: None,
                 },
-                1_000,
+                subscription_now_ms,
             )
             .unwrap();
         runtime
@@ -3343,11 +3345,11 @@ mod tests {
                     source_revision: 1,
                     station_generation: context.generation,
                 },
-                1_001,
+                subscription_now_ms.saturating_add(1),
             )
             .unwrap();
         let service =
-            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+            StationRuntimeControlService::start(runtime, station_clock).unwrap();
         let adapter =
             HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
                 .unwrap();
