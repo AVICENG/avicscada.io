@@ -195,7 +195,7 @@ pub enum WorkerUdsError {
     EndpointArm(EndpointArmError),
     BacnetServerRpc(String),
     /// A committed BACnet RPC retry had no matching cached response.
-    DuplicateAppRequest1,
+    DuplicateApplicationRequest,
 }
 
 impl From<io::Error> for WorkerUdsError {
@@ -507,7 +507,7 @@ impl WorkerUdsEndpoint {
                 .map(|(_, _, payload)| payload.clone());
             let Some(payload) = cached else {
                 self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
-                return Err(WorkerUdsError::DuplicateAppRequest1);
+                return Err(WorkerUdsError::DuplicateApplicationRequest);
             };
             let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
             reply[0..4]
@@ -677,7 +677,7 @@ impl WorkerUdsEndpoint {
                         .map(|(_, _, payload)| payload.clone());
                     let Some(payload) = cached else {
                         self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
-                        return Err(WorkerUdsError::DuplicateAppRequest1);
+                        return Err(WorkerUdsError::DuplicateApplicationRequest);
                     };
                     let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
                     reply[0..4]
@@ -822,7 +822,7 @@ impl WorkerUdsEndpoint {
                         .map(|(_, _, payload)| payload.clone());
                     let Some(payload) = cached else {
                         self.write_delivery_reply(&mut stream, &header, WorkerFrameKind::Nack, 5)?;
-                        return Err(WorkerUdsError::DuplicateAppRequest1);
+                        return Err(WorkerUdsError::DuplicateApplicationRequest);
                     };
                     let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
                     reply[0..4]
