@@ -64,14 +64,20 @@ impl CommandAuthorityStore{
    let mut it=b.split(|x|*x==b'\n').filter(|x|!x.is_empty());let h:Header=serde_json::from_slice(it.next().ok_or(AuthorityError::CorruptJournal)?).map_err(|_|AuthorityError::CorruptJournal)?;
    if h.kind!="header"||h.magic!=MAGIC{return Err(AuthorityError::CorruptJournal)}if h.version!=VERSION{return Err(AuthorityError::UnsupportedVersion)}if h.station_id!=station{return Err(AuthorityError::StationMismatch)}if h.checksum!=digest(&("header",MAGIC,VERSION,station.as_str()))?{return Err(AuthorityError::CorruptJournal)}
    for line in it{if line.len()>MAX_RECORD{return Err(AuthorityError::CorruptJournal)}let r:Record=serde_json::from_slice(line).map_err(|_|AuthorityError::CorruptJournal)?;if s.seq.checked_add(1)!=Some(r.seq)||r.prev!=s.prev||r.checksum!=digest(&(r.seq,r.prev.as_str(),&r.event))?{return Err(AuthorityError::CorruptJournal)}s.apply(&r.event)?;s.seq=r.seq;s.prev=r.checksum;}s.file.seek(SeekFrom::End(0)).map_err(ioerr)?;}
-  s.epoch=s.epoch.checked_add(1).ok_or(AuthorityError::CorruptJournal)?;s.generation=generation;s.leases.clear();s.owners.clear();s.append(Event::Fence{generation,epoch:s.epoch})?;Ok(s)
+  s.epoch=s.epoch.checked_add(1).ok_or(AuthorityError::CorruptJournal)?;s.generation=generation;s.leases.clear();
+  // Preserve replayed owners across Station restart. They are stale/fenced,
+  // but remain blockers until independent BACnet readback proves relinquish.
+  s.append(Event::Fence{generation,epoch:s.epoch})?;Ok(s)
  }
  fn header(&mut self)->Result<(),AuthorityError>{let h=Header{kind:"header".into(),magic:MAGIC.into(),version:VERSION,station_id:self.station.clone(),checksum:digest(&("header",MAGIC,VERSION,self.station.as_str()))?};let mut b=serde_json::to_vec(&h).map_err(|_|AuthorityError::CorruptJournal)?;b.push(b'\n');self.file.write_all(&b).and_then(|_|self.file.sync_all()).map_err(ioerr)?;#[cfg(unix)]if let Some(p)=self.path.parent(){File::open(p).and_then(|f|f.sync_all()).map_err(ioerr)?;}Ok(())}
  fn apply(&mut self,e:&Event)->Result<(),AuthorityError>{
   match e {
    Event::Fence{generation,epoch}=>{
     if *generation==0||*epoch<=self.epoch{return Err(AuthorityError::CorruptJournal)}
-    self.generation=*generation;self.epoch=*epoch;self.leases.clear();self.owners.clear();
+    // A new Station generation fences commands, but does not prove that
+    // remote BACnet Priority_Array slots were relinquished. Keep owners as
+    // reconciliation tombstones; stale owners block new acquisition.
+    self.generation=*generation;self.epoch=*epoch;self.leases.clear();
    },
    Event::Grant{lease}=>{
     if lease.station_id!=self.station||lease.generation!=self.generation||lease.fencing_epoch!=self.epoch
@@ -95,8 +101,10 @@ impl CommandAuthorityStore{
     self.leases.insert(lease.lease_id.clone(),lease.clone());
    },
    Event::Revoke{id}=>{
+    // Revoking authority must not erase evidence of a physical BACnet write.
+    // The durable owner remains a fail-closed blocker until Priority_Array
+    // readback reconciliation explicitly releases it.
     if self.leases.remove(id).is_none(){return Err(AuthorityError::CorruptJournal)}
-    self.owners.retain(|_,owner|owner.lease_id!=*id);
    },
    Event::Acquire{owner}=>{
     let lease=self.leases.get(&owner.lease_id).ok_or(AuthorityError::CorruptJournal)?;
@@ -430,25 +438,57 @@ fn point_owner_release_is_command_scoped_audited_and_durable() {
  assert_eq!(reopened.owner("pt1"),None);
 }
 #[test]
-fn revoking_operator_lease_atomically_clears_point_owner() {
+fn revoking_or_expiring_operator_lease_keeps_physical_owner_blocked() {
  let d=tempdir().unwrap();
  let p=d.path().join("authority.wal");
  let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
  let epoch=s.fencing_epoch();
- s.grant(lease(epoch),1, |_|Ok(())).unwrap();
+ let mut grant=lease(epoch);
+ grant.expires_at_ns=10;
+ s.grant(grant,1, |_|Ok(())).unwrap();
  let owner=PointCommandOwner{
   point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),
   principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,generation:2,fencing_epoch:epoch,operation:"write".into(),
  };
  s.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
- assert_eq!(s.admission_snapshot_for_principal("p1","pt1","write",3).owner,Some(owner));
+ assert_eq!(s.arbitration_owner("pt1",10),Err(AuthorityError::Fenced));
  assert_eq!(s.revoke("l1", |_|Err(())),Err(AuthorityError::AuditRejected));
- assert!(s.admission_snapshot_for_principal("p1","pt1","write",3).owner.is_some());
+ assert_eq!(s.owner("pt1"),Some(&owner));
  s.revoke("l1", |_|Ok(())).unwrap();
  let snapshot=s.admission_snapshot_for_principal("p1","pt1","write",3);
  assert!(snapshot.lease.is_none());
- assert!(snapshot.owner.is_none());
- assert!(s.owner("pt1").is_none());
+ assert_eq!(snapshot.owner,Some(owner.clone()));
+ assert_eq!(s.arbitration_owner("pt1",3),Err(AuthorityError::Fenced));
+ let replacement=PointCommandOwner{command_id:"cmd2".into(),..owner.clone()};
+ assert_eq!(s.acquire_owner(replacement,4, |_|Ok(())),Err(AuthorityError::OwnerConflict));
+ assert_eq!(s.owner("pt1"),Some(&owner));
+}
+
+#[test]
+fn station_restart_preserves_fenced_owner_until_explicit_readback_release() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let owner;
+ {
+  let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+  let epoch=s.fencing_epoch();
+  s.grant(lease(epoch),1, |_|Ok(())).unwrap();
+  owner=PointCommandOwner{
+   point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),
+   principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,generation:2,fencing_epoch:epoch,operation:"write".into(),
+  };
+  s.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
+ }
+ {
+  let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+  assert_eq!(s.owner("pt1"),Some(&owner));
+  assert_eq!(s.arbitration_owner("pt1",3),Err(AuthorityError::Fenced));
+  let replacement=PointCommandOwner{command_id:"cmd2".into(),..owner.clone()};
+  assert_eq!(s.acquire_owner(replacement,4, |_|Ok(())),Err(AuthorityError::OwnerConflict));
+  // The only release path is an explicit, audited reconciliation decision.
+  s.release_owner("pt1","cmd1", |_|Ok(())).unwrap();
+  assert_eq!(s.owner("pt1"),None);
+ }
 }
 #[test]
 fn relinquish_owner_does_not_require_current_priority_delegation() {
