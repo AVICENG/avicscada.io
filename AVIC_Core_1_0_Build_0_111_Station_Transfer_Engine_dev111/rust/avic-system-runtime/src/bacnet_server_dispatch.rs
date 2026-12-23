@@ -436,25 +436,30 @@ impl BacnetServerRuntimeDispatcher {
         let registry = store.shared_registry();
         let registry_for_resolve = Arc::clone(&registry);
         let store_guard = Arc::clone(&store);
-        let now_for_resolve = Arc::new(now_ms);
-        let clock_for_resolve = Arc::clone(&now_for_resolve);
-        let dispatcher = Self::new(
+        let clock = Arc::new(now_ms);
+        let clock_for_resolve = Arc::clone(&clock);
+        let clock_for_peer_authorization = Arc::clone(&clock);
+        let mut dispatcher = Self::new(
             device,
-            move |request, binding| {
-                let _store_lock_lifetime = &store_guard;
-                let now = clock_for_resolve();
-                let guard = registry_for_resolve
-                    .read()
-                    .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
-                guard
-                    .resolve_from_binding(request, binding, now)
-                    .map_err(|error| format!("bacnet_peer_resolve:{error:?}"))
-            },
+            |_request, _binding| Err("bacnet_peer_resolver_not_initialized".to_owned()),
             |_principal, _request| Ok(()),
             |_request| Err("bacnet_server_write_authority_not_configured".to_owned()),
             |_device, _events| Err("bacnet_server_durable_commit_not_configured".to_owned()),
-        );
-        dispatcher.with_station_peer_registry(registry, move || now_for_resolve())
+        )
+        .with_station_peer_registry(registry, move || clock_for_peer_authorization());
+        // Keep the durable Store (and its exclusive process lock) alive inside
+        // a callback that is not replaced by with_station_peer_registry().
+        dispatcher.resolve_principal = Box::new(move |request, binding| {
+            let _store_lock_lifetime = &store_guard;
+            let now = clock_for_resolve();
+            let guard = registry_for_resolve
+                .read()
+                .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
+            guard
+                .resolve_from_binding(request, binding, now)
+                .map_err(|error| format!("bacnet_peer_resolve:{error:?}"))
+        });
+        dispatcher
     }
 
     /// Construct a BACnet Server dispatcher that permits only registry-scoped
