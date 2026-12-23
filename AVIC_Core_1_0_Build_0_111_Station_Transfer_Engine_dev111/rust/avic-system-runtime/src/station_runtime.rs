@@ -1817,7 +1817,9 @@ impl StationRuntime {
                     // authenticated outer Station Control RPC deadline.
                     server_request.deadline_budget_ms = clamp_bacnet_server_deadline_budget_ms(
                         server_request.deadline_budget_ms,
-                        rpc_request.deadline_monotonic_ns,
+                        rpc_request
+                            .deadline_monotonic_ns
+                            .min(request.deadline_monotonic_ns),
                         now_monotonic_ns,
                     );
                     let context = self
