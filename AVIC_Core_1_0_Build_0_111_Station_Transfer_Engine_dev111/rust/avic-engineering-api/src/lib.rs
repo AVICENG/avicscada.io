@@ -3643,6 +3643,7 @@ struct StationHistorySampleRecord {
     station_generation: u64,
     point_generation: u64,
     point_sequence: u64,
+    publication_event_id: u64,
     quality: String,
     value: serde_json::Value,
     source_timestamp_ns: Option<u64>,
@@ -3664,6 +3665,7 @@ struct StationHistorySampleWriter {
     file: File,
     identity: (String, String, String, String, String),
     last_sample: Option<(u64, u64)>,
+    last_publication_event_id: u64,
     file_bytes: u64,
 }
 
@@ -3740,6 +3742,7 @@ impl StationHistorySampleWriter {
         file.seek(SeekFrom::Start(0))?;
         file.read_to_string(&mut contents)?;
         let mut last_sample = None;
+        let mut last_publication_event_id = 0;
         for (index, line) in contents.lines().enumerate() {
             let envelope: StationHistorySampleEnvelope =
                 serde_json::from_str(line).map_err(|_| {
@@ -3782,15 +3785,23 @@ impl StationHistorySampleWriter {
                 ));
             }
             last_sample = Some((record.station_generation, record.point_sequence));
+            if record.publication_event_id == 0 || record.publication_event_id <= last_publication_event_id {
+                let _ = FileExt::unlock(&file);
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History publication cursor is not monotonic"));
+            }
+            last_publication_event_id = record.publication_event_id;
         }
         file.seek(SeekFrom::End(0))?;
         Ok(Self {
             file,
             identity,
             last_sample,
+            last_publication_event_id,
             file_bytes,
         })
     }
+
+    fn last_publication_event_id(&self) -> u64 { self.last_publication_event_id }
 
     fn append(&mut self, record: StationHistorySampleRecord) -> io::Result<bool> {
         if (
@@ -3808,6 +3819,8 @@ impl StationHistorySampleWriter {
         ) || record.station_generation == 0
             || record.point_generation != record.station_generation
             || record.point_sequence == 0
+            || record.publication_event_id == 0
+            || record.publication_event_id <= self.last_publication_event_id
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -3849,6 +3862,7 @@ impl StationHistorySampleWriter {
         self.file.sync_all()?;
         self.file_bytes = next_size;
         self.last_sample = Some((record.station_generation, record.point_sequence));
+        self.last_publication_event_id = record.publication_event_id;
         Ok(true)
     }
 }
@@ -3882,8 +3896,9 @@ fn start_station_history_collector(
     let active_collectors = state.history_collectors.clone();
     tokio::spawn(async move {
         let mut writer: Option<StationHistorySampleWriter> = None;
-        // Runtime event IDs are restart-scoped; the Runtime seeds them from wall-clock
-        // time so a replacement owner does not reuse the previous cursor.
+        // The archive stores the last successfully synced Runtime event ID.
+        // Recover it before reading the WAL so an API restart resumes after the
+        // last durable sample rather than replaying the entire Station history.
         let mut event_cursor = 0u64;
         loop {
             let station_id = key.station_id.clone();
@@ -3918,6 +3933,25 @@ fn start_station_history_collector(
                 time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
                 continue;
             }
+            if writer.is_none() {
+                let identity = (
+                    key.project_id.clone(),
+                    key.application_id.clone(),
+                    key.station_id.clone(),
+                    history_id.clone(),
+                    descriptor.point_id.clone(),
+                );
+                match StationHistorySampleWriter::open(&archive_path, identity) {
+                    Ok(opened) => {
+                        event_cursor = event_cursor.max(opened.last_publication_event_id());
+                        writer = Some(opened);
+                    }
+                    Err(_) => {
+                        time::sleep(STATION_HISTORY_EVENT_RETRY_INTERVAL).await;
+                        continue;
+                    }
+                }
+            }
             let client = runtime_entry.client;
             let publications = task::spawn_blocking(move || {
                 client.point_publications_since(event_cursor, 4096, Duration::from_secs(2))
@@ -3951,23 +3985,6 @@ fn start_station_history_collector(
                     processed_cursor = event.event_id;
                     continue;
                 }
-                if writer.is_none() {
-                    let identity = (
-                        key.project_id.clone(),
-                        key.application_id.clone(),
-                        key.station_id.clone(),
-                        history_id.clone(),
-                        descriptor.point_id.clone(),
-                    );
-                    match StationHistorySampleWriter::open(&archive_path, identity) {
-                        Ok(opened) => writer = Some(opened),
-                        Err(_) => {
-                            writer = None;
-                            batch_complete = false;
-                            break;
-                        }
-                    }
-                }
                 let quality = match point.quality {
                     PointQuality::Good => "good",
                     PointQuality::Uncertain => "uncertain",
@@ -3983,6 +4000,7 @@ fn start_station_history_collector(
                     station_generation: descriptor.generation,
                     point_generation: point.generation,
                     point_sequence: point.sequence,
+                    publication_event_id: event.event_id,
                     quality: quality.to_owned(),
                     value: point.value,
                     source_timestamp_ns: point.source_timestamp_ns,
