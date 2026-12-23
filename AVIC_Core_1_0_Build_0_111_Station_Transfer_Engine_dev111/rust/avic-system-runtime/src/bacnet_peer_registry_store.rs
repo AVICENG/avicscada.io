@@ -161,7 +161,23 @@ impl BacnetPeerRegistryStore {
         let lock_path = path.with_extension("peer-registry.lock");
         let lock = lock_file(&lock_path)?;
         let registry = if path.exists() {
-            let file = OpenOptions::new().read(true).open(&path).map_err(|e| ioerr("open_snapshot", e))?;
+            let path_metadata = fs::symlink_metadata(&path).map_err(|e| ioerr("inspect_snapshot_path", e))?;
+            if path_metadata.file_type().is_symlink() || !path_metadata.is_file() {
+                return Err(BacnetPeerRegistryStoreError::NotRegularFile);
+            }
+            let mut snapshot_options = OpenOptions::new();
+            snapshot_options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                snapshot_options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                snapshot_options.custom_flags(0x0020_0000);
+            }
+            let file = snapshot_options.open(&path).map_err(|e| ioerr("open_snapshot", e))?;
             if !file.metadata().map_err(|e| ioerr("snapshot_metadata", e))?.is_file() {
                 return Err(BacnetPeerRegistryStoreError::NotRegularFile);
             }
@@ -213,6 +229,11 @@ impl BacnetPeerRegistryStore {
         {
             use std::os::windows::fs::OpenOptionsExt;
             options.custom_flags(0x0020_0000);
+        }
+        if let Ok(metadata) = fs::symlink_metadata(&temp) {
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                return Err(BacnetPeerRegistryStoreError::NotRegularFile);
+            }
         }
         let mut file = options.open(&temp).map_err(|e| ioerr("create_temp", e))?;
         file.write_all(&bytes).and_then(|_| file.sync_all()).map_err(|e| ioerr("write_sync_temp", e))?;
