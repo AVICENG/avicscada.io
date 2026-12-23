@@ -176,10 +176,15 @@ impl StationRuntimeNode {
         // not only the BACnet/COV-specialized entrypoint. The socket path is
         // trusted Host configuration and never comes from Worker/API payloads.
         if !runtime.has_durable_point_publication_journal() {
-            let publication_journal_path = config.socket_path.with_extension("point-publications.wal");
-            runtime.attach_point_publication_journal(&publication_journal_path).map_err(|error| {
-                io::Error::other(format!("Station Point History WAL initialization failed: {error:?}"))
-            })?;
+            let publication_journal_path =
+                config.socket_path.with_extension("point-publications.wal");
+            runtime
+                .attach_point_publication_journal(&publication_journal_path)
+                .map_err(|error| {
+                    io::Error::other(format!(
+                        "Station Point History WAL initialization failed: {error:?}"
+                    ))
+                })?;
         }
         let server = crate::station_control_uds::StationControlUdsServer::bind(config)?;
         Self::start_endpoint(
@@ -537,7 +542,9 @@ mod linux_tests {
         let runtime = test_runtime();
         let node =
             StationRuntimeNode::start_uds(runtime, StationMonotonicClock::new(), config).unwrap();
-        assert!(directory.join("station-control.point-publications.wal").exists());
+        assert!(directory
+            .join("station-control.point-publications.wal")
+            .exists());
         node.shutdown().unwrap();
         assert!(!directory.join("station-control.sock").exists());
         std::fs::remove_dir_all(directory).unwrap();
