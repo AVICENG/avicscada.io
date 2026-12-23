@@ -4064,6 +4064,39 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_rpm_reject_nine_disables_only_the_station_device() {
+        let mut runtime = StationRuntime::new("rpm-device-scope", 1).unwrap();
+        runtime.start().unwrap();
+        let first = runtime.bacnet_rpm_capability(1001, 1_476).unwrap();
+        assert!(first.enabled);
+        assert_eq!(first.max_apdu, 1_476);
+        assert_eq!(
+            runtime.record_bacnet_rpm_reject(1001, NiagaraRpmReject::UnrecognizedService).unwrap(),
+            NiagaraRpmRecovery::UseReadPropertyFallback
+        );
+        assert!(!runtime.bacnet_rpm_capability(1001, 1_476).unwrap().enabled);
+        assert!(runtime.bacnet_rpm_capability(1002, 1_476).unwrap().enabled);
+    }
+
+    #[test]
+    fn bacnet_rpm_reject_one_reduces_station_device_apdu_by_five_until_fallback() {
+        let mut runtime = StationRuntime::new("rpm-apdu-adaptation", 1).unwrap();
+        runtime.start().unwrap();
+        assert_eq!(runtime.bacnet_rpm_capability(1001, 480).unwrap().max_apdu, 480);
+        assert_eq!(
+            runtime.record_bacnet_rpm_reject(1001, NiagaraRpmReject::BufferOverflow).unwrap(),
+            NiagaraRpmRecovery::ReduceApduAndRetry
+        );
+        assert_eq!(runtime.bacnet_rpm_capability(1001, 1_476).unwrap().max_apdu, 475);
+        for _ in 0..85 {
+            runtime.record_bacnet_rpm_reject(1001, NiagaraRpmReject::BufferOverflow).unwrap();
+        }
+        let capability = runtime.bacnet_rpm_capability(1001, 1_476).unwrap();
+        assert_eq!(capability.max_apdu, 50);
+        assert!(!capability.enabled);
+    }
+
+    #[test]
     fn station_runtime_rejects_mixed_device_poll_list() {
         let mut runtime = StationRuntime::new("station-a", 3).unwrap();
         let mut invalid = bacnet_poll_list(1001, "point-a");
