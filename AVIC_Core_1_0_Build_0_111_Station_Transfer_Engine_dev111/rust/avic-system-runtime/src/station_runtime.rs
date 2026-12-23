@@ -903,10 +903,13 @@ impl StationRuntime {
         if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
-        self.point_publication_store.as_mut()
-            .ok_or(RuntimeCommandLedgerError::NotConfigured)?
-            .acknowledge_consumer(consumer_id, event_id)
-            .map_err(|_| RuntimeCommandLedgerError::NotConfigured)
+        let store = self.point_publication_store.as_mut()
+            .ok_or(RuntimeCommandLedgerError::NotConfigured)?;
+        store.acknowledge_consumer(consumer_id, event_id)
+            .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+        store.compact_acknowledged()
+            .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+        Ok(())
     }
 
     pub fn minimum_point_publication_consumer_ack(&self) -> Option<u64> {
