@@ -1834,8 +1834,9 @@ static json_t *do_who_has(json_t *payload, const char **kind)
         (low_missing != high_missing) ||
         (!low_missing && !has_range) ||
         (has_range && (json_integer_value(low_value) < 0 ||
+            json_integer_value(low_value) >= BACNET_MAX_INSTANCE ||
             json_integer_value(high_value) < json_integer_value(low_value) ||
-            json_integer_value(high_value) > BACNET_MAX_INSTANCE)) ||
+            json_integer_value(high_value) >= BACNET_MAX_INSTANCE)) ||
         json_integer_value(window_value) < 100 ||
         json_integer_value(window_value) > 30000) {
         *kind = "who_has_error";
