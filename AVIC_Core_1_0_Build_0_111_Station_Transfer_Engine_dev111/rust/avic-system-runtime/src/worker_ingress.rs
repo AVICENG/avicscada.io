@@ -13,7 +13,7 @@ use crate::station_runtime::{PointPublishError, PointValue, StationRuntime};
 use std::collections::BTreeSet;
 use std::collections::{BTreeMap, VecDeque};
 
-const ENVELOPE_OVERHEAD_BYTES: usize = 96;
+const ENVELOPE_OVERHEAD_BYTES: usize = 104;
 const MAX_WORKERS: usize = 256;
 const MAX_LANE_ITEMS: usize = 65_536;
 const MAX_LANE_BYTES: usize = 64 * 1024 * 1024;
