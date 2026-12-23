@@ -460,16 +460,6 @@ mod tests {
             &[0x22; 32],
         )
         .unwrap();
-        service
-            .client()
-            .register_session_key(
-                key.clone(),
-                context.clone(),
-                capability_digest,
-                Duration::from_secs(2),
-            )
-            .unwrap();
-
         let now_ns = clock.now_ns();
         let request = StationControlRpcRequest {
             version: STATION_CONTROL_RPC_VERSION,
@@ -501,6 +491,23 @@ mod tests {
             payload: request.encode().unwrap(),
         };
         let frame = envelope.encode_authenticated(&key).unwrap();
+        let reply_key = derive_session_key(
+            "rpc-test-key",
+            &[0x33; 32],
+            &context,
+            &[0x11; 32],
+            &[0x22; 32],
+        )
+        .unwrap();
+        service
+            .client()
+            .register_session_key(
+                key,
+                context.clone(),
+                capability_digest,
+                Duration::from_secs(2),
+            )
+            .unwrap();
         let (outcome, reply_frame) = service
             .client()
             .submit_frame(frame, Duration::from_secs(2))
@@ -509,7 +516,7 @@ mod tests {
 
         let reply = ControlEnvelope::decode_authenticated(
             &reply_frame,
-            &key,
+            &reply_key,
             clock.now_ns(),
         )
         .unwrap();
