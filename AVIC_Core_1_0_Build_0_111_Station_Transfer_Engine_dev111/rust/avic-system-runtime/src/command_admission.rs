@@ -503,8 +503,7 @@ mod tests {
         assert!(!contract.interlocks_permissive);
 
         let stale_contract =
-            point_contract_from_station(&point, true, 9, 70_000, 100_000, 20_000, true)
-                .unwrap();
+            point_contract_from_station(&point, true, 9, 70_000, 100_000, 20_000, true).unwrap();
         assert!(!stale_contract.fresh);
 
         // A stale Station observation must be rejected by the real BACnet
