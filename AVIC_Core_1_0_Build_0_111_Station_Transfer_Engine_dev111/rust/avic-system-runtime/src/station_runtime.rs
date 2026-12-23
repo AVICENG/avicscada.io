@@ -808,9 +808,13 @@ impl StationRuntime {
             recovered_events.push_back(PointPublicationEvent { event_id: payload.event_id, point_id: payload.point_id, point });
         }
         self.point_publication_sequence = self.point_publication_sequence.max(recovered_last_event_id);
-        self.point_publication_start_cursor = recovered_events.front()
-            .map(|event| event.event_id.saturating_sub(1))
-            .unwrap_or(self.point_publication_sequence);
+        // A recovered WAL is the source of truth: cursor zero must replay from
+        // its first retained record, including records older than the RAM tail.
+        self.point_publication_start_cursor = if recovered_last_event_id == 0 {
+            self.point_publication_sequence
+        } else {
+            0
+        };
         self.point_publications = recovered_events;
         self.point_publication_store = Some(publication_store);
         self.bacnet_priority_store = Some(priority_store);
