@@ -652,6 +652,50 @@ impl IdentityStore {
         Ok(Some(user_id))
     }
 
+    /// Validate a bearer token without changing idle expiry or writing the identity database.
+    /// Runtime command admission uses this read-only form so it cannot invent or
+    /// extend the Core login policy's idle timeout.
+    pub fn validate_session_read_only(
+        &self,
+        token: &str,
+        now_unix: u64,
+    ) -> Result<Option<String>, IdentityStoreError> {
+        if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Ok(None);
+        }
+        let token_sha256 = hex_encode(&Sha256::digest(token.as_bytes()));
+        let _lock = StoreLock::acquire(&self.path)?;
+        let database = self.load_unlocked()?;
+        let user_id = database.sessions.values().find_map(|session| {
+            let equal = session
+                .token_sha256
+                .as_bytes()
+                .ct_eq(token_sha256.as_bytes());
+            bool::from(equal).then(|| session.user_id.clone())
+        });
+        let Some(user_id) = user_id else {
+            return Ok(None);
+        };
+        let session = database.sessions.values().find(|session| session.user_id == user_id && {
+            let equal = session.token_sha256.as_bytes().ct_eq(token_sha256.as_bytes());
+            bool::from(equal)
+        }).ok_or(IdentityStoreError::Corrupt("matched session disappeared"))?;
+        if session.revoked_at_unix.is_some()
+            || session.idle_expires_at_unix <= now_unix
+            || session.absolute_expires_at_unix <= now_unix
+        {
+            return Ok(None);
+        }
+        let user = database
+            .users
+            .get(&user_id)
+            .ok_or(IdentityStoreError::Corrupt("session user missing"))?;
+        if !user.enabled {
+            return Ok(None);
+        }
+        Ok(Some(user_id))
+    }
+
     pub fn revoke_session(&self, token: &str, now_unix: u64) -> Result<bool, IdentityStoreError> {
         if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Ok(false);
