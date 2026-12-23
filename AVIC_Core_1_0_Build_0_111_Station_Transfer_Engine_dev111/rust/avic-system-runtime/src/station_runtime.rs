@@ -1579,10 +1579,9 @@ impl StationRuntime {
                 RuntimeControlOutcome::BindingRevoked
             }
             ControlMessageType::StationRpcRequest => {
-                let request = crate::station_control_rpc::StationControlRpcRequest::decode(
-                    &envelope.payload,
-                )
-                .map_err(|_| RuntimeControlError::InvalidPayload)?;
+                let request =
+                    crate::station_control_rpc::StationControlRpcRequest::decode(&envelope.payload)
+                        .map_err(|_| RuntimeControlError::InvalidPayload)?;
                 let context = self
                     .control_session_keys
                     .get(session_id)
@@ -1731,19 +1730,20 @@ impl StationRuntime {
             .map_err(|_| RuntimeControlError::InvalidSessionContext)?;
         message_id.copy_from_slice(&nonce[..16]);
         let response_payload = if request.message_type == ControlMessageType::StationRpcRequest {
-            let rpc_request = crate::station_control_rpc::StationControlRpcRequest::decode(
-                &request.payload,
-            )
-            .map_err(|_| RuntimeControlError::InvalidPayload)?;
+            let rpc_request =
+                crate::station_control_rpc::StationControlRpcRequest::decode(&request.payload)
+                    .map_err(|_| RuntimeControlError::InvalidPayload)?;
             let (status, error_code, body) = match rpc_request.operation {
                 crate::station_control_rpc::StationControlRpcOperation::RuntimeIdentity => {
                     if !rpc_request.body.is_empty() {
                         return Err(RuntimeControlError::InvalidPayload);
                     }
                     let identity = crate::station_control_rpc::StationControlRuntimeIdentity {
-                        schema_version: crate::station_control_service::STATION_RUNTIME_IDENTITY_SCHEMA,
+                        schema_version:
+                            crate::station_control_service::STATION_RUNTIME_IDENTITY_SCHEMA,
                         runtime_version: env!("CARGO_PKG_VERSION").to_owned(),
-                        runtime_api_major: crate::station_control_service::STATION_RUNTIME_API_MAJOR,
+                        runtime_api_major:
+                            crate::station_control_service::STATION_RUNTIME_API_MAJOR,
                         control_protocol_version: CONTROL_PROTOCOL_VERSION,
                         station_id: self.station_id.clone(),
                         generation: self.generation,
@@ -1756,7 +1756,11 @@ impl StationRuntime {
                     if body.len() > crate::station_control_rpc::MAX_STATION_CONTROL_RPC_BODY_BYTES {
                         return Err(RuntimeControlError::InvalidPayload);
                     }
-                    (crate::station_control_rpc::StationControlRpcStatus::Ok, None, body)
+                    (
+                        crate::station_control_rpc::StationControlRpcStatus::Ok,
+                        None,
+                        body,
+                    )
                 }
                 _ => (
                     crate::station_control_rpc::StationControlRpcStatus::Unsupported,
