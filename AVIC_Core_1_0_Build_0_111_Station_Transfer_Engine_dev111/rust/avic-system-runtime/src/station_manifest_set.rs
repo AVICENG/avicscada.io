@@ -733,6 +733,7 @@ mod tests {
                 "bacnet-1",
                 "manifest-a",
                 changed_digest.as_str(),
+                "worker:bacnet-1",
                 points.as_slice(),
             )],
             1,
