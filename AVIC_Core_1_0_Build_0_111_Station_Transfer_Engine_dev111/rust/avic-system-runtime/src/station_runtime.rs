@@ -1804,6 +1804,15 @@ impl StationRuntime {
                     server_request
                         .validate()
                         .map_err(|_| RuntimeControlError::InvalidPayload)?;
+                    // The inner BACnet service budget must never outlive the
+                    // authenticated outer Station Control RPC deadline.
+                    let remaining_budget_ms = rpc_request
+                        .deadline_monotonic_ns
+                        .saturating_sub(now_monotonic_ns)
+                        / 1_000_000;
+                    server_request.deadline_budget_ms = server_request
+                        .deadline_budget_ms
+                        .min(u32::try_from(remaining_budget_ms).unwrap_or(u32::MAX));
                     let context = self
                         .control_session_keys
                         .get(session_id)
@@ -1817,11 +1826,14 @@ impl StationRuntime {
                     {
                         return Err(RuntimeControlError::InvalidSessionContext);
                     }
-                    let binding = self
-                        .active_worker_ingress_binding(
-                            &context.worker_id,
-                            now_monotonic_ns / 1_000_000,
-                        )
+                    let binding = (server_request.deadline_budget_ms != 0)
+                        .then(|| {
+                            self.active_worker_ingress_binding(
+                                &context.worker_id,
+                                now_monotonic_ns / 1_000_000,
+                            )
+                        })
+                        .flatten()
                         .filter(|binding| {
                             binding.session_id() == context.session_id
                                 && binding.worker_id() == context.worker_id
