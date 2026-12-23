@@ -114,12 +114,21 @@ impl StationRuntimeBootstrap {
         &self,
         signed: &SignedStationDeploymentEnvelope,
     ) -> Result<(), StationRuntimeBootstrapError> {
-        self.validate_reference_catalog(signed.envelope.payload.worker_manifest_count)
+        let payload = &signed.envelope.payload;
+        self.validate_reference_catalog(
+            payload.worker_manifest_count,
+            &payload.installation_id,
+            &payload.project_id,
+            &payload.station_id,
+        )
     }
 
     fn validate_reference_catalog(
         &self,
         expected_manifest_count: usize,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
     ) -> Result<(), StationRuntimeBootstrapError> {
         if self.schema_version != STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION {
             return Err(StationRuntimeBootstrapError::UnsupportedSchema);
@@ -139,9 +148,9 @@ impl StationRuntimeBootstrap {
         let mut manifest_ids = BTreeSet::new();
         for reference in &self.manifests {
             let scope = WorkerScope {
-                installation_id: "bootstrap-installation".to_owned(),
-                project_id: "bootstrap-project".to_owned(),
-                station_id: "bootstrap-station".to_owned(),
+                installation_id: installation_id.to_owned(),
+                project_id: project_id.to_owned(),
+                station_id: station_id.to_owned(),
                 driver_instance_id: reference.driver_instance_id.clone(),
                 worker_id: reference.worker_id.clone(),
             };
@@ -208,11 +217,11 @@ mod tests {
             manifests: Vec::new(),
         };
         assert_eq!(
-            empty.validate_reference_catalog(0),
+            empty.validate_reference_catalog(0, "install", "project", "station"),
             Err(StationRuntimeBootstrapError::EmptyManifestSet)
         );
         assert_eq!(
-            bootstrap(reference()).validate_reference_catalog(2),
+            bootstrap(reference()).validate_reference_catalog(2, "install", "project", "station"),
             Err(StationRuntimeBootstrapError::ManifestCountMismatch)
         );
     }
@@ -222,7 +231,7 @@ mod tests {
         let mut entry = reference();
         entry.manifest_sha256 = "A".repeat(64);
         assert_eq!(
-            bootstrap(entry).validate_reference_catalog(1),
+            bootstrap(entry).validate_reference_catalog(1, "install", "project", "station"),
             Err(StationRuntimeBootstrapError::InvalidManifestDigest)
         );
     }
@@ -234,7 +243,7 @@ mod tests {
         let mut duplicate_driver = bootstrap(reference());
         duplicate_driver.manifests.push(entry.clone());
         assert_eq!(
-            duplicate_driver.validate_reference_catalog(2),
+            duplicate_driver.validate_reference_catalog(2, "install", "project", "station"),
             Err(StationRuntimeBootstrapError::DuplicateDriverInstance)
         );
 
@@ -243,7 +252,7 @@ mod tests {
         let mut duplicate_worker = bootstrap(reference());
         duplicate_worker.manifests.push(second);
         assert_eq!(
-            duplicate_worker.validate_reference_catalog(2),
+            duplicate_worker.validate_reference_catalog(2, "install", "project", "station"),
             Err(StationRuntimeBootstrapError::DuplicateWorker)
         );
     }
