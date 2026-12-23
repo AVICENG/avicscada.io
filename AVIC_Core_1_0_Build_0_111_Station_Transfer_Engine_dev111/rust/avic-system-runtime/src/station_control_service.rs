@@ -3241,6 +3241,48 @@ mod tests {
     }
 
     #[test]
+    fn one_shot_transport_session_key_can_be_released_and_registered_again() {
+        let context = context();
+        let capability_digest = [0x55; 32];
+        let runtime =
+            StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        let service =
+            StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
+        let client = service.client();
+
+        client
+            .register_session_key(
+                key(&context),
+                context.clone(),
+                capability_digest,
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        client
+            .unregister_session_key(context.session_id.clone(), Duration::from_secs(2))
+            .unwrap();
+
+        // A fresh mutually authenticated transport connection may reuse the
+        // Worker session identity only after the prior transport key is gone.
+        client
+            .register_session_key(
+                key(&context),
+                context.clone(),
+                capability_digest,
+                Duration::from_secs(2),
+            )
+            .unwrap();
+        client
+            .unregister_session_key(context.session_id.clone(), Duration::from_secs(2))
+            .unwrap();
+        assert!(client
+            .unregister_session_key(context.session_id, Duration::from_secs(2))
+            .is_err());
+
+        service.shutdown().unwrap();
+    }
+
+    #[test]
     fn dedicated_runtime_owner_applies_control_and_returns_signed_reply() {
         let context = context();
         let signing_key = key(&context);
