@@ -316,7 +316,7 @@ fn point_owner_transfer_is_atomic_audited_and_durable() {
  let d=tempdir().unwrap();let p=d.path().join("authority.wal");let (old,new);
  {
   let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let epoch=s.fencing_epoch();s.grant(lease(epoch),1, |_|Ok(())).unwrap();
-  old=PointCommandOwner{point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch};
+  old=PointCommandOwner{point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into()};
   s.acquire_owner(old.clone(),2, |_|Ok(())).unwrap();new=PointCommandOwner{command_id:"cmd2".into(),..old.clone()};
   assert_eq!(s.transfer_owner(&old,new.clone(),3, |_,_|Err(())),Err(AuthorityError::AuditRejected));assert_eq!(s.owner("pt1"),Some(&old));
   let stale=PointCommandOwner{command_id:"stale".into(),..old.clone()};
@@ -337,7 +337,7 @@ fn point_owner_release_is_command_scoped_audited_and_durable() {
   s.grant(lease(epoch),1, |_|Ok(())).unwrap();
   owner=PointCommandOwner{
    point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),
-   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into(),
+   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into(),operation:"write".into(),
   };
   s.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
   let competing=PointCommandOwner{command_id:"cmd2".into(),..owner.clone()};
@@ -390,7 +390,7 @@ fn relinquish_owner_does_not_require_current_priority_delegation() {
   store.grant(l,1, |_|Ok(())).unwrap();
   let owner=PointCommandOwner{
    point_id:"pt1".into(),command_id:"release-cmd".into(),lease_id:"l1".into(),
-   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,
+   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"relinquish".into(),
   };
   store.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
   assert_eq!(store.owner("pt1"),Some(&owner));
