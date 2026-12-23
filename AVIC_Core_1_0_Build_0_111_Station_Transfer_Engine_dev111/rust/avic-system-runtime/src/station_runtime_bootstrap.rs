@@ -477,3 +477,85 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod runtime_build_tests {
+    use super::*;
+    use avic_engineering_core::{
+        compile_graph, standard_logic_block_registry, FbdGraph,
+        transactional_engineering_store::CompiledStationApplication,
+    };
+
+    fn verified_deployment() -> VerifiedStationRuntimeDeployment {
+        let registry = standard_logic_block_registry().unwrap();
+        let ir = compile_graph(&registry, &FbdGraph::default()).unwrap();
+        let compiled = CompiledStationApplication {
+            snapshot_generation: "snapshot-1".into(),
+            project_id: "project-a".into(),
+            project_revision: 1,
+            application_id: "application-a".into(),
+            application_revision: 1,
+            station_id: "station-a".into(),
+            station_revision: 1,
+            station_document_revision: 1,
+            binding_document_revision: 1,
+            bindings: Vec::new(),
+            ir,
+        };
+        let artifact = StationArtifactDraft::from_compiled_station(&compiled, 7).unwrap();
+        let points: Vec<String> = Vec::new();
+        let manifest_hash = "a".repeat(64);
+        let identity = StationDeploymentIdentity::from_verified_manifest_set(
+            "installation-a",
+            "project-a",
+            "station-a",
+            7,
+            [(
+                "driver-a",
+                "manifest-a",
+                manifest_hash.as_str(),
+                points.as_slice(),
+            )],
+            1,
+            0,
+        )
+        .with_verified_station_artifact_id(&artifact.artifact_id)
+        .unwrap();
+        VerifiedStationRuntimeDeployment {
+            identity,
+            station_artifact: artifact,
+        }
+    }
+
+    #[test]
+    fn verified_artifact_builds_prepared_station_runtime_with_fbd_schedule() {
+        let deployment = verified_deployment();
+        let runtime = deployment
+            .build_station_runtime(
+                Duration::from_millis(100),
+                Instant::now() + Duration::from_millis(100),
+                Duration::from_millis(10),
+            )
+            .unwrap();
+
+        assert_eq!(runtime.deployment_identity().unwrap().station_id(), "station-a");
+        assert_eq!(runtime.deployment_identity().unwrap().generation(), 7);
+        assert!(runtime.next_fbd_deadline().is_some());
+    }
+
+    #[test]
+    fn runtime_builder_rejects_artifact_payload_changed_after_verification() {
+        let mut deployment = verified_deployment();
+        deployment.station_artifact.payload.station_revision += 1;
+
+        assert_eq!(
+            deployment.build_station_runtime(
+                Duration::from_millis(100),
+                Instant::now() + Duration::from_millis(100),
+                Duration::from_millis(10),
+            ),
+            Err(StationRuntimeBootstrapError::ArtifactDigestInvalid),
+        );
+    }
+}
+
