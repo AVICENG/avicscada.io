@@ -452,7 +452,7 @@ fn connection_worker(
                     stream: &mut stream,
                     deadline,
                 };
-                let result = serve_authenticated_control_stream_until(
+                let _result = serve_authenticated_control_stream_until(
                     &mut io,
                     &client,
                     credentials.as_ref(),
@@ -460,7 +460,7 @@ fn connection_worker(
                     deadline,
                 );
                 #[cfg(test)]
-                if let Err(error) = result {
+                if let Err(error) = _result {
                     eprintln!("Station UDS test connection rejected: {error:?}");
                 }
             }
