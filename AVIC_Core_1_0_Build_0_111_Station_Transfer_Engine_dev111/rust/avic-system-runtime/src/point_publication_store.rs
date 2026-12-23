@@ -38,6 +38,11 @@ struct Record<T> {
     payload: PointPublicationWalPayload<T>,
     checksum: String,
 }
+#[derive(Serialize)]
+struct RecordRef<'a, T> {
+    payload: &'a PointPublicationWalPayload<T>,
+    checksum: String,
+}
 #[derive(Debug)]
 pub enum PointPublicationStoreError {
     InvalidConfiguration,
@@ -577,7 +582,7 @@ impl PointPublicationJournalStore {
         if self.poisoned { return Err(PointPublicationStoreError::Poisoned); }
         if payload.event_id <= self.last_event_id || payload.point_id.is_empty() { return Err(PointPublicationStoreError::SequenceMismatch); }
         if self.record_count >= MAX_RECORDS { return Err(PointPublicationStoreError::LimitExceeded); }
-        let record = Record { payload, checksum: checksum(payload)? };
+        let record = RecordRef { payload, checksum: checksum(payload)? };
         let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
         if bytes.len() > MAX_RECORD_BYTES { return Err(PointPublicationStoreError::LimitExceeded); }
         bytes.push(b'\n');
