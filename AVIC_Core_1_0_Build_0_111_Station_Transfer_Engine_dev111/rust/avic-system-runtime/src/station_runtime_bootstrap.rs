@@ -13,6 +13,8 @@ use crate::station_deployment_envelope::SignedStationDeploymentEnvelope;
 use crate::station_manifest_set::{
     StationDeploymentScope, StationManifestSetError, VerifiedStationManifestSet,
 };
+use crate::station_deployment_identity::StationDeploymentIdentity;
+use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,12 +72,60 @@ pub enum StationRuntimeBootstrapError {
     DuplicateDriverInstance,
     DuplicateManifest,
     ArtifactPointBindingUnresolved(String),
+    DeploymentIdentityMissing,
     DeploymentSignatureInvalid,
     ManifestResolveFailed(&'static str),
     ManifestSet(StationManifestSetError),
 }
 
+/// A deployment payload that crossed the Station trust boundary.
+///
+/// The identity is sealed against the signed Worker-manifest set and exact
+/// Station Artifact. Keeping the Artifact beside that identity prevents a
+/// runtime constructor from accidentally pairing a trusted identity with an
+/// unrelated or merely caller-supplied FBD graph.
+#[derive(Clone, Debug)]
+pub struct VerifiedStationRuntimeDeployment {
+    identity: StationDeploymentIdentity,
+    station_artifact: StationArtifactDraft,
+}
+
+impl VerifiedStationRuntimeDeployment {
+    pub fn identity(&self) -> &StationDeploymentIdentity {
+        &self.identity
+    }
+
+    pub fn station_artifact(&self) -> &StationArtifactDraft {
+        &self.station_artifact
+    }
+
+    pub fn into_parts(self) -> (StationDeploymentIdentity, StationArtifactDraft) {
+        (self.identity, self.station_artifact)
+    }
+}
+
 impl StationRuntimeBootstrapBundle {
+    /// Verify the signed deployment and all Worker manifests, then return the
+    /// exact signed FBD Artifact together with the identity sealed to it.
+    /// This is the only supported input pair for the production Runtime
+    /// assembly step; callers must not rebuild either half independently.
+    pub fn resolve_verified_deployment(
+        &self,
+        deployment_keys: &BTreeMap<String, VerifyingKey>,
+        resolver: &dyn TrustedManifestResolver,
+    ) -> Result<VerifiedStationRuntimeDeployment, StationRuntimeBootstrapError> {
+        let manifests = self
+            .resolve_and_seal(deployment_keys, resolver)?;
+        let identity = manifests
+            .deployment_identity()
+            .cloned()
+            .ok_or(StationRuntimeBootstrapError::DeploymentIdentityMissing)?;
+        Ok(VerifiedStationRuntimeDeployment {
+            identity,
+            station_artifact: self.signed_deployment.envelope.payload.station_artifact.clone(),
+        })
+    }
+
     /// Read one bounded bootstrap document. The caller must open the file from
     /// a service-owned, non-symlink configuration directory; this function
     /// enforces the byte limit before parsing and never accepts trailing data.
