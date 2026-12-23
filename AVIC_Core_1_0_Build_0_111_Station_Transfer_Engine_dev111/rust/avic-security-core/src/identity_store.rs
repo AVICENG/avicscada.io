@@ -1549,6 +1549,10 @@ mod tests {
             principal.require_bacnet_lease_authority("install-A", "project-B", "station-A"),
             Err(ScopedAccessDenied::ScopeDenied)
         );
+        assert_eq!(
+            principal.require_bacnet_lease_authority("install-B", "project-A", "station-A"),
+            Err(ScopedAccessDenied::ScopeDenied)
+        );
     }
 
     #[test]
