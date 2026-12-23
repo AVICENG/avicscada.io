@@ -1923,11 +1923,9 @@ impl TransactionalEngineeringStore {
                 "BACnet Server WriteProperty cannot create exported objects".into(),
             ));
         }
-        let mut expected_device_metadata = previous.clone();
-        expected_device_metadata.export_table = candidate.export_table.clone();
-        if expected_device_metadata != *candidate {
+        if candidate.device_instance != previous.device_instance {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server WriteProperty changed device metadata".into(),
+                "BACnet Server WriteProperty cannot change the local Device Instance".into(),
             ));
         }
         let mut expected_target = previous_object.clone();
