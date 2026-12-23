@@ -76,6 +76,16 @@ pub struct StationControlRpcResponse {
 }
 
 
+/// Bounded telemetry for Niagara's adaptive BACnet polling scheduler.
+/// The bucket is encoded as a closed string set so the engineering-core enum
+/// does not need to expose wire-format/serde concerns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationControlRecordPollDuration {
+    pub frequency: String,
+    pub duration_ms: u64,
+}
+
 /// Read-only response projection. It deliberately omits mutable internal Runtime
 /// objects and never serializes a deployment capability or session secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
