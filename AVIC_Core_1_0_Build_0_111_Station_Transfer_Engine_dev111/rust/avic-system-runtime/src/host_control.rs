@@ -701,6 +701,17 @@ pub trait StationRuntimeControlClient: Send + Sync {
     ) -> Result<(), &'static str> {
         Err("station_command_owner_readback_release_not_configured")
     }
+    /// Release only when the trusted Host abort path proves dispatch was never attempted.
+    fn release_command_owner_before_dispatch(
+        &self,
+        _proof: crate::command_authority::PreDispatchOwnerReleaseProof,
+        _audit: Box<dyn FnOnce(
+            &crate::command_authority::PointCommandOwner,
+            &crate::command_authority::PreDispatchOwnerReleaseProof,
+        ) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_command_owner_predispatch_release_not_configured")
+    }
     /// Atomically transfer ownership from the exact current command to a new command.
     fn transfer_command_owner(
         &self,
