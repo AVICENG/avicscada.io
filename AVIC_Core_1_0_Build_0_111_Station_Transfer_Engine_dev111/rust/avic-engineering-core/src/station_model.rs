@@ -1065,7 +1065,10 @@ pub fn validate_station_document(
                 || class.object_instance > 4_194_302
                 || class.ack_required_mask & !0x07 != 0
                 || class.recipients.len() > 256
-                || class.recipients.iter().any(|recipient| recipient.validate().is_err())
+                || class
+                    .recipients
+                    .iter()
+                    .any(|recipient| recipient.validate().is_err())
                 || class.folder_id.as_ref().is_some_and(|id| !valid_id(id))
                 || !notification_class_objects.insert((
                     class.driver_id.as_str(),
@@ -1077,37 +1080,51 @@ pub fn validate_station_document(
                 || serde_json::to_vec(&class.descriptor)
                     .map_or(true, |bytes| bytes.len() > 1_048_576)
             {
-                return Err(StationModelError::InvalidBacnetServerObject(class.id.clone()));
+                return Err(StationModelError::InvalidBacnetServerObject(
+                    class.id.clone(),
+                ));
             }
             let Some((_, driver, device)) = device_index.get(class.device_id.as_str()).copied()
             else {
-                return Err(StationModelError::UnknownPointDevice(class.device_id.clone()));
+                return Err(StationModelError::UnknownPointDevice(
+                    class.device_id.clone(),
+                ));
             };
             if driver.id != class.driver_id
-                || !manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                || !manifests
+                    .get(&(driver.manifest_id.as_str(), driver.manifest_version))
                     .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
                 || bacnet_device_instance_from_protocol_address(&device.protocol_address)
                     != Some(class.device_instance)
                 || !descriptor_object_matches(&class.descriptor, 15, class.object_instance)
             {
-                return Err(StationModelError::InvalidBacnetServerObject(class.id.clone()));
+                return Err(StationModelError::InvalidBacnetServerObject(
+                    class.id.clone(),
+                ));
             }
         }
 
         let mut event_enrollment_objects = BTreeSet::new();
         for enrollment in &station.bacnet_event_enrollments {
-            let event_parameters_valid =
-                serde_json::from_value::<crate::bacnet_server_events::BacnetEventParameters>(
-                    enrollment.event_parameters.clone(),
-                )
-                .is_ok_and(|parameters| parameters.validate_for(enrollment.event_type).is_ok());
-            validate_identity(&mut ids, &enrollment.id, &enrollment.name, enrollment.revision)?;
+            let event_parameters_valid = serde_json::from_value::<
+                crate::bacnet_server_events::BacnetEventParameters,
+            >(enrollment.event_parameters.clone())
+            .is_ok_and(|parameters| parameters.validate_for(enrollment.event_type).is_ok());
+            validate_identity(
+                &mut ids,
+                &enrollment.id,
+                &enrollment.name,
+                enrollment.revision,
+            )?;
             if enrollment.device_instance > 4_194_302
                 || enrollment.object_instance > 4_194_302
                 || enrollment.monitored_object.instance > 4_194_302
                 || enrollment.event_enable_mask & !0x07 != 0
                 || !event_parameters_valid
-                || enrollment.folder_id.as_ref().is_some_and(|id| !valid_id(id))
+                || enrollment
+                    .folder_id
+                    .as_ref()
+                    .is_some_and(|id| !valid_id(id))
                 || enrollment.notification_class_instance > 4_194_302
                 || !event_enrollment_objects.insert((
                     enrollment.driver_id.as_str(),
@@ -1125,14 +1142,20 @@ pub fn validate_station_document(
                         && class.object_instance == enrollment.notification_class_instance
                 })
             {
-                return Err(StationModelError::InvalidBacnetServerObject(enrollment.id.clone()));
+                return Err(StationModelError::InvalidBacnetServerObject(
+                    enrollment.id.clone(),
+                ));
             }
-            let Some((_, driver, device)) = device_index.get(enrollment.device_id.as_str()).copied()
+            let Some((_, driver, device)) =
+                device_index.get(enrollment.device_id.as_str()).copied()
             else {
-                return Err(StationModelError::UnknownPointDevice(enrollment.device_id.clone()));
+                return Err(StationModelError::UnknownPointDevice(
+                    enrollment.device_id.clone(),
+                ));
             };
             if driver.id != enrollment.driver_id
-                || !manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                || !manifests
+                    .get(&(driver.manifest_id.as_str(), driver.manifest_version))
                     .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
                 || bacnet_device_instance_from_protocol_address(&device.protocol_address)
                     != Some(enrollment.device_instance)
@@ -1149,7 +1172,9 @@ pub fn validate_station_document(
                     .and_then(serde_json::Value::as_u64)
                     != Some(u64::from(enrollment.event_enable_mask))
             {
-                return Err(StationModelError::InvalidBacnetServerObject(enrollment.id.clone()));
+                return Err(StationModelError::InvalidBacnetServerObject(
+                    enrollment.id.clone(),
+                ));
             }
         }
 
@@ -1167,9 +1192,10 @@ pub fn validate_station_document(
                 || trend_log.buffer_size == 0
                 || trend_log.buffer_size > 1_000_000
                 || trend_log.folder_id.as_ref().is_some_and(|id| !valid_id(id))
-                || trend_log.histories.iter().any(|binding| {
-                    binding.station_id != station.id || binding.generation == 0
-                })
+                || trend_log
+                    .histories
+                    .iter()
+                    .any(|binding| binding.station_id != station.id || binding.generation == 0)
                 || !trend_log_objects.insert((
                     trend_log.driver_id.as_str(),
                     trend_log.device_id.as_str(),
@@ -1210,19 +1236,26 @@ pub fn validate_station_document(
                     .and_then(serde_json::Value::as_bool)
                     != Some(trend_log.enable)
             {
-                return Err(StationModelError::InvalidBacnetServerObject(trend_log.id.clone()));
+                return Err(StationModelError::InvalidBacnetServerObject(
+                    trend_log.id.clone(),
+                ));
             }
             let Some((_, driver, device)) = device_index.get(trend_log.device_id.as_str()).copied()
             else {
-                return Err(StationModelError::UnknownPointDevice(trend_log.device_id.clone()));
+                return Err(StationModelError::UnknownPointDevice(
+                    trend_log.device_id.clone(),
+                ));
             };
             if driver.id != trend_log.driver_id
-                || !manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                || !manifests
+                    .get(&(driver.manifest_id.as_str(), driver.manifest_version))
                     .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
                 || bacnet_device_instance_from_protocol_address(&device.protocol_address)
                     != Some(trend_log.device_instance)
             {
-                return Err(StationModelError::InvalidBacnetServerObject(trend_log.id.clone()));
+                return Err(StationModelError::InvalidBacnetServerObject(
+                    trend_log.id.clone(),
+                ));
             }
         }
 
@@ -1763,59 +1796,63 @@ mod tests {
     fn canonical_bacnet_server_creator_objects_validate_and_keep_station_links() {
         let mut document = fixture();
         let station = &mut document.stations[0];
-        station.bacnet_notification_classes.push(BacnetNotificationClass {
-            id: "notification_class_7".into(),
-            origin: BacnetServerObjectOrigin::StationExport,
-            name: "Plant Alarms".into(),
-            revision: 1,
-            driver_id: "driver-a".into(),
-            device_id: "device-a".into(),
-            device_instance: 1001,
-            object_instance: 7,
-            description: "Alarm class".into(),
-            priorities: [1, 2, 3],
-            ack_required_mask: 0b111,
-            recipients: vec![],
-            folder_id: None,
-            descriptor: serde_json::json!({
-                "id": {"object_type": 15, "instance": 7},
-                "object_name": "Plant Alarms"
-            }),
-        });
-        station.bacnet_event_enrollments.push(BacnetEventEnrollment {
-            id: "event_enrollment_3".into(),
-            origin: BacnetServerObjectOrigin::StationExport,
-            name: "Supply Air High".into(),
-            revision: 1,
-            driver_id: "driver-a".into(),
-            device_id: "device-a".into(),
-            device_instance: 1001,
-            object_instance: 3,
-            notification_class_instance: 7,
-            description: "Supply air high event".into(),
-            monitored_object: crate::bacnet_server_contract::BacnetObjectId {
-                object_type: 0,
-                instance: 1,
-            },
-            monitored_property: crate::bacnet_server_events::BacnetEventPropertyReference {
-                property_identifier: 85,
-                array_index: None,
-            },
-            event_type: crate::bacnet_server_events::BacnetEventType::OutOfRange,
-            event_parameters: serde_json::json!({
-                "kind": "out_of_range",
-                "low_limit": 0.0,
-                "high_limit": 40.0,
-                "deadband": 1.0
-            }),
-            notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
-            event_enable_mask: 0b111,
-            folder_id: None,
-            descriptor: serde_json::json!({
-                "id": {"object_type": 9, "instance": 3},
-                "notification_class": {"object_type": 15, "instance": 7}
-            }),
-        });
+        station
+            .bacnet_notification_classes
+            .push(BacnetNotificationClass {
+                id: "notification_class_7".into(),
+                origin: BacnetServerObjectOrigin::StationExport,
+                name: "Plant Alarms".into(),
+                revision: 1,
+                driver_id: "driver-a".into(),
+                device_id: "device-a".into(),
+                device_instance: 1001,
+                object_instance: 7,
+                description: "Alarm class".into(),
+                priorities: [1, 2, 3],
+                ack_required_mask: 0b111,
+                recipients: vec![],
+                folder_id: None,
+                descriptor: serde_json::json!({
+                    "id": {"object_type": 15, "instance": 7},
+                    "object_name": "Plant Alarms"
+                }),
+            });
+        station
+            .bacnet_event_enrollments
+            .push(BacnetEventEnrollment {
+                id: "event_enrollment_3".into(),
+                origin: BacnetServerObjectOrigin::StationExport,
+                name: "Supply Air High".into(),
+                revision: 1,
+                driver_id: "driver-a".into(),
+                device_id: "device-a".into(),
+                device_instance: 1001,
+                object_instance: 3,
+                notification_class_instance: 7,
+                description: "Supply air high event".into(),
+                monitored_object: crate::bacnet_server_contract::BacnetObjectId {
+                    object_type: 0,
+                    instance: 1,
+                },
+                monitored_property: crate::bacnet_server_events::BacnetEventPropertyReference {
+                    property_identifier: 85,
+                    array_index: None,
+                },
+                event_type: crate::bacnet_server_events::BacnetEventType::OutOfRange,
+                event_parameters: serde_json::json!({
+                    "kind": "out_of_range",
+                    "low_limit": 0.0,
+                    "high_limit": 40.0,
+                    "deadband": 1.0
+                }),
+                notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
+                event_enable_mask: 0b111,
+                folder_id: None,
+                descriptor: serde_json::json!({
+                    "id": {"object_type": 9, "instance": 3},
+                    "notification_class": {"object_type": 15, "instance": 7}
+                }),
+            });
         station.bacnet_trend_logs.push(BacnetTrendLog {
             id: "trendLog5".into(),
             origin: BacnetServerObjectOrigin::StationExport,
