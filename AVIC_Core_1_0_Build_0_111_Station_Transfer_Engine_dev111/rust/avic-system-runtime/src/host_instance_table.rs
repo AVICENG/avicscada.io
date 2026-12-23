@@ -782,6 +782,97 @@ impl HostInstanceTable {
         Ok(inventory)
     }
 
+    /// Resolve one complete device-scoped PollList against exactly one ACTIVE,
+    /// provisioned Station Artifact. Every item is rebuilt from signed bindings;
+    /// no object/property identity is accepted from the polling queue.
+    pub fn resolve_bacnet_poll_target(
+        &self,
+        device_instance: u64,
+        point_ids: &[String],
+    ) -> Result<Option<(String, String, String, String, String, Vec<Value>)>, &'static str> {
+        if device_instance > 4_194_302
+            || point_ids.is_empty()
+            || point_ids.len() > 256
+        {
+            return Err("bacnet_poll_list_invalid");
+        }
+        let mut unique = std::collections::BTreeSet::new();
+        if point_ids.iter().any(|point_id| {
+            point_id.trim().is_empty() || !unique.insert(point_id.as_str())
+        }) {
+            return Err("bacnet_poll_list_point_identity_invalid");
+        }
+
+        let mut resolved = None;
+        for (key, record) in &self.current {
+            if record.state != HostInstanceState::Active {
+                continue;
+            }
+            let Some(manifest) = record.provisioned_manifest.as_ref() else {
+                continue;
+            };
+            let Some(bindings) = manifest.point_bindings.as_array() else {
+                return Err("bacnet_poll_manifest_bindings_invalid");
+            };
+            let mut items = Vec::with_capacity(point_ids.len());
+            let mut matches_all = true;
+            for point_id in point_ids {
+                let mut matching = bindings.iter().filter(|binding| {
+                    binding.get("point_id").and_then(Value::as_str) == Some(point_id.as_str())
+                });
+                let Some(binding) = matching.next() else {
+                    matches_all = false;
+                    break;
+                };
+                if matching.next().is_some()
+                    || binding.get("device_instance").and_then(Value::as_u64)
+                        != Some(device_instance)
+                    || binding.get("array_index").is_some()
+                {
+                    matches_all = false;
+                    break;
+                }
+                let object_type = binding
+                    .get("object_type")
+                    .and_then(Value::as_u64)
+                    .filter(|value| *value < 64)
+                    .ok_or("bacnet_poll_manifest_object_type_invalid")?;
+                let object_instance = binding
+                    .get("object_instance")
+                    .and_then(Value::as_u64)
+                    .filter(|value| *value <= 4_194_302)
+                    .ok_or("bacnet_poll_manifest_object_instance_invalid")?;
+                let property_id = binding
+                    .get("property_id")
+                    .and_then(Value::as_u64)
+                    .filter(|value| *value <= 4_194_303)
+                    .ok_or("bacnet_poll_manifest_property_invalid")?;
+                items.push(serde_json::json!({
+                    "point_id": point_id,
+                    "object_type": object_type,
+                    "object_instance": object_instance,
+                    "property_id": property_id,
+                    "array_index": u32::MAX
+                }));
+            }
+            if !matches_all {
+                continue;
+            }
+            if resolved.is_some() {
+                return Err("bacnet_poll_target_ambiguous");
+            }
+            resolved = Some((
+                key.installation_id.clone(),
+                key.project_id.clone(),
+                key.station_id.clone(),
+                key.driver_instance_id.clone(),
+                record.prepared.spec.expected_identity.driver_id.clone(),
+                items,
+            ));
+        }
+        Ok(resolved)
+    }
+
     pub fn get(
         &self,
         installation_id: &str,
