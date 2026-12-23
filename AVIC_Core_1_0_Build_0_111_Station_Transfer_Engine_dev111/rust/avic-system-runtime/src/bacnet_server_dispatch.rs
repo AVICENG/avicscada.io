@@ -48,9 +48,12 @@ use avic_engineering_core::bacnet_server_write::{
     BacnetFileDescriptorWriteRequest, BacnetFileWriteAuditEvent, BacnetWriteAuditEvent,
     BacnetWriteAuthorizationRequest, BacnetWritePrincipal,
 };
-use avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore;
+use avic_engineering_core::transactional_engineering_store::{
+    BacnetServerWriteAuditRecord, TransactionalEngineeringStore,
+};
 use avic_engineering_core::BlockTypeRegistry;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -97,6 +100,7 @@ type DurableModelAuditCommit =
     Box<dyn FnMut(&BacnetServerDevice, &[BacnetWriteAuditEvent]) -> Result<(), String> + Send>;
 type ContextualDurableWriteCommit = Box<
     dyn FnMut(
+            &str,
             &BacnetServerRpcRequest,
             &BacnetWritePrincipal,
             &BacnetServerDevice,
@@ -104,8 +108,18 @@ type ContextualDurableWriteCommit = Box<
         ) -> Result<BacnetServerDevice, String>
         + Send,
 >;
+type ContextualDurableWriteReplayLookup = Box<
+    dyn FnMut(
+            &str,
+            &BacnetServerRpcRequest,
+            &BacnetWritePrincipal,
+            &BacnetWriteAuditEvent,
+        ) -> Result<Option<(BacnetServerDevice, BacnetServerWriteAuditRecord)>, String>
+        + Send,
+>;
 
 struct PendingPointWriteCommit {
+    command_id: String,
     request: BacnetServerRpcRequest,
     principal: BacnetWritePrincipal,
     candidate: BacnetServerDevice,
@@ -446,6 +460,7 @@ pub struct BacnetServerRuntimeDispatcher {
     object_create_manager: Option<ObjectCreateManager>,
     host_control_client_slot: Option<HostControlClientSlot>,
     durable_point_write_commit: Option<ContextualDurableWriteCommit>,
+    durable_point_write_replay_lookup: Option<ContextualDurableWriteReplayLookup>,
     pending_point_writes: BTreeMap<String, PendingPointWriteCommit>,
 }
 
@@ -583,6 +598,7 @@ impl BacnetServerRuntimeDispatcher {
             object_create_manager: None,
             host_control_client_slot: None,
             durable_point_write_commit: None,
+            durable_point_write_replay_lookup: None,
             pending_point_writes: BTreeMap::new(),
         }
     }
@@ -600,10 +616,10 @@ impl BacnetServerRuntimeDispatcher {
         mut self,
         store: Arc<TransactionalEngineeringStore>,
     ) -> Self {
-        self.durable_point_write_commit = Some(Box::new(move |request, principal, candidate, events| {
+        self.durable_point_write_commit = Some(Box::new(move |command_id, request, principal, candidate, events| {
             store
                 .commit_bacnet_server_write(
-                    &request.rpc_id,
+                    command_id,
                     request.station_generation,
                     &principal.station_id,
                     &principal.principal_id,
@@ -618,6 +634,25 @@ impl BacnetServerRuntimeDispatcher {
                 .map_err(|error| format!("bacnet_server_projection_refresh:{error:?}"))?
                 .ok_or_else(|| "bacnet_server_projection_missing_after_write_commit".to_owned())
         }));
+        let replay_store = Arc::clone(&store);
+        self.durable_point_write_replay_lookup = Some(Box::new(
+            move |command_id, request, principal, event| {
+                replay_store
+                    .lookup_bacnet_server_write_replay(
+                        command_id,
+                        &principal.station_id,
+                        request.station_generation,
+                        &principal.principal_id,
+                        &format!("{}:{}", request.source, request.source_port),
+                        &event.point_id,
+                        event.object,
+                        event.property_id,
+                        event.priority.0,
+                        &event.requested_value,
+                    )
+                    .map_err(|error| format!("bacnet_server_write_replay:{error:?}"))
+            },
+        ));
         self
     }
 
