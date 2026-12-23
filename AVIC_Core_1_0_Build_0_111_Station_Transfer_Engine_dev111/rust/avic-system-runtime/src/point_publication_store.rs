@@ -676,9 +676,10 @@ impl PointPublicationJournalStore {
             self.file
                 .read_exact(&mut line)
                 .map_err(|e| ioerr("compact_read", e))?;
-            let record: Record<serde_json::Value> = serde_json::from_slice(&line)
-                .map_err(|_| PointPublicationStoreError::Corrupt)?;
-            if record.payload.event_id != event_id || checksum(&record.payload)? != record.checksum {
+            let record: Record<serde_json::Value> =
+                serde_json::from_slice(&line).map_err(|_| PointPublicationStoreError::Corrupt)?;
+            if record.payload.event_id != event_id || checksum(&record.payload)? != record.checksum
+            {
                 return Err(PointPublicationStoreError::Corrupt);
             }
             temp.write_all(&line)
@@ -749,9 +750,10 @@ impl PointPublicationJournalStore {
             self.file
                 .read_exact(&mut line)
                 .map_err(|e| ioerr("compact_read", e))?;
-            let record: Record<serde_json::Value> = serde_json::from_slice(&line)
-                .map_err(|_| PointPublicationStoreError::Corrupt)?;
-            if record.payload.event_id != event_id || checksum(&record.payload)? != record.checksum {
+            let record: Record<serde_json::Value> =
+                serde_json::from_slice(&line).map_err(|_| PointPublicationStoreError::Corrupt)?;
+            if record.payload.event_id != event_id || checksum(&record.payload)? != record.checksum
+            {
                 return Err(PointPublicationStoreError::Corrupt);
             }
             temp.write_all(&line)
@@ -863,7 +865,6 @@ impl PointPublicationJournalStore {
         Ok(output)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1006,11 +1007,13 @@ mod tests {
         {
             let (mut store, _) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
             for event_id in [101, 102, 103] {
-                store.append(&PointPublicationWalPayload {
-                    event_id,
-                    point_id: "zone.temperature".into(),
-                    point: json!({"value": event_id}),
-                }).unwrap();
+                store
+                    .append(&PointPublicationWalPayload {
+                        event_id,
+                        point_id: "zone.temperature".into(),
+                        point: json!({"value": event_id}),
+                    })
+                    .unwrap();
             }
             store.register_consumer("history-a", 100).unwrap();
             store.register_consumer("history-b", 100).unwrap();
@@ -1048,11 +1051,13 @@ mod tests {
         {
             let (mut store, _) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
             for event_id in [101, 102, 103] {
-                store.append(&PointPublicationWalPayload {
-                    event_id,
-                    point_id: "zone.temperature".into(),
-                    point: json!({"value": event_id}),
-                }).unwrap();
+                store
+                    .append(&PointPublicationWalPayload {
+                        event_id,
+                        point_id: "zone.temperature".into(),
+                        point: json!({"value": event_id}),
+                    })
+                    .unwrap();
             }
             store.register_consumer("history-a", 100).unwrap();
             store.register_consumer("history-b", 100).unwrap();
