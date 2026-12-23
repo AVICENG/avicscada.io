@@ -84,6 +84,19 @@ pub struct Station {
     /// Device Instance + object type + object instance.
     #[serde(default)]
     pub bacnet_calendars: Vec<BacnetCalendar>,
+    /// Station-owned Notification Class Creator projections. The complete
+    /// Niagara descriptor is retained losslessly; the server projection is
+    /// not the sole owner of an engineered object.
+    #[serde(default)]
+    pub bacnet_notification_classes: Vec<BacnetNotificationClass>,
+    /// Station-owned Event Enrollment Creator projections. References to
+    /// Notification Class are validated transactionally on create/delete.
+    #[serde(default)]
+    pub bacnet_event_enrollments: Vec<BacnetEventEnrollment>,
+    /// Station-owned Niagara Log Export projections (Trend Log Creator).
+    /// History records remain owned by the Station History service.
+    #[serde(default)]
+    pub bacnet_trend_logs: Vec<BacnetTrendLog>,
 }
 
 /// Persisted BACnet Schedule import. Typed protocol envelopes are retained
@@ -144,6 +157,62 @@ pub struct BacnetCalendar {
     pub description: Option<String>,
     #[serde(default)]
     pub entries: Vec<serde_json::Value>,
+}
+
+/// Provenance for BACnet server-side Creator objects projected into Station.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BacnetServerObjectOrigin {
+    #[default]
+    StationExport,
+}
+
+/// Lossless canonical Station projection of Niagara BBacnetNotificationClassDescriptor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetNotificationClass {
+    pub id: String,
+    pub origin: BacnetServerObjectOrigin,
+    pub name: String,
+    pub revision: u64,
+    pub driver_id: String,
+    pub device_id: String,
+    pub device_instance: u32,
+    pub object_instance: u32,
+    /// Exact typed Creator descriptor, retained without lossy field conversion.
+    pub descriptor: serde_json::Value,
+}
+
+/// Lossless canonical Station projection of Niagara BBacnetEventEnrollmentDescriptor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetEventEnrollment {
+    pub id: String,
+    pub origin: BacnetServerObjectOrigin,
+    pub name: String,
+    pub revision: u64,
+    pub driver_id: String,
+    pub device_id: String,
+    pub device_instance: u32,
+    pub object_instance: u32,
+    pub notification_class_instance: u32,
+    pub descriptor: serde_json::Value,
+}
+
+/// Lossless canonical Station projection of Niagara BBacnetTrendLogDescriptor.
+/// The bound History identities remain owned by the Station History service.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BacnetTrendLog {
+    pub id: String,
+    pub origin: BacnetServerObjectOrigin,
+    pub name: String,
+    pub revision: u64,
+    pub driver_id: String,
+    pub device_id: String,
+    pub device_instance: u32,
+    pub object_instance: u32,
+    pub descriptor: serde_json::Value,
 }
 
 fn valid_bacnet_calendar_date(value: &serde_json::Value) -> bool {
