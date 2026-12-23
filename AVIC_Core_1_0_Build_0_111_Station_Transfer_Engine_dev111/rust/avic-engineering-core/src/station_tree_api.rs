@@ -671,7 +671,7 @@ impl TreeIndex {
             "{} · {}",
             observation.protocol.0, observation.protocol_address
         );
-        self.add(make_node(
+        let mut node = make_node(
             id,
             Some(parent.into()),
             TreeNodeKind::DiscoveryObservation,
@@ -680,7 +680,13 @@ impl TreeIndex {
             document_revision,
             project.revision,
             ConfigState::Structural,
-        ));
+        );
+        node.protocol_address = Some(observation.protocol_address.clone());
+        node.discovery_protocol = Some(observation.protocol.0.clone());
+        node.discovery_observed_at_unix_ms = Some(observation.observed_at_unix_ms);
+        node.discovery_confidence_basis_points = Some(observation.confidence_basis_points);
+        node.discovery_identity_evidence = observation.identity_evidence.clone();
+        self.add(node);
     }
 }
 
@@ -725,6 +731,10 @@ fn make_node(
         niagara_extensions: Vec::new(),
         device_origin: None,
         protocol_address: None,
+        discovery_protocol: None,
+        discovery_observed_at_unix_ms: None,
+        discovery_confidence_basis_points: None,
+        discovery_identity_evidence: Vec::new(),
         display_name,
         has_children,
         object_revision,
