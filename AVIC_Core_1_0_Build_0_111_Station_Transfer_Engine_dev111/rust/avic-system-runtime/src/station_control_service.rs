@@ -2124,7 +2124,7 @@ fn run_owner(
                     dispatcher.tick(&mut runtime);
                 }
                 drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
-                run_due_fbd_scan(&mut runtime);
+                run_due_fbd_scan(&mut runtime, clock.now_ns());
                 pump_due_bacnet_polls(&mut runtime, &pending_bacnet_polls, clock.now_ms());
                 expire_due_bacnet_cov_subscriptions(&mut runtime, clock.now_ms());
                 continue;
@@ -3010,7 +3010,7 @@ fn expire_due_bacnet_cov_subscriptions(runtime: &mut StationRuntime, now_monoton
     }
 }
 
-fn run_due_fbd_scan(runtime: &mut StationRuntime) {
+fn run_due_fbd_scan(runtime: &mut StationRuntime, now_monotonic_ns: u64) {
     let now = Instant::now();
     if runtime
         .next_fbd_deadline()
@@ -3037,7 +3037,7 @@ fn run_due_fbd_scan(runtime: &mut StationRuntime) {
         }
     };
 
-    match runtime.tick_fbd_scheduled(now, now_unix_ns) {
+    match runtime.tick_fbd_scheduled(now, now_monotonic_ns, now_unix_ns) {
         Ok(Some((skipped, result))) => {
             if skipped > 0 {
                 eprintln!(
