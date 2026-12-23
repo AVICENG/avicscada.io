@@ -1,4 +1,5 @@
 import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
+import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches } from "./bacnet-runtime-readback.js";
 const $ = (id) => document.getElementById(id);
 const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",bacnet_network:"⌁",bacnet_device_folder:"▤",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",calendar:"▦",notification_class:"♧",event_enrollment:"⚑",trend_log:"▥",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
@@ -62,6 +63,37 @@ async function postJson(path, body) {
     throw error;
   }
   return response.status === 204 ? null : response.json();
+}
+function bacnetRuntimePointsPath(context) {
+  return "/api/v1/projects/"+encodeURIComponent(context.projectId)
+    +"/applications/"+encodeURIComponent(context.appId)
+    +"/stations/"+encodeURIComponent(context.stationId)+"/runtime/points";
+}
+async function captureBacnetRuntimeBaseline(context, pointId) {
+  const key=context.appId+"::"+context.stationId;
+  let snapshot=state.runtimeByStation.get(key);
+  if(!snapshot) snapshot=await getJson(bacnetRuntimePointsPath(context));
+  const baseline=bacnetRuntimeReadbackBaseline(snapshot,pointId);
+  if(!baseline) throw new Error("Station Runtime has no sequenced baseline; BACnet command was not sent.");
+  state.runtimeByStation.set(key,snapshot);
+  return { key, baseline };
+}
+async function waitForBacnetRuntimeReadback(context, pointId, expectedValue, baseline) {
+  const deadline=Date.now()+3000;
+  let snapshot=null;
+  do {
+    try {
+      snapshot=await getJson(bacnetRuntimePointsPath(context));
+    } catch(error) {
+      if(isAbortError(error)) throw error;
+      return { snapshot, confirmed:false };
+    }
+    if(bacnetRuntimeReadbackMatches(snapshot,pointId,expectedValue,baseline)) {
+      return { snapshot, confirmed:true };
+    }
+    await new Promise(resolve=>setTimeout(resolve,100));
+  } while(Date.now()<deadline);
+  return { snapshot, confirmed:false };
 }
 function makeTreeUrl(parentId, offset = 0) {
   const q = new URLSearchParams({ parent_id:parentId, offset:String(offset), limit:"100" });
@@ -895,6 +927,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           write.disabled=true;write.textContent="Writing…";
           try {
             const context=entry.context;
+            const { baseline }=await captureBacnetRuntimeBaseline(context,point.point_id);
             const result=await postJson(
               "/api/v1/projects/"+encodeURIComponent(context.projectId)
                 +"/applications/"+encodeURIComponent(context.appId)
@@ -905,7 +938,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
                 device_instance:context.deviceInstance,
                 object_type:point.object_type,
                 object_instance:point.object_instance,
-                priority, 
+                priority,
                 value:typed
               }
             );
@@ -914,15 +947,19 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
             if(result.result?.acknowledged!==true||!readback||!prioritySlot) {
               throw new Error("BACnet WriteProperty did not return ACK and selected-slot readback");
             }
-            setStatus("BACnet WriteProperty ACK · Priority_Array["+priority+"] verified = "+String(prioritySlot.value)
-              +" · Present_Value = "+String(readback.value)+" (may be overridden) · "+String(point.name||point.point_id)
-              +" · Station Runtime updated",true);
-            const snapshot=await getJson(
-              "/api/v1/projects/"+encodeURIComponent(context.projectId)
-                +"/applications/"+encodeURIComponent(context.appId)
-                +"/stations/"+encodeURIComponent(context.stationId)+"/runtime/points"
+            const runtimeProof=await waitForBacnetRuntimeReadback(
+              context,point.point_id,readback.value,baseline
             );
-            state.runtimeByStation.set(context.appId+"::"+context.stationId,snapshot);
+            if(runtimeProof.snapshot) {
+              state.runtimeByStation.set(context.appId+"::"+context.stationId,runtimeProof.snapshot);
+            }
+            if(runtimeProof.confirmed) {
+              setStatus("BACnet WriteProperty ACK · Priority_Array["+priority+"] verified = "+String(prioritySlot.value)
+                +" · Present_Value = "+String(readback.value)+" · "+String(point.name||point.point_id)
+                +" · Station Runtime sample confirmed",true);
+            } else {
+              setStatus("BACnet WriteProperty ACK + remote readback verified · Station Runtime has not published a newer matching sample yet. Do not retry the command; refresh Runtime.",true);
+            }
             if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
           } catch(error) {
             setStatus("BACnet WriteProperty: "+error.message);
@@ -949,6 +986,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           relinquish.disabled=true;relinquish.textContent="Relinquishing…";
           try {
             const context=entry.context;
+            const { baseline }=await captureBacnetRuntimeBaseline(context,point.point_id);
             const result=await postJson(
               "/api/v1/projects/"+encodeURIComponent(context.projectId)
                 +"/applications/"+encodeURIComponent(context.appId)
@@ -969,14 +1007,18 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
                 ||prioritySlot?.value_type!=="null"||prioritySlot?.value!==null) {
               throw new Error("BACnet relinquish did not return ACK and verified NULL slot readback");
             }
-            setStatus("BACnet priority "+priority+" relinquished · Priority_Array slot verified NULL · "+String(point.name||point.point_id)
-              +" · Present_Value = "+String(readback.value)+" · Station Runtime updated",true);
-            const snapshot=await getJson(
-              "/api/v1/projects/"+encodeURIComponent(context.projectId)
-                +"/applications/"+encodeURIComponent(context.appId)
-                +"/stations/"+encodeURIComponent(context.stationId)+"/runtime/points"
+            const runtimeProof=await waitForBacnetRuntimeReadback(
+              context,point.point_id,readback.value,baseline
             );
-            state.runtimeByStation.set(context.appId+"::"+context.stationId,snapshot);
+            if(runtimeProof.snapshot) {
+              state.runtimeByStation.set(context.appId+"::"+context.stationId,runtimeProof.snapshot);
+            }
+            if(runtimeProof.confirmed) {
+              setStatus("BACnet priority "+priority+" relinquished · Priority_Array slot verified NULL · "+String(point.name||point.point_id)
+                +" · Present_Value = "+String(readback.value)+" · Station Runtime sample confirmed",true);
+            } else {
+              setStatus("BACnet relinquish ACK + remote readback verified · Station Runtime has not published a newer matching sample yet. Do not retry the command; refresh Runtime.",true);
+            }
             if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
           } catch(error) {
             setStatus("BACnet Relinquish: "+error.message);
