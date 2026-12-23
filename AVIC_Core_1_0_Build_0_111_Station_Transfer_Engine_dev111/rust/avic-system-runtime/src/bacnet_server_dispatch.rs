@@ -705,6 +705,11 @@ impl BacnetServerRuntimeDispatcher {
                     15 => format!("notificationClass{}", object_id.instance),
                     _ => unreachable!("object type was checked above"),
                 };
+                let descriptor_error = match request.object_type {
+                    6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
+                    15 => descriptor_error,
+                    _ => BacnetObjectLifecycleError::UnsupportedCreator,
+                };
                 let mut object_name = default_name;
                 let mut description = String::new();
                 for (index, value) in decoded.iter().enumerate() {
@@ -723,16 +728,17 @@ impl BacnetServerRuntimeDispatcher {
                         || value.values.len() != 1
                     {
                         return Err(BacnetObjectCreateFailure {
-                            error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                            error: descriptor_error,
                             first_failed_element_number: (index + 1) as u32,
                         });
                     }
                     let avic_engineering_core::bacnet_application_value::BacnetApplicationValue::CharacterString {
                         encoding,
                         bytes,
-                    } = &value.values[0] else {
+                    } = &value.values[0]
+                    else {
                         return Err(BacnetObjectCreateFailure {
-                            error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                            error: descriptor_error,
                             first_failed_element_number: (index + 1) as u32,
                         });
                     };
@@ -740,31 +746,32 @@ impl BacnetServerRuntimeDispatcher {
                         0 if bytes.is_ascii() => std::str::from_utf8(bytes)
                             .map(str::to_owned)
                             .map_err(|_| BacnetObjectCreateFailure {
-                                error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                                error: descriptor_error,
                                 first_failed_element_number: (index + 1) as u32,
                             })?,
                         5 => String::from_utf8(bytes.clone()).map_err(|_| {
                             BacnetObjectCreateFailure {
-                                error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                                error: descriptor_error,
                                 first_failed_element_number: (index + 1) as u32,
                             }
                         })?,
                         _ => {
                             return Err(BacnetObjectCreateFailure {
-                                error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                                error: descriptor_error,
                                 first_failed_element_number: (index + 1) as u32,
                             });
                         }
                     };
                     if decoded_text.trim().is_empty() && value.property_id == 77 {
                         return Err(BacnetObjectCreateFailure {
-                            error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                            error: descriptor_error,
                             first_failed_element_number: (index + 1) as u32,
                         });
                     }
                     *target = decoded_text;
                 }
-                let component = avic_engineering_core::bacnet_server_contract::BacnetServerComponentBinding {
+                let component =
+                    avic_engineering_core::bacnet_server_contract::BacnetServerComponentBinding {
                     station_id: principal.station_id.clone(),
                     component_id: match request.object_type {
                         6 => format!("bacnet-calendar-{}", object_id.instance),
@@ -775,7 +782,8 @@ impl BacnetServerRuntimeDispatcher {
                 };
                 match request.object_type {
                     6 => Ok(BacnetStationObjectCreatePlan::Calendar(
-                        avic_engineering_core::bacnet_server_object_lifecycle::BacnetCalendarCreateSpec {
+                        avic_engineering_core::bacnet_server_object_lifecycle::BacnetCalendarCreateSpec
+                        {
                             object_name,
                             description,
                             component,
@@ -784,7 +792,8 @@ impl BacnetServerRuntimeDispatcher {
                         },
                     )),
                     15 => Ok(BacnetStationObjectCreatePlan::NotificationClass(
-                        avic_engineering_core::bacnet_server_events::BacnetNotificationClassDescriptor {
+                        avic_engineering_core::bacnet_server_events::BacnetNotificationClassDescriptor
+                        {
                             id: object_id,
                             object_name,
                             description,
