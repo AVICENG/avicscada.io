@@ -827,10 +827,12 @@ impl WorkerUdsEndpoint {
                     let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
                     reply[0..4]
                         .copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
-                    reply[4..6]
-                        .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
-                    reply[6..8]
-                        .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
+                    reply[4..6].copy_from_slice(
+                        &crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes(),
+                    );
+                    reply[6..8].copy_from_slice(
+                        &crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes(),
+                    );
                     reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
                     reply[10..12]
                         .copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
