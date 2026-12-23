@@ -1561,6 +1561,21 @@ impl TransactionalEngineeringStore {
             .map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(format!(
                 "Station History Manager generation fence failed: {error:?}"
             )))?;
+        let trend_log_dependencies: Vec<(u32, u32, Vec<String>)> = station
+            .bacnet_trend_logs
+            .iter()
+            .map(|trend_log| (
+                trend_log.device_instance,
+                trend_log.object_instance,
+                trend_log.histories.iter()
+                    .map(|history| history.history_id.clone())
+                    .collect(),
+            ))
+            .collect();
+        history_manager.synchronize_trend_logs(&trend_log_dependencies)
+            .map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(format!(
+                "Station TrendLog History dependency validation failed: {error:?}"
+            )))?;
         let history_bytes = serde_json::to_vec(&history_manager)
             .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         resources.push(ResourceSnapshot {
