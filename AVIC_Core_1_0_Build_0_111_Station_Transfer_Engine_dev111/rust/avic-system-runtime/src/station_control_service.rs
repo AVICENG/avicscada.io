@@ -497,6 +497,16 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         self.client.release_command_owner(point_id, command_id, self.timeout, audit)
             .map_err(|_| "station_runtime_command_owner_release_failed")
     }
+    fn transfer_command_owner(
+        &self,
+        previous: crate::command_authority::PointCommandOwner,
+        owner: crate::command_authority::PointCommandOwner,
+        now_ns: u64,
+        audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        self.client.transfer_command_owner(previous, owner, now_ns, self.timeout, audit)
+            .map_err(|_| "station_runtime_command_owner_transfer_failed")
+    }
 
     fn take_due_bacnet_poll_lists(
         &self,
@@ -1458,6 +1468,10 @@ impl StationRuntimeControlClient {
     pub fn release_command_owner<F>(&self, point_id: String, command_id: String, timeout: Duration, audit: F) -> Result<(), AuthorityError>
     where F: FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
         self.with_command_authority(timeout, move |store| store.release_owner(&point_id, &command_id, audit))?
+    }
+    pub fn transfer_command_owner<F>(&self, previous: crate::command_authority::PointCommandOwner, owner: crate::command_authority::PointCommandOwner, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
+    where F: FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
+        self.with_command_authority(timeout, move |store| store.transfer_owner(&previous, owner, now_ns, audit))?
     }
 
     pub fn command_authority_snapshot(
