@@ -3017,6 +3017,7 @@ fn bacnet_priority_slot_matches(
     kind: &str,
     requested: Option<&Value>,
     slot: Option<&Value>,
+    object_type: Option<u64>,
 ) -> bool {
     let Some(slot) = slot else {
         return false;
@@ -3026,7 +3027,15 @@ fn bacnet_priority_slot_matches(
     if kind == "null" {
         return actual_kind == Some("null") && actual_value.is_some_and(Value::is_null);
     }
-    actual_kind == Some(kind)
+    // BACnet MultiStateOutput/MultiStateValue Present_Value and Priority_Array
+    // are encoded as BACnetUnsigned on the wire. Niagara exposes the same
+    // engineering value as an enumerated state; accept that exact typed alias
+    // only for object types 14 and 19.
+    let wire_kind_matches = actual_kind == Some(kind)
+        || (kind == "enumerated"
+            && matches!(object_type, Some(14 | 19))
+            && actual_kind == Some("unsigned"));
+    wire_kind_matches
         && requested
             .zip(actual_value)
             .is_some_and(|(requested, actual)| {
@@ -3129,15 +3138,19 @@ fn run_bacnet_point_worker_write_command(
         let expected_kind = match expected_object.0 {
             1 | 2 => actual_kind == Some("real"),
             4 | 5 => actual_kind == Some("boolean"),
-            14 | 19 => actual_kind == Some("enumerated"),
+            14 | 19 => matches!(actual_kind, Some("enumerated" | "unsigned")),
             _ => false,
         };
         has_value && expected_kind
     });
     // The commanded slot, not Present_Value, proves that this command owns
     // the requested priority. A higher-priority writer may determine PV.
-    let priority_slot_matches =
-        bacnet_priority_slot_matches(value_kind, requested_value, priority_slot);
+    let priority_slot_matches = bacnet_priority_slot_matches(
+        value_kind,
+        requested_value,
+        priority_slot,
+        Some(expected_object.0),
+    );
     if payload.get("command_id").and_then(Value::as_str) != Some(command_id)
         || payload.get("reservation_sequence").and_then(Value::as_u64) != Some(reservation_sequence)
         || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
@@ -3391,7 +3404,7 @@ fn run_bacnet_point_worker_command(
                 let expected_kind = match expected_object.map(|target| target.0) {
                     Some(1 | 2) => Some("real"),
                     Some(4 | 5) => Some("boolean"),
-                    Some(14 | 19) => Some("enumerated"),
+                    Some(14 | 19) => Some("enumerated" | "unsigned"),
                     _ => None,
                 };
                 expected_kind.is_some()
@@ -3402,6 +3415,7 @@ fn run_bacnet_point_worker_command(
                 value_kind.as_str(),
                 Some(&requested_value),
                 priority_slot,
+                expected_object.map(|target| target.0),
             );
             if payload.get("command_id").and_then(Value::as_str) != Some(command_id.as_str())
                 || payload.get("reservation_sequence").and_then(Value::as_u64)
@@ -10193,6 +10207,19 @@ mod bacnet_write_readback_tests {
             "null",
             Some(&serde_json::Value::Null),
             Some(&json!({"value_type": "real", "value": 0.0}))
+        ));
+        let multistate_slot = json!({"value_type": "unsigned", "value": 3});
+        assert!(bacnet_priority_slot_matches(
+            "enumerated", Some(&json!(3)), Some(&multistate_slot), Some(14)
+        ));
+        assert!(bacnet_priority_slot_matches(
+            "enumerated", Some(&json!(3)), Some(&multistate_slot), Some(19)
+        ));
+        assert!(!bacnet_priority_slot_matches(
+            "enumerated", Some(&json!(3)), Some(&multistate_slot), Some(1)
+        ));
+        assert!(!bacnet_priority_slot_matches(
+            "enumerated", Some(&json!(2)), Some(&multistate_slot), Some(14)
         ));
     }
 
