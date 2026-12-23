@@ -923,6 +923,18 @@ mod tests {
             .capabilities
             .iter()
             .any(|capability| capability == "station-control.v1"));
+        call_station_runtime_record_bacnet_poll_duration_uds(
+            &base.join("station-control.sock"),
+            "uds-test-key-v1",
+            vec![0x4a; 32],
+            ctx.clone(),
+            [0x66; 32],
+            &mut client_guard,
+            Duration::from_secs(3),
+            "fast",
+            125,
+        )
+        .unwrap();
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();
         service.shutdown().unwrap();
