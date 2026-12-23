@@ -1727,11 +1727,11 @@ mod tests {
                         source_id: "source-a".into(),
                         point_bindings: point_bindings.clone(),
                         point_ids: vec![
-                        "ahu.supply_temp".into(),
-                        "ahu.schedule_day_2".into(),
-                        "ahu.invalid_array_index_zero".into(),
-                        "ahu.invalid_array_index_sentinel".into(),
-                    ],
+                            "ahu.supply_temp".into(),
+                            "ahu.schedule_day_2".into(),
+                            "ahu.invalid_array_index_zero".into(),
+                            "ahu.invalid_array_index_sentinel".into(),
+                        ],
                         fbd_input_bindings: Vec::new(),
                         serial_config: None,
                     },
@@ -1994,17 +1994,12 @@ mod tests {
             Ok(None)
         );
         assert_eq!(
-            table.resolve_bacnet_poll_target(
-                1001,
-                &["ahu.invalid_array_index_zero".to_owned()]
-            ),
+            table.resolve_bacnet_poll_target(1001, &["ahu.invalid_array_index_zero".to_owned()]),
             Err("bacnet_poll_manifest_array_index_invalid")
         );
         assert_eq!(
-            table.resolve_bacnet_poll_target(
-                1001,
-                &["ahu.invalid_array_index_sentinel".to_owned()]
-            ),
+            table
+                .resolve_bacnet_poll_target(1001, &["ahu.invalid_array_index_sentinel".to_owned()]),
             Err("bacnet_poll_manifest_array_index_invalid")
         );
     }
