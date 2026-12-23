@@ -850,6 +850,31 @@ pub(crate) fn fence_reaped_worker_data_plane(
     Ok(())
 }
 
+/// Fence a watchdog-observed Worker transition. Only these four events are
+/// emitted after watchdog_observe has synchronously terminated and waited for
+/// the old child; only then may Station release its exact process reservation.
+pub(crate) fn fence_watchdog_worker_data_plane(
+    deps: &HostControlProvisioningDeps,
+    table: &HostInstanceTable,
+    event: &crate::WatchdogEvent,
+) -> Result<(), &'static str> {
+    let process_reaped = matches!(
+        event.action,
+        crate::WatchdogAction::ProcessExited
+            | crate::WatchdogAction::StartupTimedOut
+            | crate::WatchdogAction::HeartbeatTimedOut
+            | crate::WatchdogAction::ResponseDeadlineExpired
+    );
+    let session = table
+        .active_runtime_sessions()
+        .into_iter()
+        .find(|session| session.worker_id == event.worker_id);
+    match (process_reaped, session) {
+        (true, Some(session)) => fence_reaped_worker_data_plane(deps, &session),
+        _ => fence_worker_data_plane(deps, &event.worker_id),
+    }
+}
+
 /// Run Provision on the Host owner thread. Resolve and admission are read-only;
 /// this transaction registers the Runtime lane and stores an in-memory manifest
 /// projection only. It must not create/arm an endpoint or inject a data-plane
