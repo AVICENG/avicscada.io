@@ -6151,6 +6151,119 @@ fn request_supervisor_bacnet_point_command_with_timeout(
     }))
 }
 
+fn request_supervisor_station_point_snapshot(
+    client: Arc<dyn HostControlRequestClient>,
+    station_id: &str,
+    point_ids: Vec<String>,
+) -> Result<(u64, &'static str, Vec<RuntimePointDto>), ApiError> {
+    let request_id = next_supervisor_request_id();
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_MUTATION_VERSION,
+        "request_id": request_id,
+        "operation": "station_point_snapshot_page",
+        "payload": {
+            "station_id": station_id,
+            "point_ids": point_ids,
+        }
+    }))
+    .map_err(|_| ApiError::Internal)?;
+    let response = client
+        .request(body, Duration::from_secs(3))
+        .map_err(|_| ApiError::Unavailable)?;
+    let response: serde_json::Value =
+        serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(HOST_CONTROL_MUTATION_VERSION)
+        || response.get("request_id").and_then(serde_json::Value::as_str)
+            != Some(request_id.as_str())
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(ApiError::Unavailable);
+    }
+    let result = response
+        .get("result")
+        .and_then(serde_json::Value::as_object)
+        .ok_or(ApiError::Unavailable)?;
+    if result.get("station_id").and_then(serde_json::Value::as_str) != Some(station_id) {
+        return Err(ApiError::Unavailable);
+    }
+    let generation = result
+        .get("generation")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|value| *value > 0)
+        .ok_or(ApiError::Unavailable)?;
+    let runtime_state = match result
+        .get("runtime_state")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("prepared") => "prepared",
+        Some("running") => "running",
+        Some("stopped") => "stopped",
+        Some("faulted") => "faulted",
+        _ => return Err(ApiError::Unavailable),
+    };
+    let values = result
+        .get("points")
+        .and_then(serde_json::Value::as_array)
+        .filter(|values| values.len() == point_ids.len())
+        .ok_or(ApiError::Unavailable)?;
+    let mut expected: BTreeSet<String> = point_ids.into_iter().collect();
+    let mut points = Vec::with_capacity(values.len());
+    for entry in values {
+        let point_id = entry
+            .get("point_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| expected.remove(*value))
+            .ok_or(ApiError::Unavailable)?
+            .to_owned();
+        let value = match entry.get("value") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(value) => {
+                let quality = match value.get("quality").and_then(serde_json::Value::as_str) {
+                    Some("Good") | Some("good") => "good",
+                    Some("Uncertain") | Some("uncertain") => "uncertain",
+                    Some("Bad") | Some("bad") => "bad",
+                    Some("CommLost") | Some("comm_lost") => "comm_lost",
+                    _ => return Err(ApiError::Unavailable),
+                };
+                let read_u64 = |key: &str| {
+                    value.get(key).and_then(serde_json::Value::as_u64)
+                        .ok_or(ApiError::Unavailable)
+                };
+                let source_id = value.get("source_id")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or(ApiError::Unavailable)?;
+                let point_generation = read_u64("generation")?;
+                if point_generation != generation {
+                    return Err(ApiError::Unavailable);
+                }
+                Some(RuntimePointValueDto {
+                    value: value.get("value").cloned().ok_or(ApiError::Unavailable)?,
+                    quality,
+                    source_timestamp_ns: value.get("source_timestamp_ns")
+                        .and_then(serde_json::Value::as_u64),
+                    receive_timestamp_ns: read_u64("receive_timestamp_ns")?,
+                    server_timestamp_ns: read_u64("server_timestamp_ns")?,
+                    source_id: source_id.to_owned(),
+                    generation: point_generation,
+                    sequence: read_u64("sequence")?,
+                    status_flags: u32::try_from(read_u64("status_flags")?)
+                        .map_err(|_| ApiError::Unavailable)?,
+                    schema_version: u16::try_from(read_u64("schema_version")?)
+                        .map_err(|_| ApiError::Unavailable)?,
+                })
+            }
+        };
+        points.push(RuntimePointDto { point_id, value });
+    }
+    if !expected.is_empty() {
+        return Err(ApiError::Unavailable);
+    }
+    Ok((generation, runtime_state, points))
+}
+
 fn request_supervisor_discovery(
     request: SupervisorDiscoveryRequest,
 ) -> Result<(String, u64, Vec<DiscoveryObservation>), ApiError> {
@@ -6330,6 +6443,66 @@ async fn runtime_points(
             generation: None,
             runtime_state: "empty",
             points: Vec::new(),
+        }));
+    }
+    let supervisor_key = SupervisorStationKey {
+        project_id: key.project_id.clone(),
+        application_id: key.application_id.clone(),
+        station_id: key.station_id.clone(),
+    };
+    if let Some(supervisor) = state
+        .supervisors
+        .get(&supervisor_key)
+        .map_err(|_| ApiError::Unavailable)?
+    {
+        let permit = state
+            .read_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ApiError::Unavailable)?;
+        let station_id_for_request = key.station_id.clone();
+        let task = task::spawn_blocking(move || {
+            let _permit = permit;
+            request_supervisor_station_point_snapshot(
+                supervisor.client,
+                &station_id_for_request,
+                point_ids,
+            )
+        });
+        let (generation, runtime_state, points) = match time::timeout(READ_TIMEOUT, task).await {
+            Ok(Ok(result)) => result?,
+            Ok(Err(_join_error)) => return Err(ApiError::Internal),
+            Err(_elapsed) => return Err(ApiError::Unavailable),
+        };
+        let tree = state.tree.clone();
+        let current_catalog = run_read(state.clone(), {
+            let tree = tree.clone();
+            let project_id = key.project_id.clone();
+            let application_id = key.application_id.clone();
+            let station_id = key.station_id.clone();
+            move || {
+                tree.station_point_catalog(&project_id, &application_id, &station_id)
+                    .and_then(|catalog| {
+                        catalog.ok_or_else(|| {
+                            EngineeringTreeReadError::Projection(TreeError::UnknownNode(format!(
+                                "station/{}/{}", application_id, station_id
+                            )))
+                        })
+                    })
+            }
+        }).await?;
+        if current_catalog.application_revision != application_revision
+            || current_catalog.station_revision != station_revision
+        {
+            return Err(ApiError::Conflict);
+        }
+        return Ok(Json(RuntimePointSnapshotDto {
+            station_id: key.station_id,
+            application_revision,
+            station_revision,
+            generation: Some(generation),
+            runtime_state,
+            points,
         }));
     }
     let runtime = state
