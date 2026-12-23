@@ -7,6 +7,7 @@
 //! replacement/revocation before publishing it to the dispatcher.
 
 use crate::bacnet_server_rpc::{BacnetServerRpcRequest, BacnetServerRpcService};
+use crate::worker_ingress::TrustedWorkerIngressBinding;
 use avic_engineering_core::bacnet_server_write::BacnetWritePrincipal;
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -121,6 +122,24 @@ impl BacnetPeerRegistry {
             expected_station_generation: grant.station_generation,
             lease_epoch: grant.lease_epoch,
         })
+    }
+
+    /// Resolve using only the sealed Supervisor binding for Station identity,
+    /// artifact generation and Worker lease epoch. The request contributes only
+    /// the observed remote IP and is checked against those trusted fences.
+    pub fn resolve_from_binding(
+        &self,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+        now_ms: u64,
+    ) -> Result<BacnetWritePrincipal, BacnetPeerRegistryError> {
+        self.resolve_principal(
+            request,
+            binding.station_id(),
+            binding.generation(),
+            binding.epoch(),
+            now_ms,
+        )
     }
 
     /// Authorize one confirmed service and, when applicable, its exact object.
