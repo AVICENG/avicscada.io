@@ -376,4 +376,26 @@ fn revoking_operator_lease_atomically_clears_point_owner() {
  assert!(snapshot.owner.is_none());
  assert!(s.owner("pt1").is_none());
 }
+#[test]
+fn relinquish_owner_does_not_require_current_priority_delegation() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ {
+  let mut store=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+  let epoch=store.fencing_epoch();
+  let mut l=lease(epoch);
+  l.operations=["relinquish".to_owned()].into_iter().collect();
+  l.allowed_bacnet_priorities.clear();
+  store.grant(l,1, |_|Ok(())).unwrap();
+  let owner=PointCommandOwner{
+   point_id:"pt1".into(),command_id:"release-cmd".into(),lease_id:"l1".into(),
+   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,
+  };
+  store.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
+  assert_eq!(store.owner("pt1"),Some(&owner));
+ }
+ // Replay must validate the relinquish owner event before the restart fence.
+ let reopened=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ assert!(reopened.owner("pt1").is_none());
+}
 #[test]fn restart_invalidates_old_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let e;{let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();e=s.fencing_epoch();s.grant(lease(e),1, |_|Ok(())).unwrap();}let s=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert!(s.fencing_epoch()>e);assert!(s.active_lease("l1",2).is_none());}#[test]fn audit_failure_denies_grant(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let l=lease(s.fencing_epoch());assert_eq!(s.grant(l,1, |_|Err(())),Err(AuthorityError::AuditRejected));assert!(s.active_lease("l1",2).is_none());}}
