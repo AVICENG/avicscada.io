@@ -671,6 +671,7 @@ pub enum StationModelError {
     InvalidBacnetProxyExt(String),
     InvalidBacnetSchedule(String),
     InvalidBacnetCalendar(String),
+    InvalidBacnetServerObject(String),
     UnknownPointNetwork(String),
     UnknownPointDriver(String),
     UnknownPointDevice(String),
@@ -719,6 +720,9 @@ pub fn validate_station_document(
                     + s.points.len()
                     + s.bacnet_schedules.len()
                     + s.bacnet_calendars.len()
+                    + s.bacnet_notification_classes.len()
+                    + s.bacnet_event_enrollments.len()
+                    + s.bacnet_trend_logs.len()
                     + s.networks
                         .iter()
                         .map(|n| {
@@ -1012,6 +1016,115 @@ pub fn validate_station_document(
                 return Err(StationModelError::InvalidBacnetCalendar(
                     calendar.id.clone(),
                 ));
+            }
+        }
+
+        // Server-side Creator objects are first-class Station entities, not
+        // detached BACnet projection blobs. Validate their identity scope,
+        // device ownership, lossless descriptor size and cross-object links.
+        let mut notification_class_objects = BTreeSet::new();
+        for class in &station.bacnet_notification_classes {
+            validate_identity(&mut ids, &class.id, &class.name, class.revision)?;
+            if class.device_instance > 4_194_302
+                || class.object_instance > 4_194_302
+                || !notification_class_objects.insert((
+                    class.driver_id.as_str(),
+                    class.device_id.as_str(),
+                    class.device_instance,
+                    class.object_instance,
+                ))
+                || !class.descriptor.is_object()
+                || serde_json::to_vec(&class.descriptor)
+                    .map_or(true, |bytes| bytes.len() > 1_048_576)
+            {
+                return Err(StationModelError::InvalidBacnetServerObject(class.id.clone()));
+            }
+            let Some((_, driver, device)) = device_index.get(class.device_id.as_str()).copied()
+            else {
+                return Err(StationModelError::UnknownPointDevice(class.device_id.clone()));
+            };
+            if driver.id != class.driver_id
+                || !manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                    .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
+                || bacnet_device_instance_from_protocol_address(&device.protocol_address)
+                    != Some(class.device_instance)
+                || class.descriptor.get("id").and_then(|id| id.get("object_type")).and_then(serde_json::Value::as_u64) != Some(15)
+                || class.descriptor.get("id").and_then(|id| id.get("instance")).and_then(serde_json::Value::as_u64) != Some(u64::from(class.object_instance))
+            {
+                return Err(StationModelError::InvalidBacnetServerObject(class.id.clone()));
+            }
+        }
+
+        let mut event_enrollment_objects = BTreeSet::new();
+        for enrollment in &station.bacnet_event_enrollments {
+            validate_identity(&mut ids, &enrollment.id, &enrollment.name, enrollment.revision)?;
+            if enrollment.device_instance > 4_194_302
+                || enrollment.object_instance > 4_194_302
+                || enrollment.notification_class_instance > 4_194_302
+                || !event_enrollment_objects.insert((
+                    enrollment.driver_id.as_str(),
+                    enrollment.device_id.as_str(),
+                    enrollment.device_instance,
+                    enrollment.object_instance,
+                ))
+                || !enrollment.descriptor.is_object()
+                || serde_json::to_vec(&enrollment.descriptor)
+                    .map_or(true, |bytes| bytes.len() > 1_048_576)
+                || !station.bacnet_notification_classes.iter().any(|class| {
+                    class.driver_id == enrollment.driver_id
+                        && class.device_id == enrollment.device_id
+                        && class.device_instance == enrollment.device_instance
+                        && class.object_instance == enrollment.notification_class_instance
+                })
+            {
+                return Err(StationModelError::InvalidBacnetServerObject(enrollment.id.clone()));
+            }
+            let Some((_, driver, device)) = device_index.get(enrollment.device_id.as_str()).copied()
+            else {
+                return Err(StationModelError::UnknownPointDevice(enrollment.device_id.clone()));
+            };
+            if driver.id != enrollment.driver_id
+                || !manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                    .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
+                || bacnet_device_instance_from_protocol_address(&device.protocol_address)
+                    != Some(enrollment.device_instance)
+                || enrollment.descriptor.get("id").and_then(|id| id.get("object_type")).and_then(serde_json::Value::as_u64) != Some(9)
+                || enrollment.descriptor.get("id").and_then(|id| id.get("instance")).and_then(serde_json::Value::as_u64) != Some(u64::from(enrollment.object_instance))
+            {
+                return Err(StationModelError::InvalidBacnetServerObject(enrollment.id.clone()));
+            }
+        }
+
+        let mut trend_log_objects = BTreeSet::new();
+        for trend_log in &station.bacnet_trend_logs {
+            validate_identity(&mut ids, &trend_log.id, &trend_log.name, trend_log.revision)?;
+            if trend_log.device_instance > 4_194_302
+                || trend_log.object_instance > 4_194_302
+                || !trend_log_objects.insert((
+                    trend_log.driver_id.as_str(),
+                    trend_log.device_id.as_str(),
+                    trend_log.device_instance,
+                    trend_log.object_instance,
+                ))
+                || !trend_log.descriptor.is_object()
+                || serde_json::to_vec(&trend_log.descriptor)
+                    .map_or(true, |bytes| bytes.len() > 1_048_576)
+                || trend_log.descriptor.get("log_kind").and_then(serde_json::Value::as_str) != Some("trend_log")
+                || trend_log.descriptor.get("object_instance").and_then(serde_json::Value::as_u64) != Some(u64::from(trend_log.object_instance))
+            {
+                return Err(StationModelError::InvalidBacnetServerObject(trend_log.id.clone()));
+            }
+            let Some((_, driver, device)) = device_index.get(trend_log.device_id.as_str()).copied()
+            else {
+                return Err(StationModelError::UnknownPointDevice(trend_log.device_id.clone()));
+            };
+            if driver.id != trend_log.driver_id
+                || !manifests.get(&(driver.manifest_id.as_str(), driver.manifest_version))
+                    .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
+                || bacnet_device_instance_from_protocol_address(&device.protocol_address)
+                    != Some(trend_log.device_instance)
+            {
+                return Err(StationModelError::InvalidBacnetServerObject(trend_log.id.clone()));
             }
         }
 
