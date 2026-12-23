@@ -229,7 +229,6 @@ enum Command {
         point_id: String,
         now_ns: u64,
         max_age_ns: u64,
-        interlocks_permissive: bool,
         response: SyncSender<Option<crate::station_runtime::StationPointCommandSnapshot>>,
     },
     PointSnapshots {
@@ -415,14 +414,12 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         point_id: &str,
         now_ns: u64,
         max_age_ns: u64,
-        interlocks_permissive: bool,
     ) -> Result<Option<crate::station_runtime::StationPointCommandSnapshot>, &'static str> {
         self.client
             .bacnet_point_command_snapshot(
                 point_id.to_owned(),
                 now_ns,
                 max_age_ns,
-                interlocks_permissive,
                 self.timeout,
             )
             .map_err(|_| "station_runtime_bacnet_command_snapshot_failed")
@@ -1517,7 +1514,6 @@ impl StationRuntimeControlClient {
         point_id: impl Into<String>,
         now_ns: u64,
         max_age_ns: u64,
-        interlocks_permissive: bool,
         timeout: Duration,
     ) -> Result<Option<crate::station_runtime::StationPointCommandSnapshot>, StationDataPlaneError>
     {
@@ -1536,7 +1532,6 @@ impl StationRuntimeControlClient {
             point_id,
             now_ns,
             max_age_ns,
-            interlocks_permissive,
             response: response_tx,
         })?;
         response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
@@ -2409,7 +2404,6 @@ fn run_owner(
                     &point_id,
                     now_ns,
                     max_age_ns,
-                    interlocks_permissive,
                 );
                 let _ = response.send(snapshot);
             }
