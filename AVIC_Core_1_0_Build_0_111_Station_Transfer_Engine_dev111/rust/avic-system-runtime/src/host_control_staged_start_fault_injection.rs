@@ -173,6 +173,7 @@ impl SessionHandshakeAuthority for Dev568HandshakeAuthority {
             generation: prepared.artifact_generation,
             epoch: runtime_epoch,
             session_id: format!("session-dev568-{runtime_epoch}"),
+            lease_id: format!("lease-dev568-{runtime_epoch}"),
             control_revision: 1,
             protocol_version: 1,
         };
@@ -185,6 +186,7 @@ impl SessionHandshakeAuthority for Dev568HandshakeAuthority {
             generation: context.generation,
             epoch: context.epoch,
             session_id: context.session_id.clone(),
+            lease_id: context.lease_id.clone(),
             control_revision: context.control_revision,
             protocol_version: context.protocol_version,
             lease_duration_ms: 30_000,

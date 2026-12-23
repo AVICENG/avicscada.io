@@ -650,6 +650,7 @@ mod tests {
             generation: 42,
             epoch: 7,
             session_id: "session-42-7".into(),
+            lease_id: "lease-42-7".into(),
             control_revision: 3,
             protocol_version: 1,
         }
