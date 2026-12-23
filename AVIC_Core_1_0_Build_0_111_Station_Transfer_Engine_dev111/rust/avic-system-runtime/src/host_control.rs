@@ -2786,6 +2786,7 @@ fn bacnet_lease_audit_callback(
             "expires_at_ns": lease.expires_at_ns, "generation": lease.generation,
             "fencing_epoch": lease.fencing_epoch, "operations": lease.operations,
             "allowed_bacnet_priorities": lease.allowed_bacnet_priorities,
+            "point_scope": lease.point_scope,
         });
         audit.append(AuditEvent {
             event_id, occurred_at: format!("unix-seconds:{now}"), actor_id,
@@ -11121,7 +11122,7 @@ mod bacnet_command_lease_request_tests {
     }
 
     #[test]
-    fn lease_revoke_does_not_depend_on_live_worker_registration() {
+    fn lease_revoke_request_has_no_worker_dependency_fields() {
         let request = json!({
             "contract": HOST_CONTROL_CONTRACT, "version": HOST_CONTROL_MUTATION_VERSION,
             "request_id": "lease-revoke-01", "operation": "revoke_bacnet_command_lease",
