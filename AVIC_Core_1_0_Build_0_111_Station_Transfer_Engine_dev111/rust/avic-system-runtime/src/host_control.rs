@@ -4459,9 +4459,11 @@ pub(crate) fn dispatch_bacnet_poll_list(
         supervisor, table, &installation_id, &project_id, &station_id,
         &driver_instance_id, list.device_instance, &items, capability.enabled, capability.max_apdu,
     )?;
-    if let Some(remote_max_apdu) = first.get("remote_max_apdu").and_then(Value::as_u64)
-        .and_then(|value| u32::try_from(value).ok())
-    {
+    let remote_max_apdu = first.get("remote_max_apdu")
+        .or_else(|| first.get("batch_error").and_then(|error| error.get("remote_max_apdu")))
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok());
+    if let Some(remote_max_apdu) = remote_max_apdu {
         runtime.update_bacnet_rpm_remote_max_apdu(
             list.network_number, list.device_instance, remote_max_apdu,
         )?;
