@@ -1926,6 +1926,55 @@ function renderDiscoveryObservation(node,host) {
   title.className="section-title";
   title.textContent="Discovery candidate";
   host.append(title);
+  const observedAt=node.discovery_observed_at_unix_ms
+    ?new Date(node.discovery_observed_at_unix_ms).toLocaleString(): "—";
+  const confidence=node.discovery_confidence_basis_points===undefined
+    || node.discovery_confidence_basis_points===null
+    ?"—":(Number(node.discovery_confidence_basis_points)/100).toFixed(2)+"% (discovery score)";
+  addMeta(host,[
+    ["Protocol",node.discovery_protocol||"—"],
+    ["Protocol address",node.protocol_address||"—"],
+    ["Observed at",observedAt],
+    ["Discovery confidence",confidence],
+    ["Identity verification","Not verified"]
+  ]);
+  const evidence=Array.isArray(node.discovery_identity_evidence)
+    ?node.discovery_identity_evidence:[];
+  const evidenceTitle=document.createElement("h4");
+  evidenceTitle.textContent="Device identity evidence";
+  host.append(evidenceTitle);
+  const evidenceTable=document.createElement("table");
+  evidenceTable.className="driver-detail-table";
+  const evidenceHead=document.createElement("tr");
+  for(const label of ["Field","Value","Source"]) {
+    const th=document.createElement("th");th.textContent=label;evidenceHead.append(th);
+  }
+  const evidenceThead=document.createElement("thead");evidenceThead.append(evidenceHead);
+  evidenceTable.append(evidenceThead);
+  const evidenceBody=document.createElement("tbody");
+  const evidenceLabels={
+    manufacturer:"Manufacturer",model:"Model",firmware:"Firmware",
+    vendor_identifier:"Vendor ID",product_identifier:"Product ID",
+    object_name:"Object Name",object_list_count:"Object_List count",
+    protocol_services_supported:"Protocol services",
+    application_software_version:"Application software",character_set:"Character set"
+  };
+  for(const item of evidence) {
+    const row=document.createElement("tr");
+    for(const value of [
+      evidenceLabels[item.field]||String(item.field||"—"),
+      String(item.value??"—"),String(item.source??"—")
+    ]) {
+      const cell=document.createElement("td");cell.textContent=value;row.append(cell);
+    }
+    evidenceBody.append(row);
+  }
+  if(evidence.length===0) {
+    const row=document.createElement("tr"),cell=document.createElement("td");
+    cell.colSpan=3;cell.textContent="No identity evidence was captured.";
+    row.append(cell);evidenceBody.append(row);
+  }
+  evidenceTable.append(evidenceBody);host.append(evidenceTable);
   const note=document.createElement("p");
   note.className="notice";
   note.textContent=context
