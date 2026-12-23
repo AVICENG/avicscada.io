@@ -189,6 +189,7 @@ typedef struct {
 static who_has_entry_t who_has_entries[BACNET_WHO_HAS_MAX_RESULTS];
 static unsigned who_has_count;
 static int who_has_overflow;
+static int who_has_active;
 
 static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
     if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
@@ -1744,7 +1745,7 @@ static void who_has_i_have_handler(
     uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src)
 {
     BACNET_I_HAVE_DATA response = { 0 };
-    if (!src || src->len > MAX_MAC_LEN || src->mac_len > MAX_MAC_LEN ||
+    if (!who_has_active || !src || src->len > MAX_MAC_LEN || src->mac_len > MAX_MAC_LEN ||
         ihave_decode_service_request(service_request, service_len, &response) <= 0 ||
         response.device_id.type != OBJECT_DEVICE ||
         response.device_id.instance > BACNET_MAX_INSTANCE ||
@@ -1753,9 +1754,18 @@ static void who_has_i_have_handler(
         return;
     }
     char object_name[256] = { 0 };
-    if (!characterstring_ansi_copy(
-            object_name, sizeof(object_name), &response.object_name)) {
+    char *utf8_name = characterstring_utf8_strdup(&response.object_name);
+    if (!utf8_name) return;
+    size_t object_name_length = strlen(utf8_name);
+    if (object_name_length == 0u || object_name_length >= sizeof(object_name)) {
+        free(utf8_name);
         return;
+    }
+    memcpy(object_name, utf8_name, object_name_length + 1u);
+    free(utf8_name);
+    for (size_t i = 0; i < object_name_length; ++i) {
+        unsigned char ch = (unsigned char)object_name[i];
+        if (ch < 0x20u || ch == 0x7fu) return;
     }
     for (unsigned i = 0; i < who_has_count; ++i) {
         const who_has_entry_t *entry = &who_has_entries[i];
@@ -1861,12 +1871,7 @@ static json_t *do_who_has(json_t *payload, const char **kind)
     memset(who_has_entries, 0, sizeof(who_has_entries));
     who_has_count = 0u;
     who_has_overflow = 0;
-    if (has_identifier) {
-        Send_WhoHas_Object((int32_t)low, (int32_t)high,
-            object_id.type, object_id.instance);
-    } else {
-        Send_WhoHas_Name((int32_t)low, (int32_t)high, object_name);
-    }
+    who_has_active = 0;
 
     uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u;
     uint64_t maintenance_ms = 0u;
@@ -1876,9 +1881,17 @@ static json_t *do_who_has(json_t *payload, const char **kind)
             "Unable to read monotonic clock");
     }
     previous_ms = start_ms;
+    who_has_active = 1;
+    if (has_identifier) {
+        Send_WhoHas_Object((int32_t)low, (int32_t)high,
+            object_id.type, object_id.instance);
+    } else {
+        Send_WhoHas_Name((int32_t)low, (int32_t)high, object_name);
+    }
     while (!who_has_overflow) {
         if (!monotonic_milliseconds(&now_ms) ||
             now_ms < start_ms || now_ms < previous_ms) {
+            who_has_active = 0;
             *kind = "who_has_error";
             return error_payload("MONOTONIC_CLOCK_FAILED",
                 "Monotonic clock became unavailable or moved backwards");
@@ -1894,6 +1907,7 @@ static json_t *do_who_has(json_t *payload, const char **kind)
             datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
         if (received > 0u) npdu_handler(&source, rx, received);
         if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+            who_has_active = 0;
             *kind = "who_has_error";
             return error_payload("MONOTONIC_CLOCK_FAILED",
                 "Monotonic clock became unavailable or moved backwards");
@@ -1909,6 +1923,7 @@ static json_t *do_who_has(json_t *payload, const char **kind)
         }
         previous_ms = now_ms;
     }
+    who_has_active = 0;
 
     json_t *results = json_array();
     if (!results) {
