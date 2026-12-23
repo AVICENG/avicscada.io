@@ -389,6 +389,12 @@ fn build_linux_station_provisioning(
     )
     .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, format!("signed Worker admission catalog rejected: {error}")))?;
 
+    // The owner service accepts only a Running Station Runtime. Both durable
+    // journals and every signed trust input are ready before this activation.
+    runtime.start().map_err(|error| {
+        io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+    })?;
+
     let worker_runtime_dir = runtime_dir.join("workers");
     std::fs::create_dir_all(&worker_runtime_dir)?;
     std::fs::set_permissions(&worker_runtime_dir, std::fs::Permissions::from_mode(0o700))?;
