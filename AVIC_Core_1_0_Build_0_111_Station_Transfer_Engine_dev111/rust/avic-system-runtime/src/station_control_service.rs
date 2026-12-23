@@ -468,6 +468,26 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map_err(|_| "station_runtime_command_lease_revoke_failed")
     }
 
+    fn acquire_command_owner(
+        &self,
+        owner: crate::command_authority::PointCommandOwner,
+        now_ns: u64,
+        audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        self.client.acquire_command_owner(owner, now_ns, self.timeout, audit)
+            .map_err(|_| "station_runtime_command_owner_acquire_failed")
+    }
+
+    fn release_command_owner(
+        &self,
+        point_id: String,
+        command_id: String,
+        audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        self.client.release_command_owner(point_id, command_id, self.timeout, audit)
+            .map_err(|_| "station_runtime_command_owner_release_failed")
+    }
+
     fn take_due_bacnet_poll_lists(
         &self,
         max_items: usize,
