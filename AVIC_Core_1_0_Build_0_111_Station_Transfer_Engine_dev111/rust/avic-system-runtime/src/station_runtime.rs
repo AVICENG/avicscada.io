@@ -2364,10 +2364,6 @@ impl StationRuntime {
         Ok(())
     }
 
-        self.points.insert(point_id, point);
-        Ok(())
-    }
-
     /// Mark only points owned by the revoked Worker lane as communication-lost.
     /// Last values and source timestamps are retained; each quality transition
     /// advances the point sequence and is appended to the publication journal.
