@@ -2141,39 +2141,32 @@ fn run_owner(
                 worker_id,
                 response,
             } => {
-                let result = match runtime.active_worker_ingress_binding(&worker_id, clock.now_ms())
-                {
-                    Some(binding) => {
-                        // This command executes on the sole Station owner queue:
-                        // first publish CommLost for this lane's Artifact allowlist,
-                        // then revoke the binding. No later frame can publish under
-                        // the revoked lease, and the tree sees the quality event.
-                        let ownership = ingress.worker_point_ownership(&worker_id);
-                        let quality_result = match ownership {
-                            Some((source_id, point_ids)) if !point_ids.is_empty() => {
-                                let now_unix_ns = SystemTime::now()
-                                    .duration_since(UNIX_EPOCH)
-                                    .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
-                                    .unwrap_or(0);
-                                runtime.mark_worker_points_comm_lost(
-                                    &source_id,
-                                    &point_ids,
-                                    now_unix_ns,
-                                    clock.now_ns(),
-                                ).map(|_| ())
-                                .map_err(|_| StationDataPlaneError::PointPublicationFailed)
-                            }
-                            _ => Ok(()),
-                        };
-                        quality_result.and_then(|_| {
-                            runtime.control_bindings_mut()
-                                .revoke(binding.session_id())
-                                .map(|_| true)
-                                .map_err(|_| StationDataPlaneError::BindingRevokeFailed)
-                        })
+                let binding = runtime.active_worker_ingress_binding(&worker_id, clock.now_ms());
+                // Invalidate points even if the lease has already expired and
+                // the active-binding lookup therefore returns None.
+                let quality_result = match ingress.worker_point_ownership(&worker_id) {
+                    Some((source_id, point_ids)) if !point_ids.is_empty() => {
+                        let now_unix_ns = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
+                            .unwrap_or(0);
+                        runtime.mark_worker_points_comm_lost(
+                            &source_id,
+                            &point_ids,
+                            now_unix_ns,
+                            clock.now_ns(),
+                        ).map(|_| ())
+                        .map_err(|_| StationDataPlaneError::PointPublicationFailed)
                     }
-                    None => Ok(false),
+                    _ => Ok(()),
                 };
+                let result = quality_result.and_then(|_| match binding {
+                    Some(binding) => runtime.control_bindings_mut()
+                        .revoke(binding.session_id())
+                        .map(|_| true)
+                        .map_err(|_| StationDataPlaneError::BindingRevokeFailed),
+                    None => Ok(false),
+                });
                 let _ = response.send(result);
             }
             Command::EnqueueActiveBatch {
