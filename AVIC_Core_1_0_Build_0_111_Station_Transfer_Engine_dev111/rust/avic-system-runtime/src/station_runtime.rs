@@ -784,7 +784,7 @@ impl StationRuntime {
         }
         let ledger_path = path.as_ref();
         let publication_path = ledger_path.with_extension("point-publications.wal");
-        let (mut publication_store, recovered_publications) =
+        let (publication_store, recovered_publications) =
             PointPublicationJournalStore::open(&publication_path, &self.station_id)
                 .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
         let priority_path = ledger_path.with_extension("bacnet-priority.wal");
@@ -1763,7 +1763,6 @@ impl StationRuntime {
         {
             // Production History must never silently fall back to a volatile ring.
             // The owner must have attached its Station-owned durable WAL first.
-            let _ = effective_cursor;
             None
         }
     }
