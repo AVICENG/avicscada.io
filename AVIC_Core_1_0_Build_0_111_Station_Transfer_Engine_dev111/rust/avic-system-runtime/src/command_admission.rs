@@ -127,8 +127,8 @@ pub struct PointContract {
 }
 
 /// Derive the static part of a command contract from the signed Station
-/// point model and the live Runtime observation. Until a Station-owned
-/// interlock evaluator is connected, this helper always denies interlocks.
+/// point model and the live Runtime observation. The sole Station Runtime
+/// applies its configured interlock evaluation after this base contract is built.
 pub fn point_contract_from_station(
     configured: &StationPoint,
     runtime_quality_good: bool,
