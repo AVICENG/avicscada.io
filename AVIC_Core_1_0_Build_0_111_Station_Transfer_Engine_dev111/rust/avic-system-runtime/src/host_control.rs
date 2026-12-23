@@ -3323,7 +3323,7 @@ fn validate_bacnet_owner_release_snapshot(
         if lease.principal_id != principal_id
             || lease.station_id != station_id
             || !lease.point_scope.contains(point_id)
-            || !lease.operations.contains("write")
+            || !(lease.operations.contains("write") || lease.operations.contains("relinquish"))
             || lease.generation != generation
             || lease.fencing_epoch != fencing_epoch
             || lease.expires_at_ns <= now_ns
