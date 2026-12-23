@@ -1734,6 +1734,27 @@ impl StationRuntime {
                 crate::station_control_rpc::StationControlRpcRequest::decode(&request.payload)
                     .map_err(|_| RuntimeControlError::InvalidPayload)?;
             let (status, error_code, body) = match rpc_request.operation {
+                crate::station_control_rpc::StationControlRpcOperation::RecordBacnetPollDuration => {
+                    let measurement: crate::station_control_rpc::StationControlRecordPollDuration =
+                        serde_json::from_slice(&rpc_request.body)
+                            .map_err(|_| RuntimeControlError::InvalidPayload)?;
+                    if measurement.duration_ms > 600_000 {
+                        return Err(RuntimeControlError::InvalidPayload);
+                    }
+                    let frequency = match measurement.frequency.as_str() {
+                        "fast" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Fast,
+                        "normal" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Normal,
+                        "slow" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Slow,
+                        _ => return Err(RuntimeControlError::InvalidPayload),
+                    };
+                    self.record_bacnet_poll_duration(frequency, measurement.duration_ms)
+                        .map_err(|_| RuntimeControlError::InvalidPayload)?;
+                    (
+                        crate::station_control_rpc::StationControlRpcStatus::Ok,
+                        None,
+                        Vec::new(),
+                    )
+                }
                 crate::station_control_rpc::StationControlRpcOperation::RuntimeIdentity => {
                     if !rpc_request.body.is_empty() {
                         return Err(RuntimeControlError::InvalidPayload);
