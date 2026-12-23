@@ -237,31 +237,24 @@ impl BacnetPeerRegistry {
         use serde::Deserialize;
 
         #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
         struct SingleObject { object: BacnetObjectId }
         #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
         struct MonitoredObject { monitored_object: BacnetObjectId }
         #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
         struct CreateObject { object_type: u16, requested_instance: Option<u32> }
         #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
         struct ObjectList { specifications: Vec<ReadSpecification> }
         #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
         struct ReadSpecification { object: BacnetObjectId }
         #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
         struct WriteList { writes: Vec<WriteItem> }
         #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
         struct WriteItem { object: BacnetObjectId }
         #[derive(Deserialize)]
-        #[serde(tag = "access", rename_all = "snake_case", deny_unknown_fields)]
+        #[serde(tag = "access", rename_all = "snake_case")]
         enum FileRequest {
-            Stream { object: BacnetObjectId, #[serde(flatten)] rest: serde_json::Value },
-            Record { object: BacnetObjectId, #[serde(flatten)] rest: serde_json::Value },
+            Stream { object: BacnetObjectId },
+            Record { object: BacnetObjectId },
         }
 
         let payload = request.decoded_request.clone();
