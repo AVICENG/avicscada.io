@@ -922,6 +922,7 @@ fn valid_point_id(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command_channel::{BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, COMMAND_CHANNEL_MAJOR};
     use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
     use crate::station_runtime::{PointQuality, POINT_VALUE_SCHEMA_VERSION};
     use serde_json::Value;
@@ -1409,6 +1410,71 @@ mod tests {
         let mut wrong_driver = binding.clone();
         wrong_driver.driver_instance_id = "another-driver".into();
         assert!(!runtime.validate_worker_ingress_binding(&wrong_driver, 101));
+    }
+
+    #[test]
+    fn bacnet_command_reservation_uses_only_the_live_supervisor_lease() {
+        let path = std::env::temp_dir().join(format!(
+            "avic-active-worker-command-{}-{}.jsonl",
+            std::process::id(),
+            902
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut runtime = StationRuntime::new("site-a", 42).unwrap();
+        runtime.attach_command_ledger(&path).unwrap();
+        runtime.start().unwrap();
+        activate_test_binding(&mut runtime);
+        let binding = runtime
+            .active_worker_ingress_binding("bacnet", 101)
+            .expect("active binding required");
+        let frame = CommandDispatchFrame {
+            protocol_major: COMMAND_CHANNEL_MAJOR,
+            protocol_minor: 0,
+            command_id: "bacnet-cmd-lease-1".into(),
+            correlation_id: "bacnet-corr-lease-1".into(),
+            worker_id: "bacnet".into(),
+            driver_instance_id: "bacnet-segment-a".into(),
+            station_id: "site-a".into(),
+            artifact_id: "artifact-42".into(),
+            lease_id: "lease-7".into(),
+            point_id: "ahu.supply_temp".into(),
+            generation: 42,
+            fencing_epoch: 7,
+            deadline_monotonic_ns: 1_000_000_000,
+            operation: ProtocolWrite::BacnetWriteProperty {
+                device_instance: 1001,
+                object_type: 2,
+                object_instance: 7,
+                property_id: 85,
+                array_index: None,
+                priority: 8,
+                value: BacnetWriteValue::Real(22.5),
+            },
+        };
+
+        let mut forged = binding.clone();
+        forged.lease_id = "lease-forged".into();
+        assert_eq!(
+            runtime.reserve_command_from_active_worker(
+                &frame,
+                &forged,
+                101,
+                101_000_000,
+            ),
+            Err(crate::station_runtime::RuntimeCommandLedgerError::WorkerBindingNotActive)
+        );
+        assert_eq!(
+            runtime.reserve_command_from_active_worker(
+                &frame,
+                &binding,
+                101,
+                101_000_000,
+            ),
+            Ok(1)
+        );
+        assert_eq!(runtime.command_reservation_count(), Some(1));
+        drop(runtime);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]
