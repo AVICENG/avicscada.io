@@ -192,6 +192,40 @@ static void write_property_cache_complete(
     entry->stored_at_ms = now_ms;
 }
 
+/* value_codec uses value_type/raw_hex for telemetry. The Station RPC
+ * contract uses the typed BacnetServerValue serde shape {kind,value}. */
+static json_t *write_property_rpc_value(const json_t *decoded)
+{
+    const char *value_type;
+    json_t *value;
+    json_t *result;
+    if (!json_is_object((json_t *)decoded))
+        return NULL;
+    value_type = json_string_value(json_object_get((json_t *)decoded, "value_type"));
+    value = json_object_get((json_t *)decoded, "value");
+    if (!value_type
+        || (strcmp(value_type, "null") != 0
+            && strcmp(value_type, "real") != 0
+            && strcmp(value_type, "boolean") != 0
+            && strcmp(value_type, "unsigned") != 0
+            && strcmp(value_type, "signed") != 0
+            && strcmp(value_type, "text") != 0)
+        || !value)
+        return NULL;
+    result = json_object();
+    if (!result
+        || json_object_set_new(result, "kind", json_string(value_type)) != 0) {
+        json_decref(result);
+        return NULL;
+    }
+    if (strcmp(value_type, "null") != 0
+        && json_object_set(result, "value", value) != 0) {
+        json_decref(result);
+        return NULL;
+    }
+    return result;
+}
+
 static int encode_write_property_outcome(
     uint8_t invoke_id, json_t *response, uint8_t *apdu, size_t capacity)
 {
@@ -256,6 +290,7 @@ static void handler_write_property_rust(
     uint8_t response_apdu[128];
     int response_length = 0;
     json_t *object = NULL;
+    json_t *decoded_value = NULL;
     json_t *value = NULL;
     json_t *payload = NULL;
     json_t *response = NULL;
@@ -286,8 +321,9 @@ static void handler_write_property_rust(
         goto send;
     }
 
-    value = avic_bacnet_decode_application_value_or_sequence(
+    decoded_value = avic_bacnet_decode_application_value_or_sequence(
         decoded.application_data, (size_t)decoded.application_data_len);
+    value = write_property_rpc_value(decoded_value);
     object = json_pack("{s:i,s:I}",
         "object_type", (int)decoded.object_type,
         "instance", (json_int_t)decoded.object_instance);
@@ -374,6 +410,7 @@ send:
             (size_t)response_length);
     free(fingerprint);
     json_decref(object);
+    json_decref(decoded_value);
     json_decref(value);
     json_decref(payload);
     json_decref(response);
