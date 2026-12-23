@@ -77,3 +77,6 @@ body.is-resizing-y{cursor:row-resize!important;user-select:none!important}
 .login-form button{align-self:flex-start;padding:6px 12px;border:1px solid #9da5ad;background:#f7f8f9;color:#20242a;border-radius:2px;font-size:10px;cursor:pointer}
 .login-form button:disabled{opacity:.55;cursor:wait}
 .login-error{min-height:14px;margin:0;color:#9b3833;font-size:9px;line-height:1.4}
+
+.header-right .language-toggle{border:1px solid #cbd0d6;background:#fff;color:#454d56;border-radius:2px;padding:3px 7px;font:inherit;font-size:9px;cursor:pointer}
+.header-right .language-toggle[hidden]{display:none}
