@@ -10,11 +10,11 @@
 use crate::host_control::TrustedManifestResolver;
 use crate::ipc::WorkerScope;
 use crate::station_deployment_envelope::SignedStationDeploymentEnvelope;
+use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_manifest_set::{
     StationDeploymentScope, StationManifestSetError, VerifiedStationManifestSet,
 };
 use crate::fbd_runtime::{FbdExecutionEngine, MAX_FBD_BLOCKS_PER_TICK};
-use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::StationRuntime;
 use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
 use ed25519_dalek::VerifyingKey;
@@ -200,15 +200,19 @@ impl StationRuntimeBootstrapBundle {
         deployment_keys: &BTreeMap<String, VerifyingKey>,
         resolver: &dyn TrustedManifestResolver,
     ) -> Result<VerifiedStationRuntimeDeployment, StationRuntimeBootstrapError> {
-        let manifests = self
-            .resolve_and_seal(deployment_keys, resolver)?;
+        let manifests = self.resolve_and_seal(deployment_keys, resolver)?;
         let identity = manifests
             .deployment_identity()
             .cloned()
             .ok_or(StationRuntimeBootstrapError::DeploymentIdentityMissing)?;
         Ok(VerifiedStationRuntimeDeployment {
             identity,
-            station_artifact: self.signed_deployment.envelope.payload.station_artifact.clone(),
+            station_artifact: self
+                .signed_deployment
+                .envelope
+                .payload
+                .station_artifact
+                .clone(),
         })
     }
 
@@ -296,9 +300,11 @@ impl StationRuntimeBootstrap {
         // trust boundary and must not rely on the sender having run that path.
         for binding in &payload.station_artifact.payload.bindings {
             if manifests.point_source(&binding.point_id).is_none() {
-                return Err(StationRuntimeBootstrapError::ArtifactPointBindingUnresolved(
-                    binding.point_id.clone(),
-                ));
+                return Err(
+                    StationRuntimeBootstrapError::ArtifactPointBindingUnresolved(
+                        binding.point_id.clone(),
+                    ),
+                );
             }
         }
 
