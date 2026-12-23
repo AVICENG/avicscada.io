@@ -74,6 +74,7 @@ const TREE_READ_SCOPE: &str = "engineering.tree.read";
 const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
+const HISTORY_CONFIGURE_SCOPE: &str = "engineering.history.configure";
 const POINT_WRITE_SCOPE: &str = "point.write";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
@@ -158,6 +159,9 @@ impl EngineeringPrincipal {
         if principal.permissions.contains("driver.configure") || principal.permissions.contains("*")
         {
             scopes.insert(DRIVER_CONFIGURE_SCOPE.to_owned());
+        }
+        if principal.permissions.contains("history.configure") || principal.permissions.contains("*") {
+            scopes.insert(HISTORY_CONFIGURE_SCOPE.to_owned());
         }
         Self::new_scoped(
             subject,
@@ -668,6 +672,15 @@ struct BacnetHistoryRecordsQuery {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CreateStationHistoryCommand {
+    transaction_id: String,
+    expected_parent_transaction: String,
+    history_id: String,
+    point_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AcceptDiscoveredDeviceCommand {
     transaction_id: String,
     device_id: String,
@@ -1018,6 +1031,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/history/records",
                 get(read_bacnet_history_records),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/history",
+                post(create_station_history),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/priority-array/check",
@@ -3569,6 +3586,65 @@ async fn discover_bacnet_point_array_elements(
     });
     match time::timeout(Duration::from_secs(20), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn create_station_history(
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id)): Path<(String, String, String)>,
+    Json(request): Json<CreateStationHistoryCommand>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &request.history_id, &request.point_id] {
+        validate_id(id)?;
+    }
+    if !principal.scopes.contains(HISTORY_CONFIGURE_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    for value in [&request.transaction_id, &request.expected_parent_transaction] {
+        if value.trim().is_empty()
+            || value.len() > 128
+            || value.bytes().any(|byte| byte.is_ascii_control())
+        {
+            return Err(ApiError::BadRequest("Invalid Station History transaction identity"));
+        }
+    }
+
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let transaction_id = request.transaction_id;
+    let expected_parent = request.expected_parent_transaction;
+    let history_id = request.history_id;
+    let point_id = request.point_id;
+    let station = station_id.clone();
+    let task = task::spawn_blocking(move || {
+        let (manifest, descriptor) = store
+            .create_station_history(
+                &transaction_id,
+                &expected_parent,
+                &station,
+                &history_id,
+                &point_id,
+                &registry,
+            )
+            .map_err(|_| ApiError::Conflict)?;
+        Ok::<_, ApiError>((manifest.transaction_id, descriptor))
+    });
+
+    match time::timeout(Duration::from_secs(10), task).await {
+        Ok(Ok(Ok((generation, descriptor)))) => Ok(Json(serde_json::json!({
+            "project_id": project_id,
+            "application_id": application_id,
+            "station_id": station_id,
+            "history": descriptor,
+            "transaction_id": generation,
+            "persisted": true,
+            "runtime_collection": "not_started"
+        }))),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
