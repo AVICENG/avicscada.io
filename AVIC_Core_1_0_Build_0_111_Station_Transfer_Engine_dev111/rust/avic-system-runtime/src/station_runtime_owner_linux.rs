@@ -78,7 +78,7 @@ impl LinuxStationRuntimeOwner {
         config: StationControlUdsConfig,
         shutdown: Arc<AtomicBool>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
-        Self::start_inner(runtime, clock, config, shutdown, None, None)
+        Self::start_inner(runtime, clock, config, shutdown, None, None, None)
     }
 
     /// Start the production Station owner with durable BACnet COV state
@@ -176,6 +176,7 @@ impl LinuxStationRuntimeOwner {
             shutdown,
             Some(Box::new(dispatcher)),
             None,
+            None,
         )
     }
 
@@ -223,7 +224,7 @@ impl LinuxStationRuntimeOwner {
         shutdown: Arc<AtomicBool>,
         dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
-        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), None)
+        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), None, None)
     }
 
     /// Start the single Station owner with a trusted signed admission catalog.
