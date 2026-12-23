@@ -16,9 +16,12 @@ use crate::station_manifest_set::{
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;\nuse zeroize::Zeroize;
 
 pub const STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION: u16 = 1;
 const MAX_BOOTSTRAP_MANIFESTS: usize = 1024;
+/// Bound the complete signed deployment + manifest lookup document before JSON decoding.
+pub const MAX_STATION_RUNTIME_BOOTSTRAP_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,9 +42,19 @@ pub struct StationRuntimeBootstrap {
     pub manifests: Vec<StationRuntimeManifestReference>,
 }
 
+/// Complete on-disk bootstrap document. The signature covers the deployment
+/// envelope; the manifest lookup list is subsequently checked against its
+/// signed manifest-set digest and count. Unknown fields are rejected.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationRuntimeBootstrapBundle {
+    pub signed_deployment: SignedStationDeploymentEnvelope,
+    pub runtime: StationRuntimeBootstrap,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StationRuntimeBootstrapError {
-    UnsupportedSchema,
+    UnsupportedSchema,\n    BootstrapDocumentTooLarge,\n    BootstrapDocumentInvalid,\n    BootstrapDocumentReadFailed,
     EmptyManifestSet,
     ManifestLimitExceeded,
     ManifestCountMismatch,
@@ -55,6 +68,38 @@ pub enum StationRuntimeBootstrapError {
     DeploymentSignatureInvalid,
     ManifestResolveFailed(&'static str),
     ManifestSet(StationManifestSetError),
+}
+
+impl StationRuntimeBootstrapBundle {
+    /// Read one bounded bootstrap document. The caller must open the file from
+    /// a service-owned, non-symlink configuration directory; this function
+    /// enforces the byte limit before parsing and never accepts trailing data.
+    pub fn read_from<R: Read>(reader: R) -> Result<Self, StationRuntimeBootstrapError> {
+        let mut bytes = Vec::new();
+        reader
+            .take((MAX_STATION_RUNTIME_BOOTSTRAP_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|_| StationRuntimeBootstrapError::BootstrapDocumentReadFailed)?;
+        if bytes.is_empty() || bytes.len() > MAX_STATION_RUNTIME_BOOTSTRAP_BYTES {
+            bytes.zeroize();
+            return Err(StationRuntimeBootstrapError::BootstrapDocumentTooLarge);
+        }
+        let decoded = serde_json::from_slice::<Self>(&bytes)
+            .map_err(|_| StationRuntimeBootstrapError::BootstrapDocumentInvalid);
+        bytes.zeroize();
+        decoded
+    }
+
+    /// Verify the deployment signature, resolve every trusted Worker manifest,
+    /// and seal the exact deployment identity before returning it to a runtime
+    /// constructor. This method does not create an unverified StationRuntime.
+    pub fn resolve_and_seal(
+        &self,
+        deployment_keys: &BTreeMap<String, VerifyingKey>,
+        resolver: &dyn TrustedManifestResolver,
+    ) -> Result<VerifiedStationManifestSet, StationRuntimeBootstrapError> {
+        self.runtime.resolve_and_seal(&self.signed_deployment, deployment_keys, resolver)
+    }
 }
 
 impl StationRuntimeBootstrap {
@@ -208,6 +253,28 @@ mod tests {
             schema_version: STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION,
             manifests: vec![reference],
         }
+    }
+
+    #[test]
+    fn bootstrap_bundle_rejects_unknown_fields_and_malformed_json() {
+        let unknown = br#"{"signed_deployment":{},"runtime":{},"extra":true}"#;
+        assert_eq!(
+            StationRuntimeBootstrapBundle::read_from(&unknown[..]).unwrap_err(),
+            StationRuntimeBootstrapError::BootstrapDocumentInvalid
+        );
+        assert_eq!(
+            StationRuntimeBootstrapBundle::read_from(&b"{"[..]).unwrap_err(),
+            StationRuntimeBootstrapError::BootstrapDocumentInvalid
+        );
+    }
+
+    #[test]
+    fn bootstrap_bundle_enforces_document_size_before_decode() {
+        let oversized = vec![b' '; MAX_STATION_RUNTIME_BOOTSTRAP_BYTES + 1];
+        assert_eq!(
+            StationRuntimeBootstrapBundle::read_from(&oversized[..]).unwrap_err(),
+            StationRuntimeBootstrapError::BootstrapDocumentTooLarge
+        );
     }
 
     #[test]
