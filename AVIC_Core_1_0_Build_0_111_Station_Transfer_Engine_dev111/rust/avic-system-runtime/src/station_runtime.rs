@@ -988,7 +988,7 @@ impl StationRuntime {
             .lease_deadline_ms()
             .checked_mul(1_000_000)
             .ok_or(RuntimeCommandLedgerError::LeaseDeadlineInvalid)?;
-        if frame.deadline_monotonic_ns > lease_deadline_ns
+        if frame.deadline_monotonic_ns >= lease_deadline_ns
             || frame.worker_id != ingress.worker_id()
             || frame.driver_instance_id != ingress.driver_instance_id()
             || frame.station_id != ingress.station_id()
