@@ -31,7 +31,7 @@ use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
     WorkerIngressStats, WorkerPoint, WorkerPublishOutcome,
 };
-use avic_engineering_core::bacnet_manager_contract::{NiagaraPollFrequency, NiagaraPollList};
+use avic_engineering_core::bacnet_manager_contract::{NiagaraPollFrequency, NiagaraPollList, NiagaraRpmCapability, NiagaraRpmRecovery, NiagaraRpmReject};
 use avic_engineering_core::bacnet_server_cov_publish::BacnetCovDeliveryLease;
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Read, Write};
@@ -273,6 +273,16 @@ enum Command {
         frequency: NiagaraPollFrequency,
         duration_ms: u64,
         response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
+    GetBacnetRpmCapability {
+        device_instance: u32,
+        advertised_max_apdu: u32,
+        response: SyncSender<Result<NiagaraRpmCapability, StationDataPlaneError>>,
+    },
+    RecordBacnetRpmReject {
+        device_instance: u32,
+        reject: NiagaraRpmReject,
+        response: SyncSender<Result<NiagaraRpmRecovery, StationDataPlaneError>>,
     },
     BacnetPriority {
         request: BacnetPriorityRequest,
@@ -1207,6 +1217,30 @@ impl StationRuntimeControlClient {
         response_rx
             .recv_timeout(timeout)
             .map_err(map_owner_timeout)?
+    }
+
+    /// Read/create a device-scoped RPM capability in the Station owner.
+    pub fn bacnet_rpm_capability(
+        &self, device_instance: u32, advertised_max_apdu: u32, timeout: Duration,
+    ) -> Result<NiagaraRpmCapability, StationDataPlaneError> {
+        if timeout.is_zero() || device_instance > 4_194_302 || !(50..=65_535).contains(&advertised_max_apdu) {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::GetBacnetRpmCapability { device_instance, advertised_max_apdu, response: tx })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    /// Apply a Reject downgrade to the exact BACnet Device's Station-owned RPM state.
+    pub fn record_bacnet_rpm_reject(
+        &self, device_instance: u32, reject: NiagaraRpmReject, timeout: Duration,
+    ) -> Result<NiagaraRpmRecovery, StationDataPlaneError> {
+        if timeout.is_zero() || device_instance > 4_194_302 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RecordBacnetRpmReject { device_instance, reject, response: tx })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
     /// Drain the bounded Niagara PollList outbox. The Host Control runtime
@@ -2908,6 +2942,16 @@ fn run_owner(
             } => {
                 let result = runtime
                     .record_bacnet_poll_duration(frequency, duration_ms)
+                    .map_err(|_| StationDataPlaneError::InvalidRequest);
+                let _ = response.send(result);
+            }
+            Command::GetBacnetRpmCapability { device_instance, advertised_max_apdu, response } => {
+                let result = runtime.bacnet_rpm_capability(device_instance, advertised_max_apdu)
+                    .map_err(|_| StationDataPlaneError::InvalidRequest);
+                let _ = response.send(result);
+            }
+            Command::RecordBacnetRpmReject { device_instance, reject, response } => {
+                let result = runtime.record_bacnet_rpm_reject(device_instance, reject)
                     .map_err(|_| StationDataPlaneError::InvalidRequest);
                 let _ = response.send(result);
             }
