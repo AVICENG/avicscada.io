@@ -1351,6 +1351,7 @@ mod tests {
                         "ahu.supply_temp".into(),
                         "ahu.schedule_day_2".into(),
                         "ahu.schedule_array_length".into(),
+                        "ahu.invalid_array_index".into(),
                     ],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
