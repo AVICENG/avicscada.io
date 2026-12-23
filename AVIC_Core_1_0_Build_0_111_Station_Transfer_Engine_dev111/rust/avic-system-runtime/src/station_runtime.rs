@@ -3066,6 +3066,7 @@ mod tests {
             generation: 42,
             epoch: 7,
             session_id: "session-7".into(),
+            lease_id: "lease-7".into(),
             control_revision: 1,
             protocol_version: 1,
             lease_duration_ms: 1_000,
@@ -3083,6 +3084,7 @@ mod tests {
             generation: descriptor.generation,
             epoch: descriptor.epoch,
             session_id: descriptor.session_id.clone(),
+            lease_id: descriptor.lease_id.clone(),
             control_revision: descriptor.control_revision,
             protocol_version: descriptor.protocol_version,
         };
@@ -3209,6 +3211,7 @@ mod tests {
             generation: 42,
             epoch: 7,
             session_id: "session-fbd".into(),
+            lease_id: "lease-fbd".into(),
             control_revision: 1,
             protocol_version: 1,
             lease_duration_ms: 1_000,
@@ -3226,6 +3229,7 @@ mod tests {
             generation: descriptor.generation,
             epoch: descriptor.epoch,
             session_id: descriptor.session_id.clone(),
+            lease_id: descriptor.lease_id.clone(),
             control_revision: descriptor.control_revision,
             protocol_version: descriptor.protocol_version,
         };
@@ -3306,6 +3310,7 @@ mod tests {
             generation: 42,
             epoch: 7,
             session_id: "session-7".into(),
+            lease_id: "lease-7".into(),
             control_revision: 1,
             protocol_version: 1,
             lease_duration_ms: 1_000,
@@ -3323,6 +3328,7 @@ mod tests {
             generation: descriptor.generation,
             epoch: descriptor.epoch,
             session_id: descriptor.session_id.clone(),
+            lease_id: descriptor.lease_id.clone(),
             control_revision: descriptor.control_revision,
             protocol_version: descriptor.protocol_version,
         };
@@ -3434,6 +3440,7 @@ mod tests {
             generation: descriptor.generation,
             epoch: descriptor.epoch,
             session_id: descriptor.session_id.clone(),
+            lease_id: descriptor.lease_id.clone(),
             control_revision: descriptor.control_revision,
             protocol_version: descriptor.protocol_version,
         };

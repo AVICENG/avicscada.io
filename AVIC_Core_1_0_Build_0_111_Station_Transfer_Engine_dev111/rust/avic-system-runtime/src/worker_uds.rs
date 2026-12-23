@@ -3141,6 +3141,7 @@ mod tests {
             generation,
             epoch,
             session_id: format!("session-bacnet-read-{nonce}"),
+            lease_id: format!("lease-bacnet-read-{nonce}"),
             control_revision: 1,
             protocol_version: 1,
         };
@@ -3153,6 +3154,7 @@ mod tests {
             generation: context.generation,
             epoch: context.epoch,
             session_id: context.session_id.clone(),
+            lease_id: context.lease_id.clone(),
             control_revision: context.control_revision,
             protocol_version: context.protocol_version,
             lease_duration_ms: 30_000,
