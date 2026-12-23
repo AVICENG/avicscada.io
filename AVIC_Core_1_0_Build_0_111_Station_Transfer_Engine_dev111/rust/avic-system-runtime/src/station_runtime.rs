@@ -4077,8 +4077,9 @@ mod tests {
             runtime.record_bacnet_rpm_reject(7, 1001, NiagaraRpmReject::UnrecognizedService).unwrap(),
             NiagaraRpmRecovery::UseReadPropertyFallback
         );
-        assert!(!runtime.bacnet_rpm_capability(1001, 1_476).unwrap().enabled);
+        assert!(!runtime.bacnet_rpm_capability(7, 1001, 1_476).unwrap().enabled);
         assert!(runtime.bacnet_rpm_capability(7, 1002, 1_476).unwrap().enabled);
+        assert!(runtime.bacnet_rpm_capability(8, 1001, 1_476).unwrap().enabled);
     }
 
     #[test]
@@ -4087,7 +4088,7 @@ mod tests {
         runtime.start().unwrap();
         assert_eq!(runtime.bacnet_rpm_capability(7, 1001, 480).unwrap().max_apdu, 480);
         assert_eq!(
-            runtime.record_bacnet_rpm_reject(1001, NiagaraRpmReject::BufferOverflow).unwrap(),
+            runtime.record_bacnet_rpm_reject(7, 1001, NiagaraRpmReject::BufferOverflow).unwrap(),
             NiagaraRpmRecovery::ReduceApduAndRetry
         );
         assert_eq!(runtime.bacnet_rpm_capability(1001, 1_476).unwrap().max_apdu, 475);
