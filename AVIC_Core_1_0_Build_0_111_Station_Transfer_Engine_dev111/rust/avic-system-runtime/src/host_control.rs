@@ -3474,16 +3474,16 @@ fn run_bacnet_point_write_command_once(
         expires_at_ns: durable_lease.expires_at_ns,
         revoked: false,
     };
-    let arbitration = crate::command_admission::ArbitrationSnapshot {
-        active_generation: authority.generation,
-        active_fencing_epoch: authority.fencing_epoch,
-        owner: authority.owner.map(|owner| crate::command_admission::CommandOwner {
-            command_id: owner.command_id,
-            principal_id: owner.principal_id,
-            // This Host endpoint only accepts authenticated operator commands.
-            priority: owner.command_priority,
-        }),
-    };
+    // ARB comes from the Station source registry plus the durable owner WAL
+    // in one Station-owner turn. A missing/incomplete source registry denies.
+    let arbitration = deps.runtime_client
+        .station_command_arbitration_snapshot(point_id, now_ns)
+        .map_err(|_| "station_command_arbitration_unavailable")?;
+    if arbitration.active_generation != authority.generation
+        || arbitration.active_fencing_epoch != authority.fencing_epoch
+    {
+        return Err("station_command_arbitration_fenced");
+    }
     let station_owned_point = deps.runtime_client
         .bacnet_point_command_snapshot(
             point_id,
