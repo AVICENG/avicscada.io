@@ -3375,7 +3375,7 @@ fn run_bacnet_point_write_command_once(
             command_id: owner.command_id,
             principal_id: owner.principal_id,
             // This Host endpoint only accepts authenticated operator commands.
-            priority: crate::command_admission::CommandPriority::Operator,
+            priority: owner.command_priority,
         }),
     };
     let station_owned_point = deps.runtime_client
