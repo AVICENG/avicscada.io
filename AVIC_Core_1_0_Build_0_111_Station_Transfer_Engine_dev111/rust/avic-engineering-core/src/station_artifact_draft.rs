@@ -11,7 +11,7 @@ use crate::FbdIr;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const STATION_ARTIFACT_DRAFT_SCHEMA_VERSION: u16 = 1;
+pub const STATION_ARTIFACT_DRAFT_SCHEMA_VERSION: u16 = 2;
 const MAX_ARTIFACT_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn artifact_digest_detects_payload_mutation() {
         let mut draft = StationArtifactDraft::from_compiled_station(&compiled(), 12).unwrap();
-        draft.payload.station_revision += 1;
+        draft.payload.station.name.push_str(" changed");
         assert!(!draft.verify_digest().unwrap());
     }
 }
