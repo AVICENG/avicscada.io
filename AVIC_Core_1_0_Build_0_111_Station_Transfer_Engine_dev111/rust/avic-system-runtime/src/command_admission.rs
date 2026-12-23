@@ -146,7 +146,7 @@ pub fn point_contract_from_station(
     {
         return None;
     }
-    if !matches!(configured.owner, PointOwner::Physical { .. })
+    if !matches!(&configured.owner, PointOwner::Physical { .. })
         || !matches!(
             configured.direction,
             PointDirection::Output | PointDirection::Bidirectional
@@ -509,22 +509,33 @@ mod tests {
         assert!(contract.fresh);
         assert!(!contract.interlocks_permissive);
 
-        assert!(point_contract_from_station(&point, true, 9, 70_000, 100_000, 20_000, true)
-            .unwrap()
-            .fresh
-            == false);
-        assert!(point_contract_from_station(&point, true, 9, 90_000, 100_000, 0, true).is_none());
+        assert!(
+            !point_contract_from_station(&point, true, 9, 70_000, 100_000, 20_000, true)
+                .unwrap()
+                .fresh
+        );
+        assert!(
+            point_contract_from_station(&point, true, 9, 90_000, 100_000, 0, true).is_none()
+        );
 
         let mut read_only = point.clone();
         read_only.access = PointAccess::ReadOnly;
-        assert!(!point_contract_from_station(&read_only, true, 9, 90_000, 100_000, 20_000, true)
+        assert!(
+            !point_contract_from_station(
+                &read_only, true, 9, 90_000, 100_000, 20_000, true
+            )
             .unwrap()
-            .writable);
+            .writable
+        );
 
         let mut unsupported = point;
         unsupported.value_type.scalar = ScalarType::String;
-        assert!(point_contract_from_station(&unsupported, true, 9, 90_000, 100_000, 20_000, true)
-            .is_none());
+        assert!(
+            point_contract_from_station(
+                &unsupported, true, 9, 90_000, 100_000, 20_000, true
+            )
+            .is_none()
+        );
     }
 
     #[test]
