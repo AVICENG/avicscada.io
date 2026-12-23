@@ -278,11 +278,11 @@ pub fn decode_application_values(
 pub fn decode_application_values_hex(
     hex: &str,
 ) -> Result<Vec<BacnetApplicationValue>, BacnetApplicationValueDecodeError> {
-    if hex.is_empty() || hex.len() % 2 != 0 || hex.len() > MAX_APPLICATION_VALUE_BYTES * 2 {
+    if hex.is_empty() || !hex.len().is_multiple_of(2) || hex.len() > MAX_APPLICATION_VALUE_BYTES * 2 {
         return Err(BacnetApplicationValueDecodeError::InvalidHex);
     }
     let mut bytes = Vec::with_capacity(hex.len() / 2);
-    for pair in hex.as_bytes().chunks_exact(2) {
+    for pair in hex.as_bytes().as_chunks::<2>().0 {
         let digit = |value: u8| -> Option<u8> {
             match value {
                 b'0'..=b'9' => Some(value - b'0'),
