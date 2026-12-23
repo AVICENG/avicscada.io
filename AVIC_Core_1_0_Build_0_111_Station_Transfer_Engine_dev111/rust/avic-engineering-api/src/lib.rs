@@ -4066,21 +4066,25 @@ async fn read_station_history_samples(
         station_id: station_id.clone(),
     };
     let path = station_history_archive_path(&command.store.root_dir(), &key, &history_id);
-    let identity = (project_id.clone(), application_id.clone(), station_id.clone(), history_id.clone());
-    let task = task::spawn_blocking(move || {
-        read_station_history_archive(&path, &identity, limit)
-    });
+    let identity = (
+        project_id.clone(),
+        application_id.clone(),
+        station_id.clone(),
+        history_id.clone(),
+    );
+    let task =
+        task::spawn_blocking(move || read_station_history_archive(&path, &identity, limit));
     match time::timeout(READ_TIMEOUT, task).await {
         Ok(Ok(Ok(records))) => {
             let count = records.len();
             Ok(Json(serde_json::json!({
-            "project_id": project_id,
-            "application_id": application_id,
-            "station_id": station_id,
-            "history_id": history_id,
-            "records": records,
-            "count": count
-        })))
+                "project_id": project_id,
+                "application_id": application_id,
+                "station_id": station_id,
+                "history_id": history_id,
+                "records": records,
+                "count": count
+            })))
         },
         Ok(Ok(Err(_))) => Err(ApiError::Unavailable),
         Ok(Err(_)) => Err(ApiError::Internal),
@@ -4102,20 +4106,33 @@ fn read_station_history_archive(
     let result = (|| {
         let size = file.metadata()?.len();
         if size > STATION_HISTORY_MAX_FILE_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History archive is too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Station History archive is too large",
+            ));
         }
         let mut contents = String::new();
         file.read_to_string(&mut contents)?;
         let mut records = Vec::new();
         for (index, line) in contents.lines().enumerate() {
-            let envelope: StationHistorySampleEnvelope = serde_json::from_str(line).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("corrupt Station History line {}", index + 1))
-            })?;
+            let envelope: StationHistorySampleEnvelope =
+                serde_json::from_str(line).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("corrupt Station History line {}", index + 1),
+                    )
+                })?;
             let encoded = serde_json::to_vec(&envelope.record).map_err(io::Error::other)?;
             let digest = Sha256::digest(encoded);
-            let expected = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            let expected = digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
             if expected != envelope.sha256 {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History checksum mismatch"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Station History checksum mismatch",
+                ));
             }
             if (
                 envelope.record.project_id.as_str(),
@@ -4128,7 +4145,10 @@ fn read_station_history_archive(
                 identity.2.as_str(),
                 identity.3.as_str(),
             ) {
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History identity mismatch"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Station History identity mismatch",
+                ));
             }
             records.push(envelope.record);
         }
