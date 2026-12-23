@@ -3151,6 +3151,58 @@ fn run_bacnet_point_worker_write_command(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Dispatch one Station-owned Niagara PollList through the exact active
+/// DriverInstance and signed Point bindings. The queue carries Point identity
+/// only; BACnet object/property addressing is reconstructed from the Artifact.
+pub(crate) fn dispatch_bacnet_poll_list(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    list: &NiagaraPollList,
+) -> Result<Value, &'static str> {
+    if list.device_instance > 4_194_302
+        || list.entries.is_empty()
+        || list.entries.len() > 256
+        || list.entries.iter().any(|entry| {
+            entry.device_instance != list.device_instance
+                || entry.point_id.trim().is_empty()
+        })
+    {
+        return Err("bacnet_poll_list_invalid");
+    }
+    let point_ids = list
+        .entries
+        .iter()
+        .map(|entry| entry.point_id.clone())
+        .collect::<Vec<_>>();
+    let Some((installation_id, project_id, station_id, driver_instance_id, driver_id, items)) =
+        table.resolve_bacnet_poll_target(u64::from(list.device_instance), &point_ids)?
+    else {
+        return Err("bacnet_poll_target_not_active");
+    };
+    if discovery_observation_protocol_for_driver(&driver_id) != Some("bacnet") {
+        return Err("bacnet_poll_driver_protocol_mismatch");
+    }
+    run_niagara_rpm_with_reject9_fallback(true, |use_rpm| {
+        run_bacnet_point_worker_command(
+            supervisor,
+            table,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_instance_id,
+            "poll_batch",
+            "poll_batch_result",
+            serde_json::json!({
+                "device_instance": list.device_instance,
+                "use_rpm": use_rpm,
+                "items": items.clone(),
+                "timeout_ms": 10_000
+            }),
+            None,
+        )
+    })
+}
+
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
