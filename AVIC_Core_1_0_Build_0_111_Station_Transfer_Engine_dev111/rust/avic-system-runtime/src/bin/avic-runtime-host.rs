@@ -480,7 +480,8 @@ fn build_linux_station_provisioning(
                 device,
                 peer_registry_store,
                 move || dispatcher_clock.now_ms(),
-            ),
+            )
+            .with_station_generation_guard(engineering_store, station_generation),
         ) as Box<dyn avic_system_runtime::station_control_service::BacnetServerRpcDispatcher>)
     } else {
         None
