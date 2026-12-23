@@ -613,6 +613,7 @@ pub trait StationRuntimeControlClient: Send + Sync {
     fn station_command_arbitration_snapshot(
         &self,
         _point_id: &str,
+        _operation: &str,
         _now_ns: u64,
     ) -> Result<ArbitrationSnapshot, &'static str> {
         Err("station_command_arbitration_snapshot_not_configured")
@@ -3654,7 +3655,7 @@ fn run_bacnet_point_write_command_once(
     // ARB comes from the Station source registry plus the durable owner WAL
     // in one Station-owner turn. A missing/incomplete source registry denies.
     let arbitration = deps.runtime_client
-        .station_command_arbitration_snapshot(point_id, now_ns)
+        .station_command_arbitration_snapshot(point_id, operation, now_ns)
         .map_err(|_| "station_command_arbitration_unavailable")?;
     if arbitration.active_generation != authority.generation
         || arbitration.active_fencing_epoch != authority.fencing_epoch
