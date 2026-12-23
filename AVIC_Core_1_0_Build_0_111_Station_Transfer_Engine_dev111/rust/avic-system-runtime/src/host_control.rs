@@ -10188,7 +10188,9 @@ mod bacnet_write_readback_tests {
         assert!(bacnet_priority_slot_matches(
             "real",
             Some(&requested),
-            Some(&slot)
+            Some(&slot),
+            None,
+            None
         ));
         assert!(!bacnet_write_readback_matches(
             "real",
@@ -10198,7 +10200,8 @@ mod bacnet_write_readback_tests {
         assert!(!bacnet_priority_slot_matches(
             "real",
             Some(&requested),
-            Some(&json!({"value_type": "real", "value": 18.0}))
+            Some(&json!({"value_type": "real", "value": 18.0})),
+            None
         ));
         assert!(!bacnet_priority_slot_matches(
             "real",
@@ -10210,12 +10213,14 @@ mod bacnet_write_readback_tests {
         assert!(bacnet_priority_slot_matches(
             "null",
             Some(&serde_json::Value::Null),
-            Some(&null_slot)
+            Some(&null_slot),
+            None
         ));
         assert!(!bacnet_priority_slot_matches(
             "null",
             Some(&serde_json::Value::Null),
-            Some(&json!({"value_type": "real", "value": 0.0}))
+            Some(&json!({"value_type": "real", "value": 0.0})),
+            None
         ));
         let multistate_slot = json!({"value_type": "unsigned", "value": 3});
         assert!(bacnet_priority_slot_matches(
