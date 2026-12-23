@@ -351,7 +351,9 @@ mod tests {
     #[test]
     fn attached_trendlog_prevents_history_deletion_until_detached() {
         let mut manager = manager();
-        manager.attach_trend_log(123, 9, &["history-a".into()]).unwrap();
+        manager
+            .attach_trend_log(123, 9, &["history-a".into()])
+            .unwrap();
         assert_eq!(
             manager.remove("history-a", 1),
             Err(StationHistoryError::HistoryInUse)
