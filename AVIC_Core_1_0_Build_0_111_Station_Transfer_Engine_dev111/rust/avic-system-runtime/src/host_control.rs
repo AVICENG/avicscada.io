@@ -8314,7 +8314,6 @@ pub(crate) mod provisioning_fault_injection_tests {
     pub(crate) fn deps(calls: Arc<Mutex<Calls>>) -> HostControlProvisioningDeps {
         HostControlProvisioningDeps {
             audit_chain: test_audit_chain(),
-            audit_chain: test_audit_chain(),
             operator_identity_store: test_identity_store(),
             manifest_resolver: Box::new(Resolver(calls.clone())),
             admission_authority: Box::new(Admission),
@@ -9753,6 +9752,7 @@ pub(crate) mod provisioning_fault_injection_tests {
 
         let calls = Arc::new(Mutex::new(Calls::default()));
         let dependencies = HostControlProvisioningDeps {
+            audit_chain: test_audit_chain(),
             operator_identity_store: test_identity_store(),
             manifest_resolver: Box::new(Resolver(calls.clone())),
             admission_authority: Box::new(Admission),
@@ -10188,6 +10188,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             let runtime_adapter: Arc<dyn StationRuntimeControlClient> = Arc::new(adapter);
             let calls = Arc::new(Mutex::new(Calls::default()));
             let dependencies = HostControlProvisioningDeps {
+                audit_chain: test_audit_chain(),
                 operator_identity_store: test_identity_store(),
                 manifest_resolver: Box::new(Resolver(calls.clone())),
                 admission_authority: Box::new(Admission),
