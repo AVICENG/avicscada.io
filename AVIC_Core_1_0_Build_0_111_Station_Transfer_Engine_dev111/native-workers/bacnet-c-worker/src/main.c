@@ -63,6 +63,26 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #define MAX_FRAME (1024u * 1024u)
 #define MAX_VALUE_BYTES 4096u
 
+/* Monotonic per-process sequence for independently completed BACnet readbacks.
+ * Worker identity + Station generation fence the sequence across restarts. */
+static uint64_t worker_readback_sequence = 0u;
+
+static int next_worker_readback_evidence(
+    uint64_t *sequence, json_int_t *observed_at_ns)
+{
+    uint64_t observed_ms = 0u;
+    if (!sequence || !observed_at_ns ||
+        worker_readback_sequence == UINT64_MAX ||
+        !monotonic_milliseconds(&observed_ms) ||
+        observed_ms > (uint64_t)INT64_MAX / 1000000u) {
+        return 0;
+    }
+    worker_readback_sequence += 1u;
+    *sequence = worker_readback_sequence;
+    *observed_at_ns = (json_int_t)(observed_ms * 1000000u);
+    return 1;
+}
+
 /* Protocol deadlines use a monotonic clock, never loop-count estimates or wall time. */
 static int monotonic_milliseconds(uint64_t *value) {
     if (!value) return 0;
@@ -2748,6 +2768,8 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
     json_int_t device_value, type_value, instance_value, property_value, timeout_value;
     json_int_t array_index_value = (json_int_t)BACNET_ARRAY_ALL;
     BACNET_ARRAY_INDEX array_index = BACNET_ARRAY_ALL;
+    uint64_t readback_sequence = 0u;
+    json_int_t readback_observed_at_ns = 0;
     const discovery_entry_t *entry = NULL;
     json_t *array_index_json = json_object_get(payload, "array_index");
     if (array_index_json) {
@@ -2813,6 +2835,12 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
         return error_payload("UNSUPPORTED_OR_MALFORMED_APPLICATION_DATA",
             "ReadProperty ACK did not contain supported BACnet application data");
     }
+    if (!next_worker_readback_evidence(&readback_sequence, &readback_observed_at_ns)) {
+        json_decref(decoded);
+        *kind = "read_error";
+        return error_payload("READBACK_EVIDENCE_UNAVAILABLE",
+            "ReadProperty succeeded but trusted readback evidence could not be stamped");
+    }
 
     int delivery = avic_bacnet_telemetry_publish_read(
         w->telemetry, (uint32_t)device_value, (uint32_t)type_value,
@@ -2825,12 +2853,14 @@ static json_t *do_read(worker_t *w, json_t *payload, const char **kind)
             "BACnet value decoded but trusted Station Runtime rejected the telemetry batch");
     }
 
-    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:I,s:i,s:o,s:s}",
+    json_t *result = json_pack("{s:i,s:i,s:i,s:i,s:I,s:I,s:I,s:i,s:o,s:s}",
         "device_instance", (int)device_value,
         "object_type", (int)type_value,
         "object_instance", (int)instance_value,
         "property_id", (int)property_value,
         "array_index", (json_int_t)array_index,
+        "readback_sequence", (json_int_t)readback_sequence,
+        "readback_observed_at_ns", readback_observed_at_ns,
         "application_data_length", (int)raw_length,
         "typed_value", decoded,
         "telemetry_delivery",
@@ -2854,7 +2884,7 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
 {
     json_int_t device_value, type_value, instance_value, property_value;
     json_int_t array_index_value, priority_value, timeout_value, reservation_sequence;
-    uint64_t readback_observed_at_ms = 0u;
+    uint64_t readback_sequence = 0u;
     json_int_t readback_observed_at_ns = 0;
     const discovery_entry_t *entry = NULL;
     json_t *value = json_object_get(payload, "value");
@@ -3071,22 +3101,18 @@ static json_t *do_write_point(worker_t *w, json_t *payload, const char **kind)
             "WriteProperty succeeded but Station Runtime rejected the readback value");
     }
 
-    if (!monotonic_milliseconds(&readback_observed_at_ms) ||
-        readback_observed_at_ms > (uint64_t)INT64_MAX / 1000000u) {
+    if (!next_worker_readback_evidence(&readback_sequence, &readback_observed_at_ns)) {
         json_decref(priority_slot);
         json_decref(readback);
         *kind = "write_error";
-        return error_payload("READBACK_CLOCK_UNAVAILABLE",
-            "WriteProperty readback succeeded but its monotonic observation time is unavailable");
+        return error_payload("READBACK_EVIDENCE_UNAVAILABLE",
+            "WriteProperty readback succeeded but trusted readback evidence could not be stamped");
     }
-    readback_observed_at_ns = (json_int_t)(readback_observed_at_ms * 1000000u);
 
-    /* Each reservation produces one independently-read Priority_Array slot.
-     * Echo its unique reservation sequence as the readback correlation sequence. */
     json_t *result = json_pack("{s:s,s:I,s:I,s:I,s:i,s:i,s:i,s:i,s:i,s:b,s:o,s:o,s:s}",
         "command_id", strval(payload, "command_id"),
         "reservation_sequence", (json_int_t)reservation_sequence,
-        "readback_sequence", (json_int_t)reservation_sequence,
+        "readback_sequence", (json_int_t)readback_sequence,
         "readback_observed_at_ns", readback_observed_at_ns,
         "device_instance", (int)device_value,
         "object_type", (int)type_value,
