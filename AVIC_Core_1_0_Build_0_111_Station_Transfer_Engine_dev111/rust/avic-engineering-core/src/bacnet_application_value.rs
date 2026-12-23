@@ -278,7 +278,8 @@ pub fn decode_application_values(
 pub fn decode_application_values_hex(
     hex: &str,
 ) -> Result<Vec<BacnetApplicationValue>, BacnetApplicationValueDecodeError> {
-    if hex.is_empty() || !hex.len().is_multiple_of(2) || hex.len() > MAX_APPLICATION_VALUE_BYTES * 2 {
+    if hex.is_empty() || !hex.len().is_multiple_of(2) || hex.len() > MAX_APPLICATION_VALUE_BYTES * 2
+    {
         return Err(BacnetApplicationValueDecodeError::InvalidHex);
     }
     let mut bytes = Vec::with_capacity(hex.len() / 2);
