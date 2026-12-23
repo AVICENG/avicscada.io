@@ -2740,6 +2740,7 @@ fn stable_bacnet_server_write_command_id(
     // Worker restart cannot turn the same in-flight APDU into a new command.
     const DEDUPE_WINDOW_NS: u64 = 30_000_000_000;
     let canonical = serde_json::to_vec(&(
+        request.transport,
         request.source.as_str(),
         request.source_port,
         request.invoke_id,
@@ -3486,6 +3487,63 @@ fn map_service_error(error: BacnetServerServiceError) -> BacnetServerRpcOutcome 
         None => BacnetServerRpcOutcome::Abort { reason: 0 },
     }
 }
+
+    #[test]
+    fn stable_bacnet_write_command_id_survives_worker_epoch_change_only_within_retry_window() {
+        let request = BacnetServerRpcRequest {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: "rpc-first".to_owned(),
+            invoke_id: 7,
+            transport: BacnetServerRpcTransport::BacnetIp,
+            source: "192.0.2.44".to_owned(),
+            source_port: 47808,
+            station_generation: 9,
+            worker_epoch: 3,
+            deadline_budget_ms: 4_500,
+            service: BacnetServerRpcService::WriteProperty,
+            decoded_request: serde_json::json!({
+                "object": {"object_type": 2, "instance": 17},
+                "property_id": 85,
+                "priority": 8,
+                "value": {"kind": "real", "value": 21.5}
+            }),
+        };
+        let principal = BacnetWritePrincipal {
+            principal_id: "engineer".to_owned(),
+            station_id: "station-1".to_owned(),
+            expected_station_generation: 9,
+            lease_epoch: 3,
+        };
+        let first = stable_bacnet_server_write_command_id(&request, &principal, 1_000_000_000)
+            .expect("stable command ID");
+
+        let mut restarted_worker_retry = request.clone();
+        restarted_worker_retry.rpc_id = "rpc-after-restart".to_owned();
+        restarted_worker_retry.worker_epoch = 4;
+        restarted_worker_retry.deadline_budget_ms = 3_500;
+        let retry = stable_bacnet_server_write_command_id(
+            &restarted_worker_retry,
+            &principal,
+            2_000_000_000,
+        )
+        .expect("stable retry ID");
+        assert_eq!(first, retry);
+
+        let after_retry_window =
+            stable_bacnet_server_write_command_id(&request, &principal, 31_000_000_000)
+                .expect("new transaction ID");
+        assert_ne!(first, after_retry_window);
+
+        let mut different_value = request;
+        different_value.decoded_request["value"]["value"] = serde_json::json!(22.0);
+        let different = stable_bacnet_server_write_command_id(
+            &different_value,
+            &principal,
+            2_000_000_000,
+        )
+        .expect("different command ID");
+        assert_ne!(first, different);
+    }
 
 #[cfg(test)]
 mod tests {
