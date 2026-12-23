@@ -6,6 +6,7 @@
 
 use crate::bacnet_device_handler_store::BacnetDeviceHandlerJournalStore;
 use crate::bacnet_server_dispatch::BacnetServerRuntimeDispatcher;
+use crate::command_authority::CommandAuthorityStore;
 use crate::session_auth::SessionReplayGuard;
 use crate::station_control_service::{
     HostStationRuntimeControlAdapter, StationMonotonicClock, StationRuntimeControlService,
@@ -65,7 +66,7 @@ impl LinuxStationRuntimeOwner {
         runtime.start().map_err(|error| {
             io::Error::other(format!("Station Runtime activation failed: {error:?}"))
         })?;
-        Self::start_inner(runtime, clock, config, shutdown, None, None)
+        Self::start_inner(runtime, clock, config, shutdown, None, None, None)
     }
 
     /// Start a real Station Runtime owner and its mutual-authentication UDS
@@ -102,7 +103,7 @@ impl LinuxStationRuntimeOwner {
         runtime.start().map_err(|error| {
             io::Error::other(format!("Station Runtime activation failed: {error:?}"))
         })?;
-        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), None)
+        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), None, None)
     }
 
     /// Production BACnet Server owner entrypoint. Both durable journals are
@@ -178,6 +179,42 @@ impl LinuxStationRuntimeOwner {
         )
     }
 
+    /// Open the durable command authority WAL before Runtime activation and
+    /// place it inside the same Station Owner queue as the Runtime itself.
+    pub fn start_with_command_authority_journal(
+        mut runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        journal_path: impl AsRef<std::path::Path>,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        attach_command_ledger(&mut runtime, &journal_path)?;
+        let authority_path = journal_path.as_ref().with_file_name("command-authority.wal");
+        let store = CommandAuthorityStore::open(&authority_path, runtime.station_id(), runtime.generation())
+            .map_err(|error| io::Error::other(format!("Station command authority WAL initialization failed: {error}")))?;
+        runtime.start().map_err(|error| io::Error::other(format!("Station Runtime activation failed: {error:?}")))?;
+        Self::start_inner(runtime, clock, config, shutdown, None, None, Some(store))
+    }
+
+    /// Production BACnet composition: recover command authority before Runtime
+    /// activation, then keep it in the sole owner alongside BACnet dispatch.
+    pub fn start_with_bacnet_server_admission_and_command_authority_journal(
+        mut runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
+        shutdown: Arc<AtomicBool>,
+        dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
+        admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+        journal_path: impl AsRef<std::path::Path>,
+    ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
+        attach_command_ledger(&mut runtime, &journal_path)?;
+        let authority_path = journal_path.as_ref().with_file_name("command-authority.wal");
+        let store = CommandAuthorityStore::open(&authority_path, runtime.station_id(), runtime.generation())
+            .map_err(|error| io::Error::other(format!("Station command authority WAL initialization failed: {error}")))?;
+        runtime.start().map_err(|error| io::Error::other(format!("Station Runtime activation failed: {error:?}")))?;
+        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), Some(admission_authority), Some(store))
+    }
+
     /// Start the single Station owner with its BACnet Server dispatcher attached.
     pub fn start_with_bacnet_server_dispatcher(
         runtime: StationRuntime,
@@ -204,6 +241,7 @@ impl LinuxStationRuntimeOwner {
             shutdown,
             None,
             Some(admission_authority),
+            None,
         )
     }
 
@@ -223,6 +261,7 @@ impl LinuxStationRuntimeOwner {
             shutdown,
             Some(dispatcher),
             Some(admission_authority),
+            None,
         )
     }
 
@@ -233,19 +272,18 @@ impl LinuxStationRuntimeOwner {
         shutdown: Arc<AtomicBool>,
         dispatcher: Option<Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>>,
         admission_authority: Option<crate::driver_admission::SignedDriverAdmissionAuthority>,
+        command_authority: Option<CommandAuthorityStore>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
         let request_timeout = config.request_timeout;
         let server = StationControlUdsServer::bind(config)?;
-        let service = match (dispatcher, admission_authority) {
-            (Some(dispatcher), Some(authority)) =>
-                StationRuntimeControlService::start_with_bacnet_server_dispatcher_and_admission_authority(
-                    runtime, clock, dispatcher, authority,
-                )?,
-            (None, Some(authority)) =>
-                StationRuntimeControlService::start_with_admission_authority(runtime, clock, authority)?,
-            (Some(dispatcher), None) =>
-                StationRuntimeControlService::start_with_bacnet_server_dispatcher(runtime, clock, dispatcher)?,
-            (None, None) => StationRuntimeControlService::start(runtime, clock)?,
+        let service = match (dispatcher, admission_authority, command_authority) {
+            (Some(dispatcher), Some(authority), Some(store)) => StationRuntimeControlService::start_with_bacnet_server_admission_and_command_authority(runtime, clock, dispatcher, authority, store)?,
+            (None, None, Some(store)) => StationRuntimeControlService::start_with_command_authority(runtime, clock, store)?,
+            (Some(dispatcher), Some(authority), None) => StationRuntimeControlService::start_with_bacnet_server_dispatcher_and_admission_authority(runtime, clock, dispatcher, authority)?,
+            (None, Some(authority), None) => StationRuntimeControlService::start_with_admission_authority(runtime, clock, authority)?,
+            (Some(dispatcher), None, None) => StationRuntimeControlService::start_with_bacnet_server_dispatcher(runtime, clock, dispatcher)?,
+            (None, None, None) => StationRuntimeControlService::start(runtime, clock)?,
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "unsupported Station owner authority composition")),
         };
         let adapter = HostStationRuntimeControlAdapter::new(service.client(), request_timeout)
             .map_err(|_| {
