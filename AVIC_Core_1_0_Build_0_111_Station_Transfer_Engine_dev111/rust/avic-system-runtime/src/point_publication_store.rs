@@ -787,9 +787,15 @@ impl PointPublicationJournalStore {
         if self.record_count >= MAX_RECORDS {
             return Err(PointPublicationStoreError::LimitExceeded);
         }
+        let checksum_payload = PointPublicationWalPayload {
+            event_id: payload.event_id,
+            point_id: payload.point_id.clone(),
+            point: serde_json::to_value(&payload.point)
+                .map_err(|_| PointPublicationStoreError::Corrupt)?,
+        };
         let record = RecordRef {
             payload,
-            checksum: checksum(payload)?,
+            checksum: checksum(&checksum_payload)?,
         };
         let mut bytes =
             serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
