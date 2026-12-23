@@ -1798,14 +1798,16 @@ static json_t *do_who_has(json_t *payload, const char **kind)
     json_t *high_value = json_object_get(payload, "high_device_instance");
     json_t *window_value = json_object_get(payload, "response_window_ms");
     json_int_t low = -1, high = -1, window = 0;
+    int low_missing = !low_value || json_is_null(low_value);
+    int high_missing = !high_value || json_is_null(high_value);
     int has_range = json_is_integer(low_value) && json_is_integer(high_value);
     int has_name = json_is_string(name_value);
     int has_identifier = json_is_object(identifier);
     if (!valid_who_has_keys(payload) ||
         has_name == has_identifier ||
         !json_is_integer(window_value) ||
-        (json_is_null(low_value) != json_is_null(high_value)) ||
-        ((!json_is_null(low_value) || !json_is_null(high_value)) && !has_range) ||
+        (low_missing != high_missing) ||
+        (!low_missing && !has_range) ||
         (has_range && (json_integer_value(low_value) < 0 ||
             json_integer_value(high_value) < json_integer_value(low_value) ||
             json_integer_value(high_value) > BACNET_MAX_INSTANCE)) ||
