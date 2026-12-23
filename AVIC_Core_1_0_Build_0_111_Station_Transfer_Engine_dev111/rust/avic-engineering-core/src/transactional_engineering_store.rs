@@ -439,6 +439,7 @@ impl TransactionalEngineeringStore {
     /// Atomically publish the BACnet Server object projection and its lifecycle
     /// audit event alongside the canonical engineering snapshot. The dispatcher
     /// must call this before returning CreateObject/DeleteObject ComplexACK.
+    #[allow(clippy::too_many_arguments)]
     pub fn commit_bacnet_server_lifecycle(
         &self,
         transaction_id: &str,
@@ -878,13 +879,7 @@ impl TransactionalEngineeringStore {
                             "Schedule exception count exceeds the Station model limit".into(),
                         ));
                     }
-                    let protocol_revision =
-                        u8::try_from(candidate.protocol_revision).map_err(|_| {
-                            EngineeringSnapshotStoreError::InvalidSnapshot(
-                                "BACnet protocol revision does not fit the Station schedule model"
-                                    .into(),
-                            )
-                        })?;
+                    let protocol_revision = candidate.protocol_revision;
                     let value_kind = match descriptor.data_type {
                         ScheduleDataType::Boolean => BacnetScheduleValueKind::Boolean,
                         ScheduleDataType::Unsigned
