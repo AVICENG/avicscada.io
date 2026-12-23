@@ -440,7 +440,7 @@ mod tests {
             &point,
             CommandPriority::Operator,
             16,
-            10
+            10,
         )
         .unwrap_err();
         assert_eq!(denied.stage, AdmissionStage::Lease);
