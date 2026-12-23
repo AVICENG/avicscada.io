@@ -3948,6 +3948,7 @@ fn start_station_history_collector(
                 }
                 let point = event.point;
                 if point.generation != descriptor.generation || point.sequence == 0 {
+                    processed_cursor = event.event_id;
                     continue;
                 }
                 if writer.is_none() {
