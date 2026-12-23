@@ -1490,9 +1490,24 @@ impl BacnetServerRuntimeDispatcher {
                 || !lease.point_scope.contains(&exported.point.point_id)
                 || !lease.operations.contains(operation)
                 || (operation == "write" && !lease.allowed_bacnet_priorities.contains(&priority))
-                || snapshot.owner.is_some()
             {
-                return Err("bacnet_command_authority_lease_scope_or_owner_denied".to_owned());
+                return Err("bacnet_command_authority_lease_scope_denied".to_owned());
+            }
+            // Existing ownership is resolved by the Point Write Gateway, which
+            // performs the Station ARB transfer/acquire transaction. The preflight
+            // must not reject every legitimate owner (or bypass preemption rules).
+            if operation == "relinquish" {
+                let owner = snapshot.owner.as_ref().ok_or_else(|| {
+                    "bacnet_command_authority_relinquish_owner_missing".to_owned()
+                })?;
+                if owner.point_id != exported.point.point_id
+                    || owner.principal_id != principal.principal_id
+                    || owner.priority != priority
+                    || owner.generation != runtime.generation()
+                    || owner.fencing_epoch != binding.epoch()
+                {
+                    return Err("bacnet_command_authority_relinquish_owner_denied".to_owned());
+                }
             }
         }
         Ok(())
