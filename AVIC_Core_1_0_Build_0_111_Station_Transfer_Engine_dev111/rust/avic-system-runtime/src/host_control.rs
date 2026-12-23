@@ -2679,7 +2679,7 @@ fn reconcile_bacnet_priority_before_write(
     {
         return Err("bacnet_write_worker_generation_mismatch");
     }
-    let (generation, array_length) = read_bacnet_priority_slot(
+    let array_length = read_bacnet_priority_slot(
         supervisor,
         table,
         installation_id,
@@ -2692,12 +2692,13 @@ fn reconcile_bacnet_priority_before_write(
         0,
         timeout_ms,
     )?;
-    if array_length.get("value_type").and_then(Value::as_str) != Some("unsigned")
-        || array_length.get("value").and_then(Value::as_u64) != Some(16)
+    let generation = array_length.generation;
+    if array_length.typed_value.get("value_type").and_then(Value::as_str) != Some("unsigned")
+        || array_length.typed_value.get("value").and_then(Value::as_u64) != Some(16)
     {
         return Err("bacnet_priority_array_length_invalid");
     }
-    let (requested_generation, requested_slot) = read_bacnet_priority_slot(
+    let requested_readback = read_bacnet_priority_slot(
         supervisor,
         table,
         installation_id,
@@ -2710,18 +2711,18 @@ fn reconcile_bacnet_priority_before_write(
         u64::from(transition.requested_priority),
         timeout_ms,
     )?;
-    if requested_generation != generation {
+    if requested_readback.generation != generation {
         return Err("bacnet_priority_worker_generation_changed");
     }
     let mut observations = vec![crate::bacnet_priority::PrioritySlotObservation {
         priority: transition.requested_priority,
-        typed_value: requested_slot,
+        typed_value: requested_readback.typed_value.clone(),
     }];
     if let Some(previous_priority) = transition
         .previous_priority
         .filter(|old| *old != transition.requested_priority)
     {
-        let (previous_generation, previous_slot) = read_bacnet_priority_slot(
+        let previous_readback = read_bacnet_priority_slot(
             supervisor,
             table,
             installation_id,
@@ -2734,12 +2735,12 @@ fn reconcile_bacnet_priority_before_write(
             u64::from(previous_priority),
             timeout_ms,
         )?;
-        if previous_generation != generation {
+        if previous_readback.generation != generation {
             return Err("bacnet_priority_worker_generation_changed");
         }
         observations.push(crate::bacnet_priority::PrioritySlotObservation {
             priority: previous_priority,
-            typed_value: previous_slot,
+            typed_value: previous_readback.typed_value,
         });
     }
     let release = deps
