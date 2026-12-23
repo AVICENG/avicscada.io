@@ -298,6 +298,37 @@ mod tests {
     }
 
     #[test]
+    fn point_publication_wal_persists_consumer_acks_and_minimum_cursor() {
+        let (path, dir) = test_path("consumer-acks");
+        {
+            let (mut store, _) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+            for event_id in [101, 102, 103] {
+                store.append(&PointPublicationWalPayload {
+                    event_id,
+                    point_id: "zone.temperature".into(),
+                    point: json!({"value": event_id}),
+                }).unwrap();
+            }
+            assert_eq!(store.register_consumer("history-a", 100).unwrap(), 100);
+            assert_eq!(store.register_consumer("history-b", 100).unwrap(), 100);
+            store.acknowledge_consumer("history-a", 102).unwrap();
+            assert_eq!(store.minimum_consumer_ack(), Some(100));
+            store.acknowledge_consumer("history-b", 101).unwrap();
+            assert_eq!(store.minimum_consumer_ack(), Some(101));
+            assert_eq!(store.register_consumer("history-a", 100).unwrap(), 102);
+            assert!(store.acknowledge_consumer("history-a", 101).is_err());
+        }
+        {
+            let (mut store, _) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+            assert_eq!(store.minimum_consumer_ack(), Some(101));
+            assert_eq!(store.register_consumer("history-a", 100).unwrap(), 102);
+            store.acknowledge_consumer("history-b", 103).unwrap();
+            assert_eq!(store.minimum_consumer_ack(), Some(102));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn point_publication_wal_rejects_station_mismatch() {
         let (path, dir) = test_path("identity");
         let (store, _) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
