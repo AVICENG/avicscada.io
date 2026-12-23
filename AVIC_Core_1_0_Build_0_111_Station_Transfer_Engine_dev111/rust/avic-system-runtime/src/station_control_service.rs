@@ -207,6 +207,16 @@ enum Command {
         limit: usize,
         response: SyncSender<Option<Vec<PointPublicationEvent>>>,
     },
+    RegisterPointPublicationConsumer {
+        consumer_id: String,
+        initial_cursor: u64,
+        response: SyncSender<Result<u64, StationDataPlaneError>>,
+    },
+    AcknowledgePointPublications {
+        consumer_id: String,
+        event_id: u64,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
     QueueBacnetPollNow {
         list: NiagaraPollList,
         response: SyncSender<Result<(), crate::station_runtime::StationFbdError>>,
@@ -590,6 +600,7 @@ pub enum StationDataPlaneError {
     Timeout,
     SnapshotIdentityChanged,
     PublicationCursorExpired,
+    PublicationAck(String),
     NoActiveBinding,
     ProcessIdentityMismatch,
     BindingRevokeFailed,
@@ -1264,6 +1275,34 @@ impl StationRuntimeControlClient {
             .ok_or(StationDataPlaneError::PublicationCursorExpired)
     }
 
+    pub fn register_point_publication_consumer(
+        &self,
+        consumer_id: String,
+        initial_cursor: u64,
+        timeout: Duration,
+    ) -> Result<u64, StationDataPlaneError> {
+        if consumer_id.trim().is_empty() || consumer_id.len() > 256 || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RegisterPointPublicationConsumer { consumer_id, initial_cursor, response: response_tx })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    pub fn acknowledge_point_publications(
+        &self,
+        consumer_id: String,
+        event_id: u64,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if consumer_id.trim().is_empty() || consumer_id.len() > 256 || event_id == 0 || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::AcknowledgePointPublications { consumer_id, event_id, response: response_tx })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
     /// Read one bounded page across multiple owner-consistent batches.
     ///
     /// Each individual owner turn is capped at MAX_POINT_SNAPSHOT_BATCH.
@@ -1871,6 +1910,16 @@ fn run_owner(
                 response,
             } => {
                 let _ = response.send(runtime.point_publications_since(after_event_id, limit));
+            },
+            Command::RegisterPointPublicationConsumer { consumer_id, initial_cursor, response } => {
+                let result = runtime.register_point_publication_consumer(&consumer_id, initial_cursor)
+                    .map_err(|error| StationDataPlaneError::PublicationAck(format!("{error:?}")));
+                let _ = response.send(result);
+            }
+            Command::AcknowledgePointPublications { consumer_id, event_id, response } => {
+                let result = runtime.acknowledge_point_publications(&consumer_id, event_id)
+                    .map_err(|error| StationDataPlaneError::PublicationAck(format!("{error:?}")));
+                let _ = response.send(result);
             }
             Command::Reserve {
                 frame,
