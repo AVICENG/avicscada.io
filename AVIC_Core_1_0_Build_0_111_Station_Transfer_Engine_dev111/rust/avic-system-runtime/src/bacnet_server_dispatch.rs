@@ -56,6 +56,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use zeroize::Zeroize;
 
+use crate::bacnet_peer_registry::BacnetPeerRegistry;
 use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
     BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
@@ -471,6 +472,44 @@ impl BacnetServerRuntimeDispatcher {
             + 'static,
     {
         self.authorize_peer_with_binding = Some(Box::new(authorize));
+        self
+    }
+
+    /// Bind peer resolution and per-APDU object authorization to one
+    /// Station-owned immutable registry snapshot. The registry must be
+    /// replaced only after its durable Station configuration transaction
+    /// commits. The supplied clock must be the same monotonic clock domain
+    /// used when grants are issued and the ingress lease is validated.
+    pub fn with_station_peer_registry<Clock>(
+        mut self,
+        registry: Arc<std::sync::RwLock<BacnetPeerRegistry>>,
+        now_ms: Clock,
+    ) -> Self
+    where
+        Clock: Fn() -> u64 + Send + Sync + 'static,
+    {
+        let clock = Arc::new(now_ms);
+        let resolve_registry = Arc::clone(&registry);
+        let resolve_clock = Arc::clone(&clock);
+        self.resolve_principal = Box::new(move |request, binding| {
+            let now = resolve_clock();
+            let guard = resolve_registry
+                .read()
+                .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
+            guard
+                .resolve_from_binding(request, binding, now)
+                .map_err(|error| format!("bacnet_peer_resolve:{error:?}"))
+        });
+
+        self.authorize_peer_with_binding = Some(Box::new(move |principal, request, binding, objects| {
+            let now = clock();
+            let guard = registry
+                .read()
+                .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
+            guard
+                .authorize_objects_from_binding(principal, request, binding, objects, now)
+                .map_err(|error| format!("bacnet_peer_authorize:{error:?}"))
+        }));
         self
     }
 
