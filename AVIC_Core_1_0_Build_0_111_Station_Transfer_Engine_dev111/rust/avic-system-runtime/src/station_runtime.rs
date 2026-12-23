@@ -822,6 +822,11 @@ impl StationRuntime {
         Ok(recovery)
     }
 
+    /// True only when the Station Runtime owns an opened durable Point publication WAL.
+    pub fn has_durable_point_publication_journal(&self) -> bool {
+        self.point_publication_store.is_some()
+    }
+
     /// Attach and recover the Station-owned BACnet priority ownership journal before activation.
     /// The path is trusted Host configuration; a Worker or UI request cannot select it.
     pub fn attach_bacnet_priority_journal(
