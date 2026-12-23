@@ -687,6 +687,12 @@ struct CreateStationHistoryCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct StationHistoryRecordsQuery {
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AcceptDiscoveredDeviceCommand {
     transaction_id: String,
     device_id: String,
@@ -1041,6 +1047,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/history",
                 post(create_station_history),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/history/:history_id/records",
+                get(read_station_history_samples),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/priority-array/check",
@@ -4025,6 +4035,110 @@ async fn create_station_history(
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn read_station_history_samples(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, history_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Query(query): Query<StationHistoryRecordsQuery>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &history_id] {
+        validate_id(id)?;
+    }
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if !principal.scopes.contains(RUNTIME_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    let limit = query.limit.unwrap_or(500);
+    if limit == 0 || limit > 10_000 {
+        return Err(ApiError::BadRequest("Station History limit must be 1..=10000"));
+    }
+    let key = RuntimeStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let path = station_history_archive_path(&command.store.root_dir(), &key, &history_id);
+    let identity = (project_id.clone(), application_id.clone(), station_id.clone(), history_id.clone());
+    let task = task::spawn_blocking(move || {
+        read_station_history_archive(&path, &identity, limit)
+    });
+    match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(Ok(records))) => Ok(Json(serde_json::json!({
+            "project_id": project_id,
+            "application_id": application_id,
+            "station_id": station_id,
+            "history_id": history_id,
+            "records": records,
+            "count": records.len()
+        }))),
+        Ok(Ok(Err(_))) => Err(ApiError::Unavailable),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+fn read_station_history_archive(
+    path: &Path,
+    identity: &(String, String, String, String),
+    limit: usize,
+) -> io::Result<Vec<StationHistorySampleRecord>> {
+    let mut file = match OpenOptions::new().read(true).open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    file.lock_shared()?;
+    let result = (|| {
+        let size = file.metadata()?.len();
+        if size > STATION_HISTORY_MAX_FILE_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History archive is too large"));
+        }
+        let mut contents = String::new();
+        file.read_to_string(&mut contents)?;
+        let mut records = Vec::new();
+        for (index, line) in contents.lines().enumerate() {
+            let envelope: StationHistorySampleEnvelope = serde_json::from_str(line).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("corrupt Station History line {}", index + 1))
+            })?;
+            let encoded = serde_json::to_vec(&envelope.record).map_err(io::Error::other)?;
+            let digest = Sha256::digest(encoded);
+            let expected = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            if expected != envelope.sha256 {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History checksum mismatch"));
+            }
+            if (
+                envelope.record.project_id.as_str(),
+                envelope.record.application_id.as_str(),
+                envelope.record.station_id.as_str(),
+                envelope.record.history_id.as_str(),
+            ) != (
+                identity.0.as_str(),
+                identity.1.as_str(),
+                identity.2.as_str(),
+                identity.3.as_str(),
+            ) {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History identity mismatch"));
+            }
+            records.push(envelope.record);
+        }
+        records.reverse();
+        records.truncate(limit);
+        Ok(records)
+    })();
+    let unlock = FileExt::unlock(&file);
+    match (result, unlock) {
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok(records), Ok(())) => Ok(records),
     }
 }
 
