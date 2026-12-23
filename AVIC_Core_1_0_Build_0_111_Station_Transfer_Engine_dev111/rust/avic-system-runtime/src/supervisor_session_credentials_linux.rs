@@ -42,9 +42,6 @@ fn build_linux_station_control_credential_provider(
     Arc::new(PinnedStationControlCredentialProvider::new(store))
 }
 
-/// Immutable startup inputs for a complete Linux Host provisioning composition.
-/// Filesystem roots and peer identities are resolved by the service launcher;
-/// the ephemeral session-key store is created and shared by the composition.
 /// Return the kernel start-time token for the current process. The Host and
 /// Station Runtime share this process in the Linux composition, so the value
 /// pins the authenticated UDS peer against PID reuse before the endpoint starts.
@@ -68,6 +65,9 @@ pub fn current_linux_process_start_token() -> io::Result<u64> {
     Ok(token)
 }
 
+/// Immutable startup inputs for a complete Linux Host provisioning composition.
+/// Filesystem roots and peer identities are resolved by the service launcher;
+/// the ephemeral session-key store is created and shared by the composition.
 pub struct LinuxHostProvisioningConfig {
     pub trust_store: TrustStoreConfig,
     pub runtime_transport: LinuxStationRuntimeTransportConfig,
@@ -475,6 +475,11 @@ mod tests {
     use std::collections::BTreeSet;
     use std::ffi::OsString;
     use std::path::PathBuf;
+
+    #[test]
+    fn current_process_start_token_is_nonzero_and_readable() {
+        assert!(current_linux_process_start_token().unwrap() > 0);
+    }
 
     fn fixture() -> (WorkerScope, PreparedWorkerInstance, SessionContext) {
         let scope = WorkerScope {
