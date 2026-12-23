@@ -329,17 +329,17 @@ mod tests {
 
     #[test]
     fn rejects_zero_ids_and_stale_or_missing_fencing_fields() {
-        let mut request = request();
-        request.request_id = [0; ID_BYTES];
-        assert!(request.encode().is_err());
+        let mut invalid_request = request();
+        invalid_request.request_id = [0; ID_BYTES];
+        assert!(invalid_request.encode().is_err());
 
-        let mut request = request();
-        request.epoch = 0;
-        assert!(request.encode().is_err());
+        let mut invalid_request = request();
+        invalid_request.epoch = 0;
+        assert!(invalid_request.encode().is_err());
 
-        let mut request = request();
-        request.generation = 0;
-        assert!(request.encode().is_err());
+        let mut invalid_request = request();
+        invalid_request.generation = 0;
+        assert!(invalid_request.encode().is_err());
     }
 
     #[test]
