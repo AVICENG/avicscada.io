@@ -71,7 +71,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         &args[1],
         &args[5],
     );
-    password.fill('\0');
+    // SAFETY: zero bytes are valid UTF-8, so the String invariant remains valid.
+    unsafe {
+        password.as_mut_vec().fill(0);
+    }
+    password.clear();
     let user = provisioned?;
     println!(
         "Provisioned first system administrator '{}' for installation '{}'.",
