@@ -551,7 +551,10 @@ async fn inject_authenticated_principal(
 ) -> Response {
     let method = request.method().to_string();
     let path = request.uri().path().to_owned();
-    if method == "POST" && path == "/api/v1/auth/login" {
+    let public_asset = method == "GET"
+        && matches!(path.as_str(), "/" | "/tree.css" | "/tree.js");
+    let login_request = method == "POST" && path == "/api/v1/auth/login";
+    if public_asset || login_request {
         return next.run(request).await;
     }
     match state.authenticator.authenticate(request.headers()) {
