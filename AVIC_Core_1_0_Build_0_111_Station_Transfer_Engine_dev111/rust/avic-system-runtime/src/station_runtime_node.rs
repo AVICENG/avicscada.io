@@ -176,9 +176,9 @@ impl StationRuntimeNode {
         // not only the BACnet/COV-specialized entrypoint. The socket path is
         // trusted Host configuration and never comes from Worker/API payloads.
         if !runtime.has_durable_point_publication_journal() {
-            let command_ledger_path = config.socket_path.with_extension("command-ledger.log");
-            runtime.attach_command_ledger(&command_ledger_path).map_err(|error| {
-                io::Error::other(format!("Station durable journal initialization failed: {error:?}"))
+            let publication_journal_path = config.socket_path.with_extension("point-publications.wal");
+            runtime.attach_point_publication_journal(&publication_journal_path).map_err(|error| {
+                io::Error::other(format!("Station Point History WAL initialization failed: {error:?}"))
             })?;
         }
         let server = crate::station_control_uds::StationControlUdsServer::bind(config)?;
