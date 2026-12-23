@@ -2092,7 +2092,37 @@ fn run_owner(
                 // ambiguous PrepareBinding timeout. Since this command is
                 // serialized by the Runtime owner, an absent session means
                 // Prepare was not applied (or has already been fully removed).
-                let result = match runtime.control_bindings_mut().snapshot(&session_id) {
+                let snapshot = runtime.control_bindings_mut().snapshot(&session_id);
+                // The exact-session rollback path is used by staged Supervisor
+                // stop/restart as well as failed activation. Invalidate the
+                // Worker-owned points here too; otherwise this path could
+                // revoke the lease while leaving stale Good values in Station.
+                let quality_result = match snapshot.as_ref() {
+                    Some(snapshot) => match ingress.worker_point_ownership(
+                        &snapshot.descriptor.worker_id,
+                    ) {
+                        Some((source_id, point_ids)) if !point_ids.is_empty() => {
+                            let now_unix_ns = SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .map(|duration| {
+                                    duration.as_nanos().min(u64::MAX as u128) as u64
+                                })
+                                .unwrap_or(0);
+                            runtime
+                                .mark_worker_points_comm_lost(
+                                    &source_id,
+                                    &point_ids,
+                                    now_unix_ns,
+                                    clock.now_ns(),
+                                )
+                                .map(|_| ())
+                                .map_err(|_| StationDataPlaneError::PointPublicationFailed)
+                        }
+                        _ => Ok(()),
+                    },
+                    None => Ok(()),
+                };
+                let result = quality_result.and_then(|_| match snapshot {
                     None => Ok(()),
                     Some(snapshot)
                         if matches!(
@@ -2107,7 +2137,7 @@ fn run_owner(
                         .control_bindings_mut()
                         .revoke(&session_id)
                         .map_err(StationDataPlaneError::Binding),
-                };
+                });
                 let _ = response.send(result);
             }
             Command::ConfirmProcessReaped {
