@@ -75,6 +75,11 @@ pub trait EngineeringAuthenticator: Send + Sync + 'static {
     ) -> Result<IssuedBearerSession, AuthenticationFailure> {
         Err(AuthenticationFailure::Unauthorized)
     }
+
+    /// Revoke the current bearer session; default implementations fail closed.
+    fn logout(&self, _headers: &HeaderMap) -> Result<(), AuthenticationFailure> {
+        Err(AuthenticationFailure::Unauthorized)
+    }
 }
 
 #[derive(Serialize)]
@@ -193,6 +198,22 @@ impl EngineeringAuthenticator for PersistentBearerAuthenticator {
             .map_err(|_| AuthenticationFailure::Unavailable)?;
         EngineeringPrincipal::from_authenticated_session(token.to_owned(), principal)
             .map_err(|_| AuthenticationFailure::Unavailable)
+    }
+
+    fn logout(&self, headers: &HeaderMap) -> Result<(), AuthenticationFailure> {
+        let mut values = headers.get_all(axum::http::header::AUTHORIZATION).iter();
+        let value = values.next().ok_or(AuthenticationFailure::Unauthorized)?;
+        if values.next().is_some() { return Err(AuthenticationFailure::Unauthorized); }
+        let value = value.to_str().map_err(|_| AuthenticationFailure::Unauthorized)?;
+        let token = value.strip_prefix("Bearer ").ok_or(AuthenticationFailure::Unauthorized)?;
+        if token.is_empty() || token.bytes().any(|byte| byte.is_ascii_whitespace()) {
+            return Err(AuthenticationFailure::Unauthorized);
+        }
+        let now_unix = SystemTime::now().duration_since(UNIX_EPOCH)
+            .map_err(|_| AuthenticationFailure::Unavailable)?.as_secs();
+        self.identity.revoke_session(token, now_unix)
+            .map_err(|_| AuthenticationFailure::Unavailable)?
+            .then_some(()).ok_or(AuthenticationFailure::Unauthorized)
     }
 }
 
@@ -431,6 +452,18 @@ impl EngineeringHost {
                 async move { login(payload, authenticator, audit).await }
             }),
         )
+        .route(
+            "/api/v1/auth/logout",
+            post({
+                let authenticator = self.authenticator.clone();
+                let audit = self.audit.clone();
+                move |headers: HeaderMap| {
+                    let authenticator = authenticator.clone();
+                    let audit = audit.clone();
+                    async move { logout(headers, authenticator, audit).await }
+                }
+            }),
+        )
         .route("/", get(workbench_index))
         .route("/tree.css", get(workbench_stylesheet))
         .route("/tree.js", get(workbench_script))
@@ -541,6 +574,29 @@ async fn login(
         Err(AuthenticationFailure::Unavailable) => {
             secured_error(StatusCode::SERVICE_UNAVAILABLE)
         }
+    }
+}
+
+async fn logout(
+    headers: HeaderMap,
+    authenticator: Arc<dyn EngineeringAuthenticator>,
+    audit: Arc<AuditChain>,
+) -> Response {
+    let principal = authenticator.authenticate(&headers);
+    let actor = principal.as_ref().map(|p| p.subject.as_str()).unwrap_or("anonymous");
+    let outcome = match authenticator.logout(&headers) {
+        Ok(()) => "success",
+        Err(AuthenticationFailure::Unauthorized) => "denied",
+        Err(AuthenticationFailure::Unavailable) => "unavailable",
+    };
+    if append_host_audit(&audit, actor, "engineering.http.logout", "POST",
+        "/api/v1/auth/logout", outcome).is_err() {
+        return secured_error(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    match outcome {
+        "success" => StatusCode::NO_CONTENT.into_response(),
+        "denied" => secured_error(StatusCode::UNAUTHORIZED),
+        _ => secured_error(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
 
