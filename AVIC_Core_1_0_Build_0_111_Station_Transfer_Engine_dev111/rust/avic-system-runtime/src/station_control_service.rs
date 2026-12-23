@@ -2683,11 +2683,17 @@ fn poll_pending_bacnet_server_rpcs(
             Some(Ok(response)) if response.validate_for(&entry.request).is_ok() => {
                 let response = dispatcher.complete_pending(runtime, &entry.request, response);
                 if response.validate_for(&entry.request).is_err() {
-                    let result = Err(StationDataPlaneError::InvalidRequest);
-                    for response_tx in entry.responses.drain(..) {
-                        let _ = response_tx.send(result.clone());
+                    if !entry.apdu_detached {
+                        let result = Err(StationDataPlaneError::InvalidRequest);
+                        for response_tx in entry.responses.drain(..) {
+                            let _ = response_tx.send(result.clone());
+                        }
+                        cache_completed_bacnet_server_rpc(
+                            completed,
+                            entry.request.clone(),
+                            result,
+                        );
                     }
-                    cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                     return false;
                 }
                 if !entry.apdu_detached {
