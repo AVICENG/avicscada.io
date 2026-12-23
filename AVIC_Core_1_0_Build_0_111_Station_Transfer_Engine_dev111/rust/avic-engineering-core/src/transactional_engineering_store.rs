@@ -1499,6 +1499,24 @@ impl TransactionalEngineeringStore {
                     "BACnet Server lifecycle Station disappeared from owning document".into(),
                 )
             })?;
+        let next_generation = expected_station_generation.checked_add(1).ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot("Station generation exhausted".into())
+        })?;
+        // History bindings are Station-generation fenced. Advance every
+        // existing TrendLog binding together with the catalog so unrelated
+        // Creator mutations do not strand otherwise-valid logs after restart.
+        for trend_log in &mut station.bacnet_trend_logs {
+            for history in &mut trend_log.histories {
+                if history.station_id != station_id
+                    || history.generation != expected_station_generation
+                {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "TrendLog History binding is stale or belongs to another Station".into(),
+                    ));
+                }
+                history.generation = next_generation;
+            }
+        }
         station.revision = station.revision.checked_add(1).ok_or_else(|| {
             EngineeringSnapshotStoreError::InvalidSnapshot("Station revision exhausted".into())
         })?;
@@ -1519,9 +1537,6 @@ impl TransactionalEngineeringStore {
             binding.station_document_revision = committed_document_revision;
             binding.station_revision = committed_station_revision;
         }
-        let next_generation = expected_station_generation.checked_add(1).ok_or_else(|| {
-            EngineeringSnapshotStoreError::InvalidSnapshot("Station generation exhausted".into())
-        })?;
         let mut resources = encode_snapshot(&snapshot, actor, registry, next_generation)?;
         // Keep the Station History catalog in this exact same manifest commit
         // as every BACnet Creator lifecycle transition. A restart can therefore
