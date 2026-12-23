@@ -840,6 +840,10 @@ static void handler_write_property_rust(
     json_t *decoded = NULL, *object = NULL, *value = NULL, *response = NULL;
     json_t *outcome, *error_class, *error_code;
     uint8_t response_apdu[16];
+    char *fingerprint = NULL;
+    uint64_t station_generation = 0, worker_epoch = 0, now_ms = 0;
+    write_property_cache_entry_t *cache_entry = NULL;
+    int cache_status = 0;
     int decoded_length, response_length = 0;
     if (!service_data || !source_endpoint(source, source_ip, &source_port))
         return;
@@ -903,9 +907,46 @@ static void handler_write_property_rust(
         goto wp_cleanup;
     }
     value = NULL;
-    if (request.priority != BACNET_NO_PRIORITY &&
-        json_object_set_new(decoded, "priority",
-            json_integer((json_int_t)request.priority)) != 0) {
+    /* Normalize the BACnet default priority so an omitted priority and
+     * an explicit priority 16 have the same APDU replay identity. */
+    if (json_object_set_new(decoded, "priority",
+            json_integer(request.priority == BACNET_NO_PRIORITY
+                ? 16 : (json_int_t)request.priority)) != 0) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        goto wp_cleanup;
+    }
+    station_generation =
+        avic_bacnet_telemetry_publisher_generation(active_publisher);
+    worker_epoch =
+        avic_bacnet_telemetry_publisher_worker_epoch(active_publisher);
+    now_ms = write_property_monotonic_ms();
+    fingerprint = json_dumps(decoded, JSON_COMPACT | JSON_SORT_KEYS);
+    if (station_generation == 0u || worker_epoch == 0u || now_ms == 0u
+        || !fingerprint || strlen(fingerprint) > WRITE_PROPERTY_FINGERPRINT_MAX) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        goto wp_cleanup;
+    }
+    cache_status = write_property_cache_lookup(
+        source_ip, source_port, service_data->invoke_id,
+        station_generation, worker_epoch, fingerprint, now_ms, &response);
+    if (cache_status == 1)
+        goto wp_encode;
+    if (cache_status < 0) {
+        response = json_pack("{s:s,s:i}", "outcome", "abort",
+            "reason", ABORT_REASON_OTHER);
+        if (!response) {
+            response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+                ABORT_REASON_OTHER, true);
+            goto wp_cleanup;
+        }
+        goto wp_encode;
+    }
+    cache_entry = write_property_cache_reserve(
+        source_ip, source_port, service_data->invoke_id,
+        station_generation, worker_epoch, fingerprint, now_ms);
+    if (!cache_entry) {
         response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
             ABORT_REASON_OTHER, true);
         goto wp_cleanup;
@@ -913,13 +954,31 @@ static void handler_write_property_rust(
     if (avic_bacnet_server_rpc_call(active_publisher, service_data->invoke_id,
             source_ip, source_port, "write_property", decoded, &response) != 1 ||
         !json_is_object(response)) {
+        json_decref(response);
+        response = json_pack("{s:s,s:i}", "outcome", "abort",
+            "reason", ABORT_REASON_OTHER);
+    }
+    if (!json_is_object(response)) {
         response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
             ABORT_REASON_OTHER, true);
         goto wp_cleanup;
     }
+    {
+        uint64_t completed_ms = write_property_monotonic_ms();
+        write_property_cache_complete(
+            cache_entry, response, completed_ms == 0u ? now_ms : completed_ms);
+    }
 
+wp_encode:
+    if (!json_is_object(response)) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        goto wp_cleanup;
+    }
     outcome = json_object_get(response, "outcome");
-    if (json_is_string(outcome) && strcmp(json_string_value(outcome), "ack") == 0) {
+    if (json_is_string(outcome) && strcmp(json_string_value(outcome), "silence") == 0) {
+        response_length = 0;
+    } else if (json_is_string(outcome) && strcmp(json_string_value(outcome), "ack") == 0) {
         /* Confirmed WriteProperty returns a SimpleACK only after Rust has
          * authorized, durably audited, and swapped the Station model. */
         response_apdu[0] = PDU_TYPE_SIMPLE_ACK;
@@ -949,6 +1008,7 @@ static void handler_write_property_rust(
     }
 
 wp_cleanup:
+    free(fingerprint);
     json_decref(decoded);
     json_decref(response);
 wp_send:
