@@ -783,8 +783,9 @@ impl StationRuntime {
             .or_insert_with(|| NiagaraRpmCapability::new(advertised_max_apdu)))
     }
 
-    /// Persist the per-device downgrade after a BACnet Reject. This is a
-    /// Station Runtime state transition, never a Host-local cache mutation.
+    /// Record the per-device downgrade after a BACnet Reject. This is Station
+    /// Runtime state, never a Host-local cache mutation; a fresh Station start
+    /// rebuilds the capability from the next BACnet discovery session.
     pub fn record_bacnet_rpm_reject(
         &mut self,
         device_instance: u32,
