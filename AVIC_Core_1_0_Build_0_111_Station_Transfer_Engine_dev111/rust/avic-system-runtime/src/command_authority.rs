@@ -184,17 +184,21 @@ fn principal_admission_snapshot_requires_one_unambiguous_active_write_lease() {
  let epoch=s.fencing_epoch();
  let mut first=lease(epoch);
  first.expires_at_ns=100;
+ first.operations.insert("relinquish".into());
  s.grant(first.clone(),1, |_|Ok(())).unwrap();
 
  let unique=s.admission_snapshot_for_principal("p1","pt1","write",50);
  assert_eq!(unique.lease,Some(first.clone()));
+ let relinquish=s.admission_snapshot_for_principal("p1","pt1","relinquish",50);
+ assert_eq!(relinquish.lease,Some(first.clone()));
+ assert!(s.admission_snapshot_for_principal("p1","pt1","start",50).lease.is_none());
  assert_eq!(unique.generation,2);
  assert_eq!(unique.fencing_epoch,epoch);
 
  let mut second=first;
  second.lease_id="l2".into();
  s.grant(second,2, |_|Ok(())).unwrap();
- let ambiguous=s.admission_snapshot_for_principal("p1","pt1",50);
+ let ambiguous=s.admission_snapshot_for_principal("p1","pt1","write",50);
  assert!(ambiguous.lease.is_none());
  assert_eq!(ambiguous.generation,2);
  assert_eq!(ambiguous.fencing_epoch,epoch);
