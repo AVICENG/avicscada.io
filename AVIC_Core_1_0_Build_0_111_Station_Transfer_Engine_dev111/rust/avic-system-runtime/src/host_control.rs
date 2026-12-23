@@ -2768,7 +2768,7 @@ fn reconcile_bacnet_priority_before_write(
         let authority = deps.runtime_client
             .command_authority_snapshot_for_principal(principal_id, point_id, "write", authority_now_ns)
             .map_err(|_| "station_runtime_command_authority_unavailable")?;
-        if let Some(owner) = authority.owner {
+        if let Some(owner) = authority.owner.as_ref().cloned() {
             validate_bacnet_owner_release_snapshot(
                 &authority,
                 principal_id,
