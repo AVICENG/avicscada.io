@@ -429,6 +429,7 @@ mod linux_tests {
                 "driver-test",
                 "manifest-test",
                 digest.as_str(),
+                "worker:driver-test",
                 points.as_slice(),
             )],
             1,
