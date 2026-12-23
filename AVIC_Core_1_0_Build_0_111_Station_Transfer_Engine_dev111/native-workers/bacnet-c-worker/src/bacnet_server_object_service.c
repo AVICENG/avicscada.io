@@ -298,6 +298,7 @@ static void handler_write_property_rust(
     BACNET_WRITE_PROPERTY_DATA decoded = { 0 };
     uint8_t response_apdu[128];
     int response_length = 0;
+    int decoded_length = 0;
     json_t *object = NULL;
     json_t *decoded_value = NULL;
     json_t *value = NULL;
@@ -322,8 +323,10 @@ static void handler_write_property_rust(
     }
     decoded.array_index = BACNET_ARRAY_ALL;
     decoded.priority = BACNET_NO_PRIORITY;
-    if (wp_decode_service_request(service_request, service_length, &decoded) <= 0
-        || decoded.application_data_len == 0
+    decoded_length = wp_decode_service_request(service_request, service_length, &decoded);
+    if (decoded_length <= 0
+        || (unsigned)decoded_length != (unsigned)service_length
+        || decoded.application_data_len <= 0
         || decoded.application_data_len > MAX_APDU) {
         response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
             ABORT_REASON_OTHER, true);
