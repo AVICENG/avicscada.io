@@ -1734,8 +1734,7 @@ impl StationRuntime {
                 crate::station_control_rpc::StationControlRpcRequest::decode(&request.payload)
                     .map_err(|_| RuntimeControlError::InvalidPayload)?;
             let (status, error_code, body) = match rpc_request.operation {
-                crate::station_control_rpc::StationControlRpcOperation::RecordBacnetPollDuration
-                => {
+                crate::station_control_rpc::StationControlRpcOperation::RecordBacnetPollDuration => {
                     let measurement: crate::station_control_rpc::StationControlRecordPollDuration =
                         serde_json::from_slice(&rpc_request.body)
                             .map_err(|_| RuntimeControlError::InvalidPayload)?;
