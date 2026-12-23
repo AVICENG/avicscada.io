@@ -1678,7 +1678,9 @@ mod tests {
             event_type: crate::bacnet_server_events::BacnetEventType::OutOfRange,
             event_parameters: serde_json::json!({
                 "kind": "out_of_range",
-                "value": {"low_limit": 0.0, "high_limit": 40.0, "deadband": 1.0}
+                "low_limit": 0.0,
+                "high_limit": 40.0,
+                "deadband": 1.0
             }),
             notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
             event_enable_mask: 0b111,
