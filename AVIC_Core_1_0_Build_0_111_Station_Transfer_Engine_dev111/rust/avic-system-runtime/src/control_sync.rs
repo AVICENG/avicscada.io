@@ -75,6 +75,7 @@ impl BindingDescriptor {
             || self.control_revision == 0
             || self.protocol_version == 0
             || self.capability_digest.iter().all(|byte| *byte == 0)
+            || self.lease_id == self.session_id
             || self.lease_duration_ms == 0
             || self.lease_duration_ms > 300_000
         {
@@ -989,6 +990,12 @@ mod tests {
         invalid.lease_duration_ms = 0;
         assert_eq!(
             registry.prepare(invalid),
+            Err(ControlSyncError::InvalidDescriptor)
+        );
+        let mut reused_identity = descriptor("s2", 2, 2);
+        reused_identity.lease_id = reused_identity.session_id.clone();
+        assert_eq!(
+            registry.prepare(reused_identity),
             Err(ControlSyncError::InvalidDescriptor)
         );
     }
