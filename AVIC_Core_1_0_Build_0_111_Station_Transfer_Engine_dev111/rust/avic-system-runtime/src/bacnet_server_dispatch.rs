@@ -101,7 +101,7 @@ type ContextualDurableWriteCommit = Box<
             &BacnetWritePrincipal,
             &BacnetServerDevice,
             &[BacnetWriteAuditEvent],
-        ) -> Result<(), String>
+        ) -> Result<BacnetServerDevice, String>
         + Send,
 >;
 
