@@ -311,6 +311,11 @@ fn provision_session_credential_if_missing(
         .map_err(|_| "supervisor_credential_random_generation_failed")?;
     let session_id = format!("sctl-{}", encode_hex(&session_nonce));
     session_nonce.zeroize();
+    let mut lease_nonce = [0u8; 16];
+    getrandom::getrandom(&mut lease_nonce)
+        .map_err(|_| "supervisor_credential_random_generation_failed")?;
+    let lease_id = format!("lease-{}", encode_hex(&lease_nonce));
+    lease_nonce.zeroize();
 
     let identity = &prepared.spec.expected_identity;
     let capability_material = serde_json::to_vec(&(
@@ -336,6 +341,7 @@ fn provision_session_credential_if_missing(
         generation: prepared.artifact_generation,
         epoch: runtime_epoch,
         session_id,
+        lease_id,
         // The Supervisor process epoch is monotonically allocated and persisted
         // per Worker. Use it as the first control revision of this exact session.
         control_revision: runtime_epoch,
@@ -486,6 +492,7 @@ mod tests {
             generation: 7,
             epoch: 11,
             session_id: "session-credential".into(),
+            lease_id: "lease-credential".into(),
             control_revision: 13,
             protocol_version: 1,
         };
@@ -510,6 +517,8 @@ mod tests {
         assert_eq!(first.context.control_revision, 21);
         assert_eq!(first.context.protocol_version, 1);
         assert!(first.context.session_id.starts_with("sctl-"));
+        assert!(first.context.lease_id.starts_with("lease-"));
+        assert_ne!(first.context.lease_id, first.context.session_id);
         assert!(first.capability_digest.iter().any(|byte| *byte != 0));
 
         let second = source
