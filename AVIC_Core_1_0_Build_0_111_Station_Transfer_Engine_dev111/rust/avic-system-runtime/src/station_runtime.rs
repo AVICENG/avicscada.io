@@ -3105,9 +3105,9 @@ impl StationRuntime {
             .register_source(source, source_id)
     }
 
-    pub fn station_command_sources_ready(&self) -> bool {
+    pub fn station_command_sources_ready_for(&self, generation: u64, fencing_epoch: u64) -> bool {
         self.station_command_ownership.as_ref().is_some_and(|registry| {
-            registry.ready() && registry.matches_fence(self.generation, self.command_authority_fencing_epoch())
+            registry.ready() && registry.matches_fence(generation, fencing_epoch)
         })
     }
 
@@ -3120,12 +3120,6 @@ impl StationRuntime {
             .as_ref()
             .ok_or(crate::station_command_ownership::StationCommandSourceError::InvalidConfiguration)?
             .priority_for(source, source_id)
-    }
-
-    /// Registry fencing is checked against the live durable command-authority epoch
-    /// by Station Control Owner before it constructs an ARB snapshot.
-    fn command_authority_fencing_epoch(&self) -> u64 {
-        self.station_command_ownership.as_ref().map_or(0, |registry| registry.fencing_epoch())
     }
 
     pub fn bacnet_point_command_snapshot(
