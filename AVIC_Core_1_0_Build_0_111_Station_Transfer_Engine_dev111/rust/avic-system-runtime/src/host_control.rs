@@ -3005,13 +3005,12 @@ fn run_revoke_bacnet_command_lease(
     session_token: &str, lease_id: &str, point_id: &str,
 ) -> Result<Value, &'static str> {
     let principal_id = authenticate_bacnet_lease_operator(deps, session_token, installation_id, project_id, station_id)?;
-    let now_ns = station_now_ns(deps)?;
-    let snapshot = deps.runtime_client.command_authority_snapshot(lease_id, point_id, now_ns)
-        .map_err(|_| "station_command_authority_unavailable")?;
-    let current = snapshot.lease.ok_or("bacnet_lease_not_owned_or_active")?;
+    let current = deps.runtime_client.station_admin_lease(lease_id, point_id)
+        .map_err(|_| "station_command_authority_unavailable")?
+        .ok_or("bacnet_lease_not_found_or_fenced")?;
     if current.lease_id != lease_id || current.station_id != station_id
         || !current.point_scope.contains(point_id)
-    { return Err("bacnet_lease_not_owned_or_active"); }
+    { return Err("bacnet_lease_not_found_or_fenced"); }
     let audit = bacnet_lease_revoke_audit_callback(deps, request_id.to_owned(), principal_id, station_id.to_owned(), lease_id.to_owned(), point_id.to_owned());
     deps.runtime_client.revoke_command_lease(lease_id.to_owned(), audit)
         .map_err(|_| "station_command_lease_revoke_failed")?;
