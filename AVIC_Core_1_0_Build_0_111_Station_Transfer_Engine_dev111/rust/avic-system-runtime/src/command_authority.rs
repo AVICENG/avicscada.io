@@ -434,10 +434,10 @@ fn arbitration_snapshot_preserves_typed_station_priority_and_fences_expired_owne
     };
     store.acquire_owner(owner.clone(), 2, |_| Ok(())).unwrap();
 
-    let active = store.arbitration_owner("pt1", 49).unwrap().unwrap();
+    let active = store.arbitration_owner("pt1", "write", 49).unwrap().unwrap();
     assert_eq!(active.command_priority, CommandPriority::Safety);
     assert_eq!(active.command_id, "safety-command-1");
-    assert_eq!(store.arbitration_owner("pt1", 50), Err(AuthorityError::Fenced));
+    assert_eq!(store.arbitration_owner("pt1", "write", 50), Err(AuthorityError::Fenced));
     // Expiry does not silently erase the durable point owner.
     assert_eq!(store.owner("pt1"), Some(&owner));
 }
