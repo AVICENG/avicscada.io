@@ -9918,6 +9918,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             let runtime_adapter: Arc<dyn StationRuntimeControlClient> = Arc::new(adapter);
             let calls = Arc::new(Mutex::new(Calls::default()));
             let dependencies = HostControlProvisioningDeps {
+                operator_identity_store: test_identity_store(),
                 manifest_resolver: Box::new(Resolver(calls.clone())),
                 admission_authority: Box::new(Admission),
                 handshake_authority: Arc::new(RealRuntimeHandshakeAuthority {
