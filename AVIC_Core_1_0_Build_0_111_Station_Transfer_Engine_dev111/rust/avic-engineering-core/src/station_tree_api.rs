@@ -1706,7 +1706,7 @@ mod tests {
             stop_when_full: false,
             enable: true,
             folder_id: None,
-            descriptor: serde_json::json!({"log_kind":"trend_log","object_instance":5}),
+            descriptor: serde_json::json!({"log_kind":"trend_log","record_mode":"timestamped_value","object_instance":5}),
         });
 
         let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/devices/device/device-a";
