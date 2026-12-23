@@ -2121,11 +2121,35 @@ fn run_owner(
             } => {
                 let result = match runtime.active_worker_ingress_binding(&worker_id, clock.now_ms())
                 {
-                    Some(binding) => runtime
-                        .control_bindings_mut()
-                        .revoke(binding.session_id())
-                        .map(|_| true)
-                        .map_err(|_| StationDataPlaneError::BindingRevokeFailed),
+                    Some(binding) => {
+                        // This command executes on the sole Station owner queue:
+                        // first publish CommLost for this lane's Artifact allowlist,
+                        // then revoke the binding. No later frame can publish under
+                        // the revoked lease, and the tree sees the quality event.
+                        let ownership = ingress.worker_point_ownership(&worker_id);
+                        let quality_result = match ownership {
+                            Some((source_id, point_ids)) if !point_ids.is_empty() => {
+                                let now_unix_ns = SystemTime::now()
+                                    .duration_since(UNIX_EPOCH)
+                                    .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
+                                    .unwrap_or(0);
+                                runtime.mark_worker_points_comm_lost(
+                                    &source_id,
+                                    &point_ids,
+                                    now_unix_ns,
+                                    clock.now_ns(),
+                                ).map(|_| ())
+                                .map_err(|_| StationDataPlaneError::PointPublicationFailed)
+                            }
+                            _ => Ok(()),
+                        };
+                        quality_result.and_then(|_| {
+                            runtime.control_bindings_mut()
+                                .revoke(binding.session_id())
+                                .map(|_| true)
+                                .map_err(|_| StationDataPlaneError::BindingRevokeFailed)
+                        })
+                    }
                     None => Ok(false),
                 };
                 let _ = response.send(result);
