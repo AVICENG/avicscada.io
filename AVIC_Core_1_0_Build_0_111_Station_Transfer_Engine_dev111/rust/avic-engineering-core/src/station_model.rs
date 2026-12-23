@@ -1158,7 +1158,8 @@ pub fn validate_station_document(
             validate_identity(&mut ids, &trend_log.id, &trend_log.name, trend_log.revision)?;
             if trend_log.device_instance > 4_194_302
                 || trend_log.object_instance > 4_194_302
-                || trend_log.log_kind != crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog
+                || trend_log.log_kind
+                    != crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog
                 || trend_log.record_mode
                     != crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue
                 || trend_log.histories.is_empty()
