@@ -7,9 +7,9 @@ const MAGIC:&str="AVIC-COMMAND-AUTHORITY"; const VERSION:u32=1; const MAX_BYTES:
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandLease{pub lease_id:String,pub principal_id:String,pub station_id:String,pub point_scope:BTreeSet<String>,pub operations:BTreeSet<String>,pub allowed_bacnet_priorities:BTreeSet<u8>,pub expires_at_ns:u64,pub generation:u64,pub fencing_epoch:u64}
+fn default_owner_operation()->String{"write".to_owned()}
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-fn default_owner_operation()->String{"write".to_owned()}
 pub struct PointCommandOwner{pub point_id:String,pub command_id:String,pub lease_id:String,pub principal_id:String,pub priority:u8,pub generation:u64,pub fencing_epoch:u64,#[serde(default="default_owner_operation")]pub operation:String}
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum AuthorityError{InvalidConfiguration,Io(io::ErrorKind),LockUnavailable,CorruptJournal,UnsupportedVersion,StationMismatch,JournalFull,InvalidLease,InvalidOwner,LeaseUnavailable,OwnerConflict,Fenced,AuditRejected,Poisoned}
@@ -337,7 +337,7 @@ fn point_owner_release_is_command_scoped_audited_and_durable() {
   s.grant(lease(epoch),1, |_|Ok(())).unwrap();
   owner=PointCommandOwner{
    point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),
-   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into(),operation:"write".into(),
+   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into(),
   };
   s.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
   let competing=PointCommandOwner{command_id:"cmd2".into(),..owner.clone()};
@@ -365,7 +365,7 @@ fn revoking_operator_lease_atomically_clears_point_owner() {
  s.grant(lease(epoch),1, |_|Ok(())).unwrap();
  let owner=PointCommandOwner{
   point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),
-  principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,
+  principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into(),
  };
  s.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
  assert_eq!(s.admission_snapshot_for_principal("p1","pt1","write",3).owner,Some(owner));
