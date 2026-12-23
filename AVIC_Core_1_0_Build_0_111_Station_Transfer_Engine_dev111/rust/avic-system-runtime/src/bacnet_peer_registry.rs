@@ -228,6 +228,100 @@ impl BacnetPeerRegistry {
         self.authorize_request(principal, request, object, now_ms)
     }
 
+    /// Authorize every object named by a confirmed-service request.
+    ///
+    /// The caller must decode the service-specific payload into the complete
+    /// target set (including every RPM/WPM element) before calling this method.
+    /// An empty set is accepted only for a grant with no object scopes; it is
+    /// never interpreted as a wildcard. Partial authorization is impossible:
+    /// one out-of-scope target rejects the entire request.
+    pub fn authorize_objects(
+        &self,
+        principal: &BacnetWritePrincipal,
+        request: &BacnetServerRpcRequest,
+        objects: &[avic_engineering_core::bacnet_server_contract::BacnetObjectId],
+        now_ms: u64,
+    ) -> Result<(), BacnetPeerRegistryError> {
+        let source_ip = request
+            .source
+            .parse::<IpAddr>()
+            .map_err(|_| BacnetPeerRegistryError::InvalidSourceIp)?;
+        let grant = self
+            .peers
+            .get(&source_ip)
+            .ok_or(BacnetPeerRegistryError::UnknownPeer)?;
+        if grant.principal_id != principal.principal_id
+            || grant.station_id != principal.station_id
+        {
+            return Err(BacnetPeerRegistryError::StationMismatch);
+        }
+        if grant.station_generation != principal.expected_station_generation {
+            return Err(BacnetPeerRegistryError::GenerationMismatch);
+        }
+        if grant.lease_epoch != principal.lease_epoch {
+            return Err(BacnetPeerRegistryError::LeaseEpochMismatch);
+        }
+        self.validate_grant(
+            grant,
+            &principal.station_id,
+            principal.expected_station_generation,
+            principal.lease_epoch,
+            now_ms,
+        )?;
+        if !grant.allowed_services.contains(&request.service) {
+            return Err(BacnetPeerRegistryError::ServiceDenied);
+        }
+        if objects.is_empty() {
+            return if grant.allowed_objects.is_empty() {
+                Ok(())
+            } else {
+                Err(BacnetPeerRegistryError::ObjectScopeDenied)
+            };
+        }
+        for object in objects {
+            if object.validate().is_err()
+                || !grant.allowed_objects.iter().any(|scope| {
+                    scope.object_type == object.object_type && scope.instance == object.instance
+                })
+            {
+                return Err(BacnetPeerRegistryError::ObjectScopeDenied);
+            }
+        }
+        Ok(())
+    }
+
+    /// Binding-aware form for use directly from the dispatcher callback.
+    /// The lease and all fencing values are rechecked before the full object
+    /// set is authorized.
+    pub fn authorize_objects_from_binding(
+        &self,
+        principal: &BacnetWritePrincipal,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+        objects: &[avic_engineering_core::bacnet_server_contract::BacnetObjectId],
+        now_ms: u64,
+    ) -> Result<(), BacnetPeerRegistryError> {
+        if !binding.lease_is_live_at(now_ms) {
+            return Err(BacnetPeerRegistryError::Expired);
+        }
+        if binding.station_id() != principal.station_id {
+            return Err(BacnetPeerRegistryError::StationMismatch);
+        }
+        if binding.generation() != principal.expected_station_generation {
+            return Err(BacnetPeerRegistryError::GenerationMismatch);
+        }
+        if binding.epoch() != principal.lease_epoch {
+            return Err(BacnetPeerRegistryError::LeaseEpochMismatch);
+        }
+        if request.station_generation != binding.generation() {
+            return Err(BacnetPeerRegistryError::GenerationMismatch);
+        }
+        if request.worker_epoch != binding.epoch() {
+            return Err(BacnetPeerRegistryError::WorkerEpochMismatch);
+        }
+        self.authorize_objects(principal, request, objects, now_ms)
+    }
+
     /// Authorize a service-level grant that deliberately has no per-object
     /// restriction. This is suitable only for BACnet services whose request
     /// does not identify a target object (for example Who-Is); object-bearing
