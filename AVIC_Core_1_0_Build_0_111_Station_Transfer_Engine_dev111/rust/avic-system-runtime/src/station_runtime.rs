@@ -3023,9 +3023,44 @@ impl StationRuntime {
         self.points.get(point_id).cloned()
     }
 
+    /// Evaluate the signed Station interlock rule against current-generation
+    /// Point Runtime observations. Missing rules, stale samples, bad quality,
+    /// wrong types or mismatched values are all non-permissive.
+    fn interlocks_permissive_for_point(&self, target_point_id: &str, now_ns: u64) -> bool {
+        let Some(station) = self.station_model.as_ref() else {
+            return false;
+        };
+        let Some(rule) = station
+            .interlocks
+            .iter()
+            .find(|rule| rule.target_point_id == target_point_id)
+        else {
+            return false;
+        };
+        let max_age_ns = u64::from(rule.max_age_ms).saturating_mul(1_000_000);
+        if max_age_ns == 0 || rule.conditions.is_empty() {
+            return false;
+        }
+        rule.conditions.iter().all(|condition| {
+            let Some(point) = self.points.get(&condition.point_id) else {
+                return false;
+            };
+            if point.quality != PointQuality::Good || point.generation != self.generation {
+                return false;
+            }
+            let Some(received_ns) = self.point_receive_monotonic_ns.get(&condition.point_id) else {
+                return false;
+            };
+            if now_ns < *received_ns || now_ns.saturating_sub(*received_ns) > max_age_ns {
+                return false;
+            }
+            point.value.as_bool() == Some(condition.expected)
+        })
+    }
+
     /// Build an owner-consistent BACnet command contract from the signed Station
-    /// model and current Point Runtime value. No caller may assert interlock
-    /// permission; until Station-owned evaluation is integrated, it is false.
+    /// model and current Point Runtime value. Interlock permission is evaluated
+    /// only here, by the sole Station Runtime owner.
     pub fn bacnet_point_command_snapshot(
         &self,
         point_id: &str,
@@ -3058,7 +3093,7 @@ impl StationRuntime {
         if runtime.generation != self.generation {
             return None;
         }
-        let contract = point_contract_from_station(
+        let mut contract = point_contract_from_station(
             configured,
             runtime.quality == PointQuality::Good,
             runtime.generation,
@@ -3066,6 +3101,7 @@ impl StationRuntime {
             now_ns,
             max_age_ns,
         )?;
+        contract.interlocks_permissive = self.interlocks_permissive_for_point(point_id, now_ns);
         Some(StationPointCommandSnapshot {
             station_id: self.station_id.clone(),
             point_id: point_id.to_owned(),
