@@ -104,6 +104,29 @@ pub struct StationPointCommandSnapshot {
     pub contract: PointContract,
 }
 
+impl StationPointCommandSnapshot {
+    /// Match every BACnet target field carried by the Host command request
+    /// against the signed Station ProxyExt. No worker-supplied address can
+    /// redirect a configured Point to a different device or object.
+    pub fn matches_bacnet_target(
+        &self,
+        device_instance: u64,
+        object_type: u64,
+        object_instance: u64,
+        property_id: u64,
+        priority: u64,
+    ) -> bool {
+        self.point_revision > 0
+            && self.generation > 0
+            && u32::try_from(device_instance).ok() == Some(self.proxy.device_instance)
+            && u32::try_from(object_type).ok() == Some(self.proxy.object_type)
+            && u32::try_from(object_instance).ok() == Some(self.proxy.object_instance)
+            && u32::try_from(property_id).ok() == Some(self.proxy.property_id)
+            && u8::try_from(priority).ok() == Some(self.proxy.write_priority)
+            && self.proxy.is_valid()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PointQuality {
     Good,
