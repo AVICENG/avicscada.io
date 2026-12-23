@@ -73,6 +73,7 @@ use avic_engineering_core::bacnet_server_history::{
 use avic_engineering_core::bacnet_server_resources::{
     BacnetHistoryExportTable, BacnetTrendLogKind,
 };
+use avic_engineering_core::station_model::{DriverManifest, Station};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -416,8 +417,7 @@ fn clamp_bacnet_server_deadline_budget_ms(
     now_monotonic_ns: u64,
 ) -> u32 {
     let effective_deadline_ns = rpc_deadline_ns.min(envelope_deadline_ns);
-    let remaining_budget_ms =
-        effective_deadline_ns.saturating_sub(now_monotonic_ns) / 1_000_000;
+    let remaining_budget_ms = effective_deadline_ns.saturating_sub(now_monotonic_ns) / 1_000_000;
     request_budget_ms.min(u32::try_from(remaining_budget_ms).unwrap_or(u32::MAX))
 }
 
@@ -533,9 +533,11 @@ impl StationRuntime {
             return Err(RuntimeTransitionError::StationModelMismatch);
         }
         let mut point_ids = std::collections::BTreeSet::new();
-        if station.points.iter().any(|point| {
-            point.id.trim().is_empty() || !point_ids.insert(point.id.as_str())
-        }) {
+        if station
+            .points
+            .iter()
+            .any(|point| point.id.trim().is_empty() || !point_ids.insert(point.id.as_str()))
+        {
             return Err(RuntimeTransitionError::StationModelMismatch);
         }
         let mut manifests = std::collections::BTreeMap::new();
@@ -2185,7 +2187,11 @@ impl StationRuntime {
             &crate::station_control_rpc::StationControlRpcRequest,
             &crate::session_auth::SessionContext,
             u64,
-        ) -> Option<(crate::station_control_rpc::StationControlRpcStatus, Option<String>, Vec<u8>)>,
+        ) -> Option<(
+            crate::station_control_rpc::StationControlRpcStatus,
+            Option<String>,
+            Vec<u8>,
+        )>,
     {
         let outcome = self.apply_supervisor_control_frame(session_id, frame, now_monotonic_ms)?;
         let now_monotonic_ns = now_monotonic_ms
@@ -5197,7 +5203,13 @@ mod tests {
             "project-a",
             station_id,
             generation,
-            [("bacnet-1", "manifest-a", digest.as_str(), "worker:bacnet-1", points.as_slice())],
+            [(
+                "bacnet-1",
+                "manifest-a",
+                digest.as_str(),
+                "worker:bacnet-1",
+                points.as_slice(),
+            )],
             1,
             1,
         )
