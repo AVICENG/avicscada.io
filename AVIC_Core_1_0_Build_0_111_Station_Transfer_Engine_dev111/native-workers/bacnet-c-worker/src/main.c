@@ -1754,7 +1754,8 @@ static void who_has_i_have_handler(
     if (!who_has_active || !src || src->len > MAX_MAC_LEN || src->mac_len > MAX_MAC_LEN ||
         ihave_decode_service_request(service_request, service_len, &response) <= 0 ||
         response.device_id.type != OBJECT_DEVICE ||
-        response.device_id.instance > BACNET_MAX_INSTANCE ||
+        response.device_id.instance >= BACNET_MAX_INSTANCE ||
+        (int)response.object_id.type < 0 ||
         response.object_id.type > BACNET_MAX_OBJECT ||
         response.object_id.instance > BACNET_MAX_INSTANCE ||
         (who_has_low >= 0 && response.device_id.instance < (uint32_t)who_has_low) ||
