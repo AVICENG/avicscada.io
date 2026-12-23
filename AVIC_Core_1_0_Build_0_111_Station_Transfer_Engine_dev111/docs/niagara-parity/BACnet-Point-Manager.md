@@ -148,6 +148,12 @@ The separate incoming BACnet Server WriteProperty dispatcher also remains fail-c
 
 ## 6. Remaining implementation and test gates
 
+Niagara Learn table parity update (2026-12-23):
+- The AVIC nested Point Discover property view now presents the seven Niagara Learn columns in the same order: icon, Object Name, Object ID, Property Identifier, Index, Value, Description.
+- Read status, ASN type and applicable device facets remain available as value-cell diagnostic metadata; array elements remain an explicit child expansion and are not flattened into scalar properties.
+- The separate object-level overview table remains an AVIC navigation aid; it is not represented as the Niagara seven-column property Learn table.
+- This closes the Learn column-layout mismatch only. It does not complete all Point Manager semantics or prove runtime parity.
+
 1. Build the production command-admission provider from trusted persisted identity/role/grant data, expiring operator leases, live arbitration/OWN state and canonical Point Contracts; persist allow/deny audit by command ID.
 2. Connect that provider in the actual Runtime Host production composition. Do not use caller-supplied principal/role strings as proof of authorization.
 3. Preserve Niagara's asynchronous WRITE_POINT behavior and implement per-point command coalescing. The lastWriteLevel transition (new priority write followed by NULL clear of the previous priority) and durable restart reconciliation are now implemented; concurrent writes currently fail closed as PointBusy rather than coalescing.
