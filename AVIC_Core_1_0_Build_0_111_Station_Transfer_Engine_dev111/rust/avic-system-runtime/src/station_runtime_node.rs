@@ -217,7 +217,9 @@ impl StationRuntimeNode {
                     "ProgramData is required for the Station Point History WAL",
                 )
             })?;
-            let station_component = runtime.station_id().as_bytes()
+            let station_component = runtime
+                .station_id()
+                .as_bytes()
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
@@ -227,11 +229,13 @@ impl StationRuntimeNode {
                 .join(station_component);
             std::fs::create_dir_all(&directory)?;
             let publication_journal_path = directory.join("point-publications.wal");
-            runtime.attach_point_publication_journal(&publication_journal_path).map_err(|error| {
-                io::Error::other(format!(
-                    "Station Point History WAL initialization failed: {error:?}"
-                ))
-            })?;
+            runtime
+                .attach_point_publication_journal(&publication_journal_path)
+                .map_err(|error| {
+                    io::Error::other(format!(
+                        "Station Point History WAL initialization failed: {error:?}"
+                    ))
+                })?;
         }
         let server =
             crate::station_control_named_pipe::StationControlNamedPipeServer::bind(config)?;
