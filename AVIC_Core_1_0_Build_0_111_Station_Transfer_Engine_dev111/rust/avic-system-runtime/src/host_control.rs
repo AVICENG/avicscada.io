@@ -608,7 +608,7 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// Resolve a unique active write lease using the authenticated principal
     /// already bound to this Host Control request. Default implementations deny.
     fn command_authority_snapshot_for_principal(
-        &self, _principal_id: &str, _point_id: &str, _now_ns: u64,
+        &self, _principal_id: &str, _point_id: &str, _operation: &str, _now_ns: u64,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
         Err("station_principal_command_authority_snapshot_not_configured")
     }
@@ -2967,18 +2967,11 @@ fn run_bacnet_point_write_command_once(
     // The independently authenticated RBAC lease must exactly match the
     // durable Station-owner lease; a callback-only or stale lease is not enough.
     let operation = if matches!(&protocol_value, BacnetWriteValue::Null) { "relinquish" } else { "write" };
-    // Normal writes resolve their lease from the authenticated principal and point,
-    // never from a lease id supplied by the admission callback. This prevents a
-    // callback from selecting another operator's grant. Relinquish retains the
-    // explicit lease lookup until the Station operation-scoped resolver supports it.
-    let authority = if operation == "write" {
-        deps.runtime_client
-            .command_authority_snapshot_for_principal(principal_id, point_id, now_ns)
-    } else {
-        deps.runtime_client
-            .command_authority_snapshot(&admission.lease.lease_id, point_id, now_ns)
-    }
-    .map_err(|_| "station_command_authority_unavailable")?;
+    // Resolve the durable grant from the authenticated principal, point and
+    // requested operation. The admission callback cannot select a different lease.
+    let authority = deps.runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
     let durable_lease = authority.lease.as_ref().ok_or("station_command_lease_missing_or_expired")?;
     let priority_slot = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
     if authority.generation != record.prepared.artifact_generation
