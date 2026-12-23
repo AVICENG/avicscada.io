@@ -103,6 +103,10 @@ pub struct EngineeringPrincipal {
     pub project_ids: BTreeSet<String>,
     /// Exact (Project ID, Station ID) grants. Station IDs are never global by themselves.
     pub station_grants: BTreeSet<(String, String)>,
+    /// When present, authorization is evaluated against persisted role grants
+    /// at the exact resource scope. Legacy constructors remain for trusted
+    /// test/deployment adapters and are not used by the persistent authenticator.
+    scoped_identity: Option<avic_security_core::identity_store::ScopedPrincipal>,
 }
 
 impl EngineeringPrincipal {
@@ -134,7 +138,63 @@ impl EngineeringPrincipal {
             installation_ids: installation_ids.into_iter().collect(),
             project_ids: project_ids.into_iter().collect(),
             station_grants: station_grants.into_iter().collect(),
+            scoped_identity: None,
         }
+    }
+
+    /// Build an API identity from persisted IdentityStore assignments.
+    /// The coarse scope set is only a route-level capability hint; resource
+    /// authorization must still call the exact scoped check below.
+    pub fn from_scoped_identity_principal(
+        principal: avic_security_core::identity_store::ScopedPrincipal,
+    ) -> Self {
+        let mut scopes = BTreeSet::new();
+        if principal.has_permission("project.read") || principal.has_permission("station.read") {
+            scopes.insert(TREE_READ_SCOPE.to_owned());
+        }
+        if principal.has_permission("point.read") {
+            scopes.insert(RUNTIME_READ_SCOPE.to_owned());
+        }
+        if principal.has_permission("point.write") {
+            scopes.insert(POINT_WRITE_SCOPE.to_owned());
+        }
+        if principal.has_permission("driver.read") || principal.has_permission("driver.configure") {
+            scopes.insert(DRIVER_READ_SCOPE.to_owned());
+        }
+        if principal.has_permission("driver.configure") {
+            scopes.insert(DRIVER_CONFIGURE_SCOPE.to_owned());
+        }
+        if principal.has_permission("history.configure") {
+            scopes.insert(HISTORY_CONFIGURE_SCOPE.to_owned());
+        }
+        Self {
+            subject: principal.user_id.clone(),
+            scopes,
+            installation_ids: BTreeSet::new(),
+            project_ids: BTreeSet::new(),
+            station_grants: BTreeSet::new(),
+            scoped_identity: Some(principal),
+        }
+    }
+
+    fn can_write_point_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity.require(
+                "point.write",
+                avic_security_core::rbac::Scope::Station,
+                Some(installation_id),
+                Some(project_id),
+                Some(station_id),
+            ).is_ok();
+        }
+        self.scopes.contains(POINT_WRITE_SCOPE)
+            && (self.installation_ids.contains("*") || self.installation_ids.contains(installation_id))
+            && self.can_read_station(project_id, station_id)
     }
 
     /// Convert only a trusted Security Core principal. HTTP input must never
@@ -5197,12 +5257,6 @@ async fn write_bacnet_point(
         validate_id(id)?;
     }
     validate_id(&request.point_id)?;
-    if !principal.scopes.contains(POINT_WRITE_SCOPE)
-        && !principal.scopes.contains("engineering.point.write")
-    {
-        return Err(ApiError::Forbidden);
-    }
-    require_project_or_station_access(&principal, &project_id, &station_id)?;
     if request.device_instance > 4_194_302
         || request.object_instance > 4_194_302
         || !matches!(request.object_type, 1 | 2 | 4 | 5 | 14 | 19)
@@ -5228,7 +5282,11 @@ async fn write_bacnet_point(
         .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
-    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+    if !principal.can_write_point_at(
+        &supervisor_entry.installation_id,
+        &project_id,
+        &station_id,
+    ) {
         return Err(ApiError::Forbidden);
     }
     let client = supervisor_entry.client.clone();
