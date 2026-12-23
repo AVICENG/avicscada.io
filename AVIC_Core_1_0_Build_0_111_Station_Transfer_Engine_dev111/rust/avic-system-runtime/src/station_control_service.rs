@@ -286,6 +286,12 @@ enum Command {
         reject: NiagaraRpmReject,
         response: SyncSender<Result<NiagaraRpmRecovery, StationDataPlaneError>>,
     },
+    UpdateBacnetRpmRemoteMaxApdu {
+        network_number: u16,
+        device_instance: u32,
+        remote_max_apdu: u32,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
     BacnetPriority {
         request: BacnetPriorityRequest,
         response: SyncSender<Result<Option<PriorityTransition>, StationDataPlaneError>>,
@@ -583,6 +589,10 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
     fn bacnet_rpm_capability(&self, network_number: u16, device_instance: u32, advertised_max_apdu: u32) -> Result<NiagaraRpmCapability, &'static str> {
         self.client.bacnet_rpm_capability(network_number, device_instance, advertised_max_apdu, self.timeout)
             .map_err(|_| "station_runtime_bacnet_rpm_capability_failed")
+    }
+    fn update_bacnet_rpm_remote_max_apdu(&self, network_number: u16, device_instance: u32, remote_max_apdu: u32) -> Result<(), &'static str> {
+        self.client.update_bacnet_rpm_remote_max_apdu(network_number, device_instance, remote_max_apdu, self.timeout)
+            .map_err(|_| "station_runtime_bacnet_rpm_remote_apdu_failed")
     }
     fn record_bacnet_rpm_reject(&self, network_number: u16, device_instance: u32, reject: NiagaraRpmReject) -> Result<NiagaraRpmRecovery, &'static str> {
         self.client.record_bacnet_rpm_reject(network_number, device_instance, reject, self.timeout)
@@ -1251,6 +1261,20 @@ impl StationRuntimeControlClient {
         }
         let (tx, rx) = mpsc::sync_channel(1);
         self.enqueue_command(Command::GetBacnetRpmCapability { network_number, device_instance, advertised_max_apdu, response: tx })?;
+        rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    /// Merge the remote I-Am APDU ceiling observed by the supervised C Worker.
+    pub fn update_bacnet_rpm_remote_max_apdu(
+        &self, network_number: u16, device_instance: u32, remote_max_apdu: u32, timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() || device_instance > 4_194_302 || !(50..=65_535).contains(&remote_max_apdu) {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::UpdateBacnetRpmRemoteMaxApdu {
+            network_number, device_instance, remote_max_apdu, response: tx,
+        })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
@@ -2984,6 +3008,11 @@ fn run_owner(
             }
             Command::GetBacnetRpmCapability { network_number, device_instance, advertised_max_apdu, response } => {
                 let result = runtime.bacnet_rpm_capability(network_number, device_instance, advertised_max_apdu)
+                    .map_err(|_| StationDataPlaneError::InvalidRequest);
+                let _ = response.send(result);
+            }
+            Command::UpdateBacnetRpmRemoteMaxApdu { network_number, device_instance, remote_max_apdu, response } => {
+                let result = runtime.update_bacnet_rpm_remote_max_apdu(network_number, device_instance, remote_max_apdu)
                     .map_err(|_| StationDataPlaneError::InvalidRequest);
                 let _ = response.send(result);
             }
