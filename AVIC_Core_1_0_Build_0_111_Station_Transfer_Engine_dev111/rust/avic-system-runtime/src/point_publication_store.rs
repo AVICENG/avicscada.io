@@ -74,6 +74,27 @@ fn sync_parent(path: &Path) -> Result<(), PointPublicationStoreError> {
     #[cfg(windows)] { let _ = path; }
     Ok(())
 }
+
+#[cfg(windows)]
+fn replace_file_atomic(source: &Path, destination: &Path) -> Result<(), PointPublicationStoreError> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+    };
+    let source: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+    let destination: Vec<u16> = destination.as_os_str().encode_wide().chain(Some(0)).collect();
+    let result = unsafe {
+        MoveFileExW(
+            source.as_ptr(),
+            destination.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if result == 0 {
+        return Err(ioerr("atomic_replace", io::Error::last_os_error()));
+    }
+    Ok(())
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AckRecord {
@@ -256,7 +277,7 @@ impl PointPublicationJournalStore {
             temp.write_all(&bytes).map_err(|e| ioerr("ack_compact_write", e))?;
         }
         temp.sync_all().map_err(|e| ioerr("ack_compact_sync", e))?;
-        fs::rename(&temp_path, &ack_path).map_err(|e| ioerr("ack_compact_rename", e))?;
+        replace_file_atomic(&temp_path, &ack_path)?;
         sync_parent(&ack_path)?;
         self.ack_file = temp;
         Ok(())
@@ -367,7 +388,7 @@ impl PointPublicationJournalStore {
             new_bytes = new_bytes.saturating_add(length as u64 + 1);
         }
         temp.sync_all().map_err(|e| ioerr("compact_sync", e))?;
-        fs::rename(&temp_path, &self.path).map_err(|e| ioerr("compact_rename", e))?;
+        replace_file_atomic(&temp_path, &self.path)?;
         sync_parent(&self.path)?;
         self.file = temp;
         self.index = new_index;
