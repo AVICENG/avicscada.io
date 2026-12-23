@@ -778,6 +778,7 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Prepared
             || self.command_ledger.is_some()
             || self.bacnet_priority_store.is_some()
+            || self.point_publication_store.is_some()
         {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
@@ -2307,9 +2308,9 @@ mod tests {
             status_flags: 0,
             schema_version: POINT_VALUE_SCHEMA_VERSION,
         };
-        runtime.record_point_publication("zone.temperature", &make_point(1, 20));
-        runtime.record_point_publication("zone.temperature", &make_point(2, 21));
-        runtime.record_point_publication("zone.temperature", &make_point(3, 22));
+        runtime.record_point_publication("zone.temperature", &make_point(1, 20)).unwrap();
+        runtime.record_point_publication("zone.temperature", &make_point(2, 21)).unwrap();
+        runtime.record_point_publication("zone.temperature", &make_point(3, 22)).unwrap();
 
         let events = runtime.point_publications_since(0, 10).unwrap();
         assert_eq!(events.len(), 3);
@@ -2319,7 +2320,7 @@ mod tests {
         assert!(runtime.point_publications_since(0, 0).is_none());
 
         for sequence in 4..=(POINT_PUBLICATION_JOURNAL_CAPACITY as u64 + 4) {
-            runtime.record_point_publication("zone.temperature", &make_point(sequence, 22));
+            runtime.record_point_publication("zone.temperature", &make_point(sequence, 22)).unwrap();
         }
         assert!(runtime.point_publications_since(0, 1).is_none(), "expired consumers must be told about journal overflow");
     }
