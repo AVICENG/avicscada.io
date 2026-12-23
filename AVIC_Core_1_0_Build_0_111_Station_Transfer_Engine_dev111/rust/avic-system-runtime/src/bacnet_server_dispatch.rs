@@ -2710,7 +2710,6 @@ fn host_bacnet_point_write_request(
         || !point.proxy.is_valid()
         || point.proxy.array_index.is_some()
         || point.proxy.property_id != event.property_id
-        || point.proxy.write_priority != event.priority.0
         || !point.contract.writable
         || !point.contract.quality_good
         || !point.contract.fresh
