@@ -1588,9 +1588,14 @@ impl StationRuntime {
                     .get(session_id)
                     .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?
                     .context();
+                let now_monotonic_ns = now_monotonic_ms
+                    .checked_mul(1_000_000)
+                    .ok_or(RuntimeControlError::MonotonicOverflow)?;
                 if request.request_id != envelope.message_id
                     || request.sequence != envelope.sequence
                     || request.deadline_monotonic_ns != envelope.deadline_monotonic_ns
+                    || request.deadline_monotonic_ns <= now_monotonic_ns
+                    || request.deadline_monotonic_ns - now_monotonic_ns > 30_000_000_000
                     || request.station_id != self.station_id
                     || request.generation != self.generation
                     || request.epoch != context.epoch
