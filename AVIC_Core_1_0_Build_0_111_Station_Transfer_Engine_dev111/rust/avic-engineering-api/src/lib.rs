@@ -4205,7 +4205,7 @@ fn start_station_history_recovery_service(state: ApiState, store: TransactionalE
                     .filter(|item| item.enabled && item.generation == manager.generation)
                 {
                     let path = station_history_archive_path(
-                        &store.root_dir(),
+                        store.root_dir(),
                         &key,
                         &descriptor.history_id,
                     );
@@ -4287,7 +4287,7 @@ async fn create_station_history(
                 station_id: station_id.clone(),
             };
             let archive_path = station_history_archive_path(
-                &collector_store.root_dir(),
+                collector_store.root_dir(),
                 &key,
                 &descriptor.history_id,
             );
@@ -4343,7 +4343,7 @@ async fn read_station_history_samples(
         application_id: application_id.clone(),
         station_id: station_id.clone(),
     };
-    let path = station_history_archive_path(&command.store.root_dir(), &key, &history_id);
+    let path = station_history_archive_path(command.store.root_dir(), &key, &history_id);
     let identity = (
         project_id.clone(),
         application_id.clone(),
