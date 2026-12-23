@@ -25,6 +25,8 @@
 - Engineering Core содержит `bacnet_schedule_import`, Calendar model и property catalog.
 - HTML tree содержит `bacnet-schedule-calendar.js` и его tests.
 - Server COV APDU/transport/worker, File APDU/RPC/service и ReadRange реализации присутствуют в канонической ветке.
+- Single WriteProperty server ingress now uses the existing `bacnet_server_file_service.c` handler, a bounded APDU replay cache fenced by Station generation/Worker epoch, a nonblocking Station Owner continuation, and the Host Owner point-command pipeline. Downstream ACK plus independent readback and durable Station projection/write-audit commit are required before SimpleACK. This is code-path evidence only; live peer acceptance and CI remain pending.
+- WritePropertyMultiple remains registered at the C ingress but is deliberately aborted by the Rust dispatcher before side effects until atomic multi-point Host admission, execution, readback and all-or-nothing audit are implemented.
 
 Эти совпадения доказывают наличие кода в целевой ветке, но не заменяют проверки поведения и независимый BACnet peer acceptance.
 
@@ -49,7 +51,7 @@
 
 Одна линия: HTML5 Engineering Tree → Rust Engineering Model/Managers → Rust Station Runtime/Supervisor → один BACnet C Worker → BACnet/IP или MS/TP → удалённый контроллер → подтверждённый readback/telemetry/history обратно в тот же Station и Tree.
 
-Отдельно должны быть доказаны: Client и Server interoperability, COV durable idempotent settlement, Read/Write priority arbitration, History/ReadRange, Schedule/Calendar, Atomic File, discovery/Learn, restart/recovery, security/fencing и Niagara ZIP global parity.
+Отдельно должны быть доказаны: Client и Server interoperability (включая single WriteProperty через независимый BACnet peer), WPM atomic multi-point transaction до её включения, COV durable idempotent settlement, Read/Write priority arbitration, History/ReadRange, Schedule/Calendar, Atomic File, discovery/Learn, restart/recovery, security/fencing и Niagara ZIP global parity.
 
 До выполнения этих критериев BACnet остаётся в работе; наличие всех модулей в одной ветке не означает продуктовую готовность.
 
