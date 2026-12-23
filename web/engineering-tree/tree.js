@@ -294,8 +294,9 @@ function addBacnetWhoHasForm(node,host,note) {
         response_window_ms:Number(window.value)
       };
       if(!Number.isSafeInteger(request.response_window_ms))throw new Error("Некорректное окно ответа.");
+      const projectId=state.projectId;
       const response=await whoHasBacnetFromManager(node,request);
-      if(state.projectId!==state.projectId)return;
+      if(state.projectId!==projectId)return;
       const result=response.who_has||{};
       const rows=Array.isArray(result.results)?result.results:[];
       const table=document.createElement("table");table.className="driver-detail-table";
