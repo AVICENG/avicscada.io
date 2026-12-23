@@ -76,7 +76,13 @@ fn sync_parent(path: &Path) -> Result<(), PointPublicationStoreError> {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AckRecord { consumer_id: String, event_id: u64, checksum: String }
+struct AckRecord {
+    consumer_id: String,
+    event_id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active: Option<bool>,
+    checksum: String,
+}
 
 #[derive(Debug)]
 pub struct PointPublicationJournalStore {
@@ -163,26 +169,64 @@ impl PointPublicationJournalStore {
         for line in bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
             let record: AckRecord = serde_json::from_slice(line).map_err(|_| PointPublicationStoreError::Corrupt)?;
             if record.consumer_id.is_empty() || record.consumer_id.len() > 256 || record.event_id > self.last_event_id { return Err(PointPublicationStoreError::Corrupt); }
-            let tuple = (&record.consumer_id, record.event_id);
-            if checksum(&tuple)? != record.checksum { return Err(PointPublicationStoreError::Corrupt); }
-            if self.consumer_acks.get(&record.consumer_id).is_some_and(|previous| record.event_id < *previous) { return Err(PointPublicationStoreError::Corrupt); }
-            self.consumer_acks.insert(record.consumer_id, record.event_id);
+            let active = record.active.unwrap_or(true);
+            if let Some(active) = record.active {
+                let tuple = (&record.consumer_id, record.event_id, active);
+                if checksum(&tuple)? != record.checksum { return Err(PointPublicationStoreError::Corrupt); }
+            } else {
+                // Backward compatibility with ACK records written before
+                // consumer lifecycle tombstones were introduced.
+                let tuple = (&record.consumer_id, record.event_id);
+                if checksum(&tuple)? != record.checksum { return Err(PointPublicationStoreError::Corrupt); }
+            }
+            if let Some(previous) = self.consumer_acks.get(&record.consumer_id) {
+                if record.event_id < *previous { return Err(PointPublicationStoreError::Corrupt); }
+            }
+            if active {
+                self.consumer_acks.insert(record.consumer_id, record.event_id);
+            } else {
+                self.consumer_acks.remove(&record.consumer_id);
+            }
         }
         self.ack_file.seek(SeekFrom::End(0)).map_err(|e| ioerr("ack_seek_end", e))?;
         Ok(())
     }
 
     fn append_ack(&mut self, consumer_id: &str, event_id: u64) -> Result<(), PointPublicationStoreError> {
-        let tuple = (consumer_id, event_id);
-        let record = AckRecord { consumer_id: consumer_id.to_owned(), event_id, checksum: checksum(&tuple)? };
+        self.append_ack_state(consumer_id, event_id, true)
+    }
+
+    fn append_ack_state(
+        &mut self,
+        consumer_id: &str,
+        event_id: u64,
+        active: bool,
+    ) -> Result<(), PointPublicationStoreError> {
+        let tuple = (consumer_id, event_id, active);
+        let record = AckRecord {
+            consumer_id: consumer_id.to_owned(),
+            event_id,
+            active: Some(active),
+            checksum: checksum(&tuple)?,
+        };
         let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
-        bytes.push(b'\n');
+        bytes.push(b'\\n');
         let len = self.ack_file.metadata().map_err(|e| ioerr("ack_metadata_append", e))?.len();
-        if len.saturating_add(bytes.len() as u64) > MAX_ACK_FILE_BYTES { return Err(PointPublicationStoreError::LimitExceeded); }
+        if len.saturating_add(bytes.len() as u64) > MAX_ACK_FILE_BYTES {
+            self.compact_ack_log()?;
+        }
+        let len = self.ack_file.metadata().map_err(|e| ioerr("ack_metadata_append", e))?.len();
+        if len.saturating_add(bytes.len() as u64) > MAX_ACK_FILE_BYTES {
+            return Err(PointPublicationStoreError::LimitExceeded);
+        }
         self.ack_file.seek(SeekFrom::End(0)).map_err(|e| ioerr("ack_seek_append", e))?;
         self.ack_file.write_all(&bytes).map_err(|e| ioerr("ack_write", e))?;
         self.ack_file.sync_all().map_err(|e| ioerr("ack_sync", e))?;
-        self.consumer_acks.insert(consumer_id.to_owned(), event_id);
+        if active {
+            self.consumer_acks.insert(consumer_id.to_owned(), event_id);
+        } else {
+            self.consumer_acks.remove(consumer_id);
+        }
         if self.ack_file.metadata().map_err(|e| ioerr("ack_metadata_after_append", e))?.len() > 4 * 1024 * 1024 {
             self.compact_ack_log()?;
         }
@@ -200,8 +244,13 @@ impl PointPublicationJournalStore {
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&temp_path)
             .map_err(|e| ioerr("ack_compact_create", e))?;
         for (consumer_id, event_id) in &self.consumer_acks {
-            let tuple = (consumer_id.as_str(), *event_id);
-            let record = AckRecord { consumer_id: consumer_id.clone(), event_id: *event_id, checksum: checksum(&tuple)? };
+            let tuple = (consumer_id.as_str(), *event_id, true);
+            let record = AckRecord {
+                consumer_id: consumer_id.clone(),
+                event_id: *event_id,
+                active: Some(true),
+                checksum: checksum(&tuple)?,
+            };
             let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
             bytes.push(b'\n');
             temp.write_all(&bytes).map_err(|e| ioerr("ack_compact_write", e))?;
@@ -233,6 +282,20 @@ impl PointPublicationJournalStore {
         if event_id < current || event_id > self.last_event_id { return Err(PointPublicationStoreError::SequenceMismatch); }
         if event_id > current { self.append_ack(consumer_id, event_id)?; }
         Ok(())
+    }
+
+    /// Permanently retire a History consumer. The tombstone is durable and
+    /// replayed before compaction, so a deleted consumer cannot pin the WAL.
+    pub fn unregister_consumer(&mut self, consumer_id: &str) -> Result<bool, PointPublicationStoreError> {
+        let Some(cursor) = self.consumer_acks.get(consumer_id).copied() else {
+            return Ok(false);
+        };
+        self.append_ack_state(consumer_id, cursor, false)?;
+        Ok(true)
+    }
+
+    pub fn registered_consumers(&self) -> Vec<(String, u64)> {
+        self.consumer_acks.iter().map(|(id, cursor)| (id.clone(), *cursor)).collect()
     }
 
     pub fn minimum_consumer_ack(&self) -> Option<u64> {
