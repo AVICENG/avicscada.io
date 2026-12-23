@@ -475,7 +475,7 @@ mod tests {
     }
 
     #[test]
-    fn unregister_worker_lane_targets_only_authenticated_worker() {
+    fn read_only_dispatcher_does_not_handle_worker_lane_lifecycle() {
         let mut runtime = crate::station_runtime::StationRuntime::new("station-unregister-rpc-test", 4)
             .unwrap();
         runtime.start().unwrap();
@@ -507,16 +507,17 @@ mod tests {
             operation: StationControlRpcOperation::UnregisterWorkerLane,
             body: Vec::new(),
         };
-        // No lane was registered: the owner rejects the operation. This proves
-        // the request reached the owner, while the target remains session-bound.
-        let error = dispatch_authenticated_read_only(
+        // Lifecycle mutations are dispatched only inside the Station owner
+        // turn, where the WorkerIngressHub and signed admission authority live.
+        let response = dispatch_authenticated_read_only(
             &service.client(),
             &context,
             &request,
             1_000_000_000,
         )
-        .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        .unwrap();
+        assert_eq!(response.status, StationControlRpcStatus::Unsupported);
+        assert_eq!(response.error_code.as_deref(), Some("rpc_operation_not_enabled"));
         service.shutdown().unwrap();
     }
 
