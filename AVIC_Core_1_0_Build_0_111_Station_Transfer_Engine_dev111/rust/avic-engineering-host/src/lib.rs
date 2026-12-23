@@ -585,6 +585,54 @@ mod tests {
     }
 
     #[test]
+    fn persistent_bearer_authenticator_uses_active_store_session_and_scoped_roles() {
+        use avic_security_core::identity_store::{
+            RoleAssignment, RoleAssignmentScope,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("identity.json");
+        let authenticator = PersistentBearerAuthenticator::open(&database, 300).unwrap();
+        let identity = authenticator.identity_store();
+        identity.create_user(
+            "engineer-1",
+            "engineer.one",
+            "Engineer One",
+            "CorrectHorseBattery9",
+            "2026-12-23T00:00:00Z",
+        ).unwrap();
+        identity.assign_role(RoleAssignment {
+            assignment_id: "station-engineer".into(),
+            user_id: "engineer-1".into(),
+            role_id: "engineer".into(),
+            scope: RoleAssignmentScope::Station,
+            installation_id: Some("install-A".into()),
+            project_id: Some("project-A".into()),
+            station_id: Some("station-A".into()),
+            assigned_by: "admin-1".into(),
+            assigned_at: "2026-12-23T00:00:00Z".into(),
+        }).unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let issued = identity.create_session("engineer-1", now, 300, 3_600).unwrap();
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {}", issued.token)).unwrap(),
+        );
+        let principal = authenticator.authenticate(&headers).unwrap();
+        assert_eq!(principal.subject, "engineer-1");
+        // Persisted grants are not copied into legacy unscoped route gates.
+        assert!(principal.scopes.is_empty());
+
+        identity.revoke_session(&issued.token, now + 1).unwrap();
+        assert_eq!(
+            authenticator.authenticate(&headers),
+            Err(AuthenticationFailure::Unauthorized)
+        );
+    }
+
+    #[test]
     fn supervisor_registration_requires_a_valid_host_control_ping() {
         let runtime = avic_system_runtime::host_control_runtime::HostControlRuntime::start(|| {
             Ok(avic_system_runtime::WorkerSupervisor::new())
