@@ -56,13 +56,13 @@ pub mod station_bacnet_file_store;
 pub mod station_control_handshake;
 #[cfg(windows)]
 pub mod station_control_named_pipe;
+/// Bounded versioned RPC payload contract for the authenticated Station Control channel.
+pub mod station_control_rpc;
 #[cfg(target_os = "linux")]
 pub mod station_control_secret_store_linux;
 #[cfg(windows)]
 pub mod station_control_secret_store_windows;
 pub mod station_control_service;
-/// Bounded versioned RPC payload contract for the authenticated Station Control channel.
-pub mod station_control_rpc;
 #[cfg(target_os = "linux")]
 pub mod station_control_uds;
 pub mod station_deployment_envelope;
