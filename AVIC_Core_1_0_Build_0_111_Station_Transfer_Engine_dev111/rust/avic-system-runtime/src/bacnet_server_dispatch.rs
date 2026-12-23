@@ -409,6 +409,20 @@ pub struct BacnetServerRuntimeDispatcher {
 }
 
 impl BacnetServerRuntimeDispatcher {
+    /// Read-only convenience constructor backed by the durable Station
+    /// peer registry store. The caller must keep the store alive for the
+    /// lifetime of the Station owner so its exclusive process lock is held.
+    pub fn new_read_only_with_station_peer_registry_store<Clock>(
+        device: BacnetServerDevice,
+        store: &BacnetPeerRegistryStore,
+        now_ms: Clock,
+    ) -> Self
+    where
+        Clock: Fn() -> u64 + Send + Sync + 'static,
+    {
+        Self::new_read_only_with_station_peer_registry(device, store.shared_registry(), now_ms)
+    }
+
     /// Construct a BACnet Server dispatcher that permits only registry-scoped
     /// reads. Every write and lifecycle mutation remains explicitly denied
     /// until a Station-owned command authority and durable model/audit commit
