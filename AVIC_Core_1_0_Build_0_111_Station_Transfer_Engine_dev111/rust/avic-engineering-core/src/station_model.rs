@@ -76,6 +76,9 @@ pub struct Station {
     /// Points are owned once by the Station. Physical device membership is a
     /// typed reference in PointOwner, not a second embedded copy.
     pub points: Vec<Point>,
+    /// Station-owned command interlocks. Missing configuration is non-permissive.
+    #[serde(default)]
+    pub interlocks: Vec<StationInterlock>,
     /// Imported Niagara-compatible BACnet Schedule objects are Station-owned
     /// configuration, not Worker state or transient discovery observations.
     #[serde(default)]
@@ -97,6 +100,25 @@ pub struct Station {
     /// History records remain owned by the Station History service.
     #[serde(default)]
     pub bacnet_trend_logs: Vec<BacnetTrendLog>,
+}
+
+/// A Station-owned all-of interlock rule for one commandable Point.
+/// Every condition must be GOOD, current-generation, fresh and equal to its
+/// expected Boolean value before the target command can be admitted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationInterlock {
+    pub id: String,
+    pub target_point_id: String,
+    pub max_age_ms: u32,
+    pub conditions: Vec<StationInterlockCondition>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationInterlockCondition {
+    pub point_id: String,
+    pub expected: bool,
 }
 
 /// Persisted BACnet Schedule import. Typed protocol envelopes are retained
@@ -691,6 +713,7 @@ pub enum StationModelError {
     InvalidPointAccess(String),
     InvalidPointOwner(String),
     InvalidBacnetProxyExt(String),
+    InvalidInterlock(String),
     InvalidBacnetSchedule(String),
     InvalidBacnetCalendar(String),
     InvalidBacnetServerObject(String),
@@ -745,6 +768,8 @@ pub fn validate_station_document(
                     + s.bacnet_notification_classes.len()
                     + s.bacnet_event_enrollments.len()
                     + s.bacnet_trend_logs.len()
+                    + s.interlocks.len()
+                    + s.interlocks.iter().map(|rule| rule.conditions.len()).sum::<usize>()
                     + s.networks
                         .iter()
                         .map(|n| {
@@ -1395,6 +1420,46 @@ pub fn validate_station_document(
                     {
                         return Err(StationModelError::InvalidPointOwner(point.id.clone()));
                     }
+                }
+            }
+        }
+
+        // Interlocks are part of the signed Station model. References are
+        // resolved only after the canonical Point set has been validated.
+        let mut interlock_targets = BTreeSet::new();
+        for rule in &station.interlocks {
+            if !valid_id(&rule.id)
+                || !valid_id(&rule.target_point_id)
+                || rule.max_age_ms == 0
+                || rule.max_age_ms > 60_000
+                || rule.conditions.is_empty()
+                || rule.conditions.len() > 64
+                || !interlock_targets.insert(rule.target_point_id.as_str())
+            {
+                return Err(StationModelError::InvalidInterlock(rule.id.clone()));
+            }
+            let target = station.points.iter().find(|point| point.id == rule.target_point_id)
+                .ok_or_else(|| StationModelError::InvalidInterlock(rule.id.clone()))?;
+            if target.bacnet_proxy.is_none()
+                || target.access == PointAccess::ReadOnly
+                || !matches!(target.owner, PointOwner::Physical { .. })
+            {
+                return Err(StationModelError::InvalidInterlock(rule.id.clone()));
+            }
+            let mut condition_ids = BTreeSet::new();
+            for condition in &rule.conditions {
+                if !valid_id(&condition.point_id)
+                    || condition.point_id == rule.target_point_id
+                    || !condition_ids.insert(condition.point_id.as_str())
+                {
+                    return Err(StationModelError::InvalidInterlock(rule.id.clone()));
+                }
+                let input = station.points.iter().find(|point| point.id == condition.point_id)
+                    .ok_or_else(|| StationModelError::InvalidInterlock(rule.id.clone()))?;
+                if input.value_type.scalar != ScalarType::Bool
+                    || input.direction == PointDirection::Output && !matches!(input.owner, PointOwner::FbdDerived { .. })
+                {
+                    return Err(StationModelError::InvalidInterlock(rule.id.clone()));
                 }
             }
         }
