@@ -2033,7 +2033,7 @@ impl StationRuntime {
         frame: &[u8],
         now_monotonic_ms: u64,
         response_ttl_ns: u64,
-        mut dispatch_bacnet_server_rpc: F,
+        dispatch_bacnet_server_rpc: F,
     ) -> Result<(RuntimeControlOutcome, Vec<u8>), RuntimeControlError>
     where
         F: FnMut(
