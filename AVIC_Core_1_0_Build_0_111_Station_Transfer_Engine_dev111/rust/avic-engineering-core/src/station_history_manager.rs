@@ -91,7 +91,7 @@ impl StationHistoryManager {
     pub fn remove(&mut self, history_id: &str, expected_revision: u64) -> Result<StationHistoryDescriptor, StationHistoryError> {
         let history = self.histories.get(history_id).ok_or(StationHistoryError::HistoryNotFound)?;
         if history.revision != expected_revision { return Err(StationHistoryError::RevisionConflict); }
-        Ok(self.histories.remove(history_id).expect("history checked above"))
+        self.histories.remove(history_id).ok_or(StationHistoryError::HistoryNotFound)
     }
 
     /// Resolve only identities that exist in this exact Station generation.
@@ -112,10 +112,12 @@ impl StationHistoryManager {
 
     pub fn validate_bindings(&self, bindings: &[BacnetHistoryBinding]) -> Result<(), StationHistoryError> {
         if bindings.is_empty() || bindings.len() > 256 { return Err(StationHistoryError::TooManyHistories); }
+        let mut seen = std::collections::BTreeSet::new();
         for binding in bindings {
             if binding.station_id != self.station_id || binding.generation != self.generation {
                 return Err(StationHistoryError::GenerationMismatch);
             }
+            if !seen.insert(binding.history_id.as_str()) { return Err(StationHistoryError::DuplicateHistory); }
             let history = self.histories.get(&binding.history_id).ok_or(StationHistoryError::HistoryNotFound)?;
             if !history.enabled { return Err(StationHistoryError::HistoryDisabled); }
             if history.generation != binding.generation { return Err(StationHistoryError::GenerationMismatch); }
