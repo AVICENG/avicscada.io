@@ -19,7 +19,10 @@ use avic_engineering_core::{
     },
     BlockTypeRegistry,
 };
-use avic_security_core::audit::{AuditChain, AuditError, AuditEvent};
+use avic_security_core::{
+    audit::{AuditChain, AuditError, AuditEvent},
+    identity_store::{IdentityStore, IdentityStoreError},
+};
 #[cfg(windows)]
 use avic_system_runtime::host_control_named_pipe::NamedPipeHostControlClient;
 use avic_system_runtime::host_control_runtime::HostControlRequestClient;
@@ -40,7 +43,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::net::TcpListener;
 
@@ -61,6 +64,63 @@ pub trait EngineeringAuthenticator: Send + Sync + 'static {
         &self,
         headers: &HeaderMap,
     ) -> Result<EngineeringPrincipal, AuthenticationFailure>;
+}
+
+/// Production bearer-session authenticator backed by the durable Security Core
+/// IdentityStore. Tokens are accepted only from a single Authorization header;
+/// cookies and client-supplied identity/role headers are deliberately ignored.
+pub struct PersistentBearerAuthenticator {
+    identity: IdentityStore,
+    idle_ttl_secs: u64,
+}
+
+impl PersistentBearerAuthenticator {
+    pub fn open(
+        database_path: impl Into<PathBuf>,
+        idle_ttl_secs: u64,
+    ) -> Result<Self, IdentityStoreError> {
+        if idle_ttl_secs == 0 {
+            return Err(IdentityStoreError::InvalidField("session_idle_ttl"));
+        }
+        Ok(Self {
+            identity: IdentityStore::open(database_path)?,
+            idle_ttl_secs,
+        })
+    }
+
+    pub fn identity_store(&self) -> IdentityStore {
+        self.identity.clone()
+    }
+}
+
+impl EngineeringAuthenticator for PersistentBearerAuthenticator {
+    fn authenticate(
+        &self,
+        headers: &HeaderMap,
+    ) -> Result<EngineeringPrincipal, AuthenticationFailure> {
+        let mut values = headers.get_all(axum::http::header::AUTHORIZATION).iter();
+        let value = values.next().ok_or(AuthenticationFailure::Unauthorized)?;
+        if values.next().is_some() {
+            return Err(AuthenticationFailure::Unauthorized);
+        }
+        let value = value.to_str().map_err(|_| AuthenticationFailure::Unauthorized)?;
+        let token = value.strip_prefix("Bearer ").ok_or(AuthenticationFailure::Unauthorized)?;
+        if token.is_empty() || token.bytes().any(|byte| byte.is_ascii_whitespace()) {
+            return Err(AuthenticationFailure::Unauthorized);
+        }
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| AuthenticationFailure::Unavailable)?
+            .as_secs();
+        let user_id = self.identity
+            .validate_session(token, now_unix, self.idle_ttl_secs)
+            .map_err(|_| AuthenticationFailure::Unavailable)?
+            .ok_or(AuthenticationFailure::Unauthorized)?;
+        let principal = self.identity
+            .principal_for_user(&user_id)
+            .map_err(|_| AuthenticationFailure::Unavailable)?;
+        Ok(EngineeringPrincipal::from_scoped_identity_principal(principal))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
