@@ -508,6 +508,12 @@ int avic_bacnet_server_rpc_call(
     *response_out = NULL;
     char rpc_id[37];
     make_rpc_id(publisher, rpc_id);
+    /* Let Station Owner return its bounded APDU timeout before the UDS
+     * transport deadline fires; the remaining margin is for queue polling
+     * and response framing, not extra time to retry the physical write. */
+    uint32_t station_deadline_ms = publisher->transport.io_timeout_ms > 500u
+        ? publisher->transport.io_timeout_ms - 500u
+        : publisher->transport.io_timeout_ms;
     json_t *request = json_pack("{s:i,s:s,s:i,s:s,s:s,s:i,s:I,s:I,s:i,s:s,s:o}",
         "schema_version", 1,
         "rpc_id", rpc_id,
@@ -517,7 +523,7 @@ int avic_bacnet_server_rpc_call(
         "source_port", (int)source_port,
         "station_generation", (json_int_t)publisher->generation,
         "worker_epoch", (json_int_t)publisher->worker_epoch,
-        "deadline_budget_ms", (int)publisher->transport.io_timeout_ms,
+        "deadline_budget_ms", (int)station_deadline_ms,
         "service", service,
         "decoded_request", json_deep_copy((json_t *)decoded_request));
     if (!request) return -1;
