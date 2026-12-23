@@ -775,7 +775,30 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
 /// read/write the canonical Station BACnet model, authorize with trusted
 /// Station security context, and durably commit write + audit before returning
 /// an ACK outcome. A Worker packet never supplies the principal or lease.
-pub trait BacnetServerRpcDispatcher: Send {
+pub /// A continuation is polled only by the Station owner. It must not block;
+/// None means the Host-side operation is still in flight, not success.
+trait BacnetServerRpcContinuation: Send {
+    fn poll(
+        &mut self,
+        runtime: &mut StationRuntime,
+    ) -> Option<Result<BacnetServerRpcResponse, StationDataPlaneError>>;
+}
+
+enum BacnetServerRpcDispatch {
+    Complete(BacnetServerRpcResponse),
+    Pending(Box<dyn BacnetServerRpcContinuation>),
+}
+
+struct PendingStationBacnetServerRpc {
+    request: BacnetServerRpcRequest,
+    binding: TrustedWorkerIngressBinding,
+    response: SyncSender<Result<BacnetServerRpcResponse, StationDataPlaneError>>,
+    continuation: Box<dyn BacnetServerRpcContinuation>,
+}
+
+const MAX_PENDING_BACNET_SERVER_RPCS: usize = STATION_CONTROL_QUEUE_CAPACITY;
+
+trait BacnetServerRpcDispatcher: Send {
     /// Periodic Station-owner maintenance for DCC expiry and related DeviceHandler timers.
     fn tick(&mut self, _runtime: &mut StationRuntime) {}
 
@@ -797,6 +820,22 @@ pub trait BacnetServerRpcDispatcher: Send {
         _now_ns: u64,
     ) -> BacnetServerRpcResponse {
         self.dispatch(runtime, request, binding)
+    }
+
+    /// Async-capable entry point. The default preserves existing synchronous
+    /// behavior; a Host-bridged dispatcher may return Pending after submitting
+    /// bounded work, allowing the Station owner to keep servicing its queue.
+    fn begin_dispatch_with_command_authority(
+        &mut self,
+        runtime: &mut StationRuntime,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+        authority: Option<&crate::command_authority::CommandAuthorityStore>,
+        now_ns: u64,
+    ) -> BacnetServerRpcDispatch {
+        BacnetServerRpcDispatch::Complete(self.dispatch_with_command_authority(
+            runtime, request, binding, authority, now_ns,
+        ))
     }
 }
 
@@ -2402,6 +2441,47 @@ pub fn serve_one_control_stream<S: Read + Write>(
     stream.flush()
 }
 
+fn poll_pending_bacnet_server_rpcs(
+    pending: &mut Vec<PendingStationBacnetServerRpc>,
+    runtime: &mut StationRuntime,
+    now_ms: u64,
+) {
+    pending.retain_mut(|entry| {
+        let active = runtime.active_worker_ingress_binding(entry.binding.worker_id(), now_ms);
+        let binding_is_current = active.as_ref().is_some_and(|current| {
+            current.worker_id() == entry.binding.worker_id()
+                && current.generation() == entry.binding.generation()
+                && current.epoch() == entry.binding.epoch()
+                && current.process_identity() == entry.binding.process_identity()
+                && current.endpoint_identity() == entry.binding.endpoint_identity()
+        });
+        if !binding_is_current
+            || runtime.state() != StationRuntimeState::Running
+            || entry.request.station_generation != runtime.generation()
+            || entry.request.station_generation != entry.binding.generation()
+            || entry.request.worker_epoch != entry.binding.epoch()
+        {
+            let _ = entry.response.send(Err(StationDataPlaneError::NoActiveBinding));
+            return false;
+        }
+        match entry.continuation.poll(runtime) {
+            None => true,
+            Some(Ok(response)) if response.validate_for(&entry.request).is_ok() => {
+                let _ = entry.response.send(Ok(response));
+                false
+            }
+            Some(Ok(_)) => {
+                let _ = entry.response.send(Err(StationDataPlaneError::InvalidRequest));
+                false
+            }
+            Some(Err(error)) => {
+                let _ = entry.response.send(Err(error));
+                false
+            }
+        }
+    });
+}
+
 fn run_owner(
     mut runtime: StationRuntime,
     mut ingress: WorkerIngressHub,
@@ -2412,7 +2492,13 @@ fn run_owner(
     admission_authority: Option<crate::driver_admission::SignedDriverAdmissionAuthority>,
     mut command_authority: Option<CommandAuthorityStore>,
 ) {
+    let mut pending_bacnet_server_rpcs: Vec<PendingStationBacnetServerRpc> = Vec::new();
     loop {
+        poll_pending_bacnet_server_rpcs(
+            &mut pending_bacnet_server_rpcs,
+            &mut runtime,
+            clock.now_ms(),
+        );
         let wait = runtime
             .next_fbd_deadline()
             .map(|deadline| {
@@ -2955,15 +3041,15 @@ fn run_owner(
                 {
                     Err(StationDataPlaneError::NoActiveBinding)
                 } else {
-                    let decision = match bacnet_server_dispatcher.as_mut() {
-                        Some(dispatcher) => dispatcher.dispatch_with_command_authority(
+                    let dispatch = match bacnet_server_dispatcher.as_mut() {
+                        Some(dispatcher) => dispatcher.begin_dispatch_with_command_authority(
                             &mut runtime,
                             &request,
                             &binding,
                             command_authority.as_ref(),
                             clock.now_ns(),
                         ),
-                        None => BacnetServerRpcResponse {
+                        None => BacnetServerRpcDispatch::Complete(BacnetServerRpcResponse {
                             schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
                             rpc_id: request.rpc_id.clone(),
                             invoke_id: request.invoke_id,
@@ -2971,12 +3057,29 @@ fn run_owner(
                             station_generation: request.station_generation,
                             worker_epoch: request.worker_epoch,
                             outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
-                        },
+                        }),
                     };
-                    if decision.validate_for(&request).is_ok() {
-                        Ok(decision)
-                    } else {
-                        Err(StationDataPlaneError::InvalidRequest)
+                    match dispatch {
+                        BacnetServerRpcDispatch::Complete(decision) => {
+                            if decision.validate_for(&request).is_ok() {
+                                Ok(decision)
+                            } else {
+                                Err(StationDataPlaneError::InvalidRequest)
+                            }
+                        }
+                        BacnetServerRpcDispatch::Pending(continuation) => {
+                            if pending_bacnet_server_rpcs.len() >= MAX_PENDING_BACNET_SERVER_RPCS {
+                                Err(StationDataPlaneError::QueueFull)
+                            } else {
+                                pending_bacnet_server_rpcs.push(PendingStationBacnetServerRpc {
+                                    request,
+                                    binding,
+                                    response,
+                                    continuation,
+                                });
+                                continue;
+                            }
+                        }
                     }
                 };
                 let _ = response.send(result);
