@@ -1,11 +1,15 @@
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "bacnet_server_object_service.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #else
 #include <time.h>
@@ -258,9 +262,9 @@ static int encode_write_property_outcome(
         json_t *error_code = json_object_get(response, "error_code");
         if (json_is_integer(error_class) && json_is_integer(error_code)
             && json_integer_value(error_class) >= 0
-            && json_integer_value(error_class) <= UINT8_MAX
+            && json_integer_value(error_class) <= (json_int_t)UINT8_MAX
             && json_integer_value(error_code) >= 0
-            && json_integer_value(error_code) <= UINT16_MAX) {
+            && json_integer_value(error_code) <= (json_int_t)UINT16_MAX) {
             return bacerror_encode_apdu(apdu, invoke_id,
                 SERVICE_CONFIRMED_WRITE_PROPERTY,
                 (BACNET_ERROR_CLASS)json_integer_value(error_class),
@@ -273,7 +277,7 @@ static int encode_write_property_outcome(
         json_t *reason = json_object_get(response, "reason");
         return reject_encode_apdu(apdu, invoke_id,
             json_is_integer(reason) && json_integer_value(reason) >= 0
-                && json_integer_value(reason) <= UINT8_MAX
+                && json_integer_value(reason) <= (json_int_t)UINT8_MAX
                 ? (uint8_t)json_integer_value(reason)
                 : REJECT_REASON_OTHER);
     }
@@ -327,7 +331,7 @@ static void handler_write_property_rust(
     if (decoded_length <= 0
         || (unsigned)decoded_length != (unsigned)service_length
         || decoded.application_data_len <= 0
-        || decoded.application_data_len > MAX_APDU) {
+        || (unsigned)decoded.application_data_len > MAX_APDU) {
         response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
             ABORT_REASON_OTHER, true);
         goto send;
@@ -411,8 +415,11 @@ static void handler_write_property_rust(
         response = json_pack("{s:s,s:i}", "outcome", "abort",
             "reason", ABORT_REASON_OTHER);
     }
-    write_property_cache_complete(
-        cache_entry, response, write_property_monotonic_ms());
+    {
+        uint64_t completed_ms = write_property_monotonic_ms();
+        write_property_cache_complete(
+            cache_entry, response, completed_ms == 0u ? now_ms : completed_ms);
+    }
     response_length = encode_write_property_outcome(
         service_data->invoke_id, response, response_apdu, sizeof(response_apdu));
 
