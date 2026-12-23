@@ -1652,13 +1652,21 @@ impl StationRuntime {
     /// Produce a signed Runtime → Supervisor acknowledgement correlated to
     /// the exact inbound control message. The Runtime response sequence is
     /// independent from the Supervisor request sequence.
-    fn encode_supervisor_control_reply(
+    fn encode_supervisor_control_reply<F>(
         &mut self,
         session_id: &str,
         request_frame: &[u8],
         now_monotonic_ns: u64,
         response_ttl_ns: u64,
-    ) -> Result<Vec<u8>, RuntimeControlError> {
+        dispatch_bacnet_server_rpc: &mut F,
+    ) -> Result<Vec<u8>, RuntimeControlError>
+    where
+        F: FnMut(
+            &mut StationRuntime,
+            &crate::bacnet_server_rpc::BacnetServerRpcRequest,
+            &TrustedWorkerIngressBinding,
+        ) -> crate::bacnet_server_rpc::BacnetServerRpcResponse,
+    {
         if response_ttl_ns == 0 {
             return Err(RuntimeControlError::InvalidPayload);
         }
@@ -1789,6 +1797,92 @@ impl StationRuntime {
                         body,
                     )
                 }
+                crate::station_control_rpc::StationControlRpcOperation::BacnetServerRequest => {
+                    let server_request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
+                        serde_json::from_slice(&rpc_request.body)
+                            .map_err(|_| RuntimeControlError::InvalidPayload)?;
+                    server_request
+                        .validate()
+                        .map_err(|_| RuntimeControlError::InvalidPayload)?;
+                    let context = self
+                        .control_session_keys
+                        .get(session_id)
+                        .ok_or_else(|| RuntimeControlError::UnknownSession(session_id.to_owned()))?
+                        .context()
+                        .clone();
+                    if context.station_id != self.station_id
+                        || context.generation != self.generation
+                        || server_request.station_generation != context.generation
+                        || server_request.worker_epoch != context.epoch
+                    {
+                        return Err(RuntimeControlError::InvalidSessionContext);
+                    }
+                    let binding = self
+                        .active_worker_ingress_binding(
+                            &context.worker_id,
+                            now_monotonic_ns / 1_000_000,
+                        )
+                        .filter(|binding| {
+                            binding.session_id() == context.session_id
+                                && binding.worker_id() == context.worker_id
+                                && binding.station_id() == context.station_id
+                                && binding.driver_instance_id() == context.driver_instance_id
+                                && binding.artifact_id() == context.artifact_id
+                                && binding.generation() == context.generation
+                                && binding.epoch() == context.epoch
+                        });
+                    let response = match binding {
+                        Some(binding) => {
+                            let candidate =
+                                dispatch_bacnet_server_rpc(self, &server_request, &binding);
+                            if candidate.validate_for(&server_request).is_ok() {
+                                candidate
+                            } else {
+                                crate::bacnet_server_rpc::BacnetServerRpcResponse {
+                                    schema_version:
+                                        crate::bacnet_server_rpc::BACNET_SERVER_RPC_SCHEMA_VERSION,
+                                    rpc_id: server_request.rpc_id.clone(),
+                                    invoke_id: server_request.invoke_id,
+                                    service: server_request.service,
+                                    station_generation: server_request.station_generation,
+                                    worker_epoch: server_request.worker_epoch,
+                                    outcome: crate::bacnet_server_rpc::BacnetServerRpcOutcome::Abort {
+                                        reason: 0,
+                                    },
+                                }
+                            }
+                        }
+                        None => crate::bacnet_server_rpc::BacnetServerRpcResponse {
+                            schema_version:
+                                crate::bacnet_server_rpc::BACNET_SERVER_RPC_SCHEMA_VERSION,
+                            rpc_id: server_request.rpc_id.clone(),
+                            invoke_id: server_request.invoke_id,
+                            service: server_request.service,
+                            station_generation: server_request.station_generation,
+                            worker_epoch: server_request.worker_epoch,
+                            outcome: crate::bacnet_server_rpc::BacnetServerRpcOutcome::Abort {
+                                reason: 0,
+                            },
+                        },
+                    };
+                    let body = serde_json::to_vec(&response)
+                        .map_err(|_| RuntimeControlError::InvalidPayload)?;
+                    if body.len()
+                        > crate::station_control_rpc::MAX_STATION_CONTROL_RPC_BODY_BYTES
+                    {
+                        (
+                            crate::station_control_rpc::StationControlRpcStatus::Rejected,
+                            Some("bacnet_server_response_too_large".to_owned()),
+                            Vec::new(),
+                        )
+                    } else {
+                        (
+                            crate::station_control_rpc::StationControlRpcStatus::Ok,
+                            None,
+                            body,
+                        )
+                    }
+                }
                 _ => (
                     crate::station_control_rpc::StationControlRpcStatus::Unsupported,
                     Some("rpc_operation_not_enabled".to_owned()),
@@ -1855,6 +1949,46 @@ impl StationRuntime {
         now_monotonic_ms: u64,
         response_ttl_ns: u64,
     ) -> Result<(RuntimeControlOutcome, Vec<u8>), RuntimeControlError> {
+        self.apply_supervisor_control_frame_with_reply_and_bacnet_server_dispatcher(
+            session_id,
+            frame,
+            now_monotonic_ms,
+            response_ttl_ns,
+            |_runtime, request, _binding| {
+                crate::bacnet_server_rpc::BacnetServerRpcResponse {
+                    schema_version: crate::bacnet_server_rpc::BACNET_SERVER_RPC_SCHEMA_VERSION,
+                    rpc_id: request.rpc_id.clone(),
+                    invoke_id: request.invoke_id,
+                    service: request.service,
+                    station_generation: request.station_generation,
+                    worker_epoch: request.worker_epoch,
+                    outcome: crate::bacnet_server_rpc::BacnetServerRpcOutcome::Abort {
+                        reason: 0,
+                    },
+                }
+            },
+        )
+    }
+
+    /// Apply one authenticated frame and dispatch an inbound BACnet Server APDU
+    /// while still inside the sole Station owner turn. The binding is reconstructed
+    /// from the authenticated session and the live Runtime registry; callers never
+    /// supply or serialize a TrustedWorkerIngressBinding.
+    pub fn apply_supervisor_control_frame_with_reply_and_bacnet_server_dispatcher<F>(
+        &mut self,
+        session_id: &str,
+        frame: &[u8],
+        now_monotonic_ms: u64,
+        response_ttl_ns: u64,
+        mut dispatch_bacnet_server_rpc: F,
+    ) -> Result<(RuntimeControlOutcome, Vec<u8>), RuntimeControlError>
+    where
+        F: FnMut(
+            &mut StationRuntime,
+            &crate::bacnet_server_rpc::BacnetServerRpcRequest,
+            &TrustedWorkerIngressBinding,
+        ) -> crate::bacnet_server_rpc::BacnetServerRpcResponse,
+    {
         let outcome = self.apply_supervisor_control_frame(session_id, frame, now_monotonic_ms)?;
         let now_monotonic_ns = now_monotonic_ms
             .checked_mul(1_000_000)
@@ -1864,6 +1998,7 @@ impl StationRuntime {
             frame,
             now_monotonic_ns,
             response_ttl_ns,
+            &mut dispatch_bacnet_server_rpc,
         )?;
         Ok((outcome, response))
     }
