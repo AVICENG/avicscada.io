@@ -125,6 +125,7 @@ fn print_help() {
          --trust-root PATH --manifest-key-ids ID[,ID] --admission-catalog PATH\n\
          --admission-key-id ID --admission-public-key-hex HEX --scan-period-ms N\n\
          --execution-budget-ms N --lease-duration-ms N --identity-store PATH --core-uid UID --core-gid GID\n\
+         Optional Linux BACnet Server (read-only): --engineering-store-dir PATH\n\
          Windows:  --host-sid SID --core-sid SID\n\
          Linux opens the durable Station command-authority WAL in --state-dir before Host Control starts.\n\
          Host Control v1 is read-only; v2 is DriverInstance-scoped. Windows provisioning composition is not yet available."
