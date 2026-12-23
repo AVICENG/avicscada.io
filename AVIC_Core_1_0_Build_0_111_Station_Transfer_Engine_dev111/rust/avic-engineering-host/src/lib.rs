@@ -873,6 +873,34 @@ mod tests {
     }
 
     #[test]
+    fn persistent_logout_revokes_the_presented_bearer_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("identity.json");
+        let authenticator = PersistentBearerAuthenticator::open(&database, 300).unwrap();
+        let identity = authenticator.identity_store();
+        identity.create_user(
+            "logout-user",
+            "logout.user",
+            "Logout User",
+            "CorrectHorseBattery9",
+            "2026-12-23T00:00:00Z",
+        ).unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let issued = identity.create_session("logout-user", now, 300, 3_600).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {}", issued.token)).unwrap(),
+        );
+        authenticator.authenticate(&headers).unwrap();
+        authenticator.logout(&headers).unwrap();
+        assert_eq!(
+            authenticator.authenticate(&headers),
+            Err(AuthenticationFailure::Unauthorized)
+        );
+    }
+
+    #[test]
     fn supervisor_registration_requires_a_valid_host_control_ping() {
         let runtime = avic_system_runtime::host_control_runtime::HostControlRuntime::start(|| {
             Ok(avic_system_runtime::WorkerSupervisor::new())
