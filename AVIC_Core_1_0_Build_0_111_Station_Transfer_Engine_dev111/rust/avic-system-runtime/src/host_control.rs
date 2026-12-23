@@ -2564,7 +2564,7 @@ fn run_bacnet_point_write_command(
         .as_secs();
     let principal_id = deps
         .operator_identity_store
-        .validate_session(session_token, now_unix, 900)
+        .validate_session_read_only(session_token, now_unix)
         .map_err(|_| "operator_session_validation_failed")?
         .ok_or("operator_session_invalid_or_expired")?;
     let principal = deps
@@ -4905,12 +4905,18 @@ impl HostControlRequest {
                 {
                     return Err(HostControlError::InvalidPayload);
                 }
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
                 HostControlOperation::WriteBacnetPoint {
                     installation_id: identifier("installation_id")?,
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
                     driver_instance_id: identifier("driver_instance_id")?,
-                    session_token: identifier("session_token")?,
+                    session_token,
                     point_id: identifier("point_id")?,
                     device_instance,
                     object_type,
@@ -5875,6 +5881,19 @@ mod tests {
                 "timeout_ms": 10000
             }
         });
+        let mut forged_principal = write_point.clone();
+        forged_principal["payload"].as_object_mut().unwrap().remove("session_token");
+        forged_principal["payload"]["principal_id"] = Value::from("operator-1");
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&forged_principal).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut malformed_session = write_point.clone();
+        malformed_session["payload"]["session_token"] = Value::from("not-a-session-token");
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&malformed_session).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
         let parsed = HostControlRequest::parse(&serde_json::to_vec(&write_point).unwrap())
             .expect("bounded BACnet WriteProperty request");
         assert!(matches!(
