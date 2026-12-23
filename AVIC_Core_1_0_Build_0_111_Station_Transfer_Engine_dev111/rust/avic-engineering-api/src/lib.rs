@@ -67,7 +67,7 @@ use std::{
     fs::OpenOptions,
     io::{self, Read},
     path::{Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
     time::Duration,
 };
 use tokio::{sync::Semaphore, task, time};
@@ -379,6 +379,14 @@ impl RuntimeStationRegistry {
             .read()
             .map_err(|_| RuntimeRegistryError::Poisoned)?;
         Ok(clients.get(key).cloned())
+    }
+
+    fn keys(&self) -> Result<Vec<RuntimeStationKey>, RuntimeRegistryError> {
+        let clients = self
+            .clients
+            .read()
+            .map_err(|_| RuntimeRegistryError::Poisoned)?;
+        Ok(clients.keys().cloned().collect())
     }
 
     fn from_map(clients: BTreeMap<RuntimeStationKey, StationRuntimeControlClient>) -> Self {
@@ -711,6 +719,7 @@ struct ApiState {
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
     read_slots: Arc<Semaphore>,
+    history_collectors: Arc<Mutex<BTreeSet<(RuntimeStationKey, String)>>>,
 }
 
 #[derive(Serialize)]
@@ -970,7 +979,14 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
         runtimes,
         supervisors,
         read_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
+        history_collectors: Arc::new(Mutex::new(BTreeSet::new())),
     };
+
+    if let Some(command) = discovery.as_ref() {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            start_station_history_recovery_service(state.clone(), command.store.clone());
+        }
+    }
 
     let mut router = Router::new()
         .route("/api/v1/projects/:project_id/tree/children", get(children))
@@ -3855,6 +3871,15 @@ fn start_station_history_collector(
     history_id: String,
     archive_path: PathBuf,
 ) {
+    let collector_key = (key.clone(), history_id.clone());
+    if let Ok(mut active) = state.history_collectors.lock() {
+        if !active.insert(collector_key.clone()) {
+            return;
+        }
+    } else {
+        return;
+    }
+    let active_collectors = state.history_collectors.clone();
     tokio::spawn(async move {
         let mut writer: Option<StationHistorySampleWriter> = None;
         loop {
@@ -3971,6 +3996,9 @@ fn start_station_history_collector(
             }
             time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
         }
+        if let Ok(mut active) = active_collectors.lock() {
+            active.remove(&collector_key);
+        }
     });
 }
 
@@ -3982,6 +4010,51 @@ fn start_station_history_collector(
     _history_id: String,
     _archive_path: PathBuf,
 ) {}
+
+#[cfg(not(windows))]
+fn start_station_history_recovery_service(
+    state: ApiState,
+    store: TransactionalEngineeringStore,
+) {
+    tokio::spawn(async move {
+        loop {
+            let keys = state.runtimes.keys().unwrap_or_default();
+            for key in keys {
+                let station_id = key.station_id.clone();
+                let load_store = store.clone();
+                let manager = task::spawn_blocking(move || {
+                    load_store.load_station_history_manager(&station_id)
+                })
+                .await;
+                let Ok(Ok(manager)) = manager else {
+                    continue;
+                };
+                for descriptor in manager.histories().values().filter(|item| item.enabled) {
+                    let path = station_history_archive_path(
+                        &store.root_dir(),
+                        &key,
+                        &descriptor.history_id,
+                    );
+                    start_station_history_collector(
+                        state.clone(),
+                        store.clone(),
+                        key.clone(),
+                        descriptor.history_id.clone(),
+                        path,
+                    );
+                }
+            }
+            time::sleep(Duration::from_secs(2)).await;
+        }
+    });
+}
+
+#[cfg(windows)]
+fn start_station_history_recovery_service(
+    _state: ApiState,
+    _store: TransactionalEngineeringStore,
+) {}
+
 async fn create_station_history(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
