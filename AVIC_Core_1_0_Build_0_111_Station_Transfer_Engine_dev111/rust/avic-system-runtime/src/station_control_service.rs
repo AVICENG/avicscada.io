@@ -747,6 +747,19 @@ pub trait BacnetServerRpcDispatcher: Send {
         request: &BacnetServerRpcRequest,
         binding: &TrustedWorkerIngressBinding,
     ) -> BacnetServerRpcResponse;
+
+    /// Dispatch with the Station owner's durable command authority in the same
+    /// owner turn. Implementations may use it for additional fail-closed gates.
+    fn dispatch_with_command_authority(
+        &mut self,
+        runtime: &mut StationRuntime,
+        request: &BacnetServerRpcRequest,
+        binding: &TrustedWorkerIngressBinding,
+        _authority: Option<&crate::command_authority::CommandAuthorityStore>,
+        _now_ns: u64,
+    ) -> BacnetServerRpcResponse {
+        self.dispatch(runtime, request, binding)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2580,7 +2593,13 @@ fn run_owner(
                     Err(StationDataPlaneError::NoActiveBinding)
                 } else {
                     let decision = match bacnet_server_dispatcher.as_mut() {
-                        Some(dispatcher) => dispatcher.dispatch(&mut runtime, &request, &binding),
+                        Some(dispatcher) => dispatcher.dispatch_with_command_authority(
+                            &mut runtime,
+                            &request,
+                            &binding,
+                            command_authority.as_ref(),
+                            clock.now_ns(),
+                        ),
                         None => BacnetServerRpcResponse {
                             schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
                             rpc_id: request.rpc_id.clone(),
@@ -2725,7 +2744,13 @@ fn run_owner(
                         now_monotonic_ms,
                         DEFAULT_CONTROL_REPLY_TTL_NS,
                         |runtime, request, binding| match bacnet_server_dispatcher.as_mut() {
-                            Some(dispatcher) => dispatcher.dispatch(runtime, request, binding),
+                            Some(dispatcher) => dispatcher.dispatch_with_command_authority(
+                                runtime,
+                                request,
+                                binding,
+                                command_authority.as_ref(),
+                                clock.now_ns(),
+                            ),
                             None => BacnetServerRpcResponse {
                                 schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
                                 rpc_id: request.rpc_id.clone(),
