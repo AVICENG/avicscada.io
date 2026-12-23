@@ -1091,9 +1091,9 @@ pub fn validate_station_document(
                 ));
             };
             if driver.id != class.driver_id
-                || !manifests
+                || manifests
                     .get(&(driver.manifest_id.as_str(), driver.manifest_version))
-                    .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
+                    .is_none_or(|manifest| manifest.protocol.0 != "bacnet")
                 || bacnet_device_instance_from_protocol_address(&device.protocol_address)
                     != Some(class.device_instance)
                 || !descriptor_object_matches(&class.descriptor, 15, class.object_instance)
@@ -1154,9 +1154,9 @@ pub fn validate_station_document(
                 ));
             };
             if driver.id != enrollment.driver_id
-                || !manifests
+                || manifests
                     .get(&(driver.manifest_id.as_str(), driver.manifest_version))
-                    .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
+                    .is_none_or(|manifest| manifest.protocol.0 != "bacnet")
                 || bacnet_device_instance_from_protocol_address(&device.protocol_address)
                     != Some(enrollment.device_instance)
                 || !descriptor_object_matches(&enrollment.descriptor, 9, enrollment.object_instance)
@@ -1247,9 +1247,9 @@ pub fn validate_station_document(
                 ));
             };
             if driver.id != trend_log.driver_id
-                || !manifests
+                || manifests
                     .get(&(driver.manifest_id.as_str(), driver.manifest_version))
-                    .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
+                    .is_none_or(|manifest| manifest.protocol.0 != "bacnet")
                 || bacnet_device_instance_from_protocol_address(&device.protocol_address)
                     != Some(trend_log.device_instance)
             {
