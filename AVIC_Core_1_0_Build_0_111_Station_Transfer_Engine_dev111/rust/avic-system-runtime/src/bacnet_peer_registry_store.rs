@@ -101,6 +101,24 @@ fn lock_file(path: &Path) -> Result<File, BacnetPeerRegistryStoreError> {
     }
     Ok(file)
 }
+fn atomic_replace(source: &Path, destination: &Path) -> Result<(), BacnetPeerRegistryStoreError> {
+    #[cfg(unix)]
+    { fs::rename(source, destination).map_err(|e| ioerr("atomic_replace", e))?; }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let source_w: Vec<u16> = source.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let destination_w: Vec<u16> = destination.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let ok = unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(
+            source_w.as_ptr(), destination_w.as_ptr(),
+            windows_sys::Win32::Storage::FileSystem::MOVEFILE_REPLACE_EXISTING
+                | windows_sys::Win32::Storage::FileSystem::MOVEFILE_WRITE_THROUGH,
+        ) };
+        if ok == 0 { return Err(ioerr("atomic_replace", io::Error::last_os_error())); }
+    }
+    Ok(())
+}
+
 fn sync_parent(path: &Path) -> Result<(), BacnetPeerRegistryStoreError> {
     #[cfg(unix)]
     {
@@ -198,7 +216,7 @@ impl BacnetPeerRegistryStore {
         }
         let mut file = options.open(&temp).map_err(|e| ioerr("create_temp", e))?;
         file.write_all(&bytes).and_then(|_| file.sync_all()).map_err(|e| ioerr("write_sync_temp", e))?;
-        fs::rename(&temp, &self.path).map_err(|e| ioerr("atomic_replace", e))?;
+        atomic_replace(&temp, &self.path)?;
         sync_parent(&self.path)?;
         self.registry = next;
         Ok(())
