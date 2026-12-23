@@ -82,6 +82,7 @@ type BindingPeerAuthorizer = Box<
             &BacnetWritePrincipal,
             &BacnetServerRpcRequest,
             &TrustedWorkerIngressBinding,
+            &[BacnetObjectId],
         ) -> Result<(), String>
         + Send,
 >;
@@ -464,6 +465,7 @@ impl BacnetServerRuntimeDispatcher {
                 &BacnetWritePrincipal,
                 &BacnetServerRpcRequest,
                 &TrustedWorkerIngressBinding,
+                &[BacnetObjectId],
             ) -> Result<(), String>
             + Send
             + 'static,
@@ -1245,13 +1247,26 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 error_code: 40,
             });
         }
-        if self.authorize_peer_with_binding.as_mut().is_some_and(|authorize| {
-            authorize(&principal, request, binding).is_err()
-        }) {
-            return response(BacnetServerRpcOutcome::Error {
-                error_class: 2,
-                error_code: 40,
-            });
+        if let Some(authorize) = self.authorize_peer_with_binding.as_mut() {
+            // Derive the complete target set from the service-specific decoded
+            // payload before invoking the binding-aware peer authorizer. A
+            // malformed or unresolved object target must never degrade into
+            // a service-only authorization decision.
+            let objects = match crate::bacnet_peer_registry::BacnetPeerRegistry::request_objects(request) {
+                Ok(objects) => objects,
+                Err(_) => {
+                    return response(BacnetServerRpcOutcome::Error {
+                        error_class: 2,
+                        error_code: 40,
+                    });
+                }
+            };
+            if authorize(&principal, request, binding, &objects).is_err() {
+                return response(BacnetServerRpcOutcome::Error {
+                    error_class: 2,
+                    error_code: 40,
+                });
+            }
         }
 
         if let Some(handler) = self.device_handler.as_ref() {
