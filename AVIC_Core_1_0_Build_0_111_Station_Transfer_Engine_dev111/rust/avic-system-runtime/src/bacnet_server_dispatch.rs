@@ -4532,3 +4532,212 @@ mod tests {
         );
     }
 }
+
+
+#[cfg(test)]
+mod host_write_readback_tests {
+    use super::*;
+    use avic_engineering_core::bacnet_server_contract::{
+        BacnetExportObject, BacnetExportObjectType, BacnetPointBinding, BacnetPriority,
+        BacnetServerAuxObjectTable, BacnetServerExportFolderTable,
+        BacnetServerFileDescriptorTable, BacnetSegmentationSupport,
+    };
+
+    fn test_device() -> BacnetServerDevice {
+        let mut device = BacnetServerDevice {
+            device_instance: 1234,
+            object_name: "AVIC-Station".to_owned(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".to_owned(),
+            model_name: "AVIC Core".to_owned(),
+            firmware_revision: "1".to_owned(),
+            application_software_version: "1".to_owned(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: BacnetSegmentationSupport::Both,
+            export_table: Default::default(),
+            auxiliary_objects: BacnetServerAuxObjectTable::default(),
+            export_folders: BacnetServerExportFolderTable::default(),
+            file_descriptors: BacnetServerFileDescriptorTable::default(),
+            notification_classes:
+                avic_engineering_core::bacnet_server_events::BacnetNotificationClassTable::default(),
+            event_enrollments:
+                avic_engineering_core::bacnet_server_events::BacnetEventEnrollmentTable::default(),
+            calendars:
+                avic_engineering_core::bacnet_server_calendar::BacnetCalendarTable::default(),
+            schedule_exports:
+                avic_engineering_core::bacnet_server_resources::BacnetScheduleExportTable::default(),
+            history_exports:
+                avic_engineering_core::bacnet_server_resources::BacnetHistoryExportTable::default(),
+        };
+        let mut object = BacnetExportObject::new(
+            BacnetObjectId {
+                object_type: 1,
+                instance: 17,
+            },
+            BacnetExportObjectType::AnalogOutput,
+            "AHU-SupplyTemp".to_owned(),
+            BacnetPointBinding {
+                station_id: "station-1".to_owned(),
+                point_id: "ahu.supply.temp".to_owned(),
+                generation: 9,
+            },
+            BacnetServerValue::Real(18.0),
+        )
+        .unwrap();
+        object
+            .write_present_value(BacnetServerValue::Real(10.0), BacnetPriority(4))
+            .unwrap();
+        object
+            .write_present_value(BacnetServerValue::Real(21.5), BacnetPriority(8))
+            .unwrap();
+        device.export_table.insert(object).unwrap();
+        device.validate().unwrap();
+        device
+    }
+
+    fn test_event() -> BacnetWriteAuditEvent {
+        BacnetWriteAuditEvent {
+            principal_id: "engineer".to_owned(),
+            station_id: "station-1".to_owned(),
+            station_generation: 9,
+            lease_epoch: 3,
+            object: BacnetObjectId {
+                object_type: 1,
+                instance: 17,
+            },
+            point_id: "ahu.supply.temp".to_owned(),
+            property_id: 85,
+            priority: BacnetPriority(8),
+            requested_value: BacnetServerValue::Real(21.5),
+            previous_value: BacnetServerValue::Real(10.0),
+            resulting_value: BacnetServerValue::Real(10.0),
+            resulting_revision: 2,
+        }
+    }
+
+    fn worker_result(
+        command_id: &str,
+        priority: u64,
+        priority_slot: Value,
+        readback: Value,
+    ) -> Value {
+        serde_json::json!({
+            "worker_id": "bacnet-worker",
+            "runtime_generation": 9,
+            "result": {
+                "command_id": command_id,
+                "reservation_sequence": 10,
+                "readback_sequence": 11,
+                "readback_observed_at_ns": 12,
+                "device_instance": 1234,
+                "object_type": 1,
+                "object_instance": 17,
+                "property_id": 85,
+                "priority": priority,
+                "acknowledged": true,
+                "priority_slot": priority_slot,
+                "readback": readback,
+                "telemetry_delivery": "ingress_admitted"
+            }
+        })
+    }
+
+    #[test]
+    fn host_readback_reconciles_priority_handoff_and_advances_cov_revision() {
+        let mut candidate = test_device();
+        let mut events = vec![test_event()];
+        let host_result = worker_result(
+            "bwp-0123456789abcdef0123456789abcdef",
+            8,
+            serde_json::json!({"value_type": "real", "value": 21.5}),
+            serde_json::json!({"value_type": "real", "value": 10.0}),
+        );
+        let mut host_result = host_result;
+        host_result["relinquished_priority"] = serde_json::json!(4);
+        host_result["relinquish_result"] = worker_result(
+            "bwp-relinquish-0123456789abcdef",
+            4,
+            serde_json::json!({"value_type": "null", "value": null}),
+            serde_json::json!({"value_type": "real", "value": 21.5}),
+        );
+
+        apply_host_bacnet_write_readback(
+            &mut candidate,
+            &mut events,
+            "bwp-0123456789abcdef0123456789abcdef",
+            &host_result,
+        )
+        .unwrap();
+
+        let object = candidate
+            .export_table
+            .get(BacnetObjectId {
+                object_type: 1,
+                instance: 17,
+            })
+            .unwrap();
+        assert_eq!(object.priority_array[3], BacnetServerValue::Null);
+        assert_eq!(object.priority_array[7], BacnetServerValue::Real(21.5));
+        assert_eq!(object.present_value, BacnetServerValue::Real(21.5));
+        assert_eq!(object.value_revision, 3);
+        assert_eq!(events[0].resulting_value, BacnetServerValue::Real(21.5));
+        assert_eq!(events[0].resulting_revision, 3);
+    }
+
+    #[test]
+    fn host_readback_preserves_higher_priority_present_value_without_false_revision() {
+        let mut candidate = test_device();
+        let mut events = vec![test_event()];
+        let host_result = worker_result(
+            "bwp-0123456789abcdef0123456789abcdef",
+            8,
+            serde_json::json!({"value_type": "real", "value": 21.5}),
+            serde_json::json!({"value_type": "real", "value": 10.0}),
+        );
+
+        apply_host_bacnet_write_readback(
+            &mut candidate,
+            &mut events,
+            "bwp-0123456789abcdef0123456789abcdef",
+            &host_result,
+        )
+        .unwrap();
+
+        let object = candidate
+            .export_table
+            .get(BacnetObjectId {
+                object_type: 1,
+                instance: 17,
+            })
+            .unwrap();
+        assert_eq!(object.priority_array[3], BacnetServerValue::Real(10.0));
+        assert_eq!(object.priority_array[7], BacnetServerValue::Real(21.5));
+        assert_eq!(object.present_value, BacnetServerValue::Real(10.0));
+        assert_eq!(object.value_revision, 2);
+        assert_eq!(events[0].resulting_value, BacnetServerValue::Real(10.0));
+        assert_eq!(events[0].resulting_revision, 2);
+    }
+
+    #[test]
+    fn host_readback_rejects_priority_slot_mismatch_without_mutating_candidate() {
+        let mut candidate = test_device();
+        let before = candidate.clone();
+        let mut events = vec![test_event()];
+        let host_result = worker_result(
+            "bwp-0123456789abcdef0123456789abcdef",
+            8,
+            serde_json::json!({"value_type": "real", "value": 99.0}),
+            serde_json::json!({"value_type": "real", "value": 99.0}),
+        );
+
+        assert!(apply_host_bacnet_write_readback(
+            &mut candidate,
+            &mut events,
+            "bwp-0123456789abcdef0123456789abcdef",
+            &host_result,
+        )
+        .is_err());
+        assert_eq!(candidate, before);
+    }
+}
