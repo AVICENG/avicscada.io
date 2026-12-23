@@ -1580,6 +1580,21 @@ mod tests {
         assert_eq!(items.nodes.len(), 1);
         assert_eq!(items.nodes[0].kind, TreeNodeKind::DiscoveryObservation);
         assert!(items.nodes[0].display_name.contains("device:2002"));
+        assert_eq!(items.nodes[0].protocol_address.as_deref(), Some("device:2002"));
+        assert_eq!(items.nodes[0].discovery_protocol.as_deref(), Some("bacnet"));
+        assert_eq!(
+            items.nodes[0].discovery_observed_at_unix_ms,
+            Some(1_800_000_000_000)
+        );
+        assert_eq!(
+            items.nodes[0].discovery_confidence_basis_points,
+            Some(8_000)
+        );
+        assert_eq!(items.nodes[0].discovery_identity_evidence.len(), 1);
+        assert_eq!(
+            items.nodes[0].discovery_identity_evidence[0].value,
+            "123"
+        );
         assert!(!items.nodes[0].capabilities.contains(&TreeCapability::Open));
     }
 
