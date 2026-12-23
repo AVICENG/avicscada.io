@@ -712,6 +712,22 @@ impl BacnetServerRuntimeDispatcher {
                         first_failed_element_number: 0,
                     });
                 }
+                // Validate the complete nested application/context-tag tree
+                // before interpreting any Creator property. This prevents a
+                // truncated or mismatched BACnet constructed value from being
+                // accepted as a scalar by the legacy property adapter.
+                for (index, initial) in decoded.iter().enumerate() {
+                    avic_engineering_core::bacnet_creator_decode::decode_creator_values(
+                        &initial.values,
+                    ).map_err(|_| BacnetObjectCreateFailure {
+                        error: match request.object_type {
+                            6 => BacnetObjectLifecycleError::CalendarInvalidDescriptor,
+                            15 => BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+                            _ => BacnetObjectLifecycleError::UnsupportedCreator,
+                        },
+                        first_failed_element_number: u32::try_from(index + 1).unwrap_or(u32::MAX),
+                    })?;
+                }
                 let default_name = match request.object_type {
                     6 => format!("calendar_{}", object_id.instance),
                     15 => format!("notificationClass{}", object_id.instance),
