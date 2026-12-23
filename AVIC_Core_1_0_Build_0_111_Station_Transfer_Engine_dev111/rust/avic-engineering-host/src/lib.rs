@@ -901,6 +901,53 @@ mod tests {
     }
 
     #[test]
+    fn password_login_issues_bearer_session_and_throttles_repeated_failures() {
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("identity.json");
+        let authenticator = PersistentBearerAuthenticator::open(&database, 300).unwrap();
+        authenticator
+            .identity_store()
+            .create_user(
+                "login-user",
+                "login.engineer",
+                "Login Engineer",
+                "CorrectHorseBattery9",
+                "2026-12-23T00:00:00Z",
+            )
+            .unwrap();
+
+        assert!(matches!(
+            authenticator.login("login.engineer", "incorrect"),
+            Err(AuthenticationFailure::Unauthorized)
+        ));
+        let session = authenticator
+            .login("login.engineer", "CorrectHorseBattery9")
+            .unwrap();
+        assert_eq!(session.token_type, "Bearer");
+        assert!(session.expires_at_unix <= session.absolute_expires_at_unix);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {}", session.access_token)).unwrap(),
+        );
+        let principal = authenticator.authenticate(&headers).unwrap();
+        assert_eq!(principal.subject, "login-user");
+
+        let throttled =
+            PersistentBearerAuthenticator::open(&database, 300).unwrap();
+        for _ in 0..5 {
+            assert!(matches!(
+                throttled.login("login.engineer", "incorrect"),
+                Err(AuthenticationFailure::Unauthorized)
+            ));
+        }
+        assert!(matches!(
+            throttled.login("login.engineer", "CorrectHorseBattery9"),
+            Err(AuthenticationFailure::Unauthorized)
+        ));
+    }
+
+    #[test]
     fn supervisor_registration_requires_a_valid_host_control_ping() {
         let runtime = avic_system_runtime::host_control_runtime::HostControlRuntime::start(|| {
             Ok(avic_system_runtime::WorkerSupervisor::new())
