@@ -206,6 +206,11 @@ enum Command {
         list: NiagaraPollList,
         response: SyncSender<Result<(), crate::station_runtime::StationFbdError>>,
     },
+    RecordBacnetPollDuration {
+        frequency: NiagaraPollFrequency,
+        duration_ms: u64,
+        response: SyncSender<Result<(), StationDataPlaneError>>,
+    },
     BacnetPriority {
         request: BacnetPriorityRequest,
         response: SyncSender<Result<Option<PriorityTransition>, StationDataPlaneError>>,
@@ -828,6 +833,28 @@ impl StationRuntimeControlClient {
             .recv_timeout(timeout)
             .map_err(map_owner_timeout)?
             .map_err(|_| StationDataPlaneError::InvalidRequest)
+    }
+
+    /// Feed measured Host→Worker round-trip duration back into Niagara's
+    /// adaptive polling bucket. The Station scheduler remains the sole owner.
+    pub fn record_bacnet_poll_duration(
+        &self,
+        frequency: NiagaraPollFrequency,
+        duration_ms: u64,
+        timeout: Duration,
+    ) -> Result<(), StationDataPlaneError> {
+        if timeout.is_zero() || duration_ms > 600_000 {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::RecordBacnetPollDuration {
+            frequency,
+            duration_ms,
+            response: response_tx,
+        })?;
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 
     /// Drain the bounded Niagara PollList outbox. The Host Control runtime
@@ -1769,6 +1796,16 @@ fn run_owner(
             }
             Command::QueueBacnetPollNow { list, response } => {
                 let result = runtime.queue_bacnet_poll_now(list);
+                let _ = response.send(result);
+            }
+            Command::RecordBacnetPollDuration {
+                frequency,
+                duration_ms,
+                response,
+            } => {
+                let result = runtime
+                    .record_bacnet_poll_duration(frequency, duration_ms)
+                    .map_err(|_| StationDataPlaneError::InvalidRequest);
                 let _ = response.send(result);
             }
             Command::PointSnapshots {
