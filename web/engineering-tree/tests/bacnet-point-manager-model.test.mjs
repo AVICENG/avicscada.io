@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  BACNET_POINT_MANAGER_COLUMNS,
+  bacnetPointManagerColumnIds,
+  bacnetPointManagerRow,
+} from "../bacnet-point-manager-model.js";
+
+test("Point Manager keeps Niagara's 18-column order and field names", () => {
+  assert.deepEqual(BACNET_POINT_MANAGER_COLUMNS.map(column => column.label), [
+    "Path", "Name", "Type", "Value", "Enabled", "Object ID", "Property",
+    "Index", "Tuning", "ASN Type", "Read Status", "Write Status",
+    "Device Facets", "Facets", "Conversion", "Read Value", "Write Value",
+    "Fault Cause",
+  ]);
+  assert.equal(bacnetPointManagerColumnIds().length, 18);
+  assert.equal(new Set(bacnetPointManagerColumnIds()).size, 18);
+});
+
+test("Station projection binds live Runtime value and canonical ProxyExt identity", () => {
+  const row = bacnetPointManagerRow({
+    point_id: "zone.temp",
+    name: "Zone Temperature",
+    path: "station/station-a/points/zone.temp",
+    object_type: 0,
+    object_instance: 4,
+    property_id: 85,
+    array_index: null,
+    point_scalar: "f32",
+    point_dimension: "temperature",
+    unit_code: "degC",
+    access: "read_write",
+    write_priority: 8,
+  }, { value: 21.75, quality: "good" });
+
+  assert.equal(row.name, "Zone Temperature");
+  assert.equal(row.object_id, "0:4");
+  assert.equal(row.property_id, "85");
+  assert.equal(row.tuning_policy, "Priority 8");
+  assert.equal(row.data_type, "Float32");
+  assert.equal(row.out, "21.75");
+  assert.equal(row.read_value, "21.75");
+  assert.equal(row.read_status, "good");
+  assert.match(row.write_status, /Writable/);
+  assert.equal(row.facets, "temperature · degC");
+  assert.equal(row.fault_cause, "—");
+});
+
+test("unmodeled Niagara fields remain explicit and are never fabricated", () => {
+  const row = bacnetPointManagerRow({
+    point_id: "zone.temp",
+    object_type: 0,
+    object_instance: 4,
+    property_id: 85,
+    point_scalar: "f32",
+    access: "read_write",
+  }, null);
+
+  assert.equal(row.enabled, "Not modeled");
+  assert.equal(row.device_facets, "Not modeled");
+  assert.equal(row.conversion, "Not modeled");
+  assert.equal(row.write_value, "Not modeled");
+  assert.equal(row.read_value, "—");
+  assert.equal(row.read_status, "no-runtime-sample");
+  assert.equal(row.write_status, "Writable · Priority Array verified");
+  assert.equal(row.fault_cause, "—");
+});
+
+test("only whole Present_Value proxies with verified write access are commandable", () => {
+  const base = {
+    point_id: "zone.temp",
+    object_type: 0,
+    object_instance: 4,
+    point_scalar: "f32",
+    access: "read_write",
+  };
+  assert.match(bacnetPointManagerRow({ ...base, property_id: 85 }, null).write_status, /Writable/);
+  assert.equal(bacnetPointManagerRow({ ...base, property_id: 77 }, null).write_status, "readonly");
+  assert.equal(bacnetPointManagerRow({ ...base, property_id: 85, array_index: 1 }, null).write_status, "readonly");
+  assert.equal(bacnetPointManagerRow({ ...base, property_id: 85, access: "read_only" }, null).write_status, "readonly");
+});
