@@ -47,6 +47,7 @@ pub enum BacnetPeerRegistryError {
     InvalidFence,
     InvalidExpiry,
     DuplicateSourceIp,
+    DuplicatePeerId,
     InvalidSourceIp,
     UnknownPeer,
     Revoked,
@@ -71,6 +72,7 @@ impl BacnetPeerRegistry {
 
     pub fn from_grants(grants: Vec<BacnetPeerGrant>) -> Result<Self, BacnetPeerRegistryError> {
         let mut peers = BTreeMap::new();
+        let mut peer_ids = std::collections::BTreeSet::new();
         for grant in grants {
             if grant.peer_id.trim().is_empty() {
                 return Err(BacnetPeerRegistryError::InvalidPeerId);
@@ -86,6 +88,9 @@ impl BacnetPeerRegistry {
             }
             if grant.expires_at_ms == 0 {
                 return Err(BacnetPeerRegistryError::InvalidExpiry);
+            }
+            if !peer_ids.insert(grant.peer_id.clone()) {
+                return Err(BacnetPeerRegistryError::DuplicatePeerId);
             }
             if peers.insert(grant.source_ip, grant).is_some() {
                 return Err(BacnetPeerRegistryError::DuplicateSourceIp);
@@ -505,6 +510,18 @@ mod tests {
             service: BacnetServerRpcService::ReadProperty,
             decoded_request: json!({}),
         }
+    }
+
+    #[test]
+    fn rejects_duplicate_stable_peer_ids_even_when_source_ips_differ() {
+        let first = grant();
+        let mut second = grant();
+        second.source_ip = "192.0.2.11".parse().unwrap();
+        second.principal_id = "peer:another-address".into();
+        assert_eq!(
+            BacnetPeerRegistry::from_grants(vec![first, second]).err(),
+            Some(BacnetPeerRegistryError::DuplicatePeerId)
+        );
     }
 
     #[test]
