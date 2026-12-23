@@ -1816,7 +1816,14 @@ mod tests {
         let mut table = HostInstanceTable::new();
         let descriptor = descriptor(12, "127.0.0.1");
         let mut worker = prepared(12);
+        worker.profile_id = "bacnet-ip-v1".into();
         worker.spec.expected_identity.driver_id = "bacnet-ip".into();
+        worker.spec.initial_config = Some(serde_json::json!({
+            "protocol": "bacnet-ip",
+            "host": "127.0.0.1",
+            "port": 47808,
+            "device_instance": 1001
+        }));
         table
             .insert_prepared(worker, descriptor_digest(&descriptor).unwrap())
             .unwrap();
