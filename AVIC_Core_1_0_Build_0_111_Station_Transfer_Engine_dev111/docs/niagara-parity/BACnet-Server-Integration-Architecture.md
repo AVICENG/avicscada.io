@@ -18,7 +18,7 @@ The ZIP inventory proves type families, module boundaries and declared manager s
 | 1. Stack / transport | `BBacnetServerLayer`, `BBacnetStack`, `BBacnetTransportLayer`, IP/Ethernet/MS/TP link layers | C BACnet Worker; Rust Supervisor lifecycle | Worker startup → datalink → NPDU/APDU dispatch → bounded response path; generation/epoch fencing from Supervisor |
 | 2. Network topology | `BNetworkPort`, `BBacnetNetworkLayer`, router table/entries, BDT/FDT and foreign registration | Rust network configuration; C packet forwarding | Local port identity → DNET route selection → router discovery/forwarding → BBMD BDT/FDT registration/expiry → route cleanup |
 | 3. Export object model | `BBacnetExportTable`, `BBacnetExportFolder`, `BIBacnetExportObject`, `BObjectHandler`, point/file/schedule/history/event descriptors | Engineering Core + Station Runtime | Descriptor registries → folder hierarchy → cross-family uniqueness → Device Object Object_List → property projection |
-| 4. Core property services | ReadProperty, RPM, WriteProperty, WPM, arrays, priority array, error responses | C APDU codec; Rust service dispatcher and command authority | C strict decode → authenticated worker ingress → Station snapshot/principal → Rust validation/read/write/audit → C ACK/Error/RPM per-item encoding |
+| 4. Core property services | ReadProperty, RPM, single WriteProperty, WPM gate, arrays, priority array, error responses | C APDU codec; Rust Station/Host command authority | C strict decode → authenticated worker ingress → Station snapshot/principal → Rust validation → Host point command/readback → durable projection/audit → C ACK/Error; WPM is rejected before side effects until atomic multi-point execution exists |
 | 5. Discovery and client-side managers | Device/Point/Config discovery jobs, Learn tables, polling/worker pool | Rust jobs/manager contracts and client Worker | Discover → Learn staged results → capability-aware RPM fallback → Add/import commit → live proxy bindings → polling scheduler |
 | 6. COV | `BIBacnetCovSource`, `BBacnetCovWorker`, COV subscription types | Rust subscription/publish/lease queue and fenced owner commands; C APDU/datalink transport | Subscribe/cancel → Station registry → source revision evaluation → Station-wide lease claim → Worker frame adapter → Notification APDU → confirmed ACK or successful unconfirmed send → complete/fail lease → baseline commit; expiry/retry/WAL |
 | 7. Files | `BBacnetFileDescriptor`, `FileHandler`, AtomicReadFile/AtomicWriteFile, File Export Manager | Rust Station FileStore; C APDU codec | File manager binding → durable descriptor/content/audit → APDU stream read/write → Rust CAS commit → ACK/Error |
@@ -48,7 +48,7 @@ Niagara-derived model + Station bindings
        |  generation/epoch, RBAC, audit, WAL,
        |  priority arbitration, queues, schedules
        |
-       +---- Read/Write/RPM/WPM dispatcher
+       +---- Read/RPM/WriteProperty dispatcher (WPM fail-closed gate)
        +---- COV evaluation / delivery leases
        +---- Event state / recipient scheduler
        +---- History ingest / ReadRange source
@@ -69,12 +69,12 @@ Niagara-derived model + Station bindings
        bypass Station authority or call protocol code directly.
 ```
 
-## Current PR #278 connection audit
+## Current PR #285 connection audit
 
 The following is a conservative code-path audit, not a completion claim:
 
-- **Connected in code at least partially:** Device/Object_List and typed export descriptors; ReadProperty/RPM/WriteProperty/WPM Rust semantics and C APDU service bridge; COV SubscribeCOV/SubscribeCOVProperty ingress to Rust RPC; Station-owned COV subscriptions, evaluation, queue and delivery leases; COV notification APDU encoder; File Export descriptor/Station durable FileStore and AtomicReadFile/AtomicWriteFile bridge; ReadRange/Trend Log codec and Station history buffer; Calendar/Schedule models and evaluation; Notification Class/Event Enrollment engineering descriptors.
-- **Not yet one closed end-to-end path:** outbound COV lease RPC and C Worker claim→typed notification conversion→datalink send→Station complete/fail loop are now connected in code, including confirmed TSM ACK/error/timeout correlation; still require Linux/Windows compile proof, end-to-end network interoperability tests, durable WAL restart recovery and fault-injection for lease expiry/duplicate ACK/Worker restart; Event state evaluation and EventNotification/acknowledgement; Schedule value application through Station command authority; full History ReadRange segmentation and durable ingest; BBMD BDT/FDT and router/DNET lifecycle; full file manager discover/import/export workflow and independent file-client tests; virtual object services; override precedence/metrics/wiretap; Device/Point/Config manager UI and full 18-column Point Manager parity; AWS/OWS separate manager/service coverage.
+- **Connected in code at least partially:** Device/Object_List and typed export descriptors; ReadProperty/RPM; single WriteProperty C APDU → Rust Station Owner → bounded Host Owner submission → downstream ACK/readback → durable Station projection/write-audit commit → C SimpleACK; active BACnet priority is propagated from the APDU and APDU retransmits are fenced by peer/invoke/payload/generation/epoch cache. WritePropertyMultiple is registered at C ingress but Rust rejects it before point mutation until atomic multi-point admission/dispatch/readback/audit exists. COV SubscribeCOV/SubscribeCOVProperty ingress to Rust RPC; Station-owned COV subscriptions, evaluation, queue and delivery leases; COV notification APDU encoder; File Export descriptor/Station durable FileStore and AtomicReadFile/AtomicWriteFile bridge; ReadRange/Trend Log codec and Station history buffer; Calendar/Schedule models and evaluation; Notification Class/Event Enrollment engineering descriptors.
+- **Not yet one closed end-to-end path:** single WriteProperty still requires Linux/Windows CI and independent BACnet client round-trip/fault-injection proof; WritePropertyMultiple requires atomic multi-point Host admission, execution, independent readback and all-or-nothing durable audit before it can be enabled. Outbound COV lease RPC and C Worker claim→typed notification conversion→datalink send→Station complete/fail loop still require end-to-end network interoperability tests, durable WAL restart recovery and fault-injection for lease expiry/duplicate ACK/Worker restart; Event state evaluation and EventNotification/acknowledgement; Schedule value application through Station command authority; full History ReadRange segmentation and durable ingest; BBMD BDT/FDT and router/DNET lifecycle; full file manager discover/import/export workflow and independent file-client tests; virtual object services; override precedence/metrics/wiretap; Device/Point/Config manager UI and full 18-column Point Manager parity; AWS/OWS separate manager/service coverage.
 - **Not implied by an existing model:** a Rust descriptor, manager catalog entry or codec test does not mean the corresponding network service is externally reachable.
 - **No false capabilities:** Device Object Services_Supported, segmentation and COV capabilities must not advertise a service until its handler, state machine, errors and interoperability tests are operational.
 
@@ -85,7 +85,7 @@ The work is split by bounded ownership so teams/changes can proceed concurrently
 | Lane | Scope | Hard dependency / integration contract |
 |---|---|---|
 | A — Network fabric | local ports, router/DNET tables, BBMD BDT/FDT, foreign-device registration and forwarding | Transport API and immutable network configuration; no Station object-model ownership |
-| B — Core object services | ReadProperty/RPM/WriteProperty/WPM, arrays, priority array, error mapping, object create/delete | Shared export snapshot, capability registry, trusted Station principal and audit transaction |
+| B — Core object services | ReadProperty/RPM/WriteProperty, WPM gate, arrays, priority array, error mapping, object create/delete | Shared export snapshot, capability registry, trusted Station principal and audit transaction; WPM requires atomic multi-point Host transaction |
 | C — COV delivery | subscription validation, source evaluation, lease claim, confirmed/unconfirmed APDU send, ACK/retry/WAL | Station delivery lease API + dedicated authenticated worker-initiated RPC direction; never reuse inbound-client source authorization |
 | D — Resource services | File AtomicRead/Write, Calendar/Schedule, TrendLog/ReadRange, imports/exports | Separate versioned resource registries; Station store/command/history adapters; bounded codecs |
 | E — Events and virtual objects | event algorithms, Notification Class, Event Enrollment, EventNotification/ACK, Virtual Gateway/property read/write | Shared typed source snapshots, event/recipient scheduler, Rust command/audit boundary |
@@ -104,7 +104,7 @@ The lanes can be implemented concurrently, but their final wire activation is ga
 ## Closure gates and dependency order
 
 1. **Foundation gate:** one immutable Station export snapshot, cross-family Object_List/property projection, exact generation/worker-epoch fencing, trusted ingress, strict codecs and common BACnet error mapping.
-2. **Core services gate:** ReadProperty/RPM/WriteProperty/WPM including array indexes, priority arbitration, per-item errors, authorization and audit; independent client tests.
+2. **Core services gate:** ReadProperty/RPM and single WriteProperty including priority arbitration, authorization, readback and audit; independent client tests. WPM remains disabled until atomic multi-point Host execution, independent per-point readback and all-or-nothing audit are proven.
 3. **Transport/network gate:** local-port identity, route table and DNET forwarding, BBMD BDT/FDT, foreign-device TTL/expiry, TSM and segmentation policy.
 4. **Resource gate:** File stream access and CAS durability; Schedule/Calendar evaluation and command application; History ReadRange/time/sequence and persistence.
 5. **Event/COV gate:** source change evaluation, Notification Class/Event Enrollment state, recipient schedule, COV confirmed/unconfirmed delivery, ACK correlation, retries and restart recovery.
