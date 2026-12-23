@@ -5362,6 +5362,12 @@ impl HostControlRequest {
             "start_worker" | "stop_worker" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
+            // Known BACnet mutations with malformed or forged payloads are
+            // invalid requests, not unknown operations. Do not permit a caller
+            // to substitute principal_id for the required session_token.
+            "write_bacnet_point" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
             "ping" | "list_workers" | "worker_status" => {
                 return Err(HostControlError::InvalidPayload)
             }
