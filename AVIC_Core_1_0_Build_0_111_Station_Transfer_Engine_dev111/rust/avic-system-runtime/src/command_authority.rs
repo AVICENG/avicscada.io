@@ -49,6 +49,39 @@ pub struct CommandAuthoritySnapshot {
  pub lease:Option<CommandLease>,
  pub owner:Option<PointCommandOwner>,
 }
+/// Readback proof required before retiring a durable BACnet point owner.
+/// Fields are private so external callers cannot manufacture reconciliation evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetOwnerReadbackProof {
+ point_id: String,
+ command_id: String,
+ worker_id: String,
+ generation: u64,
+ fencing_epoch: u64,
+ priority_slot: u8,
+ slot_is_null: bool,
+ readback_sequence: u64,
+ observed_at_ns: u64,
+}
+impl BacnetOwnerReadbackProof {
+ /// Construct only inside the trusted Station/Worker verification path after
+ /// validating the authenticated Worker response and independent ReadProperty.
+ pub(crate) fn from_verified_worker_readback(
+  point_id: String, command_id: String, worker_id: String,
+  generation: u64, fencing_epoch: u64, priority_slot: u8,
+  slot_is_null: bool, readback_sequence: u64, observed_at_ns: u64,
+ ) -> Result<Self, AuthorityError> {
+  if !CommandAuthorityStore::valid(&point_id) || !CommandAuthorityStore::valid(&command_id)
+   || !CommandAuthorityStore::valid(&worker_id) || generation == 0 || fencing_epoch == 0
+   || !(1..=16).contains(&priority_slot) || !slot_is_null
+   || readback_sequence == 0 || observed_at_ns == 0 {
+   return Err(AuthorityError::InvalidOwner);
+  }
+  Ok(Self { point_id, command_id, worker_id, generation, fencing_epoch,
+   priority_slot, slot_is_null, readback_sequence, observed_at_ns })
+ }
+}
+
 impl CommandAuthorityStore{
  pub fn open(path:impl AsRef<Path>,station:impl Into<String>,generation:u64)->Result<Self,AuthorityError>{
   let path=path.as_ref().to_path_buf();let station=station.into();if !path.is_absolute()||station.is_empty()||station.len()>128||generation==0{return Err(AuthorityError::InvalidConfiguration)}
@@ -209,7 +242,27 @@ impl CommandAuthorityStore{
   audit(previous,&owner).map_err(|_|AuthorityError::AuditRejected)?;
   self.append(Event::Transfer{previous:previous.clone(),owner})
  }
- pub fn release_owner<F>(&mut self,p:&str,c:&str,audit:F)->Result<(),AuthorityError>where F:FnOnce(&PointCommandOwner)->Result<(),()>{let o=self.owners.get(p).filter(|o|o.command_id==c).cloned().ok_or(AuthorityError::OwnerConflict)?;audit(&o).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Release{point:p.into(),command:c.into()})}
+ /// Legacy release is intentionally disabled: command completion or lease
+ /// expiry alone is not proof that the BACnet Priority_Array slot is NULL.
+ pub fn release_owner<F>(&mut self,_point:&str,_command:&str,_audit:F)->Result<(),AuthorityError>
+ where F:FnOnce(&PointCommandOwner)->Result<(),()> {
+  Err(AuthorityError::Fenced)
+ }
+ /// Retire an owner only after an authenticated Worker readback proves NULL
+ /// in the exact BACnet Priority_Array slot under the current Station fence.
+ pub(crate) fn release_owner_after_readback<F>(
+  &mut self, proof:BacnetOwnerReadbackProof,
+  audit:F,
+ ) -> Result<(),AuthorityError>
+ where F:FnOnce(&PointCommandOwner,&BacnetOwnerReadbackProof)->Result<(),()> {
+  if proof.generation!=self.generation || proof.fencing_epoch!=self.epoch
+   || !proof.slot_is_null { return Err(AuthorityError::Fenced); }
+  let owner=self.owners.get(&proof.point_id)
+   .filter(|owner| owner.command_id==proof.command_id && owner.priority==proof.priority_slot)
+   .cloned().ok_or(AuthorityError::OwnerConflict)?;
+  audit(&owner,&proof).map_err(|_|AuthorityError::AuditRejected)?;
+  self.append(Event::Release{point:proof.point_id,command:proof.command_id})
+ }
  pub fn active_lease(&self,id:&str,now:u64)->Option<&CommandLease>{self.leases.get(id).filter(|l|l.generation==self.generation&&l.fencing_epoch==self.epoch&&l.expires_at_ns>now)}
  /// Return a Station-admin view of a lease record, including expired grants.
  /// This is deliberately separate from active_lease/admission_snapshot: callers
@@ -495,7 +548,7 @@ fn revoking_or_expiring_operator_lease_keeps_physical_owner_blocked() {
 }
 
 #[test]
-fn station_restart_preserves_fenced_owner_until_explicit_readback_release() {
+fn station_restart_requires_current_fence_and_null_priority_array_readback_to_release_owner() {
  let d=tempdir().unwrap();
  let p=d.path().join("authority.wal");
  let owner;
@@ -515,8 +568,17 @@ fn station_restart_preserves_fenced_owner_until_explicit_readback_release() {
   assert_eq!(s.arbitration_owner("pt1",3),Err(AuthorityError::Fenced));
   let replacement=PointCommandOwner{command_id:"cmd2".into(),..owner.clone()};
   assert_eq!(s.acquire_owner(replacement,4, |_|Ok(())),Err(AuthorityError::OwnerConflict));
-  // The only release path is an explicit, audited reconciliation decision.
-  s.release_owner("pt1","cmd1", |_|Ok(())).unwrap();
+  assert_eq!(s.release_owner("pt1","cmd1", |_|Ok(())),Err(AuthorityError::Fenced));
+  let bad= BacnetOwnerReadbackProof::from_verified_worker_readback(
+   "pt1".into(),"cmd1".into(),"worker-1".into(),2,s.fencing_epoch(),7,true,1,5
+  ).unwrap();
+  assert_eq!(s.release_owner_after_readback(bad, |_,_|Ok(())),Err(AuthorityError::OwnerConflict));
+  let proof=BacnetOwnerReadbackProof::from_verified_worker_readback(
+   "pt1".into(),"cmd1".into(),"worker-1".into(),2,s.fencing_epoch(),8,true,2,6
+  ).unwrap();
+  s.release_owner_after_readback(proof, |released,proof| {
+   if released.command_id=="cmd1" && proof.worker_id=="worker-1" { Ok(()) } else { Err(()) }
+  }).unwrap();
   assert_eq!(s.owner("pt1"),None);
  }
 }
