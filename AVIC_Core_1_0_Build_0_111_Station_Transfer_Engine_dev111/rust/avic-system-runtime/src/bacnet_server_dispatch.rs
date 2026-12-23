@@ -672,6 +672,142 @@ impl BacnetServerRuntimeDispatcher {
         .with_contextual_object_lifecycle_commit(commit)
     }
 
+    /// Compose the NotificationClass Creator with the canonical Station
+    /// manifest store. This is the concrete Station-manager path: no plan
+    /// resolver callback is accepted. Component identity is derived from the
+    /// allocated Object Identifier and the trusted ingress Station generation.
+    ///
+    /// The current built-in APDU-to-descriptor adapter accepts Object_Name and
+    /// Description. Other initial properties remain fail-closed until their
+    /// BACnet constructed-value decoders are wired; no incomplete descriptor
+    /// is exported and no ComplexACK is returned for those requests.
+    pub fn with_builtin_notification_class_station_manager(
+        self,
+        policy: BacnetObjectLifecyclePolicy,
+        authorize: impl FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String>
+            + Send
+            + 'static,
+        store: Arc<Mutex<TransactionalEngineeringStore>>,
+        registry: Arc<BlockTypeRegistry>,
+    ) -> Self {
+        self.with_contextual_typed_station_object_create_services(
+            policy,
+            authorize,
+            |principal, request, decoded, object_id| {
+                if request.object_type != 15 {
+                    return Err(BacnetObjectCreateFailure {
+                        error: BacnetObjectLifecycleError::UnsupportedCreator,
+                        first_failed_element_number: 0,
+                    });
+                }
+                let mut object_name = format!("notificationClass{}", object_id.instance);
+                let mut description = String::new();
+                for (index, value) in decoded.iter().enumerate() {
+                    let target = match value.property_id {
+                        77 => &mut object_name,
+                        28 => &mut description,
+                        _ => {
+                            return Err(BacnetObjectCreateFailure {
+                                error: BacnetObjectLifecycleError::InitialValueNotSupported,
+                                first_failed_element_number: (index + 1) as u32,
+                            });
+                        }
+                    };
+                    if value.array_index.is_some()
+                        || value.priority.is_some()
+                        || value.values.len() != 1
+                    {
+                        return Err(BacnetObjectCreateFailure {
+                            error: BacnetObjectLifecycleError::InvalidInitialValue,
+                            first_failed_element_number: (index + 1) as u32,
+                        });
+                    }
+                    let avic_engineering_core::bacnet_application_value::BacnetApplicationValue::CharacterString {
+                        encoding,
+                        bytes,
+                    } = &value.values[0] else {
+                        return Err(BacnetObjectCreateFailure {
+                            error: BacnetObjectLifecycleError::InvalidInitialValue,
+                            first_failed_element_number: (index + 1) as u32,
+                        });
+                    };
+                    let decoded_text = match *encoding {
+                        0 if bytes.is_ascii() => std::str::from_utf8(bytes)
+                            .map(str::to_owned)
+                            .map_err(|_| BacnetObjectCreateFailure {
+                                error: BacnetObjectLifecycleError::InvalidInitialValue,
+                                first_failed_element_number: (index + 1) as u32,
+                            })?,
+                        5 => String::from_utf8(bytes.clone()).map_err(|_| {
+                            BacnetObjectCreateFailure {
+                                error: BacnetObjectLifecycleError::InvalidInitialValue,
+                                first_failed_element_number: (index + 1) as u32,
+                            }
+                        })?,
+                        _ => {
+                            return Err(BacnetObjectCreateFailure {
+                                error: BacnetObjectLifecycleError::InvalidInitialValue,
+                                first_failed_element_number: (index + 1) as u32,
+                            });
+                        }
+                    };
+                    if decoded_text.trim().is_empty() && value.property_id == 77 {
+                        return Err(BacnetObjectCreateFailure {
+                            error: BacnetObjectLifecycleError::InvalidInitialValue,
+                            first_failed_element_number: (index + 1) as u32,
+                        });
+                    }
+                    *target = decoded_text;
+                }
+                let descriptor =
+                    avic_engineering_core::bacnet_server_events::BacnetNotificationClassDescriptor {
+                        id: object_id,
+                        object_name,
+                        description,
+                        component: avic_engineering_core::bacnet_server_contract::BacnetServerComponentBinding {
+                            station_id: principal.station_id.clone(),
+                            component_id: format!("bacnet-notification-class-{}", object_id.instance),
+                            generation: principal.expected_station_generation,
+                        },
+                        priorities: [1, 2, 3],
+                        ack_required_mask: 0,
+                        recipients: Vec::new(),
+                        folder_id: None,
+                        revision: 1,
+                    };
+                Ok(BacnetStationObjectCreatePlan::NotificationClass(descriptor))
+            },
+            move |principal, candidate, event| {
+                let transaction_id = format!(
+                    "bacnet-{}-{}-{}-{}-{}",
+                    event.station_generation,
+                    event.lease_epoch,
+                    event.object.object_type,
+                    event.object.instance,
+                    match event.operation {
+                        BacnetObjectLifecycleOperation::Create => "create",
+                        BacnetObjectLifecycleOperation::Delete => "delete",
+                    }
+                );
+                let store = store
+                    .lock()
+                    .map_err(|_| "BACnet engineering store lock poisoned".to_owned())?;
+                store
+                    .commit_bacnet_server_lifecycle(
+                        &transaction_id,
+                        principal.expected_station_generation,
+                        &principal.station_id,
+                        candidate,
+                        event,
+                        &principal.principal_id,
+                        &registry,
+                    )
+                    .map(|_| ())
+                    .map_err(|error| format!("BACnet lifecycle transaction failed: {error:?}"))
+            },
+        )
+    }
+
     /// Bind BACnet CreateObject/DeleteObject commits directly to the canonical
     /// Engineering manifest store. The Server projection and audit event are
     /// committed together before this dispatcher publishes its candidate or ACK.
