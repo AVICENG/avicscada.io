@@ -125,7 +125,24 @@ impl StationMonotonicClock {
     }
 
     pub fn now_ns(&self) -> u64 {
-        u64::try_from(self.origin.elapsed().as_nanos()).unwrap_or(u64::MAX)
+        #[cfg(target_os = "linux")]
+        {
+            // Linux UDS peers must share one process-independent monotonic
+            // epoch. An Instant-relative-to-construction clock cannot be used
+            // in authenticated cross-process AVCS deadlines.
+            let mut value: libc::timespec = unsafe { std::mem::zeroed() };
+            let result = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut value) };
+            assert_eq!(result, 0, "CLOCK_MONOTONIC is required for Station control");
+            assert!(value.tv_sec >= 0 && value.tv_nsec >= 0 && value.tv_nsec < 1_000_000_000);
+            (value.tv_sec as u64)
+                .checked_mul(1_000_000_000)
+                .and_then(|seconds| seconds.checked_add(value.tv_nsec as u64))
+                .expect("CLOCK_MONOTONIC value overflow")
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            u64::try_from(self.origin.elapsed().as_nanos()).unwrap_or(u64::MAX)
+        }
     }
 
     pub fn now_ms(&self) -> u64 {
