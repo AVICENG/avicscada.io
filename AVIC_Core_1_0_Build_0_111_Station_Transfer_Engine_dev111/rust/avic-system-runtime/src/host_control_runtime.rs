@@ -565,12 +565,7 @@ fn run_dispatcher_with_watchdog<F>(
                         }
                         if let Err(error) = dispatch_result {
                             eprintln!("AVIC BACnet PollList dispatch failed: {error}");
-                            if matches!(
-                                error,
-                                "bacnet_poll_target_not_active"
-                                    | "driver_instance_worker_not_running"
-                                    | "driver_instance_runtime_binding_unavailable"
-                            ) {
+                            if bacnet_poll_dispatch_error_is_retryable(error) {
                                 if let Err(requeue_error) =
                                     deps.runtime_client.requeue_bacnet_poll_list(list)
                                 {
@@ -754,6 +749,24 @@ fn run_dispatcher_with_watchdog<F>(
     // Dropping Supervisor here stops all owned workers on its sole owner thread.
 }
 
+/// A PollList is a scheduler obligation, not a best-effort packet. Return it
+/// to Station DIBS when the active path is temporarily unavailable so a Worker
+/// restart, transient IPC failure, or short network outage cannot silently
+/// consume the only scheduled acquisition for that bucket. Permanent contract
+/// errors are deliberately not retried: they require engineering correction.
+fn bacnet_poll_dispatch_error_is_retryable(error: &str) -> bool {
+    matches!(
+        error,
+        "bacnet_poll_target_not_active"
+            | "bacnet_point_worker_command_failed"
+            | "driver_instance_not_registered"
+            | "driver_instance_not_active"
+            | "driver_instance_worker_not_running"
+            | "driver_instance_worker_not_found"
+            | "driver_instance_runtime_binding_unavailable"
+    )
+}
+
 fn write_watchdog_event(
     file: &mut File,
     epoch: u32,
@@ -871,6 +884,36 @@ impl Drop for HostControlRuntime {
 mod tests {
     use super::*;
     use serde_json::{json, Value};
+
+    #[test]
+    fn bacnet_poll_lists_are_requeued_only_for_transient_dispatch_failures() {
+        for error in [
+            "bacnet_poll_target_not_active",
+            "bacnet_point_worker_command_failed",
+            "driver_instance_not_registered",
+            "driver_instance_not_active",
+            "driver_instance_worker_not_running",
+            "driver_instance_worker_not_found",
+            "driver_instance_runtime_binding_unavailable",
+        ] {
+            assert!(
+                bacnet_poll_dispatch_error_is_retryable(error),
+                "{error} must preserve the Niagara PollList obligation"
+            );
+        }
+
+        for error in [
+            "bacnet_poll_list_invalid",
+            "bacnet_poll_driver_protocol_mismatch",
+            "driver_protocol_mismatch",
+            "bacnet_poll_target_ambiguous",
+        ] {
+            assert!(
+                !bacnet_poll_dispatch_error_is_retryable(error),
+                "{error} is a permanent contract error and must not spin in DIBS"
+            );
+        }
+    }
 
     fn request(operation: &str, payload: Value) -> Vec<u8> {
         serde_json::to_vec(&json!({
