@@ -5621,6 +5621,7 @@ pub enum BacnetTimeSyncScope {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetTimeSyncRequest {
     pub mode: BacnetTimeSyncMode,
     pub scope: BacnetTimeSyncScope,
@@ -5709,14 +5710,6 @@ impl BacnetWhoHasRequest {
                 return Err(BacnetDeviceManagerRequestError::InvalidWhoHasSelector);
             }
         }
-        Ok(())
-    }
-}
-
-impl BacnetTimeSyncRequest {
-    /// Explicitly require the mode and recipient scope; there is no default
-    /// that can silently broadcast a station clock to the whole BACnet network.
-    pub fn validate(&self) -> Result<(), BacnetDeviceManagerRequestError> {
         Ok(())
     }
 }
@@ -5825,10 +5818,20 @@ mod niagara_device_manager_job_contract_tests {
 
     #[test]
     fn time_sync_requires_an_explicit_mode_and_scope_in_the_wire_contract() {
-        let request = BacnetTimeSyncRequest {
-            mode: BacnetTimeSyncMode::Utc,
-            scope: BacnetTimeSyncScope::LocalNetworkPorts,
-        };
-        assert_eq!(request.validate(), Ok(()));
+        let request: BacnetTimeSyncRequest = serde_json::from_value(serde_json::json!({
+            "mode": "utc",
+            "scope": "local_network_ports"
+        }))
+        .unwrap();
+        assert_eq!(request.mode, BacnetTimeSyncMode::Utc);
+        assert_eq!(request.scope, BacnetTimeSyncScope::LocalNetworkPorts);
+        assert!(serde_json::from_value::<BacnetTimeSyncRequest>(serde_json::json!({
+            "mode": "utc"
+        })).is_err());
+        assert!(serde_json::from_value::<BacnetTimeSyncRequest>(serde_json::json!({
+            "mode": "utc",
+            "scope": "global_broadcast",
+            "force": true
+        })).is_err());
     }
 }
