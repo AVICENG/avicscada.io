@@ -4039,6 +4039,9 @@ mod tests {
         let mut runtime = StationRuntime::new("station-a", 1).unwrap();
         runtime.start().unwrap();
         runtime.publish_point("space.temp", point(1, 1)).unwrap();
+        runtime
+            .point_receive_monotonic_ns
+            .insert("space.temp".into(), 50_000_000);
         assert!(matches!(
             runtime.prepare_generation(2),
             Err(RuntimeTransitionError::InvalidState { .. })
@@ -4047,6 +4050,7 @@ mod tests {
         runtime.prepare_generation(2).unwrap();
         assert_eq!(runtime.generation(), 2);
         assert!(runtime.snapshot().is_empty());
+        assert!(runtime.point_receive_monotonic_ns.is_empty());
         assert_eq!(runtime.state(), StationRuntimeState::Prepared);
     }
 
