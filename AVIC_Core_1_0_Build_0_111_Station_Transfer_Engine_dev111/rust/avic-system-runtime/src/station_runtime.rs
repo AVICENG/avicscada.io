@@ -123,6 +123,9 @@ impl StationPointCommandSnapshot {
             && u32::try_from(object_instance).ok() == Some(self.proxy.object_instance)
             && u32::try_from(property_id).ok() == Some(self.proxy.property_id)
             && u8::try_from(priority).ok() == Some(self.proxy.write_priority)
+            // Host WriteProperty currently has no array-index field. Refuse
+            // array-bound ProxyExts until the command DTO carries it end-to-end.
+            && self.proxy.array_index.is_none()
             && self.proxy.is_valid()
     }
 }
