@@ -7,6 +7,7 @@
 //! then the complete set is sealed against the signed deployment envelope
 //! before a StationDeploymentIdentity can be used to construct StationRuntime.
 
+use crate::fbd_runtime::{FbdExecutionEngine, MAX_FBD_BLOCKS_PER_TICK};
 use crate::host_control::TrustedManifestResolver;
 use crate::ipc::WorkerScope;
 use crate::station_deployment_envelope::SignedStationDeploymentEnvelope;
@@ -14,7 +15,6 @@ use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_manifest_set::{
     StationDeploymentScope, StationManifestSetError, VerifiedStationManifestSet,
 };
-use crate::fbd_runtime::{FbdExecutionEngine, MAX_FBD_BLOCKS_PER_TICK};
 use crate::station_runtime::StationRuntime;
 use avic_engineering_core::station_artifact_draft::StationArtifactDraft;
 use ed25519_dalek::VerifyingKey;
@@ -146,7 +146,12 @@ impl VerifiedStationRuntimeDeployment {
 
         let registry = avic_engineering_core::standard_logic_block_registry()
             .map_err(|_| StationRuntimeBootstrapError::FbdRegistryUnavailable)?;
-        let block_limit = payload.fbd_ir.blocks.len().max(1).min(MAX_FBD_BLOCKS_PER_TICK);
+        let block_limit = payload
+            .fbd_ir
+            .blocks
+            .len()
+            .max(1)
+            .min(MAX_FBD_BLOCKS_PER_TICK);
         let engine = FbdExecutionEngine::new(
             &registry,
             payload.fbd_ir.clone(),
@@ -173,11 +178,7 @@ impl VerifiedStationRuntimeDeployment {
                     .bind_fbd_input(&binding.point_id, &binding.block_id)
                     .is_ok())
                 || runtime
-                    .bind_fbd_output(
-                        &binding.point_id,
-                        &binding.block_id,
-                        &binding.port_id,
-                    )
+                    .bind_fbd_output(&binding.point_id, &binding.block_id, &binding.port_id)
                     .is_ok();
             if !bound {
                 return Err(StationRuntimeBootstrapError::FbdBindingRejected);
@@ -317,13 +318,10 @@ impl StationRuntimeBootstrap {
                         binding.block_id.clone(),
                     )
                 })?;
-            let is_worker_input = matches!(
-                block_type,
-                "avic.io.bool_input" | "avic.io.float64_input"
-            );
+            let is_worker_input =
+                matches!(block_type, "avic.io.bool_input" | "avic.io.float64_input");
             if is_worker_input
-                && (binding.port_id != "OUT"
-                    || manifests.point_source(&binding.point_id).is_none())
+                && (binding.port_id != "OUT" || manifests.point_source(&binding.point_id).is_none())
             {
                 return Err(
                     StationRuntimeBootstrapError::ArtifactInputPointBindingUnresolved(
@@ -513,8 +511,8 @@ mod tests {
 mod runtime_build_tests {
     use super::*;
     use avic_engineering_core::{
-        compile_graph, standard_logic_block_registry, FbdGraph,
-        transactional_engineering_store::CompiledStationApplication,
+        compile_graph, standard_logic_block_registry,
+        transactional_engineering_store::CompiledStationApplication, FbdGraph,
     };
 
     fn verified_deployment() -> VerifiedStationRuntimeDeployment {
@@ -569,7 +567,10 @@ mod runtime_build_tests {
             )
             .unwrap();
 
-        assert_eq!(runtime.deployment_identity().unwrap().station_id(), "station-a");
+        assert_eq!(
+            runtime.deployment_identity().unwrap().station_id(),
+            "station-a"
+        );
         assert_eq!(runtime.deployment_identity().unwrap().generation(), 7);
         assert!(runtime.next_fbd_deadline().is_some());
     }
