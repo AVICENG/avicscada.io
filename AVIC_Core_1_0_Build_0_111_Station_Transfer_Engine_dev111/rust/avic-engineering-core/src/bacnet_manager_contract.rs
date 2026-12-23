@@ -5632,7 +5632,7 @@ pub struct BacnetTimeSyncRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetWhoHasRequest {
-    pub object_identifier: Option<BacnetObjectIdentity>,
+    pub object_identifier: Option<niagara_device_config_manager_parity::BacnetObjectIdentity>,
     pub object_name: Option<String>,
     pub low_device_instance: Option<u32>,
     pub high_device_instance: Option<u32>,
@@ -5717,6 +5717,7 @@ impl BacnetWhoHasRequest {
 #[cfg(test)]
 mod niagara_device_manager_job_contract_tests {
     use super::*;
+    use crate::bacnet_manager_contract::niagara_device_config_manager_parity::BacnetObjectIdentity;
 
     #[test]
     fn change_device_id_validates_the_entire_batch_before_network_work() {
