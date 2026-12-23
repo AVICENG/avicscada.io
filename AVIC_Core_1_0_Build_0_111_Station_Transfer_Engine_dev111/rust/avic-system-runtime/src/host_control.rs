@@ -2734,11 +2734,9 @@ fn run_bacnet_point_write_command_once(
         "signed" => {
             BacnetWriteValue::Signed(raw_value.as_i64().ok_or("bacnet_write_signed_invalid")?)
         }
-        "unsigned" => BacnetWriteValue::Unsigned(
-            raw_value
-                .as_u64()
-                .ok_or("bacnet_write_unsigned_invalid")?,
-        ),
+        "unsigned" => {
+            BacnetWriteValue::Unsigned(raw_value.as_u64().ok_or("bacnet_write_unsigned_invalid")?)
+        }
         "enumerated" => BacnetWriteValue::Enumerated(
             u32::try_from(
                 raw_value
@@ -3188,8 +3186,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
         || list.entries.is_empty()
         || list.entries.len() > 128
         || list.entries.iter().any(|entry| {
-            entry.device_instance != list.device_instance
-                || entry.point_id.trim().is_empty()
+            entry.device_instance != list.device_instance || entry.point_id.trim().is_empty()
         })
     {
         return Err("bacnet_poll_list_invalid");
@@ -10223,16 +10220,28 @@ mod bacnet_write_readback_tests {
         ));
         let multistate_slot = json!({"value_type": "unsigned", "value": 3});
         assert!(bacnet_priority_slot_matches(
-            "enumerated", Some(&json!(3)), Some(&multistate_slot), Some(14)
+            "enumerated",
+            Some(&json!(3)),
+            Some(&multistate_slot),
+            Some(14)
         ));
         assert!(bacnet_priority_slot_matches(
-            "enumerated", Some(&json!(3)), Some(&multistate_slot), Some(19)
+            "enumerated",
+            Some(&json!(3)),
+            Some(&multistate_slot),
+            Some(19)
         ));
         assert!(!bacnet_priority_slot_matches(
-            "enumerated", Some(&json!(3)), Some(&multistate_slot), Some(1)
+            "enumerated",
+            Some(&json!(3)),
+            Some(&multistate_slot),
+            Some(1)
         ));
         assert!(!bacnet_priority_slot_matches(
-            "enumerated", Some(&json!(2)), Some(&multistate_slot), Some(14)
+            "enumerated",
+            Some(&json!(2)),
+            Some(&multistate_slot),
+            Some(14)
         ));
     }
 
