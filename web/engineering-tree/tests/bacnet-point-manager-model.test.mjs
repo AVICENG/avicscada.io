@@ -9,8 +9,8 @@ import {
 
 test("Point Manager keeps Niagara's 18-column order and field names", () => {
   assert.deepEqual(BACNET_POINT_MANAGER_COLUMNS.map(column => column.label), [
-    "Path", "Name", "Type", "Value", "Enabled", "Object ID", "Property",
-    "Index", "Tuning", "ASN Type", "Read Status", "Write Status",
+    "Path", "Name", "Type", "Out", "Enabled", "Object ID", "Property",
+    "Index", "Tuning Policy", "Data Type (ASN)", "Read Status", "Write Status",
     "Device Facets", "Facets", "Conversion", "Read Value", "Write Value",
     "Fault Cause",
   ]);
@@ -38,7 +38,7 @@ test("Station projection binds live Runtime value and canonical ProxyExt identit
   assert.equal(row.object_id, "0:4");
   assert.equal(row.property_id, "85");
   assert.equal(row.tuning_policy, "Priority 8");
-  assert.equal(row.data_type, "Float32");
+  assert.equal(row.data_type, "Not modeled");
   assert.equal(row.out, "21.75");
   assert.equal(row.read_value, "21.75");
   assert.equal(row.read_status, "good");
@@ -79,4 +79,13 @@ test("only whole Present_Value proxies with verified write access are commandabl
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 77 }, null).write_status, "readonly");
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 85, array_index: 1 }, null).write_status, "readonly");
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 85, access: "read_only" }, null).write_status, "readonly");
+});
+
+test("PointValueType scalar is not mislabeled as Niagara BACnet ASN metadata", () => {
+  const row = bacnetPointManagerRow({
+    point_id: "zone.temp",
+    point_scalar: "f32",
+    property_id: 85,
+  }, null);
+  assert.equal(row.data_type, "Not modeled");
 });
