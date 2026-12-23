@@ -57,7 +57,9 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
@@ -66,8 +68,6 @@ use std::{
     sync::{Arc, RwLock},
     time::Duration,
 };
-use fs2::FileExt;
-use sha2::{Digest, Sha256};
 use tokio::{sync::Semaphore, task, time};
 
 const MAX_QUERY_TEXT_BYTES: usize = 256;
@@ -3638,12 +3638,12 @@ struct StationHistorySampleWriter {
 }
 
 impl StationHistorySampleWriter {
-    fn open(
-        path: &Path,
-        identity: (String, String, String, String, String),
-    ) -> io::Result<Self> {
+    fn open(path: &Path, identity: (String, String, String, String, String)) -> io::Result<Self> {
         let parent = path.parent().ok_or_else(|| {
-            io::Error::new(io::ErrorKind::InvalidInput, "Station History path has no parent")
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station History path has no parent",
+            )
         })?;
         fs::create_dir_all(parent)?;
         let parent_meta = fs::symlink_metadata(parent)?;
@@ -3680,22 +3680,35 @@ impl StationHistorySampleWriter {
         let file_bytes = file.metadata()?.len();
         if file_bytes > STATION_HISTORY_MAX_FILE_BYTES {
             let _ = FileExt::unlock(&file);
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History archive is too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Station History archive is too large",
+            ));
         }
         let mut contents = String::new();
         file.seek(SeekFrom::Start(0))?;
         file.read_to_string(&mut contents)?;
         let mut last_sample = None;
         for (index, line) in contents.lines().enumerate() {
-            let envelope: StationHistorySampleEnvelope = serde_json::from_str(line).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("corrupt Station History line {}", index + 1))
-            })?;
+            let envelope: StationHistorySampleEnvelope =
+                serde_json::from_str(line).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("corrupt Station History line {}", index + 1),
+                    )
+                })?;
             let encoded = serde_json::to_vec(&envelope.record).map_err(io::Error::other)?;
             let digest = Sha256::digest(encoded);
-            let expected = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            let expected = digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
             if expected != envelope.sha256 {
                 let _ = FileExt::unlock(&file);
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History checksum mismatch"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Station History checksum mismatch",
+                ));
             }
             let record = &envelope.record;
             if (
@@ -3712,12 +3725,20 @@ impl StationHistorySampleWriter {
                 identity.4.as_str(),
             ) {
                 let _ = FileExt::unlock(&file);
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History archive identity mismatch"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Station History archive identity mismatch",
+                ));
             }
             last_sample = Some((record.station_generation, record.point_sequence));
         }
         file.seek(SeekFrom::End(0))?;
-        Ok(Self { file, identity, last_sample, file_bytes })
+        Ok(Self {
+            file,
+            identity,
+            last_sample,
+            file_bytes,
+        })
     }
 
     fn append(&mut self, record: StationHistorySampleRecord) -> io::Result<bool> {
@@ -3737,7 +3758,10 @@ impl StationHistorySampleWriter {
             || record.point_generation != record.station_generation
             || record.point_sequence == 0
         {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Station History sample identity"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid Station History sample identity",
+            ));
         }
         if let Some((generation, sequence)) = self.last_sample {
             if record.station_generation < generation
@@ -3748,7 +3772,10 @@ impl StationHistorySampleWriter {
         }
         let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
         if bytes.len() > STATION_HISTORY_MAX_RECORD_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History sample is too large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Station History sample is too large",
+            ));
         }
         let digest = Sha256::digest(&bytes);
         let envelope = StationHistorySampleEnvelope {
@@ -3757,10 +3784,15 @@ impl StationHistorySampleWriter {
         };
         let mut line = serde_json::to_vec(&envelope).map_err(io::Error::other)?;
         line.push(b'\n');
-        let next_size = self.file_bytes.checked_add(line.len() as u64)
+        let next_size = self
+            .file_bytes
+            .checked_add(line.len() as u64)
             .ok_or_else(|| io::Error::other("Station History archive size overflow"))?;
         if next_size > STATION_HISTORY_MAX_FILE_BYTES {
-            return Err(io::Error::new(io::ErrorKind::StorageFull, "Station History archive limit reached"));
+            return Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                "Station History archive limit reached",
+            ));
         }
         self.file.write_all(&line)?;
         self.file.sync_all()?;
@@ -3770,11 +3802,7 @@ impl StationHistorySampleWriter {
     }
 }
 
-fn station_history_archive_path(
-    root: &Path,
-    key: &RuntimeStationKey,
-    history_id: &str,
-) -> PathBuf {
+fn station_history_archive_path(root: &Path, key: &RuntimeStationKey, history_id: &str) -> PathBuf {
     root.join("station-history").join(format!(
         "{}-{}-{}-{}.points.jsonl",
         history_archive_component(&key.project_id),
@@ -3796,9 +3824,9 @@ fn start_station_history_collector(
         loop {
             let station_id = key.station_id.clone();
             let load_store = store.clone();
-            let manager = task::spawn_blocking(move || {
-                load_store.load_station_history_manager(&station_id)
-            }).await;
+            let manager =
+                task::spawn_blocking(move || load_store.load_station_history_manager(&station_id))
+                    .await;
             let manager = match manager {
                 Ok(Ok(manager)) => manager,
                 _ => {
@@ -3823,7 +3851,10 @@ fn start_station_history_collector(
                 time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
                 continue;
             };
-            if runtime_entry.expected_generation.is_some_and(|generation| generation != descriptor.generation) {
+            if runtime_entry
+                .expected_generation
+                .is_some_and(|generation| generation != descriptor.generation)
+            {
                 time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
                 continue;
             }
@@ -3831,7 +3862,8 @@ fn start_station_history_collector(
             let point_id = descriptor.point_id.clone();
             let snapshot = task::spawn_blocking(move || {
                 client.point_snapshots(vec![point_id], Duration::from_secs(2))
-            }).await;
+            })
+            .await;
             let Ok(Ok(snapshot)) = snapshot else {
                 time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
                 continue;
@@ -3843,7 +3875,12 @@ fn start_station_history_collector(
                 time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
                 continue;
             }
-            let Some(point) = snapshot.points.into_iter().next().and_then(|entry| entry.value) else {
+            let Some(point) = snapshot
+                .points
+                .into_iter()
+                .next()
+                .and_then(|entry| entry.value)
+            else {
                 time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
                 continue;
             };
@@ -3890,7 +3927,10 @@ fn start_station_history_collector(
                 source_id: point.source_id,
                 status_flags: point.status_flags,
             };
-            if writer.as_mut().is_some_and(|archive| archive.append(record).is_err()) {
+            if writer
+                .as_mut()
+                .is_some_and(|archive| archive.append(record).is_err())
+            {
                 writer = None;
             }
             time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
@@ -3981,7 +4021,7 @@ async fn create_station_history(
                 "persisted": true,
                 "runtime_collection": "scheduled"
             })))
-        },
+        }
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
