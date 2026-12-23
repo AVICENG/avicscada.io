@@ -4569,4 +4569,47 @@ mod tests {
         );
         service.shutdown().unwrap();
     }
+    #[test]
+    fn station_owner_returns_expired_lease_only_for_admin_lookup() {
+        let directory = tempfile::tempdir().unwrap();
+        let authority_path = directory.path().join("command-authority.wal");
+        let mut authority = CommandAuthorityStore::open(
+            &authority_path, "station-service-test", 5,
+        ).unwrap();
+        let lease = crate::command_authority::CommandLease {
+            lease_id: "expired-admin-lease".into(),
+            principal_id: "operator-1".into(),
+            station_id: "station-service-test".into(),
+            point_scope: ["point-1".to_owned()].into_iter().collect(),
+            operations: ["write".to_owned()].into_iter().collect(),
+            allowed_bacnet_priorities: [8].into_iter().collect(),
+            expires_at_ns: 10,
+            generation: 5,
+            fencing_epoch: authority.fencing_epoch(),
+        };
+        authority.grant(lease.clone(), 1, |_| Ok(())).unwrap();
+
+        let mut runtime = StationRuntime::new("station-service-test", 5).unwrap();
+        runtime.start().unwrap();
+        let service = StationRuntimeControlService::start_with_command_authority(
+            runtime, StationMonotonicClock::new(), authority,
+        ).unwrap();
+        let client = service.client();
+
+        assert_eq!(
+            client.station_admin_lease(
+                "expired-admin-lease".into(), "point-1".into(), Duration::from_secs(2),
+            ).unwrap(),
+            Some(lease),
+        );
+        assert!(client.command_authority_snapshot(
+            "expired-admin-lease".into(), "point-1".into(), 10, Duration::from_secs(2),
+        ).unwrap().lease.is_none());
+        assert!(client.station_admin_lease(
+            "expired-admin-lease".into(), "other-point".into(), Duration::from_secs(2),
+        ).unwrap().is_none());
+
+        service.shutdown().unwrap();
+    }
+
 }
