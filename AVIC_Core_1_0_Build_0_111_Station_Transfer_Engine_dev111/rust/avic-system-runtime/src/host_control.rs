@@ -32,7 +32,7 @@ use avic_engineering_core::bacnet_schedule_import::{
     BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
 };
 use avic_engineering_core::station_model::DeviceOrigin;
-use avic_security_core::{audit::AuditChain, identity_store::IdentityStore, rbac::Scope};
+use avic_security_core::{audit::{AuditChain, AuditEvent}, identity_store::IdentityStore, rbac::Scope};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
