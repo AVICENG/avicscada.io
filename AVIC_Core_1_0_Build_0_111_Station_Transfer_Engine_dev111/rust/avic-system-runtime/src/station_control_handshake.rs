@@ -13,7 +13,7 @@ use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_STREAM_LENGTH_PREFIX_BYTES,
 };
-use crate::session_auth::{SessionContext, SessionReplayGuard, VerifiedSession};
+use crate::session_auth::{SessionContext, SessionKeyMaterial, SessionReplayGuard, VerifiedSession};
 use crate::session_handshake::{
     HandshakeChallenge, HandshakeConfirm, HandshakeFinish, HandshakeHello, RuntimeHandshake,
     SupervisorHandshake, MAX_HANDSHAKE_FRAME_BYTES,
@@ -318,6 +318,22 @@ pub fn perform_supervisor_handshake<S: Read + Write>(
     context: SessionContext,
     replay_guard: &mut SessionReplayGuard,
 ) -> io::Result<VerifiedSession> {
+    let (verified, session_key) =
+        perform_supervisor_handshake_with_key(stream, key_id, secret, context, replay_guard)?;
+    drop(session_key);
+    Ok(verified)
+}
+
+/// Complete the same mutual handshake while retaining the derived session key
+/// for the authenticated AVCS request on this connection. The caller must keep
+/// the key in zeroizing memory only and must never serialize or log it.
+pub fn perform_supervisor_handshake_with_key<S: Read + Write>(
+    stream: &mut S,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    replay_guard: &mut SessionReplayGuard,
+) -> io::Result<(VerifiedSession, SessionKeyMaterial)> {
     if key_id.trim().is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -378,8 +394,7 @@ pub fn perform_supervisor_handshake<S: Read + Write>(
             "handshake context mismatch",
         ));
     }
-    drop(session_key);
-    Ok(verified_session)
+    Ok((verified_session, session_key))
 }
 
 /// Perform the mutual handshake and then process exactly one control frame.
