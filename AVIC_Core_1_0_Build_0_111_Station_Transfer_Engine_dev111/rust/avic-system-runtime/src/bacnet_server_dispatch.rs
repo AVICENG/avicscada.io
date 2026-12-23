@@ -496,7 +496,7 @@ impl BacnetServerRuntimeDispatcher {
     /// the typed Niagara Creator and canonical Station managers. It must not
     /// trust peer-supplied component identities or bindings. The durable commit
     /// persists candidate model + audit before the ACK can be returned.
-    pub fn with_object_create_services<Authorize, Create, Commit>(
+    fn with_object_create_services<Authorize, Create, Commit>(
         mut self,
         policy: BacnetObjectLifecyclePolicy,
         authorize: Authorize,
@@ -533,7 +533,7 @@ impl BacnetServerRuntimeDispatcher {
     ///
     /// Property decode failures should report the one-based initial-value index.
     /// Creator/model failures are request-level and therefore report index zero.
-    pub fn with_typed_station_object_create_services<Authorize, ResolvePlan, Commit>(
+    fn with_typed_station_object_create_services<Authorize, ResolvePlan, Commit>(
         self,
         policy: BacnetObjectLifecyclePolicy,
         authorize: Authorize,
@@ -637,7 +637,7 @@ impl BacnetServerRuntimeDispatcher {
     /// The committer must atomically compare the Station generation and live
     /// lease epoch, persist the canonical Station component/projection and
     /// append the lifecycle audit before the dispatcher may return an ACK.
-    pub fn with_contextual_typed_station_object_create_services<Authorize, ResolvePlan, Commit>(
+    fn with_contextual_typed_station_object_create_services<Authorize, ResolvePlan, Commit>(
         self,
         policy: BacnetObjectLifecyclePolicy,
         authorize: Authorize,
