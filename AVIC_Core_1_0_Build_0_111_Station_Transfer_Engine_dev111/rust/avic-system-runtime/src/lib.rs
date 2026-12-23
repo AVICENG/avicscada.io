@@ -16,6 +16,8 @@ pub mod bacnet_device_handler_store;
 pub mod bacnet_priority;
 /// Station-scoped BACnet/IP peer grants and service/object authorization.
 pub mod bacnet_peer_registry;
+/// Durable, checksummed Station-owned BACnet peer grants and revocations.
+pub mod bacnet_peer_registry_store;
 pub mod bacnet_server_dispatch;
 /// Typed BACnet server APDU request/response RPC envelope and fencing.
 pub mod bacnet_server_rpc;
