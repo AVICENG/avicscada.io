@@ -1913,22 +1913,14 @@ impl TransactionalEngineeringStore {
         // projection. Other objects may have changed concurrently while Host
         // was performing the physical write; preserve those committed changes
         // instead of rejecting a valid target write or overwriting them.
-        if previous.export_table.objects.len() != candidate.export_table.objects.len()
-            || !previous
-                .export_table
-                .objects
-                .keys()
-                .eq(candidate.export_table.objects.keys())
+        if candidate
+            .export_table
+            .objects
+            .keys()
+            .any(|object_id| !previous.export_table.objects.contains_key(object_id))
         {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server WriteProperty cannot create or remove exported objects".into(),
-            ));
-        }
-        let mut expected_table_metadata = previous.export_table.clone();
-        expected_table_metadata.objects = candidate.export_table.objects.clone();
-        if expected_table_metadata != candidate.export_table {
-            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server WriteProperty changed export table metadata".into(),
+                "BACnet Server WriteProperty cannot create exported objects".into(),
             ));
         }
         let mut expected_device_metadata = previous.clone();
