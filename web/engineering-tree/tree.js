@@ -1,5 +1,7 @@
 import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
 import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches } from "./bacnet-runtime-readback.js";
+import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
+export { bacnetPointManagerColumnIds };
 const $ = (id) => document.getElementById(id);
 const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",bacnet_network:"⌁",bacnet_device_folder:"▤",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",calendar:"▦",notification_class:"♧",event_enrollment:"⚑",trend_log:"▥",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
@@ -775,29 +777,6 @@ export function bacnetLearnExistingPoint(existingPoints,object,propertyId,arrayI
     && (point.array_index??null)===(arrayIndex??null)
   )||null;
 }
-const BACNET_POINT_MANAGER_COLUMNS=[
-  {id:"path",label:"Path",visible:false},
-  {id:"name",label:"Name",visible:true},
-  {id:"type",label:"Type",visible:false},
-  {id:"out",label:"Out",visible:true},
-  {id:"enabled",label:"Enabled",visible:false},
-  {id:"object_id",label:"Object ID",visible:true},
-  {id:"property_id",label:"Property",visible:true},
-  {id:"array_index",label:"Index",visible:true},
-  {id:"tuning_policy",label:"Tuning Policy",visible:false},
-  {id:"data_type",label:"Data Type",visible:false},
-  {id:"read_status",label:"Read Status",visible:true},
-  {id:"write_status",label:"Write Status",visible:true},
-  {id:"device_facets",label:"Device Facets",visible:false},
-  {id:"facets",label:"Facets",visible:false},
-  {id:"conversion",label:"Conversion",visible:false},
-  {id:"read_value",label:"Read Value",visible:false},
-  {id:"write_value",label:"Write Value",visible:false},
-  {id:"fault_cause",label:"Fault Cause",visible:false}
-];
-export function bacnetPointManagerColumnIds() {
-  return BACNET_POINT_MANAGER_COLUMNS.map(column=>column.id);
-}
 function addBacnetExistingPointManagerTable(managerNode,host,entry) {
   const points=entry.result.worker?.result?.existing_points||[];
   const title=document.createElement("h3");title.className="section-title";
@@ -828,9 +807,6 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
   const body=document.createElement("tbody");
   const runtimeKey=entry.context.appId+"::"+entry.context.stationId;
   const runtime=state.runtimeByStation.get(runtimeKey);
-  const scalarLabel=value=>({
-    bool:"Boolean",i32:"Int32",i64:"Int64",u32:"UInt32",u64:"UInt64",f32:"Float32",f64:"Float64",string:"String"
-  })[String(value||"")]||String(value||"—");
   const runtimeValue=point=>{
     const sample=runtime?.points?.find(item=>item.point_id===point.point_id)?.value;
     return sample?.value??sample??null;
@@ -841,32 +817,8 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
     row.append(cell);body.append(row);
   }
   for(const point of points) {
-    const value=runtimeValue(point);
     const sample=runtime?.points?.find(item=>item.point_id===point.point_id)?.value;
-    const quality=sample?.quality||"unsubscribed";
-    const scalar=scalarLabel(point.point_scalar);
-    const dimension=String(point.point_dimension||"—");
-    const unit=String(point.unit_code||"—");
-    const cells={
-      path:point.path||"—",
-      name:point.name||point.point_id,
-      type:scalar+" Point",
-      out:value===null||value===undefined?"—":String(value),
-      enabled:"Not modeled",
-      object_id:String(point.object_type)+":"+String(point.object_instance),
-      property_id:String(point.property_id),
-      array_index:point.array_index===null||point.array_index===undefined?"—":String(point.array_index),
-      tuning_policy:"Not modeled",
-      data_type:scalar,
-      read_status:String(quality),
-      write_status:point.access==="read_write"?"Writable · Priority Array verified":"readonly",
-      device_facets:"Not stored",
-      facets:dimension+" · "+unit,
-      conversion:"Not modeled",
-      read_value:value===null||value===undefined?"—":String(value),
-      write_value:point.access==="read_write"?"Command via Write":"Read-only",
-      fault_cause:quality==="ok"||quality==="good"?"—":String(quality)
-    };
+    const cells=bacnetPointManagerRow(point,sample);
     const row=document.createElement("tr");
     const icon=document.createElement("td");icon.textContent="●";icon.title="BACnet Station point";row.append(icon);
     for(const column of BACNET_POINT_MANAGER_COLUMNS) {
