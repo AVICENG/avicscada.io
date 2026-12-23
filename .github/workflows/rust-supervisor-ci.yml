@@ -12,41 +12,13 @@ on:
       - '.github/workflows/rust-supervisor-ci.yml'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: rust-supervisor-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  temporary-format-workspace:
-    name: Temporary cargo fmt --all
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.head_ref }}
-          persist-credentials: true
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - name: Run cargo fmt --all
-        working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime
-        run: cargo fmt --manifest-path ../Cargo.toml --all
-      - name: Commit formatting
-        shell: bash
-        run: |
-          if [[ -n "$(git status --porcelain)" ]]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -u
-            git commit -m "Run cargo fmt --all on BACnet single line"
-            git push origin "HEAD:work/bacnet-single-line-2026-12-20"
-          else
-            echo "cargo fmt --all made no changes"
-          fi
-
   rust-runtime:
     name: Rust runtime / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
