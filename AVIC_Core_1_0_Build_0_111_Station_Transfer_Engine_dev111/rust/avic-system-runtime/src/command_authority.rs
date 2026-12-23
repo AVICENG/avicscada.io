@@ -490,14 +490,13 @@ fn point_owner_transfer_is_atomic_audited_and_durable() {
  let reopened=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert_eq!(reopened.owner("pt1"),Some(&new));
 }
 #[test]
-fn point_owner_release_is_command_scoped_audited_and_durable() {
+fn point_owner_release_requires_current_fence_null_readback_and_audit() {
  let d=tempdir().unwrap();
  let p=d.path().join("authority.wal");
- let epoch;
  let owner;
  {
   let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
-  epoch=s.fencing_epoch();
+  let epoch=s.fencing_epoch();
   s.grant(lease(epoch),1, |_|Ok(())).unwrap();
   owner=PointCommandOwner{
    point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),
@@ -506,15 +505,23 @@ fn point_owner_release_is_command_scoped_audited_and_durable() {
   s.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
   let competing=PointCommandOwner{command_id:"cmd2".into(),..owner.clone()};
   assert_eq!(s.acquire_owner(competing,3, |_|Ok(())),Err(AuthorityError::OwnerConflict));
-  assert_eq!(s.release_owner("pt1","other-command", |_|Ok(())),Err(AuthorityError::OwnerConflict));
-  assert_eq!(s.release_owner("pt1","cmd1", |_|Err(())),Err(AuthorityError::AuditRejected));
+  assert_eq!(s.release_owner("pt1","cmd1", |_|Ok(())),Err(AuthorityError::Fenced));
+  let failed_audit=BacnetOwnerReadbackProof::from_verified_worker_readback(
+   "pt1".into(),"cmd1".into(),"worker-1".into(),2,epoch,8,true,1,3
+  ).unwrap();
+  assert_eq!(s.release_owner_after_readback(failed_audit, |_,_|Err(())),Err(AuthorityError::AuditRejected));
   assert_eq!(s.owner("pt1"),Some(&owner));
  }
  {
   let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
-  assert_eq!(s.fencing_epoch(),epoch);
   assert_eq!(s.owner("pt1"),Some(&owner));
-  s.release_owner("pt1","cmd1", |_|Ok(())).unwrap();
+  assert_eq!(s.arbitration_owner("pt1",4),Err(AuthorityError::Fenced));
+  let proof=BacnetOwnerReadbackProof::from_verified_worker_readback(
+   "pt1".into(),"cmd1".into(),"worker-1".into(),2,s.fencing_epoch(),8,true,2,5
+  ).unwrap();
+  s.release_owner_after_readback(proof, |released,proof| {
+   if released==&owner && proof.worker_id=="worker-1" {Ok(())} else {Err(())}
+  }).unwrap();
   assert_eq!(s.owner("pt1"),None);
  }
  let reopened=CommandAuthorityStore::open(&p,"s1",2).unwrap();
