@@ -236,6 +236,18 @@ impl CommandAuthorityStore{
 }
 impl Drop for CommandAuthorityStore{fn drop(&mut self){let _=FileExt::unlock(&self.file);}}
 #[cfg(test)]mod tests{#[test]
+fn legacy_owner_wal_defaults_to_operator_without_changing_serialized_checksum_payload() {
+ let legacy = r#"{"point_id":"pt1","command_id":"cmd1","lease_id":"l1","principal_id":"p1","priority":8,"generation":2,"fencing_epoch":3,"operation":"write"}"#;
+ let owner: PointCommandOwner = serde_json::from_str(legacy).unwrap();
+ assert_eq!(owner.command_priority, CommandPriority::Operator);
+ let encoded = serde_json::to_value(&owner).unwrap();
+ assert!(encoded.get("command_priority").is_none());
+
+ let fbd = PointCommandOwner { command_priority: CommandPriority::Fbd, ..owner };
+ let encoded_fbd = serde_json::to_value(&fbd).unwrap();
+ assert_eq!(encoded_fbd.get("command_priority").and_then(serde_json::Value::as_str), Some("fbd"));
+}
+#[test]
 fn replay_rejects_checksummed_owner_without_prior_lease() {
  let d=tempdir().unwrap();
  let p=d.path().join("authority.wal");
@@ -342,7 +354,7 @@ fn point_owner_transfer_is_atomic_audited_and_durable() {
  let d=tempdir().unwrap();let p=d.path().join("authority.wal");let (old,new);
  {
   let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let epoch=s.fencing_epoch();s.grant(lease(epoch),1, |_|Ok(())).unwrap();
-  old=PointCommandOwner{point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into()};
+  old=PointCommandOwner{point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,generation:2,fencing_epoch:epoch,operation:"write".into()};
   s.acquire_owner(old.clone(),2, |_|Ok(())).unwrap();new=PointCommandOwner{command_id:"cmd2".into(),..old.clone()};
   assert_eq!(s.transfer_owner(&old,new.clone(),3, |_,_|Err(())),Err(AuthorityError::AuditRejected));assert_eq!(s.owner("pt1"),Some(&old));
   let stale=PointCommandOwner{command_id:"stale".into(),..old.clone()};
@@ -363,7 +375,7 @@ fn point_owner_release_is_command_scoped_audited_and_durable() {
   s.grant(lease(epoch),1, |_|Ok(())).unwrap();
   owner=PointCommandOwner{
    point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),
-   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into(),
+   principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,generation:2,fencing_epoch:epoch,operation:"write".into(),
   };
   s.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
   let competing=PointCommandOwner{command_id:"cmd2".into(),..owner.clone()};
@@ -391,7 +403,7 @@ fn revoking_operator_lease_atomically_clears_point_owner() {
  s.grant(lease(epoch),1, |_|Ok(())).unwrap();
  let owner=PointCommandOwner{
   point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),
-  principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into(),
+  principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,generation:2,fencing_epoch:epoch,operation:"write".into(),
  };
  s.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
  assert_eq!(s.admission_snapshot_for_principal("p1","pt1","write",3).owner,Some(owner));
@@ -416,7 +428,7 @@ fn relinquish_owner_does_not_require_current_priority_delegation() {
   store.grant(l,1, |_|Ok(())).unwrap();
   let owner=PointCommandOwner{
    point_id:"pt1".into(),command_id:"release-cmd".into(),lease_id:"l1".into(),
-   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"relinquish".into(),
+   principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,generation:2,fencing_epoch:epoch,operation:"relinquish".into(),
   };
   store.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
   assert_eq!(store.owner("pt1"),Some(&owner));
@@ -482,7 +494,7 @@ fn write_lease_can_resolve_its_owned_slot_for_relinquish_without_new_priority_gr
  store.grant(grant.clone(),1, |_|Ok(())).unwrap();
  let owner=PointCommandOwner{
   point_id:"pt1".into(),command_id:"write-command".into(),lease_id:"l1".into(),
-  principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into(),
+  principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,generation:2,fencing_epoch:epoch,operation:"write".into(),
  };
  store.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
 
@@ -506,7 +518,7 @@ fn point_owner_pre_dispatch_rollback_restores_previous_owner_atomically_and_dura
   store.grant(lease(epoch),1, |_|Ok(())).unwrap();
   previous=PointCommandOwner{
    point_id:"pt1".into(),command_id:"cmd-before".into(),lease_id:"l1".into(),
-   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,operation:"write".into(),
+   principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,generation:2,fencing_epoch:epoch,operation:"write".into(),
   };
   replacement=PointCommandOwner{command_id:"cmd-rejected".into(),..previous.clone()};
   store.acquire_owner(previous.clone(),2, |_|Ok(())).unwrap();
