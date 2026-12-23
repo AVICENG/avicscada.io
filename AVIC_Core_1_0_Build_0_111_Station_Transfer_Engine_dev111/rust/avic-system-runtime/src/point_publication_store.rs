@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
 
 const MAGIC: &str = "AVIC-POINT-PUBLICATION-WAL";
 const VERSION: u16 = 1;
@@ -13,6 +14,7 @@ const MAX_FILE_BYTES: u64 = 1024 *  1024 * 1024;
 const MAX_RECORD_BYTES: usize = 256 * 1024;
 const MAX_RECORDS: usize = 1_000_000;
 const RECOVERY_MEMORY_TAIL: usize = 65_536;
+const MAX_ACK_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,18 +74,24 @@ fn sync_parent(path: &Path) -> Result<(), PointPublicationStoreError> {
     #[cfg(windows)] { let _ = path; }
     Ok(())
 }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AckRecord { consumer_id: String, event_id: u64, checksum: String }
+
 #[derive(Debug)]
 pub struct PointPublicationJournalStore {
     path: PathBuf,
     station_id: String,
     file: File,
+    ack_file: File,
+    consumer_acks: BTreeMap<String, u64>,
     last_event_id: u64,
     record_count: usize,
     valid_bytes: u64,
     index: Vec<(u64, u64, u32)>,
     poisoned: bool,
 }
-impl Drop for PointPublicationJournalStore { fn drop(&mut self) { let _ = FileExt::unlock(&self.file); } }
+impl Drop for PointPublicationJournalStore { fn drop(&mut self) { let _ = FileExt::unlock(&self.file); let _ = FileExt::unlock(&self.ack_file); } }
 impl PointPublicationJournalStore {
     pub fn open(path: impl AsRef<Path>, station_id: &str) -> Result<(Self, Vec<PointPublicationWalPayload<serde_json::Value>>), PointPublicationStoreError> {
         let path = path.as_ref().to_path_buf();
@@ -93,8 +101,14 @@ impl PointPublicationJournalStore {
         if !file.metadata().map_err(|e| ioerr("metadata", e))?.is_file() { return Err(PointPublicationStoreError::InvalidConfiguration); }
         FileExt::try_lock_exclusive(&file).map_err(|_| PointPublicationStoreError::LockUnavailable)?;
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(|e| ioerr("secure", e))?; }
-        let mut store = Self { path, station_id: station_id.to_owned(), file, last_event_id: 0, record_count: 0, valid_bytes: 0, index: Vec::new(), poisoned: false };
+        let ack_path = path.with_extension("acks");
+        let ack_file = open_file(&ack_path)?;
+        if !ack_file.metadata().map_err(|e| ioerr("ack_metadata", e))?.is_file() { return Err(PointPublicationStoreError::InvalidConfiguration); }
+        FileExt::try_lock_exclusive(&ack_file).map_err(|_| PointPublicationStoreError::LockUnavailable)?;
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; ack_file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(|e| ioerr("ack_secure", e))?; }
+        let mut store = Self { path, station_id: station_id.to_owned(), file, ack_file, consumer_acks: BTreeMap::new(), last_event_id: 0, record_count: 0, valid_bytes: 0, index: Vec::new(), poisoned: false };
         let recovered = store.recover()?;
+        store.recover_acks()?;
         Ok((store, recovered))
     }
     fn recover(&mut self) -> Result<Vec<PointPublicationWalPayload<serde_json::Value>>, PointPublicationStoreError> {
@@ -128,6 +142,67 @@ impl PointPublicationJournalStore {
         }
         self.valid_bytes = bytes.len() as u64; self.file.seek(SeekFrom::End(0)).map_err(|e| ioerr("seek_append", e))?; Ok(recovered.into_iter().collect())
     }
+    fn recover_acks(&mut self) -> Result<(), PointPublicationStoreError> {
+        let len = self.ack_file.metadata().map_err(|e| ioerr("ack_len", e))?.len();
+        if len > MAX_ACK_FILE_BYTES { return Err(PointPublicationStoreError::LimitExceeded); }
+        let mut bytes = Vec::with_capacity(len as usize);
+        self.ack_file.seek(SeekFrom::Start(0)).map_err(|e| ioerr("ack_seek", e))?;
+        self.ack_file.read_to_end(&mut bytes).map_err(|e| ioerr("ack_read", e))?;
+        if !bytes.is_empty() && !bytes.ends_with(b"\\n") {
+            let valid = bytes.iter().rposition(|b| *b == b'\\n').map_or(0, |i| i + 1);
+            self.ack_file.set_len(valid as u64).map_err(|e| ioerr("ack_truncate", e))?;
+            self.ack_file.sync_all().map_err(|e| ioerr("ack_sync_truncate", e))?;
+            bytes.truncate(valid);
+        }
+        for line in bytes.split(|b| *b == b'\\n').filter(|line| !line.is_empty()) {
+            let record: AckRecord = serde_json::from_slice(line).map_err(|_| PointPublicationStoreError::Corrupt)?;
+            if record.consumer_id.is_empty() || record.consumer_id.len() > 256 || record.event_id > self.last_event_id { return Err(PointPublicationStoreError::Corrupt); }
+            let tuple = (&record.consumer_id, record.event_id);
+            if checksum(&tuple)? != record.checksum { return Err(PointPublicationStoreError::Corrupt); }
+            if self.consumer_acks.get(&record.consumer_id).is_some_and(|previous| record.event_id < *previous) { return Err(PointPublicationStoreError::Corrupt); }
+            self.consumer_acks.insert(record.consumer_id, record.event_id);
+        }
+        self.ack_file.seek(SeekFrom::End(0)).map_err(|e| ioerr("ack_seek_end", e))?;
+        Ok(())
+    }
+
+    fn append_ack(&mut self, consumer_id: &str, event_id: u64) -> Result<(), PointPublicationStoreError> {
+        let tuple = (consumer_id, event_id);
+        let record = AckRecord { consumer_id: consumer_id.to_owned(), event_id, checksum: checksum(&tuple)? };
+        let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
+        bytes.push(b'\\n');
+        let len = self.ack_file.metadata().map_err(|e| ioerr("ack_metadata_append", e))?.len();
+        if len.saturating_add(bytes.len() as u64) > MAX_ACK_FILE_BYTES { return Err(PointPublicationStoreError::LimitExceeded); }
+        self.ack_file.seek(SeekFrom::End(0)).map_err(|e| ioerr("ack_seek_append", e))?;
+        self.ack_file.write_all(&bytes).map_err(|e| ioerr("ack_write", e))?;
+        self.ack_file.sync_all().map_err(|e| ioerr("ack_sync", e))?;
+        self.consumer_acks.insert(consumer_id.to_owned(), event_id);
+        Ok(())
+    }
+
+    /// Register a stable Station History consumer. Existing durable cursors win;
+    /// a new consumer starts at the archive cursor supplied by the API.
+    pub fn register_consumer(&mut self, consumer_id: &str, initial_cursor: u64) -> Result<u64, PointPublicationStoreError> {
+        if consumer_id.is_empty() || consumer_id.len() > 256 || consumer_id.bytes().any(|b| b.is_ascii_control()) || initial_cursor > self.last_event_id {
+            return Err(PointPublicationStoreError::InvalidConfiguration);
+        }
+        if let Some(cursor) = self.consumer_acks.get(consumer_id) { return Ok(*cursor); }
+        self.append_ack(consumer_id, initial_cursor)?;
+        Ok(initial_cursor)
+    }
+
+    /// Persist the consumer acknowledgement only after its archive has synced.
+    pub fn acknowledge_consumer(&mut self, consumer_id: &str, event_id: u64) -> Result<(), PointPublicationStoreError> {
+        let current = self.consumer_acks.get(consumer_id).copied().ok_or(PointPublicationStoreError::InvalidConfiguration)?;
+        if event_id < current || event_id > self.last_event_id { return Err(PointPublicationStoreError::SequenceMismatch); }
+        if event_id > current { self.append_ack(consumer_id, event_id)?; }
+        Ok(())
+    }
+
+    pub fn minimum_consumer_ack(&self) -> Option<u64> {
+        self.consumer_acks.values().copied().min()
+    }
+
     pub fn last_event_id(&self) -> u64 { self.last_event_id }
     pub fn append<T: Serialize>(&mut self, payload: &PointPublicationWalPayload<T>) -> Result<(), PointPublicationStoreError> {
         if self.poisoned { return Err(PointPublicationStoreError::Poisoned); }
