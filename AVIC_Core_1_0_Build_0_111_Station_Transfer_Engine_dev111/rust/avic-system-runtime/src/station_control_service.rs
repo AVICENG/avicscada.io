@@ -777,14 +777,14 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
 /// an ACK outcome. A Worker packet never supplies the principal or lease.
 pub /// A continuation is polled only by the Station owner. It must not block;
 /// None means the Host-side operation is still in flight, not success.
-trait BacnetServerRpcContinuation: Send {
+pub(crate) trait BacnetServerRpcContinuation: Send {
     fn poll(
         &mut self,
         runtime: &mut StationRuntime,
     ) -> Option<Result<BacnetServerRpcResponse, StationDataPlaneError>>;
 }
 
-enum BacnetServerRpcDispatch {
+pub(crate) enum BacnetServerRpcDispatch {
     Complete(BacnetServerRpcResponse),
     Pending(Box<dyn BacnetServerRpcContinuation>),
 }
@@ -838,7 +838,7 @@ fn cache_completed_bacnet_server_rpc(
     }
 }
 
-trait BacnetServerRpcDispatcher: Send {
+pub(crate) trait BacnetServerRpcDispatcher: Send {
     /// Periodic Station-owner maintenance for DCC expiry and related DeviceHandler timers.
     fn tick(&mut self, _runtime: &mut StationRuntime) {}
 
