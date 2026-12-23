@@ -796,16 +796,14 @@ impl HostInstanceTable {
         device_instance: u64,
         point_ids: &[String],
     ) -> Result<Option<(String, String, String, String, String, Vec<Value>)>, &'static str> {
-        if device_instance > 4_194_302
-            || point_ids.is_empty()
-            || point_ids.len() > 128
-        {
+        if device_instance > 4_194_302 || point_ids.is_empty() || point_ids.len() > 128 {
             return Err("bacnet_poll_list_invalid");
         }
         let mut unique = std::collections::BTreeSet::new();
-        if point_ids.iter().any(|point_id| {
-            point_id.trim().is_empty() || !unique.insert(point_id.as_str())
-        }) {
+        if point_ids
+            .iter()
+            .any(|point_id| point_id.trim().is_empty() || !unique.insert(point_id.as_str()))
+        {
             return Err("bacnet_poll_list_point_identity_invalid");
         }
 
@@ -1350,10 +1348,10 @@ mod tests {
                     source_id: "source-a".into(),
                     point_bindings: point_bindings.clone(),
                     point_ids: vec![
-                    "ahu.supply_temp".into(),
-                    "ahu.schedule_day_2".into(),
-                    "ahu.schedule_array_length".into(),
-                ],
+                        "ahu.supply_temp".into(),
+                        "ahu.schedule_day_2".into(),
+                        "ahu.schedule_array_length".into(),
+                    ],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
                 },
@@ -1941,10 +1939,7 @@ mod tests {
             .unwrap();
 
         let resolved = table
-            .resolve_bacnet_poll_target(
-                1001,
-                &["ahu.supply_temp".to_owned()],
-            )
+            .resolve_bacnet_poll_target(1001, &["ahu.supply_temp".to_owned()])
             .unwrap()
             .expect("active signed BACnet target");
         assert_eq!(resolved.0, "install-a");
@@ -1983,17 +1978,14 @@ mod tests {
             .unwrap()
             .is_none());
         assert_eq!(
-            table.resolve_bacnet_poll_target(1001, &[
-                "ahu.supply_temp".to_owned(),
-                "foreign.point".to_owned()
-            ]),
+            table.resolve_bacnet_poll_target(
+                1001,
+                &["ahu.supply_temp".to_owned(), "foreign.point".to_owned()]
+            ),
             Ok(None)
         );
         assert_eq!(
-            table.resolve_bacnet_poll_target(
-                1001,
-                &["ahu.invalid_array_index".to_owned()]
-            ),
+            table.resolve_bacnet_poll_target(1001, &["ahu.invalid_array_index".to_owned()]),
             Err("bacnet_poll_manifest_array_index_invalid")
         );
     }
