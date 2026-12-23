@@ -683,14 +683,23 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_command_owner_acquire_not_configured")
     }
 
-    /// Release only the exact command that currently owns the point.
+    /// Legacy owner release is deliberately fail-closed. A command id and
+    /// audit callback are not proof that the remote BACnet slot is NULL.
     fn release_command_owner(
         &self,
         _point_id: String,
         _command_id: String,
         _audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
     ) -> Result<(), &'static str> {
-        Err("station_command_owner_release_not_configured")
+        Err("station_command_owner_readback_proof_required")
+    }
+    /// Release only with Station-fenced, independently verified Worker readback.
+    fn release_command_owner_after_readback(
+        &self,
+        _proof: crate::command_authority::BacnetOwnerReadbackProof,
+        _audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::BacnetOwnerReadbackProof) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        Err("station_command_owner_readback_release_not_configured")
     }
     /// Atomically transfer ownership from the exact current command to a new command.
     fn transfer_command_owner(
