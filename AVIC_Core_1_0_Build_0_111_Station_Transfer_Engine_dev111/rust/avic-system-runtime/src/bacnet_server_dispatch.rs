@@ -697,6 +697,7 @@ impl BacnetServerRuntimeDispatcher {
         store: Arc<Mutex<TransactionalEngineeringStore>>,
         registry: Arc<BlockTypeRegistry>,
     ) -> Self {
+        let history_store = Arc::clone(&store);
         self.with_object_lifecycle_services(
             policy,
             authorize_lifecycle,
@@ -706,6 +707,21 @@ impl BacnetServerRuntimeDispatcher {
             policy,
             authorize_create,
             |principal, request, decoded, object_id| {
+                // All BACnet Creators resolve against the same persisted Station
+                // History catalog used by the lifecycle transaction. Loading it
+                // here makes restart recovery part of CreateObject admission;
+                // a corrupt/stale catalog fails closed before any ACK is possible.
+                let _history_manager = history_store
+                    .lock()
+                    .map_err(|_| BacnetObjectCreateFailure {
+                        error: BacnetObjectLifecycleError::UnsupportedCreator,
+                        first_failed_element_number: 0,
+                    })?
+                    .load_station_history_manager(&principal.station_id)
+                    .map_err(|_| BacnetObjectCreateFailure {
+                        error: BacnetObjectLifecycleError::UnsupportedCreator,
+                        first_failed_element_number: 0,
+                    })?;
                 if !matches!(request.object_type, 6 | 15) {
                     return Err(BacnetObjectCreateFailure {
                         error: BacnetObjectLifecycleError::UnsupportedCreator,
