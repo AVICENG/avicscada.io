@@ -582,6 +582,28 @@ mod tests {
     }
 
     #[test]
+    fn rejects_entire_rpm_when_any_object_is_outside_peer_scope() {
+        let mut configured = grant();
+        configured.allowed_services = vec![BacnetServerRpcService::ReadPropertyMultiple];
+        let registry = BacnetPeerRegistry::from_grants(vec![configured]).unwrap();
+        let mut rpm = request();
+        rpm.service = BacnetServerRpcService::ReadPropertyMultiple;
+        rpm.decoded_request = json!({
+            "specifications": [
+                {"object": {"object_type": 0, "instance": 1}, "properties": [{"property_id": 85, "array_index": null}]},
+                {"object": {"object_type": 0, "instance": 2}, "properties": [{"property_id": 85, "array_index": null}]}
+            ]
+        });
+        let principal = registry.resolve_principal(&rpm, "station-a", 7, 3, 100).unwrap();
+        let objects = BacnetPeerRegistry::request_objects(&rpm).unwrap();
+        assert_eq!(objects.len(), 2);
+        assert_eq!(
+            registry.authorize_objects(&principal, &rpm, &objects, 100),
+            Err(BacnetPeerRegistryError::ObjectScopeDenied)
+        );
+    }
+
+    #[test]
     fn rejects_malformed_or_unresolved_object_payloads() {
         let mut malformed = request();
         malformed.decoded_request = json!({"object": {"object_type": 0}});
