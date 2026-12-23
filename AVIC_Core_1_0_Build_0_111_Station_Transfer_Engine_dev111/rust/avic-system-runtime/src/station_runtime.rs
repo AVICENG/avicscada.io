@@ -784,6 +784,27 @@ impl StationRuntime {
             .or_insert_with(|| NiagaraRpmCapability::new(advertised_max_apdu)))
     }
 
+    /// Merge the remote I-Am APDU ceiling reported by the active C Worker.
+    /// Never raise a ceiling already reduced by a Niagara Reject retry.
+    pub fn update_bacnet_rpm_remote_max_apdu(
+        &mut self,
+        network_number: u16,
+        device_instance: u32,
+        remote_max_apdu: u32,
+    ) -> Result<(), StationFbdError> {
+        if device_instance > 4_194_302 || !(50..=65_535).contains(&remote_max_apdu) {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        if self.state != StationRuntimeState::Running {
+            return Err(StationFbdError::InvalidRuntimeState(self.state));
+        }
+        let capability = self.bacnet_rpm_capabilities
+            .get_mut(&(network_number, device_instance))
+            .ok_or(StationFbdError::InvalidOutputBinding)?;
+        capability.max_apdu = capability.max_apdu.min(remote_max_apdu);
+        Ok(())
+    }
+
     /// Record the per-device downgrade after a BACnet Reject. This is Station
     /// Runtime state, never a Host-local cache mutation; a fresh Station start
     /// rebuilds the capability from the next BACnet discovery session.
