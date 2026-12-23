@@ -3025,7 +3025,6 @@ fn run_bacnet_point_write_command_once(
     match (&authority.owner, &admission.arbitration.owner) {
         (Some(durable), Some(arbitrated))
             if durable.point_id == point_id
-                && durable.command_id == request_id
                 && durable.command_id == arbitrated.command_id
                 && durable.principal_id == principal_id
                 && durable.principal_id == arbitrated.principal_id
