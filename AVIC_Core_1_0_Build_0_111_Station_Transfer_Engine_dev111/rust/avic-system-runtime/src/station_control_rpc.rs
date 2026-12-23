@@ -634,7 +634,7 @@ mod tests {
         let envelope = ControlEnvelope {
             message_type: ControlMessageType::StationRpcRequest,
             message_id: request.request_id,
-            correlation_id: [0; ID_BYTES],
+            correlation_id: request.request_id,
             control_revision: context.control_revision,
             sequence: request.sequence,
             deadline_monotonic_ns: request.deadline_monotonic_ns,
