@@ -1407,14 +1407,22 @@ impl BacnetServerRuntimeDispatcher {
                     5_000_000_000,
                 )
                 .ok_or_else(|| "bacnet_command_authority_point_snapshot_unavailable".to_owned())?;
-            if point.station_id != runtime.station_id()
+            // Niagara keeps the exported Server Object identity separate from
+            // the linked Station Point's BacnetProxyExt target. The incoming
+            // object_id selects the export binding above; the signed ProxyExt
+            // selects the physical BACnet device/object/property dispatched by
+            // the Host point-write pipeline. Never compare the export object's
+            // instance/type to the downstream controller address.
+            if property_id != 85
+                || point.station_id != runtime.station_id()
                 || point.generation != runtime.generation()
                 || point.point_id != exported.point.point_id
+                || point.proxy.property_id != 85
                 || !point.matches_bacnet_target(
                     u64::from(point.proxy.device_instance),
-                    u64::from(object_id.object_type),
-                    u64::from(object_id.instance),
-                    u64::from(property_id),
+                    u64::from(point.proxy.object_type),
+                    u64::from(point.proxy.object_instance),
+                    u64::from(point.proxy.property_id),
                     u64::from(priority),
                 )
                 || !point.contract.writable
