@@ -284,7 +284,7 @@ impl HostControlRuntime {
                                     continue;
                                 }
                                 if let Some(deps) = provisioning_deps.as_ref() {
-                                    if crate::host_control::fence_worker_data_plane(deps, &event.worker_id).is_err() {
+                                    if crate::host_control::fence_watchdog_worker_data_plane(deps, instance_table, &event).is_err() {
                                         eprintln!("AVIC Runtime Host could not fence endpoint/session after watchdog event: worker_id={}", event.worker_id);
                                         if let Some(signal) = shutdown_signal.as_ref() {
                                             signal.store(true, Ordering::Release);
@@ -458,14 +458,32 @@ fn run_dispatcher_with_watchdog<F>(
         let mut endpoint_fence_failure = None;
         if let Some(deps) = provisioning_deps.as_ref() {
             for event in &watchdog_events {
-                if event.action == crate::WatchdogAction::HeartbeatSent
-                    || event.action == crate::WatchdogAction::ProcessSpawned
-                    || pending_starts.contains_key(&event.worker_id)
-                {
+                if event.action == crate::WatchdogAction::HeartbeatSent {
+                    continue;
+                }
+                if event.action == crate::WatchdogAction::ProcessSpawned {
+                    // A watchdog restart is a new process incarnation. It may
+                    // not inherit the previous Station session/epoch; only a
+                    // fresh staged Start transaction can bind and arm it.
+                    if !pending_starts.contains_key(&event.worker_id)
+                        && instance_table
+                            .active_runtime_sessions()
+                            .iter()
+                            .any(|session| session.worker_id == event.worker_id)
+                    {
+                        endpoint_fence_failure = Some((
+                            event.worker_id.clone(),
+                            "worker_restart_requires_new_station_session",
+                        ));
+                        break;
+                    }
+                    continue;
+                }
+                if pending_starts.contains_key(&event.worker_id) {
                     continue;
                 }
                 if let Err(error) =
-                    crate::host_control::fence_worker_data_plane(deps, &event.worker_id)
+                    crate::host_control::fence_watchdog_worker_data_plane(deps, instance_table, event)
                 {
                     endpoint_fence_failure = Some((event.worker_id.clone(), error));
                     break;
