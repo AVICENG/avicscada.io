@@ -69,6 +69,7 @@ pub enum StationRuntimeBootstrapError {
     DuplicateWorker,
     DuplicateDriverInstance,
     DuplicateManifest,
+    ArtifactPointBindingUnresolved(String),
     DeploymentSignatureInvalid,
     ManifestResolveFailed(&'static str),
     ManifestSet(StationManifestSetError),
@@ -151,6 +152,17 @@ impl StationRuntimeBootstrap {
             manifests
                 .register_verified_manifest(&resolved)
                 .map_err(StationRuntimeBootstrapError::ManifestSet)?;
+        }
+
+        // Re-check the Artifact's point bindings at the receiving Station.
+        // Envelope creation validates these too, but the Station is a separate
+        // trust boundary and must not rely on the sender having run that path.
+        for binding in &payload.station_artifact.payload.bindings {
+            if manifests.point_source(&binding.point_id).is_none() {
+                return Err(StationRuntimeBootstrapError::ArtifactPointBindingUnresolved(
+                    binding.point_id.clone(),
+                ));
+            }
         }
 
         manifests
