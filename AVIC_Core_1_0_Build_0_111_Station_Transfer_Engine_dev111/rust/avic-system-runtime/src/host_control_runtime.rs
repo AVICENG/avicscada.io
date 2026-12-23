@@ -119,11 +119,9 @@ impl HostControlRequestClient for HostControlClient {
 }
 
 impl HostControlClient {
-    /// Submit one bounded JSON request without waiting for queue capacity.
-    /// The caller receives a one-shot response channel on success.
     /// Accept one bounded request and return a one-shot completion handle.
-    /// This is the preferred API when the caller must release an owner thread
-    /// before Host execution can call back into that owner.
+    /// Submission never waits for queue capacity. Callers on an owner thread
+    /// must return to their event loop before waiting for this completion.
     pub fn submit_pending(
         &self,
         body: Vec<u8>,
@@ -1192,6 +1190,15 @@ mod tests {
         let response: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(response["ok"], true);
         runtime.shutdown().unwrap();
+    }
+
+    #[test]
+    fn pending_wait_enforces_deadline_without_fabricating_a_result() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let pending = HostControlPendingRequest { receiver };
+        let error = pending.wait(Duration::from_millis(1)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        drop(sender);
     }
 
     #[test]
