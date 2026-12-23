@@ -172,6 +172,18 @@ mod tests {
     }
 
     #[test]
+    fn operator_relinquish_source_does_not_enable_new_writes() {
+        let mut registry = StationCommandSourceRegistry::new(7, 3).unwrap();
+        registry.register_source(StationCommandSource::Operator, "*".into()).unwrap();
+        assert!(registry.has_source(StationCommandSource::Operator));
+        assert!(!registry.ready());
+        assert_eq!(
+            registry.priority_for(StationCommandSource::Operator, "operator-42"),
+            Ok(CommandPriority::Operator)
+        );
+    }
+
+    #[test]
     fn typed_priorities_are_resolved_only_for_registered_source_classes() {
         let registry = registry();
         assert_eq!(registry.priority_for(StationCommandSource::Fbd, "fbd-scheduler"), Ok(CommandPriority::Fbd));
