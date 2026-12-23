@@ -456,5 +456,13 @@ fn expired_or_disjoint_leases_do_not_block_new_grants() {
  third.lease_id="l3".into();
  third.point_scope=["pt1".to_owned()].into_iter().collect();
  s.grant(third,3, |_|Ok(())).unwrap();
+ let mut disjoint_operation=lease(epoch);
+ disjoint_operation.lease_id="l4".into();
+ disjoint_operation.point_scope=["pt1".to_owned()].into_iter().collect();
+ disjoint_operation.operations=["relinquish".to_owned()].into_iter().collect();
+ disjoint_operation.allowed_bacnet_priorities.clear();
+ s.grant(disjoint_operation,4, |_|Ok(())).unwrap();
+ assert!(s.admission_snapshot_for_principal("p1","pt1","write",4).lease.is_some());
+ assert!(s.admission_snapshot_for_principal("p1","pt1","relinquish",4).lease.is_some());
 }
 }
