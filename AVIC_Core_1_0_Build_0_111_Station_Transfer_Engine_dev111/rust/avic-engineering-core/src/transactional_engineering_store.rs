@@ -1786,6 +1786,50 @@ impl TransactionalEngineeringStore {
                 "BACnet Server Device instance cannot change during WriteProperty".into(),
             ));
         }
+        let record = BacnetServerWriteAuditRecord {
+            request_id: request_id.to_owned(),
+            principal_id: principal_id.to_owned(),
+            station_id: station_id.to_owned(),
+            station_generation: expected_station_generation,
+            lease_epoch,
+            peer_id: peer_id.to_owned(),
+            point_id: event.point_id.clone(),
+            object: event.object,
+            property_id: event.property_id,
+            priority: event.priority.0,
+            requested_value: event.requested_value.clone(),
+            previous_value: event.previous_value.clone(),
+            resulting_value: event.resulting_value.clone(),
+            resulting_revision: event.resulting_revision,
+            outcome: "committed".to_owned(),
+        };
+        let audit_id = format!("bacnet-server-write-audit.{}", hex_id(station_id));
+        let mut audit: Vec<BacnetServerWriteAuditRecord> = current
+            .resources
+            .get(&audit_id)
+            .map(|resource| {
+                serde_json::from_slice(&resource.bytes).map_err(|error| {
+                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                })
+            })
+            .transpose()?
+            .unwrap_or_default();
+        if let Some(existing) = audit.iter().find(|item| item.request_id == request_id) {
+            if existing == &record && previous == *candidate {
+                return self
+                    .inner
+                    .load_transaction(&current.transaction_id)
+                    .map_err(EngineeringSnapshotStoreError::Transaction);
+            }
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server WriteProperty request ID was already used for another operation".into(),
+            ));
+        }
+        if audit.len() >= 100_000 {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server write audit capacity reached".into(),
+            ));
+        }
         let previous_object = previous.export_table.get(event.object).map_err(|error| {
             EngineeringSnapshotStoreError::InvalidSnapshot(format!(
                 "BACnet Server write target is not exported: {error:?}"
@@ -1796,10 +1840,18 @@ impl TransactionalEngineeringStore {
                 "BACnet Server write candidate lost its export target: {error:?}"
             ))
         })?;
+        let priority_slot = usize::from(event.priority.0 - 1);
+        let another_priority_slot_changed = previous_object
+            .priority_array
+            .iter()
+            .zip(candidate_object.priority_array.iter())
+            .enumerate()
+            .any(|(index, (previous, next))| index != priority_slot && previous != next);
         if previous_object.point.station_id != station_id
             || previous_object.point.point_id != event.point_id
             || previous_object.point.generation > expected_station_generation
             || candidate_object.point != previous_object.point
+            || another_priority_slot_changed
             || previous_object.present_value != event.previous_value
             || candidate_object.present_value != event.resulting_value
             || candidate_object.value_revision != event.resulting_revision
@@ -1849,50 +1901,6 @@ impl TransactionalEngineeringStore {
             ));
         }
 
-        let record = BacnetServerWriteAuditRecord {
-            request_id: request_id.to_owned(),
-            principal_id: principal_id.to_owned(),
-            station_id: station_id.to_owned(),
-            station_generation: expected_station_generation,
-            lease_epoch,
-            peer_id: peer_id.to_owned(),
-            point_id: event.point_id.clone(),
-            object: event.object,
-            property_id: event.property_id,
-            priority: event.priority.0,
-            requested_value: event.requested_value.clone(),
-            previous_value: event.previous_value.clone(),
-            resulting_value: event.resulting_value.clone(),
-            resulting_revision: event.resulting_revision,
-            outcome: "committed".to_owned(),
-        };
-        let audit_id = format!("bacnet-server-write-audit.{}", hex_id(station_id));
-        let mut audit: Vec<BacnetServerWriteAuditRecord> = current
-            .resources
-            .get(&audit_id)
-            .map(|resource| {
-                serde_json::from_slice(&resource.bytes).map_err(|error| {
-                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-                })
-            })
-            .transpose()?
-            .unwrap_or_default();
-        if let Some(existing) = audit.iter().find(|item| item.request_id == request_id) {
-            if existing == &record && previous == *candidate {
-                return self
-                    .inner
-                    .load_transaction(&current.transaction_id)
-                    .map_err(EngineeringSnapshotStoreError::Transaction);
-            }
-            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server WriteProperty request ID was already used for another operation".into(),
-            ));
-        }
-        if audit.len() >= 100_000 {
-            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server write audit capacity reached".into(),
-            ));
-        }
         audit.push(record);
 
         let next_projection_revision = previous_resource.revision.checked_add(1).ok_or_else(|| {
