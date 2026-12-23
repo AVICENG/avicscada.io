@@ -2271,8 +2271,7 @@ impl StationRuntime {
             .checked_mul(1_000_000)
             .ok_or(PointPublishError::StartupReadinessRejected)?;
         if received_monotonic_ns == 0
-            || received_monotonic_ns
-                > now_monotonic_ns.saturating_add(999_999)
+            || received_monotonic_ns > now_monotonic_ns.saturating_add(999_999)
         {
             return Err(PointPublishError::StartupReadinessRejected);
         }
@@ -4332,7 +4331,15 @@ mod tests {
         good.value = Value::Bool(true);
         good.source_timestamp_ns = Some(900);
         runtime
-            .publish_point_from_binding("session-fbd", "worker-a", 7, 101, 101_000_000, "field.binary", good)
+            .publish_point_from_binding(
+                "session-fbd",
+                "worker-a",
+                7,
+                101,
+                101_000_000,
+                "field.binary",
+                good,
+            )
             .unwrap();
         assert_eq!(
             runtime.point_receive_monotonic_ns.get("field.binary"),
@@ -4359,7 +4366,15 @@ mod tests {
         lost.value = Value::Null;
         lost.quality = PointQuality::CommLost;
         runtime
-            .publish_point_from_binding("session-fbd", "worker-a", 7, 102, 102_000_000, "field.binary", lost)
+            .publish_point_from_binding(
+                "session-fbd",
+                "worker-a",
+                7,
+                102,
+                102_000_000,
+                "field.binary",
+                lost,
+            )
             .unwrap();
         runtime.execute_fbd_tick(1_100).unwrap();
         let output = runtime.point_snapshot("logic.inverted").unwrap();
@@ -4465,7 +4480,15 @@ mod tests {
             Err(PointPublishError::SessionNotAdmitted)
         );
         runtime
-            .publish_point_from_binding("session-7", "worker-a", 7, 101, 101_000_000, "space.temp", point(42, 1))
+            .publish_point_from_binding(
+                "session-7",
+                "worker-a",
+                7,
+                101,
+                101_000_000,
+                "space.temp",
+                point(42, 1),
+            )
             .unwrap();
         assert_eq!(runtime.point_snapshot("space.temp").unwrap().generation, 42);
     }
