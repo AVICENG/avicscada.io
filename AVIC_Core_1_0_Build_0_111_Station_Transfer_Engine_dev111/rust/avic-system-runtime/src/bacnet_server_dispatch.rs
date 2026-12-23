@@ -718,7 +718,7 @@ impl BacnetServerRuntimeDispatcher {
                         || value.values.len() != 1
                     {
                         return Err(BacnetObjectCreateFailure {
-                            error: BacnetObjectLifecycleError::InvalidInitialValue,
+                            error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
                             first_failed_element_number: (index + 1) as u32,
                         });
                     }
@@ -727,7 +727,7 @@ impl BacnetServerRuntimeDispatcher {
                         bytes,
                     } = &value.values[0] else {
                         return Err(BacnetObjectCreateFailure {
-                            error: BacnetObjectLifecycleError::InvalidInitialValue,
+                            error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
                             first_failed_element_number: (index + 1) as u32,
                         });
                     };
@@ -735,25 +735,25 @@ impl BacnetServerRuntimeDispatcher {
                         0 if bytes.is_ascii() => std::str::from_utf8(bytes)
                             .map(str::to_owned)
                             .map_err(|_| BacnetObjectCreateFailure {
-                                error: BacnetObjectLifecycleError::InvalidInitialValue,
+                                error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
                                 first_failed_element_number: (index + 1) as u32,
                             })?,
                         5 => String::from_utf8(bytes.clone()).map_err(|_| {
                             BacnetObjectCreateFailure {
-                                error: BacnetObjectLifecycleError::InvalidInitialValue,
+                                error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
                                 first_failed_element_number: (index + 1) as u32,
                             }
                         })?,
                         _ => {
                             return Err(BacnetObjectCreateFailure {
-                                error: BacnetObjectLifecycleError::InvalidInitialValue,
+                                error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
                                 first_failed_element_number: (index + 1) as u32,
                             });
                         }
                     };
                     if decoded_text.trim().is_empty() && value.property_id == 77 {
                         return Err(BacnetObjectCreateFailure {
-                            error: BacnetObjectLifecycleError::InvalidInitialValue,
+                            error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
                             first_failed_element_number: (index + 1) as u32,
                         });
                     }
