@@ -154,8 +154,13 @@ mod tests {
                 2,
             )
         };
+        let identity = make(&"a".repeat(64), "station-a");
+        assert_eq!(
+            identity.worker_point_allowlist("bacnet-1"),
+            Some(("source-a", points.as_slice()))
+        );
         assert_ne!(
-            make(&"a".repeat(64), "station-a"),
+            identity,
             make(&"b".repeat(64), "station-a")
         );
         assert_ne!(
