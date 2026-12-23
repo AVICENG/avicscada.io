@@ -1117,6 +1117,11 @@ impl TransactionalEngineeringStore {
                             device_id: server_device_id.clone(),
                             device_instance: candidate.device_instance,
                             object_instance: event.object.instance,
+                            description: descriptor.description.clone(),
+                            priorities: descriptor.priorities,
+                            ack_required_mask: descriptor.ack_required_mask,
+                            recipients: descriptor.recipients.clone(),
+                            folder_id: descriptor.folder_id.clone(),
                             descriptor: payload,
                         }
                     );
@@ -1216,6 +1221,17 @@ impl TransactionalEngineeringStore {
                             device_instance: candidate.device_instance,
                             object_instance: event.object.instance,
                             notification_class_instance: descriptor.notification_class.instance,
+                            description: descriptor.description.clone(),
+                            monitored_object: descriptor.monitored_object,
+                            monitored_property: descriptor.monitored_property,
+                            event_type: descriptor.event_type,
+                            event_parameters: serde_json::to_value(&descriptor.event_parameters)
+                                .map_err(|error| {
+                                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                                })?,
+                            notify_type: descriptor.notify_type,
+                            event_enable_mask: descriptor.event_enable_mask,
+                            folder_id: descriptor.folder_id.clone(),
                             descriptor: payload,
                         }
                     );
@@ -1297,6 +1313,14 @@ impl TransactionalEngineeringStore {
                         device_id: server_device_id.clone(),
                         device_instance: candidate.device_instance,
                         object_instance: event.object.instance,
+                        description: descriptor.description.clone(),
+                        log_kind: descriptor.log_kind,
+                        record_mode: descriptor.record_mode,
+                        histories: descriptor.histories.clone(),
+                        buffer_size: descriptor.buffer_size,
+                        stop_when_full: descriptor.stop_when_full,
+                        enable: descriptor.enable,
+                        folder_id: descriptor.folder_id.clone(),
                         descriptor: payload,
                     });
                 }
