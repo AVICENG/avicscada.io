@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "bacnet_server_object_service.h"
 
 #include <stdio.h>
@@ -291,9 +292,13 @@ static void handler_write_property_rust(
         "object_type", (int)decoded.object_type,
         "instance", (json_int_t)decoded.object_instance);
     payload = json_object();
-    if (!value || !object || !payload
-        || json_object_set_new(payload, "object", object) != 0) {
-        object = NULL;
+    if (!value || !object || !payload) {
+        response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
+            ABORT_REASON_OTHER, true);
+        goto send;
+    }
+    if (json_object_set_new(payload, "object", object) != 0) {
+        object = NULL; /* json_object_set_new consumes the value on failure too */
         response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
             ABORT_REASON_OTHER, true);
         goto send;
