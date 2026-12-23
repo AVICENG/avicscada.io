@@ -394,7 +394,11 @@ impl SignedDriverAdmissionAuthority {
         &self.release_id
     }
 
-    fn approve_exact(
+    /// Re-evaluate a bounded remote registration request against this Station's
+    /// already-verified, service-pinned signed release catalog. This method
+    /// creates the unforgeable approval locally; callers must bind worker_id
+    /// to the authenticated session before invoking it.
+    pub fn approve_station_request(
         &self,
         worker_id: &str,
         profile_id: &str,
@@ -431,7 +435,7 @@ impl crate::host_control::DriverAdmissionAuthority for SignedDriverAdmissionAuth
         prepared: &crate::worker_registry::PreparedWorkerInstance,
         protocol: &DriverProtocol,
     ) -> Result<DriverAdmissionApproval, &'static str> {
-        self.approve_exact(
+        self.approve_station_request(
             &prepared.spec.id,
             &prepared.profile_id,
             protocol,
@@ -563,7 +567,7 @@ mod signed_admission_tests {
         .unwrap();
 
         let approval = authority
-            .approve_exact(
+            .approve_station_request(
                 "modbus-worker-a",
                 "modbus-tcp-v1",
                 &DriverProtocol::ModbusTcp,
@@ -573,7 +577,7 @@ mod signed_admission_tests {
         assert_eq!(approval.worker_id(), "modbus-worker-a");
 
         assert_eq!(
-            authority.approve_exact(
+            authority.approve_station_request(
                 "other-worker",
                 "modbus-tcp-v1",
                 &DriverProtocol::ModbusTcp,
@@ -582,7 +586,7 @@ mod signed_admission_tests {
             Err("admission_worker_not_in_signed_release")
         );
         assert_eq!(
-            authority.approve_exact(
+            authority.approve_station_request(
                 "modbus-worker-a",
                 "modbus-tcp-v1",
                 &DriverProtocol::ModbusRtu,
@@ -591,7 +595,7 @@ mod signed_admission_tests {
             Err("admission_release_scope_mismatch")
         );
         assert_eq!(
-            authority.approve_exact(
+            authority.approve_station_request(
                 "modbus-worker-a",
                 "modbus-tcp-v1",
                 &DriverProtocol::ModbusTcp,
