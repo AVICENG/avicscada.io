@@ -71,7 +71,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         &args[1],
         &args[5],
     );
-    password.fill('\\0');
+    password.fill('\0');
     let user = provisioned?;
     println!(
         "Provisioned first system administrator '{}' for installation '{}'.",
