@@ -217,6 +217,13 @@ enum Command {
         event_id: u64,
         response: SyncSender<Result<(), StationDataPlaneError>>,
     },
+    UnregisterPointPublicationConsumer {
+        consumer_id: String,
+        response: SyncSender<Result<bool, StationDataPlaneError>>,
+    },
+    ListPointPublicationConsumers {
+        response: SyncSender<Vec<(String, u64)>>,
+    },
     QueueBacnetPollNow {
         list: NiagaraPollList,
         response: SyncSender<Result<(), crate::station_runtime::StationFbdError>>,
@@ -1303,6 +1310,34 @@ impl StationRuntimeControlClient {
         response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
+    pub fn unregister_point_publication_consumer(
+        &self,
+        consumer_id: String,
+        timeout: Duration,
+    ) -> Result<bool, StationDataPlaneError> {
+        if consumer_id.trim().is_empty() || consumer_id.len() > 256 || timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::UnregisterPointPublicationConsumer {
+            consumer_id,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+    }
+
+    pub fn point_publication_consumers(
+        &self,
+        timeout: Duration,
+    ) -> Result<Vec<(String, u64)>, StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::ListPointPublicationConsumers { response: response_tx })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
+    }
+
     /// Read one bounded page across multiple owner-consistent batches.
     ///
     /// Each individual owner turn is capped at MAX_POINT_SNAPSHOT_BATCH.
@@ -1920,6 +1955,14 @@ fn run_owner(
                 let result = runtime.acknowledge_point_publications(&consumer_id, event_id)
                     .map_err(|error| StationDataPlaneError::PublicationAck(format!("{error:?}")));
                 let _ = response.send(result);
+            }
+            Command::UnregisterPointPublicationConsumer { consumer_id, response } => {
+                let result = runtime.unregister_point_publication_consumer(&consumer_id)
+                    .map_err(|error| StationDataPlaneError::PublicationAck(format!("{error:?}")));
+                let _ = response.send(result);
+            }
+            Command::ListPointPublicationConsumers { response } => {
+                let _ = response.send(runtime.point_publication_consumers());
             }
             Command::Reserve {
                 frame,
