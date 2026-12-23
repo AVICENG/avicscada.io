@@ -748,13 +748,30 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_poll_timing_not_implemented")
     }
 
-    fn bacnet_rpm_capability(&self, _network_number: u16, _device_instance: u32, _advertised_max_apdu: u32) -> Result<NiagaraRpmCapability, &'static str> {
+    fn bacnet_rpm_capability(
+        &self,
+        _network_number: u16,
+        _device_instance: u32,
+        _advertised_max_apdu: u32,
+    ) -> Result<NiagaraRpmCapability, &'static str> {
         Err("station_runtime_bacnet_rpm_capability_not_implemented")
     }
-    fn update_bacnet_rpm_remote_max_apdu(&self, _network_number: u16, _device_instance: u32, _remote_max_apdu: u32) -> Result<(), &'static str> {
+
+    fn update_bacnet_rpm_remote_max_apdu(
+        &self,
+        _network_number: u16,
+        _device_instance: u32,
+        _remote_max_apdu: u32,
+    ) -> Result<(), &'static str> {
         Err("station_runtime_bacnet_rpm_remote_apdu_not_implemented")
     }
-    fn record_bacnet_rpm_reject(&self, _network_number: u16, _device_instance: u32, _reject: NiagaraRpmReject) -> Result<NiagaraRpmRecovery, &'static str> {
+
+    fn record_bacnet_rpm_reject(
+        &self,
+        _network_number: u16,
+        _device_instance: u32,
+        _reject: NiagaraRpmReject,
+    ) -> Result<NiagaraRpmRecovery, &'static str> {
         Err("station_runtime_bacnet_rpm_reject_not_implemented")
     }
 
@@ -4454,10 +4471,15 @@ pub(crate) fn dispatch_bacnet_poll_list(
     // The device capability is Station-owned and survives Worker replacement.
     // The C stack still owns the live I-Am source/APDU negotiation; 1476 here
     // is only the bounded initial ceiling used by the Station capability record.
-    let capability = runtime.bacnet_rpm_capability(list.network_number, list.device_instance, 1_476)?;
+    let capability =
+        runtime.bacnet_rpm_capability(list.network_number, list.device_instance, 1_476)?;
     let first = run_bacnet_poll_batch(
         supervisor, table, &installation_id, &project_id, &station_id,
-        &driver_instance_id, list.device_instance, &items, capability.enabled, capability.max_apdu,
+        &driver_instance_id,
+        list.device_instance,
+        &items,
+        capability.enabled,
+        capability.max_apdu,
     )?;
     let remote_max_apdu = first.get("remote_max_apdu")
         .or_else(|| first.get("batch_error").and_then(|error| error.get("remote_max_apdu")))
@@ -4473,13 +4495,26 @@ pub(crate) fn dispatch_bacnet_poll_list(
             list.network_number, list.device_instance, NiagaraRpmReject::UnrecognizedService,
         )?;
         run_bacnet_poll_batch(
-            supervisor, table, &installation_id, &project_id, &station_id,
-            &driver_instance_id, list.device_instance, &items, false, capability.max_apdu,
+            supervisor,
+            table,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_instance_id,
+            list.device_instance,
+            &items,
+            false,
+            capability.max_apdu,
         )?
-    } else if capability.enabled && first.get("batch_error").and_then(Value::as_object).is_some_and(|error| {
-        error.get("code").and_then(Value::as_str) == Some("BACNET_REJECT")
-            && error.get("reject_reason").and_then(Value::as_u64) == Some(1)
-    }) {
+    } else if capability.enabled
+        && first
+            .get("batch_error")
+            .and_then(Value::as_object)
+            .is_some_and(|error| {
+                error.get("code").and_then(Value::as_str) == Some("BACNET_REJECT")
+                    && error.get("reject_reason").and_then(Value::as_u64) == Some(1)
+            })
+    {
         // Niagara BBacnetPoll starts splitting after the first failed batch.
         // Keep the downgrade per Device in Station and retry smaller lists;
         // never discard the original scheduler obligation on a partial failure.
@@ -4488,8 +4523,16 @@ pub(crate) fn dispatch_bacnet_poll_list(
         )?;
         if recovery == NiagaraRpmRecovery::UseReadPropertyFallback {
             run_bacnet_poll_batch(
-                supervisor, table, &installation_id, &project_id, &station_id,
-                &driver_instance_id, list.device_instance, &items, false, capability.max_apdu,
+                supervisor,
+                table,
+                &installation_id,
+                &project_id,
+                &station_id,
+                &driver_instance_id,
+                list.device_instance,
+                &items,
+                false,
+                capability.max_apdu,
             )?
         } else if let Some((left, right)) =
             niagara_split_failed_poll_list(list, 1, 0)
@@ -4505,8 +4548,14 @@ pub(crate) fn dispatch_bacnet_poll_list(
             serde_json::json!({
                 "device_instance": list.device_instance,
                 "item_count": rows.len(),
-                "used_rpm": left_result.get("used_rpm").and_then(Value::as_bool).unwrap_or(false)
-                    || right_result.get("used_rpm").and_then(Value::as_bool).unwrap_or(false),
+                "used_rpm": left_result
+                    .get("used_rpm")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    || right_result
+                        .get("used_rpm")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                 "items": rows
             })
         } else {
