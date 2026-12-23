@@ -102,7 +102,7 @@ pub struct StationControlRuntimeIdentity {
     pub readiness: String,
 }
 
-/// Dispatch the first read-only RPC operation after the UDS handshake.
+/// Dispatch bounded Station RPC operations after the UDS mutual handshake.
 ///
 /// The caller MUST pass the immutable SessionContext from the just-authenticated
 /// handshake, not values copied from the RPC body. Generation and epoch are
@@ -126,6 +126,33 @@ pub fn dispatch_authenticated_read_only(
 
     let remaining = Duration::from_nanos(request.deadline_monotonic_ns - now_monotonic_ns);
     let result = match request.operation {
+        StationControlRpcOperation::RecordBacnetPollDuration => {
+            let measurement: StationControlRecordPollDuration =
+                serde_json::from_slice(&request.body)
+                    .map_err(|_| invalid_data("invalid BACnet poll duration DTO"))?;
+            if measurement.duration_ms > 600_000 {
+                return Err(invalid_data("BACnet poll duration exceeds its bound"));
+            }
+            let frequency = match measurement.frequency.as_str() {
+                "fast" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Fast,
+                "normal" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Normal,
+                "slow" => avic_engineering_core::bacnet_manager_contract::NiagaraPollFrequency::Slow,
+                _ => return Err(invalid_data("invalid BACnet poll frequency")),
+            };
+            client.record_bacnet_poll_duration(frequency, measurement.duration_ms, remaining)
+                .map_err(|_| io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime rejected BACnet poll timing",
+                ))?;
+            StationControlRpcResponse {
+                version: STATION_CONTROL_RPC_VERSION,
+                request_id: request.request_id,
+                sequence: request.sequence,
+                status: StationControlRpcStatus::Ok,
+                error_code: None,
+                body: Vec::new(),
+            }
+        }
         StationControlRpcOperation::RuntimeIdentity => {
             if !request.body.is_empty() {
                 return Err(invalid_data("RuntimeIdentity RPC does not accept a request body"));
