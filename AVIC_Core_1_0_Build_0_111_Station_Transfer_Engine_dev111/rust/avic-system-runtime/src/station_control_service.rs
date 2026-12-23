@@ -436,10 +436,11 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
     fn station_command_arbitration_snapshot(
         &self,
         point_id: &str,
+        operation: &str,
         now_ns: u64,
     ) -> Result<crate::command_admission::ArbitrationSnapshot, &'static str> {
         self.client
-            .station_command_arbitration_snapshot(point_id.to_owned(), now_ns, self.timeout)
+            .station_command_arbitration_snapshot(point_id.to_owned(), operation.to_owned(), now_ns, self.timeout)
             .map_err(|_| "station_runtime_command_arbitration_snapshot_failed")
     }
 
