@@ -74,6 +74,17 @@ type PrincipalResolver = Box<
 >;
 type PeerAuthorizer =
     Box<dyn FnMut(&BacnetWritePrincipal, &BacnetServerRpcRequest) -> Result<(), String> + Send>;
+/// Optional second-stage authorizer receives the live Supervisor binding so
+/// peer grants can re-check Worker lease, Station generation and fencing epoch
+/// at the point of dispatch rather than trusting a resolved principal.
+type BindingPeerAuthorizer = Box<
+    dyn FnMut(
+            &BacnetWritePrincipal,
+            &BacnetServerRpcRequest,
+            &TrustedWorkerIngressBinding,
+        ) -> Result<(), String>
+        + Send,
+>;
 type WriteAuthorizer =
     Box<dyn FnMut(&BacnetWriteAuthorizationRequest) -> Result<(), String> + Send>;
 type DurableModelAuditCommit =
@@ -376,6 +387,7 @@ pub struct BacnetServerRuntimeDispatcher {
     device: BacnetServerDevice,
     resolve_principal: PrincipalResolver,
     authorize_peer: PeerAuthorizer,
+    authorize_peer_with_binding: Option<BindingPeerAuthorizer>,
     authorize_write: WriteAuthorizer,
     durable_commit: DurableModelAuditCommit,
     point_write_dispatcher: Option<PointWriteDispatcher>,
@@ -423,6 +435,7 @@ impl BacnetServerRuntimeDispatcher {
             device,
             resolve_principal: Box::new(resolve_principal),
             authorize_peer: Box::new(authorize_peer),
+            authorize_peer_with_binding: None,
             authorize_write: Box::new(authorize_write),
             durable_commit: Box::new(durable_commit),
             point_write_dispatcher: None,
@@ -439,6 +452,24 @@ impl BacnetServerRuntimeDispatcher {
             authorize_object_create: None,
             object_create_manager: None,
         }
+    }
+
+    /// Add a binding-aware peer authorization stage. This is intended for
+    /// Station peer registries: it must re-check the live Worker lease and
+    /// exact Station generation/epoch for every APDU. The legacy authorizer
+    /// remains in place and both stages must succeed.
+    pub fn with_binding_peer_authorizer<Authorize>(mut self, authorize: Authorize) -> Self
+    where
+        Authorize: FnMut(
+                &BacnetWritePrincipal,
+                &BacnetServerRpcRequest,
+                &TrustedWorkerIngressBinding,
+            ) -> Result<(), String>
+            + Send
+            + 'static,
+    {
+        self.authorize_peer_with_binding = Some(Box::new(authorize));
+        self
     }
 
     pub fn device(&self) -> &BacnetServerDevice {
@@ -1209,6 +1240,14 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             _ => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
         };
         if (self.authorize_peer)(&principal, request).is_err() {
+            return response(BacnetServerRpcOutcome::Error {
+                error_class: 2,
+                error_code: 40,
+            });
+        }
+        if self.authorize_peer_with_binding.as_mut().is_some_and(|authorize| {
+            authorize(&principal, request, binding).is_err()
+        }) {
             return response(BacnetServerRpcOutcome::Error {
                 error_class: 2,
                 error_code: 40,
