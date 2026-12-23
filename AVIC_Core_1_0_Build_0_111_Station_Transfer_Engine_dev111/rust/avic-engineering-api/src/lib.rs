@@ -57,13 +57,15 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
+#[cfg(not(windows))]
+use std::{fs::File, io::{Seek, SeekFrom, Write}};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File, OpenOptions},
-    io::{self, Read, Seek, SeekFrom, Write},
+    fs::{self, OpenOptions},
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::{Arc, RwLock},
     time::Duration,
@@ -3608,8 +3610,10 @@ async fn discover_bacnet_point_array_elements(
     }
 }
 
+#[cfg(not(windows))]
 const STATION_HISTORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const STATION_HISTORY_MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+#[cfg(not(windows))]
 const STATION_HISTORY_MAX_RECORD_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -3639,6 +3643,7 @@ struct StationHistorySampleEnvelope {
     sha256: String,
 }
 
+#[cfg(not(windows))]
 struct StationHistorySampleWriter {
     file: File,
     identity: (String, String, String, String, String),
@@ -3646,6 +3651,7 @@ struct StationHistorySampleWriter {
     file_bytes: u64,
 }
 
+#[cfg(not(windows))]
 impl StationHistorySampleWriter {
     fn open(path: &Path, identity: (String, String, String, String, String)) -> io::Result<Self> {
         let parent = path.parent().ok_or_else(|| {
@@ -3665,6 +3671,12 @@ impl StationHistorySampleWriter {
         #[cfg(unix)]
         {
             use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            if parent_meta.uid() != unsafe { libc::geteuid() } {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station History directory must be owned by the AVIC service account",
+                ));
+            }
             if parent_meta.mode() & 0o077 != 0 {
                 fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
             }
@@ -3682,9 +3694,23 @@ impl StationHistorySampleWriter {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
         }
         let mut file = options.open(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let metadata = file.metadata()?;
+            if metadata.uid() != unsafe { libc::geteuid() } {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station History archive must be owned by the AVIC service account",
+                ));
+            }
+            if metadata.mode() & 0o077 != 0 {
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            }
+        }
         file.lock_exclusive()?;
         let file_bytes = file.metadata()?.len();
         if file_bytes > STATION_HISTORY_MAX_FILE_BYTES {
@@ -3821,6 +3847,7 @@ fn station_history_archive_path(root: &Path, key: &RuntimeStationKey, history_id
     ))
 }
 
+#[cfg(not(windows))]
 fn start_station_history_collector(
     state: ApiState,
     store: TransactionalEngineeringStore,
@@ -3947,6 +3974,14 @@ fn start_station_history_collector(
     });
 }
 
+#[cfg(windows)]
+fn start_station_history_collector(
+    _state: ApiState,
+    _store: TransactionalEngineeringStore,
+    _key: RuntimeStationKey,
+    _history_id: String,
+    _archive_path: PathBuf,
+) {}
 async fn create_station_history(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
@@ -4029,7 +4064,7 @@ async fn create_station_history(
                 "history": descriptor,
                 "transaction_id": generation,
                 "persisted": true,
-                "runtime_collection": "scheduled"
+                "runtime_collection": if cfg!(windows) { "platform_disabled" } else { "scheduled" }
             })))
         }
         Ok(Ok(Err(error))) => Err(error),
