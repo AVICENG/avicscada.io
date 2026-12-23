@@ -470,11 +470,6 @@ fn connection_worker(
 /// lifetime of the Supervisor process; session key material never leaves the
 /// zeroizing handshake object and is used only to authenticate this frame.
 #[cfg(target_os = "linux")]
-/// Perform one authenticated read-only Station Runtime identity RPC over
-/// the existing UDS/AVCS channel. The caller owns the replay guard for the
-/// lifetime of the Supervisor process; session key material never leaves the
-/// zeroizing handshake object and is used only to authenticate this frame.
-#[cfg(target_os = "linux")]
 pub fn call_station_runtime_identity_uds(
     socket_path: &std::path::Path,
     key_id: &str,
@@ -559,10 +554,10 @@ fn call_station_runtime_identity_on_stream<S: Read + Write>(
     };
     let frame = envelope.encode_authenticated(&session_key)
         .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC request authentication failed"))?;
-    write_control_stream_frame(&mut io, &frame)?;
+    write_control_stream_frame(io, &frame)?;
     io.flush()?;
 
-    let reply = read_control_stream_frame(&mut io)?
+    let reply = read_control_stream_frame(io)?
         .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "Station Runtime closed before RPC response"))?;
     let reply = ControlEnvelope::decode_authenticated(&reply, &session_key, station_control_monotonic_ns()?)
         .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC response authentication failed"))?;
@@ -724,9 +719,7 @@ impl Write for DeadlineUnixStream<'_> {
 mod tests {
     use super::*;
     use crate::session_auth::{SessionContext, SessionReplayGuard};
-    use crate::station_control_handshake::{
-        perform_supervisor_handshake, StationControlCredential,
-    };
+    use crate::station_control_handshake::StationControlCredential;
     use crate::station_control_service::{StationMonotonicClock, StationRuntimeControlService};
     use crate::station_runtime::StationRuntime;
     use std::os::unix::fs::PermissionsExt;
@@ -830,28 +823,21 @@ mod tests {
                 .run(client, server_shutdown, worker_replay_guard)
                 .unwrap()
         });
-        let mut stream = UnixStream::connect(base.join("station-control.sock")).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        stream
-            .set_write_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        let mut io = DeadlineUnixStream {
-            stream: &mut stream,
-            deadline: Instant::now() + Duration::from_secs(3),
-        };
         let mut client_guard = SessionReplayGuard::new(16).unwrap();
-        let verified = perform_supervisor_handshake(
-            &mut io,
+        let identity = call_station_runtime_identity_uds(
+            &base.join("station-control.sock"),
             "uds-test-key-v1",
             vec![0x4a; 32],
             ctx.clone(),
+            [0x66; 32],
             &mut client_guard,
+            Duration::from_secs(3),
         )
         .unwrap();
-        assert_eq!(verified.context(), &ctx);
-        drop(stream);
+        assert_eq!(identity.station_id, ctx.station_id);
+        assert_eq!(identity.generation, ctx.generation);
+        assert_eq!(identity.runtime_state, "Running");
+        assert!(identity.capabilities.iter().any(|capability| capability == "station-control.v1"));
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();
         service.shutdown().unwrap();
