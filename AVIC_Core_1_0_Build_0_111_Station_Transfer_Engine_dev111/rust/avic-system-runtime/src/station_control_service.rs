@@ -896,6 +896,18 @@ pub(crate) trait BacnetServerRpcDispatcher: Send {
             runtime, request, binding, authority, now_ns,
         ))
     }
+
+    /// Finalize dispatcher-owned model state after an asynchronous operation
+    /// has completed. Implementations must not publish/ACK a staged write
+    /// until this durable commit hook succeeds.
+    fn complete_pending(
+        &mut self,
+        _runtime: &mut StationRuntime,
+        _request: &BacnetServerRpcRequest,
+        response: BacnetServerRpcResponse,
+    ) -> BacnetServerRpcResponse {
+        response
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2527,10 +2539,14 @@ pub fn serve_one_control_stream<S: Read + Write>(
 fn poll_pending_bacnet_server_rpcs(
     pending: &mut Vec<PendingStationBacnetServerRpc>,
     runtime: &mut StationRuntime,
+    dispatcher: &mut Option<Box<dyn BacnetServerRpcDispatcher>>,
     now_ms: u64,
     now: Instant,
     completed: &mut VecDeque<CompletedStationBacnetServerRpc>,
 ) {
+    let Some(dispatcher) = dispatcher.as_deref_mut() else {
+        return;
+    };
     pending.retain_mut(|entry| {
         // Expiry only terminates the APDU wait. It does not retry or cancel an
         // accepted Host command whose physical outcome may already be unknown.
@@ -2558,6 +2574,15 @@ fn poll_pending_bacnet_server_rpcs(
         match entry.continuation.poll(runtime) {
             None => true,
             Some(Ok(response)) if response.validate_for(&entry.request).is_ok() => {
+                let response = dispatcher.complete_pending(runtime, &entry.request, response);
+                if response.validate_for(&entry.request).is_err() {
+                    let result = Err(StationDataPlaneError::InvalidRequest);
+                    for response_tx in entry.responses.drain(..) {
+                        let _ = response_tx.send(result.clone());
+                    }
+                    cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
+                    return false;
+                }
                 let result = Ok(response);
                 for response_tx in entry.responses.drain(..) {
                     let _ = response_tx.send(result.clone());
@@ -2602,6 +2627,7 @@ fn run_owner(
         poll_pending_bacnet_server_rpcs(
             &mut pending_bacnet_server_rpcs,
             &mut runtime,
+            &mut bacnet_server_dispatcher,
             clock.now_ms(),
             Instant::now(),
             &mut completed_bacnet_server_rpcs,
