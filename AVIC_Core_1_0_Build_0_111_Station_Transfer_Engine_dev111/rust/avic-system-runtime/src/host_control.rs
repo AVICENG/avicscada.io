@@ -3390,18 +3390,18 @@ fn run_bacnet_point_write_command_once(
         station_point: station_owned_point.clone(),
         trusted_priority: crate::command_admission::CommandPriority::Operator,
     };
-    // Re-read the same principal/point grant after the Station snapshot.
-    // The WAL owner and lease must still match the admission evidence above.
-    // Resolve the durable grant from the authenticated principal, point and
-    // requested operation. The admission callback cannot select a different lease.
+    // Re-read the principal/point grant after obtaining the Station Point
+    // snapshot. The WAL owner and lease must still match the first admission
+    // evidence; a concurrent grant, revoke or owner transition invalidates it.
     let authority_before = deps.runtime_client
         .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
     let priority_slot = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
     let is_relinquish = matches!(&protocol_value, BacnetWriteValue::Null);
     let previous_owner = authority_before.owner.clone();
-    // The arbitration owner is the previous command owner. Its priority is
-    // Station's trusted CommandPriority, not the BACnet Priority_Array slot.
+    // The arbitration owner is the previous operator command owner. This
+    // Host route only admits authenticated operator commands; the BACnet
+    // Priority_Array slot remains a separate field in the durable owner WAL.
     match (&previous_owner, &admission.arbitration.owner) {
         (None, None) => {
             if is_relinquish {
