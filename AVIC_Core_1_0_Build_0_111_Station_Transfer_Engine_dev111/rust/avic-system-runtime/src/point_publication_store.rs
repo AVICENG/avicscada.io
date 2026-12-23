@@ -230,25 +230,46 @@ impl PointPublicationJournalStore {
             active: Some(active),
             checksum: checksum(&tuple)?,
         };
-        let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
+        let mut bytes =
+            serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
         bytes.push(b'\n');
-        let len = self.ack_file.metadata().map_err(|e| ioerr("ack_metadata_append", e))?.len();
+        let len = self
+            .ack_file
+            .metadata()
+            .map_err(|e| ioerr("ack_metadata_append", e))?
+            .len();
         if len.saturating_add(bytes.len() as u64) > MAX_ACK_FILE_BYTES {
             self.compact_ack_log()?;
         }
-        let len = self.ack_file.metadata().map_err(|e| ioerr("ack_metadata_append", e))?.len();
+        let len = self
+            .ack_file
+            .metadata()
+            .map_err(|e| ioerr("ack_metadata_append", e))?
+            .len();
         if len.saturating_add(bytes.len() as u64) > MAX_ACK_FILE_BYTES {
             return Err(PointPublicationStoreError::LimitExceeded);
         }
-        self.ack_file.seek(SeekFrom::End(0)).map_err(|e| ioerr("ack_seek_append", e))?;
-        self.ack_file.write_all(&bytes).map_err(|e| ioerr("ack_write", e))?;
-        self.ack_file.sync_all().map_err(|e| ioerr("ack_sync", e))?;
+        self.ack_file
+            .seek(SeekFrom::End(0))
+            .map_err(|e| ioerr("ack_seek_append", e))?;
+        self.ack_file
+            .write_all(&bytes)
+            .map_err(|e| ioerr("ack_write", e))?;
+        self.ack_file
+            .sync_all()
+            .map_err(|e| ioerr("ack_sync", e))?;
         if active {
             self.consumer_acks.insert(consumer_id.to_owned(), event_id);
         } else {
             self.consumer_acks.remove(consumer_id);
         }
-        if self.ack_file.metadata().map_err(|e| ioerr("ack_metadata_after_append", e))?.len() > 4 * 1024 * 1024 {
+        if self
+            .ack_file
+            .metadata()
+            .map_err(|e| ioerr("ack_metadata_after_append", e))?
+            .len()
+            > 4 * 1024 * 1024
+        {
             self.compact_ack_log()?;
         }
         Ok(())
@@ -332,7 +353,10 @@ impl PointPublicationJournalStore {
 
     /// Permanently retire a History consumer. The tombstone is durable and
     /// replayed before compaction, so a deleted consumer cannot pin the WAL.
-    pub fn unregister_consumer(&mut self, consumer_id: &str) -> Result<bool, PointPublicationStoreError> {
+    pub fn unregister_consumer(
+        &mut self,
+        consumer_id: &str,
+    ) -> Result<bool, PointPublicationStoreError> {
         let Some(cursor) = self.consumer_acks.get(consumer_id).copied() else {
             return Ok(false);
         };
@@ -341,7 +365,10 @@ impl PointPublicationJournalStore {
     }
 
     pub fn registered_consumers(&self) -> Vec<(String, u64)> {
-        self.consumer_acks.iter().map(|(id, cursor)| (id.clone(), *cursor)).collect()
+        self.consumer_acks
+            .iter()
+            .map(|(id, cursor)| (id.clone(), *cursor))
+            .collect()
     }
 
     pub fn minimum_consumer_ack(&self) -> Option<u64> {
