@@ -1839,7 +1839,10 @@ mod tests {
             descriptor: serde_json::json!({
                 "log_kind": "trend_log",
                 "record_mode": "timestamped_value",
-                "object_instance": 5
+                "object_instance": 5,
+                "buffer_size": 100,
+                "stop_when_full": false,
+                "enable": true
             }),
         });
 
