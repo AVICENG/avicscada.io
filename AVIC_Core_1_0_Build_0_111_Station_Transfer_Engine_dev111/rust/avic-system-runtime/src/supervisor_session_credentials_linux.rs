@@ -4,6 +4,8 @@
 //! They are never persisted to files readable by same-UID Worker processes.
 
 use crate::control_sync::ProcessIdentity;
+use avic_security_core::identity_store::IdentityStore;
+use std::path::PathBuf;
 use crate::host_control::{
     DriverAdmissionAuthority, HostControlProvisioningDeps, HostPlatformEndpointAdapter,
     SessionHandshakeAuthority,
@@ -77,6 +79,8 @@ pub fn current_linux_process_start_token() -> io::Result<u64> {
 /// the ephemeral session-key store is created and shared by the composition.
 pub struct LinuxHostProvisioningConfig {
     pub trust_store: TrustStoreConfig,
+    /// Exact durable IdentityStore database also used by the Core login/session issuer.
+    pub operator_identity_store_path: PathBuf,
     pub runtime_transport: LinuxStationRuntimeTransportConfig,
     pub worker_runtime_directory: WorkerUdsRuntimeDirectory,
     pub lease_duration_ms: u64,
@@ -106,8 +110,13 @@ fn build_linux_host_control_provisioning_deps(
         )),
         &runtime_client,
     ));
+    let operator_identity_store = Arc::new(
+        IdentityStore::open(config.operator_identity_store_path)
+            .map_err(|error| io::Error::other(format!("operator identity store unavailable: {error}")))?,
+    );
     HostControlProvisioningDeps::with_filesystem_manifest_trust(
         config.trust_store,
+        operator_identity_store,
         admission_authority,
         handshake_authority,
         endpoint_manager,
