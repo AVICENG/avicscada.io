@@ -22,6 +22,7 @@ use crate::station_control_service::StationMonotonicClock;
 use crate::station_runtime::StationPointCommandSnapshot;
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
+use avic_security_core::{identity_store::IdentityStore, rbac::Scope};
 use avic_engineering_core::bacnet_manager_contract::{
     bacnet_schedule_reference_property_asn_types, infer_bacnet_schedule_value_kind_with_references,
     BacnetScheduleTypeEvidence, BacnetScheduleValueKind, NiagaraPollFrequency, NiagaraPollList,
@@ -706,6 +707,8 @@ pub trait StationRuntimeControlClient: Send + Sync {
 /// Dependencies are constructed by the Runtime Host owner thread and never
 /// supplied by a Host Control IPC caller.
 pub struct HostControlProvisioningDeps {
+    /// Shared durable Core identity database; session tokens are validated here at the Host boundary.
+    pub operator_identity_store: Arc<IdentityStore>,
     pub manifest_resolver: Box<dyn TrustedManifestResolver>,
     pub admission_authority: Box<dyn DriverAdmissionAuthority>,
     /// Required production authority; absence is a construction-time failure.
@@ -720,6 +723,7 @@ impl HostControlProvisioningDeps {
     /// startup path and is never accepted from an IPC request.
     pub fn with_filesystem_manifest_trust(
         trust_store: crate::station_artifact_resolver::TrustStoreConfig,
+        operator_identity_store: Arc<IdentityStore>,
         admission_authority: Box<dyn DriverAdmissionAuthority>,
         handshake_authority: Arc<dyn SessionHandshakeAuthority>,
         endpoint_manager: Box<dyn DataPlaneEndpointManager>,
@@ -728,6 +732,7 @@ impl HostControlProvisioningDeps {
         let manifest_resolver =
             crate::station_artifact_resolver::FsStationArtifactManifestResolver::new(trust_store)?;
         Ok(Self {
+            operator_identity_store,
             manifest_resolver: Box::new(manifest_resolver),
             admission_authority,
             handshake_authority,
@@ -1948,7 +1953,7 @@ pub enum HostControlOperation {
         project_id: String,
         station_id: String,
         driver_instance_id: String,
-        principal_id: String,
+        session_token: String,
         point_id: String,
         device_instance: u64,
         object_type: u64,
@@ -2347,7 +2352,7 @@ fn reconcile_bacnet_priority_before_write(
     project_id: &str,
     station_id: &str,
     driver_instance_id: &str,
-    principal_id: &str,
+    session_token: &str,
     point_id: &str,
     device_instance: u64,
     object_type: u64,
@@ -2497,7 +2502,7 @@ fn reconcile_bacnet_priority_before_write(
             project_id,
             station_id,
             driver_instance_id,
-            principal_id,
+            &principal_id,
             point_id,
             device_instance,
             object_type,
@@ -2551,6 +2556,31 @@ fn run_bacnet_point_write_command(
     value: Value,
     timeout_ms: u64,
 ) -> Result<Value, &'static str> {
+    // Resolve the operator exclusively from the shared Core session store.
+    // A caller-supplied principal identifier is never an authorization input.
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "operator_session_clock_unavailable")?
+        .as_secs();
+    let principal_id = deps
+        .operator_identity_store
+        .validate_session(session_token, now_unix, 900)
+        .map_err(|_| "operator_session_validation_failed")?
+        .ok_or("operator_session_invalid_or_expired")?;
+    let principal = deps
+        .operator_identity_store
+        .principal_for_user(&principal_id)
+        .map_err(|_| "operator_identity_unavailable")?;
+    principal
+        .require(
+            "point.write",
+            Scope::Station,
+            Some(installation_id),
+            Some(project_id),
+            Some(station_id),
+        )
+        .map_err(|_| "operator_point_write_scope_denied")?;
+
     if let Some(pending) = deps
         .runtime_client
         .pending_bacnet_priority_transition(point_id)
@@ -2588,7 +2618,7 @@ fn run_bacnet_point_write_command(
         project_id,
         station_id,
         driver_instance_id,
-        principal_id,
+        &principal_id,
         point_id,
         device_instance,
         object_type,
@@ -4797,7 +4827,7 @@ impl HostControlRequest {
                         "project_id",
                         "station_id",
                         "driver_instance_id",
-                        "principal_id",
+                        "session_token",
                         "point_id",
                         "device_instance",
                         "object_type",
@@ -4880,7 +4910,7 @@ impl HostControlRequest {
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
                     driver_instance_id: identifier("driver_instance_id")?,
-                    principal_id: identifier("principal_id")?,
+                    session_token: identifier("session_token")?,
                     point_id: identifier("point_id")?,
                     device_instance,
                     object_type,
@@ -5833,7 +5863,7 @@ mod tests {
                 "project_id": "project-1",
                 "station_id": "station-1",
                 "driver_instance_id": "bacnet-ip-main",
-                "principal_id": "operator-1",
+                "session_token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                 "point_id": "plant.ao-1000",
                 "device_instance": 123,
                 "object_type": 1,
@@ -6702,7 +6732,7 @@ impl HostControlRequest {
                 }
             }
             HostControlOperation::WriteBacnetPoint {
-                installation_id, project_id, station_id, driver_instance_id, principal_id,
+                installation_id, project_id, station_id, driver_instance_id, session_token,
                 point_id, device_instance, object_type, object_instance, property_id,
                 array_index, priority, value, timeout_ms,
             } => {
@@ -6720,7 +6750,7 @@ impl HostControlRequest {
                         &project_id,
                         &station_id,
                         &driver_instance_id,
-                        &principal_id,
+                        &session_token,
                         &point_id,
                         device_instance,
                         object_type,
