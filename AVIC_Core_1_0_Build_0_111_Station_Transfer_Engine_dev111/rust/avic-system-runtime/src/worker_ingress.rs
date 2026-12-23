@@ -1529,6 +1529,7 @@ mod tests {
                 point_id: "ahu.supply_temp".into(),
                 point: point("bacnet", 42, 1),
             }],
+            100_000_000,
         )
         .unwrap();
         assert_eq!(hub.stats().queued_items, 1);
