@@ -537,6 +537,38 @@ pub fn call_station_runtime_record_bacnet_poll_duration_uds(
     Ok(())
 }
 
+/// Remove the Worker lane bound to the authenticated Station session.
+/// The worker identity is taken from SessionContext, never from caller input.
+#[cfg(target_os = "linux")]
+pub fn call_station_runtime_unregister_worker_lane_uds(
+    socket_path: &std::path::Path,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    replay_guard: &mut SessionReplayGuard,
+    timeout: Duration,
+) -> io::Result<()> {
+    let response = call_station_runtime_rpc_uds(
+        socket_path,
+        key_id,
+        secret,
+        context,
+        capability_digest,
+        replay_guard,
+        timeout,
+        StationControlRpcOperation::UnregisterWorkerLane,
+        Vec::new(),
+    )?;
+    if !response.body.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected Worker lane unregister response body",
+        ));
+    }
+    Ok(())
+}
+
 /// Open a fresh UDS connection, mutually authenticate, and submit one bounded
 /// Station RPC. The response is accepted only when every AVCS fencing field
 /// matches the authenticated request context.
