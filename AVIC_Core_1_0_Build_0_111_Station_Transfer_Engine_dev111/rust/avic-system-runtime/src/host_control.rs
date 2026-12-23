@@ -2907,7 +2907,7 @@ fn run_renew_bacnet_command_lease(
         return Err("bacnet_lease_point_outside_station_artifact");
     }
     let now_ns = station_now_ns(deps)?;
-    let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, point_id, "write", now_ns)
+    let snapshot = deps.runtime_client.command_authority_snapshot(lease_id, point_id, now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
     let current = snapshot.lease.ok_or("bacnet_lease_not_owned_or_active")?;
     if current.lease_id != lease_id || current.station_id != station_id { return Err("bacnet_lease_not_owned_or_active"); }
@@ -2926,7 +2926,7 @@ fn run_revoke_bacnet_command_lease(
 ) -> Result<Value, &'static str> {
     let principal_id = authenticate_bacnet_lease_operator(deps, session_token, installation_id, project_id, station_id)?;
     let now_ns = station_now_ns(deps)?;
-    let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, point_id, "write", now_ns)
+    let snapshot = deps.runtime_client.command_authority_snapshot(lease_id, point_id, now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
     let current = snapshot.lease.ok_or("bacnet_lease_not_owned_or_active")?;
     if current.lease_id != lease_id || current.station_id != station_id { return Err("bacnet_lease_not_owned_or_active"); }
