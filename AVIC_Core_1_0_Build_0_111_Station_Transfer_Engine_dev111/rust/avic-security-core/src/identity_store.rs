@@ -11,9 +11,8 @@ use crate::{
 };
 use fs2::FileExt;
 use rand_core::{OsRng, RngCore};
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
@@ -23,6 +22,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
+use subtle::ConstantTimeEq;
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const DATABASE_SCHEMA_VERSION: u16 = 1;
@@ -150,7 +150,9 @@ impl fmt::Display for IdentityStoreError {
             Self::UnsupportedSchema(version) => {
                 write!(formatter, "unsupported identity database schema: {version}")
             }
-            Self::Corrupt(reason) => write!(formatter, "identity database integrity failure: {reason}"),
+            Self::Corrupt(reason) => {
+                write!(formatter, "identity database integrity failure: {reason}")
+            }
             Self::InvalidField(field) => write!(formatter, "invalid identity field: {field}"),
             Self::UserAlreadyExists => formatter.write_str("user already exists"),
             Self::UserNotFound => formatter.write_str("user not found"),
@@ -231,9 +233,10 @@ impl ScopedPrincipal {
     /// This is informational only; use require() before authorizing a resource.
     pub fn has_permission(&self, permission_id: &str) -> bool {
         !permission_id.trim().is_empty()
-            && self.grants.iter().any(|grant| {
-                grant.permission_id == permission_id || grant.permission_id == "*"
-            })
+            && self
+                .grants
+                .iter()
+                .any(|grant| grant.permission_id == permission_id || grant.permission_id == "*")
     }
 
     pub fn require(
@@ -249,33 +252,60 @@ impl ScopedPrincipal {
         }
         let allowed = self.grants.iter().any(|grant| {
             let has_permission = grant.permission_id == permission_id || grant.permission_id == "*";
-            if !has_permission { return false; }
-            let installation_matches = grant.installation_id.as_deref().is_none_or(|id| {
-                id == "*" || installation_id == Some(id)
-            });
+            if !has_permission {
+                return false;
+            }
+            let installation_matches = grant
+                .installation_id
+                .as_deref()
+                .is_none_or(|id| id == "*" || installation_id == Some(id));
             match scope {
-                Scope::Installation => grant.scope == RoleAssignmentScope::Installation
-                    && installation_matches && installation_id.is_some(),
-                Scope::Project => installation_matches && project_id.is_some()
-                    && match grant.scope {
-                        RoleAssignmentScope::Installation => true,
-                        RoleAssignmentScope::Project => grant.project_id.as_deref()
-                            .is_some_and(|id| id == "*" || project_id == Some(id)),
-                        RoleAssignmentScope::Station => false,
-                    },
-                Scope::Station => installation_matches && project_id.is_some() && station_id.is_some()
-                    && match grant.scope {
-                        RoleAssignmentScope::Installation => true,
-                        RoleAssignmentScope::Project => grant.project_id.as_deref()
-                            .is_some_and(|id| id == "*" || project_id == Some(id)),
-                        RoleAssignmentScope::Station => {
-                            grant.project_id.as_deref().is_some_and(|id| id == "*" || project_id == Some(id))
-                                && grant.station_id.as_deref().is_some_and(|id| id == "*" || station_id == Some(id))
+                Scope::Installation => {
+                    grant.scope == RoleAssignmentScope::Installation
+                        && installation_matches
+                        && installation_id.is_some()
+                }
+                Scope::Project => {
+                    installation_matches
+                        && project_id.is_some()
+                        && match grant.scope {
+                            RoleAssignmentScope::Installation => true,
+                            RoleAssignmentScope::Project => grant
+                                .project_id
+                                .as_deref()
+                                .is_some_and(|id| id == "*" || project_id == Some(id)),
+                            RoleAssignmentScope::Station => false,
                         }
-                    },
+                }
+                Scope::Station => {
+                    installation_matches
+                        && project_id.is_some()
+                        && station_id.is_some()
+                        && match grant.scope {
+                            RoleAssignmentScope::Installation => true,
+                            RoleAssignmentScope::Project => grant
+                                .project_id
+                                .as_deref()
+                                .is_some_and(|id| id == "*" || project_id == Some(id)),
+                            RoleAssignmentScope::Station => {
+                                grant
+                                    .project_id
+                                    .as_deref()
+                                    .is_some_and(|id| id == "*" || project_id == Some(id))
+                                    && grant
+                                        .station_id
+                                        .as_deref()
+                                        .is_some_and(|id| id == "*" || station_id == Some(id))
+                            }
+                        }
+                }
             }
         });
-        if allowed { Ok(()) } else { Err(ScopedAccessDenied::ScopeDenied) }
+        if allowed {
+            Ok(())
+        } else {
+            Err(ScopedAccessDenied::ScopeDenied)
+        }
     }
 }
 
@@ -291,7 +321,9 @@ impl IdentityStore {
     /// A corrupt or newer database is never reset or silently downgraded.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, IdentityStoreError> {
         let path = path.into();
-        let parent = path.parent().ok_or(IdentityStoreError::InvalidField("path"))?;
+        let parent = path
+            .parent()
+            .ok_or(IdentityStoreError::InvalidField("path"))?;
         fs::create_dir_all(parent)?;
         let store = Self { path };
         let _lock = StoreLock::acquire(&store.path)?;
@@ -330,7 +362,10 @@ impl IdentityStore {
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
         if database.users.contains_key(user_id)
-            || database.users.values().any(|user| user.username_key == username_key)
+            || database
+                .users
+                .values()
+                .any(|user| user.username_key == username_key)
         {
             return Err(IdentityStoreError::UserAlreadyExists);
         }
@@ -364,13 +399,20 @@ impl IdentityStore {
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
         let summary = {
-            let user = database.users.get_mut(user_id).ok_or(IdentityStoreError::UserNotFound)?;
+            let user = database
+                .users
+                .get_mut(user_id)
+                .ok_or(IdentityStoreError::UserNotFound)?;
             user.enabled = enabled;
             user.updated_at = timestamp.to_owned();
             summarize(user)
         };
         if !enabled {
-            for session in database.sessions.values_mut().filter(|session| session.user_id == user_id && session.revoked_at_unix.is_none()) {
+            for session in database
+                .sessions
+                .values_mut()
+                .filter(|session| session.user_id == user_id && session.revoked_at_unix.is_none())
+            {
                 session.revoked_at_unix = Some(session.last_seen_at_unix);
             }
         }
@@ -402,10 +444,7 @@ impl IdentityStore {
         Ok(record.verify(password))
     }
 
-    pub fn assign_role(
-        &self,
-        assignment: RoleAssignment,
-    ) -> Result<(), IdentityStoreError> {
+    pub fn assign_role(&self, assignment: RoleAssignment) -> Result<(), IdentityStoreError> {
         validate_assignment(&assignment)?;
         if role_permissions(&assignment.role_id).is_empty() {
             return Err(IdentityStoreError::UnknownRole);
@@ -415,13 +454,18 @@ impl IdentityStore {
         if !database.users.contains_key(&assignment.user_id) {
             return Err(IdentityStoreError::UserNotFound);
         }
-        if database.role_assignments.contains_key(&assignment.assignment_id) {
+        if database
+            .role_assignments
+            .contains_key(&assignment.assignment_id)
+        {
             return Err(IdentityStoreError::AssignmentAlreadyExists);
         }
         if database.role_assignments.len() >= MAX_ROLE_ASSIGNMENTS {
             return Err(IdentityStoreError::InvalidField("role_assignment_capacity"));
         }
-        database.role_assignments.insert(assignment.assignment_id.clone(), assignment);
+        database
+            .role_assignments
+            .insert(assignment.assignment_id.clone(), assignment);
         self.commit_unlocked(database)
     }
 
@@ -443,13 +487,20 @@ impl IdentityStore {
         validate_identifier("user_id", user_id)?;
         let _lock = StoreLock::acquire(&self.path)?;
         let database = self.load_unlocked()?;
-        let user = database.users.get(user_id).ok_or(IdentityStoreError::UserNotFound)?;
+        let user = database
+            .users
+            .get(user_id)
+            .ok_or(IdentityStoreError::UserNotFound)?;
         if !user.enabled {
             return Err(IdentityStoreError::UserDisabled);
         }
 
         let mut grants = Vec::new();
-        for assignment in database.role_assignments.values().filter(|item| item.user_id == user_id) {
+        for assignment in database
+            .role_assignments
+            .values()
+            .filter(|item| item.user_id == user_id)
+        {
             for permission_id in role_permissions(&assignment.role_id) {
                 grants.push(ScopedPermissionGrant {
                     permission_id: (*permission_id).to_owned(),
@@ -460,7 +511,10 @@ impl IdentityStore {
                 });
             }
         }
-        Ok(ScopedPrincipal { user_id: user_id.to_owned(), grants })
+        Ok(ScopedPrincipal {
+            user_id: user_id.to_owned(),
+            grants,
+        })
     }
 
     /// Issue a high-entropy opaque session token. Only its SHA-256 digest is persisted.
@@ -475,9 +529,11 @@ impl IdentityStore {
         if idle_ttl_secs == 0 || absolute_ttl_secs == 0 || idle_ttl_secs > absolute_ttl_secs {
             return Err(IdentityStoreError::InvalidField("session_ttl"));
         }
-        let idle_expires_at_unix = now_unix.checked_add(idle_ttl_secs)
+        let idle_expires_at_unix = now_unix
+            .checked_add(idle_ttl_secs)
             .ok_or(IdentityStoreError::InvalidField("session_ttl"))?;
-        let absolute_expires_at_unix = now_unix.checked_add(absolute_ttl_secs)
+        let absolute_expires_at_unix = now_unix
+            .checked_add(absolute_ttl_secs)
             .ok_or(IdentityStoreError::InvalidField("session_ttl"))?;
         let mut token_bytes = [0u8; 32];
         let mut session_bytes = [0u8; 16];
@@ -489,7 +545,10 @@ impl IdentityStore {
 
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
-        let user = database.users.get(user_id).ok_or(IdentityStoreError::UserNotFound)?;
+        let user = database
+            .users
+            .get(user_id)
+            .ok_or(IdentityStoreError::UserNotFound)?;
         if !user.enabled {
             return Err(IdentityStoreError::UserDisabled);
         }
@@ -501,16 +560,19 @@ impl IdentityStore {
         if database.sessions.len() >= MAX_SESSIONS {
             return Err(IdentityStoreError::InvalidField("session_capacity"));
         }
-        database.sessions.insert(session_id.clone(), SessionRecord {
-            session_id: session_id.clone(),
-            user_id: user_id.to_owned(),
-            token_sha256,
-            created_at_unix: now_unix,
-            last_seen_at_unix: now_unix,
-            idle_expires_at_unix,
-            absolute_expires_at_unix,
-            revoked_at_unix: None,
-        });
+        database.sessions.insert(
+            session_id.clone(),
+            SessionRecord {
+                session_id: session_id.clone(),
+                user_id: user_id.to_owned(),
+                token_sha256,
+                created_at_unix: now_unix,
+                last_seen_at_unix: now_unix,
+                idle_expires_at_unix,
+                absolute_expires_at_unix,
+                revoked_at_unix: None,
+            },
+        );
         self.commit_unlocked(database)?;
         Ok(IssuedSession {
             token,
@@ -529,17 +591,25 @@ impl IdentityStore {
         now_unix: u64,
         idle_ttl_secs: u64,
     ) -> Result<Option<String>, IdentityStoreError> {
-        if token.len() != 64 || !token.bytes().all(|byte| byte.is_ascii_hexdigit()) || idle_ttl_secs == 0 {
+        if token.len() != 64
+            || !token.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || idle_ttl_secs == 0
+        {
             return Ok(None);
         }
         let token_sha256 = hex_encode(&Sha256::digest(token.as_bytes()));
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
         let matching_id = database.sessions.iter().find_map(|(id, session)| {
-            let equal = session.token_sha256.as_bytes().ct_eq(token_sha256.as_bytes());
+            let equal = session
+                .token_sha256
+                .as_bytes()
+                .ct_eq(token_sha256.as_bytes());
             bool::from(equal).then(|| id.clone())
         });
-        let Some(session_id) = matching_id else { return Ok(None); };
+        let Some(session_id) = matching_id else {
+            return Ok(None);
+        };
         let Some(session) = database.sessions.get(&session_id) else {
             return Err(IdentityStoreError::Corrupt("matched session disappeared"));
         };
@@ -552,8 +622,13 @@ impl IdentityStore {
         let user_id = session.user_id.clone();
         let absolute_expiry = session.absolute_expires_at_unix;
         let last_seen_at = session.last_seen_at_unix;
-        let user = database.users.get(&user_id).ok_or(IdentityStoreError::Corrupt("session user missing"))?;
-        if !user.enabled { return Ok(None); }
+        let user = database
+            .users
+            .get(&user_id)
+            .ok_or(IdentityStoreError::Corrupt("session user missing"))?;
+        if !user.enabled {
+            return Ok(None);
+        }
 
         // Do not fsync the identity database on every authenticated HTTP request.
         // Refresh at most once per quarter of the idle TTL; expiry is still checked
@@ -563,10 +638,14 @@ impl IdentityStore {
             return Ok(Some(user_id));
         }
 
-        let next_idle = now_unix.checked_add(idle_ttl_secs)
+        let next_idle = now_unix
+            .checked_add(idle_ttl_secs)
             .ok_or(IdentityStoreError::InvalidField("session_ttl"))?
             .min(absolute_expiry);
-        let session = database.sessions.get_mut(&session_id).expect("matched session exists");
+        let session = database
+            .sessions
+            .get_mut(&session_id)
+            .expect("matched session exists");
         session.last_seen_at_unix = now_unix;
         session.idle_expires_at_unix = next_idle;
         self.commit_unlocked(database)?;
@@ -581,28 +660,50 @@ impl IdentityStore {
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
         let matching_id = database.sessions.iter().find_map(|(id, session)| {
-            let equal = session.token_sha256.as_bytes().ct_eq(token_sha256.as_bytes());
+            let equal = session
+                .token_sha256
+                .as_bytes()
+                .ct_eq(token_sha256.as_bytes());
             bool::from(equal).then(|| id.clone())
         });
-        let Some(session_id) = matching_id else { return Ok(false); };
-        let session = database.sessions.get_mut(&session_id).expect("matched session exists");
-        if session.revoked_at_unix.is_some() { return Ok(false); }
+        let Some(session_id) = matching_id else {
+            return Ok(false);
+        };
+        let session = database
+            .sessions
+            .get_mut(&session_id)
+            .expect("matched session exists");
+        if session.revoked_at_unix.is_some() {
+            return Ok(false);
+        }
         session.revoked_at_unix = Some(now_unix);
         self.commit_unlocked(database)?;
         Ok(true)
     }
 
-    pub fn revoke_user_sessions(&self, user_id: &str, now_unix: u64) -> Result<usize, IdentityStoreError> {
+    pub fn revoke_user_sessions(
+        &self,
+        user_id: &str,
+        now_unix: u64,
+    ) -> Result<usize, IdentityStoreError> {
         validate_identifier("user_id", user_id)?;
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
-        if !database.users.contains_key(user_id) { return Err(IdentityStoreError::UserNotFound); }
+        if !database.users.contains_key(user_id) {
+            return Err(IdentityStoreError::UserNotFound);
+        }
         let mut revoked = 0;
-        for session in database.sessions.values_mut().filter(|session| session.user_id == user_id && session.revoked_at_unix.is_none()) {
+        for session in database
+            .sessions
+            .values_mut()
+            .filter(|session| session.user_id == user_id && session.revoked_at_unix.is_none())
+        {
             session.revoked_at_unix = Some(now_unix);
             revoked += 1;
         }
-        if revoked > 0 { self.commit_unlocked(database)?; }
+        if revoked > 0 {
+            self.commit_unlocked(database)?;
+        }
         Ok(revoked)
     }
 
@@ -616,7 +717,9 @@ impl IdentityStore {
         if !database.users.contains_key(user_id) {
             return Err(IdentityStoreError::UserNotFound);
         }
-        Ok(database.role_assignments.values()
+        Ok(database
+            .role_assignments
+            .values()
             .filter(|assignment| assignment.user_id == user_id)
             .cloned()
             .collect())
@@ -636,7 +739,9 @@ impl IdentityStore {
     }
 
     fn commit_unlocked(&self, mut database: IdentityDatabase) -> Result<(), IdentityStoreError> {
-        database.revision = database.revision.checked_add(1)
+        database.revision = database
+            .revision
+            .checked_add(1)
             .ok_or(IdentityStoreError::RevisionExhausted)?;
         validate_database(&database)?;
         self.write_unlocked(&database, false)
@@ -678,9 +783,14 @@ fn summarize(user: &UserRecord) -> UserSummary {
 
 fn validate_database(database: &IdentityDatabase) -> Result<(), IdentityStoreError> {
     if database.schema_version != DATABASE_SCHEMA_VERSION {
-        return Err(IdentityStoreError::UnsupportedSchema(database.schema_version));
+        return Err(IdentityStoreError::UnsupportedSchema(
+            database.schema_version,
+        ));
     }
-    if database.users.len() > MAX_USERS || database.role_assignments.len() > MAX_ROLE_ASSIGNMENTS || database.sessions.len() > MAX_SESSIONS {
+    if database.users.len() > MAX_USERS
+        || database.role_assignments.len() > MAX_ROLE_ASSIGNMENTS
+        || database.sessions.len() > MAX_SESSIONS
+    {
         return Err(IdentityStoreError::Corrupt("record capacity exceeded"));
     }
     let mut usernames = BTreeSet::new();
@@ -708,14 +818,19 @@ fn validate_database(database: &IdentityDatabase) -> Result<(), IdentityStoreErr
             || !database.users.contains_key(&assignment.user_id)
             || role_permissions(&assignment.role_id).is_empty()
         {
-            return Err(IdentityStoreError::Corrupt("invalid role assignment reference"));
+            return Err(IdentityStoreError::Corrupt(
+                "invalid role assignment reference",
+            ));
         }
     }
     for (key, session) in &database.sessions {
         if key != &session.session_id
             || !database.users.contains_key(&session.user_id)
             || session.token_sha256.len() != 64
-            || !session.token_sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !session
+                .token_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
             || session.idle_expires_at_unix > session.absolute_expires_at_unix
             || session.last_seen_at_unix < session.created_at_unix
         {
@@ -733,26 +848,52 @@ fn validate_assignment(assignment: &RoleAssignment) -> Result<(), IdentityStoreE
     validate_timestamp(&assignment.assigned_at)?;
     let valid = match assignment.scope {
         RoleAssignmentScope::Installation => {
-            assignment.installation_id.as_deref().is_some_and(valid_identifier_value)
+            assignment
+                .installation_id
+                .as_deref()
+                .is_some_and(valid_identifier_value)
                 && assignment.project_id.is_none()
                 && assignment.station_id.is_none()
         }
         RoleAssignmentScope::Project => {
-            assignment.installation_id.as_deref().is_none_or(valid_identifier_value)
-                && assignment.project_id.as_deref().is_some_and(valid_identifier_value)
+            assignment
+                .installation_id
+                .as_deref()
+                .is_none_or(valid_identifier_value)
+                && assignment
+                    .project_id
+                    .as_deref()
+                    .is_some_and(valid_identifier_value)
                 && assignment.station_id.is_none()
         }
         RoleAssignmentScope::Station => {
-            assignment.installation_id.as_deref().is_none_or(valid_identifier_value)
-                && assignment.project_id.as_deref().is_some_and(valid_identifier_value)
-                && assignment.station_id.as_deref().is_some_and(valid_identifier_value)
+            assignment
+                .installation_id
+                .as_deref()
+                .is_none_or(valid_identifier_value)
+                && assignment
+                    .project_id
+                    .as_deref()
+                    .is_some_and(valid_identifier_value)
+                && assignment
+                    .station_id
+                    .as_deref()
+                    .is_some_and(valid_identifier_value)
         }
     };
-    if valid { Ok(()) } else { Err(IdentityStoreError::InvalidField("assignment_scope")) }
+    if valid {
+        Ok(())
+    } else {
+        Err(IdentityStoreError::InvalidField("assignment_scope"))
+    }
 }
 
 fn validate_identifier(field: &'static str, value: &str) -> Result<(), IdentityStoreError> {
-    if valid_identifier_value(value) { Ok(()) } else { Err(IdentityStoreError::InvalidField(field)) }
+    if valid_identifier_value(value) {
+        Ok(())
+    } else {
+        Err(IdentityStoreError::InvalidField(field))
+    }
 }
 
 fn valid_identifier_value(value: &str) -> bool {
@@ -781,7 +922,9 @@ fn normalize_username(username: &str) -> Result<String, IdentityStoreError> {
     if username.len() < 3
         || username.len() > 128
         || !username.is_ascii()
-        || !username.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._@+-".contains(&byte))
+        || !username
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._@+-".contains(&byte))
     {
         return Err(IdentityStoreError::InvalidField("username"));
     }
@@ -789,19 +932,22 @@ fn normalize_username(username: &str) -> Result<String, IdentityStoreError> {
 }
 
 fn sibling_path(path: &Path, suffix: &str) -> Result<PathBuf, IdentityStoreError> {
-    let name = path.file_name().ok_or(IdentityStoreError::InvalidField("path"))?;
+    let name = path
+        .file_name()
+        .ok_or(IdentityStoreError::InvalidField("path"))?;
     let mut name = name.to_os_string();
     name.push(suffix);
     Ok(path.with_file_name(name))
 }
 
-fn atomic_replace(
-    target: &Path,
-    bytes: &[u8],
-    create_new: bool,
-) -> Result<(), IdentityStoreError> {
-    let parent = target.parent().ok_or(IdentityStoreError::InvalidField("path"))?;
-    let name = target.file_name().ok_or(IdentityStoreError::InvalidField("path"))?.to_string_lossy();
+fn atomic_replace(target: &Path, bytes: &[u8], create_new: bool) -> Result<(), IdentityStoreError> {
+    let parent = target
+        .parent()
+        .ok_or(IdentityStoreError::InvalidField("path"))?;
+    let name = target
+        .file_name()
+        .ok_or(IdentityStoreError::InvalidField("path"))?
+        .to_string_lossy();
     let mut selected = None;
     for _ in 0..32 {
         let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
@@ -814,24 +960,32 @@ fn atomic_replace(
             options.mode(0o600);
         }
         match options.open(&candidate) {
-            Ok(file) => { selected = Some((candidate, file)); break; }
+            Ok(file) => {
+                selected = Some((candidate, file));
+                break;
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(IdentityStoreError::Io(error)),
         }
     }
-    let (temporary, mut file) = selected.ok_or(IdentityStoreError::Corrupt("temporary allocation failed"))?;
+    let (temporary, mut file) =
+        selected.ok_or(IdentityStoreError::Corrupt("temporary allocation failed"))?;
     let result = (|| {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
         if create_new && target.exists() {
-            return Err(IdentityStoreError::Corrupt("database appeared during initialization"));
+            return Err(IdentityStoreError::Corrupt(
+                "database appeared during initialization",
+            ));
         }
         replace_file(&temporary, target)?;
         sync_directory(parent)?;
         Ok(())
     })();
-    if result.is_err() { let _ = fs::remove_file(&temporary); }
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
     result
 }
 
@@ -853,9 +1007,17 @@ fn replace_file(source: &Path, target: &Path) -> Result<(), IdentityStoreError> 
     let source_wide: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
     let target_wide: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
     let result = unsafe {
-        MoveFileExW(source_wide.as_ptr(), target_wide.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+        MoveFileExW(
+            source_wide.as_ptr(),
+            target_wide.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
     };
-    if result == 0 { Err(IdentityStoreError::Io(std::io::Error::last_os_error())) } else { Ok(()) }
+    if result == 0 {
+        Err(IdentityStoreError::Io(std::io::Error::last_os_error()))
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(unix)]
@@ -865,19 +1027,25 @@ fn sync_directory(path: &Path) -> Result<(), IdentityStoreError> {
 }
 
 #[cfg(windows)]
-fn sync_directory(_path: &Path) -> Result<(), IdentityStoreError> { Ok(()) }
+fn sync_directory(_path: &Path) -> Result<(), IdentityStoreError> {
+    Ok(())
+}
 
 #[cfg(unix)]
 fn verify_private_file_permissions(metadata: &fs::Metadata) -> Result<(), IdentityStoreError> {
     use std::os::unix::fs::PermissionsExt;
     if metadata.permissions().mode() & 0o077 != 0 {
-        return Err(IdentityStoreError::Corrupt("identity database permissions are too broad"));
+        return Err(IdentityStoreError::Corrupt(
+            "identity database permissions are too broad",
+        ));
     }
     Ok(())
 }
 
 #[cfg(not(unix))]
-fn verify_private_file_permissions(_metadata: &fs::Metadata) -> Result<(), IdentityStoreError> { Ok(()) }
+fn verify_private_file_permissions(_metadata: &fs::Metadata) -> Result<(), IdentityStoreError> {
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {
@@ -905,43 +1073,101 @@ mod tests {
     }
 
     fn create_user(store: &IdentityStore) {
-        store.create_user(
-            "user-1", "Engineer.One", "Engineer One",
-            "IndustrialAVIC2026", "2026-12-11T00:00:00Z",
-        ).unwrap();
+        store
+            .create_user(
+                "user-1",
+                "Engineer.One",
+                "Engineer One",
+                "IndustrialAVIC2026",
+                "2026-12-11T00:00:00Z",
+            )
+            .unwrap();
     }
 
     #[test]
     fn creates_user_and_verifies_password_without_exposing_hash() {
         let (_directory, store) = store();
-        let summary = store.create_user(
-            "user-1", "Engineer.One", "Engineer One",
-            "IndustrialAVIC2026", "2026-12-11T00:00:00Z",
-        ).unwrap();
+        let summary = store
+            .create_user(
+                "user-1",
+                "Engineer.One",
+                "Engineer One",
+                "IndustrialAVIC2026",
+                "2026-12-11T00:00:00Z",
+            )
+            .unwrap();
         assert_eq!(summary.username, "Engineer.One");
-        assert!(store.verify_password("engineer.one", "IndustrialAVIC2026").unwrap());
-        assert!(!store.verify_password("ENGINEER.ONE", "wrong password").unwrap());
+        assert!(store
+            .verify_password("engineer.one", "IndustrialAVIC2026")
+            .unwrap());
+        assert!(!store
+            .verify_password("ENGINEER.ONE", "wrong password")
+            .unwrap());
     }
 
     #[test]
     fn persists_role_assignment_and_builds_project_scoped_principal() {
         let (_directory, store) = store();
         create_user(&store);
-        store.assign_role(assignment(RoleAssignmentScope::Project)).unwrap();
+        store
+            .assign_role(assignment(RoleAssignmentScope::Project))
+            .unwrap();
         let principal = store.principal_for_user("user-1").unwrap();
-        assert!(principal.require("point.read", Scope::Project, Some("installation-1"), Some("project-1"), None).is_ok());
-        assert!(principal.require("point.read", Scope::Project, Some("installation-1"), Some("project-2"), None).is_err());
+        assert!(principal
+            .require(
+                "point.read",
+                Scope::Project,
+                Some("installation-1"),
+                Some("project-1"),
+                None
+            )
+            .is_ok());
+        assert!(principal
+            .require(
+                "point.read",
+                Scope::Project,
+                Some("installation-1"),
+                Some("project-2"),
+                None
+            )
+            .is_err());
     }
 
     #[test]
     fn station_role_does_not_grant_another_station_or_project() {
         let (_directory, store) = store();
         create_user(&store);
-        store.assign_role(assignment(RoleAssignmentScope::Station)).unwrap();
+        store
+            .assign_role(assignment(RoleAssignmentScope::Station))
+            .unwrap();
         let principal = store.principal_for_user("user-1").unwrap();
-        assert!(principal.require("point.read", Scope::Station, Some("installation-1"), Some("project-1"), Some("station-1")).is_ok());
-        assert!(principal.require("point.read", Scope::Station, Some("installation-1"), Some("project-1"), Some("station-2")).is_err());
-        assert!(principal.require("point.read", Scope::Project, Some("installation-1"), Some("project-1"), None).is_err());
+        assert!(principal
+            .require(
+                "point.read",
+                Scope::Station,
+                Some("installation-1"),
+                Some("project-1"),
+                Some("station-1")
+            )
+            .is_ok());
+        assert!(principal
+            .require(
+                "point.read",
+                Scope::Station,
+                Some("installation-1"),
+                Some("project-1"),
+                Some("station-2")
+            )
+            .is_err());
+        assert!(principal
+            .require(
+                "point.read",
+                Scope::Project,
+                Some("installation-1"),
+                Some("project-1"),
+                None
+            )
+            .is_err());
     }
 
     #[test]
@@ -958,9 +1184,33 @@ mod tests {
         let principal = store.principal_for_user("user-1").unwrap();
         // viewer has point.read at Project scope, but logic.edit comes only
         // from the Station engineer assignment and must remain Station-scoped.
-        assert!(principal.require("point.read", Scope::Project, Some("installation-1"), Some("project-1"), None).is_ok());
-        assert!(principal.require("logic.edit", Scope::Project, Some("installation-1"), Some("project-1"), None).is_err());
-        assert!(principal.require("logic.edit", Scope::Station, Some("installation-1"), Some("project-1"), Some("station-1")).is_ok());
+        assert!(principal
+            .require(
+                "point.read",
+                Scope::Project,
+                Some("installation-1"),
+                Some("project-1"),
+                None
+            )
+            .is_ok());
+        assert!(principal
+            .require(
+                "logic.edit",
+                Scope::Project,
+                Some("installation-1"),
+                Some("project-1"),
+                None
+            )
+            .is_err());
+        assert!(principal
+            .require(
+                "logic.edit",
+                Scope::Station,
+                Some("installation-1"),
+                Some("project-1"),
+                Some("station-1")
+            )
+            .is_ok());
     }
 
     #[test]
@@ -968,10 +1218,22 @@ mod tests {
         let (directory, store) = store();
         create_user(&store);
         let issued = store.create_session("user-1", 1_000, 300, 3_600).unwrap();
-        assert_eq!(store.validate_session(&issued.token, 1_100, 300).unwrap().as_deref(), Some("user-1"));
+        assert_eq!(
+            store
+                .validate_session(&issued.token, 1_100, 300)
+                .unwrap()
+                .as_deref(),
+            Some("user-1")
+        );
         drop(store);
         let reopened = IdentityStore::open(directory.path().join("identity.json")).unwrap();
-        assert_eq!(reopened.validate_session(&issued.token, 1_200, 300).unwrap().as_deref(), Some("user-1"));
+        assert_eq!(
+            reopened
+                .validate_session(&issued.token, 1_200, 300)
+                .unwrap()
+                .as_deref(),
+            Some("user-1")
+        );
         let raw = fs::read_to_string(directory.path().join("identity.json")).unwrap();
         assert!(!raw.contains(&issued.token));
     }
@@ -985,15 +1247,30 @@ mod tests {
 
         // Validation remains successful, but an early request does not rewrite
         // the database or force an fsync.
-        assert_eq!(store.validate_session(&issued.token, 1_010, 300).unwrap().as_deref(), Some("user-1"));
+        assert_eq!(
+            store
+                .validate_session(&issued.token, 1_010, 300)
+                .unwrap()
+                .as_deref(),
+            Some("user-1")
+        );
         assert_eq!(store.revision().unwrap(), issued_revision);
 
         // At one quarter of the idle TTL the idle deadline is durably refreshed.
-        assert_eq!(store.validate_session(&issued.token, 1_075, 300).unwrap().as_deref(), Some("user-1"));
+        assert_eq!(
+            store
+                .validate_session(&issued.token, 1_075, 300)
+                .unwrap()
+                .as_deref(),
+            Some("user-1")
+        );
         assert_eq!(store.revision().unwrap(), issued_revision + 1);
 
         // The refreshed idle deadline is 1_375 and is enforced exactly.
-        assert!(store.validate_session(&issued.token, 1_375, 300).unwrap().is_none());
+        assert!(store
+            .validate_session(&issued.token, 1_375, 300)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -1001,10 +1278,19 @@ mod tests {
         let (_directory, store) = store();
         create_user(&store);
         let issued = store.create_session("user-1", 1_000, 100, 200).unwrap();
-        assert!(store.validate_session(&issued.token, 1_100, 100).unwrap().is_none());
+        assert!(store
+            .validate_session(&issued.token, 1_100, 100)
+            .unwrap()
+            .is_none());
         let second = store.create_session("user-1", 2_000, 100, 200).unwrap();
-        assert!(store.validate_session(&second.token, 2_050, 100).unwrap().is_some());
-        assert!(store.validate_session(&second.token, 2_201, 100).unwrap().is_none());
+        assert!(store
+            .validate_session(&second.token, 2_050, 100)
+            .unwrap()
+            .is_some());
+        assert!(store
+            .validate_session(&second.token, 2_201, 100)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -1013,19 +1299,35 @@ mod tests {
         create_user(&store);
         let first = store.create_session("user-1", 1_000, 300, 3_600).unwrap();
         assert!(store.revoke_session(&first.token, 1_001).unwrap());
-        assert!(store.validate_session(&first.token, 1_002, 300).unwrap().is_none());
+        assert!(store
+            .validate_session(&first.token, 1_002, 300)
+            .unwrap()
+            .is_none());
         let second = store.create_session("user-1", 2_000, 300, 3_600).unwrap();
-        store.set_user_enabled("user-1", false, "2026-12-11T00:01:00Z").unwrap();
-        assert!(store.validate_session(&second.token, 2_001, 300).unwrap().is_none());
+        store
+            .set_user_enabled("user-1", false, "2026-12-11T00:01:00Z")
+            .unwrap();
+        assert!(store
+            .validate_session(&second.token, 2_001, 300)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
     fn disabled_user_cannot_build_a_principal_or_verify_password() {
         let (_directory, store) = store();
         create_user(&store);
-        store.set_user_enabled("user-1", false, "2026-12-11T00:01:00Z").unwrap();
-        assert!(matches!(store.principal_for_user("user-1"), Err(IdentityStoreError::UserDisabled)));
-        assert!(matches!(store.verify_password("Engineer.One", "IndustrialAVIC2026"), Err(IdentityStoreError::UserDisabled)));
+        store
+            .set_user_enabled("user-1", false, "2026-12-11T00:01:00Z")
+            .unwrap();
+        assert!(matches!(
+            store.principal_for_user("user-1"),
+            Err(IdentityStoreError::UserDisabled)
+        ));
+        assert!(matches!(
+            store.verify_password("Engineer.One", "IndustrialAVIC2026"),
+            Err(IdentityStoreError::UserDisabled)
+        ));
     }
 
     #[test]
@@ -1033,22 +1335,38 @@ mod tests {
         let (_directory, store) = store();
         create_user(&store);
         assert!(matches!(
-            store.create_user("user-2", "ENGINEER.ONE", "Second", "IndustrialAVIC2027", "2026-12-11T00:00:00Z"),
+            store.create_user(
+                "user-2",
+                "ENGINEER.ONE",
+                "Second",
+                "IndustrialAVIC2027",
+                "2026-12-11T00:00:00Z"
+            ),
             Err(IdentityStoreError::UserAlreadyExists)
         ));
         let mut unknown = assignment(RoleAssignmentScope::Project);
         unknown.role_id = "browser_admin".into();
-        assert!(matches!(store.assign_role(unknown), Err(IdentityStoreError::UnknownRole)));
+        assert!(matches!(
+            store.assign_role(unknown),
+            Err(IdentityStoreError::UnknownRole)
+        ));
     }
 
     #[test]
     fn store_reopens_with_accounts_and_role_assignments_intact() {
         let (directory, store) = store();
         create_user(&store);
-        store.assign_role(assignment(RoleAssignmentScope::Project)).unwrap();
+        store
+            .assign_role(assignment(RoleAssignmentScope::Project))
+            .unwrap();
         drop(store);
         let reopened = IdentityStore::open(directory.path().join("identity.json")).unwrap();
-        assert_eq!(reopened.role_assignments_for_user("user-1").unwrap().len(), 1);
-        assert!(reopened.verify_password("Engineer.One", "IndustrialAVIC2026").unwrap());
+        assert_eq!(
+            reopened.role_assignments_for_user("user-1").unwrap().len(),
+            1
+        );
+        assert!(reopened
+            .verify_password("Engineer.One", "IndustrialAVIC2026")
+            .unwrap());
     }
 }
