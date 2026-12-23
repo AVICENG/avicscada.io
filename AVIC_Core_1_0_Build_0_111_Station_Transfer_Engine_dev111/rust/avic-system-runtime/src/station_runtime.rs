@@ -912,6 +912,28 @@ impl StationRuntime {
         Ok(())
     }
 
+    pub fn unregister_point_publication_consumer(
+        &mut self,
+        consumer_id: &str,
+    ) -> Result<bool, RuntimeCommandLedgerError> {
+        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+            return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
+        }
+        let store = self.point_publication_store.as_mut()
+            .ok_or(RuntimeCommandLedgerError::NotConfigured)?;
+        let removed = store.unregister_consumer(consumer_id)
+            .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+        store.compact_acknowledged()
+            .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
+        Ok(removed)
+    }
+
+    pub fn point_publication_consumers(&self) -> Vec<(String, u64)> {
+        self.point_publication_store.as_ref()
+            .map(|store| store.registered_consumers())
+            .unwrap_or_default()
+    }
+
     pub fn minimum_point_publication_consumer_ack(&self) -> Option<u64> {
         self.point_publication_store.as_ref()?.minimum_consumer_ack()
     }
