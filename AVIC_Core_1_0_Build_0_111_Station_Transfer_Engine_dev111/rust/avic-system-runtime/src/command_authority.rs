@@ -352,25 +352,32 @@ impl CommandAuthorityStore{
    owner:self.owners.get(point).cloned(),
   }
  }
- pub fn arbitration_owner(&self, point: &str, now: u64) -> Result<Option<PointCommandOwner>, AuthorityError> {
+ pub fn arbitration_owner(&self, point: &str, operation: &str, now: u64) -> Result<Option<PointCommandOwner>, AuthorityError> {
+  if !matches!(operation, "write" | "relinquish") {
+   return Err(AuthorityError::InvalidConfiguration);
+  }
   let Some(owner) = self.owners.get(point) else { return Ok(None); };
-  if owner.generation != self.generation || owner.fencing_epoch != self.epoch {
-   return Err(AuthorityError::Fenced);
+  let lease_is_active = self.leases.get(&owner.lease_id).is_some_and(|lease|
+   owner.generation == self.generation
+    && owner.fencing_epoch == self.epoch
+    && lease.generation == self.generation
+    && lease.fencing_epoch == self.epoch
+    && lease.expires_at_ns > now
+    && lease.principal_id == owner.principal_id
+    && lease.point_scope.contains(point)
+    && lease.operations.contains(&owner.operation)
+    && (owner.operation != "write" || lease.allowed_bacnet_priorities.contains(&owner.priority))
+  );
+  if lease_is_active {
+   return Ok(Some(owner.clone()));
   }
-  let lease = self.leases.get(&owner.lease_id).ok_or(AuthorityError::Fenced)?;
-  if lease.generation != self.generation
-   || lease.fencing_epoch != self.epoch
-   || lease.expires_at_ns <= now
-   || lease.principal_id != owner.principal_id
-   || !lease.point_scope.contains(point)
-   || !lease.operations.contains(&owner.operation)
-   || (owner.operation == "write" && !lease.allowed_bacnet_priorities.contains(&owner.priority))
-  {
-   // Expiry/revocation is not evidence that the physical output relinquished.
-   // Keep the durable owner blocking until an explicit readback reconciliation.
-   return Err(AuthorityError::Fenced);
+  // A stale/expired owner may be surfaced only to an explicit relinquish
+  // request. Host Control still requires the authenticated same principal,
+  // active relinquish lease and verified NULL readback before release.
+  if operation == "relinquish" {
+   return Ok(Some(owner.clone()));
   }
-  Ok(Some(owner.clone()))
+  Err(AuthorityError::Fenced)
  }
  pub fn owner(&self,p:&str)->Option<&PointCommandOwner>{self.owners.get(p)}pub fn fencing_epoch(&self)->u64{self.epoch}pub fn generation(&self)->u64{self.generation}
 }
