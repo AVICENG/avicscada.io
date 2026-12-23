@@ -1469,7 +1469,11 @@ mod tests {
                     manifest_sha256: "c".repeat(64),
                     source_id: "source-a".into(),
                     point_bindings: point_bindings.clone(),
-                    point_ids: vec!["ahu.supply_temp".into()],
+                    point_ids: vec![
+                        "ahu.supply_temp".into(),
+                        "ahu.schedule_day_2".into(),
+                        "ahu.schedule_array_length".into(),
+                    ],
                     fbd_input_bindings: Vec::new(),
                     serial_config: None,
                 },
