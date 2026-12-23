@@ -9,16 +9,19 @@
 use crate::bacnet_server_rpc::{BacnetServerRpcRequest, BacnetServerRpcService};
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 use avic_engineering_core::bacnet_server_write::BacnetWritePrincipal;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetPeerObjectScope {
     pub object_type: u16,
     pub instance: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetPeerGrant {
     /// Stable configured peer label for audit; never supplied by the APDU.
     pub peer_id: String,
@@ -64,6 +67,8 @@ pub struct BacnetPeerRegistry {
 }
 
 impl BacnetPeerRegistry {
+    pub fn grants(&self) -> Vec<BacnetPeerGrant> { self.peers.values().cloned().collect() }
+
     pub fn from_grants(grants: Vec<BacnetPeerGrant>) -> Result<Self, BacnetPeerRegistryError> {
         let mut peers = BTreeMap::new();
         for grant in grants {
