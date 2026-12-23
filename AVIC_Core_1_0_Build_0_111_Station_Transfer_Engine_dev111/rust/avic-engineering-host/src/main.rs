@@ -9,6 +9,7 @@ use avic_engineering_core::BlockTypeRegistry;
 use avic_engineering_host::{
     EngineeringHost, EngineeringHostConfig, PersistentBearerAuthenticator,
 };
+#[cfg(target_os = "linux")]
 use avic_system_runtime::host_control_uds::UdsPeerCredentials;
 use std::{
     env,
@@ -36,9 +37,18 @@ async fn main() -> Result<(), Box<dyn Error>> {
         application_id: required_value("AVIC_APPLICATION_ID")?,
         station_id: required_value("AVIC_STATION_ID")?,
     };
-    let runtime_socket = required_path("AVIC_RUNTIME_HOST_SOCKET")?;
-    let runtime_uid = required_number::<u32>("AVIC_RUNTIME_HOST_UID")?;
-    let runtime_gid = required_number::<u32>("AVIC_RUNTIME_HOST_GID")?;
+    #[cfg(target_os = "linux")]
+    let runtime_registration = {
+        let runtime_socket = required_path("AVIC_RUNTIME_HOST_SOCKET")?;
+        let runtime_uid = required_number::<u32>("AVIC_RUNTIME_HOST_UID")?;
+        let runtime_gid = required_number::<u32>("AVIC_RUNTIME_HOST_GID")?;
+        (runtime_socket, UdsPeerCredentials { uid: runtime_uid, gid: runtime_gid })
+    };
+    #[cfg(windows)]
+    let runtime_registration = (
+        required_value("AVIC_RUNTIME_HOST_PIPE")?,
+        required_value("AVIC_RUNTIME_HOST_SID")?,
+    );
 
     let authenticator = Arc::new(PersistentBearerAuthenticator::open(
         identity_path,
@@ -52,14 +62,19 @@ async fn main() -> Result<(), Box<dyn Error>> {
         BlockTypeRegistry::default(),
         authenticator,
     )?;
+    #[cfg(target_os = "linux")]
     host.register_supervisor_uds_station(
         station_key,
         installation_id,
-        runtime_socket,
-        UdsPeerCredentials {
-            uid: runtime_uid,
-            gid: runtime_gid,
-        },
+        runtime_registration.0,
+        runtime_registration.1,
+    )?;
+    #[cfg(windows)]
+    host.register_supervisor_named_pipe_station(
+        station_key,
+        installation_id,
+        runtime_registration.0,
+        runtime_registration.1,
     )?;
 
     eprintln!("AVIC Engineering Host listening on {bind_addr}; supervisor_station_registered=true");
