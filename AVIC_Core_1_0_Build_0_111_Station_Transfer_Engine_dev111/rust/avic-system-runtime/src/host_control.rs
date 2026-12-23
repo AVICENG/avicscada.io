@@ -3233,6 +3233,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
     Ok(result)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
