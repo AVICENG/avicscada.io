@@ -2423,7 +2423,7 @@ async fn who_has_bacnet_objects(
             request_id,
             "who_has_bacnet_objects",
             serde_json::json!({ "probe": probe }),
-            Duration::from_millis(u64::from(response_window_ms).saturating_add(10_000)),
+            Duration::from_secs(40),
         )?;
         let worker_result = result.get("result").cloned().ok_or(ApiError::Unavailable)?;
         Ok::<_, ApiError>(serde_json::json!({
@@ -2435,7 +2435,7 @@ async fn who_has_bacnet_objects(
             "who_has": worker_result
         }))
     });
-    match time::timeout(Duration::from_millis(u64::from(response_window_ms).saturating_add(15_000)), task).await {
+    match time::timeout(Duration::from_secs(45), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
