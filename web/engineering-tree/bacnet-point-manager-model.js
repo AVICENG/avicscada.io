@@ -5,13 +5,13 @@ export const BACNET_POINT_MANAGER_COLUMNS = [
   { id: "path", label: "Path", visible: false },
   { id: "name", label: "Name", visible: true },
   { id: "type", label: "Type", visible: false },
-  { id: "out", label: "Value", visible: true },
+  { id: "out", label: "Out", visible: true },
   { id: "enabled", label: "Enabled", visible: false },
   { id: "object_id", label: "Object ID", visible: true },
   { id: "property_id", label: "Property", visible: true },
   { id: "array_index", label: "Index", visible: true },
-  { id: "tuning_policy", label: "Tuning", visible: false },
-  { id: "data_type", label: "ASN Type", visible: false },
+  { id: "tuning_policy", label: "Tuning Policy", visible: false },
+  { id: "data_type", label: "Data Type (ASN)", visible: false },
   { id: "read_status", label: "Read Status", visible: true },
   { id: "write_status", label: "Write Status", visible: true },
   { id: "device_facets", label: "Device Facets", visible: false },
@@ -26,19 +26,6 @@ export function bacnetPointManagerColumnIds() {
   return BACNET_POINT_MANAGER_COLUMNS.map(column => column.id);
 }
 
-function scalarLabel(value) {
-  return ({
-    bool: "Boolean",
-    i32: "Int32",
-    i64: "Int64",
-    u32: "UInt32",
-    u64: "UInt64",
-    f32: "Float32",
-    f64: "Float64",
-    string: "String",
-  })[String(value || "")] || String(value || "—");
-}
-
 function displayValue(value) {
   return value === null || value === undefined ? "—"
     : typeof value === "string" ? value : String(value);
@@ -47,7 +34,6 @@ function displayValue(value) {
 export function bacnetPointManagerRow(point, sample) {
   const value = sample?.value ?? sample ?? null;
   const quality = sample?.quality || (sample ? "unknown" : "no-runtime-sample");
-  const scalar = scalarLabel(point?.point_scalar);
   const writablePresentValue = point?.access === "read_write"
     && Number(point?.property_id) === 85
     && (point?.array_index === null || point?.array_index === undefined);
@@ -67,7 +53,7 @@ export function bacnetPointManagerRow(point, sample) {
     array_index: point?.array_index === null || point?.array_index === undefined
       ? "—" : String(point.array_index),
     tuning_policy: proxyPriority,
-    data_type: scalar,
+    // Niagara Data Type is BACnet ASN metadata; AVIC PointValueType.scalar\n    // is not an ASN type and must not be presented as one.\n    data_type: point?.asn_type === undefined || point?.asn_type === null\n      ? "Not modeled" : String(point.asn_type),
     read_status: String(quality),
     write_status: writablePresentValue
       ? "Writable · Priority Array verified" : "readonly",
