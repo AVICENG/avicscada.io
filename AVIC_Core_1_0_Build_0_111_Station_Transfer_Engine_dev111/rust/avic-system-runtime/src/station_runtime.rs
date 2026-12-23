@@ -4207,14 +4207,26 @@ mod tests {
             )
             .unwrap(),
         };
-        let frame = control_frame(
-            &context,
-            ControlMessageType::StationRpcRequest,
-            1,
-            rpc.encode().unwrap(),
-            [0x33; 32],
-            runtime.control_session_keys.get(session_id).unwrap(),
-        );
+        let frame = ControlEnvelope {
+            message_type: ControlMessageType::StationRpcRequest,
+            message_id: rpc.request_id,
+            correlation_id: [0; 16],
+            control_revision: context.control_revision,
+            sequence: rpc.sequence,
+            deadline_monotonic_ns: rpc.deadline_monotonic_ns,
+            station_id: context.station_id.clone(),
+            worker_id: context.worker_id.clone(),
+            driver_instance_id: context.driver_instance_id.clone(),
+            artifact_id: context.artifact_id.clone(),
+            generation: context.generation,
+            epoch: context.epoch,
+            session_id: context.session_id.clone(),
+            key_id: runtime.control_session_keys.get(session_id).unwrap().key_id().to_owned(),
+            capability_digest: [0x33; 32],
+            payload: rpc.encode().unwrap(),
+        }
+        .encode_authenticated(runtime.control_session_keys.get(session_id).unwrap())
+        .unwrap();
         let (outcome, reply) = runtime
             .apply_supervisor_control_frame_with_reply(session_id, &frame, 1_000, 1_000_000_000)
             .unwrap();
