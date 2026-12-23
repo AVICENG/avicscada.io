@@ -16,7 +16,8 @@ use crate::station_manifest_set::{
 use ed25519_dalek::VerifyingKey;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;\nuse zeroize::Zeroize;
+use std::io::Read;
+use zeroize::Zeroize;
 
 pub const STATION_RUNTIME_BOOTSTRAP_SCHEMA_VERSION: u16 = 1;
 const MAX_BOOTSTRAP_MANIFESTS: usize = 1024;
@@ -54,7 +55,10 @@ pub struct StationRuntimeBootstrapBundle {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StationRuntimeBootstrapError {
-    UnsupportedSchema,\n    BootstrapDocumentTooLarge,\n    BootstrapDocumentInvalid,\n    BootstrapDocumentReadFailed,
+    UnsupportedSchema,
+    BootstrapDocumentTooLarge,
+    BootstrapDocumentInvalid,
+    BootstrapDocumentReadFailed,
     EmptyManifestSet,
     ManifestLimitExceeded,
     ManifestCountMismatch,
