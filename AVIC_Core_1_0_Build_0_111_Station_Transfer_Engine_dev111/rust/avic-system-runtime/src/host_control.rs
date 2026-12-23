@@ -2865,17 +2865,25 @@ fn run_grant_bacnet_command_lease(
         expires_at_ns, generation: snapshot.generation, fencing_epoch: snapshot.fencing_epoch,
     };
     let point_id = first_point.clone();
-    let audit = bacnet_lease_audit_callback(deps, request_id.to_owned(), principal_id, "bacnet.lease.grant".to_owned(), station_id.to_owned(), point_id);
+    let audit = bacnet_lease_audit_callback(deps, request_id.to_owned(), principal_id, "bacnet.lease.grant", station_id.to_owned(), point_id);
     deps.runtime_client.grant_command_lease(lease, now_ns, audit)
         .map_err(|_| "station_command_lease_grant_failed")?;
     Ok(serde_json::json!({"lease_id":lease_id,"station_id":station_id,"expires_at_ns":expires_at_ns,"generation":snapshot.generation,"fencing_epoch":snapshot.fencing_epoch}))
 }
 
 fn run_renew_bacnet_command_lease(
-    deps: &HostControlProvisioningDeps, request_id: &str, installation_id: &str, project_id: &str,
-    station_id: &str, session_token: &str, lease_id: &str, point_id: &str, duration_ms: u64,
+    table: &HostInstanceTable, deps: &HostControlProvisioningDeps, request_id: &str,
+    installation_id: &str, project_id: &str, station_id: &str, driver_instance_id: &str,
+    session_token: &str, lease_id: &str, point_id: &str, duration_ms: u64,
 ) -> Result<Value, &'static str> {
     let principal_id = authenticate_bacnet_lease_operator(deps, session_token, installation_id, project_id, station_id)?;
+    let record = table.get(installation_id, project_id, station_id, driver_instance_id)
+        .ok_or("driver_instance_not_registered")?;
+    if record.state != HostInstanceState::Active { return Err("driver_instance_not_active"); }
+    let manifest = record.provisioned_manifest.as_ref().ok_or("driver_instance_manifest_not_provisioned")?;
+    if !manifest.point_ids.iter().any(|candidate| candidate == point_id) {
+        return Err("bacnet_lease_point_outside_station_artifact");
+    }
     let now_ns = station_now_ns(deps)?;
     let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, point_id, "write", now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
@@ -2890,10 +2898,18 @@ fn run_renew_bacnet_command_lease(
 }
 
 fn run_revoke_bacnet_command_lease(
-    deps: &HostControlProvisioningDeps, request_id: &str, installation_id: &str, project_id: &str,
-    station_id: &str, session_token: &str, lease_id: &str, point_id: &str,
+    table: &HostInstanceTable, deps: &HostControlProvisioningDeps, request_id: &str,
+    installation_id: &str, project_id: &str, station_id: &str, driver_instance_id: &str,
+    session_token: &str, lease_id: &str, point_id: &str,
 ) -> Result<Value, &'static str> {
     let principal_id = authenticate_bacnet_lease_operator(deps, session_token, installation_id, project_id, station_id)?;
+    let record = table.get(installation_id, project_id, station_id, driver_instance_id)
+        .ok_or("driver_instance_not_registered")?;
+    if record.state != HostInstanceState::Active { return Err("driver_instance_not_active"); }
+    let manifest = record.provisioned_manifest.as_ref().ok_or("driver_instance_manifest_not_provisioned")?;
+    if !manifest.point_ids.iter().any(|candidate| candidate == point_id) {
+        return Err("bacnet_lease_point_outside_station_artifact");
+    }
     let now_ns = station_now_ns(deps)?;
     let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, point_id, "write", now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
@@ -7355,6 +7371,36 @@ impl HostControlRequest {
                 } else {
                     Err("durable_instance_state_unavailable")
                 }
+            }
+            HostControlOperation::GrantBacnetCommandLease {
+                installation_id, project_id, station_id, driver_instance_id, session_token,
+                point_ids, allowed_priorities, duration_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION { Err("unsupported_version") }
+                else if let (Some((table, _)), Some(deps)) = (instance_state.as_ref(), provisioning_deps) {
+                    run_grant_bacnet_command_lease(table, deps, &request_id, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, &session_token, point_ids, allowed_priorities, duration_ms)
+                } else { Err("durable_instance_state_unavailable") }
+            }
+            HostControlOperation::RenewBacnetCommandLease {
+                installation_id, project_id, station_id, driver_instance_id, session_token,
+                lease_id, point_id, duration_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION { Err("unsupported_version") }
+                else if let (Some((table, _)), Some(deps)) = (instance_state.as_ref(), provisioning_deps) {
+                    run_renew_bacnet_command_lease(table, deps, &request_id, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, &session_token, &lease_id, &point_id, duration_ms)
+                } else { Err("durable_instance_state_unavailable") }
+            }
+            HostControlOperation::RevokeBacnetCommandLease {
+                installation_id, project_id, station_id, driver_instance_id, session_token,
+                lease_id, point_id,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION { Err("unsupported_version") }
+                else if let (Some((table, _)), Some(deps)) = (instance_state.as_ref(), provisioning_deps) {
+                    run_revoke_bacnet_command_lease(table, deps, &request_id, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, &session_token, &lease_id, &point_id)
+                } else { Err("durable_instance_state_unavailable") }
             }
             HostControlOperation::WriteBacnetPoint {
                 installation_id, project_id, station_id, driver_instance_id, session_token,
