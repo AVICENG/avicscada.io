@@ -684,15 +684,27 @@ impl BacnetServerRuntimeDispatcher {
     pub fn with_builtin_station_manager_store(
         self,
         policy: BacnetObjectLifecyclePolicy,
-        authorize: impl FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String>
+        authorize_create: impl FnMut(&BacnetWritePrincipal, u16, Option<u32>) -> Result<(), String>
+            + Send
+            + 'static,
+        authorize_lifecycle: impl FnMut(
+                &BacnetWritePrincipal,
+                BacnetObjectId,
+                BacnetObjectLifecycleOperation,
+            ) -> Result<(), String>
             + Send
             + 'static,
         store: Arc<Mutex<TransactionalEngineeringStore>>,
         registry: Arc<BlockTypeRegistry>,
     ) -> Self {
-        self.with_contextual_typed_station_object_create_services(
+        self.with_object_lifecycle_services(
             policy,
-            authorize,
+            authorize_lifecycle,
+            |_device, _event| Ok(()),
+        )
+        .with_contextual_typed_station_object_create_services(
+            policy,
+            authorize_create,
             |principal, request, decoded, object_id| {
                 if !matches!(request.object_type, 6 | 15) {
                     return Err(BacnetObjectCreateFailure {
