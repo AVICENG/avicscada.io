@@ -1551,6 +1551,44 @@ mod tests {
     }
 
     #[test]
+    fn first_system_administrator_bootstrap_is_atomic_and_one_time() {
+        let (_directory, store) = store();
+        let user = store
+            .bootstrap_first_system_administrator(
+                "first-admin",
+                "first.admin",
+                "First Administrator",
+                "IndustrialAVIC2026",
+                "install-A",
+                "2026-12-23T00:00:00Z",
+            )
+            .unwrap();
+        assert_eq!(user.user_id, "first-admin");
+        assert_eq!(
+            store
+                .authenticate_password("FIRST.ADMIN", "IndustrialAVIC2026")
+                .unwrap()
+                .as_deref(),
+            Some("first-admin")
+        );
+        assert_eq!(store.role_assignments_for_user("first-admin").unwrap().len(), 1);
+        let principal = store.principal_for_user("first-admin").unwrap();
+        assert!(principal.has_permission("point.write"));
+
+        assert!(matches!(
+            store.bootstrap_first_system_administrator(
+                "second-admin",
+                "second.admin",
+                "Second Administrator",
+                "IndustrialAVIC2027",
+                "install-A",
+                "2026-12-23T00:01:00Z",
+            ),
+            Err(IdentityStoreError::BootstrapAlreadyCompleted)
+        ));
+    }
+
+    #[test]
     fn disabled_user_cannot_build_a_principal_or_verify_password() {
         let (_directory, store) = store();
         create_user(&store);
