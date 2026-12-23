@@ -1022,6 +1022,20 @@ pub fn validate_station_document(
         // Server-side Creator objects are first-class Station entities, not
         // detached BACnet projection blobs. Validate their identity scope,
         // device ownership, lossless descriptor size and cross-object links.
+        let descriptor_object_matches =
+            |descriptor: &serde_json::Value, object_type: u64, instance: u32| {
+                descriptor
+                    .get("id")
+                    .and_then(|id| id.get("object_type"))
+                    .and_then(serde_json::Value::as_u64)
+                    == Some(object_type)
+                    && descriptor
+                        .get("id")
+                        .and_then(|id| id.get("instance"))
+                        .and_then(serde_json::Value::as_u64)
+                        == Some(u64::from(instance))
+            };
+
         let mut notification_class_objects = BTreeSet::new();
         for class in &station.bacnet_notification_classes {
             validate_identity(&mut ids, &class.id, &class.name, class.revision)?;
@@ -1048,8 +1062,7 @@ pub fn validate_station_document(
                     .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
                 || bacnet_device_instance_from_protocol_address(&device.protocol_address)
                     != Some(class.device_instance)
-                || class.descriptor.get("id").and_then(|id| id.get("object_type")).and_then(serde_json::Value::as_u64) != Some(15)
-                || class.descriptor.get("id").and_then(|id| id.get("instance")).and_then(serde_json::Value::as_u64) != Some(u64::from(class.object_instance))
+                || !descriptor_object_matches(&class.descriptor, 15, class.object_instance)
             {
                 return Err(StationModelError::InvalidBacnetServerObject(class.id.clone()));
             }
@@ -1088,8 +1101,7 @@ pub fn validate_station_document(
                     .is_some_and(|manifest| manifest.protocol.0 == "bacnet")
                 || bacnet_device_instance_from_protocol_address(&device.protocol_address)
                     != Some(enrollment.device_instance)
-                || enrollment.descriptor.get("id").and_then(|id| id.get("object_type")).and_then(serde_json::Value::as_u64) != Some(9)
-                || enrollment.descriptor.get("id").and_then(|id| id.get("instance")).and_then(serde_json::Value::as_u64) != Some(u64::from(enrollment.object_instance))
+                || !descriptor_object_matches(&enrollment.descriptor, 9, enrollment.object_instance)
             {
                 return Err(StationModelError::InvalidBacnetServerObject(enrollment.id.clone()));
             }
@@ -1109,8 +1121,16 @@ pub fn validate_station_document(
                 || !trend_log.descriptor.is_object()
                 || serde_json::to_vec(&trend_log.descriptor)
                     .map_or(true, |bytes| bytes.len() > 1_048_576)
-                || trend_log.descriptor.get("log_kind").and_then(serde_json::Value::as_str) != Some("trend_log")
-                || trend_log.descriptor.get("object_instance").and_then(serde_json::Value::as_u64) != Some(u64::from(trend_log.object_instance))
+                || trend_log
+                    .descriptor
+                    .get("log_kind")
+                    .and_then(serde_json::Value::as_str)
+                    != Some("trend_log")
+                || trend_log
+                    .descriptor
+                    .get("object_instance")
+                    .and_then(serde_json::Value::as_u64)
+                    != Some(u64::from(trend_log.object_instance))
             {
                 return Err(StationModelError::InvalidBacnetServerObject(trend_log.id.clone()));
             }
