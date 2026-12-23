@@ -318,6 +318,37 @@ pub fn admit_command(
     })
 }
 
+/// BACnet-specific admission adapter. It applies the same LEASE → ARB → VALID
+/// checks as every other physical command and additionally enforces the exact
+/// Priority_Array slot delegated by the live lease. Callers must still reserve
+/// the admitted frame in the Station command ledger before Worker dispatch.
+pub fn admit_bacnet_command(
+    request: &CommandRequest,
+    lease: Option<&AccessLease>,
+    arbitration: &ArbitrationSnapshot,
+    point: &PointContract,
+    trusted_priority: CommandPriority,
+    bacnet_priority: u64,
+    now_ns: u64,
+) -> Result<AdmittedCommand, AdmissionFailure> {
+    let lease = match lease {
+        Some(lease) => lease,
+        None => {
+            return Err(AdmissionFailure {
+                stage: AdmissionStage::Lease,
+                reason: AdmissionDenial::LeaseMissing,
+            })
+        }
+    };
+    if !lease_allows_bacnet_priority(lease, bacnet_priority) {
+        return Err(AdmissionFailure {
+            stage: AdmissionStage::Lease,
+            reason: AdmissionDenial::PriorityNotPermitted,
+        });
+    }
+    admit_command(request, Some(lease), arbitration, point, trusted_priority, now_ns)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +412,33 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn bacnet_admission_requires_explicit_priority_slot_delegation() {
+        let (request, mut lease, arbitration, point) = fixture();
+        lease.allowed_bacnet_priorities = [8].into_iter().collect();
+
+        assert!(admit_bacnet_command(
+            &request, Some(&lease), &arbitration, &point,
+            CommandPriority::Operator, 8, 10
+        ).is_ok());
+        let denied = admit_bacnet_command(
+            &request, Some(&lease), &arbitration, &point,
+            CommandPriority::Operator, 16, 10
+        ).unwrap_err();
+        assert_eq!(denied.stage, AdmissionStage::Lease);
+        assert_eq!(denied.reason, AdmissionDenial::PriorityNotPermitted);
+        assert_eq!(
+            admit_bacnet_command(
+                &request, None, &arbitration, &point,
+                CommandPriority::Operator, 8, 10
+            ),
+            Err(AdmissionFailure {
+                stage: AdmissionStage::Lease,
+                reason: AdmissionDenial::LeaseMissing,
+            })
+        );
+    }
+
     fn admits_only_after_lease_arbitration_and_validation() {
         let (request, lease, arbitration, point) = fixture();
         let admitted = admit_command(
