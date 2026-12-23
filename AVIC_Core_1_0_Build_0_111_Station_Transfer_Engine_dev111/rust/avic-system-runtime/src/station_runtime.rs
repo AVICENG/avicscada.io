@@ -30,6 +30,7 @@ use crate::bacnet_priority::{
     PriorityTransitionError,
 };
 
+use crate::command_admission::{point_contract_from_station, PointContract};
 use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
 use crate::command_ledger::{CommandLedgerError, CommandLedgerRecovery, CommandLedgerStore};
 use crate::control_protocol::{
@@ -53,7 +54,7 @@ use crate::worker_ingress::TrustedWorkerIngressBinding;
 use avic_engineering_core::bacnet_manager_contract::{
     NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
 };
-use avic_engineering_core::station_model::{DriverManifest, Station};
+use avic_engineering_core::station_model::{BacnetProxyExt, DriverManifest, Station};
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovError, BacnetCovSubscribeRequest, BacnetCovSubscriber, BacnetCovSubscription,
     BacnetCovSubscriptionTable,
@@ -91,6 +92,17 @@ pub struct PointPublicationEvent {
 }
 
 pub const POINT_PUBLICATION_JOURNAL_CAPACITY: usize = 65_536;
+
+/// Owner-consistent command contract snapshot derived from the signed Station
+/// model and the current Point Runtime observation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StationPointCommandSnapshot {
+    pub point_id: String,
+    pub point_revision: u64,
+    pub generation: u64,
+    pub proxy: BacnetProxyExt,
+    pub contract: PointContract,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PointQuality {
@@ -2874,6 +2886,51 @@ impl StationRuntime {
 
     pub fn point_snapshot(&self, point_id: &str) -> Option<PointValue> {
         self.points.get(point_id).cloned()
+    }
+
+    /// Build an owner-consistent BACnet command contract from the signed Station
+    /// model and current Point Runtime value. Interlock permission is supplied
+    /// explicitly by a trusted evaluator; absent evidence must be false.
+    pub fn bacnet_point_command_snapshot(
+        &self,
+        point_id: &str,
+        now_ns: u64,
+        max_age_ns: u64,
+        interlocks_permissive: bool,
+    ) -> Option<StationPointCommandSnapshot> {
+        if self.state != StationRuntimeState::Running
+            || max_age_ns == 0
+            || point_id.trim().is_empty()
+        {
+            return None;
+        }
+        let configured = self
+            .station_model
+            .as_ref()?
+            .points
+            .iter()
+            .find(|point| point.id == point_id)?;
+        let proxy = configured.bacnet_proxy.clone()?;
+        let runtime = self.points.get(point_id)?;
+        if runtime.generation != self.generation {
+            return None;
+        }
+        let contract = point_contract_from_station(
+            configured,
+            runtime.quality == PointQuality::Good,
+            runtime.generation,
+            runtime.receive_timestamp_ns,
+            now_ns,
+            max_age_ns,
+            interlocks_permissive,
+        )?;
+        Some(StationPointCommandSnapshot {
+            point_id: point_id.to_owned(),
+            point_revision: configured.revision,
+            generation: self.generation,
+            proxy,
+            contract,
+        })
     }
 
     pub fn snapshot(&self) -> BTreeMap<String, PointValue> {
