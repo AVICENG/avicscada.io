@@ -32,13 +32,25 @@ use avic_engineering_core::bacnet_schedule_import::{
     BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
 };
 use avic_engineering_core::station_model::DeviceOrigin;
-use avic_security_core::{identity_store::IdentityStore, rbac::Scope};
+use avic_security_core::{audit::AuditChain, identity_store::IdentityStore, rbac::Scope};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(test)]
+pub(crate) fn test_audit_chain() -> Arc<AuditChain> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!(
+        "avic-host-audit-test-{}-{id}.wal",
+        std::process::id()
+    ));
+    Arc::new(AuditChain::open(path).expect("open test audit chain"))
+}
 
 #[cfg(test)]
 pub(crate) fn test_identity_store() -> Arc<IdentityStore> {
@@ -765,6 +777,9 @@ pub trait StationRuntimeControlClient: Send + Sync {
 /// Dependencies are constructed by the Runtime Host owner thread and never
 /// supplied by a Host Control IPC caller.
 pub struct HostControlProvisioningDeps {
+    /// Durable hash-chained audit journal owned by the Runtime Host process.
+    /// Lease mutations must append here before touching the Station authority WAL.
+    pub audit_chain: Arc<AuditChain>,
     /// Shared durable Core identity database; session tokens are validated here at the Host boundary.
     pub operator_identity_store: Arc<IdentityStore>,
     pub manifest_resolver: Box<dyn TrustedManifestResolver>,
@@ -782,6 +797,7 @@ impl HostControlProvisioningDeps {
     pub fn with_filesystem_manifest_trust(
         trust_store: crate::station_artifact_resolver::TrustStoreConfig,
         operator_identity_store: Arc<IdentityStore>,
+        audit_chain: Arc<AuditChain>,
         admission_authority: Box<dyn DriverAdmissionAuthority>,
         handshake_authority: Arc<dyn SessionHandshakeAuthority>,
         endpoint_manager: Box<dyn DataPlaneEndpointManager>,
@@ -790,6 +806,7 @@ impl HostControlProvisioningDeps {
         let manifest_resolver =
             crate::station_artifact_resolver::FsStationArtifactManifestResolver::new(trust_store)?;
         Ok(Self {
+            audit_chain,
             operator_identity_store,
             manifest_resolver: Box::new(manifest_resolver),
             admission_authority,
@@ -8296,6 +8313,8 @@ pub(crate) mod provisioning_fault_injection_tests {
 
     pub(crate) fn deps(calls: Arc<Mutex<Calls>>) -> HostControlProvisioningDeps {
         HostControlProvisioningDeps {
+            audit_chain: test_audit_chain(),
+            audit_chain: test_audit_chain(),
             operator_identity_store: test_identity_store(),
             manifest_resolver: Box::new(Resolver(calls.clone())),
             admission_authority: Box::new(Admission),
@@ -9937,6 +9956,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             let runtime_adapter: Arc<dyn StationRuntimeControlClient> = Arc::new(adapter);
             let calls = Arc::new(Mutex::new(Calls::default()));
             let dependencies = HostControlProvisioningDeps {
+                audit_chain: test_audit_chain(),
                 operator_identity_store: test_identity_store(),
                 manifest_resolver: Box::new(Resolver(calls.clone())),
                 admission_authority: Box::new(Admission),
