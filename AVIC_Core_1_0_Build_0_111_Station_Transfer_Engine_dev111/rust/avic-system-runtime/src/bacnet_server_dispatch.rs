@@ -409,6 +409,39 @@ pub struct BacnetServerRuntimeDispatcher {
 }
 
 impl BacnetServerRuntimeDispatcher {
+    /// Construct a BACnet Server dispatcher that permits only registry-scoped
+    /// reads. Every write and lifecycle mutation remains explicitly denied
+    /// until a Station-owned command authority and durable model/audit commit
+    /// are supplied by the production composition.
+    pub fn new_read_only_with_station_peer_registry<Clock>(
+        device: BacnetServerDevice,
+        registry: Arc<std::sync::RwLock<BacnetPeerRegistry>>,
+        now_ms: Clock,
+    ) -> Self
+    where
+        Clock: Fn() -> u64 + Send + Sync + 'static,
+    {
+        let resolve_registry = Arc::clone(&registry);
+        let resolve_clock = Arc::new(now_ms);
+        let clock_for_resolve = Arc::clone(&resolve_clock);
+        let dispatcher = Self::new(
+            device,
+            move |request, binding| {
+                let now = clock_for_resolve();
+                let guard = resolve_registry
+                    .read()
+                    .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
+                guard
+                    .resolve_from_binding(request, binding, now)
+                    .map_err(|error| format!("bacnet_peer_resolve:{error:?}"))
+            },
+            |_principal, _request| Ok(()),
+            |_request| Err("bacnet_server_write_authority_not_configured".to_owned()),
+            |_device, _events| Err("bacnet_server_durable_commit_not_configured".to_owned()),
+        );
+        dispatcher.with_station_peer_registry(registry, move || resolve_clock())
+    }
+
     /// durable_commit must atomically persist the candidate Server model and
     /// the complete audit batch before this dispatcher returns a Write ACK.
     pub fn new<Resolve, PeerAuthorize, WriteAuthorize, Commit>(
