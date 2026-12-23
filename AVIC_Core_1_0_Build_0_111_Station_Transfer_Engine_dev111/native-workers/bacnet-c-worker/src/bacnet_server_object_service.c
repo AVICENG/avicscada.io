@@ -75,6 +75,9 @@ static int object_send_response(
 #define WRITE_PROPERTY_CACHE_TTL_MS 10000u
 #define WRITE_PROPERTY_FINGERPRINT_MAX 8192u
 
+/* The RPC sequence is allocated per call, so it cannot identify a BACnet
+ * retransmission. Key the bounded replay cache by APDU peer/invoke/payload
+ * and the authenticated Station generation/Worker epoch. */
 typedef struct {
     char source[16];
     uint16_t source_port;
@@ -763,6 +766,8 @@ void avic_bacnet_server_object_service_register(void)
 {
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_WRITE_PROPERTY, handler_write_property_rust);
+    /* Keep WritePropertyMultiple unregistered until Station exposes an
+     * atomic multi-point command and durable all-or-nothing audit commit. */
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_DELETE_OBJECT, handler_delete_object_rust);
     apdu_set_confirmed_handler(
