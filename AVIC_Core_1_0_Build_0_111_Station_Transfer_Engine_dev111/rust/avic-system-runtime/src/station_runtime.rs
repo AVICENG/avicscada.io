@@ -4095,7 +4095,7 @@ mod tests {
         for _ in 0..85 {
             runtime.record_bacnet_rpm_reject(7, 1001, NiagaraRpmReject::BufferOverflow).unwrap();
         }
-        let capability = runtime.bacnet_rpm_capability(1001, 1_476).unwrap();
+        let capability = runtime.bacnet_rpm_capability(7, 1001, 1_476).unwrap();
         assert_eq!(capability.max_apdu, 50);
         assert!(!capability.enabled);
     }
