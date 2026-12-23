@@ -2807,6 +2807,16 @@ fn reconcile_bacnet_priority_before_write(
                 .mark_bacnet_priority_uncertain(release.token);
             return Err("station_runtime_bacnet_priority_recovery_confirmation_failed");
         }
+        release_confirmed_bacnet_point_owner(
+            deps,
+            &relinquish_request_id,
+            principal_id,
+            station_id,
+            point_id,
+            transition.requested_priority,
+            record.prepared.artifact_generation,
+            active.epoch,
+        )?;
     }
     Ok(())
 }
@@ -3163,6 +3173,16 @@ fn run_bacnet_point_write_command_for_principal(
                 .mark_bacnet_priority_uncertain(transition.token);
             return Err("station_runtime_bacnet_priority_relinquish_confirmation_failed");
         }
+        release_confirmed_bacnet_point_owner(
+            deps,
+            &relinquish_request_id,
+            &principal_id,
+            station_id,
+            point_id,
+            transition.requested_priority,
+            record.prepared.artifact_generation,
+            active.epoch,
+        )?;
         if let Some(object) = result.as_object_mut() {
             object.insert(
                 "relinquished_priority".to_owned(),
@@ -3180,6 +3200,72 @@ fn run_bacnet_point_write_command_for_principal(
     Ok(result)
 }
 #[allow(clippy::too_many_arguments)]
+
+/// Retire the durable point owner only after the Station has confirmed that
+/// the previous BACnet Priority_Array slot was relinquished and read back.
+fn release_confirmed_bacnet_point_owner(
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    principal_id: &str,
+    station_id: &str,
+    point_id: &str,
+    expected_priority: u8,
+    generation: u64,
+    fencing_epoch: u64,
+) -> Result<(), &'static str> {
+    let now_ns = deps.runtime_client.monotonic_now_ms()
+        .map_err(|_| "station_runtime_clock_unavailable")?
+        .saturating_mul(1_000_000);
+    let authority = deps.runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, "write", now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    let owner = authority.owner.ok_or("station_command_authority_owner_missing_after_relinquish")?;
+    if authority.generation != generation
+        || authority.fencing_epoch != fencing_epoch
+        || owner.point_id != point_id
+        || owner.principal_id != principal_id
+        || owner.priority != expected_priority
+        || owner.generation != generation
+        || owner.fencing_epoch != fencing_epoch
+    {
+        return Err("station_command_authority_owner_mismatch_after_relinquish");
+    }
+    let expected_owner = owner.clone();
+    let audit = deps.audit_chain.clone();
+    let request_id = request_id.to_owned();
+    let actor_id = principal_id.to_owned();
+    let station_id = station_id.to_owned();
+    let point_id = point_id.to_owned();
+    deps.runtime_client.release_command_owner(
+        point_id,
+        owner.command_id.clone(),
+        Box::new(move |released| {
+            if released != &expected_owner { return Err(()); }
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+            let seed = format!("{request_id}:bacnet_point_owner_release_after_relinquish:{}:{actor_id}", released.command_id);
+            let digest = Sha256::digest(seed.as_bytes());
+            let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            audit.append(AuditEvent {
+                event_id,
+                occurred_at: format!("unix-seconds:{now}"),
+                actor_id,
+                action: "bacnet.point_owner.release_after_relinquish".to_owned(),
+                resource_type: "bacnet_point_command_owner".to_owned(),
+                resource_id: released.command_id.clone(),
+                outcome: "completed".to_owned(),
+                details: serde_json::json!({
+                    "station_id": station_id,
+                    "point_id": point_id,
+                    "lease_id": released.lease_id,
+                    "priority": released.priority,
+                    "generation": released.generation,
+                    "fencing_epoch": released.fencing_epoch,
+                }),
+            }).map(|_| ()).map_err(|_| ())
+        }),
+    ).map_err(|_| "station_command_authority_owner_release_failed")
+}
+
 fn bacnet_priority_write_value(
     value: &BacnetWriteValue,
 ) -> Result<crate::bacnet_priority::BacnetPriorityWriteValue, &'static str> {
@@ -3862,7 +3948,7 @@ fn run_bacnet_point_write_command_once(
     );
     // Keep ownership when dispatch or readback is ambiguous. It is released
     // only after the Worker result and any Station priority transition settle.
-    if command_result.is_ok() && !retain_owner_for_followup_relinquish {
+    if command_result.is_ok() && manage_priority && !retain_owner_for_followup_relinquish {
         let audit = deps.audit_chain.clone();
         let audit_request_id = request_id.to_owned();
         let audit_actor_id = principal_id.to_owned();
