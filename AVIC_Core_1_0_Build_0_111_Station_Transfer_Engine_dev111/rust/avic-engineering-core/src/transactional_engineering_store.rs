@@ -5,7 +5,7 @@
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
 use crate::bacnet_server_contract::{
-    BacnetExportObjectType as ExportObjectType, BacnetObjectId, BacnetServerDevice,
+    BacnetExportObjectType as ExportObjectType, BacnetObjectId, BacnetPriority, BacnetServerDevice,
     BacnetServerValue,
 };
 use crate::bacnet_server_write::BacnetWriteAuditEvent;
@@ -5191,6 +5191,97 @@ mod tests {
             store.load_current(&registry).unwrap().unwrap().0,
             "bacnet-generation-1"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bacnet_server_write_projection_and_audit_commit_without_advancing_station_generation() {
+        let root = root();
+        let (mut snapshot, registry) = fixture();
+        add_bacnet_device(&mut snapshot);
+        let store = TransactionalEngineeringStore::open(&root).unwrap();
+        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+
+        let object = BacnetObjectId { object_type: 2, instance: 2 };
+        let mut device = BacnetServerDevice {
+            device_instance: 1001,
+            object_name: "AVIC-Station".into(),
+            vendor_identifier: 999,
+            vendor_name: "AVIC".into(),
+            model_name: "AVIC Core".into(),
+            firmware_revision: "1".into(),
+            application_software_version: "1".into(),
+            protocol_revision: 24,
+            max_apdu_length_accepted: 1476,
+            segmentation_supported: crate::bacnet_server_contract::BacnetSegmentationSupport::Both,
+            export_table: crate::bacnet_server_contract::BacnetExportTable::default(),
+            auxiliary_objects: crate::bacnet_server_contract::BacnetServerAuxObjectTable::default(),
+            export_folders: crate::bacnet_server_contract::BacnetServerExportFolderTable::default(),
+            file_descriptors: crate::bacnet_server_contract::BacnetServerFileDescriptorTable::default(),
+            notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
+            calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
+            schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
+            history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
+        };
+        device.export_table.insert(
+            crate::bacnet_server_contract::BacnetExportObject::new(
+                object,
+                ExportObjectType::AnalogValue,
+                "SpaceTemperature".into(),
+                crate::bacnet_server_contract::BacnetPointBinding {
+                    station_id: "s".into(), point_id: "space.temp".into(), generation: 1,
+                },
+                BacnetServerValue::Real(21.5),
+            ).unwrap(),
+        ).unwrap();
+        let create_event = BacnetObjectLifecycleAuditEvent {
+            principal_id: "engineer".into(), station_id: "s".into(),
+            station_generation: 1, lease_epoch: 7, peer_id: "192.0.2.1:47808".into(),
+            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
+            object, outcome: "accepted".into(),
+            reason: "Niagara Point Manager export binding".into(),
+        };
+        store.commit_bacnet_server_lifecycle(
+            "bacnet-server-write-create", 1, "s", &device, &create_event, "engineer", &registry,
+        ).unwrap();
+        assert_eq!(store.load_current_station_generation().unwrap(), Some(2));
+
+        let mut candidate = store.load_bacnet_server_projection("s").unwrap().unwrap();
+        let outcome = candidate.export_table.objects.values_mut()
+            .find(|exported| exported.id == object).unwrap()
+            .write_present_value(BacnetServerValue::Real(22.0), BacnetPriority(8)).unwrap();
+        let event = BacnetWriteAuditEvent {
+            principal_id: "engineer".into(), station_id: "s".into(),
+            station_generation: 2, lease_epoch: 7, object, point_id: "space.temp".into(),
+            property_id: 85, priority: BacnetPriority(8),
+            requested_value: BacnetServerValue::Real(22.0),
+            previous_value: BacnetServerValue::Real(21.5),
+            resulting_value: outcome.present_value.clone(),
+            resulting_revision: outcome.value_revision,
+        };
+        let committed = store.commit_bacnet_server_write(
+            "rpc-write-0001", 2, "s", "engineer", 7, "192.0.2.1:47808",
+            &candidate, std::slice::from_ref(&event),
+        ).unwrap();
+        assert_eq!(committed.transaction_id, "bws-7270632d77726974652d30303031");
+        assert_eq!(store.load_current_station_generation().unwrap(), Some(2));
+        let projection = store.load_bacnet_server_projection("s").unwrap().unwrap();
+        assert_eq!(projection.export_table.get(object).unwrap().present_value, BacnetServerValue::Real(22.0));
+        let audit = store.load_bacnet_server_write_audit("s").unwrap();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0].request_id, "rpc-write-0001");
+        assert_eq!(audit[0].point_id, "space.temp");
+        assert_eq!(audit[0].priority, 8);
+        assert_eq!(audit[0].outcome, "committed");
+
+        let mut tampered = candidate.clone();
+        tampered.object_name = "Unrelated mutation".into();
+        assert!(store.commit_bacnet_server_write(
+            "rpc-write-0002", 2, "s", "engineer", 7, "192.0.2.1:47808",
+            &tampered, std::slice::from_ref(&event),
+        ).is_err());
+        assert_eq!(store.load_current_station_generation().unwrap(), Some(2));
         fs::remove_dir_all(root).unwrap();
     }
 
