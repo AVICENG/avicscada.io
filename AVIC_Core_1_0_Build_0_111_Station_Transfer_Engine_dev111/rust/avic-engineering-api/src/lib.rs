@@ -6478,14 +6478,11 @@ mod tests {
             };
             assert!(writer.append(repeated_sequence).unwrap());
             assert_eq!(writer.last_publication_event_id(), 501);
-        }
-        {
-            let mut file = std::fs::OpenOptions::new()
-                .append(true)
-                .open(&path)
-                .unwrap();
-            file.write_all(b"{torn-tail").unwrap();
-            file.sync_all().unwrap();
+            // Keep the exclusive archive lock and append a simulated torn tail
+            // through the writer's already-open handle. A second Windows handle
+            // is correctly denied while the archive is exclusively locked.
+            writer.file.write_all(b"{torn-tail").unwrap();
+            writer.file.sync_all().unwrap();
         }
         let writer = StationHistorySampleWriter::open(&path, identity).unwrap();
         assert_eq!(writer.last_publication_event_id(), 501);
