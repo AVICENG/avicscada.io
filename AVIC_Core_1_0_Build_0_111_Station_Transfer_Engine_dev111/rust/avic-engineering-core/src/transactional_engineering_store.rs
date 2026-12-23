@@ -1928,11 +1928,6 @@ impl TransactionalEngineeringStore {
                 "BACnet Server WriteProperty cannot create exported objects".into(),
             ));
         }
-        if candidate.device_instance != previous.device_instance {
-            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server WriteProperty cannot change the local Device Instance".into(),
-            ));
-        }
         let mut expected_target = previous_object.clone();
         expected_target.present_value = candidate_object.present_value.clone();
         expected_target.priority_array = candidate_object.priority_array.clone();
@@ -5350,7 +5345,7 @@ mod tests {
         let mut concurrent_device = store.load_bacnet_server_projection("s").unwrap().unwrap();
         concurrent_device.object_name = "AVIC-Station-Renamed".into();
         let current = store.inner.load_current().unwrap();
-        let projection_id = format!("bacnet-server-projection.{}", hex_id("s"));
+        let projection_id = format!("bacnet-server.{}", hex_id("s"));
         let mut resources = current.resources.iter().map(|(resource_id, resource)| {
             ResourceSnapshot {
                 resource_id: resource_id.clone(),
