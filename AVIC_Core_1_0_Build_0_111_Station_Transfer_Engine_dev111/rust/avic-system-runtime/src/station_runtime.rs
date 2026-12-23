@@ -371,6 +371,9 @@ pub struct StationRuntime {
     driver_catalog: Option<Vec<DriverManifest>>,
     state: StationRuntimeState,
     points: BTreeMap<String, PointValue>,
+    /// Ephemeral monotonic receive time for each live point sample. Deliberately
+    /// not restored from WAL: after restart a point must be refreshed before writes.
+    point_receive_monotonic_ns: BTreeMap<String, u64>,
     /// Runtime-owner event stream. Overflow is detected by cursor readers; events are never silently skipped.
     point_publication_sequence: u64,
     point_publication_start_cursor: u64,
@@ -461,6 +464,7 @@ impl StationRuntime {
             driver_catalog: None,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
+            point_receive_monotonic_ns: BTreeMap::new(),
             point_publication_sequence: point_publication_start_cursor,
             point_publication_start_cursor,
             point_publications: VecDeque::new(),
@@ -2307,6 +2311,8 @@ impl StationRuntime {
                 .map_err(|_| PointPublishError::StartupReadinessRejected)?;
         }
         self.record_point_publication(&point_id, &point)?;
+        self.point_receive_monotonic_ns
+            .insert(point_id.clone(), now_monotonic_ns);
         self.points.insert(point_id, point);
         Ok(())
     }
@@ -2963,7 +2969,7 @@ impl StationRuntime {
             configured,
             runtime.quality == PointQuality::Good,
             runtime.generation,
-            runtime.receive_timestamp_ns,
+            *self.point_receive_monotonic_ns.get(point_id)?,
             now_ns,
             max_age_ns,
             interlocks_permissive,
