@@ -1636,7 +1636,15 @@ impl StationRuntimeControlClient {
     }
     pub fn acquire_command_owner<F>(&self, owner: crate::command_authority::PointCommandOwner, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
     where F: FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
-        self.with_command_authority(timeout, move |store| store.acquire_owner(owner, now_ns, audit))?
+        let source_id = owner.principal_id.clone();
+        self.acquire_source_command_owner(
+            crate::station_command_ownership::StationCommandSource::Operator,
+            source_id,
+            owner,
+            now_ns,
+            timeout,
+            audit,
+        ).map_err(|_| AuthorityError::Fenced)
     }
     pub fn release_command_owner<F>(&self, point_id: String, command_id: String, timeout: Duration, audit: F) -> Result<(), AuthorityError>
     where F: FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
@@ -1644,7 +1652,16 @@ impl StationRuntimeControlClient {
     }
     pub fn transfer_command_owner<F>(&self, previous: crate::command_authority::PointCommandOwner, owner: crate::command_authority::PointCommandOwner, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
     where F: FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
-        self.with_command_authority(timeout, move |store| store.transfer_owner(&previous, owner, now_ns, audit))?
+        let source_id = owner.principal_id.clone();
+        self.transfer_source_command_owner(
+            crate::station_command_ownership::StationCommandSource::Operator,
+            source_id,
+            previous,
+            owner,
+            now_ns,
+            timeout,
+            audit,
+        ).map_err(|_| AuthorityError::Fenced)
     }
 
     pub fn command_authority_snapshot(
