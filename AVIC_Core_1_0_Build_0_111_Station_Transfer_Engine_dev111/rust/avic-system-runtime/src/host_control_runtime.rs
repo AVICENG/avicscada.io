@@ -315,7 +315,11 @@ impl HostControlRuntime {
                         while !critical_workers.is_empty() {
                             let events = supervisor.watchdog_tick();
                             for event in events {
-                                if event.action == crate::WatchdogAction::HeartbeatSent {
+                                if matches!(
+                                    event.action,
+                                    crate::WatchdogAction::HeartbeatSent
+                                        | crate::WatchdogAction::ProcessSpawned
+                                ) {
                                     continue;
                                 }
                                 if let Some(deps) = provisioning_deps.as_ref() {
