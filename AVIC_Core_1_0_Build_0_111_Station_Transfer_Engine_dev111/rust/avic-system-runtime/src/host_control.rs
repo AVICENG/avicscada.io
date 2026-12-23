@@ -4340,6 +4340,30 @@ fn run_bacnet_point_worker_write_command(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn run_bacnet_poll_batch(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    device_instance: u32,
+    items: &Value,
+    use_rpm: bool,
+) -> Result<Value, &'static str> {
+    run_bacnet_point_worker_command(
+        supervisor, table, installation_id, project_id, station_id,
+        driver_instance_id, "poll_batch", "poll_batch_result",
+        serde_json::json!({
+            "device_instance": device_instance,
+            "use_rpm": use_rpm,
+            "items": items.clone(),
+            "timeout_ms": 10_000
+        }), None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 /// Dispatch one Station-owned Niagara PollList through the exact active
 /// DriverInstance and signed Point bindings. The queue carries Point identity
 /// only; BACnet object/property addressing is reconstructed from the Artifact.
@@ -4375,24 +4399,15 @@ pub(crate) fn dispatch_bacnet_poll_list(
     // The C stack still owns the live I-Am source/APDU negotiation; 1476 here
     // is only the bounded initial ceiling used by the Station capability record.
     let capability = runtime.bacnet_rpm_capability(list.device_instance, 1_476)?;
-    let run_batch = |use_rpm| {
-        run_bacnet_point_worker_command(
-            supervisor, table, &installation_id, &project_id, &station_id,
-            &driver_instance_id, "poll_batch", "poll_batch_result",
-            serde_json::json!({
-                "device_instance": list.device_instance,
-                "use_rpm": use_rpm,
-                "items": items.clone(),
-                "timeout_ms": 10_000
-            }), None,
-        )
-    };
-    let first = run_batch(capability.enabled)?;
+    let first = run_bacnet_poll_batch(
+        supervisor, table, &installation_id, &project_id, &station_id,
+        &driver_instance_id, list.device_instance, &items, capability.enabled,
+    )?;
     let result = if capability.enabled && bacnet_rpm_unrecognized_service(&first) {
         runtime.record_bacnet_rpm_reject(
             list.device_instance, NiagaraRpmReject::UnrecognizedService,
         )?;
-        run_batch(false)?
+        run_bacnet_poll_batch(supervisor, table, &installation_id, &project_id, &station_id, &driver_instance_id, list.device_instance, &items, false)?
     } else if capability.enabled && first.get("batch_error").and_then(Value::as_object).is_some_and(|error| {
         error.get("code").and_then(Value::as_str) == Some("BACNET_REJECT")
             && error.get("reject_reason").and_then(Value::as_u64) == Some(1)
