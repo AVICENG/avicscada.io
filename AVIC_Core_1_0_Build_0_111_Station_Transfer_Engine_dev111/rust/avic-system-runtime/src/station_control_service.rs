@@ -863,6 +863,8 @@ struct PendingStationBacnetServerRpc {
     binding: TrustedWorkerIngressBinding,
     deadline: Instant,
     responses: Vec<SyncSender<Result<BacnetServerRpcResponse, StationDataPlaneError>>>,
+    apdu_detached: bool,
+    terminal_error: Option<StationDataPlaneError>,
     continuation: Box<dyn BacnetServerRpcContinuation>,
 }
 
@@ -2640,28 +2642,32 @@ fn poll_pending_bacnet_server_rpcs(
         return;
     };
     pending.retain_mut(|entry| {
-        // Expiry only terminates the APDU wait. It does not retry or cancel an
-        // accepted Host command whose physical outcome may already be unknown.
-        if now >= entry.deadline {
-            let result = Err(StationDataPlaneError::Timeout);
-            for response in entry.responses.drain(..) {
-                let _ = response.send(result.clone());
+        // Once Host has accepted a physical command, an APDU timeout or ingress
+        // lease loss detaches the network waiter but does not drop the Host
+        // completion. We continue polling so a confirmed write can still be
+        // durably reflected in the Station export model; no late ACK is sent.
+        if !entry.apdu_detached {
+            let terminal_error = if now >= entry.deadline {
+                Some(StationDataPlaneError::Timeout)
+            } else if runtime.state() != StationRuntimeState::Running
+                || entry.request.station_generation != runtime.generation()
+                || entry.request.station_generation != entry.binding.generation()
+                || entry.request.worker_epoch != entry.binding.epoch()
+                || !runtime.validate_worker_ingress_binding(&entry.binding, now_ms)
+            {
+                Some(StationDataPlaneError::NoActiveBinding)
+            } else {
+                None
+            };
+            if let Some(error) = terminal_error {
+                let result = Err(error.clone());
+                for response in entry.responses.drain(..) {
+                    let _ = response.send(result.clone());
+                }
+                cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
+                entry.apdu_detached = true;
+                entry.terminal_error = Some(error);
             }
-            cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
-            return false;
-        }
-        if runtime.state() != StationRuntimeState::Running
-            || entry.request.station_generation != runtime.generation()
-            || entry.request.station_generation != entry.binding.generation()
-            || entry.request.worker_epoch != entry.binding.epoch()
-            || !runtime.validate_worker_ingress_binding(&entry.binding, now_ms)
-        {
-            let result = Err(StationDataPlaneError::NoActiveBinding);
-            for response in entry.responses.drain(..) {
-                let _ = response.send(result.clone());
-            }
-            cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
-            return false;
         }
         match entry.continuation.poll(runtime) {
             None => true,
@@ -2675,27 +2681,33 @@ fn poll_pending_bacnet_server_rpcs(
                     cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                     return false;
                 }
-                let result = Ok(response);
-                for response_tx in entry.responses.drain(..) {
-                    let _ = response_tx.send(result.clone());
+                if !entry.apdu_detached {
+                    let result = Ok(response);
+                    for response_tx in entry.responses.drain(..) {
+                        let _ = response_tx.send(result.clone());
+                    }
+                    cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                 }
-                cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                 false
             }
             Some(Ok(_)) => {
-                let result = Err(StationDataPlaneError::InvalidRequest);
-                for response_tx in entry.responses.drain(..) {
-                    let _ = response_tx.send(result.clone());
+                if !entry.apdu_detached {
+                    let result = Err(StationDataPlaneError::InvalidRequest);
+                    for response_tx in entry.responses.drain(..) {
+                        let _ = response_tx.send(result.clone());
+                    }
+                    cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                 }
-                cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                 false
             }
             Some(Err(error)) => {
-                let result = Err(error);
-                for response_tx in entry.responses.drain(..) {
-                    let _ = response_tx.send(result.clone());
+                if !entry.apdu_detached {
+                    let result = Err(error);
+                    for response_tx in entry.responses.drain(..) {
+                        let _ = response_tx.send(result.clone());
+                    }
+                    cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                 }
-                cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                 false
             }
         }
@@ -3301,7 +3313,14 @@ fn run_owner(
                     .iter_mut()
                     .find(|entry| entry.request.rpc_id == request.rpc_id)
                 {
-                    if same_bacnet_server_rpc_operation(&in_flight.request, &request)
+                    if in_flight.apdu_detached {
+                        let _ = response.send(Err(
+                            in_flight
+                                .terminal_error
+                                .clone()
+                                .unwrap_or(StationDataPlaneError::Timeout),
+                        ));
+                    } else if same_bacnet_server_rpc_operation(&in_flight.request, &request)
                         && in_flight.binding == binding
                     {
                         in_flight.responses.push(response);
@@ -3368,6 +3387,8 @@ fn run_owner(
                                     binding,
                                     deadline,
                                     responses: vec![response],
+                                    apdu_detached: false,
+                                    terminal_error: None,
                                     continuation,
                                 });
                                 continue;
