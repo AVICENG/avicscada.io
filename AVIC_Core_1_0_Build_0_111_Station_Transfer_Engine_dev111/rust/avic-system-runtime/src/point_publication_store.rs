@@ -101,13 +101,13 @@ impl PointPublicationJournalStore {
         if len == 0 {
             let tuple = ("header", MAGIC, VERSION, self.station_id.as_str());
             let header = Header { kind: "header".into(), magic: MAGIC.into(), version: VERSION, station_id: self.station_id.clone(), checksum: checksum(&tuple)? };
-            let mut bytes = serde_json::to_vec(&header).map_err(|_| PointPublicationStoreError::Corrupt)?; bytes.push(b'\n);
+            let mut bytes = serde_json::to_vec(&header).map_err(|_| PointPublicationStoreError::Corrupt)?; bytes.push(b'\n');
             self.file.write_all(&bytes).map_err(|e| ioerr("write_header", e))?; self.file.sync_all().map_err(|e| ioerr("sync_header", e))?; sync_parent(&self.path)?;
             self.valid_bytes = bytes.len() as u64; return Ok(Vec::new());
         }
         let mut bytes = Vec::with_capacity(len as usize); self.file.seek(SeekFrom::Start(0)).map_err(|e| ioerr("seek_recovery", e))?; self.file.read_to_end(&mut bytes).map_err(|e| ioerr("read_recovery", e))?;
-        if !bytes.ends_with(b"\n") { let valid = bytes.iter().rposition(|b| *b == b'\n).map_or(0, |i| i + 1); self.file.set_len(valid as u64).map_err(|e| ioerr("truncate_tail", e))?; self.file.sync_all().map_err(|e| ioerr("sync_truncate", e))?; bytes.truncate(valid); }
-        let mut lines = bytes.split(|b| *b == b'\n).filter(|line| !line.is_empty());
+        if !bytes.ends_with(b"\n") { let valid = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1); self.file.set_len(valid as u64).map_err(|e| ioerr("truncate_tail", e))?; self.file.sync_all().map_err(|e| ioerr("sync_truncate", e))?; bytes.truncate(valid); }
+        let mut lines = bytes.split(|b| *b == b'\n').filter(|line| !line.is_empty());
         let line = lines.next().ok_or(PointPublicationStoreError::Corrupt)?;
         let header: Header = serde_json::from_slice(line).map_err(|_| PointPublicationStoreError::Corrupt)?;
         let tuple = (header.kind.as_str(), header.magic.as_str(), header.version, header.station_id.as_str());
@@ -130,7 +130,7 @@ impl PointPublicationJournalStore {
         let record = Record { payload, checksum: checksum(payload)? };
         let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
         if bytes.len() > MAX_RECORD_BYTES { return Err(PointPublicationStoreError::LimitExceeded); }
-        bytes.push(b'\n);
+        bytes.push(b'\n');
         if self.valid_bytes.saturating_add(bytes.len() as u64) > MAX_FILE_BYTES { return Err(PointPublicationStoreError::LimitExceeded); }
         let start = self.valid_bytes;
         let write_result = self.file.seek(SeekFrom::Start(start)).and_then(|_| self.file.write_all(&bytes)).and_then(|_| self.file.sync_all());
