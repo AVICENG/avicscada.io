@@ -179,6 +179,17 @@ pub struct BacnetHistoryBuffer {
 }
 
 impl BacnetHistoryBuffer {
+    /// Construct a BACnet log buffer only after every source identity has
+    /// been resolved by the authoritative Station History Manager.
+    pub fn from_descriptor_with_station_manager(
+        descriptor: &BacnetHistoryExportDescriptor,
+        manager: &crate::station_history_manager::StationHistoryManager,
+    ) -> Result<Self, BacnetHistoryError> {
+        manager.validate_bindings(&descriptor.histories)
+            .map_err(|_| BacnetHistoryError::StationHistoryNotRegistered)?;
+        Self::from_descriptor(descriptor)
+    }
+
     pub fn from_descriptor(
         descriptor: &BacnetHistoryExportDescriptor,
     ) -> Result<Self, BacnetHistoryError> {
@@ -696,6 +707,7 @@ pub enum BacnetHistoryError {
     DuplicateBuffer,
     UnknownBuffer,
     StaleSourceGeneration,
+    StationHistoryNotRegistered,
 }
 
 #[cfg(test)]
