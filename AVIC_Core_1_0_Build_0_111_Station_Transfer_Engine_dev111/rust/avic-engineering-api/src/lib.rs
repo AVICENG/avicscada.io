@@ -2398,7 +2398,6 @@ async fn who_has_bacnet_objects(
     let request_id = next_supervisor_request_id();
     let store = command.store.clone();
     let registry = command.registry.clone();
-    let response_window_ms = request.response_window_ms;
     let task = task::spawn_blocking(move || {
         let batch = current_discovery_batch(
             &store,
