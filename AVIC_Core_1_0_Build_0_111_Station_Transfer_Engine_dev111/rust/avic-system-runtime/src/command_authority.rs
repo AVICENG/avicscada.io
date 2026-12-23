@@ -15,7 +15,7 @@ pub enum AuthorityError{InvalidConfiguration,Io(io::ErrorKind),LockUnavailable,C
 impl std::fmt::Display for AuthorityError{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{write!(f,"command authority WAL error: {self:?}")}}
 impl std::error::Error for AuthorityError{}
 fn ioerr(e:io::Error)->AuthorityError{AuthorityError::Io(e.kind())}
-fn digest<T:Serialize>(v:&T)->Result<String,AuthorityError>{let b=serde_json::to_vec(v).map_err(|_|AuthorityError::CorruptJournal)?;Ok(Sha256::digest(b).iter().map(|x|format!("{x:02x}")).collect())}
+fn digest<T:Serialize>(v:&T)->Result<String,AuthorityError>{let b=serde_json::to_vec(v).map_err(|_|AuthorityError::CorruptJournal)?;let mut out=String::with_capacity(64);for byte in Sha256::digest(b){out.push_str(&format!("{byte:02x}"));}Ok(out)}
 #[derive(Serialize,Deserialize)]#[serde(deny_unknown_fields)]struct Header{kind:String,magic:String,version:u32,station_id:String,checksum:String}
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]#[serde(tag="event",rename_all="snake_case",deny_unknown_fields)]
 enum Event{Fence{generation:u64,epoch:u64},Grant{lease:CommandLease},Renew{lease:CommandLease},Revoke{id:String},Acquire{owner:PointCommandOwner},Release{point:String,command:String}}
