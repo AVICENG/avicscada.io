@@ -1444,6 +1444,9 @@ impl StationRuntime {
         }
         self.generation = generation;
         self.points.clear();
+        // Monotonic timestamps are process-local evidence; never carry them
+        // across Station generations, even when the Point IDs are unchanged.
+        self.point_receive_monotonic_ns.clear();
         self.fbd_engine = None;
         self.fbd_scheduler = None;
         self.bacnet_poll_scheduler = NiagaraPollScheduler::default();
