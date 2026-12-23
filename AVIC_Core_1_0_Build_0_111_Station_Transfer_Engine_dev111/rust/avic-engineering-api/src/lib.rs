@@ -28,8 +28,9 @@ use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{
-        bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetProxyExt,
-        BacnetSchedule, BacnetScheduleValueKind, DiscoveryObservation, DriverInstance,
+        bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetCalendarOrigin,
+        BacnetProxyExt, BacnetSchedule, BacnetScheduleOrigin, BacnetScheduleValueKind,
+        DiscoveryObservation, DriverInstance,
         DriverManifest, NetworkKind, Point, PointAccess, PointOwner, PointValueType,
         QualitySemantics, ScalarType, UnitDimension,
     },
@@ -2925,6 +2926,7 @@ async fn import_bacnet_schedule(
         };
         let schedule = BacnetSchedule {
             id: request.schedule_id,
+            origin: BacnetScheduleOrigin::DeviceImport,
             name: request.schedule_name,
             revision: 1,
             driver_id: driver_id.clone(),
@@ -3013,6 +3015,7 @@ async fn import_bacnet_schedule(
                 .collect();
             calendars.push(BacnetCalendar {
                 id: candidate.calendar_id.clone(),
+                origin: BacnetCalendarOrigin::DeviceImport,
                 name: imported.object_name,
                 revision: 1,
                 driver_id: driver_id.clone(),
@@ -3250,6 +3253,7 @@ async fn import_bacnet_calendar(
             .collect();
         let calendar = BacnetCalendar {
             id: request.calendar_id,
+            origin: BacnetCalendarOrigin::DeviceImport,
             name: imported.object_name,
             revision: 1,
             driver_id: driver_id.clone(),
