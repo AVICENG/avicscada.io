@@ -3284,11 +3284,70 @@ fn run_bacnet_point_write_command_once(
     let operation = if matches!(&protocol_value, BacnetWriteValue::Null) { "relinquish" } else { "write" };
     // Resolve the durable grant from the authenticated principal, point and
     // requested operation. The admission callback cannot select a different lease.
+    let authority_before = deps.runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    let priority_slot = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
+    let arbitration_owner = admission.arbitration.owner.as_ref()
+        .ok_or("station_command_arbitration_owner_missing")?;
+    if arbitration_owner.command_id.trim().is_empty()
+        || arbitration_owner.principal_id != principal_id
+    {
+        return Err("station_command_arbitration_owner_mismatch");
+    }
+    let durable_owner = crate::command_authority::PointCommandOwner {
+        point_id: point_id.to_owned(),
+        command_id: arbitration_owner.command_id.clone(),
+        lease_id: admission.lease.lease_id.clone(),
+        principal_id: principal_id.to_owned(),
+        priority: priority_slot,
+        generation: record.prepared.artifact_generation,
+        fencing_epoch: active.epoch,
+    };
+    match authority_before.owner.as_ref() {
+        Some(existing) if existing == &durable_owner => {}
+        Some(_) => return Err("station_command_authority_owner_conflict"),
+        None => {
+            let audit = deps.audit_chain.clone();
+            let audit_request_id = request_id.to_owned();
+            let audit_actor_id = principal_id.to_owned();
+            let audit_station_id = station_id.to_owned();
+            let audit_point_id = point_id.to_owned();
+            let audit_owner = durable_owner.clone();
+            deps.runtime_client.acquire_command_owner(
+                durable_owner.clone(),
+                now_ns,
+                Box::new(move |owner| {
+                    if owner != &audit_owner { return Err(()); }
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+                    let seed = format!("{audit_request_id}:bacnet_point_owner_acquire:{}:{audit_actor_id}", owner.command_id);
+                    let digest = Sha256::digest(seed.as_bytes());
+                    let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+                    audit.append(AuditEvent {
+                        event_id,
+                        occurred_at: format!("unix-seconds:{now}"),
+                        actor_id: audit_actor_id,
+                        action: "bacnet.point_owner.acquire".to_owned(),
+                        resource_type: "bacnet_point_command_owner".to_owned(),
+                        resource_id: owner.command_id.clone(),
+                        outcome: "authorized".to_owned(),
+                        details: serde_json::json!({
+                            "station_id": audit_station_id,
+                            "point_id": audit_point_id,
+                            "lease_id": owner.lease_id,
+                            "priority": owner.priority,
+                            "generation": owner.generation,
+                            "fencing_epoch": owner.fencing_epoch,
+                        }),
+                    }).map(|_| ()).map_err(|_| ())
+                }),
+            ).map_err(|_| "station_command_authority_owner_acquire_failed")?;
+        }
+    }
     let authority = deps.runtime_client
         .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
     let durable_lease = authority.lease.as_ref().ok_or("station_command_lease_missing_or_expired")?;
-    let priority_slot = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
     if authority.generation != record.prepared.artifact_generation
         || authority.fencing_epoch != active.epoch
         || durable_lease.lease_id != admission.lease.lease_id
@@ -3499,7 +3558,7 @@ fn run_bacnet_point_write_command_once(
         (object_type, object_instance),
     );
 
-    match (priority_transition, worker_result) {
+    let command_result = match (priority_transition, worker_result) {
         (Some(transition), Ok(result)) => {
             let confirmation =
                 if transition.operation == crate::bacnet_priority::PriorityOperation::Relinquish {
@@ -3527,7 +3586,46 @@ fn run_bacnet_point_write_command_once(
         }
         (None, Ok(result)) => Ok((result, None)),
         (None, Err(error)) => Err(error),
+    };
+    // Keep ownership when dispatch or readback is ambiguous. It is released
+    // only after the Worker result and any Station priority transition settle.
+    if command_result.is_ok() {
+        let audit = deps.audit_chain.clone();
+        let audit_request_id = request_id.to_owned();
+        let audit_actor_id = principal_id.to_owned();
+        let audit_station_id = station_id.to_owned();
+        let audit_point_id = point_id.to_owned();
+        let expected_owner = durable_owner.clone();
+        deps.runtime_client.release_command_owner(
+            point_id.to_owned(),
+            durable_owner.command_id.clone(),
+            Box::new(move |owner| {
+                if owner != &expected_owner { return Err(()); }
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+                let seed = format!("{audit_request_id}:bacnet_point_owner_release:{}:{audit_actor_id}", owner.command_id);
+                let digest = Sha256::digest(seed.as_bytes());
+                let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+                audit.append(AuditEvent {
+                    event_id,
+                    occurred_at: format!("unix-seconds:{now}"),
+                    actor_id: audit_actor_id,
+                    action: "bacnet.point_owner.release".to_owned(),
+                    resource_type: "bacnet_point_command_owner".to_owned(),
+                    resource_id: owner.command_id.clone(),
+                    outcome: "completed".to_owned(),
+                    details: serde_json::json!({
+                        "station_id": audit_station_id,
+                        "point_id": audit_point_id,
+                        "lease_id": owner.lease_id,
+                        "priority": owner.priority,
+                        "generation": owner.generation,
+                        "fencing_epoch": owner.fencing_epoch,
+                    }),
+                }).map(|_| ()).map_err(|_| ())
+            }),
+        ).map_err(|_| "station_command_authority_owner_release_failed")?;
     }
+    command_result
 }
 
 fn bacnet_priority_slot_matches(
