@@ -117,17 +117,12 @@ pub struct BacnetSchedule {
     pub reference_list: Option<serde_json::Value>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetCalendarOrigin {
+    #[default]
     DeviceImport,
     StationExport,
-}
-
-impl Default for BacnetCalendarOrigin {
-    fn default() -> Self {
-        Self::DeviceImport
-    }
 }
 
 /// Persisted BACnet Calendar import or local Station Calendar export. Date_List
@@ -208,17 +203,12 @@ fn valid_bacnet_calendar_entry(value: &serde_json::Value) -> bool {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetScheduleOrigin {
+    #[default]
     DeviceImport,
     StationExport,
-}
-
-impl Default for BacnetScheduleOrigin {
-    fn default() -> Self {
-        Self::DeviceImport
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
