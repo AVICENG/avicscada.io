@@ -3174,7 +3174,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
 ) -> Result<Value, &'static str> {
     if list.device_instance > 4_194_302
         || list.entries.is_empty()
-        || list.entries.len() > 256
+        || list.entries.len() > 128
         || list.entries.iter().any(|entry| {
             entry.device_instance != list.device_instance
                 || entry.point_id.trim().is_empty()
