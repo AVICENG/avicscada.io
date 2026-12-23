@@ -3588,6 +3588,7 @@ fn run_bacnet_point_write_command_once(
     // with one atomic WAL transfer; never emulate rollback as release + acquire.
     let previous_owner_for_rollback = previous_owner.clone();
     let rollback_owner_before_dispatch = || -> Result<(), &'static str> {
+        if is_relinquish { return Ok(()); }
         let audit = deps.audit_chain.clone();
         let audit_request_id = request_id.to_owned();
         let audit_actor_id = principal_id.to_owned();
