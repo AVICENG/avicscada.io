@@ -423,22 +423,6 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map_err(|_| "station_runtime_bacnet_command_snapshot_failed")
     }
 
-    fn active_worker_binding_matches(
-        &self,
-        worker_id: &str,
-        generation: u64,
-        epoch: u64,
-    ) -> Result<bool, &'static str> {
-        let binding = self.client
-            .active_ingress_binding(worker_id.to_owned(), self.timeout)
-            .map_err(|_| "station_runtime_active_binding_check_failed")?;
-        Ok(binding.is_some_and(|binding| {
-            binding.worker_id() == worker_id
-                && binding.generation() == generation
-                && binding.epoch() == epoch
-        }))
-    }
-
     fn command_authority_snapshot(
         &self, lease_id: &str, point_id: &str, now_ns: u64,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
