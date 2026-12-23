@@ -1787,6 +1787,18 @@ impl StationRuntimeControlService {
         Self::start_inner(runtime, clock, Some(dispatcher), Some(admission_authority), None)
     }
 
+    /// Production composition with the BACnet server, signed driver catalog and
+    /// Station-owned command authority journal in the same sole owner thread.
+    pub fn start_with_bacnet_server_admission_and_command_authority(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        dispatcher: Box<dyn BacnetServerRpcDispatcher>,
+        admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
+        command_authority: CommandAuthorityStore,
+    ) -> io::Result<Self> {
+        Self::start_inner(runtime, clock, Some(dispatcher), Some(admission_authority), Some(command_authority))
+    }
+
     fn start_inner(
         runtime: StationRuntime,
         clock: StationMonotonicClock,
