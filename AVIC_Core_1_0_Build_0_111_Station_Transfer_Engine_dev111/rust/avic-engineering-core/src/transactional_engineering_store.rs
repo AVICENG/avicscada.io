@@ -5464,6 +5464,38 @@ mod tests {
         assert_eq!(audit[0].priority, 8);
         assert_eq!(audit[0].outcome, "committed");
 
+        let (replayed_device, replayed_audit) = store
+            .lookup_bacnet_server_write_replay(
+                "rpc-write-0001",
+                "s",
+                2,
+                "engineer",
+                "192.0.2.1:47808",
+                &event.point_id,
+                event.object,
+                event.property_id,
+                event.priority.0,
+                &event.requested_value,
+            )
+            .unwrap()
+            .expect("committed BACnet WriteProperty must be replayable");
+        assert_eq!(replayed_device.object_name, "AVIC-Station-Renamed");
+        assert_eq!(replayed_audit.resulting_value, BacnetServerValue::Real(22.0));
+        assert!(store
+            .lookup_bacnet_server_write_replay(
+                "rpc-write-0001",
+                "s",
+                2,
+                "engineer",
+                "192.0.2.1:47808",
+                &event.point_id,
+                event.object,
+                event.property_id,
+                event.priority.0,
+                &BacnetServerValue::Real(99.0),
+            )
+            .is_err());
+
         // A retransmitted APDU with the same stable RPC ID and identical
         // accepted transition returns the already committed transaction.
         let replay = store
