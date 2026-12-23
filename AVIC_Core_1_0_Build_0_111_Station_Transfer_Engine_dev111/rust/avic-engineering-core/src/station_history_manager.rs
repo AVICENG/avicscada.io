@@ -154,6 +154,30 @@ impl StationHistoryManager {
         self.trend_log_bindings.remove(&object_instance).map(|_| ()).ok_or(StationHistoryError::HistoryNotFound)
     }
 
+    /// Rebuild the dependency index from the canonical Station TrendLog
+    /// projection. This is called inside the same Station lifecycle commit;
+    /// it removes stale edges and rejects any TrendLog that points at a
+    /// missing, disabled, or foreign-generation History.
+    pub fn synchronize_trend_logs(
+        &mut self,
+        trend_logs: &[(u32, u32, Vec<String>)],
+    ) -> Result<(), StationHistoryError> {
+        let mut next = BTreeMap::new();
+        for (device_instance, object_instance, history_ids) in trend_logs {
+            if *device_instance > 4_194_303 || *object_instance > 4_194_302 {
+                return Err(StationHistoryError::InvalidIdentity);
+            }
+            let key = (u64::from(*device_instance) << 22) | u64::from(*object_instance);
+            if next.contains_key(&key) {
+                return Err(StationHistoryError::DuplicateTrendLog);
+            }
+            self.resolve_bindings(history_ids)?;
+            next.insert(key, history_ids.iter().cloned().collect());
+        }
+        self.trend_log_bindings = next;
+        Ok(())
+    }
+
     pub fn validate_bindings(&self, bindings: &[BacnetHistoryBinding]) -> Result<(), StationHistoryError> {
         if bindings.is_empty() || bindings.len() > 256 { return Err(StationHistoryError::TooManyHistories); }
         let mut seen = std::collections::BTreeSet::new();
