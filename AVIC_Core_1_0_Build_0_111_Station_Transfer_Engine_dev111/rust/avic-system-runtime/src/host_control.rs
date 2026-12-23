@@ -10189,7 +10189,6 @@ mod bacnet_write_readback_tests {
             "real",
             Some(&requested),
             Some(&slot),
-            None,
             None
         ));
         assert!(!bacnet_write_readback_matches(
@@ -10206,6 +10205,7 @@ mod bacnet_write_readback_tests {
         assert!(!bacnet_priority_slot_matches(
             "real",
             Some(&requested),
+            None,
             None
         ));
 
