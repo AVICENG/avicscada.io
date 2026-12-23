@@ -73,6 +73,29 @@ impl StationHistoryManager {
 
     pub fn histories(&self) -> &BTreeMap<String, StationHistoryDescriptor> { &self.histories }
 
+    /// Advance the catalog with the owning Station generation in the same
+    /// manifest transaction. All descriptor generations move together; no
+    /// history identity is recreated and no stale binding remains valid.
+    pub fn advance_generation(
+        &mut self,
+        expected_generation: u64,
+        next_generation: u64,
+    ) -> Result<(), StationHistoryError> {
+        if self.generation != expected_generation
+            || next_generation <= expected_generation
+        {
+            return Err(StationHistoryError::GenerationMismatch);
+        }
+        for history in self.histories.values_mut() {
+            if history.generation != expected_generation {
+                return Err(StationHistoryError::GenerationMismatch);
+            }
+            history.generation = next_generation;
+        }
+        self.generation = next_generation;
+        Ok(())
+    }
+
     /// Register a real Station History identity. Re-registering an existing
     /// identity is rejected; callers must use update with revision CAS.
     pub fn register(&mut self, descriptor: StationHistoryDescriptor) -> Result<(), StationHistoryError> {
