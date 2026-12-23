@@ -2761,7 +2761,9 @@ fn host_bacnet_point_write_request(
         property_id: u64::from(point.proxy.property_id),
         // The current Host point-write DTO supports Present_Value only.
         array_index: u64::from(u32::MAX),
-        priority: u64::from(point.proxy.write_priority),
+        // BACnet WriteProperty carries the active command priority. The
+        // ProxyExt write_priority is only the default when a client omits it.
+        priority: u64::from(event.priority.0),
         value,
         timeout_ms: u64::from(request.deadline_budget_ms).min(30_000),
     })
