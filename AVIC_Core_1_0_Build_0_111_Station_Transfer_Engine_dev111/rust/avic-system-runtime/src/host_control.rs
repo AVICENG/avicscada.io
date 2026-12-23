@@ -5,7 +5,7 @@
 
 use crate::command_admission::{
     admit_bacnet_command, admit_command, AccessLease, ArbitrationSnapshot, CommandOperation,
-    CommandPriority, CommandRequest, CommandValue, PointContract,
+    CommandPriority, CommandRequest, CommandValue,
 };
 use crate::command_channel::{
     BacnetWriteValue, CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding,
