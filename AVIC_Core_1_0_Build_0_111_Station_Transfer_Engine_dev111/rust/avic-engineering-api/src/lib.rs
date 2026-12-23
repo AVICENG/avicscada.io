@@ -10228,25 +10228,51 @@ mod real_http_e2e {
                 .unwrap_or_default()
                 .to_owned();
             let payload = &request["payload"];
-            let worker_payload = json!({
-                "device_instance": payload["device_instance"],
-                "timeout_ms": payload["timeout_ms"],
-                "offset": payload["offset"],
-                "limit": payload["limit"]
-            });
+            let operation = request["operation"]
+                .as_str()
+                .ok_or_else(|| io::Error::other("missing Host Control operation"))?;
+            let (command_kind, worker_payload, timeout) = match operation {
+                "learn_bacnet_points" => (
+                    "enumerate_point_objects",
+                    json!({
+                        "device_instance": payload["device_instance"],
+                        "timeout_ms": payload["timeout_ms"],
+                        "offset": payload["offset"],
+                        "limit": payload["limit"]
+                    }),
+                    Duration::from_secs(17),
+                ),
+                "who_has_bacnet_objects" => (
+                    "who_has",
+                    payload["probe"].clone(),
+                    Duration::from_secs(20),
+                ),
+                _ => return Err(io::Error::other("unexpected Host Control operation")),
+            };
             let frame = self
                 .supervisor
                 .lock()
                 .unwrap()
                 .request_worker_command(
                     &self.worker_id,
-                    "enumerate_point_objects",
+                    command_kind,
                     worker_payload,
-                    Duration::from_secs(17),
+                    timeout,
                 )
                 .map_err(|error| io::Error::other(format!("{error:?}")))?;
             let envelope = IpcEnvelope::parse(&frame)
                 .map_err(|error| io::Error::other(format!("{error:?}")))?;
+            let expected_kind = if operation == "who_has_bacnet_objects" {
+                "who_has_result"
+            } else {
+                "point_object_enumeration_result"
+            };
+            if envelope.kind != expected_kind {
+                return Err(io::Error::other(format!(
+                    "unexpected BACnet Worker response kind: {}",
+                    envelope.kind
+                )));
+            }
             let response = json!({
                 "contract": HOST_CONTROL_CONTRACT,
                 "version": HOST_CONTROL_MUTATION_VERSION,
@@ -10259,12 +10285,14 @@ mod real_http_e2e {
                 }
             });
             let encoded = serde_json::to_vec(&response).map_err(io::Error::other)?;
-            let offset = payload["offset"].as_u64().unwrap_or(0);
-            let limit = payload["limit"].as_u64().unwrap_or(0);
-            self.requests
-                .lock()
-                .unwrap()
-                .push((offset, limit, encoded.len()));
+            if operation == "learn_bacnet_points" {
+                let offset = payload["offset"].as_u64().unwrap_or(0);
+                let limit = payload["limit"].as_u64().unwrap_or(0);
+                self.requests
+                    .lock()
+                    .unwrap()
+                    .push((offset, limit, encoded.len()));
+            }
             if encoded.len() > MAX_HOST_CONTROL_RESPONSE_BYTES {
                 return serde_json::to_vec(&json!({
                     "contract": HOST_CONTROL_CONTRACT,
@@ -10498,6 +10526,58 @@ mod real_http_e2e {
         assert!(
             requests.iter().any(|(_, limit, _)| *limit < 40),
             "fixture must exercise adaptive Learn page backoff"
+        );
+
+        let who_has_response = app
+            .clone()
+            .layer(Extension(EngineeringPrincipal::new_scoped(
+                "learn-engineer",
+                [DRIVER_CONFIGURE_SCOPE.to_owned()],
+                ["host-a".to_owned()],
+                ["site-a".to_owned()],
+                [("site-a".to_owned(), "station-a".to_owned())],
+            )))
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/v1/projects/site-a/applications/scada-app/stations/station-a/drivers/driver-bacnet/device-manager/who-has")
+                    .header("content-type", "application/json")
+                    .body(Body::from(json!({
+                        "object_identifier": {
+                            "object_type": 0,
+                            "object_instance": 1000
+                        },
+                        "object_name": null,
+                        "low_device_instance": DEVICE_INSTANCE,
+                        "high_device_instance": DEVICE_INSTANCE,
+                        "response_window_ms": 1500
+                    }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let who_has_status = who_has_response.status();
+        let who_has_body = to_bytes(who_has_response.into_body(), 128 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            who_has_status,
+            StatusCode::OK,
+            "HTTP Who-Has response: {}",
+            String::from_utf8_lossy(&who_has_body)
+        );
+        let who_has: Value = serde_json::from_slice(&who_has_body).unwrap();
+        let results = who_has["who_has"]["results"]
+            .as_array()
+            .expect("Who-Has I-Have response array");
+        assert!(
+            results.iter().any(|item| {
+                item["device_instance"].as_u64() == Some(DEVICE_INSTANCE)
+                    && item["object_type"].as_u64() == Some(0)
+                    && item["object_instance"].as_u64() == Some(1000)
+                    && item["source_address"].as_str().is_some_and(|value| !value.is_empty())
+            }),
+            "HTTP Device Manager Who-Has must return the correlated I-Have object and source"
         );
     }
 }
