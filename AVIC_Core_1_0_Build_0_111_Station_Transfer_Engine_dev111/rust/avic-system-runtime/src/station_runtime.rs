@@ -53,7 +53,7 @@ use crate::worker_ingress::TrustedWorkerIngressBinding;
 use avic_engineering_core::bacnet_manager_contract::{
     NiagaraPollFrequency, NiagaraPollList, NiagaraPollScheduler,
 };
-use avic_engineering_core::station_model::Station;
+use avic_engineering_core::station_model::{DriverManifest, Station};
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovError, BacnetCovSubscribeRequest, BacnetCovSubscriber, BacnetCovSubscription,
     BacnetCovSubscriptionTable,
@@ -325,6 +325,8 @@ pub struct StationRuntime {
     deployment_identity: Option<StationDeploymentIdentity>,
     /// Canonical engineering model installed only from the verified signed Station Artifact.
     station_model: Option<Station>,
+    /// Driver protocol catalog captured with the same signed Station Artifact.
+    driver_catalog: Option<Vec<DriverManifest>>,
     state: StationRuntimeState,
     points: BTreeMap<String, PointValue>,
     /// Runtime-owner event stream. Overflow is detected by cursor readers; events are never silently skipped.
@@ -415,6 +417,7 @@ impl StationRuntime {
             generation,
             deployment_identity: None,
             station_model: None,
+            driver_catalog: None,
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
             point_publication_sequence: point_publication_start_cursor,
@@ -476,6 +479,7 @@ impl StationRuntime {
     pub(crate) fn install_station_model(
         &mut self,
         station: Station,
+        driver_catalog: Vec<DriverManifest>,
     ) -> Result<(), RuntimeTransitionError> {
         let identity = self
             .deployment_identity
@@ -485,6 +489,7 @@ impl StationRuntime {
             || station.id != self.station_id
             || station.revision == 0
             || self.station_model.is_some()
+            || self.driver_catalog.is_some()
             || identity.station_id() != station.id
         {
             return Err(RuntimeTransitionError::StationModelMismatch);
@@ -495,13 +500,37 @@ impl StationRuntime {
         }) {
             return Err(RuntimeTransitionError::StationModelMismatch);
         }
+        let mut manifests = std::collections::BTreeMap::new();
+        if driver_catalog.iter().any(|manifest| {
+            manifest.id.trim().is_empty()
+                || manifest.version == 0
+                || manifests
+                    .insert(manifest.id.as_str(), manifest.version)
+                    .is_some()
+        }) {
+            return Err(RuntimeTransitionError::StationModelMismatch);
+        }
+        if station
+            .networks
+            .iter()
+            .flat_map(|network| network.drivers.iter())
+            .any(|driver| manifests.get(driver.manifest_id.as_str()) != Some(&driver.manifest_version))
+        {
+            return Err(RuntimeTransitionError::StationModelMismatch);
+        }
         self.station_model = Some(station);
+        self.driver_catalog = Some(driver_catalog);
         Ok(())
     }
 
     /// Read-only canonical Station model sealed into the active deployment.
     pub fn station_model(&self) -> Option<&Station> {
         self.station_model.as_ref()
+    }
+
+    /// Read-only driver protocol catalog sealed into the same deployment.
+    pub fn driver_catalog(&self) -> Option<&[DriverManifest]> {
+        self.driver_catalog.as_deref()
     }
 
     /// Install a compiler-produced FBD IR engine before the Station starts.
@@ -5136,14 +5165,14 @@ mod tests {
     fn canonical_station_model_requires_matching_verified_identity_and_is_installed_once() {
         let mut runtime = StationRuntime::new("station-a", 7).unwrap();
         assert_eq!(
-            runtime.install_station_model(canonical_station_model("station-a")),
+            runtime.install_station_model(canonical_station_model("station-a"), vec![]),
             Err(RuntimeTransitionError::DeploymentIdentityMismatch)
         );
         runtime
             .bind_deployment_identity(deployment_identity("station-a", 7))
             .unwrap();
         assert_eq!(
-            runtime.install_station_model(canonical_station_model("station-b")),
+            runtime.install_station_model(canonical_station_model("station-b"), vec![]),
             Err(RuntimeTransitionError::StationModelMismatch)
         );
         runtime
@@ -5151,7 +5180,7 @@ mod tests {
             .unwrap();
         assert_eq!(runtime.station_model().unwrap().id, "station-a");
         assert_eq!(
-            runtime.install_station_model(canonical_station_model("station-a")),
+            runtime.install_station_model(canonical_station_model("station-a"), vec![]),
             Err(RuntimeTransitionError::StationModelMismatch)
         );
     }
