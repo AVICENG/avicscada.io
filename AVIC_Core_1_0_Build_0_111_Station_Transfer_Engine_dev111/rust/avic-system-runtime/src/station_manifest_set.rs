@@ -268,6 +268,7 @@ impl VerifiedStationManifestSet {
                         record.driver_instance_id.as_str(),
                         record.manifest_id.as_str(),
                         record.manifest_sha256.as_deref().expect("checked above"),
+                        record.source_id.as_str(),
                         record.point_ids.as_slice(),
                     )
                 }),
