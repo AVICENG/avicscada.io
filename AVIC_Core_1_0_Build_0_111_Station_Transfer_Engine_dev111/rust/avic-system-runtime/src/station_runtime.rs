@@ -3423,6 +3423,7 @@ mod tests {
             generation: 42,
             epoch: 7,
             session_id: "session-readiness".into(),
+            lease_id: "lease-readiness".into(),
             control_revision: 1,
             protocol_version: 1,
             lease_duration_ms: 1_000,
