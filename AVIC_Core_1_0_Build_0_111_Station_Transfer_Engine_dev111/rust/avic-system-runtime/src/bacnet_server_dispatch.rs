@@ -1425,7 +1425,7 @@ impl BacnetServerRuntimeDispatcher {
             }
 
             let operation = if matches!(
-                value,
+                &value,
                 avic_engineering_core::bacnet_server_contract::BacnetServerValue::Null
             ) {
                 "relinquish"
