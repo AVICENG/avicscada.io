@@ -2108,6 +2108,13 @@ pub enum HostControlOperation {
         driver_instance_id: String,
         probe: Value,
     },
+    WhoHasBacnetObjects {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        probe: Value,
+    },
     LearnBacnetPoints {
         installation_id: String,
         project_id: String,
@@ -2380,6 +2387,49 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
     Ok(())
 }
 
+fn validate_bacnet_who_has_probe(probe: &Value) -> Result<(), HostControlError> {
+    let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
+    if object.keys().any(|key| !matches!(key.as_str(),
+        "object_identifier" | "object_name" | "low_device_instance"
+            | "high_device_instance" | "response_window_ms"))
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    let has_identifier = object.get("object_identifier").is_some_and(Value::is_object);
+    let has_name = object.get("object_name").is_some_and(Value::is_string);
+    if has_identifier == has_name {
+        return Err(HostControlError::InvalidPayload);
+    }
+    if let Some(name) = object.get("object_name").and_then(Value::as_str) {
+        if name.trim().is_empty() || name.len() > 255 || name.chars().any(char::is_control) {
+            return Err(HostControlError::InvalidPayload);
+        }
+    }
+    if let Some(identity) = object.get("object_identifier").and_then(Value::as_object) {
+        if identity.len() != 2
+            || identity.keys().any(|key| !matches!(key.as_str(), "object_type" | "object_instance"))
+            || identity.get("object_type").and_then(Value::as_u64).is_none_or(|v| v > 1023)
+            || identity.get("object_instance").and_then(Value::as_u64).is_none_or(|v| v > 4_194_302)
+        {
+            return Err(HostControlError::InvalidPayload);
+        }
+    }
+    let low = object.get("low_device_instance").and_then(Value::as_u64);
+    let high = object.get("high_device_instance").and_then(Value::as_u64);
+    match (low, high) {
+        (None, None) if object.get("low_device_instance").is_none_or(Value::is_null)
+            && object.get("high_device_instance").is_none_or(Value::is_null) => {}
+        (Some(low), Some(high)) if low <= high && high <= 4_194_302 => {}
+        _ => return Err(HostControlError::InvalidPayload),
+    }
+    if object.get("response_window_ms").and_then(Value::as_u64)
+        .is_none_or(|v| !(100..=30_000).contains(&v))
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    Ok(())
+}
+
 fn validate_bacnet_point_probe(
     device_instance: u64,
     timeout_ms: u64,
@@ -2485,6 +2535,7 @@ fn bacnet_worker_command_timeout(command_kind: &str, worker_payload: &Value) -> 
     const WORKER_TIMEOUT_GRACE_MS: u64 = 5_000;
     let worker_timeout_ms = worker_payload
         .get("timeout_ms")
+        .or_else(|| worker_payload.get("response_window_ms"))
         .and_then(Value::as_u64)
         .unwrap_or(MINIMUM_COMMAND_TIMEOUT_MS.saturating_sub(WORKER_TIMEOUT_GRACE_MS));
     // Schedule discovery reads Object_List entries plus up to four properties
@@ -5191,6 +5242,29 @@ fn run_bacnet_point_worker_command(
                 return Err("bacnet_calendar_details_result_invalid");
             }
         }
+        "who_has_result" => {
+            let results = payload.get("results").and_then(Value::as_array);
+            let truncated = payload.get("truncated").and_then(Value::as_bool);
+            let response_window_ms = payload.get("response_window_ms").and_then(Value::as_u64);
+            let valid_rows = results.is_some_and(|rows| rows.len() <= 128 && rows.iter().all(|row| {
+                row.get("device_instance").and_then(Value::as_u64).is_some_and(|v| v <= 4_194_302)
+                    && row.get("object_type").and_then(Value::as_u64).is_some_and(|v| v <= 1023)
+                    && row.get("object_instance").and_then(Value::as_u64).is_some_and(|v| v <= 4_194_302)
+                    && row.get("object_name").and_then(Value::as_str).is_some_and(|v| !v.is_empty() && v.len() <= 255)
+                    && row.get("source_network").and_then(Value::as_u64).is_some_and(|v| v <= u16::MAX as u64)
+                    && row.get("source_mac_length").and_then(Value::as_u64).is_some_and(|v| v <= 7)
+                    && row.get("source_mac_hex").and_then(Value::as_str).is_some_and(|v|
+                        v.len() <= 14 && v.len() % 2 == 0 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+                    && row.get("source_address_hex").and_then(Value::as_str).is_some_and(|v|
+                        v.len() <= 14 && v.len() % 2 == 0 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            }));
+            if results.is_none() || truncated.is_none()
+                || response_window_ms.is_none_or(|v| !(100..=30_000).contains(&v))
+                || !valid_rows
+            {
+                return Err("bacnet_who_has_result_invalid");
+            }
+        }
         "point_array_elements_result" => {
             let (object_type, object_instance) =
                 expected_object.ok_or("bacnet_array_target_missing")?;
@@ -5562,6 +5636,36 @@ impl HostControlRequest {
                 return Err(HostControlError::UnknownOperation)
             }
             "discover_driver_instance" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+
+            "who_has_bacnet_objects"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 5
+                    && ["installation_id", "project_id", "station_id", "driver_instance_id", "probe"]
+                        .iter().all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload.get(key).and_then(Value::as_str)
+                        .filter(|value| !value.trim().is_empty() && value.len() <= 128
+                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                        .map(str::to_owned).ok_or(HostControlError::InvalidPayload)
+                };
+                let probe = payload.get("probe").filter(|value| value.is_object())
+                    .cloned().ok_or(HostControlError::InvalidPayload)?;
+                validate_bacnet_who_has_probe(&probe)?;
+                HostControlOperation::WhoHasBacnetObjects {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    probe,
+                }
+            }
+            "who_has_bacnet_objects" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "who_has_bacnet_objects" if version == HOST_CONTROL_MUTATION_VERSION => {
                 return Err(HostControlError::InvalidPayload)
             }
 
@@ -7454,6 +7558,41 @@ mod tests {
     }
 
     #[test]
+    fn v2_bacnet_who_has_accepts_only_one_selector_and_bounded_response_window() {
+        let valid = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "who-has-01",
+            "operation": "who_has_bacnet_objects",
+            "payload": {
+                "installation_id": "install-1", "project_id": "project-1",
+                "station_id": "station-1", "driver_instance_id": "bacnet-main",
+                "probe": {
+                    "object_identifier": {"object_type": 0, "object_instance": 1},
+                    "low_device_instance": 1, "high_device_instance": 1000,
+                    "response_window_ms": 5000
+                }
+            }
+        });
+        assert!(matches!(
+            HostControlRequest::parse(&serde_json::to_vec(&valid).unwrap()).unwrap().operation,
+            HostControlOperation::WhoHasBacnetObjects { .. }
+        ));
+        let mut both = valid.clone();
+        both["payload"]["probe"]["object_name"] = Value::String("AHU".into());
+        assert_eq!(HostControlRequest::parse(&serde_json::to_vec(&both).unwrap()),
+            Err(HostControlError::InvalidPayload));
+        let mut too_long = valid.clone();
+        too_long["payload"]["probe"]["response_window_ms"] = Value::from(30_001u64);
+        assert_eq!(HostControlRequest::parse(&serde_json::to_vec(&too_long).unwrap()),
+            Err(HostControlError::InvalidPayload));
+        let mut extra = valid;
+        extra["payload"]["probe"]["object_identifier"]["extra"] = Value::Bool(true);
+        assert_eq!(HostControlRequest::parse(&serde_json::to_vec(&extra).unwrap()),
+            Err(HostControlError::InvalidPayload));
+    }
+
+    #[test]
     fn v2_bacnet_discovery_accepts_only_bounded_instance_range_probe() {
         let valid = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
@@ -7768,6 +7907,21 @@ impl HostControlRequest {
                         .map_err(|_| "supervisor_error"),
                     Err(crate::SupervisorError::UnknownWorker(_)) => Err("worker_not_found"),
                     Err(_) => Err("supervisor_error"),
+                }
+            }
+            HostControlOperation::WhoHasBacnetObjects {
+                installation_id, project_id, station_id, driver_instance_id, probe,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "who_has", "who_has_result",
+                        probe, None,
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
                 }
             }
             HostControlOperation::DiscoverDriverInstance {
