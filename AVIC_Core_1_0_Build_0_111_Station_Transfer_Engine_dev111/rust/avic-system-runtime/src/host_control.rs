@@ -3219,9 +3219,19 @@ fn release_confirmed_bacnet_point_owner(
     let authority = deps.runtime_client
         .command_authority_snapshot_for_principal(principal_id, point_id, "write", now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
+    let lease = authority.lease.as_ref()
+        .ok_or("station_command_authority_lease_missing_after_relinquish")?;
     let owner = authority.owner.ok_or("station_command_authority_owner_missing_after_relinquish")?;
     if authority.generation != generation
         || authority.fencing_epoch != fencing_epoch
+        || lease.lease_id != owner.lease_id
+        || lease.principal_id != principal_id
+        || lease.station_id != station_id
+        || !lease.point_scope.contains(point_id)
+        || !lease.operations.contains("write")
+        || lease.generation != generation
+        || lease.fencing_epoch != fencing_epoch
+        || lease.expires_at_ns <= now_ns
         || owner.point_id != point_id
         || owner.principal_id != principal_id
         || owner.priority != expected_priority
