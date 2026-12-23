@@ -1,0 +1,303 @@
+//! Station-scoped BACnet/IP peer grants.
+//!
+//! A configured source IP is a network-peer selector, not proof of a human
+//! identity. Grants are bound to one Station generation and one live Worker
+//! lease epoch, expire, and carry explicit service/object scopes. The caller
+//! must load this snapshot from trusted Station configuration and persist any
+//! replacement/revocation before publishing it to the dispatcher.
+
+use crate::bacnet_server_rpc::{BacnetServerRpcRequest, BacnetServerRpcService};
+use avic_engineering_core::bacnet_server_write::BacnetWritePrincipal;
+use std::collections::BTreeMap;
+use std::net::IpAddr;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetPeerObjectScope {
+    pub object_type: u16,
+    pub instance: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BacnetPeerGrant {
+    /// Stable configured peer label for audit; never supplied by the APDU.
+    pub peer_id: String,
+    /// Canonical IP address. UDP source ports are intentionally not identities.
+    pub source_ip: IpAddr,
+    pub principal_id: String,
+    pub station_id: String,
+    pub station_generation: u64,
+    pub lease_epoch: u64,
+    /// Absolute monotonic timestamp from the Station clock domain.
+    pub expires_at_ms: u64,
+    pub allowed_services: Vec<BacnetServerRpcService>,
+    /// Empty means no object-scoped operation is permitted.
+    pub allowed_objects: Vec<BacnetPeerObjectScope>,
+    pub revoked: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BacnetPeerRegistryError {
+    InvalidPeerId,
+    InvalidPrincipal,
+    InvalidStation,
+    InvalidFence,
+    InvalidExpiry,
+    DuplicateSourceIp,
+    InvalidSourceIp,
+    UnknownPeer,
+    Revoked,
+    Expired,
+    StationMismatch,
+    GenerationMismatch,
+    LeaseEpochMismatch,
+    WorkerEpochMismatch,
+    ServiceDenied,
+    ObjectScopeDenied,
+}
+
+/// Immutable authorization snapshot. Replace it atomically only after the
+/// authoritative Station configuration/audit transaction has committed.
+#[derive(Clone, Debug, Default)]
+pub struct BacnetPeerRegistry {
+    peers: BTreeMap<IpAddr, BacnetPeerGrant>,
+}
+
+impl BacnetPeerRegistry {
+    pub fn from_grants(grants: Vec<BacnetPeerGrant>) -> Result<Self, BacnetPeerRegistryError> {
+        let mut peers = BTreeMap::new();
+        for grant in grants {
+            if grant.peer_id.trim().is_empty() {
+                return Err(BacnetPeerRegistryError::InvalidPeerId);
+            }
+            if grant.principal_id.trim().is_empty() {
+                return Err(BacnetPeerRegistryError::InvalidPrincipal);
+            }
+            if grant.station_id.trim().is_empty() {
+                return Err(BacnetPeerRegistryError::InvalidStation);
+            }
+            if grant.station_generation == 0 || grant.lease_epoch == 0 {
+                return Err(BacnetPeerRegistryError::InvalidFence);
+            }
+            if grant.expires_at_ms == 0 {
+                return Err(BacnetPeerRegistryError::InvalidExpiry);
+            }
+            if peers.insert(grant.source_ip, grant).is_some() {
+                return Err(BacnetPeerRegistryError::DuplicateSourceIp);
+            }
+        }
+        Ok(Self { peers })
+    }
+
+    /// Resolve a network peer only after the caller supplies the current
+    /// Station fence and the epoch read from TrustedWorkerIngressBinding.
+    /// Request-supplied source/generation/epoch values are checked, never used
+    /// as the source of trusted authority.
+    pub fn resolve_principal(
+        &self,
+        request: &BacnetServerRpcRequest,
+        station_id: &str,
+        station_generation: u64,
+        trusted_worker_epoch: u64,
+        now_ms: u64,
+    ) -> Result<BacnetWritePrincipal, BacnetPeerRegistryError> {
+        if request.station_generation != station_generation {
+            return Err(BacnetPeerRegistryError::GenerationMismatch);
+        }
+        if request.worker_epoch != trusted_worker_epoch {
+            return Err(BacnetPeerRegistryError::WorkerEpochMismatch);
+        }
+        let source_ip = request
+            .source
+            .parse::<IpAddr>()
+            .map_err(|_| BacnetPeerRegistryError::InvalidSourceIp)?;
+        let grant = self
+            .peers
+            .get(&source_ip)
+            .ok_or(BacnetPeerRegistryError::UnknownPeer)?;
+        self.validate_grant(grant, station_id, station_generation, trusted_worker_epoch, now_ms)?;
+        Ok(BacnetWritePrincipal {
+            principal_id: grant.principal_id.clone(),
+            station_id: grant.station_id.clone(),
+            expected_station_generation: grant.station_generation,
+            lease_epoch: grant.lease_epoch,
+        })
+    }
+
+    /// Authorize one confirmed service and, when applicable, its exact object.
+    /// Call this for every request even after principal resolution; resolution
+    /// alone never grants service or object access.
+    pub fn authorize_request(
+        &self,
+        principal: &BacnetWritePrincipal,
+        request: &BacnetServerRpcRequest,
+        object: Option<(u16, u32)>,
+        now_ms: u64,
+    ) -> Result<(), BacnetPeerRegistryError> {
+        let source_ip = request
+            .source
+            .parse::<IpAddr>()
+            .map_err(|_| BacnetPeerRegistryError::InvalidSourceIp)?;
+        let grant = self
+            .peers
+            .get(&source_ip)
+            .ok_or(BacnetPeerRegistryError::UnknownPeer)?;
+        if grant.principal_id != principal.principal_id
+            || grant.station_id != principal.station_id
+        {
+            return Err(BacnetPeerRegistryError::StationMismatch);
+        }
+        if grant.station_generation != principal.expected_station_generation {
+            return Err(BacnetPeerRegistryError::GenerationMismatch);
+        }
+        if grant.lease_epoch != principal.lease_epoch {
+            return Err(BacnetPeerRegistryError::LeaseEpochMismatch);
+        }
+        self.validate_grant(
+            grant,
+            &principal.station_id,
+            principal.expected_station_generation,
+            principal.lease_epoch,
+            now_ms,
+        )?;
+        if !grant.allowed_services.contains(&request.service) {
+            return Err(BacnetPeerRegistryError::ServiceDenied);
+        }
+        match object {
+            None if grant.allowed_objects.is_empty() => Ok(()),
+            Some((object_type, instance))
+                if grant.allowed_objects.iter().any(|scope| {
+                    scope.object_type == object_type && scope.instance == instance
+                }) => Ok(()),
+            _ => Err(BacnetPeerRegistryError::ObjectScopeDenied),
+        }
+    }
+
+    fn validate_grant(
+        &self,
+        grant: &BacnetPeerGrant,
+        station_id: &str,
+        station_generation: u64,
+        lease_epoch: u64,
+        now_ms: u64,
+    ) -> Result<(), BacnetPeerRegistryError> {
+        if grant.revoked {
+            return Err(BacnetPeerRegistryError::Revoked);
+        }
+        if now_ms >= grant.expires_at_ms {
+            return Err(BacnetPeerRegistryError::Expired);
+        }
+        if grant.station_id != station_id {
+            return Err(BacnetPeerRegistryError::StationMismatch);
+        }
+        if grant.station_generation != station_generation {
+            return Err(BacnetPeerRegistryError::GenerationMismatch);
+        }
+        if grant.lease_epoch != lease_epoch {
+            return Err(BacnetPeerRegistryError::LeaseEpochMismatch);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bacnet_server_rpc::{BacnetServerRpcTransport, BACNET_SERVER_RPC_SCHEMA_VERSION};
+    use serde_json::json;
+
+    fn grant() -> BacnetPeerGrant {
+        BacnetPeerGrant {
+            peer_id: "ahu-east".into(),
+            source_ip: "192.0.2.10".parse().unwrap(),
+            principal_id: "peer:ahu-east".into(),
+            station_id: "station-a".into(),
+            station_generation: 7,
+            lease_epoch: 3,
+            expires_at_ms: 10_000,
+            allowed_services: vec![BacnetServerRpcService::ReadProperty],
+            allowed_objects: vec![BacnetPeerObjectScope { object_type: 0, instance: 1 }],
+            revoked: false,
+        }
+    }
+
+    fn request() -> BacnetServerRpcRequest {
+        BacnetServerRpcRequest {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: "f7e6b0f1-2f7e-4c4b-9e32-73f9a1b2c3d4".into(),
+            invoke_id: 1,
+            transport: BacnetServerRpcTransport::BacnetIp,
+            source: "192.0.2.10".into(),
+            source_port: 49_001,
+            station_generation: 7,
+            worker_epoch: 3,
+            deadline_budget_ms: 1_000,
+            service: BacnetServerRpcService::ReadProperty,
+            decoded_request: json!({}),
+        }
+    }
+
+    #[test]
+    fn resolves_configured_peer_without_treating_udp_port_as_identity() {
+        let registry = BacnetPeerRegistry::from_grants(vec![grant()]).unwrap();
+        let principal = registry.resolve_principal(&request(), "station-a", 7, 3, 100).unwrap();
+        assert_eq!(principal.principal_id, "peer:ahu-east");
+        let mut second = request();
+        second.source_port = 60_000;
+        assert!(registry.resolve_principal(&second, "station-a", 7, 3, 100).is_ok());
+    }
+
+    #[test]
+    fn rejects_unknown_expired_revoked_and_stale_peers() {
+        let registry = BacnetPeerRegistry::from_grants(vec![grant()]).unwrap();
+        assert_eq!(
+            registry.resolve_principal(&request(), "station-a", 8, 3, 100),
+            Err(BacnetPeerRegistryError::GenerationMismatch)
+        );
+        assert_eq!(
+            registry.resolve_principal(&request(), "station-a", 7, 4, 100),
+            Err(BacnetPeerRegistryError::WorkerEpochMismatch)
+        );
+        assert_eq!(
+            registry.resolve_principal(&request(), "station-a", 7, 3, 10_000),
+            Err(BacnetPeerRegistryError::Expired)
+        );
+        let mut unknown = request();
+        unknown.source = "192.0.2.99".into();
+        assert_eq!(
+            registry.resolve_principal(&unknown, "station-a", 7, 3, 100),
+            Err(BacnetPeerRegistryError::UnknownPeer)
+        );
+        let mut revoked = grant();
+        revoked.revoked = true;
+        let revoked = BacnetPeerRegistry::from_grants(vec![revoked]).unwrap();
+        assert_eq!(
+            revoked.resolve_principal(&request(), "station-a", 7, 3, 100),
+            Err(BacnetPeerRegistryError::Revoked)
+        );
+    }
+
+    #[test]
+    fn enforces_service_and_exact_object_scope() {
+        let registry = BacnetPeerRegistry::from_grants(vec![grant()]).unwrap();
+        let principal = registry.resolve_principal(&request(), "station-a", 7, 3, 100).unwrap();
+        assert!(registry.authorize_request(&principal, &request(), Some((0, 1)), 100).is_ok());
+        assert_eq!(
+            registry.authorize_request(&principal, &request(), Some((0, 2)), 100),
+            Err(BacnetPeerRegistryError::ObjectScopeDenied)
+        );
+        let mut denied = request();
+        denied.service = BacnetServerRpcService::WriteProperty;
+        assert_eq!(
+            registry.authorize_request(&principal, &denied, Some((0, 1)), 100),
+            Err(BacnetPeerRegistryError::ServiceDenied)
+        );
+    }
+
+    #[test]
+    fn rejects_duplicate_source_ip() {
+        assert_eq!(
+            BacnetPeerRegistry::from_grants(vec![grant(), grant()]).unwrap_err(),
+            BacnetPeerRegistryError::DuplicateSourceIp
+        );
+    }
+}
