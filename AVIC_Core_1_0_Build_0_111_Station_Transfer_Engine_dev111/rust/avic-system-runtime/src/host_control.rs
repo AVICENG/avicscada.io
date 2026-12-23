@@ -27,7 +27,7 @@ use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use avic_engineering_core::bacnet_manager_contract::{
     bacnet_schedule_reference_property_asn_types, infer_bacnet_schedule_value_kind_with_references,
     BacnetScheduleTypeEvidence, BacnetScheduleValueKind, NiagaraPollFrequency, NiagaraPollList,
-    NiagaraRpmCapability, NiagaraRpmRecovery, NiagaraRpmReject,
+    NiagaraRpmCapability, NiagaraRpmRecovery, NiagaraRpmReject, niagara_split_failed_poll_list,
 };
 use avic_engineering_core::bacnet_schedule_import::{
     BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
@@ -4393,17 +4393,40 @@ pub(crate) fn dispatch_bacnet_poll_list(
             list.device_instance, NiagaraRpmReject::UnrecognizedService,
         )?;
         run_batch(false)?
-    } else {
-        if first.get("batch_error").and_then(Value::as_object).is_some_and(|error| {
-            error.get("code").and_then(Value::as_str) == Some("BACNET_REJECT")
-                && error.get("reject_reason").and_then(Value::as_u64) == Some(1)
-        }) {
-            // Niagara's buffer-overflow path lowers the per-device ceiling;
-            // the C worker performs the APDU/group retry with its live I-Am data.
-            runtime.record_bacnet_rpm_reject(
-                list.device_instance, NiagaraRpmReject::BufferOverflow,
-            )?;
+    } else if capability.enabled && first.get("batch_error").and_then(Value::as_object).is_some_and(|error| {
+        error.get("code").and_then(Value::as_str) == Some("BACNET_REJECT")
+            && error.get("reject_reason").and_then(Value::as_u64) == Some(1)
+    }) {
+        // Niagara BBacnetPoll starts splitting after the first failed batch.
+        // Keep the downgrade per Device in Station and retry smaller lists;
+        // never discard the original scheduler obligation on a partial failure.
+        let recovery = runtime.record_bacnet_rpm_reject(
+            list.device_instance, NiagaraRpmReject::BufferOverflow,
+        )?;
+        if recovery == NiagaraRpmRecovery::UseReadPropertyFallback {
+            run_batch(false)?
+        } else if let Some((left, right)) =
+            niagara_split_failed_poll_list(list, 1, 0)
+        {
+            let left_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &left)?;
+            let right_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &right)?;
+            let mut rows = Vec::new();
+            for batch in [&left_result, &right_result] {
+                if let Some(items) = batch.get("items").and_then(Value::as_array) {
+                    rows.extend(items.iter().cloned());
+                }
+            }
+            serde_json::json!({
+                "device_instance": list.device_instance,
+                "item_count": rows.len(),
+                "used_rpm": left_result.get("used_rpm").and_then(Value::as_bool).unwrap_or(false)
+                    || right_result.get("used_rpm").and_then(Value::as_bool).unwrap_or(false),
+                "items": rows
+            })
+        } else {
+            return Err("bacnet_poll_worker_batch_failed");
         }
+    } else {
         first
     };
 
