@@ -1091,7 +1091,7 @@ impl TransactionalEngineeringStore {
                     let payload = serde_json::to_value(descriptor).map_err(|error| {
                         EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
                     })?;
-                    let station =  snapshot
+                    let station = snapshot
                         .stations
                         .iter_mut()
                         .find(|document| {
@@ -1144,7 +1144,7 @@ impl TransactionalEngineeringStore {
                             "NotificationClass Delete has no committed Creator descriptor".into(),
                         )
                     })?;
-                    let station =  snapshot
+                    let station = snapshot
                         .stations
                         .iter_mut()
                         .find(|document| {
@@ -1224,7 +1224,7 @@ impl TransactionalEngineeringStore {
                     let payload = serde_json::to_value(descriptor).map_err(|error| {
                         EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
                     })?;
-                    let station =  snapshot
+                    let station = snapshot
                         .stations
                         .iter_mut()
                         .find(|document| {
@@ -1284,7 +1284,7 @@ impl TransactionalEngineeringStore {
                             "EventEnrollment Delete has no committed Creator descriptor".into(),
                         )
                     })?;
-                    let station =  snapshot
+                    let station = snapshot
                         .stations
                         .iter_mut()
                         .find(|document| {
@@ -1344,7 +1344,7 @@ impl TransactionalEngineeringStore {
                     let payload = serde_json::to_value(descriptor).map_err(|error| {
                         EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
                     })?;
-                    let station =  snapshot
+                    let station = snapshot
                         .stations
                         .iter_mut()
                         .find(|document| {
@@ -1396,7 +1396,7 @@ impl TransactionalEngineeringStore {
                             "TrendLog Delete has no committed Niagara Log Export descriptor".into(),
                         )
                     })?;
-                    let station =  snapshot
+                    let station = snapshot
                         .stations
                         .iter_mut()
                         .find(|document| {
