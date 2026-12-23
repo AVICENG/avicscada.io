@@ -597,8 +597,8 @@ pub trait StationRuntimeControlClient: Send + Sync {
     }
 
     /// Obtain the signed ProxyExt and live Point contract from the sole Station
-    /// owner. Interlock permission is not caller-supplied: until a Station-owned
-    /// evaluator is wired into this owner, the snapshot remains non-permissive.
+    /// owner. The Station owner evaluates configured interlocks against current,
+    /// good-quality, fresh, current-generation Point Runtime observations.
     fn bacnet_point_command_snapshot(
         &self,
         _point_id: &str,
@@ -3360,6 +3360,25 @@ fn run_bacnet_point_write_command_once(
         .admission_authority
         .point_command_admission(&admission_request)
         .map_err(|_| "bacnet_point_command_admission_unavailable")?;
+
+    // Never trust the Point contract returned by the admission plugin as the
+    // authoritative safety decision. Re-read it through the sole Station owner
+    // in the same monotonic time domain and require semantic equality, including
+    // its evaluated interlock result. This prevents an injected/test authority
+    // from asserting interlocks_permissive=true.
+    const BACNET_POINT_COMMAND_MAX_AGE_NS: u64 = 5_000_000_000;
+    let station_owned_point = deps
+        .runtime_client
+        .bacnet_point_command_snapshot(
+            point_id,
+            now_ns,
+            BACNET_POINT_COMMAND_MAX_AGE_NS,
+        )
+        .map_err(|_| "station_runtime_bacnet_command_snapshot_unavailable")?
+        .ok_or("station_runtime_bacnet_command_snapshot_missing")?;
+    if admission.station_point != station_owned_point {
+        return Err("bacnet_point_command_station_snapshot_mismatch");
+    }
     // The independently authenticated RBAC lease must exactly match the
     // durable Station-owner lease; a callback-only or stale lease is not enough.
     let operation = if matches!(&protocol_value, BacnetWriteValue::Null) { "relinquish" } else { "write" };
