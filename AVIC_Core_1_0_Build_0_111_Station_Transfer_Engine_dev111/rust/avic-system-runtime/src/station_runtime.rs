@@ -514,7 +514,9 @@ impl StationRuntime {
             .networks
             .iter()
             .flat_map(|network| network.drivers.iter())
-            .any(|driver| manifests.get(driver.manifest_id.as_str()) != Some(&driver.manifest_version))
+            .any(|driver| {
+                manifests.get(driver.manifest_id.as_str()) != Some(&driver.manifest_version)
+            })
         {
             return Err(RuntimeTransitionError::StationModelMismatch);
         }
