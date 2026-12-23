@@ -6,6 +6,7 @@
 //! This is an in-process scheduling foundation, not an authenticated IPC
 //! transport or a claim that OS-level channels already exist.
 
+use crate::command_channel::TrustedCommandBinding;
 use crate::control_sync::{BindingSnapshot, BindingState, ProcessIdentity};
 use crate::driver_admission::{DriverAdmissionApproval, DriverProtocol};
 use crate::station_runtime::{PointPublishError, PointValue, StationRuntime};
@@ -123,6 +124,21 @@ impl TrustedWorkerIngressBinding {
     }
     pub fn lease_id(&self) -> &str {
         &self.lease_id
+    }
+
+    /// Build the command-channel binding only from this sealed ACTIVE Supervisor
+    /// snapshot. The opaque lease ID is Supervisor-issued and handshake-authenticated;
+    /// it is never inferred from the session ID or supplied by a protocol frame.
+    pub fn trusted_command_binding(&self) -> TrustedCommandBinding {
+        TrustedCommandBinding {
+            worker_id: self.worker_id.clone(),
+            driver_instance_id: self.driver_instance_id.clone(),
+            station_id: self.station_id.clone(),
+            artifact_id: self.artifact_id.clone(),
+            lease_id: self.lease_id.clone(),
+            generation: self.generation,
+            fencing_epoch: self.epoch,
+        }
     }
     pub fn generation(&self) -> u64 {
         self.generation
