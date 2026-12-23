@@ -4350,6 +4350,7 @@ fn run_bacnet_poll_batch(
     device_instance: u32,
     items: &Value,
     use_rpm: bool,
+    max_apdu: u32,
 ) -> Result<Value, &'static str> {
     run_bacnet_point_worker_command(
         supervisor, table, installation_id, project_id, station_id,
@@ -4357,6 +4358,7 @@ fn run_bacnet_poll_batch(
         serde_json::json!({
             "device_instance": device_instance,
             "use_rpm": use_rpm,
+            "max_apdu": max_apdu,
             "items": items.clone(),
             "timeout_ms": 10_000
         }), None,
@@ -4401,7 +4403,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
     let capability = runtime.bacnet_rpm_capability(list.device_instance, 1_476)?;
     let first = run_bacnet_poll_batch(
         supervisor, table, &installation_id, &project_id, &station_id,
-        &driver_instance_id, list.device_instance, &items, capability.enabled,
+        &driver_instance_id, list.device_instance, &items, capability.enabled, capability.max_apdu,
     )?;
     let result = if capability.enabled && bacnet_rpm_unrecognized_service(&first) {
         runtime.record_bacnet_rpm_reject(
