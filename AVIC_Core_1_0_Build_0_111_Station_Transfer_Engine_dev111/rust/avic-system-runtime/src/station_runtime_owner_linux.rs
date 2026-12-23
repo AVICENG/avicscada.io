@@ -343,6 +343,12 @@ impl LinuxStationRuntimeOwner {
             runtime.install_station_command_ownership(store.fencing_epoch()).map_err(|error| {
                 io::Error::other(format!("Station command-source registry initialization failed: {error:?}"))
             })?;
+            runtime.register_station_command_source(
+                crate::station_command_ownership::StationCommandSource::Operator,
+                "*".to_owned(),
+            ).map_err(|error| {
+                io::Error::other(format!("Station operator command-source registration failed: {error:?}"))
+            })?;
         }
         let request_timeout = config.request_timeout;
         let server = StationControlUdsServer::bind(config)?;
