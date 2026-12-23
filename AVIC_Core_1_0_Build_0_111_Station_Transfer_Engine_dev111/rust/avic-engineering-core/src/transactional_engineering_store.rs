@@ -16,7 +16,7 @@ use crate::point_dependency_index::{
     StationFbdCompileError,
 };
 use crate::project_model::{decode_project_document, encode_project_document, SystemProject};
-use crate::station_history_manager::{StationHistoryManager, STATION_HISTORY_SCHEMA_VERSION};
+use crate::station_history_manager::{StationHistoryDescriptor, StationHistoryManager, STATION_HISTORY_SCHEMA_VERSION};
 use crate::station_model::{
     bacnet_device_instance_from_protocol_address, decode_station_document, encode_station_document,
     validate_station_write, BacnetCalendar, BacnetCalendarOrigin, BacnetProxyExt, BacnetSchedule,
@@ -1780,6 +1780,95 @@ impl TransactionalEngineeringStore {
             .map_err(EngineeringSnapshotStoreError::Transaction)?;
         self.inner.load_transaction(transaction_id)
             .map_err(EngineeringSnapshotStoreError::Transaction)
+    }
+
+    /// Create a History owned by an existing Station and register it in the
+    /// Station History Manager in one manifest transaction. The Point must
+    /// already belong to that Station; arbitrary or cross-Station point IDs
+    /// are rejected. The parent transaction is a CAS fence against concurrent
+    /// engineering, History, or BACnet Creator writes.
+    pub fn create_station_history(
+        &self,
+        transaction_id: &str,
+        expected_parent_transaction: &str,
+        station_id: &str,
+        history_id: &str,
+        point_id: &str,
+        registry: &BlockTypeRegistry,
+    ) -> Result<(TransactionManifest, StationHistoryDescriptor), EngineeringSnapshotStoreError> {
+        if transaction_id.trim().is_empty()
+            || expected_parent_transaction.trim().is_empty()
+            || station_id.trim().is_empty()
+            || history_id.trim().is_empty()
+            || point_id.trim().is_empty()
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station History creation identity is incomplete".into(),
+            ));
+        }
+        let (current_transaction, snapshot, _actor) = self.load_current(registry)?
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station History creation requires a committed Station".into(),
+            ))?;
+        if current_transaction != expected_parent_transaction {
+            return Err(EngineeringSnapshotStoreError::Transaction(
+                TransactionStoreError::Conflict {
+                    expected: Some(expected_parent_transaction.to_owned()),
+                    actual: Some(current_transaction),
+                },
+            ));
+        }
+        let station_exists = snapshot.stations.iter()
+            .flat_map(|document| document.stations.iter())
+            .any(|station| station.id == station_id);
+        if !station_exists {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station History target Station does not exist in the committed snapshot".into(),
+            ));
+        }
+        let point_exists = snapshot.stations.iter()
+            .flat_map(|document| document.stations.iter())
+            .find(|station| station.id == station_id)
+            .is_some_and(|station| station.points.iter().any(|point| point.id == point_id));
+        if !point_exists {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station History target Point does not belong to the target Station".into(),
+            ));
+        }
+        let generation = self.load_current_station_generation()?
+            .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                "Station generation is missing".into(),
+            ))?;
+        let mut manager = self.load_station_history_manager(station_id)?;
+        if manager.generation != generation {
+            return Err(EngineeringSnapshotStoreError::StationGenerationConflict {
+                expected: generation,
+                actual: manager.generation,
+            });
+        }
+        let descriptor = StationHistoryDescriptor {
+            history_id: history_id.to_owned(),
+            point_id: point_id.to_owned(),
+            generation,
+            revision: 1,
+            enabled: true,
+        };
+        manager.register(descriptor.clone())
+            .map_err(|error| EngineeringSnapshotStoreError::InvalidSnapshot(
+                format!("Station History registration rejected: {error:?}")
+            ))?;
+        let manifest = self.commit_station_history_manager(
+            transaction_id,
+            expected_parent_transaction,
+            &manager,
+        )?;
+        let recovered = self.load_station_history_manager(station_id)?;
+        if recovered.histories().get(history_id) != Some(&descriptor) {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "Station History registration did not survive committed reload".into(),
+            ));
+        }
+        Ok((manifest, descriptor))
     }
 
     /// One-time import of a caller-supplied, already-consistent legacy snapshot.
