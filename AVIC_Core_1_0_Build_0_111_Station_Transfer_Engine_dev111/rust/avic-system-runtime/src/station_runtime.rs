@@ -903,7 +903,9 @@ impl StationRuntime {
         if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
-        let store = self.point_publication_store.as_mut()
+        let store = self
+            .point_publication_store
+            .as_mut()
             .ok_or(RuntimeCommandLedgerError::NotConfigured)?;
         store.acknowledge_consumer(consumer_id, event_id)
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
@@ -921,7 +923,8 @@ impl StationRuntime {
         }
         let store = self.point_publication_store.as_mut()
             .ok_or(RuntimeCommandLedgerError::NotConfigured)?;
-        let removed = store.unregister_consumer(consumer_id)
+        let removed = store
+            .unregister_consumer(consumer_id)
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
         store.compact_acknowledged()
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
@@ -929,7 +932,8 @@ impl StationRuntime {
     }
 
     pub fn point_publication_consumers(&self) -> Vec<(String, u64)> {
-        self.point_publication_store.as_ref()
+        self.point_publication_store
+            .as_ref()
             .map(|store| store.registered_consumers())
             .unwrap_or_default()
     }
