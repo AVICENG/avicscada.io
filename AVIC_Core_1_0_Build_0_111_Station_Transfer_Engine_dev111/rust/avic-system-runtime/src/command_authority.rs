@@ -21,6 +21,13 @@ fn digest<T:Serialize>(v:&T)->Result<String,AuthorityError>{let b=serde_json::to
 enum Event{Fence{generation:u64,epoch:u64},Grant{lease:CommandLease},Renew{lease:CommandLease},Revoke{id:String},Acquire{owner:PointCommandOwner},Release{point:String,command:String}}
 #[derive(Serialize,Deserialize)]#[serde(deny_unknown_fields)]struct Record{seq:u64,prev:String,event:Event,checksum:String}
 pub struct CommandAuthorityStore{path:PathBuf,station:String,file:File,seq:u64,prev:String,generation:u64,epoch:u64,leases:BTreeMap<String,CommandLease>,owners:BTreeMap<String,PointCommandOwner>,poisoned:bool}
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct CommandAuthoritySnapshot {
+ pub generation:u64,
+ pub fencing_epoch:u64,
+ pub lease:Option<CommandLease>,
+ pub owner:Option<PointCommandOwner>,
+}
 impl CommandAuthorityStore{
  pub fn open(path:impl AsRef<Path>,station:impl Into<String>,generation:u64)->Result<Self,AuthorityError>{
   let path=path.as_ref().to_path_buf();let station=station.into();if !path.is_absolute()||station.is_empty()||station.len()>128||generation==0{return Err(AuthorityError::InvalidConfiguration)}
@@ -48,6 +55,16 @@ impl CommandAuthorityStore{
  pub fn acquire_owner<F>(&mut self,o:PointCommandOwner,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&PointCommandOwner)->Result<(),()>{let l=self.leases.get(&o.lease_id).ok_or(AuthorityError::LeaseUnavailable)?;if o.generation!=self.generation||o.fencing_epoch!=self.epoch||l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||l.principal_id!=o.principal_id||!l.point_scope.contains(&o.point_id)||!l.operations.contains("write")||!(1..=16).contains(&o.priority)||!l.allowed_bacnet_priorities.contains(&o.priority)||!Self::valid(&o.point_id)||!Self::valid(&o.command_id){return Err(AuthorityError::Fenced)}if self.owners.contains_key(&o.point_id){return Err(AuthorityError::OwnerConflict)}audit(&o).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Acquire{owner:o})}
  pub fn release_owner<F>(&mut self,p:&str,c:&str,audit:F)->Result<(),AuthorityError>where F:FnOnce(&PointCommandOwner)->Result<(),()>{let o=self.owners.get(p).filter(|o|o.command_id==c).cloned().ok_or(AuthorityError::OwnerConflict)?;audit(&o).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Release{point:p.into(),command:c.into()})}
  pub fn active_lease(&self,id:&str,now:u64)->Option<&CommandLease>{self.leases.get(id).filter(|l|l.generation==self.generation&&l.fencing_epoch==self.epoch&&l.expires_at_ns>now)}
+ /// Return one owner-thread snapshot for the requested lease and point. Expired
+ /// leases are never surfaced as active; generation and epoch are always included.
+ pub fn admission_snapshot(&self,id:&str,point:&str,now:u64)->CommandAuthoritySnapshot {
+  CommandAuthoritySnapshot {
+   generation:self.generation,
+   fencing_epoch:self.epoch,
+   lease:self.active_lease(id,now).cloned(),
+   owner:self.owners.get(point).cloned(),
+  }
+ }
  pub fn owner(&self,p:&str)->Option<&PointCommandOwner>{self.owners.get(p)}pub fn fencing_epoch(&self)->u64{self.epoch}pub fn generation(&self)->u64{self.generation}
 }
 impl Drop for CommandAuthorityStore{fn drop(&mut self){let _=FileExt::unlock(&self.file);}}
