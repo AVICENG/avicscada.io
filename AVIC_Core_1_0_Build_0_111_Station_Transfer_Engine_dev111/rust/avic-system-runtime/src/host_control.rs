@@ -6415,6 +6415,14 @@ impl HostControlRequest {
                                 crate::station_runtime::StationRuntimeState::Stopped => "stopped",
                                 crate::station_runtime::StationRuntimeState::Faulted => "faulted",
                             };
+                            let deployment_identity = snapshot.deployment_identity.as_ref().map(|identity| {
+                                serde_json::json!({
+                                    "installation_id": identity.installation_id(),
+                                    "project_id": identity.project_id(),
+                                    "station_id": identity.station_id(),
+                                    "generation": identity.generation(),
+                                })
+                            });
                             let points = snapshot.points.into_iter().map(|point| {
                                 serde_json::json!({
                                     "point_id": point.point_id,
@@ -6425,6 +6433,7 @@ impl HostControlRequest {
                                 "station_id": snapshot.station_id,
                                 "generation": snapshot.generation,
                                 "runtime_state": runtime_state,
+                                "deployment_identity": deployment_identity,
                                 "points": points,
                             }))
                         }
