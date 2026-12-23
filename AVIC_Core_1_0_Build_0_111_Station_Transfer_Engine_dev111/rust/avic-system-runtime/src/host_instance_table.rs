@@ -1287,7 +1287,7 @@ mod tests {
             worker_id: worker_id.to_owned(),
             station_id: "station-a".into(),
             driver_instance_id: "instance-a".into(),
-            artifact_id: "artifact-a".into(),
+            artifact_id: format!("station-artifact-{generation}"),
             lease_id: "lease-test".into(),
             session_id: session_id.to_owned(),
             epoch: 1,

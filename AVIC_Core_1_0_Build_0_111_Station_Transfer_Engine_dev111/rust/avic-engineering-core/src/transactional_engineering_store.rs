@@ -358,9 +358,7 @@ impl TransactionalEngineeringStore {
                 })?;
                 let metadata: EngineeringSnapshotMetadata = serde_json::from_slice(&resource.bytes)
                     .map_err(|error| {
-                        EngineeringSnapshotStoreError::CorruptSnapshot(
-                                        error.to_string(),
-                                    )
+                        EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
                     })?;
                 if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION
                     || metadata.actor.trim().is_empty()
@@ -1073,9 +1071,15 @@ impl TransactionalEngineeringStore {
         // event parameters, monitored Property_Reference and history bindings.
         if event.object.object_type == 15 {
             let previous = previous_projection.as_ref().and_then(|projection| {
-                projection.notification_classes.descriptors.get(&event.object.instance)
+                projection
+                    .notification_classes
+                    .descriptors
+                    .get(&event.object.instance)
             });
-            let next = candidate.notification_classes.descriptors.get(&event.object.instance);
+            let next = candidate
+                .notification_classes
+                .descriptors
+                .get(&event.object.instance);
             match event.operation {
                 crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create => {
                     let descriptor = next.ok_or_else(|| {
@@ -1166,7 +1170,8 @@ impl TransactionalEngineeringStore {
                             && item.notification_class_instance == event.object.instance
                     }) {
                         return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                            "NotificationClass is still referenced by a Station Event Enrollment".into(),
+                            "NotificationClass is still referenced by a Station Event Enrollment"
+                                .into(),
                         ));
                     }
                     let before = station.bacnet_notification_classes.len();
@@ -1273,7 +1278,9 @@ impl TransactionalEngineeringStore {
                             event_type: descriptor.event_type,
                             event_parameters: serde_json::to_value(&descriptor.event_parameters)
                                 .map_err(|error| {
-                                    EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                                    EngineeringSnapshotStoreError::CorruptSnapshot(
+                                        error.to_string(),
+                                    )
                                 })?,
                             notify_type: descriptor.notify_type,
                             event_enable_mask: descriptor.event_enable_mask,

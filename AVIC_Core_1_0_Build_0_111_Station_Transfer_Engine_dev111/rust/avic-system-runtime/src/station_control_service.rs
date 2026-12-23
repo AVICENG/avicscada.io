@@ -1868,9 +1868,7 @@ fn run_owner(
                             clock.now_ms(),
                             clock.now_ns(),
                         )
-                        .map_err(|error| {
-                            StationDataPlaneError::CommandLedger(format!("{error:?}"))
-                        })
+                        .map_err(|error| StationDataPlaneError::CommandLedger(format!("{error:?}")))
                 } else {
                     Err(StationDataPlaneError::NoActiveBinding)
                 };
