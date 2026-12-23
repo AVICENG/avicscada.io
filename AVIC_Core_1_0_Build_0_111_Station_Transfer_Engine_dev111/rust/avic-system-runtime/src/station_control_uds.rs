@@ -470,8 +470,38 @@ fn connection_worker(
 /// lifetime of the Supervisor process; session key material never leaves the
 /// zeroizing handshake object and is used only to authenticate this frame.
 #[cfg(target_os = "linux")]
+/// Perform one authenticated read-only Station Runtime identity RPC over
+/// the existing UDS/AVCS channel. The caller owns the replay guard for the
+/// lifetime of the Supervisor process; session key material never leaves the
+/// zeroizing handshake object and is used only to authenticate this frame.
+#[cfg(target_os = "linux")]
 pub fn call_station_runtime_identity_uds(
     socket_path: &std::path::Path,
+    key_id: &str,
+    secret: Vec<u8>,
+    context: SessionContext,
+    capability_digest: [u8; 32],
+    replay_guard: &mut SessionReplayGuard,
+    timeout: Duration,
+) -> io::Result<StationControlRuntimeIdentity> {
+    if timeout.is_zero() || timeout > Duration::from_secs(30) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Station RPC timeout"));
+    }
+    let mut stream = UnixStream::connect(socket_path)?;
+    stream.set_nonblocking(true)?;
+    let deadline = Instant::now() + timeout;
+    let mut io = DeadlineUnixStream { stream: &mut stream, deadline };
+    call_station_runtime_identity_on_stream(
+        &mut io, key_id, secret, context, capability_digest, replay_guard, timeout,
+    )
+}
+
+/// Stream-level implementation shared by the UDS client and deterministic
+/// authenticated transport tests. The stream must already enforce the same
+/// absolute I/O deadline as the caller.
+#[cfg(target_os = "linux")]
+fn call_station_runtime_identity_on_stream<S: Read + Write>(
+    io: &mut S,
     key_id: &str,
     secret: Vec<u8>,
     context: SessionContext,
@@ -482,12 +512,8 @@ pub fn call_station_runtime_identity_uds(
     if timeout.is_zero() || timeout > Duration::from_secs(30) || capability_digest.iter().all(|b| *b == 0) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Station RPC timeout or capability scope"));
     }
-    let mut stream = UnixStream::connect(socket_path)?;
-    stream.set_nonblocking(true)?;
-    let deadline = Instant::now() + timeout;
-    let mut io = DeadlineUnixStream { stream: &mut stream, deadline };
     let (verified, session_key) = perform_supervisor_handshake_with_key(
-        &mut io, key_id, secret, context.clone(), replay_guard,
+        io, key_id, secret, context.clone(), replay_guard,
     )?;
     if verified.context() != &context || session_key.context() != &context {
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC handshake context changed"));
