@@ -9196,7 +9196,11 @@ mod tests {
             .unwrap();
 
         let persisted = store.principal_for_user("engineer-1").unwrap();
-        let principal = EngineeringPrincipal::from_scoped_identity_principal(persisted);
+        let token = "a".repeat(64);
+        let principal = EngineeringPrincipal::from_authenticated_session(token.clone(), persisted)
+            .expect("trusted Core session token");
+        assert_eq!(principal.session_token.as_deref(), Some(token.as_str()));
+        assert!(!format!("{principal:?}").contains(&token), "Debug must redact bearer token");
         assert!(principal.can_write_point_at("install-A", "project-A", "station-A"));
         assert!(!principal.can_write_point_at("install-A", "project-A", "station-B"));
         assert!(!principal.can_write_point_at("install-B", "project-A", "station-A"));
