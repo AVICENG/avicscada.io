@@ -544,12 +544,26 @@ fn run_dispatcher_with_watchdog<F>(
         if let Some(deps) = provisioning_deps.as_ref() {
             match deps.runtime_client.take_due_bacnet_poll_lists(8) {
                 Ok(due_lists) => {
-                    for (_frequency, list) in due_lists {
-                        if let Err(error) = crate::host_control::dispatch_bacnet_poll_list(
+                    for (frequency, list) in due_lists {
+                        let started = Instant::now();
+                        let dispatch_result = crate::host_control::dispatch_bacnet_poll_list(
                             &mut supervisor,
                             instance_table,
                             &list,
-                        ) {
+                        );
+                        if let Some(frequency) = frequency {
+                            let duration_ms = u64::try_from(started.elapsed().as_millis())
+                                .unwrap_or(u64::MAX);
+                            if let Err(error) = deps
+                                .runtime_client
+                                .record_bacnet_poll_duration(frequency, duration_ms)
+                            {
+                                eprintln!(
+                                    "AVIC Station could not record BACnet poll duration: {error}"
+                                );
+                            }
+                        }
+                        if let Err(error) = dispatch_result {
                             eprintln!("AVIC BACnet PollList dispatch failed: {error}");
                             if matches!(
                                 error,
