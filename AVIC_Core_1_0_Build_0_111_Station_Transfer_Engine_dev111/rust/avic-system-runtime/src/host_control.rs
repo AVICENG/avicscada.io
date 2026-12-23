@@ -3328,9 +3328,9 @@ fn run_bacnet_point_write_command_once(
     {
         return Err("station_command_authority_lease_mismatch");
     }
-    // A write is never admitted on an empty arbitration state. The durable
-    // Station owner must already hold this exact command reservation; otherwise
-    // a parallel writer could pass the gate without an exclusive point owner.
+    // Arbitration must name the exact pending command. If the durable owner
+    // is not yet present, Host acquires it after validation/reservation and
+    // before Worker dispatch; a competing owner always fails closed.
     match (&authority.owner, &admission.arbitration.owner) {
         (Some(durable), Some(arbitrated))
             if durable.point_id == point_id
@@ -3463,47 +3463,6 @@ fn run_bacnet_point_write_command_once(
         .map_err(|_| "station_runtime_clock_unavailable")?;
     let dispatch_now_ns = dispatch_now_ms.saturating_mul(1_000_000);
 
-    let priority_transition = if manage_priority {
-        let priority_level = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
-        let begin = if matches!(&protocol_value, &BacnetWriteValue::Null) {
-            deps.runtime_client.begin_bacnet_priority_relinquish(
-                point_id,
-                request_id,
-                priority_level,
-            )
-        } else {
-            let requested_value = bacnet_priority_write_value(&protocol_value)?;
-            deps.runtime_client.begin_bacnet_priority_write(
-                point_id,
-                request_id,
-                priority_level,
-                requested_value,
-            )
-        };
-        match begin {
-            Ok(transition) => Some(transition),
-            Err(_) => {
-                if let Ok(Some(pending)) = deps
-                    .runtime_client
-                    .pending_bacnet_priority_transition(point_id)
-                {
-                    if pending.command_id == request_id {
-                        let _ = deps
-                            .runtime_client
-                            .mark_bacnet_priority_uncertain(pending.token);
-                    }
-                }
-                return Err(if matches!(&protocol_value, &BacnetWriteValue::Null) {
-                    "station_runtime_bacnet_priority_relinquish_begin_failed"
-                } else {
-                    "station_runtime_bacnet_priority_begin_failed"
-                });
-            }
-        }
-    } else {
-        None
-    };
-
     if authority.owner.is_none() {
         let audit = deps.audit_chain.clone();
         let audit_request_id = request_id.to_owned();
@@ -3546,6 +3505,47 @@ fn run_bacnet_point_write_command_once(
     if authority_after_acquire.owner.as_ref() != Some(&durable_owner) {
         return Err("station_command_authority_owner_not_durable");
     }
+
+    let priority_transition = if manage_priority {
+        let priority_level = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
+        let begin = if matches!(&protocol_value, &BacnetWriteValue::Null) {
+            deps.runtime_client.begin_bacnet_priority_relinquish(
+                point_id,
+                request_id,
+                priority_level,
+            )
+        } else {
+            let requested_value = bacnet_priority_write_value(&protocol_value)?;
+            deps.runtime_client.begin_bacnet_priority_write(
+                point_id,
+                request_id,
+                priority_level,
+                requested_value,
+            )
+        };
+        match begin {
+            Ok(transition) => Some(transition),
+            Err(_) => {
+                if let Ok(Some(pending)) = deps
+                    .runtime_client
+                    .pending_bacnet_priority_transition(point_id)
+                {
+                    if pending.command_id == request_id {
+                        let _ = deps
+                            .runtime_client
+                            .mark_bacnet_priority_uncertain(pending.token);
+                    }
+                }
+                return Err(if matches!(&protocol_value, &BacnetWriteValue::Null) {
+                    "station_runtime_bacnet_priority_relinquish_begin_failed"
+                } else {
+                    "station_runtime_bacnet_priority_begin_failed"
+                });
+            }
+        }
+    } else {
+        None
+    };
 
     let worker_result = run_bacnet_point_worker_write_command(
         supervisor,
