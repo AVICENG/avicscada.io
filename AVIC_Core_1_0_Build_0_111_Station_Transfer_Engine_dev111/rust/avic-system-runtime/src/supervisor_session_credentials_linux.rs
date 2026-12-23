@@ -27,7 +27,7 @@ use crate::worker_registry::PreparedWorkerInstance;
 use crate::worker_uds::{
     WorkerUdsDataPlaneEndpointAdapter, WorkerUdsEndpointManager, WorkerUdsRuntimeDirectory,
 };
-use avic_security_core::identity_store::IdentityStore;
+use avic_security_core::{audit::AuditChain, identity_store::IdentityStore};
 use sha2::{Digest, Sha256};
 use std::io;
 use std::path::PathBuf;
@@ -85,6 +85,8 @@ pub struct LinuxHostProvisioningConfig {
     pub worker_runtime_directory: WorkerUdsRuntimeDirectory,
     /// Persistent Station command-authority WAL, protected by the service state directory.
     pub command_authority_journal_path: PathBuf,
+    /// Persistent hash-chained audit journal, protected by the service state directory.
+    pub audit_journal_path: PathBuf,
     pub lease_duration_ms: u64,
 }
 
@@ -97,6 +99,9 @@ fn build_linux_host_control_provisioning_deps(
     runtime_client: HostStationRuntimeControlAdapter,
     credential_store: Arc<EphemeralStationControlSecretStore>,
 ) -> io::Result<HostControlProvisioningDeps> {
+    let audit_chain = Arc::new(AuditChain::open(&config.audit_journal_path).map_err(|error| {
+        io::Error::other(format!("Host audit journal recovery failed: {error}"))
+    })?);
     let handshake_authority = build_linux_supervisor_session_handshake_authority(
         credential_store,
         config.runtime_transport,
@@ -132,6 +137,7 @@ fn build_linux_host_control_provisioning_deps(
     HostControlProvisioningDeps::with_filesystem_manifest_trust(
         config.trust_store,
         operator_identity_store,
+        audit_chain,
         admission_authority,
         handshake_authority,
         endpoint_manager,
