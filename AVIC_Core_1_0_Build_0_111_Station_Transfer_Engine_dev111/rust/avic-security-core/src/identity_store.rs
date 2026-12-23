@@ -137,6 +137,7 @@ pub enum IdentityStoreError {
     UserNotFound,
     AssignmentAlreadyExists,
     AssignmentNotFound,
+    AccessDenied,
     UnknownRole,
     UserDisabled,
     BootstrapAlreadyCompleted,
@@ -160,6 +161,7 @@ impl fmt::Display for IdentityStoreError {
             Self::UserNotFound => formatter.write_str("user not found"),
             Self::AssignmentAlreadyExists => formatter.write_str("role assignment already exists"),
             Self::AssignmentNotFound => formatter.write_str("role assignment not found"),
+            Self::AccessDenied => formatter.write_str("role assignment permission denied"),
             Self::UnknownRole => formatter.write_str("unknown role identifier"),
             Self::UserDisabled => formatter.write_str("user account is disabled"),
             Self::BootstrapAlreadyCompleted => {
@@ -570,7 +572,20 @@ impl IdentityStore {
         Ok(record.verify(password))
     }
 
-    pub fn assign_role(&self, assignment: RoleAssignment) -> Result<(), IdentityStoreError> {
+    /// Assign a role only when the persisted actor principal grants role.assign
+    /// at the exact scope of the target assignment. The principal cannot be
+    /// constructed by callers because its grant set is private.
+    pub fn assign_role_authorized(
+        &self,
+        actor: &ScopedPrincipal,
+        assignment: RoleAssignment,
+    ) -> Result<(), IdentityStoreError> {
+        validate_assignment(&assignment)?;
+        require_role_assignment_authority(actor, &assignment)?;
+        self.assign_role(assignment)
+    }
+
+    pub(crate) fn assign_role(&self, assignment: RoleAssignment) -> Result<(), IdentityStoreError> {
         validate_assignment(&assignment)?;
         if role_permissions(&assignment.role_id).is_empty() {
             return Err(IdentityStoreError::UnknownRole);
@@ -595,7 +610,26 @@ impl IdentityStore {
         self.commit_unlocked(database)
     }
 
-    pub fn revoke_role(&self, assignment_id: &str) -> Result<(), IdentityStoreError> {
+    /// Revoke a role only when the persisted actor principal grants role.assign
+    /// at the scope of the assignment being removed.
+    pub fn revoke_role_authorized(
+        &self,
+        actor: &ScopedPrincipal,
+        assignment_id: &str,
+    ) -> Result<(), IdentityStoreError> {
+        validate_identifier("assignment_id", assignment_id)?;
+        let _lock = StoreLock::acquire(&self.path)?;
+        let mut database = self.load_unlocked()?;
+        let assignment = database
+            .role_assignments
+            .get(assignment_id)
+            .ok_or(IdentityStoreError::AssignmentNotFound)?;
+        require_role_assignment_authority(actor, assignment)?;
+        database.role_assignments.remove(assignment_id);
+        self.commit_unlocked(database)
+    }
+
+    pub(crate) fn revoke_role(&self, assignment_id: &str) -> Result<(), IdentityStoreError> {
         validate_identifier("assignment_id", assignment_id)?;
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
@@ -1065,6 +1099,26 @@ fn validate_assignment(assignment: &RoleAssignment) -> Result<(), IdentityStoreE
     } else {
         Err(IdentityStoreError::InvalidField("assignment_scope"))
     }
+}
+
+fn require_role_assignment_authority(
+    actor: &ScopedPrincipal,
+    assignment: &RoleAssignment,
+) -> Result<(), IdentityStoreError> {
+    let scope = match assignment.scope {
+        RoleAssignmentScope::Installation => Scope::Installation,
+        RoleAssignmentScope::Project => Scope::Project,
+        RoleAssignmentScope::Station => Scope::Station,
+    };
+    actor
+        .require(
+            "role.assign",
+            scope,
+            assignment.installation_id.as_deref(),
+            assignment.project_id.as_deref(),
+            assignment.station_id.as_deref(),
+        )
+        .map_err(|_| IdentityStoreError::AccessDenied)
 }
 
 fn validate_identifier(field: &'static str, value: &str) -> Result<(), IdentityStoreError> {
@@ -1553,6 +1607,23 @@ mod tests {
             principal.require_bacnet_lease_authority("install-B", "project-A", "station-A"),
             Err(ScopedAccessDenied::ScopeDenied)
         );
+    }
+
+    #[test]
+    fn role_assignment_authorization_is_required_at_target_scope() {
+        let (_directory, store) = store();
+        create_user(&store);
+        let engineer = assignment(RoleAssignmentScope::Station);
+        store.assign_role(engineer.clone()).unwrap();
+        let engineer_actor = store.principal_for_user("user-1").unwrap();
+        store.create_user("user-2", "operator.two", "Operator Two",
+            "IndustrialAVIC2026", "2026-12-23T00:02:00Z").unwrap();
+        let mut unauthorized = engineer;
+        unauthorized.assignment_id = "unauthorized-second-grant".into();
+        unauthorized.user_id = "user-2".into();
+        assert!(matches!(store.assign_role_authorized(&engineer_actor, unauthorized),
+            Err(IdentityStoreError::AccessDenied)));
+        assert!(store.role_assignments_for_user("user-2").unwrap().is_empty());
     }
 
     #[test]
