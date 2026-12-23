@@ -490,8 +490,13 @@ pub fn call_station_runtime_identity_uds(
         StationControlRpcOperation::RuntimeIdentity,
         Vec::new(),
     )?;
-    let identity: StationControlRuntimeIdentity = serde_json::from_slice(&response.body)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Station Runtime identity response body"))?;
+    let identity: StationControlRuntimeIdentity =
+        serde_json::from_slice(&response.body).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid Station Runtime identity response body",
+            )
+        })?;
     if identity.station_id != context.station_id || identity.generation != context.generation {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -516,11 +521,18 @@ pub fn call_station_runtime_record_bacnet_poll_duration_uds(
     frequency: &str,
     duration_ms: u64,
 ) -> io::Result<()> {
-    let body = serde_json::to_vec(&crate::station_control_rpc::StationControlRecordPollDuration {
-        frequency: frequency.to_owned(),
-        duration_ms,
-    })
-    .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "cannot encode BACnet poll timing"))?;
+    let body = serde_json::to_vec(
+        &crate::station_control_rpc::StationControlRecordPollDuration {
+            frequency: frequency.to_owned(),
+            duration_ms,
+        },
+    )
+    .map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "cannot encode BACnet poll timing",
+        )
+    })?;
     let response = call_station_runtime_rpc_uds(
         socket_path,
         key_id,
@@ -533,7 +545,10 @@ pub fn call_station_runtime_record_bacnet_poll_duration_uds(
         body,
     )?;
     if !response.body.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "unexpected BACnet poll timing response body"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected BACnet poll timing response body",
+        ));
     }
     Ok(())
 }
@@ -636,14 +651,28 @@ fn call_station_runtime_rpc_uds(
     body: Vec<u8>,
 ) -> io::Result<StationControlRpcResponse> {
     if timeout.is_zero() || timeout > Duration::from_secs(30) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Station RPC timeout"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Station RPC timeout",
+        ));
     }
     let mut stream = UnixStream::connect(socket_path)?;
     stream.set_nonblocking(true)?;
     let deadline = Instant::now() + timeout;
-    let mut io = DeadlineUnixStream { stream: &mut stream, deadline };
+    let mut io = DeadlineUnixStream {
+        stream: &mut stream,
+        deadline,
+    };
     call_station_runtime_rpc_on_stream(
-        &mut io, key_id, secret, context, capability_digest, replay_guard, timeout, operation, body,
+        &mut io,
+        key_id,
+        secret,
+        context,
+        capability_digest,
+        replay_guard,
+        timeout,
+        operation,
+        body,
     )
 }
 
@@ -667,16 +696,22 @@ fn call_station_runtime_rpc_on_stream<S: Read + Write>(
         || timeout > Duration::from_secs(30)
         || capability_digest.iter().all(|b| *b == 0)
     {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Station RPC timeout or capability scope"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Station RPC timeout or capability scope",
+        ));
     }
-    let (verified, session_key) = perform_supervisor_handshake_with_key(
-        io, key_id, secret, context.clone(), replay_guard,
-    )?;
+    let (verified, session_key) =
+        perform_supervisor_handshake_with_key(io, key_id, secret, context.clone(), replay_guard)?;
     if verified.context() != &context || session_key.context() != &context {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC handshake context changed"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station RPC handshake context changed",
+        ));
     }
 
-    let nonce = generate_nonce().map_err(|_| io::Error::other("Station RPC request entropy unavailable"))?;
+    let nonce = generate_nonce()
+        .map_err(|_| io::Error::other("Station RPC request entropy unavailable"))?;
     let mut request_id = [0u8; 16];
     request_id.copy_from_slice(&nonce[..16]);
     if request_id.iter().all(|byte| *byte == 0) {
@@ -685,7 +720,9 @@ fn call_station_runtime_rpc_on_stream<S: Read + Write>(
     let now_ns = station_control_monotonic_ns()?;
     let deadline_ns = now_ns
         .checked_add(timeout.as_nanos().min(u64::MAX as u128) as u64)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Station RPC deadline overflow"))?;
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Station RPC deadline overflow")
+        })?;
     let request = StationControlRpcRequest {
         version: STATION_CONTROL_RPC_VERSION,
         request_id,
@@ -716,15 +753,31 @@ fn call_station_runtime_rpc_on_stream<S: Read + Write>(
         payload: request.encode()?,
     };
     let frame = envelope.encode_authenticated(&session_key).map_err(|_| {
-        io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC request authentication failed")
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station RPC request authentication failed",
+        )
     })?;
     write_control_stream_frame(io, &frame)?;
     io.flush()?;
 
-    let reply = read_control_stream_frame(io)?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "Station Runtime closed before RPC response"))?;
-    let reply = ControlEnvelope::decode_authenticated(&reply, &session_key, station_control_monotonic_ns()?)
-        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC response authentication failed"))?;
+    let reply = read_control_stream_frame(io)?.ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "Station Runtime closed before RPC response",
+        )
+    })?;
+    let reply = ControlEnvelope::decode_authenticated(
+        &reply,
+        &session_key,
+        station_control_monotonic_ns()?,
+    )
+    .map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station RPC response authentication failed",
+        )
+    })?;
     if reply.message_type != ControlMessageType::StationRpcResponse
         || reply.correlation_id != request_id
         || reply.sequence != 1
@@ -739,13 +792,21 @@ fn call_station_runtime_rpc_on_stream<S: Read + Write>(
         || reply.session_id != context.session_id
         || reply.key_id != key_id
     {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC response correlation or fencing mismatch"));
-    }
-    let response = StationControlRpcResponse::decode(&reply.payload)?;
-    if response.request_id != request_id || response.sequence != 1 || response.status != StationControlRpcStatus::Ok {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            response.error_code.unwrap_or_else(|| "Station Runtime RPC rejected".to_owned()),
+            "Station RPC response correlation or fencing mismatch",
+        ));
+    }
+    let response = StationControlRpcResponse::decode(&reply.payload)?;
+    if response.request_id != request_id
+        || response.sequence != 1
+        || response.status != StationControlRpcStatus::Ok
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            response
+                .error_code
+                .unwrap_or_else(|| "Station Runtime RPC rejected".to_owned()),
         ));
     }
     Ok(response)
