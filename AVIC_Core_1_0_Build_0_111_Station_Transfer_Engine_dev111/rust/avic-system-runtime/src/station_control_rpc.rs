@@ -164,27 +164,6 @@ pub fn dispatch_authenticated_read_only(
                 body: Vec::new(),
             }
         }
-        StationControlRpcOperation::UnregisterWorkerLane => {
-            if !request.body.is_empty() {
-                return Err(invalid_data("UnregisterWorkerLane RPC does not accept a request body"));
-            }
-            // The target is derived exclusively from the mutually authenticated
-            // session context. A caller cannot nominate another Worker in its DTO.
-            client
-                .unregister_worker_lane(authenticated_context.worker_id.clone(), remaining)
-                .map_err(|_| io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "Station Runtime rejected Worker lane unregister",
-                ))?;
-            StationControlRpcResponse {
-                version: STATION_CONTROL_RPC_VERSION,
-                request_id: request.request_id,
-                sequence: request.sequence,
-                status: StationControlRpcStatus::Ok,
-                error_code: None,
-                body: Vec::new(),
-            }
-        }
         StationControlRpcOperation::RuntimeIdentity => {
             if !request.body.is_empty() {
                 return Err(invalid_data("RuntimeIdentity RPC does not accept a request body"));
