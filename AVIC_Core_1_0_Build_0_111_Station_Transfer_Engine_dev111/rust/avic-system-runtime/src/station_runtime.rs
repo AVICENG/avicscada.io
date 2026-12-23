@@ -640,6 +640,7 @@ impl StationRuntime {
     pub fn tick_fbd_scheduled(
         &mut self,
         now_monotonic: Instant,
+        now_monotonic_ns: u64,
         now_unix_ns: u64,
     ) -> Result<Option<(u32, FbdTickResult)>, StationFbdError> {
         if self.state != StationRuntimeState::Running {
@@ -654,7 +655,10 @@ impl StationRuntime {
         if !decision.due {
             return Ok(None);
         }
-        self.execute_fbd_tick(now_unix_ns)
+        if now_monotonic_ns == 0 {
+            return Err(StationFbdError::InvalidOutputBinding);
+        }
+        self.execute_fbd_tick(now_monotonic_ns, now_unix_ns)
             .map(|result| Some((decision.skipped_periods, result)))
     }
 
@@ -835,7 +839,11 @@ impl StationRuntime {
 
     /// Execute exactly one bounded FBD scan and atomically publish all configured
     /// outputs into the Station's canonical Point store.
-    fn execute_fbd_tick(&mut self, now_unix_ns: u64) -> Result<FbdTickResult, StationFbdError> {
+    fn execute_fbd_tick(
+        &mut self,
+        now_monotonic_ns: u64,
+        now_unix_ns: u64,
+    ) -> Result<FbdTickResult, StationFbdError> {
         if self.state != StationRuntimeState::Running {
             return Err(StationFbdError::InvalidRuntimeState(self.state));
         }
@@ -892,7 +900,9 @@ impl StationRuntime {
         for (point_id, point) in pending {
             self.record_point_publication(&point_id, &point)
                 .map_err(StationFbdError::Point)?;
-            self.points.insert(point_id, point);
+            self.points.insert(point_id.clone(), point);
+            self.point_receive_monotonic_ns
+                .insert(point_id, now_monotonic_ns);
         }
         Ok(result)
     }
