@@ -2851,9 +2851,10 @@ fn run_bacnet_point_write_command_once(
         now_ns,
     )
     .map_err(|_| "bacnet_point_command_admission_denied")?;
-    // AccessLease.lease_id identifies the operator's authorization lease.
-    // active.session_id is the separate ephemeral Worker session fence used by
-    // TrustedCommandBinding and the command transport below.
+    // AccessLease.lease_id is the operator authorization lease. The separate
+    // Worker lease ID below is issued by Supervisor and cryptographically bound
+    // into the authenticated Worker session; worker_session_id remains the
+    // ephemeral process-session correlation used by admission/audit.
     if admitted.lease_id.trim().is_empty()
         || admitted.station_id != station_id
         || admitted.point_id != point_id
@@ -2863,15 +2864,10 @@ fn run_bacnet_point_write_command_once(
         return Err("bacnet_point_command_admission_scope_mismatch");
     }
     let trusted_binding = TrustedCommandBinding {
-        worker_id: worker_id.clone(),
-        driver_instance_id: record
-            .prepared
-            .spec
-            .expected_scope
-            .driver_instance_id
-            .clone(),
-        station_id: record.prepared.spec.expected_scope.station_id.clone(),
-        artifact_id: manifest.manifest_id.clone(),
+        worker_id: active.worker_id().to_owned(),
+        driver_instance_id: active.driver_instance_id().to_owned(),
+        station_id: active.station_id().to_owned(),
+        artifact_id: active.artifact_id().to_owned(),
         lease_id: active.lease_id().to_owned(),
         generation: record.prepared.artifact_generation,
         fencing_epoch: active.epoch,
@@ -2881,15 +2877,10 @@ fn run_bacnet_point_write_command_once(
         protocol_minor: COMMAND_CHANNEL_MINOR,
         command_id: request_id.to_owned(),
         correlation_id: request_id.to_owned(),
-        worker_id: worker_id.clone(),
-        driver_instance_id: record
-            .prepared
-            .spec
-            .expected_scope
-            .driver_instance_id
-            .clone(),
-        station_id: record.prepared.spec.expected_scope.station_id.clone(),
-        artifact_id: manifest.manifest_id.clone(),
+        worker_id: active.worker_id().to_owned(),
+        driver_instance_id: active.driver_instance_id().to_owned(),
+        station_id: active.station_id().to_owned(),
+        artifact_id: active.artifact_id().to_owned(),
         lease_id: active.lease_id().to_owned(),
         point_id: point_id.to_owned(),
         generation: record.prepared.artifact_generation,
