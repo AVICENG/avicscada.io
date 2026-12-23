@@ -3211,27 +3211,20 @@ fn run_bacnet_point_write_command_for_principal(
 }
 #[allow(clippy::too_many_arguments)]
 
-/// Retire the durable point owner only after the Station has confirmed that
-/// the previous BACnet Priority_Array slot was relinquished and read back.
-fn release_confirmed_bacnet_point_owner(
-    deps: &HostControlProvisioningDeps,
-    request_id: &str,
+fn validate_bacnet_owner_release_snapshot(
+    authority: &crate::command_authority::CommandAuthoritySnapshot,
     principal_id: &str,
     station_id: &str,
     point_id: &str,
     expected_priority: u8,
     generation: u64,
     fencing_epoch: u64,
+    now_ns: u64,
 ) -> Result<(), &'static str> {
-    let now_ns = deps.runtime_client.monotonic_now_ms()
-        .map_err(|_| "station_runtime_clock_unavailable")?
-        .saturating_mul(1_000_000);
-    let authority = deps.runtime_client
-        .command_authority_snapshot_for_principal(principal_id, point_id, "write", now_ns)
-        .map_err(|_| "station_command_authority_unavailable")?;
     let lease = authority.lease.as_ref()
         .ok_or("station_command_authority_lease_missing_after_relinquish")?;
-    let owner = authority.owner.ok_or("station_command_authority_owner_missing_after_relinquish")?;
+    let owner = authority.owner.as_ref()
+        .ok_or("station_command_authority_owner_missing_after_relinquish")?;
     if authority.generation != generation
         || authority.fencing_epoch != fencing_epoch
         || lease.lease_id != owner.lease_id
@@ -3250,6 +3243,32 @@ fn release_confirmed_bacnet_point_owner(
     {
         return Err("station_command_authority_owner_mismatch_after_relinquish");
     }
+    Ok(())
+}
+
+/// Retire the durable point owner only after the Station has confirmed that
+/// the previous BACnet Priority_Array slot was relinquished and read back.
+fn release_confirmed_bacnet_point_owner(
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    principal_id: &str,
+    station_id: &str,
+    point_id: &str,
+    expected_priority: u8,
+    generation: u64,
+    fencing_epoch: u64,
+) -> Result<(), &'static str> {
+    let now_ns = deps.runtime_client.monotonic_now_ms()
+        .map_err(|_| "station_runtime_clock_unavailable")?
+        .saturating_mul(1_000_000);
+    let authority = deps.runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, "write", now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    validate_bacnet_owner_release_snapshot(
+        &authority, principal_id, station_id, point_id,
+        expected_priority, generation, fencing_epoch, now_ns,
+    )?;
+    let owner = authority.owner.ok_or("station_command_authority_owner_missing_after_relinquish")?;
     let expected_owner = owner.clone();
     let audit = deps.audit_chain.clone();
     let request_id = request_id.to_owned();
@@ -11616,5 +11635,72 @@ mod bacnet_command_lease_request_tests {
         });
         let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
         assert!(matches!(parsed.operation, HostControlOperation::RevokeBacnetCommandLease { .. }));
+    }
+}
+
+#[cfg(test)]
+mod bacnet_owner_release_validation_tests {
+    use super::validate_bacnet_owner_release_snapshot;
+    use crate::command_authority::{
+        CommandAuthoritySnapshot, CommandLease, CommandPriority, PointCommandOwner,
+    };
+    use std::collections::BTreeSet;
+
+    fn snapshot() -> CommandAuthoritySnapshot {
+        let lease = CommandLease {
+            lease_id: "lease-1".into(), principal_id: "principal-1".into(),
+            station_id: "station-1".into(),
+            point_scope: ["point-1".to_owned()].into_iter().collect::<BTreeSet<_>>(),
+            operations: ["write".to_owned()].into_iter().collect(),
+            allowed_bacnet_priorities: [8].into_iter().collect(),
+            expires_at_ns: 10_000, generation: 7, fencing_epoch: 11,
+        };
+        let owner = PointCommandOwner {
+            point_id: "point-1".into(), command_id: "command-1".into(),
+            lease_id: lease.lease_id.clone(), principal_id: lease.principal_id.clone(),
+            priority: 8, command_priority: CommandPriority::Operator,
+            generation: 7, fencing_epoch: 11, operation: "write".into(),
+        };
+        CommandAuthoritySnapshot {
+            generation: 7, fencing_epoch: 11, lease: Some(lease), owner: Some(owner),
+        }
+    }
+
+    fn validate(authority: &CommandAuthoritySnapshot, now_ns: u64) -> Result<(), &'static str> {
+        validate_bacnet_owner_release_snapshot(
+            authority, "principal-1", "station-1", "point-1", 8, 7, 11, now_ns,
+        )
+    }
+
+    #[test]
+    fn release_requires_live_matching_station_lease_and_owner() {
+        assert_eq!(validate(&snapshot(), 9_999), Ok(()));
+    }
+
+    #[test]
+    fn release_rejects_expired_lease_without_mutating_owner_snapshot() {
+        let authority = snapshot();
+        assert_eq!(validate(&authority, 10_000),
+            Err("station_command_authority_owner_mismatch_after_relinquish"));
+        assert!(authority.owner.is_some());
+    }
+
+    #[test]
+    fn release_rejects_scope_principal_station_and_owner_mismatches() {
+        let mut authority = snapshot();
+        authority.lease.as_mut().unwrap().point_scope.clear();
+        assert!(validate(&authority, 1).is_err());
+        let mut authority = snapshot();
+        authority.lease.as_mut().unwrap().principal_id = "other".into();
+        assert!(validate(&authority, 1).is_err());
+        let mut authority = snapshot();
+        authority.lease.as_mut().unwrap().station_id = "other".into();
+        assert!(validate(&authority, 1).is_err());
+        let mut authority = snapshot();
+        authority.owner.as_mut().unwrap().lease_id = "other".into();
+        assert!(validate(&authority, 1).is_err());
+        let mut authority = snapshot();
+        authority.owner.as_mut().unwrap().fencing_epoch += 1;
+        assert!(validate(&authority, 1).is_err());
     }
 }
