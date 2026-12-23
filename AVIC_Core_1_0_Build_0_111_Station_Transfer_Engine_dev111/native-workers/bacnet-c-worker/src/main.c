@@ -24,6 +24,8 @@
 #include "bacnet/dcc.h"
 #include "bacnet/bacstr.h"
 #include "bacnet/iam.h"
+#include "bacnet/ihave.h"
+#include "bacnet/whohas.h"
 #include "value_codec.h"
 #include "bacnet_rpm_plan.h"
 
@@ -46,6 +48,8 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet/basic/binding/address.h"
 #include "bacnet/basic/object/device.h"
 #include "bacnet/basic/service/h_iam.h"
+#include "bacnet/basic/service/h_ihave.h"
+#include "bacnet/basic/service/s_whohas.h"
 #include "bacnet/basic/service/h_whois.h"
 #include "bacnet/basic/service/s_whois.h"
 #include "bacnet/basic/service/h_apdu.h"
@@ -173,6 +177,18 @@ static unsigned discovery_count;
 static unsigned discovery_limit;
 static uint32_t discovery_low, discovery_high;
 static int discovery_overflow;
+
+#define BACNET_WHO_HAS_MAX_RESULTS 128u
+typedef struct {
+    uint32_t device_instance;
+    uint32_t object_type;
+    uint32_t object_instance;
+    BACNET_ADDRESS source;
+    char object_name[256];
+} who_has_entry_t;
+static who_has_entry_t who_has_entries[BACNET_WHO_HAS_MAX_RESULTS];
+static unsigned who_has_count;
+static int who_has_overflow;
 
 static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
     if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
@@ -784,6 +800,7 @@ static int start_stack(worker_t *w) {
     avic_bacnet_server_device_service_register();
     avic_bacnet_server_object_service_register();
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_AM,discovery_i_am_handler);
+    apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_I_HAVE,who_has_i_have_handler);
     apdu_set_unconfirmed_handler(SERVICE_UNCONFIRMED_WHO_IS,handler_who_is);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROPERTY,ack_handler);
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,rpm_ack_handler);
@@ -1720,6 +1737,225 @@ static json_t *make_bacnet_discovery_observation(
         return NULL;
     }
     return observation;
+}
+
+
+static void who_has_i_have_handler(
+    uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src)
+{
+    BACNET_I_HAVE_DATA response = { 0 };
+    if (!src || src->len > MAX_MAC_LEN || src->mac_len > MAX_MAC_LEN ||
+        ihave_decode_service_request(service_request, service_len, &response) <= 0 ||
+        response.device_id.type != OBJECT_DEVICE ||
+        response.device_id.instance > BACNET_MAX_INSTANCE ||
+        response.object_id.type > BACNET_MAX_OBJECT ||
+        response.object_id.instance > BACNET_MAX_INSTANCE) {
+        return;
+    }
+    char object_name[256] = { 0 };
+    if (!characterstring_ansi_copy(
+            object_name, sizeof(object_name), &response.object_name)) {
+        return;
+    }
+    for (unsigned i = 0; i < who_has_count; ++i) {
+        const who_has_entry_t *entry = &who_has_entries[i];
+        if (entry->device_instance == response.device_id.instance &&
+            entry->object_type == (uint32_t)response.object_id.type &&
+            entry->object_instance == response.object_id.instance &&
+            same_bacnet_source(&entry->source, src) &&
+            strcmp(entry->object_name, object_name) == 0) {
+            return;
+        }
+    }
+    if (who_has_count >= BACNET_WHO_HAS_MAX_RESULTS) {
+        who_has_overflow = 1;
+        return;
+    }
+    who_has_entry_t *entry = &who_has_entries[who_has_count++];
+    memset(entry, 0, sizeof(*entry));
+    entry->device_instance = response.device_id.instance;
+    entry->object_type = (uint32_t)response.object_id.type;
+    entry->object_instance = response.object_id.instance;
+    entry->source = *src;
+    memcpy(entry->object_name, object_name, strlen(object_name) + 1u);
+}
+
+static int valid_who_has_keys(json_t *payload)
+{
+    static const char *const allowed[] = {
+        "object_identifier", "object_name", "low_device_instance",
+        "high_device_instance", "response_window_ms"
+    };
+    return object_has_only_keys(
+        payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
+}
+
+static json_t *do_who_has(json_t *payload, const char **kind)
+{
+    json_t *identifier = json_object_get(payload, "object_identifier");
+    json_t *name_value = json_object_get(payload, "object_name");
+    json_t *low_value = json_object_get(payload, "low_device_instance");
+    json_t *high_value = json_object_get(payload, "high_device_instance");
+    json_t *window_value = json_object_get(payload, "response_window_ms");
+    json_int_t low = -1, high = -1, window = 0;
+    int has_range = json_is_integer(low_value) && json_is_integer(high_value);
+    int has_name = json_is_string(name_value);
+    int has_identifier = json_is_object(identifier);
+    if (!valid_who_has_keys(payload) ||
+        has_name == has_identifier ||
+        !json_is_integer(window_value) ||
+        (json_is_null(low_value) != json_is_null(high_value)) ||
+        ((!json_is_null(low_value) || !json_is_null(high_value)) && !has_range) ||
+        (has_range && (json_integer_value(low_value) < 0 ||
+            json_integer_value(high_value) < json_integer_value(low_value) ||
+            json_integer_value(high_value) > BACNET_MAX_INSTANCE)) ||
+        json_integer_value(window_value) < 100 ||
+        json_integer_value(window_value) > 30000) {
+        *kind = "who_has_error";
+        return error_payload("INVALID_WHO_HAS",
+            "Expected one object selector, paired optional device range and response_window_ms 100..30000");
+    }
+    window = json_integer_value(window_value);
+    if (has_range) {
+        low = json_integer_value(low_value);
+        high = json_integer_value(high_value);
+    }
+    BACNET_OBJECT_ID object_id = { 0 };
+    const char *object_name = NULL;
+    if (has_identifier) {
+        json_t *type_value = json_object_get(identifier, "object_type");
+        json_t *instance_value = json_object_get(identifier, "object_instance");
+        if (json_object_size(identifier) != 2u ||
+            !json_is_integer(type_value) || !json_is_integer(instance_value) ||
+            json_integer_value(type_value) < 0 ||
+            json_integer_value(type_value) > BACNET_MAX_OBJECT ||
+            json_integer_value(instance_value) < 0 ||
+            json_integer_value(instance_value) > BACNET_MAX_INSTANCE) {
+            *kind = "who_has_error";
+            return error_payload("INVALID_WHO_HAS_OBJECT",
+                "Object Identifier requires object_type 0..1023 and object_instance 0..4194303");
+        }
+        object_id.type = (BACNET_OBJECT_TYPE)json_integer_value(type_value);
+        object_id.instance = (uint32_t)json_integer_value(instance_value);
+    } else {
+        object_name = json_string_value(name_value);
+        size_t name_length = json_string_length(name_value);
+        if (!object_name || name_length == 0u || name_length > 255u ||
+            strlen(object_name) != name_length) {
+            *kind = "who_has_error";
+            return error_payload("INVALID_WHO_HAS_NAME",
+                "Object Name must contain 1..255 bytes and no embedded NUL");
+        }
+        for (size_t i = 0; i < name_length; ++i) {
+            unsigned char ch = (unsigned char)object_name[i];
+            if (ch < 0x20u || ch == 0x7fu) {
+                *kind = "who_has_error";
+                return error_payload("INVALID_WHO_HAS_NAME",
+                    "Object Name cannot contain control characters");
+            }
+        }
+    }
+
+    memset(who_has_entries, 0, sizeof(who_has_entries));
+    who_has_count = 0u;
+    who_has_overflow = 0;
+    if (has_identifier) {
+        Send_WhoHas_Object((int32_t)low, (int32_t)high,
+            object_id.type, object_id.instance);
+    } else {
+        Send_WhoHas_Name((int32_t)low, (int32_t)high, object_name);
+    }
+
+    uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u;
+    uint64_t maintenance_ms = 0u;
+    if (!monotonic_milliseconds(&start_ms)) {
+        *kind = "who_has_error";
+        return error_payload("MONOTONIC_CLOCK_FAILED",
+            "Unable to read monotonic clock");
+    }
+    previous_ms = start_ms;
+    while (!who_has_overflow) {
+        if (!monotonic_milliseconds(&now_ms) ||
+            now_ms < start_ms || now_ms < previous_ms) {
+            *kind = "who_has_error";
+            return error_payload("MONOTONIC_CLOCK_FAILED",
+                "Monotonic clock became unavailable or moved backwards");
+        }
+        uint64_t elapsed = now_ms - start_ms;
+        if (elapsed >= (uint64_t)window) break;
+        uint64_t remaining = (uint64_t)window - elapsed;
+        uint16_t receive_timeout =
+            (uint16_t)(remaining < 100u ? remaining : 100u);
+        BACNET_ADDRESS source = { 0 };
+        uint8_t rx[MAX_MPDU] = { 0 };
+        uint16_t received =
+            datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+        if (received > 0u) npdu_handler(&source, rx, received);
+        if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+            *kind = "who_has_error";
+            return error_payload("MONOTONIC_CLOCK_FAILED",
+                "Monotonic clock became unavailable or moved backwards");
+        }
+        uint64_t delta_ms = now_ms - previous_ms;
+        tsm_timer_milliseconds(
+            (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        avic_bacnet_cov_transport_tick();
+        maintenance_ms += delta_ms;
+        while (maintenance_ms >= 1000u) {
+            datalink_maintenance_timer(1u);
+            maintenance_ms -= 1000u;
+        }
+        previous_ms = now_ms;
+    }
+
+    json_t *results = json_array();
+    if (!results) {
+        *kind = "who_has_error";
+        return error_payload("OUT_OF_MEMORY",
+            "Unable to allocate Who-Has response collection");
+    }
+    for (unsigned i = 0; i < who_has_count; ++i) {
+        const who_has_entry_t *entry = &who_has_entries[i];
+        char mac_hex[MAX_MAC_LEN * 2u + 1u] = { 0 };
+        char adr_hex[MAX_MAC_LEN * 2u + 1u] = { 0 };
+        for (unsigned j = 0; j < entry->source.mac_len; ++j) {
+            snprintf(mac_hex + j * 2u, sizeof(mac_hex) - j * 2u,
+                "%02X", entry->source.mac[j]);
+        }
+        for (unsigned j = 0; j < entry->source.len; ++j) {
+            snprintf(adr_hex + j * 2u, sizeof(adr_hex) - j * 2u,
+                "%02X", entry->source.adr[j]);
+        }
+        json_t *row = json_pack(
+            "{s:i,s:i,s:i,s:s,s:i,s:s,s:i,s:s}",
+            "device_instance", (int)entry->device_instance,
+            "object_type", (int)entry->object_type,
+            "object_instance", (int)entry->object_instance,
+            "object_name", entry->object_name,
+            "source_network", (int)entry->source.net,
+            "source_mac_hex", mac_hex,
+            "source_mac_length", (int)entry->source.mac_len,
+            "source_address_hex", adr_hex);
+        if (!row || json_array_append_new(results, row) != 0) {
+            if (row) json_decref(row);
+            json_decref(results);
+            *kind = "who_has_error";
+            return error_payload("OUT_OF_MEMORY",
+                "Unable to encode bounded Who-Has response collection");
+        }
+    }
+    *kind = "who_has_result";
+    json_t *result = json_pack("{s:o,s:b,s:i}",
+        "results", results,
+        "truncated", who_has_overflow != 0,
+        "response_window_ms", (int)window);
+    if (!result) {
+        json_decref(results);
+        *kind = "who_has_error";
+        return error_payload("OUT_OF_MEMORY",
+            "Unable to encode Who-Has result");
+    }
+    return result;
 }
 
 static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
@@ -4548,6 +4784,11 @@ static int process(worker_t *w,json_t *r) {
         if(!w->configured)out=error_payload("CONFIGURE_REQUIRED","Configure worker first");
         else if(!start_stack(w))out=error_payload("DATALINK_INIT_FAILED","BACnet/IP datalink initialization failed");
         else{w->started=1;out_kind="status";out=json_pack("{s:s,s:b}","state","RUNNING","write_supported",1);}
+    } else if(!strcmp(kind,"who_has")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_who_has(p,&out_kind);
     } else if(!strcmp(kind,"discover")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
