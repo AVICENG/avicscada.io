@@ -8001,6 +8001,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             generation: 12,
             epoch: 9,
             session_id: "session-fi".into(),
+            lease_id: "lease-fi".into(),
             control_revision: 1,
             protocol_version: 1,
             lease_duration_ms: 30_000,
@@ -8293,6 +8294,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             generation: prepared.artifact_generation,
             epoch: 9,
             session_id: "session-fi".into(),
+            lease_id: "lease-fi".into(),
             control_revision: 7,
             protocol_version: 1,
             lease_duration_ms: 30_000,
@@ -8305,6 +8307,7 @@ pub(crate) mod provisioning_fault_injection_tests {
             generation: descriptor.generation,
             epoch: descriptor.epoch,
             session_id: descriptor.session_id.clone(),
+            lease_id: descriptor.lease_id.clone(),
             control_revision: descriptor.control_revision,
             protocol_version: descriptor.protocol_version,
         };
@@ -9092,6 +9095,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                 generation: prepared.artifact_generation,
                 epoch: runtime_epoch,
                 session_id: format!("session-{}-{runtime_epoch}", prepared.spec.id),
+                lease_id: format!("lease-{}-{runtime_epoch}", prepared.spec.id),
                 control_revision: 1,
                 protocol_version: 1,
             };
