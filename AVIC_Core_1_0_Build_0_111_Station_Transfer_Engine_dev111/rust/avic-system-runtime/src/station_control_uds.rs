@@ -539,8 +539,8 @@ pub fn call_station_runtime_record_bacnet_poll_duration_uds(
 }
 
 /// Register the Worker lane using the signed Station-side admission catalog.
-/// Worker identity and source ID are taken from the authenticated session; the
-/// caller supplies only the profile evidence and bounded point allowlist.
+/// Worker identity is taken from the authenticated session. Station resolves
+/// source ID and the complete point allowlist from its sealed manifest identity.
 #[cfg(target_os = "linux")]
 #[allow(clippy::too_many_arguments)]
 pub fn call_station_runtime_register_worker_lane_uds(
