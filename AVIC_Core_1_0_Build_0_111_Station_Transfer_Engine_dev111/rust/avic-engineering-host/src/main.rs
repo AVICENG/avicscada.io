@@ -1,0 +1,48 @@
+//! AVIC Engineering Host process entry point.
+//!
+//! The host starts only after the committed engineering snapshot and durable
+//! identity store have been opened and verified. User provisioning is an
+//! explicit offline/deployment step; this binary never creates a default user.
+
+use avic_engineering_core::BlockTypeRegistry;
+use avic_engineering_host::{
+    EngineeringHost, EngineeringHostConfig, PersistentBearerAuthenticator,
+};
+use std::{env, error::Error, net::SocketAddr, path::PathBuf, sync::Arc};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    let store_root = required_path("AVIC_ENGINEERING_STORE")?;
+    let identity_path = required_path("AVIC_IDENTITY_STORE")?;
+    let bind_addr: SocketAddr = env::var("AVIC_ENGINEERING_BIND")
+        .unwrap_or_else(|_| "127.0.0.1:8787".to_owned())
+        .parse()?;
+    let idle_ttl_secs = env::var("AVIC_SESSION_IDLE_TTL_SECS")
+        .unwrap_or_else(|_| "3600".to_owned())
+        .parse::<u64>()?;
+
+    let authenticator = Arc::new(PersistentBearerAuthenticator::open(
+        identity_path,
+        idle_ttl_secs,
+    )?);
+    let host = EngineeringHost::open(
+        EngineeringHostConfig {
+            store_root,
+            bind_addr,
+        },
+        BlockTypeRegistry::default(),
+        authenticator,
+    )?;
+
+    eprintln!("AVIC Engineering Host listening on {bind_addr}");
+    host.serve().await?;
+    Ok(())
+}
+
+fn required_path(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let value = env::var_os(name).ok_or_else(|| format!("required environment variable {name} is not set"))?;
+    if value.is_empty() {
+        return Err(format!("environment variable {name} must not be empty").into());
+    }
+    Ok(PathBuf::from(value))
+}
