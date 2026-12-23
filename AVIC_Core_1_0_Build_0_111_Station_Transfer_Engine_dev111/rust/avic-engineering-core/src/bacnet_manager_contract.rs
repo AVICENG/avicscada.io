@@ -5188,7 +5188,7 @@ pub mod niagara_device_config_manager_parity {
         ConfigLearnColumn::Description,
     ];
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
     pub struct BacnetObjectIdentity {
         pub object_type: u32,
         pub object_instance: u32,
