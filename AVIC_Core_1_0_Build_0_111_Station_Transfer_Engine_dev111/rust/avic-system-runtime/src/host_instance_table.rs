@@ -1810,4 +1810,105 @@ mod tests {
         );
         assert!(table.is_empty());
     }
+
+    #[test]
+    fn bacnet_poll_target_uses_only_one_active_signed_device_binding() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(12, "127.0.0.1");
+        let mut worker = prepared(12);
+        worker.spec.expected_identity.driver_id = "bacnet-ip".into();
+        table
+            .insert_prepared(worker, descriptor_digest(&descriptor).unwrap())
+            .unwrap();
+        let point_bindings = serde_json::json!([{
+            "point_id": "ahu.supply_temp",
+            "device_instance": 1001,
+            "object_type": 0,
+            "object_instance": 7,
+            "property_id": 85
+        }]);
+        let session_id = "bacnet-poll-session-12";
+        table
+            .attach_manifest_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                ProvisionedManifestState {
+                    verified_identity: crate::host_control::VerifiedStationArtifactIdentity {
+                        installation_id: "install-a".into(),
+                        project_id: "project-a".into(),
+                        station_id: "station-a".into(),
+                        driver_instance_id: "instance-a".into(),
+                        artifact_id: "station-artifact-12".into(),
+                        generation: 12,
+                    },
+                    manifest_id: "station-artifact-12".into(),
+                    manifest_sha256: "d".repeat(64),
+                    source_id: "bacnet-source".into(),
+                    point_bindings: point_bindings.clone(),
+                    point_ids: vec!["ahu.supply_temp".into()],
+                    fbd_input_bindings: Vec::new(),
+                    serial_config: None,
+                },
+            )
+            .unwrap();
+        table
+            .attach_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                test_data_plane_descriptor("worker-12", 12, 1, session_id),
+                point_bindings,
+            )
+            .unwrap();
+        table
+            .attach_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                test_active_runtime_session("worker-12", 12, session_id),
+            )
+            .unwrap();
+        table
+            .mark_active("install-a", "project-a", "station-a", "instance-a")
+            .unwrap();
+
+        let resolved = table
+            .resolve_bacnet_poll_target(
+                1001,
+                &["ahu.supply_temp".to_owned()],
+            )
+            .unwrap()
+            .expect("active signed BACnet target");
+        assert_eq!(resolved.0, "install-a");
+        assert_eq!(resolved.1, "project-a");
+        assert_eq!(resolved.2, "station-a");
+        assert_eq!(resolved.3, "instance-a");
+        assert_eq!(resolved.4, "bacnet-ip");
+        assert_eq!(
+            resolved.5,
+            vec![serde_json::json!({
+                "point_id": "ahu.supply_temp",
+                "object_type": 0,
+                "object_instance": 7,
+                "property_id": 85,
+                "array_index": u32::MAX
+            })]
+        );
+        assert!(table
+            .resolve_bacnet_poll_target(1002, &["ahu.supply_temp".to_owned()])
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            table.resolve_bacnet_poll_target(1001, &[
+                "ahu.supply_temp".to_owned(),
+                "foreign.point".to_owned()
+            ]),
+            Ok(None)
+        );
+    }
+
 }
