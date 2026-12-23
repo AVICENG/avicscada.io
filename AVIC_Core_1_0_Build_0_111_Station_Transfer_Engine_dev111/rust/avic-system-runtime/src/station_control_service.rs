@@ -1278,7 +1278,9 @@ impl StationRuntimeControlClient {
             limit,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
             .ok_or(StationDataPlaneError::PublicationCursorExpired)
     }
 
@@ -1306,7 +1308,11 @@ impl StationRuntimeControlClient {
         event_id: u64,
         timeout: Duration,
     ) -> Result<(), StationDataPlaneError> {
-        if consumer_id.trim().is_empty() || consumer_id.len() > 256 || event_id == 0 || timeout.is_zero() {
+        if consumer_id.trim().is_empty()
+            || consumer_id.len() > 256
+            || event_id == 0
+            || timeout.is_zero()
+        {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
@@ -1953,19 +1959,33 @@ fn run_owner(
                 response,
             } => {
                 let _ = response.send(runtime.point_publications_since(after_event_id, limit));
-            },
-            Command::RegisterPointPublicationConsumer { consumer_id, initial_cursor, response } => {
-                let result = runtime.register_point_publication_consumer(&consumer_id, initial_cursor)
+            }
+            Command::RegisterPointPublicationConsumer {
+                consumer_id,
+                initial_cursor,
+                response,
+            } => {
+                let result = runtime
+                    .register_point_publication_consumer(&consumer_id, initial_cursor)
                     .map_err(|error| StationDataPlaneError::PublicationAck(format!("{error:?}")));
                 let _ = response.send(result);
             }
-            Command::AcknowledgePointPublications { consumer_id, event_id, response } => {
-                let result = runtime.acknowledge_point_publications(&consumer_id, event_id)
+            Command::AcknowledgePointPublications {
+                consumer_id,
+                event_id,
+                response,
+            } => {
+                let result = runtime
+                    .acknowledge_point_publications(&consumer_id, event_id)
                     .map_err(|error| StationDataPlaneError::PublicationAck(format!("{error:?}")));
                 let _ = response.send(result);
             }
-            Command::UnregisterPointPublicationConsumer { consumer_id, response } => {
-                let result = runtime.unregister_point_publication_consumer(&consumer_id)
+            Command::UnregisterPointPublicationConsumer {
+                consumer_id,
+                response,
+            } => {
+                let result = runtime
+                    .unregister_point_publication_consumer(&consumer_id)
                     .map_err(|error| StationDataPlaneError::PublicationAck(format!("{error:?}")));
                 let _ = response.send(result);
             }
