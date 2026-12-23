@@ -595,9 +595,11 @@ impl TreeIndex {
                 project.revision,
                 ConfigState::Structural,
             ));
-            for class in station.bacnet_notification_classes.iter().filter(|item| {
-                item.driver_id == driver.id && item.device_id == device.id
-            }) {
+            for class in station
+                .bacnet_notification_classes
+                .iter()
+                .filter(|item| item.driver_id == driver.id && item.device_id == device.id)
+            {
                 self.add(make_node(
                     format!("notification-class/{}/{}/{}", app.id, station.id, class.id),
                     Some(format!("{device_id}/manager/bacnet-export-manager")),
@@ -609,11 +611,16 @@ impl TreeIndex {
                     ConfigState::Configured,
                 ));
             }
-            for enrollment in station.bacnet_event_enrollments.iter().filter(|item| {
-                item.driver_id == driver.id && item.device_id == device.id
-            }) {
+            for enrollment in station
+                .bacnet_event_enrollments
+                .iter()
+                .filter(|item| item.driver_id == driver.id && item.device_id == device.id)
+            {
                 self.add(make_node(
-                    format!("event-enrollment/{}/{}/{}", app.id, station.id, enrollment.id),
+                    format!(
+                        "event-enrollment/{}/{}/{}",
+                        app.id, station.id, enrollment.id
+                    ),
                     Some(format!("{device_id}/manager/bacnet-export-manager")),
                     TreeNodeKind::EventEnrollment,
                     enrollment.name.clone(),
@@ -623,9 +630,10 @@ impl TreeIndex {
                     ConfigState::Configured,
                 ));
             }
-            let has_trend_logs = station.bacnet_trend_logs.iter().any(|item| {
-                item.driver_id == driver.id && item.device_id == device.id
-            });
+            let has_trend_logs = station
+                .bacnet_trend_logs
+                .iter()
+                .any(|item| item.driver_id == driver.id && item.device_id == device.id);
             self.add(make_node(
                 format!("{device_id}/manager/bacnet-niagara-log-export-manager"),
                 Some(device_id.clone()),
@@ -636,12 +644,16 @@ impl TreeIndex {
                 project.revision,
                 ConfigState::Structural,
             ));
-            for trend_log in station.bacnet_trend_logs.iter().filter(|item| {
-                item.driver_id == driver.id && item.device_id == device.id
-            }) {
+            for trend_log in station
+                .bacnet_trend_logs
+                .iter()
+                .filter(|item| item.driver_id == driver.id && item.device_id == device.id)
+            {
                 self.add(make_node(
                     format!("trend-log/{}/{}/{}", app.id, station.id, trend_log.id),
-                    Some(format!("{device_id}/manager/bacnet-niagara-log-export-manager")),
+                    Some(format!(
+                        "{device_id}/manager/bacnet-niagara-log-export-manager"
+                    )),
                     TreeNodeKind::TrendLog,
                     trend_log.name.clone(),
                     false,
@@ -1646,87 +1658,94 @@ mod tests {
         let project = project_fixture();
         let mut station = station_fixture();
         let owner = &mut station.stations[0];
-        owner.bacnet_notification_classes.push(crate::station_model::BacnetNotificationClass {
-            id: "notification_class_7".into(),
-            origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
-            name: "Plant Alarms".into(),
-            revision: 1,
-            driver_id: "driver-a".into(),
-            device_id: "device-a".into(),
-            device_instance: 1001,
-            object_instance: 7,
-            description: "Alarm class".into(),
-            priorities: [1, 2, 3],
-            ack_required_mask: 0b111,
-            recipients: vec![],
-            folder_id: None,
-            descriptor: serde_json::json!({"id":{"object_type":15,"instance":7}}),
-        });
-        owner.bacnet_event_enrollments.push(crate::station_model::BacnetEventEnrollment {
-            id: "event_enrollment_3".into(),
-            origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
-            name: "Supply Air High".into(),
-            revision: 1,
-            driver_id: "driver-a".into(),
-            device_id: "device-a".into(),
-            device_instance: 1001,
-            object_instance: 3,
-            notification_class_instance: 7,
-            description: "Supply air high event".into(),
-            monitored_object: crate::bacnet_server_contract::BacnetObjectId {
-                object_type: 0,
-                instance: 1,
-            },
-            monitored_property: crate::bacnet_server_events::BacnetEventPropertyReference {
-                property_identifier: 85,
-                array_index: None,
-            },
-            event_type: crate::bacnet_server_events::BacnetEventType::OutOfRange,
-            event_parameters: serde_json::json!({
-                "kind": "out_of_range",
-                "low_limit": 0.0,
-                "high_limit": 40.0,
-                "deadband": 1.0
-            }),
-            notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
-            event_enable_mask: 0b111,
-            folder_id: None,
-            descriptor: serde_json::json!({
-                "id": {"object_type": 9, "instance": 3},
-                "notification_class": {"object_type": 15, "instance": 7},
-                "event_enable_mask": 7
-            }),
-        });
-        owner.bacnet_trend_logs.push(crate::station_model::BacnetTrendLog {
-            id: "trendLog5".into(),
-            origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
-            name: "Supply Air History".into(),
-            revision: 1,
-            driver_id: "driver-a".into(),
-            device_id: "device-a".into(),
-            device_instance: 1001,
-            object_instance: 5,
-            description: "History export".into(),
-            log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
-            record_mode: crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
-            histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
-                station_id: "station-a".into(),
-                history_id: "history-a".into(),
-                generation: 1,
-            }],
-            buffer_size: 100,
-            stop_when_full: false,
-            enable: true,
-            folder_id: None,
-            descriptor: serde_json::json!({
-                "log_kind": "trend_log",
-                "record_mode": "timestamped_value",
-                "object_instance": 5,
-                "buffer_size": 100,
-                "stop_when_full": false,
-                "enable": true
-            }),
-        });
+        owner
+            .bacnet_notification_classes
+            .push(crate::station_model::BacnetNotificationClass {
+                id: "notification_class_7".into(),
+                origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
+                name: "Plant Alarms".into(),
+                revision: 1,
+                driver_id: "driver-a".into(),
+                device_id: "device-a".into(),
+                device_instance: 1001,
+                object_instance: 7,
+                description: "Alarm class".into(),
+                priorities: [1, 2, 3],
+                ack_required_mask: 0b111,
+                recipients: vec![],
+                folder_id: None,
+                descriptor: serde_json::json!({"id":{"object_type":15,"instance":7}}),
+            });
+        owner
+            .bacnet_event_enrollments
+            .push(crate::station_model::BacnetEventEnrollment {
+                id: "event_enrollment_3".into(),
+                origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
+                name: "Supply Air High".into(),
+                revision: 1,
+                driver_id: "driver-a".into(),
+                device_id: "device-a".into(),
+                device_instance: 1001,
+                object_instance: 3,
+                notification_class_instance: 7,
+                description: "Supply air high event".into(),
+                monitored_object: crate::bacnet_server_contract::BacnetObjectId {
+                    object_type: 0,
+                    instance: 1,
+                },
+                monitored_property: crate::bacnet_server_events::BacnetEventPropertyReference {
+                    property_identifier: 85,
+                    array_index: None,
+                },
+                event_type: crate::bacnet_server_events::BacnetEventType::OutOfRange,
+                event_parameters: serde_json::json!({
+                    "kind": "out_of_range",
+                    "low_limit": 0.0,
+                    "high_limit": 40.0,
+                    "deadband": 1.0
+                }),
+                notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
+                event_enable_mask: 0b111,
+                folder_id: None,
+                descriptor: serde_json::json!({
+                    "id": {"object_type": 9, "instance": 3},
+                    "notification_class": {"object_type": 15, "instance": 7},
+                    "event_enable_mask": 7
+                }),
+            });
+        owner
+            .bacnet_trend_logs
+            .push(crate::station_model::BacnetTrendLog {
+                id: "trendLog5".into(),
+                origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
+                name: "Supply Air History".into(),
+                revision: 1,
+                driver_id: "driver-a".into(),
+                device_id: "device-a".into(),
+                device_instance: 1001,
+                object_instance: 5,
+                description: "History export".into(),
+                log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
+                record_mode:
+                    crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
+                histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
+                    station_id: "station-a".into(),
+                    history_id: "history-a".into(),
+                    generation: 1,
+                }],
+                buffer_size: 100,
+                stop_when_full: false,
+                enable: true,
+                folder_id: None,
+                descriptor: serde_json::json!({
+                    "log_kind": "trend_log",
+                    "record_mode": "timestamped_value",
+                    "object_instance": 5,
+                    "buffer_size": 100,
+                    "stop_when_full": false,
+                    "enable": true
+                }),
+            });
 
         let device_id = "application/scada-a/station/station-a/networks/network/network-a/driver/driver-a/devices/device/device-a";
         let children = children_with_station_resources(
@@ -1737,7 +1756,8 @@ mod tests {
                 offset: 0,
                 limit: 50,
             },
-        ).unwrap();
+        )
+        .unwrap();
         assert!(children.nodes.iter().any(|node| {
             node.node_id == format!("{device_id}/manager/bacnet-export-manager")
                 && node.kind == TreeNodeKind::BacnetManager
@@ -1756,9 +1776,16 @@ mod tests {
                 offset: 0,
                 limit: 20,
             },
-        ).unwrap();
-        assert!(exports.nodes.iter().any(|node| node.kind == TreeNodeKind::NotificationClass));
-        assert!(exports.nodes.iter().any(|node| node.kind == TreeNodeKind::EventEnrollment));
+        )
+        .unwrap();
+        assert!(exports
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::NotificationClass));
+        assert!(exports
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::EventEnrollment));
 
         let log_manager = format!("{device_id}/manager/bacnet-niagara-log-export-manager");
         let logs = children_with_station_resources(
@@ -1769,8 +1796,12 @@ mod tests {
                 offset: 0,
                 limit: 20,
             },
-        ).unwrap();
-        assert!(logs.nodes.iter().any(|node| node.kind == TreeNodeKind::TrendLog));
+        )
+        .unwrap();
+        assert!(logs
+            .nodes
+            .iter()
+            .any(|node| node.kind == TreeNodeKind::TrendLog));
     }
 
     #[test]
