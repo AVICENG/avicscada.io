@@ -237,23 +237,31 @@ impl BacnetPeerRegistry {
         use serde::Deserialize;
 
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct SingleObject { object: BacnetObjectId }
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct MonitoredObject { monitored_object: BacnetObjectId }
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct CreateObject { object_type: u16, requested_instance: Option<u32> }
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct ReadRange { object_type: u16, object_instance: u32 }
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct ObjectList { specifications: Vec<ReadSpecification> }
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct ReadSpecification { object: BacnetObjectId }
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct WriteList { writes: Vec<WriteItem> }
         #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct WriteItem { object: BacnetObjectId }
         #[derive(Deserialize)]
-        #[serde(tag = "access", rename_all = "snake_case")]
+        #[serde(tag = "access", rename_all = "snake_case", deny_unknown_fields)]
         enum FileRequest {
             Stream { object: BacnetObjectId },
             Record { object: BacnetObjectId },
@@ -585,6 +593,31 @@ mod tests {
         assert_eq!(wpm_objects.len(), 2);
         assert_eq!(wpm_objects[0].instance, 1);
         assert_eq!(wpm_objects[1].instance, 7);
+    }
+
+    #[test]
+    fn rejects_unknown_fields_in_peer_scope_payloads() {
+        let mut read = request();
+        read.decoded_request = json!({
+            "object": {"object_type": 0, "instance": 1},
+            "principal_id": "forged"
+        });
+        assert_eq!(
+            BacnetPeerRegistry::request_objects(&read),
+            Err(BacnetPeerRegistryError::InvalidObjectPayload)
+        );
+
+        let mut rpm = request();
+        rpm.service = BacnetServerRpcService::ReadPropertyMultiple;
+        rpm.decoded_request = json!({
+            "specifications": [
+                {"object": {"object_type": 0, "instance": 1}, "unexpected": true}
+            ]
+        });
+        assert_eq!(
+            BacnetPeerRegistry::request_objects(&rpm),
+            Err(BacnetPeerRegistryError::InvalidObjectPayload)
+        );
     }
 
     #[test]
