@@ -548,14 +548,14 @@ mod runtime_build_tests {
         let mut deployment = verified_deployment();
         deployment.station_artifact.payload.station_revision += 1;
 
-        assert_eq!(
+        assert!(matches!(
             deployment.build_station_runtime(
                 Duration::from_millis(100),
                 Instant::now() + Duration::from_millis(100),
                 Duration::from_millis(10),
             ),
             Err(StationRuntimeBootstrapError::ArtifactDigestInvalid),
-        );
+        ));
     }
 }
 
