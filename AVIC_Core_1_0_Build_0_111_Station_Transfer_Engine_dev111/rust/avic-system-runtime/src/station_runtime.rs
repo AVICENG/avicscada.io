@@ -792,10 +792,21 @@ impl StationRuntime {
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
         let recovered_last = store.last_event_id();
         let mut events = VecDeque::new();
-        for payload in recovered.into_iter().rev().take(POINT_PUBLICATION_JOURNAL_CAPACITY).collect::<Vec<_>>().into_iter().rev() {
+        for payload in recovered
+            .into_iter()
+            .rev()
+            .take(POINT_PUBLICATION_JOURNAL_CAPACITY)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
             let point: PointValue = serde_json::from_value(payload.point)
                 .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
-            events.push_back(PointPublicationEvent { event_id: payload.event_id, point_id: payload.point_id, point });
+            events.push_back(PointPublicationEvent {
+                event_id: payload.event_id,
+                point_id: payload.point_id,
+                point,
+            });
         }
         let mut last_event_id = recovered_last;
         for event in existing_events {
@@ -810,7 +821,9 @@ impl StationRuntime {
                 events.push_back(event);
             }
         }
-        while events.len() > POINT_PUBLICATION_JOURNAL_CAPACITY { events.pop_front(); }
+        while events.len() > POINT_PUBLICATION_JOURNAL_CAPACITY {
+            events.pop_front();
+        }
         self.point_publication_sequence = self.point_publication_sequence.max(last_event_id);
         self.point_publication_start_cursor = if last_event_id == 0 {
             self.point_publication_sequence
@@ -855,10 +868,21 @@ impl StationRuntime {
         }
         let recovered_last_event_id = publication_store.last_event_id();
         let mut recovered_events = VecDeque::new();
-        for payload in recovered_publications.into_iter().rev().take(POINT_PUBLICATION_JOURNAL_CAPACITY).collect::<Vec<_>>().into_iter().rev() {
+        for payload in recovered_publications
+            .into_iter()
+            .rev()
+            .take(POINT_PUBLICATION_JOURNAL_CAPACITY)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+        {
             let point: PointValue = serde_json::from_value(payload.point)
                 .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
-            recovered_events.push_back(PointPublicationEvent { event_id: payload.event_id, point_id: payload.point_id, point });
+            recovered_events.push_back(PointPublicationEvent {
+                event_id: payload.event_id,
+                point_id: payload.point_id,
+                point,
+            });
         }
         self.point_publication_sequence = self.point_publication_sequence.max(recovered_last_event_id);
         // A recovered WAL is the source of truth: cursor zero must replay from
@@ -888,7 +912,8 @@ impl StationRuntime {
         if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
-        self.point_publication_store.as_mut()
+        self.point_publication_store
+            .as_mut()
             .ok_or(RuntimeCommandLedgerError::NotConfigured)?
             .register_consumer(consumer_id, initial_cursor)
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)
@@ -906,9 +931,11 @@ impl StationRuntime {
             .point_publication_store
             .as_mut()
             .ok_or(RuntimeCommandLedgerError::NotConfigured)?;
-        store.acknowledge_consumer(consumer_id, event_id)
+        store
+            .acknowledge_consumer(consumer_id, event_id)
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
-        store.compact_acknowledged()
+        store
+            .compact_acknowledged()
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
         Ok(())
     }
@@ -920,12 +947,15 @@ impl StationRuntime {
         if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
-        let store = self.point_publication_store.as_mut()
+        let store = self
+            .point_publication_store
+            .as_mut()
             .ok_or(RuntimeCommandLedgerError::NotConfigured)?;
         let removed = store
             .unregister_consumer(consumer_id)
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
-        store.compact_acknowledged()
+        store
+            .compact_acknowledged()
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
         Ok(removed)
     }
@@ -1818,12 +1848,24 @@ impl StationRuntime {
 
     /// Append one accepted publication to the Runtime-owned event stream.
     /// The bounded stream reports cursor expiry instead of returning a partial history.
-    fn record_point_publication(&mut self, point_id: &str, point: &PointValue) -> Result<(), PointPublishError> {
-        let event_id = self.point_publication_sequence.checked_add(1)
+    fn record_point_publication(
+        &mut self,
+        point_id: &str,
+        point: &PointValue,
+    ) -> Result<(), PointPublishError> {
+        let event_id = self
+            .point_publication_sequence
+            .checked_add(1)
             .ok_or(PointPublishError::PublicationPersistenceFailed)?;
-        let payload = PointPublicationWalPayload { event_id, point_id: point_id.to_owned(), point: point.clone() };
+        let payload = PointPublicationWalPayload {
+            event_id,
+            point_id: point_id.to_owned(),
+            point: point.clone(),
+        };
         if let Some(store) = self.point_publication_store.as_mut() {
-            store.append(&payload).map_err(|_| PointPublishError::PublicationPersistenceFailed)?;
+            store
+                .append(&payload)
+                .map_err(|_| PointPublishError::PublicationPersistenceFailed)?;
         }
         self.point_publication_sequence = event_id;
         self.point_publications.push_back(PointPublicationEvent {
@@ -1872,11 +1914,14 @@ impl StationRuntime {
                     return None;
                 }
             }
-            return Some(self.point_publications.iter()
-                .filter(|event| event.event_id > effective_cursor)
-                .take(limit)
-                .cloned()
-                .collect());
+            return Some(
+                self.point_publications
+                    .iter()
+                    .filter(|event| event.event_id > effective_cursor)
+                    .take(limit)
+                    .cloned()
+                    .collect(),
+            );
         }
         #[cfg(not(test))]
         {
@@ -2453,14 +2498,32 @@ mod tests {
             status_flags: 0,
             schema_version: POINT_VALUE_SCHEMA_VERSION,
         };
-        runtime.record_point_publication("zone.temperature", &make_point(1, 20)).unwrap();
-        runtime.record_point_publication("zone.temperature", &make_point(2, 21)).unwrap();
-        runtime.record_point_publication("zone.temperature", &make_point(3, 22)).unwrap();
+        runtime
+            .record_point_publication("zone.temperature", &make_point(1, 20))
+            .unwrap();
+        runtime
+            .record_point_publication("zone.temperature", &make_point(2, 21))
+            .unwrap();
+        runtime
+            .record_point_publication("zone.temperature", &make_point(3, 22))
+            .unwrap();
 
         let events = runtime.point_publications_since(0, 10).unwrap();
         assert_eq!(events.len(), 3);
-        assert_eq!(events.iter().map(|event| event.point.sequence).collect::<Vec<_>>(), vec![1, 2, 3]);
-        assert_eq!(events.iter().map(|event| event.point.value.as_i64().unwrap()).collect::<Vec<_>>(), vec![20, 21, 22]);
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| event.point.sequence)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert_eq!(
+            events
+                .iter()
+                .map(|event| event.point.value.as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![20, 21, 22]
+        );
         let last_event_id = events.last().unwrap().event_id;
         assert!(runtime.point_publications_since(last_event_id, 10).unwrap().is_empty());
         assert!(runtime.point_publications_since(0, 0).is_none());
@@ -2473,8 +2536,14 @@ mod tests {
 
     #[test]
     fn point_publication_wal_recovers_events_after_runtime_restart() {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let directory = std::env::temp_dir().join(format!("avic-point-runtime-recovery-{}-{nonce}", std::process::id()));
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "avic-point-runtime-recovery-{}-{nonce}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&directory).unwrap();
         let ledger_path = directory.join("command-ledger.log");
         let make_point = |sequence, value| PointValue {
@@ -2487,16 +2556,34 @@ mod tests {
             let mut runtime = StationRuntime::new("station-history-wal", 1).unwrap();
             runtime.attach_command_ledger(&ledger_path).unwrap();
             runtime.start().unwrap();
-            runtime.publish_point("zone.temperature", make_point(1, 20)).unwrap();
-            runtime.publish_point("zone.temperature", make_point(2, 21)).unwrap();
-            runtime.publish_point("zone.temperature", make_point(3, 22)).unwrap();
+            runtime
+                .publish_point("zone.temperature", make_point(1, 20))
+                .unwrap();
+            runtime
+                .publish_point("zone.temperature", make_point(2, 21))
+                .unwrap();
+            runtime
+                .publish_point("zone.temperature", make_point(3, 22))
+                .unwrap();
         }
         {
             let mut recovered = StationRuntime::new("station-history-wal", 1).unwrap();
             recovered.attach_command_ledger(&ledger_path).unwrap();
             let events = recovered.point_publications_since(0, 10).unwrap();
-            assert_eq!(events.iter().map(|event| event.point.sequence).collect::<Vec<_>>(), vec![1, 2, 3]);
-            assert_eq!(events.iter().map(|event| event.point.value.as_i64().unwrap()).collect::<Vec<_>>(), vec![20, 21, 22]);
+            assert_eq!(
+            events
+                .iter()
+                .map(|event| event.point.sequence)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+            assert_eq!(
+            events
+                .iter()
+                .map(|event| event.point.value.as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            vec![20, 21, 22]
+        );
         }
         std::fs::remove_dir_all(directory).unwrap();
     }
