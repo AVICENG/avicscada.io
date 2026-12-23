@@ -6,6 +6,9 @@
 //! Worker command channel. DEVICE_ACK and independent READBACK are validated
 //! after the protocol worker returns; this module never treats admission as ACK.
 
+use avic_engineering_core::station_model::{
+    Point as StationPoint, PointAccess, PointDirection, PointOwner, ScalarType,
+};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -121,6 +124,59 @@ pub struct PointContract {
     pub interlocks_permissive: bool,
     pub minimum: Option<f64>,
     pub maximum: Option<f64>,
+}
+
+/// Derive the static part of a command contract from the signed Station
+/// point model and the live Runtime observation. Freshness and interlock
+/// evidence are explicit inputs; this helper never invents either policy.
+pub fn point_contract_from_station(
+    configured: &StationPoint,
+    runtime_quality_good: bool,
+    runtime_generation: u64,
+    runtime_receive_timestamp_ns: u64,
+    now_ns: u64,
+    max_age_ns: u64,
+    interlocks_permissive: bool,
+) -> Option<PointContract> {
+    let proxy = configured.bacnet_proxy.as_ref()?;
+    if !proxy.is_valid()
+        || runtime_generation == 0
+        || max_age_ns == 0
+        || now_ns < runtime_receive_timestamp_ns
+    {
+        return None;
+    }
+    if !matches!(configured.owner, PointOwner::Physical { .. })
+        || !matches!(
+            configured.direction,
+            PointDirection::Output | PointDirection::Bidirectional
+        )
+    {
+        return None;
+    }
+    let writable = matches!(
+        configured.access,
+        PointAccess::WriteOnly | PointAccess::ReadWrite
+    );
+    let data_type = match configured.value_type.scalar {
+        ScalarType::Bool => PointDataType::Boolean,
+        ScalarType::I32 | ScalarType::I64 => PointDataType::Signed,
+        ScalarType::U32 | ScalarType::U64 => PointDataType::Unsigned,
+        ScalarType::F32 | ScalarType::F64 => PointDataType::Number,
+        ScalarType::String => return None,
+    };
+    Some(PointContract {
+        data_type,
+        writable,
+        quality_good: runtime_quality_good,
+        fresh: now_ns.saturating_sub(runtime_receive_timestamp_ns) <= max_age_ns,
+        // This is deliberately supplied by the caller from a trusted interlock
+        // evaluator; no interlock configuration means callers must pass false.
+        interlocks_permissive,
+        // Station Point currently has no signed engineering min/max limits.
+        minimum: None,
+        maximum: None,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
