@@ -328,7 +328,6 @@ fn admission_snapshot_is_owner_consistent_and_hides_expired_lease() {
     let expired = store.admission_snapshot("l1", "pt1", 50);
     assert!(expired.lease.is_none());
 }#[test]
-#[test]
 fn station_admin_can_resolve_expired_lease_without_reactivating_admission() {
  let d=tempdir().unwrap();
  let p=d.path().join("authority.wal");
@@ -509,8 +508,10 @@ fn relinquish_owner_does_not_require_current_priority_delegation() {
   assert_eq!(store.owner("pt1"),Some(&owner));
  }
  // Replay must validate the relinquish owner event before the restart fence.
+ // Restart fences the lease but must preserve the physical owner as a blocker.
  let reopened=CommandAuthorityStore::open(&p,"s1",2).unwrap();
- assert!(reopened.owner("pt1").is_none());
+ assert_eq!(reopened.owner("pt1").as_ref().map(|owner| owner.command_id.as_str()),Some("release-cmd"));
+ assert_eq!(reopened.arbitration_owner("pt1",3),Err(AuthorityError::Fenced));
 }
 #[test]fn restart_invalidates_old_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let e;{let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();e=s.fencing_epoch();s.grant(lease(e),1, |_|Ok(())).unwrap();}let s=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert!(s.fencing_epoch()>e);assert!(s.active_lease("l1",2).is_none());}#[test]fn audit_failure_denies_grant(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let l=lease(s.fencing_epoch());assert_eq!(s.grant(l,1, |_|Err(())),Err(AuthorityError::AuditRejected));assert!(s.active_lease("l1",2).is_none());}
 #[test]
