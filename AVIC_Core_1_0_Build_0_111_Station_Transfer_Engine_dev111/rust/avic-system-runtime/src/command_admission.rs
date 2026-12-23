@@ -346,7 +346,14 @@ pub fn admit_bacnet_command(
             reason: AdmissionDenial::PriorityNotPermitted,
         });
     }
-    admit_command(request, Some(lease), arbitration, point, trusted_priority, now_ns)
+    admit_command(
+        request,
+        Some(lease),
+        arbitration,
+        point,
+        trusted_priority,
+        now_ns,
+    )
 }
 
 #[cfg(test)]
@@ -412,25 +419,41 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn bacnet_admission_requires_explicit_priority_slot_delegation() {
         let (request, mut lease, arbitration, point) = fixture();
         lease.allowed_bacnet_priorities = [8].into_iter().collect();
 
         assert!(admit_bacnet_command(
-            &request, Some(&lease), &arbitration, &point,
-            CommandPriority::Operator, 8, 10
-        ).is_ok());
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            8,
+            10
+        )
+        .is_ok());
         let denied = admit_bacnet_command(
-            &request, Some(&lease), &arbitration, &point,
-            CommandPriority::Operator, 16, 10
-        ).unwrap_err();
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            16,
+            10
+        )
+        .unwrap_err();
         assert_eq!(denied.stage, AdmissionStage::Lease);
         assert_eq!(denied.reason, AdmissionDenial::PriorityNotPermitted);
         assert_eq!(
             admit_bacnet_command(
-                &request, None, &arbitration, &point,
-                CommandPriority::Operator, 8, 10
+                &request,
+                None,
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                8,
+                10
             ),
             Err(AdmissionFailure {
                 stage: AdmissionStage::Lease,
@@ -439,6 +462,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn admits_only_after_lease_arbitration_and_validation() {
         let (request, lease, arbitration, point) = fixture();
         let admitted = admit_command(
