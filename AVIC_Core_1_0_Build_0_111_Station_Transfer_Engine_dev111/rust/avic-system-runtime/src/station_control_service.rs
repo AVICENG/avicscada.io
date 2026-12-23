@@ -578,6 +578,15 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map_err(|_| "station_runtime_bacnet_poll_timing_failed")
     }
 
+    fn bacnet_rpm_capability(&self, device_instance: u32, advertised_max_apdu: u32) -> Result<NiagaraRpmCapability, &'static str> {
+        self.client.bacnet_rpm_capability(device_instance, advertised_max_apdu, self.timeout)
+            .map_err(|_| "station_runtime_bacnet_rpm_capability_failed")
+    }
+    fn record_bacnet_rpm_reject(&self, device_instance: u32, reject: NiagaraRpmReject) -> Result<NiagaraRpmRecovery, &'static str> {
+        self.client.record_bacnet_rpm_reject(device_instance, reject, self.timeout)
+            .map_err(|_| "station_runtime_bacnet_rpm_reject_failed")
+    }
+
     fn register_worker_lane(
         &self,
         approval: DriverAdmissionApproval,
