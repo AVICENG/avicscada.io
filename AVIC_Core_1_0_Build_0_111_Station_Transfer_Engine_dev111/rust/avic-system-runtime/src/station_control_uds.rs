@@ -452,13 +452,17 @@ fn connection_worker(
                     stream: &mut stream,
                     deadline,
                 };
-                let _ = serve_authenticated_control_stream_until(
+                let result = serve_authenticated_control_stream_until(
                     &mut io,
                     &client,
                     credentials.as_ref(),
                     &replay_guard,
                     deadline,
                 );
+                #[cfg(test)]
+                if let Err(error) = result {
+                    eprintln!("Station UDS test connection rejected: {error:?}");
+                }
             }
             Ok(ConnectionWork::Shutdown) | Err(_) => return,
         }
