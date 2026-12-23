@@ -1688,7 +1688,7 @@ impl StationRuntime {
             return None;
         }
         if let Some(first) = self.point_publications.front() {
-            if after_event_id.saturating_add(1) < first.event_id {
+            if after_event_id != 0 && after_event_id.saturating_add(1) < first.event_id {
                 return None;
             }
         }
