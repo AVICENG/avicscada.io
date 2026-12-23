@@ -31,9 +31,24 @@ pub const WORKER_BINDING_RENEW_INTERVAL: Duration = Duration::from_secs(10);
 
 pub const HOST_CONTROL_QUEUE_CAPACITY: usize = 128;
 
+type InternalHostOperation = Box<
+    dyn FnOnce(
+            &mut WorkerSupervisor,
+            &HostInstanceTable,
+            Option<&HostControlProvisioningDeps>,
+        ) -> Result<Vec<u8>, HostControlError>
+        + Send,
+>;
+
 enum Command {
     Request {
         body: Vec<u8>,
+        response: SyncSender<Result<Vec<u8>, HostControlError>>,
+    },
+    /// Typed in-process work only. This variant has no wire representation and
+    /// cannot be submitted through the Host Control socket/API.
+    Internal {
+        operation: InternalHostOperation,
         response: SyncSender<Result<Vec<u8>, HostControlError>>,
     },
     Shutdown,
@@ -144,6 +159,35 @@ impl HostControlClient {
     ) -> Result<HostControlPendingRequest, HostControlSubmitError> {
         self.submit(body)
             .map(|receiver| HostControlPendingRequest { receiver })
+    }
+
+    /// Submit trusted in-process work to the sole Host Owner without exposing
+    /// WorkerSupervisor or a new operation on the public Host Control protocol.
+    /// The caller receives a pending handle and must not wait on a Station owner
+    /// thread: the operation may itself need Station Runtime services.
+    pub(crate) fn submit_internal<F>(
+        &self,
+        operation: F,
+    ) -> Result<HostControlPendingRequest, HostControlSubmitError>
+    where
+        F: FnOnce(
+                &mut WorkerSupervisor,
+                &HostInstanceTable,
+                Option<&HostControlProvisioningDeps>,
+            ) -> Result<Vec<u8>, HostControlError>
+            + Send
+            + 'static,
+    {
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        let command = Command::Internal {
+            operation: Box::new(operation),
+            response: response_tx,
+        };
+        match self.sender.try_send(command) {
+            Ok(()) => Ok(HostControlPendingRequest { receiver: response_rx }),
+            Err(TrySendError::Full(_)) => Err(HostControlSubmitError::QueueFull),
+            Err(TrySendError::Disconnected(_)) => Err(HostControlSubmitError::ServiceStopped),
+        }
     }
 
     pub fn submit(
@@ -706,6 +750,17 @@ fn run_dispatcher_with_watchdog<F>(
         }
 
         match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
+            Ok(Command::Internal { operation, response }) => {
+                // Internal callbacks run only on the Host owner thread. Missing
+                // production dependencies are passed as None so each operation
+                // must explicitly fail closed rather than invent authority.
+                let result = operation(
+                    &mut supervisor,
+                    instance_table,
+                    provisioning_deps.as_ref(),
+                );
+                let _ = response.send(result);
+            }
             Ok(Command::Request { body, response }) => {
                 match HostControlRequest::parse(&body) {
                     Err(error) => {
@@ -1205,6 +1260,19 @@ mod tests {
         let bytes = pending.wait(Duration::from_secs(2)).unwrap();
         let response: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(response["ok"], true);
+        runtime.shutdown().unwrap();
+    }
+
+    #[test]
+    fn internal_submission_runs_only_on_host_owner_and_returns_pending_result() {
+        let runtime = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
+        let pending = runtime.client().submit_internal(|_supervisor, _table, deps| {
+            if deps.is_some() {
+                return Err(HostControlError::InvalidPayload);
+            }
+            Ok(b"host-owner-internal-result".to_vec())
+        }).unwrap();
+        assert_eq!(pending.wait(Duration::from_secs(2)).unwrap(), b"host-owner-internal-result".to_vec());
         runtime.shutdown().unwrap();
     }
 
