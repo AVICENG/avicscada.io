@@ -250,6 +250,7 @@ impl ScopedPrincipal {
     /// alone is deliberately insufficient.
     pub fn require_bacnet_lease_authority(
         &self,
+        installation_id: &str,
         project_id: &str,
         station_id: &str,
     ) -> Result<(), ScopedAccessDenied> {
@@ -257,7 +258,7 @@ impl ScopedPrincipal {
             self.require(
                 permission_id,
                 Scope::Station,
-                None,
+                Some(installation_id),
                 Some(project_id),
                 Some(station_id),
             )?;
@@ -1527,7 +1528,7 @@ mod tests {
         store.assign_role(engineer).unwrap();
         let engineer_principal = store.principal_for_user("user-1").unwrap();
         assert_eq!(
-            engineer_principal.require_bacnet_lease_authority("project-A", "station-A"),
+            engineer_principal.require_bacnet_lease_authority("install-A", "project-A", "station-A"),
             Err(ScopedAccessDenied::MissingPermission)
         );
 
@@ -1538,14 +1539,14 @@ mod tests {
         security_store.assign_role(security_admin).unwrap();
         let principal = security_store.principal_for_user("user-1").unwrap();
         assert!(principal
-            .require_bacnet_lease_authority("project-A", "station-A")
+            .require_bacnet_lease_authority("install-A", "project-A", "station-A")
             .is_ok());
         assert_eq!(
-            principal.require_bacnet_lease_authority("project-A", "station-B"),
+            principal.require_bacnet_lease_authority("install-A", "project-A", "station-B"),
             Err(ScopedAccessDenied::ScopeDenied)
         );
         assert_eq!(
-            principal.require_bacnet_lease_authority("project-B", "station-A"),
+            principal.require_bacnet_lease_authority("install-A", "project-B", "station-A"),
             Err(ScopedAccessDenied::ScopeDenied)
         );
     }
