@@ -76,6 +76,17 @@ pub struct StationControlRpcResponse {
 }
 
 
+/// Remote registration request. Worker identity is deliberately absent:
+/// Station derives it from the mutually authenticated session context.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationControlRegisterWorkerLane {
+    pub profile_id: String,
+    pub protocol: String,
+    pub executable_sha256: String,
+    pub allowed_point_ids: Vec<String>,
+}
+
 /// Bounded telemetry for Niagara's adaptive BACnet polling scheduler.
 /// The bucket is encoded as a closed string set so the engineering-core enum
 /// does not need to expose wire-format/serde concerns.
