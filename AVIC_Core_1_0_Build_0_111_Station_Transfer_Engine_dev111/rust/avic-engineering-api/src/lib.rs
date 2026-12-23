@@ -5312,7 +5312,10 @@ async fn write_bacnet_point(
     let client = supervisor_entry.client.clone();
     let installation_id = supervisor_entry.installation_id.clone();
     let request_id = next_supervisor_request_id();
-    let session_token = principal.session_token.clone().ok_or(ApiError::Unauthorized)?;
+    let session_token = principal
+        .session_token
+        .clone()
+        .ok_or(ApiError::Unauthorized)?;
     let store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
@@ -9200,7 +9203,10 @@ mod tests {
         let principal = EngineeringPrincipal::from_authenticated_session(token.clone(), persisted)
             .expect("trusted Core session token");
         assert_eq!(principal.session_token.as_deref(), Some(token.as_str()));
-        assert!(!format!("{principal:?}").contains(&token), "Debug must redact bearer token");
+        assert!(
+            !format!("{principal:?}").contains(&token),
+            "Debug must redact bearer token"
+        );
         assert!(principal.can_write_point_at("install-A", "project-A", "station-A"));
         assert!(!principal.can_write_point_at("install-A", "project-A", "station-B"));
         assert!(!principal.can_write_point_at("install-B", "project-A", "station-A"));
