@@ -1,0 +1,143 @@
+//! Durable Station-owned Point publication WAL.
+//! Every accepted Point publication is synced before it becomes visible to readers.
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+const MAGIC: &str = "AVIC-POINT-PUBLICATION-WAL";
+const VERSION: u16 = 1;
+const MAX_FILE_BYTES: u64 = 1024 *  1024 * 1024;
+const MAX_RECORD_BYTES: usize = 256 * 1024;
+const MAX_RECORDS: usize = 1_000_000;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointPublicationWalPayload<T> {
+    pub event_id: u64,
+    pub point_id: String,
+    pub point: T,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Header {
+    kind: String,
+    magic: String,
+    version: u16,
+    station_id: String,
+    checksum: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record<T> {
+    payload: PointPublicationWalPayload<T>,
+    checksum: String,
+}
+#[derive(Debug)]
+pub enum PointPublicationStoreError {
+    InvalidConfiguration,
+    Io(&'static str, io::Error),
+    LockUnavailable,
+    Corrupt,
+    StationMismatch,
+    LimitExceeded,
+    SequenceMismatch,
+    Poisoned,
+}
+impl std::fmt::Display for PointPublicationStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "Point publication WAL: {self:?}") }
+}
+impl std::error::Error for PointPublicationStoreError {}
+fn ioerr(op: &'static str, e: io::Error) -> PointPublicationStoreError { PointPublicationStoreError::Io(op, e) }
+fn digest(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(64);
+    for b in Sha256::digest(bytes) { out.push(HEX[(b >> 4) as usize] as char); out.push(HEX[(b & 15) as usize] as char); }
+    out
+}
+fn checksum<T: Serialize>(value: &T) -> Result<String, PointPublicationStoreError> {
+    serde_json::to_vec(value).map(|v| digest(&v)).map_err(|_| PointPublicationStoreError::Corrupt)
+}
+fn open_file(path: &Path) -> Result<File, PointPublicationStoreError> {
+    let mut options = OpenOptions::new(); options.read(true).write(true).create(true);
+    #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC); }
+    #[cfg(windows)] { use std::os::windows::fs::OpenOptionsExt; options.custom_flags(0x0020_0000); }
+    options.open(path).map_err(|e| ioerr("open", e))
+}
+fn sync_parent(path: &Path) -> Result<(), PointPublicationStoreError> {
+    #[cfg(unix)] { let parent = path.parent().unwrap_or_else(|| Path::new(".")); File::open(parent).and_then(|f| f.sync_all()).map_err(|e| ioerr("sync_parent", e))?; }
+    #[cfg(windows)] { let _ = path; }
+    Ok(())
+}
+#[derive(Debug)]
+pub struct PointPublicationJournalStore {
+    path: PathBuf,
+    station_id: String,
+    file: File,
+    last_event_id: u64,
+    record_count: usize,
+    valid_bytes: u64,
+    poisoned: bool,
+}
+impl Drop for PointPublicationJournalStore { fn drop(&mut self) { let _ = FileExt::unlock(&self.file); } }
+impl PointPublicationJournalStore {
+    pub fn open(path: impl AsRef<Path>, station_id: &str) -> Result<(Self, Vec<PointPublicationWalPayload<serde_json::Value>>), PointPublicationStoreError> {
+        let path = path.as_ref().to_path_buf();
+        if !path.is_absolute() || station_id.is_empty() || station_id.len() > 128 || station_id.bytes().any(|b| b.is_ascii_control()) { return Err(PointPublicationStoreError::InvalidConfiguration); }
+        if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|e| ioerr("create_parent", e))?; }
+        let file = open_file(&path)?;
+        if !file.metadata().map_err(|e| ioerr("metadata", e))?.is_file() { return Err(PointPublicationStoreError::InvalidConfiguration); }
+        FileExt::try_lock_exclusive(&file).map_err(|_| PointPublicationStoreError::LockUnavailable)?;
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(|e| ioerr("secure", e))?; }
+        let mut store = Self { path, station_id: station_id.to_owned(), file, last_event_id: 0, record_count: 0, valid_bytes: 0, poisoned: false };
+        let recovered = store.recover()?;
+        Ok((store, recovered))
+    }
+    fn recover(&mut self) -> Result<Vec<PointPublicationWalPayload<serde_json::Value>>, PointPublicationStoreError> {
+        let len = self.file.metadata().map_err(|e| ioerr("metadata_recovery", e))?.len();
+        if len > MAX_FILE_BYTES { return Err(PointPublicationStoreError::LimitExceeded); }
+        if len == 0 {
+            let tuple = ("header", MAGIC, VERSION, self.station_id.as_str());
+            let header = Header { kind: "header".into(), magic: MAGIC.into(), version: VERSION, station_id: self.station_id.clone(), checksum: checksum(&tuple)? };
+            let mut bytes = serde_json::to_vec(&header).map_err(|_| PointPublicationStoreError::Corrupt)?; bytes.push(b'\\n');
+            self.file.write_all(&bytes).map_err(|e| ioerr("write_header", e))?; self.file.sync_all().map_err(|e| ioerr("sync_header", e))?; sync_parent(&self.path)?;
+            self.valid_bytes = bytes.len() as u64; return Ok(Vec::new());
+        }
+        let mut bytes = Vec::with_capacity(len as usize); self.file.seek(SeekFrom::Start(0)).map_err(|e| ioerr("seek_recovery", e))?; self.file.read_to_end(&mut bytes).map_err(|e| ioerr("read_recovery", e))?;
+        if !bytes.ends_with(b"\\n") { let valid = bytes.iter().rposition(|b| *b == b'\\n').map_or(0, |i| i + 1); self.file.set_len(valid as u64).map_err(|e| ioerr("truncate_tail", e))?; self.file.sync_all().map_err(|e| ioerr("sync_truncate", e))?; bytes.truncate(valid); }
+        let mut lines = bytes.split(|b| *b == b'\\n').filter(|line| !line.is_empty());
+        let line = lines.next().ok_or(PointPublicationStoreError::Corrupt)?;
+        let header: Header = serde_json::from_slice(line).map_err(|_| PointPublicationStoreError::Corrupt)?;
+        let tuple = (header.kind.as_str(), header.magic.as_str(), header.version, header.station_id.as_str());
+        if header.kind != "header" || header.magic != MAGIC || header.version != VERSION || checksum(&tuple)? != header.checksum { return Err(PointPublicationStoreError::Corrupt); }
+        if header.station_id != self.station_id { return Err(PointPublicationStoreError::StationMismatch); }
+        let mut recovered = Vec::new();
+        for line in lines {
+            if line.len() > MAX_RECORD_BYTES || self.record_count >= MAX_RECORDS { return Err(PointPublicationStoreError::LimitExceeded); }
+            let record: Record<serde_json::Value> = serde_json::from_slice(line).map_err(|_| PointPublicationStoreError::Corrupt)?;
+            if record.payload.event_id == 0 || record.payload.event_id <= self.last_event_id || record.payload.point_id.is_empty() || checksum(&record.payload)? != record.checksum { return Err(PointPublicationStoreError::Corrupt); }
+            self.last_event_id = record.payload.event_id; self.record_count += 1; recovered.push(record.payload);
+        }
+        self.valid_bytes = bytes.len() as u64; self.file.seek(SeekFrom::End(0)).map_err(|e| ioerr("seek_append", e))?; Ok(recovered)
+    }
+    pub fn last_event_id(&self) -> u64 { self.last_event_id }
+    pub fn append<T: Serialize>(&mut self, payload: &PointPublicationWalPayload<T>) -> Result<(), PointPublicationStoreError> {
+        if self.poisoned { return Err(PointPublicationStoreError::Poisoned); }
+        if payload.event_id <= self.last_event_id || payload.point_id.is_empty() { return Err(PointPublicationStoreError::SequenceMismatch); }
+        if self.record_count >= MAX_RECORDS { return Err(PointPublicationStoreError::LimitExceeded); }
+        let record = Record { payload, checksum: checksum(payload)? };
+        let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
+        if bytes.len() > MAX_RECORD_BYTES { return Err(PointPublicationStoreError::LimitExceeded); }
+        bytes.push(b'\\n');
+        if self.valid_bytes.saturating_add(bytes.len() as u64) > MAX_FILE_BYTES { return Err(PointPublicationStoreError::LimitExceeded); }
+        let start = self.valid_bytes;
+        let write_result = self.file.seek(SeekFrom::Start(start)).and_then(|_| self.file.write_all(&bytes)).and_then(|_| self.file.sync_all());
+        if let Err(error) = write_result {
+            if self.file.set_len(start).and_then(|_| self.file.sync_all()).is_err() { self.poisoned = true; }
+            return Err(ioerr("append_sync", error));
+        }
+        self.valid_bytes += bytes.len() as u64; self.record_count += 1; self.last_event_id = payload.event_id; Ok(())
+    }
+}
