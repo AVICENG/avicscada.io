@@ -3672,7 +3672,10 @@ struct StationHistorySampleWriter {
 }
 
 impl StationHistorySampleWriter {
-    fn open(path: &std::path::Path, identity: (String, String, String, String, String)) -> io::Result<Self> {
+    fn open(
+        path: &std::path::Path,
+        identity: (String, String, String, String, String),
+    ) -> io::Result<Self> {
         let parent = path.parent().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -3917,7 +3920,11 @@ impl StationHistorySampleWriter {
     }
 }
 
-fn station_history_archive_path(root: &std::path::Path, key: &RuntimeStationKey, history_id: &str) -> PathBuf {
+fn station_history_archive_path(
+    root: &std::path::Path,
+    key: &RuntimeStationKey,
+    history_id: &str,
+) -> PathBuf {
     root.join("station-history").join(format!(
         "{}-{}-{}-{}.points.jsonl",
         history_archive_component(&key.project_id),
