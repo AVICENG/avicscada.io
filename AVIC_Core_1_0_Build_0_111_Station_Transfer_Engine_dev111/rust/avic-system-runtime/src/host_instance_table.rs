@@ -443,7 +443,9 @@ impl HostInstanceTable {
             .collect::<Option<Vec<_>>>()
             .ok_or(InstanceTableError::InvalidManifest)?;
         binding_ids.sort();
-        if ids != binding_ids {
+        if binding_ids.windows(2).any(|pair| pair[0] == pair[1])
+            || binding_ids.iter().any(|id| ids.binary_search(id).is_err())
+        {
             return Err(InstanceTableError::InvalidManifest);
         }
         let key = InstanceKey {
