@@ -64,6 +64,32 @@ pub struct BacnetOwnerReadbackProof {
  readback_sequence: u64,
  observed_at_ns: u64,
 }
+/// Proof that Host aborted a command before any Worker dispatch was attempted.
+/// The constructor is crate-private and is called only on the pre-dispatch rollback path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreDispatchOwnerReleaseProof {
+ point_id: String,
+ command_id: String,
+ worker_id: String,
+ generation: u64,
+ fencing_epoch: u64,
+ reservation_sequence: u64,
+}
+impl PreDispatchOwnerReleaseProof {
+ pub(crate) fn from_host_pre_dispatch_abort(
+  point_id: String, command_id: String, worker_id: String,
+  generation: u64, fencing_epoch: u64, reservation_sequence: u64,
+ ) -> Result<Self, AuthorityError> {
+  if !CommandAuthorityStore::valid(&point_id)
+   || !CommandAuthorityStore::valid(&command_id)
+   || !CommandAuthorityStore::valid(&worker_id)
+   || generation == 0 || fencing_epoch == 0 || reservation_sequence == 0 {
+   return Err(AuthorityError::InvalidOwner);
+  }
+  Ok(Self { point_id, command_id, worker_id, generation, fencing_epoch, reservation_sequence })
+ }
+}
+
 impl BacnetOwnerReadbackProof {
  /// Construct only inside the trusted Station/Worker verification path after
  /// validating the authenticated Worker response and independent ReadProperty.
@@ -250,6 +276,21 @@ impl CommandAuthorityStore{
  pub fn release_owner<F>(&mut self,_point:&str,_command:&str,_audit:F)->Result<(),AuthorityError>
  where F:FnOnce(&PointCommandOwner)->Result<(),()> {
   Err(AuthorityError::Fenced)
+ }
+ /// Release an owner when the trusted Host proves the command never reached Worker dispatch.
+ pub(crate) fn release_owner_before_dispatch<F>(
+  &mut self, proof:PreDispatchOwnerReleaseProof, audit:F,
+ ) -> Result<(),AuthorityError>
+ where F:FnOnce(&PointCommandOwner,&PreDispatchOwnerReleaseProof)->Result<(),()> {
+  if proof.generation!=self.generation || proof.fencing_epoch!=self.epoch {
+   return Err(AuthorityError::Fenced);
+  }
+  let owner=self.owners.get(&proof.point_id)
+   .filter(|owner| owner.command_id==proof.command_id
+    && owner.generation==proof.generation && owner.fencing_epoch==proof.fencing_epoch)
+   .cloned().ok_or(AuthorityError::OwnerConflict)?;
+  audit(&owner,&proof).map_err(|_|AuthorityError::AuditRejected)?;
+  self.append(Event::Release{point:proof.point_id,command:proof.command_id})
  }
  /// Retire an owner only after an authenticated Worker readback proves NULL
  /// in the exact BACnet Priority_Array slot under the current Station fence.
