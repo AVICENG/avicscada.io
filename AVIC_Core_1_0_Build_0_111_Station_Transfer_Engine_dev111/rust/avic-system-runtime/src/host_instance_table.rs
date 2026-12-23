@@ -117,11 +117,25 @@ pub struct ActiveRuntimeSession {
 }
 
 impl ActiveRuntimeSession {
-    pub fn worker_id(&self) -> &str { &self.worker_id }
-    pub fn station_id(&self) -> &str { &self.station_id }
-    pub fn driver_instance_id(&self) -> &str { &self.driver_instance_id }
-    pub fn artifact_id(&self) -> &str { &self.artifact_id }
-    pub fn lease_id(&self) -> &str { &self.lease_id }
+    pub fn worker_id(&self) -> &str {
+        &self.worker_id
+    }
+
+    pub fn station_id(&self) -> &str {
+        &self.station_id
+    }
+
+    pub fn driver_instance_id(&self) -> &str {
+        &self.driver_instance_id
+    }
+
+    pub fn artifact_id(&self) -> &str {
+        &self.artifact_id
+    }
+
+    pub fn lease_id(&self) -> &str {
+        &self.lease_id
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -532,13 +546,6 @@ impl HostInstanceTable {
             || session.process_identity.validate().is_err()
             || session.data_plane_descriptor.as_object().is_none()
         {
-            return Err(InstanceTableError::InvalidSessionIdentity);
-        }
-        let expected_artifact_id = record
-            .provisioned_manifest
-            .as_ref()
-            .map(|manifest| manifest.verified_identity.artifact_id.as_str());
-        if expected_artifact_id != Some(session.artifact_id.as_str()) {
             return Err(InstanceTableError::InvalidSessionIdentity);
         }
         record.active_session = Some(session);

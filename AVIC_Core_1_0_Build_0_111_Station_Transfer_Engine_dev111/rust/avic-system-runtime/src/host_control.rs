@@ -1598,7 +1598,7 @@ impl StagedStartDriverInstance {
             .runtime_client
             .monotonic_now_ms()
             .map_err(|_| "driver_instance_runtime_clock_unavailable")?;
-        if !binding.lease_is_live(now_monotonic_ms) {
+        if !binding.lease_is_live_at(now_monotonic_ms) {
             return Err("driver_instance_active_runtime_lease_expired");
         }
 
