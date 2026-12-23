@@ -3481,7 +3481,7 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         rows = read_object_values_rpm_group(poll_entry, items, 0u,
             (unsigned)count, (unsigned)timeout_value, 3);
         if (!rows) {
-            json_t *failure = json_pack("{s:s,s:i,s:i,s:i,s:i,s:i}",
+            json_t *failure = json_pack("{s:s,s:i,s:i,s:i,s:i,s:i,s:i}",
                 "code", rpm_last_state == -4 ? "BACNET_REJECT" :
                     (rpm_last_state == -2 ? "BACNET_ERROR" :
                     (rpm_last_state == -3 ? "BACNET_ABORT" : "RPM_BATCH_FAILED")),
@@ -3489,7 +3489,8 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
                 "error_class", (int)rpm_last_error_class,
                 "error_code", (int)rpm_last_error_code,
                 "abort_reason", (int)rpm_last_abort_reason,
-                "protocol_state", rpm_last_state);
+                "protocol_state", rpm_last_state,
+                "remote_max_apdu", (int)entry->max_apdu);
             *kind = "poll_batch_error";
             return failure ? failure : error_payload("RPM_BATCH_FAILED",
                 "ReadPropertyMultiple did not return a valid PollList response");
@@ -3585,11 +3586,12 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
     }
     if (rows) json_decref(rows);
 
-    json_t *result = json_pack("{s:i,s:I,s:b,s:o}",
+    json_t *result = json_pack("{s:i,s:I,s:b,s:o,s:i}",
         "device_instance", (int)device_value,
         "item_count", (json_int_t)count,
         "used_rpm", use_rpm,
-        "items", results);
+        "items", results,
+        "remote_max_apdu", (int)entry->max_apdu);
     if (!result) {
         json_decref(results);
         *kind = "poll_batch_error";
