@@ -782,6 +782,13 @@ impl StationRuntime {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
         let existing_events = self.point_publications.clone();
+        if existing_events.front().is_some_and(|first| {
+            first.event_id > self.point_publication_start_cursor.saturating_add(1)
+        }) {
+            // The volatile ring already overflowed before the durable journal
+            // was attached. Do not initialize a WAL that would hide that gap.
+            return Err(RuntimeCommandLedgerError::NotConfigured);
+        }
         let (mut store, recovered) = PointPublicationJournalStore::open(&path, &self.station_id)
             .map_err(|_| RuntimeCommandLedgerError::NotConfigured)?;
         let recovered_last = store.last_event_id();
