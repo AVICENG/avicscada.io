@@ -414,6 +414,56 @@ mod tests {
     }
 
     #[test]
+    fn authenticated_bacnet_poll_timing_dispatches_through_station_owner() {
+        let mut runtime = crate::station_runtime::StationRuntime::new("station-poll-rpc-test", 4)
+            .unwrap();
+        runtime.start().unwrap();
+        let service = crate::station_control_service::StationRuntimeControlService::start(
+            runtime,
+            crate::station_control_service::StationMonotonicClock::new(),
+        )
+        .unwrap();
+        let context = SessionContext {
+            station_id: "station-poll-rpc-test".to_owned(),
+            worker_id: "worker-1".to_owned(),
+            driver_instance_id: "driver-1".to_owned(),
+            artifact_id: "artifact-1".to_owned(),
+            generation: 4,
+            epoch: 2,
+            session_id: "session-1".to_owned(),
+            lease_id: "lease-1".to_owned(),
+            control_revision: 1,
+            protocol_version: 1,
+        };
+        let request = StationControlRpcRequest {
+            version: STATION_CONTROL_RPC_VERSION,
+            request_id: [0x35; ID_BYTES],
+            sequence: 1,
+            deadline_monotonic_ns: 2_000_000_000,
+            station_id: context.station_id.clone(),
+            generation: context.generation,
+            epoch: context.epoch,
+            operation: StationControlRpcOperation::RecordBacnetPollDuration,
+            body: serde_json::to_vec(&StationControlRecordPollDuration {
+                frequency: "fast".to_owned(),
+                duration_ms: 125,
+            })
+            .unwrap(),
+        };
+        let response = dispatch_authenticated_read_only(
+            &service.client(),
+            &context,
+            &request,
+            1_000_000_000,
+        )
+        .unwrap();
+        assert_eq!(response.status, StationControlRpcStatus::Ok);
+        assert_eq!(response.request_id, request.request_id);
+        assert!(response.body.is_empty());
+        service.shutdown().unwrap();
+    }
+
+    #[test]
     fn authenticated_runtime_identity_rejects_wrong_epoch_before_owner_dispatch() {
         let mut runtime = crate::station_runtime::StationRuntime::new("station-rpc-fence-test", 4)
             .unwrap();
