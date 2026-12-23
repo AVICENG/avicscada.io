@@ -129,7 +129,10 @@ impl StationPointCommandSnapshot {
             && u32::try_from(object_type).ok() == Some(self.proxy.object_type)
             && u32::try_from(object_instance).ok() == Some(self.proxy.object_instance)
             && u32::try_from(property_id).ok() == Some(self.proxy.property_id)
-            && u8::try_from(priority).ok() == Some(self.proxy.write_priority)
+            // Niagara carries the active command priority in the write
+            // context; it is not a fixed ProxyExt address field. The caller
+            // must separately prove that the Station lease allows this slot.
+            && (1..=16).contains(&priority)
             // Host WriteProperty currently has no array-index field. Refuse
             // array-bound ProxyExts until the command DTO carries it end-to-end.
             && self.proxy.array_index.is_none()
@@ -3426,9 +3429,12 @@ mod tests {
             },
         };
         assert!(snapshot.matches_bacnet_target(1001, 1, 1, 85, 16));
+        // Active write priority is carried by the Niagara write context and
+        // is authorized by the Station lease, not frozen to ProxyExt default.
+        assert!(snapshot.matches_bacnet_target(1001, 1, 1, 85, 8));
+        assert!(!snapshot.matches_bacnet_target(1001, 1, 1, 85, 17));
         assert!(!snapshot.matches_bacnet_target(1002, 1, 1, 85, 16));
         assert!(!snapshot.matches_bacnet_target(1001, 1, 2, 85, 16));
-        assert!(!snapshot.matches_bacnet_target(1001, 1, 1, 85, 8));
         let mut array_proxy = snapshot;
         array_proxy.proxy.array_index = Some(1);
         assert!(!array_proxy.matches_bacnet_target(1001, 1, 1, 85, 16));
