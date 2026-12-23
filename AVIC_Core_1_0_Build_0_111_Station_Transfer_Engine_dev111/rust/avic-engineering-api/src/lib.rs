@@ -6307,8 +6307,14 @@ mod tests {
             assert!(writer.append(record).unwrap());
             assert_eq!(writer.last_publication_event_id(), 500);
         }
+        {
+            let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+            file.write_all(b"{torn-tail").unwrap();
+            file.sync_all().unwrap();
+        }
         let writer = StationHistorySampleWriter::open(&path, identity).unwrap();
         assert_eq!(writer.last_publication_event_id(), 500);
+        assert!(std::fs::read(&path).unwrap().ends_with(b"\\n"));
     }
 
     #[test]
