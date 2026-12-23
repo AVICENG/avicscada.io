@@ -1069,8 +1069,7 @@ impl TransactionalEngineeringStore {
         // generation-CAS transaction as the BACnet Server projection and audit.
         // Keep the full descriptor losslessly: it carries recipient masks,
         // event parameters, monitored Property_Reference and history bindings.
-        if event.object.object_type ==  15 {
-            let key = format!("15:{}", event.object.instance);
+        if event.object.object_type == 15 {
             let previous = previous_projection.as_ref().and_then(|projection| {
                 projection.notification_classes.descriptors.get(&event.object.instance)
             });
@@ -1155,7 +1154,6 @@ impl TransactionalEngineeringStore {
                     }
                 }
             }
-            let _ = key;
         }
 
         if event.object.object_type == 9 {
