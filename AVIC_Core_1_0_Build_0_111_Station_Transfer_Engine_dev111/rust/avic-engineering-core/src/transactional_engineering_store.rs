@@ -1064,6 +1064,271 @@ impl TransactionalEngineeringStore {
                 }
             }
         }
+        // Project Niagara's Event Enrollment, Notification Class and Trend Log
+        // Creator results into the canonical Station Manager model in the same
+        // generation-CAS transaction as the BACnet Server projection and audit.
+        // Keep the full descriptor losslessly: it carries recipient masks,
+        // event parameters, monitored Property_Reference and history bindings.
+        if event.object.object_type ==  15 {
+            let key = format!("15:{}", event.object.instance);
+            let previous = previous_projection.as_ref().and_then(|projection| {
+                projection.notification_classes.descriptors.get(&event.object.instance)
+            });
+            let next = candidate.notification_classes.descriptors.get(&event.object.instance);
+            match event.operation {
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create => {
+                    let descriptor = next.ok_or_else(|| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "NotificationClass Create has no typed Creator descriptor".into(),
+                        )
+                    })?;
+                    if descriptor.component.station_id != station_id
+                        || descriptor.component.generation != expected_station_generation
+                    {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "NotificationClass component binding Station or generation is stale".into(),
+                        ));
+                    }
+                    let payload = serde_json::to_value(descriptor).map_err(|error| {
+                        EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                    })?;
+                    let station = snapshot.stations.iter_mut()
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
+                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
+                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "NotificationClass owner Station disappeared during projection".into()
+                        ))?;
+                    if station.bacnet_notification_classes.iter().any(|item| {
+                        item.id == descriptor.component.component_id
+                            || (item.device_instance == candidate.device_instance
+                                && item.object_instance == event.object.instance)
+                            || item.name == descriptor.object_name
+                    }) {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "NotificationClass already exists in canonical Station model".into(),
+                        ));
+                    }
+                    station.bacnet_notification_classes.push(
+                        crate::station_model::BacnetNotificationClass {
+                            id: descriptor.component.component_id.clone(),
+                            origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
+                            name: descriptor.object_name.clone(),
+                            revision: descriptor.revision,
+                            driver_id: server_driver_id.clone(),
+                            device_id: server_device_id.clone(),
+                            device_instance: candidate.device_instance,
+                            object_instance: event.object.instance,
+                            descriptor: payload,
+                        }
+                    );
+                }
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete => {
+                    let descriptor = previous.ok_or_else(|| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "NotificationClass Delete has no committed Creator descriptor".into(),
+                        )
+                    })?;
+                    let station = snapshot.stations.iter_mut()
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
+                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
+                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "NotificationClass owner Station disappeared during deletion".into()
+                        ))?;
+                    if station.bacnet_event_enrollments.iter().any(|item| {
+                        item.device_instance == candidate.device_instance
+                            && item.notification_class_instance == event.object.instance
+                    }) {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "NotificationClass is still referenced by a Station Event Enrollment".into(),
+                        ));
+                    }
+                    let before = station.bacnet_notification_classes.len();
+                    station.bacnet_notification_classes.retain(|item| {
+                        item.id != descriptor.component.component_id
+                            && !(item.device_instance == candidate.device_instance
+                                && item.object_instance == event.object.instance)
+                    });
+                    if station.bacnet_notification_classes.len() == before {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "NotificationClass Creator component is missing from canonical Station model".into(),
+                        ));
+                    }
+                }
+            }
+            let _ = key;
+        }
+
+        if event.object.object_type == 9 {
+            let previous = previous_projection.as_ref().and_then(|projection| {
+                projection.event_enrollments.descriptors.get(&event.object.instance)
+            });
+            let next = candidate.event_enrollments.descriptors.get(&event.object.instance);
+            match event.operation {
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create => {
+                    let descriptor = next.ok_or_else(|| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "EventEnrollment Create has no typed Creator descriptor".into(),
+                        )
+                    })?;
+                    if descriptor.component.station_id != station_id
+                        || descriptor.component.generation != expected_station_generation
+                    {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "EventEnrollment component binding Station or generation is stale".into(),
+                        ));
+                    }
+                    if !snapshot.stations.iter().flat_map(|document| document.stations.iter())
+                        .find(|station| station.id == station_id)
+                        .is_some_and(|station| station.bacnet_notification_classes.iter().any(|class| {
+                            class.device_instance == candidate.device_instance
+                                && class.object_instance == descriptor.notification_class.instance
+                        }))
+                    {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "EventEnrollment NotificationClass reference is not present in canonical Station".into(),
+                        ));
+                    }
+                    let payload = serde_json::to_value(descriptor).map_err(|error| {
+                        EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                    })?;
+                    let station = snapshot.stations.iter_mut()
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
+                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
+                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "EventEnrollment owner Station disappeared during projection".into()
+                        ))?;
+                    if station.bacnet_event_enrollments.iter().any(|item| {
+                        item.id == descriptor.component.component_id
+                            || (item.device_instance == candidate.device_instance
+                                && item.object_instance == event.object.instance)
+                            || item.name == descriptor.object_name
+                    }) {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "EventEnrollment already exists in canonical Station model".into(),
+                        ));
+                    }
+                    station.bacnet_event_enrollments.push(
+                        crate::station_model::BacnetEventEnrollment {
+                            id: descriptor.component.component_id.clone(),
+                            origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
+                            name: descriptor.object_name.clone(),
+                            revision: descriptor.revision,
+                            driver_id: server_driver_id.clone(),
+                            device_id: server_device_id.clone(),
+                            device_instance: candidate.device_instance,
+                            object_instance: event.object.instance,
+                            notification_class_instance: descriptor.notification_class.instance,
+                            descriptor: payload,
+                        }
+                    );
+                }
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete => {
+                    let descriptor = previous.ok_or_else(|| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "EventEnrollment Delete has no committed Creator descriptor".into(),
+                        )
+                    })?;
+                    let station = snapshot.stations.iter_mut()
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
+                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
+                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "EventEnrollment owner Station disappeared during deletion".into()
+                        ))?;
+                    let before = station.bacnet_event_enrollments.len();
+                    station.bacnet_event_enrollments.retain(|item| {
+                        item.id != descriptor.component.component_id
+                            && !(item.device_instance == candidate.device_instance
+                                && item.object_instance == event.object.instance)
+                    });
+                    if station.bacnet_event_enrollments.len() == before {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "EventEnrollment Creator component is missing from canonical Station model".into(),
+                        ));
+                    }
+                }
+            }
+        }
+
+        if event.object.object_type == 20 {
+            let key = format!("20:{}", event.object.instance);
+            let previous = previous_projection.as_ref().and_then(|projection| {
+                projection.history_exports.descriptors.get(&key)
+            });
+            let next = candidate.history_exports.descriptors.get(&key);
+            match event.operation {
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create => {
+                    let descriptor = next.ok_or_else(|| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "TrendLog Create has no typed Niagara Log Export descriptor".into(),
+                        )
+                    })?;
+                    if descriptor.log_kind != crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog
+                        || descriptor.histories.iter().any(|binding| {
+                            binding.station_id != station_id
+                                || binding.generation > expected_station_generation
+                        })
+                    {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "TrendLog must bind valid histories from the owning Station generation".into(),
+                        ));
+                    }
+                    let payload = serde_json::to_value(descriptor).map_err(|error| {
+                        EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+                    })?;
+                    let station = snapshot.stations.iter_mut()
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
+                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
+                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "TrendLog owner Station disappeared during projection".into()
+                        ))?;
+                    if station.bacnet_trend_logs.iter().any(|item| {
+                        (item.device_instance == candidate.device_instance
+                            && item.object_instance == event.object.instance)
+                            || item.name == descriptor.object_name
+                    }) {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "TrendLog already exists in canonical Station model".into(),
+                        ));
+                    }
+                    station.bacnet_trend_logs.push(crate::station_model::BacnetTrendLog {
+                        id: descriptor.descriptor_slot_name(),
+                        origin: crate::station_model::BacnetServerObjectOrigin::StationExport,
+                        name: descriptor.object_name.clone(),
+                        revision: descriptor.property_revision,
+                        driver_id: server_driver_id.clone(),
+                        device_id: server_device_id.clone(),
+                        device_instance: candidate.device_instance,
+                        object_instance: event.object.instance,
+                        descriptor: payload,
+                    });
+                }
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Delete => {
+                    let descriptor = previous.ok_or_else(|| {
+                        EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "TrendLog Delete has no committed Niagara Log Export descriptor".into(),
+                        )
+                    })?;
+                    let station = snapshot.stations.iter_mut()
+                        .find(|document| document.stations.iter().any(|item| item.id == station_id))
+                        .and_then(|document| document.stations.iter_mut().find(|item| item.id == station_id))
+                        .ok_or_else(|| EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "TrendLog owner Station disappeared during deletion".into()
+                        ))?;
+                    let before = station.bacnet_trend_logs.len();
+                    station.bacnet_trend_logs.retain(|item| {
+                        item.id != descriptor.descriptor_slot_name()
+                            && !(item.device_instance == candidate.device_instance
+                                && item.object_instance == event.object.instance)
+                    });
+                    if station.bacnet_trend_logs.len() == before {
+                        return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                            "TrendLog Creator component is missing from canonical Station model".into(),
+                        ));
+                    }
+                }
+            }
+        }
+
         // Niagara's export manager publishes Station components, not arbitrary
         // peer-supplied names. Resolve every exported point binding against the
         // owning Station before the projection can become durable.
