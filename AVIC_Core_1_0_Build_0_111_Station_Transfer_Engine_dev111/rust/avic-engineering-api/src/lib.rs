@@ -60,10 +60,14 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io,
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
     sync::{Arc, RwLock},
     time::Duration,
 };
+use fs2::FileExt;
+use sha2::{Digest, Sha256};
 use tokio::{sync::Semaphore, task, time};
 
 const MAX_QUERY_TEXT_BYTES: usize = 256;
@@ -3592,6 +3596,306 @@ async fn discover_bacnet_point_array_elements(
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
     }
+}
+
+const STATION_HISTORY_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+const STATION_HISTORY_MAX_FILE_BYTES: u64 = 512 * 1024 * 1024;
+const STATION_HISTORY_MAX_RECORD_BYTES: usize = 256 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StationHistorySampleRecord {
+    project_id: String,
+    application_id: String,
+    station_id: String,
+    history_id: String,
+    point_id: String,
+    station_generation: u64,
+    point_generation: u64,
+    point_sequence: u64,
+    quality: String,
+    value: serde_json::Value,
+    source_timestamp_ns: Option<u64>,
+    receive_timestamp_ns: u64,
+    server_timestamp_ns: u64,
+    source_id: String,
+    status_flags: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StationHistorySampleEnvelope {
+    record: StationHistorySampleRecord,
+    sha256: String,
+}
+
+struct StationHistorySampleWriter {
+    file: File,
+    identity: (String, String, String, String, String),
+    last_sample: Option<(u64, u64)>,
+    file_bytes: u64,
+}
+
+impl StationHistorySampleWriter {
+    fn open(
+        path: &Path,
+        identity: (String, String, String, String, String),
+    ) -> io::Result<Self> {
+        let parent = path.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "Station History path has no parent")
+        })?;
+        fs::create_dir_all(parent)?;
+        let parent_meta = fs::symlink_metadata(parent)?;
+        if !parent_meta.is_dir() || parent_meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station History directory must not be a symlink",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+            let _ = DirBuilderExt::mode;
+            if parent_meta.mode() & 0o077 != 0 {
+                fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station History archive must be a regular file",
+                ));
+            }
+        }
+        let mut options = OpenOptions::new();
+        options.create(true).read(true).write(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path)?;
+        file.lock_exclusive()?;
+        let file_bytes = file.metadata()?.len();
+        if file_bytes > STATION_HISTORY_MAX_FILE_BYTES {
+            let _ = FileExt::unlock(&file);
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History archive is too large"));
+        }
+        let mut contents = String::new();
+        file.seek(SeekFrom::Start(0))?;
+        file.read_to_string(&mut contents)?;
+        let mut last_sample = None;
+        for (index, line) in contents.lines().enumerate() {
+            let envelope: StationHistorySampleEnvelope = serde_json::from_str(line).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("corrupt Station History line {}", index + 1))
+            })?;
+            let encoded = serde_json::to_vec(&envelope.record).map_err(io::Error::other)?;
+            let digest = Sha256::digest(encoded);
+            let expected = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            if expected != envelope.sha256 {
+                let _ = FileExt::unlock(&file);
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History checksum mismatch"));
+            }
+            let record = &envelope.record;
+            if (
+                record.project_id.as_str(),
+                record.application_id.as_str(),
+                record.station_id.as_str(),
+                record.history_id.as_str(),
+                record.point_id.as_str(),
+            ) != (
+                identity.0.as_str(),
+                identity.1.as_str(),
+                identity.2.as_str(),
+                identity.3.as_str(),
+                identity.4.as_str(),
+            ) {
+                let _ = FileExt::unlock(&file);
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History archive identity mismatch"));
+            }
+            last_sample = Some((record.station_generation, record.point_sequence));
+        }
+        file.seek(SeekFrom::End(0))?;
+        Ok(Self { file, identity, last_sample, file_bytes })
+    }
+
+    fn append(&mut self, record: StationHistorySampleRecord) -> io::Result<bool> {
+        if (
+            record.project_id.as_str(),
+            record.application_id.as_str(),
+            record.station_id.as_str(),
+            record.history_id.as_str(),
+            record.point_id.as_str(),
+        ) != (
+            self.identity.0.as_str(),
+            self.identity.1.as_str(),
+            self.identity.2.as_str(),
+            self.identity.3.as_str(),
+            self.identity.4.as_str(),
+        ) || record.station_generation == 0
+            || record.point_generation != record.station_generation
+            || record.point_sequence == 0
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Station History sample identity"));
+        }
+        if let Some((generation, sequence)) = self.last_sample {
+            if record.station_generation < generation
+                || (record.station_generation == generation && record.point_sequence <= sequence)
+            {
+                return Ok(false);
+            }
+        }
+        let bytes = serde_json::to_vec(&record).map_err(io::Error::other)?;
+        if bytes.len() > STATION_HISTORY_MAX_RECORD_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History sample is too large"));
+        }
+        let digest = Sha256::digest(&bytes);
+        let envelope = StationHistorySampleEnvelope {
+            record: record.clone(),
+            sha256: digest.iter().map(|byte| format!("{byte:02x}")).collect(),
+        };
+        let mut line = serde_json::to_vec(&envelope).map_err(io::Error::other)?;
+        line.push(b'\n');
+        let next_size = self.file_bytes.checked_add(line.len() as u64)
+            .ok_or_else(|| io::Error::other("Station History archive size overflow"))?;
+        if next_size > STATION_HISTORY_MAX_FILE_BYTES {
+            return Err(io::Error::new(io::ErrorKind::StorageFull, "Station History archive limit reached"));
+        }
+        self.file.write_all(&line)?;
+        self.file.sync_all()?;
+        self.file_bytes = next_size;
+        self.last_sample = Some((record.station_generation, record.point_sequence));
+        Ok(true)
+    }
+}
+
+fn station_history_archive_path(
+    root: &Path,
+    key: &RuntimeStationKey,
+    history_id: &str,
+) -> PathBuf {
+    root.join("station-history").join(format!(
+        "{}-{}-{}-{}.points.jsonl",
+        history_archive_component(&key.project_id),
+        history_archive_component(&key.application_id),
+        history_archive_component(&key.station_id),
+        history_archive_component(history_id),
+    ))
+}
+
+fn start_station_history_collector(
+    state: ApiState,
+    store: TransactionalEngineeringStore,
+    key: RuntimeStationKey,
+    history_id: String,
+    archive_path: PathBuf,
+) {
+    tokio::spawn(async move {
+        let mut writer: Option<StationHistorySampleWriter> = None;
+        loop {
+            let station_id = key.station_id.clone();
+            let load_store = store.clone();
+            let manager = task::spawn_blocking(move || {
+                load_store.load_station_history_manager(&station_id)
+            }).await;
+            let manager = match manager {
+                Ok(Ok(manager)) => manager,
+                _ => {
+                    time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                    continue;
+                }
+            };
+            let Some(descriptor) = manager.histories().get(&history_id).cloned() else {
+                break;
+            };
+            if !descriptor.enabled {
+                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                continue;
+            }
+            if descriptor.generation != manager.generation {
+                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                continue;
+            }
+
+            let runtime_entry = state.runtimes.get(&key).ok().flatten();
+            let Some(runtime_entry) = runtime_entry else {
+                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                continue;
+            };
+            if runtime_entry.expected_generation.is_some_and(|generation| generation != descriptor.generation) {
+                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                continue;
+            }
+            let client = runtime_entry.client;
+            let point_id = descriptor.point_id.clone();
+            let snapshot = task::spawn_blocking(move || {
+                client.point_snapshots(vec![point_id], Duration::from_secs(2))
+            }).await;
+            let Ok(Ok(snapshot)) = snapshot else {
+                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                continue;
+            };
+            if snapshot.station_id != key.station_id
+                || snapshot.generation != descriptor.generation
+                || snapshot.runtime_state != StationRuntimeState::Running
+            {
+                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                continue;
+            }
+            let Some(point) = snapshot.points.into_iter().next().and_then(|entry| entry.value) else {
+                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                continue;
+            };
+            if point.generation != descriptor.generation || point.sequence == 0 {
+                time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                continue;
+            }
+            if writer.is_none() {
+                let identity = (
+                    key.project_id.clone(),
+                    key.application_id.clone(),
+                    key.station_id.clone(),
+                    history_id.clone(),
+                    descriptor.point_id.clone(),
+                );
+                match StationHistorySampleWriter::open(&archive_path, identity) {
+                    Ok(opened) => writer = Some(opened),
+                    Err(_) => {
+                        time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+                        continue;
+                    }
+                }
+            }
+            let quality = match point.quality {
+                PointQuality::Good => "good",
+                PointQuality::Uncertain => "uncertain",
+                PointQuality::Bad => "bad",
+                PointQuality::CommLost => "comm_lost",
+            };
+            let record = StationHistorySampleRecord {
+                project_id: key.project_id.clone(),
+                application_id: key.application_id.clone(),
+                station_id: key.station_id.clone(),
+                history_id: history_id.clone(),
+                point_id: descriptor.point_id,
+                station_generation: snapshot.generation,
+                point_generation: point.generation,
+                point_sequence: point.sequence,
+                quality: quality.to_owned(),
+                value: point.value,
+                source_timestamp_ns: point.source_timestamp_ns,
+                receive_timestamp_ns: point.receive_timestamp_ns,
+                server_timestamp_ns: point.server_timestamp_ns,
+                source_id: point.source_id,
+                status_flags: point.status_flags,
+            };
+            if writer.as_mut().is_some_and(|archive| archive.append(record).is_err()) {
+                writer = None;
+            }
+            time::sleep(STATION_HISTORY_SAMPLE_INTERVAL).await;
+        }
+    });
 }
 
 async fn create_station_history(
