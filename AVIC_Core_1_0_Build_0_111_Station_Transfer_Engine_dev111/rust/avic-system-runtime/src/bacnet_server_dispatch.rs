@@ -182,7 +182,7 @@ type ContextualObjectLifecycleCommitter = Box<
             &BacnetWritePrincipal,
             &BacnetServerDevice,
             &BacnetObjectLifecycleAuditEvent,
-        ) -> Result<(), String>
+        ) -> Result<BacnetServerDevice, String>
         + Send,
 >;
 type ObjectCreateAuthorizer =
@@ -612,8 +612,11 @@ impl BacnetServerRuntimeDispatcher {
                     candidate,
                     events,
                 )
-                .map(|_| ())
-                .map_err(|error| format!("bacnet_server_write_commit:{error:?}"))
+                .map_err(|error| format!("bacnet_server_write_commit:{error:?}"))?;
+            store
+                .load_bacnet_server_projection(&principal.station_id)
+                .map_err(|error| format!("bacnet_server_projection_refresh:{error:?}"))?
+                .ok_or_else(|| "bacnet_server_projection_missing_after_write_commit".to_owned())
         }));
         self
     }
@@ -2594,17 +2597,18 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         let Some(commit) = self.durable_point_write_commit.as_mut() else {
             return abort();
         };
-        if commit(
+        let committed_device = match commit(
             &pending.request,
             &pending.principal,
             &pending.candidate,
             &pending.events,
-        )
-        .is_err()
-        {
-            return abort();
-        }
-        self.device = pending.candidate;
+        ) {
+            Ok(device) => device,
+            Err(_) => return abort(),
+        };
+        // Refresh from the committed projection, not the pre-Host candidate:
+        // concurrent object/lifecycle updates are preserved by the store merge.
+        self.device = committed_device;
         response
     }
 
