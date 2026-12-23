@@ -414,7 +414,7 @@ impl PointPublicationJournalStore {
             if record.payload.event_id != event_id || checksum(&record.payload)? != record.checksum {
                 return Err(PointPublicationStoreError::Corrupt);
             }
-            temp.write_all(&line).and_then(|_| temp.write_all(b"\\n"))
+            temp.write_all(&line).and_then(|_| temp.write_all(b"\n"))
                 .map_err(|e| ioerr("compact_record", e))?;
             new_index.push((event_id, new_bytes, length));
             new_bytes = new_bytes.saturating_add(length as u64 + 1);
