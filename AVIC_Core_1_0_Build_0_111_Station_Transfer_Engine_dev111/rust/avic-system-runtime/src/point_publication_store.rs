@@ -75,6 +75,7 @@ fn sync_parent(path: &Path) -> Result<(), PointPublicationStoreError> {
 #[derive(Debug)]
 pub struct PointPublicationJournalStore {
     path: PathBuf,
+    station_id: String,
     file: File,
     last_event_id: u64,
     record_count: usize,
@@ -92,7 +93,7 @@ impl PointPublicationJournalStore {
         if !file.metadata().map_err(|e| ioerr("metadata", e))?.is_file() { return Err(PointPublicationStoreError::InvalidConfiguration); }
         FileExt::try_lock_exclusive(&file).map_err(|_| PointPublicationStoreError::LockUnavailable)?;
         #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; file.set_permissions(fs::Permissions::from_mode(0o600)).map_err(|e| ioerr("secure", e))?; }
-        let mut store = Self { path, file, last_event_id: 0, record_count: 0, valid_bytes: 0, index: Vec::new(), poisoned: false };
+        let mut store = Self { path, station_id: station_id.to_owned(), file, last_event_id: 0, record_count: 0, valid_bytes: 0, index: Vec::new(), poisoned: false };
         let recovered = store.recover()?;
         Ok((store, recovered))
     }
