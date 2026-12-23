@@ -221,7 +221,8 @@ mod tests {
             Err(StationRuntimeBootstrapError::EmptyManifestSet)
         );
         assert_eq!(
-            bootstrap(reference()).validate_reference_catalog(2, "install", "project", "station"),
+            bootstrap(reference())
+                .validate_reference_catalog(2, "install", "project", "station"),
             Err(StationRuntimeBootstrapError::ManifestCountMismatch)
         );
     }
@@ -231,7 +232,8 @@ mod tests {
         let mut entry = reference();
         entry.manifest_sha256 = "A".repeat(64);
         assert_eq!(
-            bootstrap(entry).validate_reference_catalog(1, "install", "project", "station"),
+            bootstrap(entry)
+                .validate_reference_catalog(1, "install", "project", "station"),
             Err(StationRuntimeBootstrapError::InvalidManifestDigest)
         );
     }
@@ -243,7 +245,8 @@ mod tests {
         let mut duplicate_driver = bootstrap(reference());
         duplicate_driver.manifests.push(entry.clone());
         assert_eq!(
-            duplicate_driver.validate_reference_catalog(2, "install", "project", "station"),
+            duplicate_driver
+                .validate_reference_catalog(2, "install", "project", "station"),
             Err(StationRuntimeBootstrapError::DuplicateDriverInstance)
         );
 
@@ -252,7 +255,8 @@ mod tests {
         let mut duplicate_worker = bootstrap(reference());
         duplicate_worker.manifests.push(second);
         assert_eq!(
-            duplicate_worker.validate_reference_catalog(2, "install", "project", "station"),
+            duplicate_worker
+                .validate_reference_catalog(2, "install", "project", "station"),
             Err(StationRuntimeBootstrapError::DuplicateWorker)
         );
     }
