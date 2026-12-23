@@ -1684,7 +1684,11 @@ impl StationRuntime {
             &crate::station_control_rpc::StationControlRpcRequest,
             &crate::session_auth::SessionContext,
             u64,
-        ) -> Option<(crate::station_control_rpc::StationControlRpcStatus, Option<String>, Vec<u8>)>,
+        ) -> Option<(
+            crate::station_control_rpc::StationControlRpcStatus,
+            Option<String>,
+            Vec<u8>,
+        )>,
     {
         if response_ttl_ns == 0 {
             return Err(RuntimeControlError::InvalidPayload);
@@ -2043,8 +2047,12 @@ impl StationRuntime {
         ) -> crate::bacnet_server_rpc::BacnetServerRpcResponse,
     {
         self.apply_supervisor_control_frame_with_reply_and_dispatchers(
-            session_id, frame, now_monotonic_ms, response_ttl_ns,
-            dispatch_bacnet_server_rpc, |_runtime, _request, _context, _now| None,
+            session_id,
+            frame,
+            now_monotonic_ms,
+            response_ttl_ns,
+            dispatch_bacnet_server_rpc,
+            |_runtime, _request, _context, _now| None,
         )
     }
 
@@ -2077,8 +2085,12 @@ impl StationRuntime {
             .checked_mul(1_000_000)
             .ok_or(RuntimeControlError::MonotonicOverflow)?;
         let response = self.encode_supervisor_control_reply(
-            session_id, frame, now_monotonic_ns, response_ttl_ns,
-            &mut dispatch_bacnet_server_rpc, &mut dispatch_station_rpc,
+            session_id,
+            frame,
+            now_monotonic_ns,
+            response_ttl_ns,
+            &mut dispatch_bacnet_server_rpc,
+            &mut dispatch_station_rpc,
         )?;
         Ok((outcome, response))
     }
