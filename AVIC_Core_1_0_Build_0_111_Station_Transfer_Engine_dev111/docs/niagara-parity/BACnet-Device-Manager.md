@@ -257,3 +257,19 @@ Source: `bacnet-rt.jar: com.tridium.bacnet.job.BWhoHasJob` and `BWhoHasConfig`.
 - The listener is unregistered after collection.
 
 For AVIC this should be a separate read-only diagnostic job with a bounded response window and explicit result provenance (network, source address, device/object identity).
+
+## 12. AVIC Device Manager typed job contracts — 2026-12-23
+
+The canonical Rust manager contract now models the three Niagara jobs as distinct operations:
+- ChangeDeviceIds
+- TimeSynchronize
+- WhoHas
+
+Typed request contracts and validation were added:
+- Change Device ID validates the whole batch before any network work: non-empty, equal current/new list lengths, BACnet device-instance bounds, and unique target IDs.
+- Who-Has requires exactly one selector (Object Identifier or Object Name), validates an optional inclusive device-instance range, rejects control/blank/oversized names, and bounds the response collection window.
+- Time Synchronization requires an explicit mode (Local or Utc) and explicit recipient scope (LocalNetworkPorts or GlobalBroadcast). There is no implicit global broadcast default.
+
+**Important boundary:** these jobs are now represented and validated in Rust, and are listed in the Niagara Device Manager catalog. They deliberately return no Worker IPC kind yet. The C Worker does not currently expose the three complete job handlers with response correlation, listener lifecycle, collision checks and cleanup. The Engineering UI must not present them as executable until that transport path exists. This is a contract/validation increment, not a claim that the Niagara Device Manager commands are operational.
+
+The next implementation step is the C BACnet/IP Worker job lifecycle and versioned IPC for Who-Has first (read-only), followed by explicit-scope Time Synchronization, then the batch Change Device ID job with collision checks and remote-write/local-commit ordering.
