@@ -14,6 +14,7 @@ use crate::bacnet_server_rpc::{
     BACNET_SERVER_RPC_SCHEMA_VERSION,
 };
 use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
+use crate::command_authority::{AuthorityError, CommandAuthorityStore};
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_PROTOCOL_VERSION, MAX_CONTROL_FRAME_BYTES,
@@ -159,6 +160,7 @@ impl Default for StationMonotonicClock {
 }
 
 enum Command {
+    CommandAuthority { operation: Box<dyn FnOnce(&mut CommandAuthorityStore) + Send> },
     RegisterWorkerLane {
         approval: DriverAdmissionApproval,
         source_id: String,
@@ -1299,6 +1301,17 @@ impl StationRuntimeControlClient {
     /// Resolve the signed BACnet ProxyExt and live command contract in the
     /// same Station Runtime owner turn. The caller must supply trusted time,
     /// freshness policy and an interlock decision; no policy is inferred here.
+    pub(crate) fn with_command_authority<T, F>(&self, timeout: Duration, operation: F) -> Result<T, AuthorityError>
+    where T: Send + 'static, F: FnOnce(&mut CommandAuthorityStore) -> T + Send + 'static {
+        if timeout.is_zero() { return Err(AuthorityError::InvalidConfiguration); }
+        let (tx, rx) = mpsc::sync_channel(1);
+        let command = Command::CommandAuthority { operation: Box::new(move |store| { let _ = tx.send(operation(store)); }) };
+        { let accepting = self.accepting.lock().map_err(|_| AuthorityError::Poisoned)?;
+          if !*accepting { return Err(AuthorityError::Poisoned); }
+          self.sender.try_send(command).map_err(|_| AuthorityError::Poisoned)?; }
+        rx.recv_timeout(timeout).map_err(|_| AuthorityError::Poisoned)
+    }
+
     pub fn bacnet_point_command_snapshot(
         &self,
         point_id: impl Into<String>,
@@ -1714,7 +1727,7 @@ impl StationRuntimeControlService {
     /// Transfer exclusive mutable ownership of a started StationRuntime and
     /// its bounded WorkerIngressHub to one dedicated owner thread.
     pub fn start(runtime: StationRuntime, clock: StationMonotonicClock) -> io::Result<Self> {
-        Self::start_inner(runtime, clock, None, None)
+        Self::start_inner(runtime, clock, None, None, None)
     }
 
     /// Start with a Station-owned BACnet server dispatcher. The dispatcher is
@@ -1724,7 +1737,7 @@ impl StationRuntimeControlService {
         clock: StationMonotonicClock,
         dispatcher: Box<dyn BacnetServerRpcDispatcher>,
     ) -> io::Result<Self> {
-        Self::start_inner(runtime, clock, Some(dispatcher), None)
+        Self::start_inner(runtime, clock, Some(dispatcher), None, None)
     }
 
     /// Start with the Station-pinned signed admission catalog and no BACnet server dispatcher.
@@ -1734,7 +1747,12 @@ impl StationRuntimeControlService {
         clock: StationMonotonicClock,
         admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
     ) -> io::Result<Self> {
-        Self::start_inner(runtime, clock, None, Some(admission_authority))
+        Self::start_inner(runtime, clock, None, Some(admission_authority), None)
+    }
+
+    /// Start with a durable command authority journal owned by the Station queue.
+    pub fn start_with_command_authority(runtime: StationRuntime, clock: StationMonotonicClock, store: CommandAuthorityStore) -> io::Result<Self> {
+        Self::start_inner(runtime, clock, None, None, Some(store))
     }
 
     /// Production startup with the Station-pinned signed driver release catalog.
@@ -1745,7 +1763,7 @@ impl StationRuntimeControlService {
         dispatcher: Box<dyn BacnetServerRpcDispatcher>,
         admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
     ) -> io::Result<Self> {
-        Self::start_inner(runtime, clock, Some(dispatcher), Some(admission_authority))
+        Self::start_inner(runtime, clock, Some(dispatcher), Some(admission_authority), None)
     }
 
     fn start_inner(
@@ -1753,6 +1771,7 @@ impl StationRuntimeControlService {
         clock: StationMonotonicClock,
         dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
         admission_authority: Option<crate::driver_admission::SignedDriverAdmissionAuthority>,
+        command_authority: Option<CommandAuthorityStore>,
     ) -> io::Result<Self> {
         if runtime.state() != StationRuntimeState::Running {
             return Err(io::Error::new(
@@ -1779,6 +1798,7 @@ impl StationRuntimeControlService {
                     thread_pending_bacnet_polls,
                     dispatcher,
                     admission_authority,
+                    command_authority,
                 )
             })?;
         Ok(Self {
@@ -1870,6 +1890,7 @@ fn run_owner(
     pending_bacnet_polls: PendingBacnetPollQueue,
     mut bacnet_server_dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
     admission_authority: Option<crate::driver_admission::SignedDriverAdmissionAuthority>,
+    mut command_authority: Option<CommandAuthorityStore>,
 ) {
     loop {
         let wait = runtime
@@ -1893,6 +1914,9 @@ fn run_owner(
             Err(RecvTimeoutError::Disconnected) => break,
         };
         match command {
+            Command::CommandAuthority { operation } => {
+                if let Some(store) = command_authority.as_mut() { operation(store); }
+            }
             Command::RegisterWorkerLane {
                 approval,
                 source_id,
