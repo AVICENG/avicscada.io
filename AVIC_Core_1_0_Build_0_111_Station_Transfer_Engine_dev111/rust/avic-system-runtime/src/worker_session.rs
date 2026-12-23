@@ -12,8 +12,8 @@ pub struct SequenceGap {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SequenceAcceptance {
     pub gap: Option<SequenceGap>,
-    /// Exact retry of the most recently accepted telemetry frame.
-    /// The caller must ACK it without enqueueing the payload a second time.
+    /// Exact retry of the most recently accepted telemetry or application RPC frame.
+    /// The caller must replay its response without applying the operation twice.
     pub duplicate: bool,
 }
 
