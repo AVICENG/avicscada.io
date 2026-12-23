@@ -67,6 +67,30 @@ pub struct HostControlClient {
     sender: SyncSender<Command>,
 }
 
+/// One accepted Host request whose result can be awaited by a non-owner thread.
+/// Holding this value never blocks the Station owner or the Host submitter.
+pub struct HostControlPendingRequest {
+    receiver: Receiver<Result<Vec<u8>, HostControlError>>,
+}
+
+impl HostControlPendingRequest {
+    pub fn wait(self, timeout: Duration) -> io::Result<Vec<u8>> {
+        self.receiver
+            .recv_timeout(timeout)
+            .map_err(|error| match error {
+                mpsc::RecvTimeoutError::Timeout => io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Host Control response deadline exceeded",
+                ),
+                mpsc::RecvTimeoutError::Disconnected => io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "Host Control dispatcher stopped",
+                ),
+            })?
+            .map_err(|error| io::Error::other(format!("{error:?}")))
+    }
+}
+
 /// Request/response contract shared by in-process and authenticated local IPC
 /// clients. Callers must bound the request with a deadline.
 pub trait HostControlRequestClient: Send + Sync {
@@ -97,6 +121,17 @@ impl HostControlRequestClient for HostControlClient {
 impl HostControlClient {
     /// Submit one bounded JSON request without waiting for queue capacity.
     /// The caller receives a one-shot response channel on success.
+    /// Accept one bounded request and return a one-shot completion handle.
+    /// This is the preferred API when the caller must release an owner thread
+    /// before Host execution can call back into that owner.
+    pub fn submit_pending(
+        &self,
+        body: Vec<u8>,
+    ) -> Result<HostControlPendingRequest, HostControlSubmitError> {
+        self.submit(body)
+            .map(|receiver| HostControlPendingRequest { receiver })
+    }
+
     pub fn submit(
         &self,
         body: Vec<u8>,
@@ -1141,6 +1176,18 @@ mod tests {
         let result =
             HostControlRuntime::start(|| Err(std::io::Error::other("test initialization failure")));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn pending_submission_returns_before_host_response_and_can_be_awaited() {
+        let runtime = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
+        let pending = runtime.client()
+            .submit_pending(request("ping", json!({})))
+            .unwrap();
+        let bytes = pending.wait(Duration::from_secs(2)).unwrap();
+        let response: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(response["ok"], true);
+        runtime.shutdown().unwrap();
     }
 
     #[test]
