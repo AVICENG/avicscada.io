@@ -217,6 +217,13 @@ enum Command {
         point_id: String,
         response: SyncSender<Option<PointValue>>,
     },
+    BacnetPointCommandSnapshot {
+        point_id: String,
+        now_ns: u64,
+        max_age_ns: u64,
+        interlocks_permissive: bool,
+        response: SyncSender<Option<crate::station_runtime::StationPointCommandSnapshot>>,
+    },
     PointSnapshots {
         point_ids: Vec<String>,
         response: SyncSender<StationPointSnapshotBatch>,
@@ -1252,6 +1259,38 @@ impl StationRuntimeControlClient {
         response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
     }
 
+    /// Resolve the signed BACnet ProxyExt and live command contract in the
+    /// same Station Runtime owner turn. The caller must supply trusted time,
+    /// freshness policy and an interlock decision; no policy is inferred here.
+    pub fn bacnet_point_command_snapshot(
+        &self,
+        point_id: impl Into<String>,
+        now_ns: u64,
+        max_age_ns: u64,
+        interlocks_permissive: bool,
+        timeout: Duration,
+    ) -> Result<Option<crate::station_runtime::StationPointCommandSnapshot>, StationDataPlaneError> {
+        let point_id = point_id.into();
+        if point_id.trim().is_empty()
+            || point_id.len() > MAX_POINT_SNAPSHOT_ID_BYTES
+            || point_id.bytes().any(|byte| byte.is_ascii_control())
+            || now_ns == 0
+            || max_age_ns == 0
+            || timeout.is_zero()
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::BacnetPointCommandSnapshot {
+            point_id,
+            now_ns,
+            max_age_ns,
+            interlocks_permissive,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
+    }
+
     /// Read an explicit bounded set of canonical Points in one owner-queue
     /// operation. The returned values share one Station/Generation snapshot.
     pub fn point_snapshots(
@@ -1970,6 +2009,21 @@ fn run_owner(
             }
             Command::PointSnapshot { point_id, response } => {
                 let _ = response.send(runtime.point_snapshot(&point_id));
+            }
+            Command::BacnetPointCommandSnapshot {
+                point_id,
+                now_ns,
+                max_age_ns,
+                interlocks_permissive,
+                response,
+            } => {
+                let snapshot = runtime.bacnet_point_command_snapshot(
+                    &point_id,
+                    now_ns,
+                    max_age_ns,
+                    interlocks_permissive,
+                );
+                let _ = response.send(snapshot);
             }
             Command::QueueBacnetPollNow { list, response } => {
                 let result = runtime.queue_bacnet_poll_now(list);
