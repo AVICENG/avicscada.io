@@ -1684,7 +1684,6 @@ impl TransactionalEngineeringStore {
         peer_id: &str,
         candidate: &BacnetServerDevice,
         events: &[BacnetWriteAuditEvent],
-        registry: &BlockTypeRegistry,
     ) -> Result<TransactionManifest, EngineeringSnapshotStoreError> {
         if request_id.trim().is_empty()
             || request_id.len() > 60
@@ -1741,17 +1740,28 @@ impl TransactionalEngineeringStore {
             });
         }
 
-        let snapshot = decode_snapshot(&current, registry)?;
-        let canonical_station = snapshot
-            .stations
-            .iter()
-            .flat_map(|document| document.stations.iter())
-            .find(|station| station.id == station_id)
-            .ok_or_else(|| {
-                EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "BACnet Server write Station does not exist".into(),
-                )
+        let mut canonical_station = None;
+        for (resource_id, resource) in &current.resources {
+            if !resource_id.starts_with("station.") {
+                continue;
+            }
+            let document = decode_station_document(&resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::Station(format!("{error:?}"))
             })?;
+            if let Some(station) = document.stations.iter().find(|station| station.id == station_id) {
+                if canonical_station.is_some() {
+                    return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                        "BACnet Server write Station identity is ambiguous".into(),
+                    ));
+                }
+                canonical_station = Some(station.clone());
+            }
+        }
+        let canonical_station = canonical_station.ok_or_else(|| {
+            EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet Server write Station does not exist".into(),
+            )
+        })?;
         if !canonical_station.points.iter().any(|point| point.id == event.point_id) {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "BACnet Server write Point binding is not in the canonical Station".into(),
