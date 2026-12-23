@@ -6572,6 +6572,8 @@ mod tests {
         }
         let writer = StationHistorySampleWriter::open(&path, identity).unwrap();
         assert_eq!(writer.last_publication_event_id(), 501);
+        // Windows denies a second read while the exclusive writer handle is live.
+        drop(writer);
         assert!(std::fs::read(&path).unwrap().ends_with(b"\n"));
     }
 
