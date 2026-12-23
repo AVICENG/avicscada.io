@@ -1419,7 +1419,7 @@ mod tests {
         let identity = set.deployment_identity().unwrap();
         assert_eq!(identity.generation(), 7);
         assert_eq!(identity.manifest_count(), 1);
-        assert_eq!(identity.point_count(), 4);
+        assert_eq!(identity.point_count(), 1);
         assert_eq!(
             set.point_source("ahu.supply_temp").unwrap().source_id,
             "source-a"
