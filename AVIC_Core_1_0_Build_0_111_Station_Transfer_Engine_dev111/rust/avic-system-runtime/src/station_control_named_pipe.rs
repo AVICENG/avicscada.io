@@ -894,6 +894,7 @@ mod tests {
             generation: 8,
             epoch: 3,
             session_id: "session-windows-pipe".into(),
+            lease_id: "lease-windows-pipe".into(),
             control_revision: 1,
             protocol_version: 1,
         }
