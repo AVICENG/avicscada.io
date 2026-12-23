@@ -2854,7 +2854,9 @@ fn run_bacnet_point_write_command_once(
         .admission_authority
         .point_command_admission(&admission_request)
         .map_err(|_| "bacnet_point_command_admission_unavailable")?;
-    if admission.station_point.point_id != point_id
+    if admission.station_point.station_id != station_id
+        || admission.station_point.point_id != point_id
+        || admission.station_point.driver_id != driver_instance_id
         || admission.station_point.generation != record.prepared.artifact_generation
         || !admission.station_point.matches_bacnet_target(
             device_instance,
@@ -7652,9 +7654,13 @@ pub(crate) mod provisioning_fault_injection_tests {
                     owner: None,
                 },
                 station_point: StationPointCommandSnapshot {
+                    station_id: request.station_id.clone(),
                     point_id: request.point_id.clone(),
                     point_revision: 1,
                     generation: request.generation,
+                    network_id: "test-network".into(),
+                    driver_id: request.driver_instance_id.clone(),
+                    device_id: "test-device".into(),
                     proxy: avic_engineering_core::station_model::BacnetProxyExt {
                         device_instance: u32::try_from(request.device_instance)
                             .map_err(|_| "test device instance out of range")?,
