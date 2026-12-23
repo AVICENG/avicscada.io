@@ -11,13 +11,7 @@ use avic_engineering_core::station_model::{
 };
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum CommandPriority {
-    Schedule = 10,
-    Fbd = 20,
-    Operator = 30,
-    Safety = 40,
-}
+pub use crate::command_authority::CommandPriority;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CommandOperation {
