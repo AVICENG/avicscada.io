@@ -1,6 +1,6 @@
 import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
 const $ = (id) => document.getElementById(id);
-const state = { projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",bacnet_network:"⌁",bacnet_device_folder:"▤",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",calendar:"▦",notification_class:"♧",event_enrollment:"⚑",trend_log:"▥",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -20,12 +20,26 @@ function beginViewTransition() {
 }
 function isCurrentView(epoch) { return epoch === state.viewEpoch; }
 function isAbortError(error) { return error?.name === "AbortError"; }
+function authorizationHeaders(extra = {}) {
+  const headers = { "Accept":"application/json", ...extra };
+  if (state.accessToken) headers.Authorization = "Bearer " + state.accessToken;
+  return headers;
+}
+function requireLogin(message = "Требуется повторный вход.") {
+  state.accessToken = null;
+  $("login-form").hidden = false;
+  $("project-form").hidden = true;
+  $("tree-root").replaceChildren();
+  $("login-error").textContent = message;
+  setStatus(message, false);
+}
 async function getJson(path) {
-  const response = await fetch(apiUrl(path), { method:"GET", credentials:"same-origin", headers:{ "Accept":"application/json" }, cache:"no-store", signal:state.activeController?.signal });
+  const response = await fetch(apiUrl(path), { method:"GET", credentials:"same-origin", headers:authorizationHeaders(), cache:"no-store", signal:state.activeController?.signal });
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
     const error = new Error(detail || `HTTP ${response.status}`);
     error.status = response.status;
+    if (response.status === 401) requireLogin("Сессия истекла. Войдите снова.");
     throw error;
   }
   return response.json();
@@ -34,7 +48,7 @@ async function postJson(path, body) {
   const response = await fetch(apiUrl(path), {
     method:"POST",
     credentials:"same-origin",
-    headers:{ "Accept":"application/json", "Content-Type":"application/json" },
+    headers:authorizationHeaders({ "Content-Type":"application/json" }),
     cache:"no-store",
     signal:state.activeController?.signal,
     body:JSON.stringify(body)
@@ -2312,6 +2326,37 @@ async function openProject(projectId) {
     setStatus(`Project ${state.projectId} · ${page.total} корневых узлов`,true);
   } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
 }
+$("login-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const button=$("login-form").querySelector("button[type=submit]");
+  const username=$("login-username").value.trim();
+  const password=$("login-password").value;
+  $("login-error").textContent="";
+  button.disabled=true;
+  try {
+    const response=await fetch("/api/v1/auth/login",{
+      method:"POST",
+      credentials:"same-origin",
+      headers:{ "Accept":"application/json", "Content-Type":"application/json" },
+      cache:"no-store",
+      body:JSON.stringify({username,password})
+    });
+    if(!response.ok) throw new Error(response.status===401?"Неверное имя пользователя или пароль.":`HTTP ${response.status}`);
+    const session=await response.json();
+    if(session.token_type!=="Bearer" || typeof session.access_token!=="string" || !session.access_token) {
+      throw new Error("Сервер вернул некорректную сессию.");
+    }
+    state.accessToken=session.access_token;
+    $("login-password").value="";
+    $("login-form").hidden=true;
+    $("project-form").hidden=false;
+    setStatus("Вход выполнен. Введите Project ID.",true);
+    if($("project-id").value.trim()) await openProject($("project-id").value);
+  } catch(error) {
+    $("login-error").textContent=error.message||"Не удалось войти.";
+    setStatus("Ошибка входа",false);
+  } finally { button.disabled=false; }
+});
 $("project-form").addEventListener("submit",event=>{event.preventDefault();openProject($("project-id").value);});
 $("reload-tree").addEventListener("click",()=>openProject(state.projectId));
 $("refresh-runtime").addEventListener("click",refreshRuntime);
