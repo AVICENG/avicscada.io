@@ -45,6 +45,29 @@ fn build_linux_station_control_credential_provider(
 /// Immutable startup inputs for a complete Linux Host provisioning composition.
 /// Filesystem roots and peer identities are resolved by the service launcher;
 /// the ephemeral session-key store is created and shared by the composition.
+/// Return the kernel start-time token for the current process. The Host and
+/// Station Runtime share this process in the Linux composition, so the value
+/// pins the authenticated UDS peer against PID reuse before the endpoint starts.
+pub fn current_linux_process_start_token() -> io::Result<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{}/stat", std::process::id()))?;
+    let close = stat.rfind(')').ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidData, "process stat record is malformed")
+    })?;
+    let token = stat[close + 1..]
+        .split_whitespace()
+        .nth(19)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "process start token is missing"))?
+        .parse::<u64>()
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "process start token is invalid"))?;
+    if token == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "process start token must be nonzero",
+        ));
+    }
+    Ok(token)
+}
+
 pub struct LinuxHostProvisioningConfig {
     pub trust_store: TrustStoreConfig,
     pub runtime_transport: LinuxStationRuntimeTransportConfig,
