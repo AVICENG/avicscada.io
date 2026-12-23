@@ -4150,7 +4150,41 @@ fn start_station_history_recovery_service(state: ApiState, store: TransactionalE
                 let Ok(Ok(manager)) = manager else {
                     continue;
                 };
-                for descriptor in manager.histories().values().filter(|item| item.enabled) {
+
+                // The Station History manager is authoritative for consumer
+                // lifetime. Retire durable ACK registrations for histories
+                // that were disabled or deleted while the API was offline.
+                if let Ok(Some(runtime_entry)) = state.runtimes.get(&key) {
+                    let enabled_consumers: BTreeSet<String> = manager
+                        .histories()
+                        .values()
+                        .filter(|item| item.enabled && item.generation == manager.generation)
+                        .map(|item| format!("station-history:{}", item.history_id))
+                        .collect();
+                    let list_client = runtime_entry.client.clone();
+                    let consumers = task::spawn_blocking(move || {
+                        list_client.point_publication_consumers(Duration::from_secs(2))
+                    })
+                    .await;
+                    if let Ok(Ok(consumers)) = consumers {
+                        for (consumer_id, _) in consumers {
+                            if consumer_id.starts_with("station-history:")
+                                && !enabled_consumers.contains(&consumer_id)
+                            {
+                                let unregister_client = runtime_entry.client.clone();
+                                let _ = task::spawn_blocking(move || {
+                                    unregister_client.unregister_point_publication_consumer(
+                                        consumer_id,
+                                        Duration::from_secs(2),
+                                    )
+                                })
+                                .await;
+                            }
+                        }
+                    }
+                }
+
+                for descriptor in manager.histories().values().filter(|item| item.enabled && item.generation == manager.generation) {
                     let path = station_history_archive_path(
                         &store.root_dir(),
                         &key,
