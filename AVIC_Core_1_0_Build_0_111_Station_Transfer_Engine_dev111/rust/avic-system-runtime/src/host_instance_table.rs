@@ -1934,6 +1934,7 @@ mod tests {
             Ok(None)
         );
     }
+
     #[test]
     fn bacnet_poll_protocol_filter_excludes_other_driver_families() {
         assert!(is_bacnet_poll_protocol(Some("bacnet-ip")));
@@ -1942,6 +1943,4 @@ mod tests {
         assert!(!is_bacnet_poll_protocol(Some("mqtt")));
         assert!(!is_bacnet_poll_protocol(None));
     }
-
-
 }
