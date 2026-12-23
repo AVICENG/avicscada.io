@@ -210,7 +210,7 @@ impl PointPublicationJournalStore {
             checksum: checksum(&tuple)?,
         };
         let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
-        bytes.push(b'\\n');
+        bytes.push(b'\n');
         let len = self.ack_file.metadata().map_err(|e| ioerr("ack_metadata_append", e))?.len();
         if len.saturating_add(bytes.len() as u64) > MAX_ACK_FILE_BYTES {
             self.compact_ack_log()?;
