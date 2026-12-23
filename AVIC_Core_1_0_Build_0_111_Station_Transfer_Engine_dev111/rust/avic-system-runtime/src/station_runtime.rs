@@ -774,13 +774,18 @@ impl StationRuntime {
         device_instance: u32,
         advertised_max_apdu: u32,
     ) -> Result<NiagaraRpmCapability, StationFbdError> {
-        if device_instance > 4_194_302 || advertised_max_apdu < 50 || advertised_max_apdu > 65_535 {
+        if device_instance > 4_194_302
+            || advertised_max_apdu < 50
+            || advertised_max_apdu > 65_535
+        {
             return Err(StationFbdError::InvalidOutputBinding);
         }
         if self.state != StationRuntimeState::Running {
             return Err(StationFbdError::InvalidRuntimeState(self.state));
         }
-        Ok(*self.bacnet_rpm_capabilities.entry((network_number, device_instance))
+        Ok(*self
+            .bacnet_rpm_capabilities
+            .entry((network_number, device_instance))
             .or_insert_with(|| NiagaraRpmCapability::new(advertised_max_apdu)))
     }
 
@@ -798,7 +803,8 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationFbdError::InvalidRuntimeState(self.state));
         }
-        let capability = self.bacnet_rpm_capabilities
+        let capability = self
+            .bacnet_rpm_capabilities
             .get_mut(&(network_number, device_instance))
             .ok_or(StationFbdError::InvalidOutputBinding)?;
         capability.max_apdu = capability.max_apdu.min(remote_max_apdu);
@@ -823,7 +829,9 @@ impl StationRuntime {
         let capability = self.bacnet_rpm_capabilities
             .get_mut(&(network_number, device_instance))
             .ok_or(StationFbdError::InvalidOutputBinding)?;
-        Ok(avic_engineering_core::bacnet_manager_contract::niagara_apply_rpm_reject(capability, reject))
+        Ok(avic_engineering_core::bacnet_manager_contract::niagara_apply_rpm_reject(
+            capability, reject,
+        ))
     }
 
     /// Bind one compiled FBD output to one canonical Station Point before start.
