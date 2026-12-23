@@ -3353,7 +3353,7 @@ fn release_confirmed_bacnet_point_owner(
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
             let seed = format!(
                 "{request_id}:bacnet_point_owner_release_after_relinquish:{}:{}:{actor_id}",
-                released.command_id, proof.readback_sequence
+                released.command_id, readback_sequence
             );
             let digest = Sha256::digest(seed.as_bytes());
             let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
