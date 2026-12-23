@@ -59,6 +59,7 @@ pub enum StationCommandOwnershipError {
     OwnerConflict,
     StaleOwner,
     Expired,
+    OwnerExpired,
     PriorityNotPermitted,
 }
 
@@ -116,7 +117,12 @@ impl StationCommandOwnership {
         if !self.ready() {
             return Err(StationCommandOwnershipError::IncompleteSourceRegistry);
         }
-        let owner = self.owners.get(point_id).filter(|owner| owner.expires_at_ns > now_ns);
+        let owner = self.owners.get(point_id);
+        if owner.is_some_and(|owner| owner.expires_at_ns <= now_ns) {
+            // Expiry is not proof that the physical output was relinquished.
+            // Keep the stale owner fenced until an explicit reconciliation path.
+            return Err(StationCommandOwnershipError::OwnerExpired);
+        }
         Ok(ArbitrationSnapshot {
             active_generation: self.generation,
             active_fencing_epoch: self.fencing_epoch,
@@ -195,6 +201,9 @@ impl StationCommandOwnership {
             || owner.point_id.len() > 256
             || owner.command_id.len() > 128
             || owner.source_id.len() > 128
+            || owner.point_id.bytes().any(|b| b.is_ascii_control())
+            || owner.command_id.bytes().any(|b| b.is_ascii_control())
+            || owner.source_id.bytes().any(|b| b.is_ascii_control())
             || owner.generation != self.generation
             || owner.fencing_epoch != self.fencing_epoch
             || !self.registered_sources.get(&owner.source).is_some_and(|ids| ids.contains(&owner.source_id))
@@ -262,6 +271,22 @@ mod tests {
             Err(StationCommandOwnershipError::PriorityNotPermitted)
         );
         assert_eq!(state.owner("ahu.fan.enable"), Some(&safety));
+    }
+
+    #[test]
+    fn expired_owner_blocks_arb_until_explicit_reconciliation() {
+        let mut state = ready();
+        let mut expired = owner(StationCommandSource::Operator, "op-1");
+        expired.expires_at_ns = 10;
+        state.acquire(expired, 1).unwrap();
+        assert_eq!(
+            state.arbitration_snapshot("ahu.fan.enable", 10),
+            Err(StationCommandOwnershipError::OwnerExpired)
+        );
+        assert_eq!(
+            state.acquire(owner(StationCommandSource::Safety, "safe-1"), 11),
+            Err(StationCommandOwnershipError::OwnerConflict)
+        );
     }
 
     #[test]
