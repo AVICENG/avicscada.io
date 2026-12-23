@@ -248,6 +248,37 @@ fn principal_admission_snapshot_requires_one_unambiguous_active_write_lease() {
  assert!(expired.lease.is_none());
 }
 #[test]
+fn point_owner_release_is_command_scoped_audited_and_durable() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let epoch;
+ let owner;
+ {
+  let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+  epoch=s.fencing_epoch();
+  s.grant(lease(epoch),1, |_|Ok(())).unwrap();
+  owner=PointCommandOwner{
+   point_id:"pt1".into(),command_id:"cmd1".into(),lease_id:"l1".into(),
+   principal_id:"p1".into(),priority:8,generation:2,fencing_epoch:epoch,
+  };
+  s.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
+  let competing=PointCommandOwner{command_id:"cmd2".into(),..owner.clone()};
+  assert_eq!(s.acquire_owner(competing,3, |_|Ok(())),Err(AuthorityError::OwnerConflict));
+  assert_eq!(s.release_owner("pt1","other-command", |_|Ok(())),Err(AuthorityError::OwnerConflict));
+  assert_eq!(s.release_owner("pt1","cmd1", |_|Err(())),Err(AuthorityError::AuditRejected));
+  assert_eq!(s.owner("pt1"),Some(&owner));
+ }
+ {
+  let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+  assert_eq!(s.fencing_epoch(),epoch);
+  assert_eq!(s.owner("pt1"),Some(&owner));
+  s.release_owner("pt1","cmd1", |_|Ok(())).unwrap();
+  assert_eq!(s.owner("pt1"),None);
+ }
+ let reopened=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ assert_eq!(reopened.owner("pt1"),None);
+}
+#[test]
 fn revoking_operator_lease_atomically_clears_point_owner() {
  let d=tempdir().unwrap();
  let p=d.path().join("authority.wal");
