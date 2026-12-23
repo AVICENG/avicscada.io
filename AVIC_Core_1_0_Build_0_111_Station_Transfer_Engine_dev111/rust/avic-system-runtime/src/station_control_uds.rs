@@ -480,7 +480,10 @@ pub fn call_station_runtime_identity_uds(
     timeout: Duration,
 ) -> io::Result<StationControlRuntimeIdentity> {
     if timeout.is_zero() || timeout > Duration::from_secs(30) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Station RPC timeout"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Station RPC timeout",
+        ));
     }
     let mut stream = UnixStream::connect(socket_path)?;
     stream.set_nonblocking(true)?;
@@ -504,8 +507,14 @@ fn call_station_runtime_identity_on_stream<S: Read + Write>(
     replay_guard: &mut SessionReplayGuard,
     timeout: Duration,
 ) -> io::Result<StationControlRuntimeIdentity> {
-    if timeout.is_zero() || timeout > Duration::from_secs(30) || capability_digest.iter().all(|b| *b == 0) {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Station RPC timeout or capability scope"));
+    if timeout.is_zero()
+        || timeout > Duration::from_secs(30)
+        || capability_digest.iter().all(|b| *b == 0)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid Station RPC timeout or capability scope",
+        ));
     }
     let (verified, session_key) = perform_supervisor_handshake_with_key(
         io, key_id, secret, context.clone(), replay_guard,
@@ -521,8 +530,14 @@ fn call_station_runtime_identity_on_stream<S: Read + Write>(
         return Err(io::Error::other("Station RPC request identifier is zero"));
     }
     let now_ns = station_control_monotonic_ns()?;
-    let deadline_ns = now_ns.checked_add(timeout.as_nanos().min(u64::MAX as u128) as u64)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Station RPC deadline overflow"))?;
+    let deadline_ns = now_ns
+        .checked_add(timeout.as_nanos().min(u64::MAX as u128) as u64)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station RPC deadline overflow",
+            )
+        })?;
     let request = StationControlRpcRequest {
         version: STATION_CONTROL_RPC_VERSION,
         request_id,
@@ -552,8 +567,12 @@ fn call_station_runtime_identity_on_stream<S: Read + Write>(
         capability_digest,
         payload: request.encode()?,
     };
-    let frame = envelope.encode_authenticated(&session_key)
-        .map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC request authentication failed"))?;
+    let frame = envelope.encode_authenticated(&session_key).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station RPC request authentication failed",
+        )
+    })?;
     write_control_stream_frame(io, &frame)?;
     io.flush()?;
 
@@ -575,16 +594,35 @@ fn call_station_runtime_identity_on_stream<S: Read + Write>(
         || reply.session_id != context.session_id
         || reply.key_id != key_id
     {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Station RPC response correlation or fencing mismatch"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station RPC response correlation or fencing mismatch",
+        ));
     }
     let response = StationControlRpcResponse::decode(&reply.payload)?;
-    if response.request_id != request_id || response.sequence != 1 || response.status != StationControlRpcStatus::Ok {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, response.error_code.unwrap_or_else(|| "Station Runtime identity RPC rejected".to_owned())));
+    if response.request_id != request_id
+        || response.sequence != 1
+        || response.status != StationControlRpcStatus::Ok
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            response
+                .error_code
+                .unwrap_or_else(|| "Station Runtime identity RPC rejected".to_owned()),
+        ));
     }
-    let identity: StationControlRuntimeIdentity = serde_json::from_slice(&response.body)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid Station Runtime identity response body"))?;
+    let identity: StationControlRuntimeIdentity =
+        serde_json::from_slice(&response.body).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid Station Runtime identity response body",
+            )
+        })?;
     if identity.station_id != context.station_id || identity.generation != context.generation {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Station Runtime identity response is outside authenticated generation"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "Station Runtime identity response is outside authenticated generation",
+        ));
     }
     Ok(identity)
 }
@@ -596,9 +634,13 @@ fn station_control_monotonic_ns() -> io::Result<u64> {
         return Err(io::Error::last_os_error());
     }
     if value.tv_sec < 0 || value.tv_nsec < 0 || value.tv_nsec >= 1_000_000_000 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid monotonic clock value"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid monotonic clock value",
+        ));
     }
-    (value.tv_sec as u64).checked_mul(1_000_000_000)
+    (value.tv_sec as u64)
+        .checked_mul(1_000_000_000)
         .and_then(|seconds| seconds.checked_add(value.tv_nsec as u64))
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "monotonic clock overflow"))
 }
@@ -837,7 +879,10 @@ mod tests {
         assert_eq!(identity.station_id, ctx.station_id);
         assert_eq!(identity.generation, ctx.generation);
         assert_eq!(identity.runtime_state, "Running");
-        assert!(identity.capabilities.iter().any(|capability| capability == "station-control.v1"));
+        assert!(identity
+            .capabilities
+            .iter()
+            .any(|capability| capability == "station-control.v1"));
         shutdown.store(true, Ordering::Release);
         join.join().unwrap();
         service.shutdown().unwrap();
