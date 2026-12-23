@@ -13,7 +13,7 @@ use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
     BACNET_SERVER_RPC_SCHEMA_VERSION,
 };
-use crate::command_channel::{CommandDispatchFrame, TrustedCommandBinding};
+use crate::command_channel::{CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding};
 use crate::command_authority::{AuthorityError, CommandAuthorityStore};
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
@@ -2507,19 +2507,54 @@ fn run_owner(
                         && current.generation() == binding.generation
                         && current.epoch() == binding.fencing_epoch
                 });
+                let now_ns = clock.now_ns();
+                let bacnet_interlocks_permissive = match &frame.operation {
+                    ProtocolWrite::BacnetWriteProperty {
+                        device_instance,
+                        object_type,
+                        object_instance,
+                        property_id,
+                        priority,
+                        ..
+                    } => runtime
+                        .bacnet_point_command_snapshot(
+                            &frame.point_id,
+                            now_ns,
+                            crate::station_runtime::BACNET_POINT_COMMAND_MAX_AGE_NS,
+                        )
+                        .is_some_and(|snapshot| {
+                            snapshot.station_id == frame.station_id
+                                && snapshot.driver_id == frame.driver_instance_id
+                                && snapshot.generation == frame.generation
+                                && snapshot.matches_bacnet_target(
+                                    u64::from(*device_instance),
+                                    u64::from(*object_type),
+                                    u64::from(*object_instance),
+                                    u64::from(*property_id),
+                                    u64::from(*priority),
+                                )
+                                && snapshot.contract.writable
+                                && snapshot.contract.quality_good
+                                && snapshot.contract.fresh
+                                && snapshot.contract.interlocks_permissive
+                        }),
+                    ProtocolWrite::Modbus { .. } => true,
+                };
                 let result = if runtime.state() != StationRuntimeState::Running
                     || frame.station_id != runtime.station_id()
                     || frame.generation != runtime.generation()
                     || !binding_is_current
                 {
                     Err(StationDataPlaneError::NoActiveBinding)
+                } else if !bacnet_interlocks_permissive {
+                    Err(StationDataPlaneError::InvalidRequest)
                 } else if let Some(active) = active.as_ref() {
                     runtime
                         .reserve_command_from_active_worker(
                             &frame,
                             active,
                             clock.now_ms(),
-                            clock.now_ns(),
+                            now_ns,
                         )
                         .map_err(|error| StationDataPlaneError::CommandLedger(format!("{error:?}")))
                 } else {
