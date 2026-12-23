@@ -2136,6 +2136,90 @@ impl TransactionalEngineeringStore {
         Ok(records)
     }
 
+    /// Resolve a previously committed BACnet WriteProperty APDU by its
+    /// bounded idempotency key. The caller supplies the authenticated peer
+    /// identity and decoded operation; a key collision with different content
+    /// is an error, never a cache hit.
+    pub fn lookup_bacnet_server_write_replay(
+        &self,
+        request_id: &str,
+        station_id: &str,
+        station_generation: u64,
+        principal_id: &str,
+        peer_id: &str,
+        point_id: &str,
+        object: BacnetObjectId,
+        property_id: u32,
+        priority: u8,
+        requested_value: &BacnetServerValue,
+    ) -> Result<Option<(BacnetServerDevice, BacnetServerWriteAuditRecord)>, EngineeringSnapshotStoreError> {
+        if request_id.trim().is_empty()
+            || station_id.trim().is_empty()
+            || principal_id.trim().is_empty()
+            || peer_id.trim().is_empty()
+            || point_id.trim().is_empty()
+            || station_generation == 0
+            || !(1..=16).contains(&priority)
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet WriteProperty replay identity is invalid".into(),
+            ));
+        }
+        let Some(manifest) = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        else {
+            return Ok(None);
+        };
+        let suffix = hex_id(station_id);
+        let audit_id = format!("bacnet-server-write-audit.{suffix}");
+        let Some(audit_resource) = manifest.resources.get(&audit_id) else {
+            return Ok(None);
+        };
+        let records: Vec<BacnetServerWriteAuditRecord> =
+            serde_json::from_slice(&audit_resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        let Some(record) = records
+            .into_iter()
+            .find(|record| record.request_id == request_id)
+        else {
+            return Ok(None);
+        };
+        if record.station_id != station_id
+            || record.station_generation != station_generation
+            || record.principal_id != principal_id
+            || record.peer_id != peer_id
+            || record.point_id != point_id
+            || record.object != object
+            || record.property_id != property_id
+            || record.priority != priority
+            || record.requested_value != *requested_value
+            || record.outcome != "committed"
+        {
+            return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
+                "BACnet WriteProperty replay key conflicts with the committed audit record".into(),
+            ));
+        }
+        let projection_id = format!("bacnet-server.{suffix}");
+        let projection_resource = manifest.resources.get(&projection_id).ok_or_else(|| {
+            EngineeringSnapshotStoreError::CorruptSnapshot(
+                "BACnet WriteProperty replay has no committed server projection".into(),
+            )
+        })?;
+        let device: BacnetServerDevice =
+            serde_json::from_slice(&projection_resource.bytes).map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        device.validate().map_err(|error| {
+            EngineeringSnapshotStoreError::CorruptSnapshot(format!(
+                "BACnet WriteProperty replay projection is invalid: {error:?}"
+            ))
+        })?;
+        Ok(Some((device, record)))
+    }
+
     /// Load the Station History Manager from the currently committed manifest.
     /// Missing history state is initialized in memory for the current Station generation;
     /// it is not silently persisted until the caller commits it.
