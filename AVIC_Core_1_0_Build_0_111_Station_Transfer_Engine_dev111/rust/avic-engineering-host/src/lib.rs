@@ -507,19 +507,7 @@ async fn login(
 ) -> Response {
     let outcome = authenticator.login(&payload.username, &payload.password);
     let (actor, audit_outcome) = match &outcome {
-        Ok(session) => {
-            let principal = authenticator
-                .authenticate(&HeaderMap::from_iter([(
-                    axum::http::header::AUTHORIZATION,
-                    HeaderValue::from_str(&format!("Bearer {}", session.access_token))
-                        .unwrap_or_else(|_| HeaderValue::from_static("Bearer invalid")),
-                )]));
-            let actor = principal
-                .as_ref()
-                .map(|principal| principal.subject.as_str())
-                .unwrap_or("authenticated-user");
-            (actor.to_owned(), "success")
-        }
+        Ok(_) => ("authenticated-session".to_owned(), "success"),
         Err(AuthenticationFailure::Unauthorized) => ("anonymous".to_owned(), "denied"),
         Err(AuthenticationFailure::Unavailable) => ("anonymous".to_owned(), "unavailable"),
     };
