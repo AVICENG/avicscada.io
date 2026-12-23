@@ -141,6 +141,18 @@ impl CommandAuthorityStore{
  pub fn acquire_owner<F>(&mut self,o:PointCommandOwner,now:u64,audit:F)->Result<(),AuthorityError>where F:FnOnce(&PointCommandOwner)->Result<(),()>{let l=self.leases.get(&o.lease_id).ok_or(AuthorityError::LeaseUnavailable)?;if o.generation!=self.generation||o.fencing_epoch!=self.epoch||l.generation!=self.generation||l.fencing_epoch!=self.epoch||l.expires_at_ns<=now||l.principal_id!=o.principal_id||!l.point_scope.contains(&o.point_id)||!l.operations.contains("write")||!(1..=16).contains(&o.priority)||!l.allowed_bacnet_priorities.contains(&o.priority)||!Self::valid(&o.point_id)||!Self::valid(&o.command_id){return Err(AuthorityError::Fenced)}if self.owners.contains_key(&o.point_id){return Err(AuthorityError::OwnerConflict)}audit(&o).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Acquire{owner:o})}
  pub fn release_owner<F>(&mut self,p:&str,c:&str,audit:F)->Result<(),AuthorityError>where F:FnOnce(&PointCommandOwner)->Result<(),()>{let o=self.owners.get(p).filter(|o|o.command_id==c).cloned().ok_or(AuthorityError::OwnerConflict)?;audit(&o).map_err(|_|AuthorityError::AuditRejected)?;self.append(Event::Release{point:p.into(),command:c.into()})}
  pub fn active_lease(&self,id:&str,now:u64)->Option<&CommandLease>{self.leases.get(id).filter(|l|l.generation==self.generation&&l.fencing_epoch==self.epoch&&l.expires_at_ns>now)}
+ /// Return a Station-admin view of a lease record, including expired grants.
+ /// This is deliberately separate from active_lease/admission_snapshot: callers
+ /// may use it only after Station-scoped authorization for administrative
+ /// revoke/inspection. Stale generations and fencing epochs are never exposed.
+ pub fn lease_for_station_admin(&self,id:&str,point:&str)->Option<&CommandLease>{
+  self.leases.get(id).filter(|lease|
+   lease.station_id==self.station
+    && lease.generation==self.generation
+    && lease.fencing_epoch==self.epoch
+    && lease.point_scope.contains(point)
+  )
+ }
  /// Return one owner-thread snapshot for the requested lease and point. Expired
  /// leases are never surfaced as active; generation and epoch are always included.
  pub fn admission_snapshot(&self,id:&str,point:&str,now:u64)->CommandAuthoritySnapshot {
@@ -214,6 +226,36 @@ fn admission_snapshot_is_owner_consistent_and_hides_expired_lease() {
     let expired = store.admission_snapshot("l1", "pt1", 50);
     assert!(expired.lease.is_none());
 }#[test]
+#[test]
+fn station_admin_can_resolve_expired_lease_without_reactivating_admission() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ let epoch=s.fencing_epoch();
+ let mut expired=lease(epoch);
+ expired.expires_at_ns=10;
+ s.grant(expired.clone(),1, |_|Ok(())).unwrap();
+ assert_eq!(s.lease_for_station_admin("l1","pt1"),Some(&expired));
+ assert!(s.lease_for_station_admin("l1","pt2").is_none());
+ assert!(s.active_lease("l1",10).is_none());
+ assert!(s.admission_snapshot("l1","pt1",10).lease.is_none());
+ assert_eq!(s.revoke("l1", |_|Err(())),Err(AuthorityError::AuditRejected));
+ assert!(s.lease_for_station_admin("l1","pt1").is_some());
+ s.revoke("l1", |_|Ok(())).unwrap();
+ assert!(s.lease_for_station_admin("l1","pt1").is_none());
+ assert!(s.active_lease("l1",2).is_none());
+}
+#[test]
+fn station_admin_lookup_hides_fenced_leases() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("authority.wal");
+ let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ let epoch=s.fencing_epoch();
+ s.grant(lease(epoch),1, |_|Ok(())).unwrap();
+ assert!(s.lease_for_station_admin("l1","pt1").is_some());
+ s.append(Event::Fence{generation:3,epoch:epoch+1}).unwrap();
+ assert!(s.lease_for_station_admin("l1","pt1").is_none());
+}
 fn principal_admission_snapshot_requires_one_unambiguous_active_write_lease() {
  let d=tempdir().unwrap();
  let p=d.path().join("authority.wal");
