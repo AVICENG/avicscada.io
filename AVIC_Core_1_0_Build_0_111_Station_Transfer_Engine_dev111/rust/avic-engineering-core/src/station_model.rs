@@ -1063,6 +1063,9 @@ pub fn validate_station_document(
             validate_identity(&mut ids, &class.id, &class.name, class.revision)?;
             if class.device_instance > 4_194_302
                 || class.object_instance > 4_194_302
+                || class.ack_required_mask & !0x07 != 0
+                || class.recipients.len() > 256
+                || class.folder_id.as_ref().is_some_and(|id| !valid_id(id))
                 || !notification_class_objects.insert((
                     class.driver_id.as_str(),
                     class.device_id.as_str(),
@@ -1095,6 +1098,10 @@ pub fn validate_station_document(
             validate_identity(&mut ids, &enrollment.id, &enrollment.name, enrollment.revision)?;
             if enrollment.device_instance > 4_194_302
                 || enrollment.object_instance > 4_194_302
+                || enrollment.monitored_object.instance > 4_194_302
+                || enrollment.event_enable_mask & !0x07 != 0
+                || !enrollment.event_parameters.is_object()
+                || enrollment.folder_id.as_ref().is_some_and(|id| !valid_id(id))
                 || enrollment.notification_class_instance > 4_194_302
                 || !event_enrollment_objects.insert((
                     enrollment.driver_id.as_str(),
@@ -1134,6 +1141,17 @@ pub fn validate_station_document(
             validate_identity(&mut ids, &trend_log.id, &trend_log.name, trend_log.revision)?;
             if trend_log.device_instance > 4_194_302
                 || trend_log.object_instance > 4_194_302
+                || trend_log.log_kind != crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog
+                || trend_log.record_mode
+                    != crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue
+                || trend_log.histories.is_empty()
+                || trend_log.histories.len() > 256
+                || trend_log.buffer_size == 0
+                || trend_log.buffer_size > 1_000_000
+                || trend_log.folder_id.as_ref().is_some_and(|id| !valid_id(id))
+                || trend_log.histories.iter().any(|binding| {
+                    binding.station_id != station.id || binding.generation == 0
+                })
                 || !trend_log_objects.insert((
                     trend_log.driver_id.as_str(),
                     trend_log.device_id.as_str(),
@@ -1148,6 +1166,11 @@ pub fn validate_station_document(
                     .get("log_kind")
                     .and_then(serde_json::Value::as_str)
                     != Some("trend_log")
+                || trend_log
+                    .descriptor
+                    .get("record_mode")
+                    .and_then(serde_json::Value::as_str)
+                    != Some("timestamped_value")
                 || trend_log
                     .descriptor
                     .get("object_instance")
@@ -1748,7 +1771,9 @@ mod tests {
             event_type: crate::bacnet_server_events::BacnetEventType::OutOfRange,
             event_parameters: serde_json::json!({
                 "kind": "out_of_range",
-                "value": {"low_limit": 0.0, "high_limit": 40.0, "deadband": 1.0}
+                "low_limit": 0.0,
+                "high_limit": 40.0,
+                "deadband": 1.0
             }),
             notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
             event_enable_mask: 0b111,
