@@ -139,7 +139,17 @@ impl BacnetServerRpcContinuation for HostBacnetServerWriteContinuation {
     ) -> Option<Result<BacnetServerRpcResponse, crate::station_control_service::StationDataPlaneError>> {
         match self.pending.try_wait_bacnet_point_write() {
             Ok(None) => None,
-            Ok(Some(Ok(_verified_host_result))) => Some(Ok(self.response.clone())),
+            Ok(Some(Ok(verified_host_result))) => {
+                let mut response = self.response.clone();
+                let BacnetServerRpcOutcome::Ack { encoded_value } = &mut response.outcome else {
+                    return Some(Ok(self.failure_response.clone()));
+                };
+                let Some(encoded_object) = encoded_value.as_object_mut() else {
+                    return Some(Ok(self.failure_response.clone()));
+                };
+                encoded_object.insert("host_result".to_owned(), verified_host_result);
+                Some(Ok(response))
+            }
             Ok(Some(Err(_))) | Err(_) => Some(Ok(self.failure_response.clone())),
         }
     }
