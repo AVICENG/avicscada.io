@@ -1117,6 +1117,7 @@ async fn record_discovery_inbox(
     let actor = principal.subject;
     let response_project_id = project_id.clone();
     let store = command.store.clone();
+    let collector_store = command.store.clone();
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
         let mut batch = current_discovery_batch(
@@ -3654,8 +3655,7 @@ impl StationHistorySampleWriter {
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-            let _ = DirBuilderExt::mode;
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
             if parent_meta.mode() & 0o077 != 0 {
                 fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
             }
@@ -3899,6 +3899,7 @@ fn start_station_history_collector(
 }
 
 async fn create_station_history(
+    State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
     Extension(command): Extension<Arc<DiscoveryCommandContext>>,
     Path((project_id, application_id, station_id)): Path<(String, String, String)>,
@@ -3953,15 +3954,34 @@ async fn create_station_history(
     });
 
     match time::timeout(Duration::from_secs(10), task).await {
-        Ok(Ok(Ok((generation, descriptor)))) => Ok(Json(serde_json::json!({
-            "project_id": project_id,
-            "application_id": application_id,
-            "station_id": station_id,
-            "history": descriptor,
-            "transaction_id": generation,
-            "persisted": true,
-            "runtime_collection": "not_started"
-        }))),
+        Ok(Ok(Ok((generation, descriptor)))) => {
+            let key = RuntimeStationKey {
+                project_id: project_id.clone(),
+                application_id: application_id.clone(),
+                station_id: station_id.clone(),
+            };
+            let archive_path = station_history_archive_path(
+                &collector_store.root_dir(),
+                &key,
+                &descriptor.history_id,
+            );
+            start_station_history_collector(
+                state,
+                collector_store,
+                key,
+                descriptor.history_id.clone(),
+                archive_path,
+            );
+            Ok(Json(serde_json::json!({
+                "project_id": project_id,
+                "application_id": application_id,
+                "station_id": station_id,
+                "history": descriptor,
+                "transaction_id": generation,
+                "persisted": true,
+                "runtime_collection": "scheduled"
+            })))
+        },
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
