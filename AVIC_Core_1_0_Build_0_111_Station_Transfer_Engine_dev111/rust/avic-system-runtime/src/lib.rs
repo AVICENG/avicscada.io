@@ -75,6 +75,7 @@ pub mod station_deployment_identity;
 pub mod station_deployment_journal;
 pub mod station_ingress;
 pub mod station_manifest_set;
+pub mod station_command_ownership;
 pub mod station_runtime;
 pub mod station_runtime_bootstrap;
 pub mod station_runtime_node;
