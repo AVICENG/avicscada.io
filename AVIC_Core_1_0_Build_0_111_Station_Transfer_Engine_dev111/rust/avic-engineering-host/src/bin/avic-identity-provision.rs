@@ -63,15 +63,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let store = IdentityStore::open(identity_path)?;
-    let user = store.bootstrap_first_system_administrator(
+    let provisioned = store.bootstrap_first_system_administrator(
         &args[2],
         &args[3],
         &args[4],
         &password,
         &args[1],
         &args[5],
-    )?;
-    password.clear();
+    );
+    password.fill('\\0');
+    let user = provisioned?;
     println!(
         "Provisioned first system administrator '{}' for installation '{}'.",
         user.user_id, args[1]
