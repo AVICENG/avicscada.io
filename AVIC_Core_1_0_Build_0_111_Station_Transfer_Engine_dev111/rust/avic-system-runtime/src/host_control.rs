@@ -3237,7 +3237,7 @@ fn release_confirmed_bacnet_point_owner(
     let station_id = station_id.to_owned();
     let point_id = point_id.to_owned();
     deps.runtime_client.release_command_owner(
-        point_id,
+        point_id.clone(),
         owner.command_id.clone(),
         Box::new(move |released| {
             if released != &expected_owner { return Err(()); }
