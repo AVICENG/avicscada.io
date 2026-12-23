@@ -183,8 +183,38 @@ impl PointPublicationJournalStore {
         self.ack_file.write_all(&bytes).map_err(|e| ioerr("ack_write", e))?;
         self.ack_file.sync_all().map_err(|e| ioerr("ack_sync", e))?;
         self.consumer_acks.insert(consumer_id.to_owned(), event_id);
+        if self.ack_file.metadata().map_err(|e| ioerr("ack_metadata_after_append", e))?.len() > 4 * 1024 * 1024 {
+            self.compact_ack_log()?;
+        }
         Ok(())
     }
+
+    #[cfg(unix)]
+    fn compact_ack_log(&mut self) -> Result<(), PointPublicationStoreError> {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| PointPublicationStoreError::InvalidConfiguration)?.as_nanos();
+        let ack_path = self.path.with_extension("acks");
+        let temp_path = self.path.with_extension(format!("acks-compact-{}-{nonce}", std::process::id()));
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut temp = OpenOptions::new().create_new(true).read(true).write(true).mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&temp_path)
+            .map_err(|e| ioerr("ack_compact_create", e))?;
+        for (consumer_id, event_id) in &self.consumer_acks {
+            let tuple = (consumer_id.as_str(), *event_id);
+            let record = AckRecord { consumer_id: consumer_id.clone(), event_id: *event_id, checksum: checksum(&tuple)? };
+            let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
+            bytes.push(b'\\n');
+            temp.write_all(&bytes).map_err(|e| ioerr("ack_compact_write", e))?;
+        }
+        temp.sync_all().map_err(|e| ioerr("ack_compact_sync", e))?;
+        fs::rename(&temp_path, &ack_path).map_err(|e| ioerr("ack_compact_rename", e))?;
+        sync_parent(&ack_path)?;
+        self.ack_file = temp;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn compact_ack_log(&mut self) -> Result<(), PointPublicationStoreError> { Ok(()) }
 
     /// Register a stable Station History consumer. Existing durable cursors win;
     /// a new consumer starts at the archive cursor supplied by the API.
