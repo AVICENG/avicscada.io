@@ -4419,7 +4419,10 @@ pub(crate) fn dispatch_bacnet_poll_list(
             list.device_instance, NiagaraRpmReject::BufferOverflow,
         )?;
         if recovery == NiagaraRpmRecovery::UseReadPropertyFallback {
-            run_batch(false)?
+            run_bacnet_poll_batch(
+                supervisor, table, &installation_id, &project_id, &station_id,
+                &driver_instance_id, list.device_instance, &items, false,
+            )?
         } else if let Some((left, right)) =
             niagara_split_failed_poll_list(list, 1, 0)
         {
@@ -4445,9 +4448,8 @@ pub(crate) fn dispatch_bacnet_poll_list(
         first
     };
 
-    // A protocol-level poll_batch_error is returned as structured data so the
-    // Reject-9 fallback can inspect it. Once fallback is exhausted, it must not
-    // look like a successful dispatch: preserve the Station PollList obligation.
+    // A protocol-level poll_batch_error is never a successful dispatch. Once
+    // RPM fallback/splitting is exhausted, preserve the Station PollList obligation.
     if result.get("batch_error").is_some() {
         return Err("bacnet_poll_worker_batch_failed");
     }
