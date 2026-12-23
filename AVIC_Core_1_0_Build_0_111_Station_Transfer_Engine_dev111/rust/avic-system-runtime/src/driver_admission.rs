@@ -557,6 +557,50 @@ mod signed_admission_tests {
     }
 
     #[test]
+    fn signed_driver_release_approval_does_not_authorize_physical_point_writes() {
+        let (bytes, signing_key) = signed_catalog(complete_evidence());
+        let authority = SignedDriverAdmissionAuthority::from_signed_catalog(
+            &bytes,
+            "avic-release-key-1",
+            signing_key.verifying_key().to_bytes(),
+        )
+        .unwrap();
+        let request = crate::host_control::PointCommandAdmissionRequest {
+            command_id: "cmd-1".into(),
+            installation_id: "install-1".into(),
+            project_id: "project-1".into(),
+            station_id: "station-1".into(),
+            driver_instance_id: "driver-1".into(),
+            principal_id: "engineer-1".into(),
+            worker_id: "modbus-worker-a".into(),
+            artifact_id: "artifact-1".into(),
+            worker_session_id: "worker-session-1".into(),
+            generation: 1,
+            fencing_epoch: 1,
+            point_id: "point-1".into(),
+            device_instance: 1,
+            object_type: 0,
+            object_instance: 1,
+            property_id: 85,
+            bacnet_priority: 8,
+            value: crate::command_admission::CommandValue::Boolean(true),
+            deadline_ns: 10_000,
+            now_ns: 1_000,
+        };
+
+        // A signed release catalog proves that this exact Worker binary may
+        // run. It is not operator LEASE, Station ARB, point VALID or write
+        // audit evidence. The production implementation must stay fail-closed.
+        assert_eq!(
+            crate::host_control::DriverAdmissionAuthority::point_command_admission(
+                &authority,
+                &request,
+            ),
+            Err("point_command_admission_not_configured")
+        );
+    }
+
+    #[test]
     fn signed_release_evidence_approves_only_exact_worker_profile_protocol_and_binary() {
         let (bytes, signing_key) = signed_catalog(complete_evidence());
         let authority = SignedDriverAdmissionAuthority::from_signed_catalog(
