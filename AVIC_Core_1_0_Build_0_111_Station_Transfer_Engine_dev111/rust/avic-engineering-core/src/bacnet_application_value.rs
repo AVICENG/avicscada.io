@@ -366,6 +366,15 @@ mod tests {
             decode_application_values_hex(""),
             Err(BacnetApplicationValueDecodeError::InvalidHex)
         );
+        // Context tag 4 is not an application REAL. Preserve its bytes
+        // for the registered object Creator to interpret by property.
+        assert_eq!(
+            decode_application_values_hex("4a0000").unwrap(),
+            vec![BacnetApplicationValue::ContextPrimitive {
+                tag_number: 4,
+                bytes: vec![0, 0],
+            }]
+        );
         assert_eq!(
             decode_application_values_hex("420000"),
             Err(BacnetApplicationValueDecodeError::InvalidReal)
