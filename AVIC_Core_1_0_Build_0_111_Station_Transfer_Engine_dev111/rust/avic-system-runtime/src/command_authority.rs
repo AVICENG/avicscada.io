@@ -552,4 +552,40 @@ fn point_owner_pre_dispatch_rollback_restores_previous_owner_atomically_and_dura
  assert_eq!(reopened.owner("pt1"),Some(&previous));
 }
 
+
+#[test]
+fn point_owner_rollback_rejects_expired_previous_lease() {
+ let d=tempdir().unwrap();
+ let p=d.path().join("expired-rollback.wal");
+ let previous=PointCommandOwner{
+  point_id:"pt1".into(),command_id:"cmd-before".into(),lease_id:"l1".into(),
+  principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,
+  generation:2,fencing_epoch:3,operation:"write".into(),
+ };
+ let replacement=PointCommandOwner{
+  command_id:"cmd-rejected".into(),lease_id:"l2".into(),principal_id:"p2".into(),
+  ..previous.clone()
+ };
+ let mut store=CommandAuthorityStore::open(&p,"s1",2).unwrap();
+ let epoch=store.fencing_epoch();
+ let mut previous_lease=lease(epoch);
+ previous_lease.expires_at_ns=100;
+ store.grant(previous_lease,1, |_|Ok(())).unwrap();
+ let mut replacement_lease=lease(epoch);
+ replacement_lease.lease_id="l2".into();
+ replacement_lease.principal_id="p2".into();
+ replacement_lease.expires_at_ns=1_000;
+ store.grant(replacement_lease,1, |_|Ok(())).unwrap();
+ store.acquire_owner(previous.clone(),2, |_|Ok(())).unwrap();
+ store.transfer_owner(&previous,replacement.clone(),3, |_,_|Ok(())).unwrap();
+
+ // At t=101 the replacement is still authorized, but the prior owner's
+ // lease has expired. Reverse transfer must fail closed and keep replacement.
+ assert_eq!(
+  store.transfer_owner(&replacement,previous.clone(),101, |_,_|Ok(())),
+  Err(AuthorityError::Fenced)
+ );
+ assert_eq!(store.owner("pt1"),Some(&replacement));
+}
+
 }
