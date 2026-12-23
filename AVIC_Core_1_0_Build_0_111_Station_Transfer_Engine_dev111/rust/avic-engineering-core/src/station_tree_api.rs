@@ -1649,6 +1649,11 @@ mod tests {
             device_id: "device-a".into(),
             device_instance: 1001,
             object_instance: 7,
+            description: "Alarm class".into(),
+            priorities: [1, 2, 3],
+            ack_required_mask: 0b111,
+            recipients: vec![],
+            folder_id: None,
             descriptor: serde_json::json!({"id":{"object_type":15,"instance":7}}),
         });
         owner.bacnet_event_enrollments.push(crate::station_model::BacnetEventEnrollment {
@@ -1661,6 +1666,23 @@ mod tests {
             device_instance: 1001,
             object_instance: 3,
             notification_class_instance: 7,
+            description: "Supply air high event".into(),
+            monitored_object: crate::bacnet_server_contract::BacnetObjectId {
+                object_type: 0,
+                instance: 1,
+            },
+            monitored_property: crate::bacnet_server_events::BacnetEventPropertyReference {
+                property_identifier: 85,
+                array_index: None,
+            },
+            event_type: crate::bacnet_server_events::BacnetEventType::OutOfRange,
+            event_parameters: serde_json::json!({
+                "kind": "out_of_range",
+                "value": {"low_limit": 0.0, "high_limit": 40.0, "deadband": 1.0}
+            }),
+            notify_type: crate::bacnet_server_events::BacnetNotifyType::Alarm,
+            event_enable_mask: 0b111,
+            folder_id: None,
             descriptor: serde_json::json!({"id":{"object_type":9,"instance":3}}),
         });
         owner.bacnet_trend_logs.push(crate::station_model::BacnetTrendLog {
@@ -1672,6 +1694,18 @@ mod tests {
             device_id: "device-a".into(),
             device_instance: 1001,
             object_instance: 5,
+            description: "History export".into(),
+            log_kind: crate::bacnet_server_resources::BacnetTrendLogKind::TrendLog,
+            record_mode: crate::bacnet_server_resources::BacnetHistoryRecordMode::TimestampedValue,
+            histories: vec![crate::bacnet_server_resources::BacnetHistoryBinding {
+                station_id: "station-a".into(),
+                history_id: "history-a".into(),
+                generation: 1,
+            }],
+            buffer_size: 100,
+            stop_when_full: false,
+            enable: true,
+            folder_id: None,
             descriptor: serde_json::json!({"log_kind":"trend_log","object_instance":5}),
         });
 
