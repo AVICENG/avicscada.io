@@ -2333,7 +2333,8 @@ mod tests {
         assert_eq!(events.len(), 3);
         assert_eq!(events.iter().map(|event| event.point.sequence).collect::<Vec<_>>(), vec![1, 2, 3]);
         assert_eq!(events.iter().map(|event| event.point.value.as_i64().unwrap()).collect::<Vec<_>>(), vec![20, 21, 22]);
-        assert!(runtime.point_publications_since(3, 10).unwrap().is_empty());
+        let last_event_id = events.last().unwrap().event_id;
+        assert!(runtime.point_publications_since(last_event_id, 10).unwrap().is_empty());
         assert!(runtime.point_publications_since(0, 0).is_none());
 
         for sequence in 4..=(POINT_PUBLICATION_JOURNAL_CAPACITY as u64 + 4) {
