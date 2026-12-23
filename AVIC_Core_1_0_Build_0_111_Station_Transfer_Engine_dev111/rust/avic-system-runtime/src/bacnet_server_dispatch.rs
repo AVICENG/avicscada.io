@@ -616,6 +616,7 @@ impl BacnetServerRuntimeDispatcher {
         mut self,
         store: Arc<TransactionalEngineeringStore>,
     ) -> Self {
+        let replay_store = Arc::clone(&store);
         self.durable_point_write_commit = Some(Box::new(move |command_id, request, principal, candidate, events| {
             store
                 .commit_bacnet_server_write(
@@ -634,7 +635,6 @@ impl BacnetServerRuntimeDispatcher {
                 .map_err(|error| format!("bacnet_server_projection_refresh:{error:?}"))?
                 .ok_or_else(|| "bacnet_server_projection_missing_after_write_commit".to_owned())
         }));
-        let replay_store = Arc::clone(&store);
         self.durable_point_write_replay_lookup = Some(Box::new(
             move |command_id, request, principal, event| {
                 replay_store
