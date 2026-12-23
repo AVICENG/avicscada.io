@@ -497,6 +497,15 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map(|_| ())
             .map_err(|_| "station_runtime_binding_revoke_failed")
     }
+    fn renew_worker_binding_lease(
+        &self,
+        session_id: &str,
+        renewal_revision: u64,
+    ) -> Result<(), &'static str> {
+        self.client
+            .renew_binding_lease(session_id.to_owned(), renewal_revision, self.timeout)
+            .map_err(|_| "station_runtime_binding_renew_failed")
+    }
     fn reserve_command_before_dispatch(
         &self,
         frame: CommandDispatchFrame,
