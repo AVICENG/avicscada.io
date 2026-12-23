@@ -3699,6 +3699,7 @@ fn run_bacnet_point_write_command_once(
             if durable.point_id == point_id
                 && durable.command_id == arbitrated.command_id
                 && durable.principal_id == arbitrated.principal_id
+                && durable.command_priority == arbitrated.priority
                 && (
                     (durable.generation == record.prepared.artifact_generation
                         && durable.fencing_epoch == active.epoch)
