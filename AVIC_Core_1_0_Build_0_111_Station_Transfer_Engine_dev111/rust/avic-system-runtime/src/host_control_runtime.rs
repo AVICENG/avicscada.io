@@ -552,8 +552,8 @@ fn run_dispatcher_with_watchdog<F>(
                             &list,
                         );
                         if let Some(frequency) = frequency {
-                            let duration_ms = u64::try_from(started.elapsed().as_millis())
-                                .unwrap_or(u64::MAX);
+                            let duration_ms =
+                                u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                             if let Err(error) = deps
                                 .runtime_client
                                 .record_bacnet_poll_duration(frequency, duration_ms)
