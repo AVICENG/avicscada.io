@@ -110,8 +110,21 @@ fn build_linux_host_control_provisioning_deps(
         )),
         &runtime_client,
     ));
+    // The Host must attach to the already-provisioned Core identity database.
+    // Do not let a typo silently create a new empty database that masks a split identity plane.
+    let identity_store_path = config.operator_identity_store_path;
+    let identity_store_metadata = std::fs::symlink_metadata(&identity_store_path)?;
+    if !identity_store_metadata.file_type().is_file()
+        || identity_store_metadata.file_type().is_symlink()
+        || identity_store_path.canonicalize()?.as_path() != identity_store_path.as_path()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "operator IdentityStore must be an existing canonical regular file",
+        ));
+    }
     let operator_identity_store = Arc::new(
-        IdentityStore::open(config.operator_identity_store_path)
+        IdentityStore::open(identity_store_path)
             .map_err(|error| io::Error::other(format!("operator identity store unavailable: {error}")))?,
     );
     HostControlProvisioningDeps::with_filesystem_manifest_trust(
