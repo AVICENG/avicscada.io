@@ -480,6 +480,38 @@ mod tests {
     }
 
     #[test]
+    fn retired_history_consumer_tombstone_survives_restart_and_unpins_wal() {
+        let (path, dir) = test_path("retire-consumer");
+        {
+            let (mut store, _) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+            for event_id in [101, 102, 103] {
+                store.append(&PointPublicationWalPayload {
+                    event_id,
+                    point_id: "zone.temperature".into(),
+                    point: json!({"value": event_id}),
+                }).unwrap();
+            }
+            store.register_consumer("history-a", 100).unwrap();
+            store.register_consumer("history-b", 100).unwrap();
+            store.acknowledge_consumer("history-a", 103).unwrap();
+            assert_eq!(store.minimum_consumer_ack(), Some(100));
+            assert!(store.unregister_consumer("history-b").unwrap());
+            assert!(!store.unregister_consumer("history-b").unwrap());
+            assert_eq!(store.minimum_consumer_ack(), Some(103));
+            assert!(store.compact_acknowledged().unwrap());
+        }
+        {
+            let (mut store, recovered) = PointPublicationJournalStore::open(&path, "station-a").unwrap();
+            assert_eq!(store.minimum_consumer_ack(), Some(103));
+            assert_eq!(store.registered_consumers(), vec![("history-a".to_owned(), 103)]);
+            assert_eq!(recovered.iter().map(|event| event.event_id).collect::<Vec<_>>(), vec![103]);
+            assert_eq!(store.register_consumer("history-b", 103).unwrap(), 103);
+            assert_eq!(store.minimum_consumer_ack(), Some(103));
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn point_publication_wal_compacts_only_fully_acknowledged_prefix() {
         let (path, dir) = test_path("compact");
         {
