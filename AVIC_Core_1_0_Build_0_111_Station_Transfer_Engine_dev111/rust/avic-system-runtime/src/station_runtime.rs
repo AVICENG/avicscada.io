@@ -81,6 +81,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Version of the canonical Point/Signal value envelope.
 pub const POINT_VALUE_SCHEMA_VERSION: u16 = 1;
+/// Maximum age of the command target's live Runtime observation at admission/reservation.
+pub const BACNET_POINT_COMMAND_MAX_AGE_NS: u64 = 5_000_000_000;
 
 /// Immutable event emitted for every accepted canonical Point publication.
 /// event_id is monotonic within one Station Runtime generation.
