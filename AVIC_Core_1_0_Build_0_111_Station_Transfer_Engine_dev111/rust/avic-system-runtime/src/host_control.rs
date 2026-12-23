@@ -597,6 +597,14 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_command_snapshot_not_implemented")
     }
 
+    /// Read the durable LEASE/ARB journal from the same Station owner turn.
+    /// Implementations without a configured journal fail closed.
+    fn command_authority_snapshot(
+        &self, _lease_id: &str, _point_id: &str, _now_ns: u64,
+    ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
+        Err("station_command_authority_snapshot_not_configured")
+    }
+
     /// Drain due Niagara BACnet PollLists from the Station-owned bounded outbox.
     /// The Host owner remains responsible for resolving an exact active Worker
     /// session and dispatching each batch; Station Runtime never performs I/O.
