@@ -239,6 +239,27 @@ impl ScopedPrincipal {
                 .any(|grant| grant.permission_id == permission_id || grant.permission_id == "*")
     }
 
+
+    /// Require both explicit BACnet priority delegation and lease-management
+    /// authority at the exact Station being modified. Point-write permission
+    /// alone is deliberately insufficient.
+    pub fn require_bacnet_lease_authority(
+        &self,
+        project_id: &str,
+        station_id: &str,
+    ) -> Result<(), ScopedAccessDenied> {
+        for permission_id in ["bacnet.priority.delegate", "bacnet.lease.manage"] {
+            self.require(
+                permission_id,
+                Scope::Station,
+                None,
+                Some(project_id),
+                Some(station_id),
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn require(
         &self,
         permission_id: &str,
@@ -1419,6 +1440,40 @@ mod tests {
             .validate_session(&second.token, 2_001, 300)
             .unwrap()
             .is_none());
+    }
+
+
+    #[test]
+    fn bacnet_lease_authority_requires_both_permissions_at_exact_station_scope() {
+        let (_directory, store) = store();
+        create_user(&store);
+
+        let mut engineer = assignment(RoleAssignmentScope::Station);
+        engineer.role_id = "engineer".to_owned();
+        store.assign_role(engineer).unwrap();
+        let engineer_principal = store.principal_for_user("user-1").unwrap();
+        assert_eq!(
+            engineer_principal.require_bacnet_lease_authority("project-A", "station-A"),
+            Err(ScopedAccessDenied::MissingPermission)
+        );
+
+        let (_directory, security_store) = store();
+        create_user(&security_store);
+        let mut security_admin = assignment(RoleAssignmentScope::Station);
+        security_admin.role_id = "avic_security_admin".to_owned();
+        security_store.assign_role(security_admin).unwrap();
+        let principal = security_store.principal_for_user("user-1").unwrap();
+        assert!(principal
+            .require_bacnet_lease_authority("project-A", "station-A")
+            .is_ok());
+        assert_eq!(
+            principal.require_bacnet_lease_authority("project-A", "station-B"),
+            Err(ScopedAccessDenied::ScopeDenied)
+        );
+        assert_eq!(
+            principal.require_bacnet_lease_authority("project-B", "station-A"),
+            Err(ScopedAccessDenied::ScopeDenied)
+        );
     }
 
     #[test]
