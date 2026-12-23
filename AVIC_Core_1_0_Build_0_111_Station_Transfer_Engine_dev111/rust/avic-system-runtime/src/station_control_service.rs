@@ -165,6 +165,7 @@ enum Command {
     StationCommandOwnership { operation: Box<dyn FnOnce(&mut StationRuntime) + Send> },
     StationCommandArbitrationSnapshot {
         point_id: String,
+        operation: String,
         now_ns: u64,
         response: SyncSender<Result<crate::command_admission::ArbitrationSnapshot, StationDataPlaneError>>,
     },
@@ -1549,15 +1550,19 @@ impl StationRuntimeControlClient {
     pub(crate) fn station_command_arbitration_snapshot(
         &self,
         point_id: String,
+        operation: String,
         now_ns: u64,
         timeout: Duration,
     ) -> Result<crate::command_admission::ArbitrationSnapshot, StationDataPlaneError> {
-        if point_id.trim().is_empty() || point_id.len() > 256 || now_ns == 0 || timeout.is_zero() {
+        if point_id.trim().is_empty() || point_id.len() > 256
+            || !matches!(operation.as_str(), "write" | "relinquish")
+            || now_ns == 0 || timeout.is_zero() {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (response, receive) = mpsc::sync_channel(1);
         self.enqueue_command(Command::StationCommandArbitrationSnapshot {
             point_id,
+            operation,
             now_ns,
             response,
         })?;
@@ -2392,10 +2397,10 @@ fn run_owner(
             Command::StationCommandAuthority { operation } => {
                 operation(&mut runtime, command_authority.as_mut());
             }
-            Command::StationCommandArbitrationSnapshot { point_id, now_ns, response } => {
+            Command::StationCommandArbitrationSnapshot { point_id, operation, now_ns, response } => {
                 let result = match command_authority.as_ref() {
                     Some(store) if runtime.station_command_sources_ready_for(store.generation(), store.fencing_epoch()) => {
-                        store.arbitration_owner(&point_id, now_ns).map(|owner| {
+                        store.arbitration_owner(&point_id, &operation, now_ns).map(|owner| {
                             crate::command_admission::ArbitrationSnapshot {
                                 active_generation: store.generation(),
                                 active_fencing_epoch: store.fencing_epoch(),
