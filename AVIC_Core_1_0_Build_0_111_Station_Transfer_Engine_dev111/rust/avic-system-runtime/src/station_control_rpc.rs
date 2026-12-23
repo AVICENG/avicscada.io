@@ -83,7 +83,6 @@ pub struct StationControlRegisterWorkerLane {
     pub profile_id: String,
     pub protocol: String,
     pub executable_sha256: String,
-    pub allowed_point_ids: Vec<String>,
 }
 
 /// Bounded telemetry for Niagara's adaptive BACnet polling scheduler.
