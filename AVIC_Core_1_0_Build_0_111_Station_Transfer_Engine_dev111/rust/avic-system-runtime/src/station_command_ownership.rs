@@ -96,6 +96,8 @@ impl StationCommandSourceRegistry {
         self.generation == generation && self.fencing_epoch == fencing_epoch
     }
 
+    pub fn fencing_epoch(&self) -> u64 { self.fencing_epoch }
+
     /// Resolve a source identity to a trusted command priority. Operator
     /// identities are supplied by the authenticated IdentityStore; the
     /// wildcard registration enables that verified identity class only.
