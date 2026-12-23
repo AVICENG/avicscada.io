@@ -2600,8 +2600,6 @@ fn run_bacnet_point_write_command(
     value: Value,
     timeout_ms: u64,
 ) -> Result<Value, &'static str> {
-    // Resolve the operator exclusively from the shared Core session store.
-    // A caller-supplied principal identifier is never an authorization input.
     let now_unix = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| "operator_session_clock_unavailable")?
@@ -2611,9 +2609,40 @@ fn run_bacnet_point_write_command(
         .validate_session_read_only(session_token, now_unix)
         .map_err(|_| "operator_session_validation_failed")?
         .ok_or("operator_session_invalid_or_expired")?;
+    run_bacnet_point_write_command_for_principal(
+        supervisor, table, deps, request_id, installation_id, project_id, station_id,
+        driver_instance_id, &principal_id, point_id, device_instance, object_type,
+        object_instance, property_id, array_index, priority, value, timeout_ms,
+    )
+}
+
+/// Shared Host-owned BACnet write pipeline for an identity already authenticated
+/// by a trusted Station-side peer resolver. The caller must additionally prove
+/// that its server Worker ingress binding is still active before invoking this.
+#[allow(clippy::too_many_arguments)]
+fn run_bacnet_point_write_command_for_principal(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    principal_id: &str,
+    point_id: &str,
+    device_instance: u64,
+    object_type: u64,
+    object_instance: u64,
+    property_id: u64,
+    array_index: u64,
+    priority: u64,
+    value: Value,
+    timeout_ms: u64,
+) -> Result<Value, &'static str> {
     let principal = deps
         .operator_identity_store
-        .principal_for_user(&principal_id)
+        .principal_for_user(principal_id)
         .map_err(|_| "operator_identity_unavailable")?;
     principal
         .require(
@@ -2741,7 +2770,6 @@ fn run_bacnet_point_write_command(
 
     Ok(result)
 }
-
 #[allow(clippy::too_many_arguments)]
 fn bacnet_priority_write_value(
     value: &BacnetWriteValue,
