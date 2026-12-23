@@ -138,7 +138,9 @@ impl VerifiedStationRuntimeDeployment {
         }
 
         let payload = &self.station_artifact.payload;
-        if payload.schema_version != avic_engineering_core::station_artifact_draft::STATION_ARTIFACT_DRAFT_SCHEMA_VERSION {
+        if payload.schema_version
+            != avic_engineering_core::station_artifact_draft::STATION_ARTIFACT_DRAFT_SCHEMA_VERSION
+        {
             return Err(StationRuntimeBootstrapError::ArtifactSchemaUnsupported);
         }
         if self.identity.station_artifact_id() != Some(self.station_artifact.artifact_id.as_str())
@@ -172,10 +174,7 @@ impl VerifiedStationRuntimeDeployment {
         let mut runtime = StationRuntime::new_with_deployment_identity(self.identity)
             .map_err(|_| StationRuntimeBootstrapError::RuntimeConstructionRejected)?;
         runtime
-            .install_station_model(
-                payload.station.clone(),
-                payload.driver_catalog.clone(),
-            )
+            .install_station_model(payload.station.clone(), payload.driver_catalog.clone())
             .map_err(|_| StationRuntimeBootstrapError::StationModelRejected)?;
         runtime
             .install_fbd_engine(engine)
@@ -617,4 +616,3 @@ mod runtime_build_tests {
         ));
     }
 }
-
