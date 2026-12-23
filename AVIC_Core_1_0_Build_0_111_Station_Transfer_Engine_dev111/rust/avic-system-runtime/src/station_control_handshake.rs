@@ -527,39 +527,71 @@ pub fn serve_authenticated_control_stream_until<S: Read + Write>(
                 "Station Runtime refused session registration",
             )
         })?;
-    write_handshake_frame(
-        stream,
-        &confirm.encode().map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, "cannot encode Runtime Confirm")
-        })?,
-    )?;
+    let transport_session_id = expected_context.session_id.clone();
+    let request_result = (|| -> io::Result<Option<Vec<u8>>> {
+        write_handshake_frame(
+            stream,
+            &confirm.encode().map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "cannot encode Runtime Confirm")
+            })?,
+        )?;
 
-    let Some(control_frame) = read_control_stream_frame(stream)? else {
-        return Ok(());
-    };
-    let session_id = ControlEnvelope::peek_session_id(&control_frame)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid AVCS control frame"))?;
-    if session_id != credential.expected_context.session_id {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "control frame session does not match authenticated handshake",
-        ));
-    }
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return Err(io::Error::new(
+        let Some(control_frame) = read_control_stream_frame(stream)? else {
+            return Ok(None);
+        };
+        let session_id = ControlEnvelope::peek_session_id(&control_frame)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid AVCS control frame"))?;
+        if session_id != transport_session_id {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "control frame session does not match authenticated handshake",
+            ));
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Station Control deadline expired before control admission",
+            ));
+        }
+        let (_, reply) = client.submit_frame(control_frame, remaining).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Station Runtime rejected control frame",
+            )
+        })?;
+        Ok(Some(reply))
+    })();
+
+    // Every UDS connection authenticates one RPC. Release only its temporary
+    // MAC/replay state after the owner has processed the request; the Worker
+    // binding and its lease remain untouched.
+    let cleanup_timeout = deadline.saturating_duration_since(Instant::now());
+    let cleanup_result = if cleanup_timeout.is_zero() {
+        Err(io::Error::new(
             io::ErrorKind::TimedOut,
-            "Station Control deadline expired before control admission",
-        ));
+            "Station Control deadline expired before session cleanup",
+        ))
+    } else {
+        client
+            .unregister_session_key(transport_session_id, cleanup_timeout)
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Station Runtime refused control-session cleanup",
+                )
+            })
+    };
+
+    match (request_result, cleanup_result) {
+        (Err(error), _) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Ok(None), Ok(())) => Ok(()),
+        (Ok(Some(reply)), Ok(())) => {
+            write_control_stream_frame(stream, &reply)?;
+            stream.flush()
+        }
     }
-    let (_, reply) = client.submit_frame(control_frame, remaining).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "Station Runtime rejected control frame",
-        )
-    })?;
-    write_control_stream_frame(stream, &reply)?;
-    stream.flush()
 }
 
 fn read_handshake_frame<R: Read>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
