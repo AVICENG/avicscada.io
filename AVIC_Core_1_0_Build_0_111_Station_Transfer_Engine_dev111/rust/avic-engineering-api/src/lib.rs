@@ -3971,7 +3971,7 @@ fn start_station_history_collector(
                     }
                 }
             }
-            let client = runtime_entry.client;
+            let client = runtime_entry.client.clone();
             let consumer_id = format!("station-history:{history_id}");
             let register_client = client.clone();
             let register_consumer_id = consumer_id.clone();
