@@ -856,6 +856,9 @@ impl WorkerIngressHub {
                     | PointPublishError::StaleSequence { .. }
                     | PointPublishError::StartupReadinessRejected
                     | PointPublishError::SessionNotAdmitted => true,
+                    // A persistence failure may be transient; keep the item queued
+                    // so the owner can retry after the WAL recovers.
+                    PointPublishError::PublicationPersistenceFailed => false,
                 };
                 if permanent {
                     let bytes = self.lanes[&worker_id]
