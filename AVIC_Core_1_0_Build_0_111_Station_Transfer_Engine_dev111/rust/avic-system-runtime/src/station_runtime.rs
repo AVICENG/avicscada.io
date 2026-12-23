@@ -3065,7 +3065,6 @@ impl StationRuntime {
             *self.point_receive_monotonic_ns.get(point_id)?,
             now_ns,
             max_age_ns,
-            false,
         )?;
         Some(StationPointCommandSnapshot {
             station_id: self.station_id.clone(),
