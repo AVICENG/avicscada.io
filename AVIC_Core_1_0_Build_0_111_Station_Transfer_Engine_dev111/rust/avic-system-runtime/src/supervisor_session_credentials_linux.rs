@@ -83,6 +83,8 @@ pub struct LinuxHostProvisioningConfig {
     pub operator_identity_store_path: PathBuf,
     pub runtime_transport: LinuxStationRuntimeTransportConfig,
     pub worker_runtime_directory: WorkerUdsRuntimeDirectory,
+    /// Persistent Station command-authority WAL, protected by the service state directory.
+    pub command_authority_journal_path: PathBuf,
     pub lease_duration_ms: u64,
 }
 
@@ -266,14 +268,33 @@ fn start_linux_station_runtime_host_composition_inner(
     let mut runtime_uds_config = runtime_uds_config;
     runtime_uds_config.credentials =
         build_linux_station_control_credential_provider(Arc::clone(&credential_store));
+    let command_authority = crate::command_authority::CommandAuthorityStore::open(
+        &host_config.command_authority_journal_path,
+        runtime.station_id(),
+        runtime.generation(),
+    )
+    .map_err(|error| {
+        io::Error::other(format!("Station command authority WAL recovery failed: {error}"))
+    })?;
     let (runtime_owner, runtime_client) = match dispatcher {
         Some(dispatcher) =>
-            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start_with_bacnet_server_dispatcher_and_admission_authority(
-                runtime, clock, runtime_uds_config, shutdown, dispatcher, station_admission_authority,
+            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start_with_bacnet_server_admission_and_command_authority(
+                runtime,
+                clock,
+                runtime_uds_config,
+                shutdown,
+                dispatcher,
+                station_admission_authority,
+                command_authority,
             )?,
         None =>
-            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start_with_admission_authority(
-                runtime, clock, runtime_uds_config, shutdown, station_admission_authority,
+            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start_with_admission_and_command_authority(
+                runtime,
+                clock,
+                runtime_uds_config,
+                shutdown,
+                station_admission_authority,
+                command_authority,
             )?,
     };
     let provisioning = build_linux_host_control_provisioning_deps(
