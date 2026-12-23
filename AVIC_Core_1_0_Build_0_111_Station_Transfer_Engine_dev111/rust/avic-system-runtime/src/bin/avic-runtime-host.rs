@@ -29,7 +29,7 @@ use avic_system_runtime::station_runtime_bootstrap::{
 #[cfg(target_os = "linux")]
 use avic_system_runtime::supervisor_session_credentials_linux::{
     current_linux_process_start_token, start_linux_station_runtime_host_composition,
-    LinuxHostProvisioningConfig,
+    start_linux_station_runtime_host_composition_with_bacnet_server, LinuxHostProvisioningConfig,
 };
 #[cfg(target_os = "linux")]
 use avic_system_runtime::supervisor_station_transport_linux::LinuxStationRuntimeTransportConfig;
@@ -93,6 +93,20 @@ impl Arguments {
             return Err(invalid(format!("{key} must be an absolute path")));
         }
         Ok(path)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn optional_path(&self, key: &str) -> io::Result<Option<PathBuf>> {
+        self.values
+            .get(key)
+            .map(|value| {
+                let path = PathBuf::from(value);
+                if !path.is_absolute() {
+                    return Err(invalid(format!("{key} must be an absolute path")));
+                }
+                Ok(path)
+            })
+            .transpose()
     }
 
     #[cfg(target_os = "linux")]
@@ -395,6 +409,81 @@ fn build_linux_station_provisioning(
         })?;
 
     let clock = StationMonotonicClock::new();
+    let bacnet_server_dispatcher = if let Some(engineering_store_dir) =
+        args.optional_path("--engineering-store-dir")?
+    {
+        let engineering_store =
+            avic_engineering_core::transactional_engineering_store::TransactionalEngineeringStore::open(
+                &engineering_store_dir,
+            )
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Engineering Store rejected: {error:?}"),
+                )
+            })?;
+        let station_id = runtime.station_id().to_owned();
+        let station_generation = runtime.generation();
+        let store_generation = engineering_store
+            .load_current_station_generation()
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Engineering Store generation recovery failed: {error:?}"),
+                )
+            })?;
+        if store_generation != Some(station_generation) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "BACnet Engineering Store Station generation does not match verified Runtime",
+            ));
+        }
+        engineering_store
+            .load_bacnet_server_lifecycle_audit(&station_id)
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Server lifecycle audit recovery failed: {error:?}"),
+                )
+            })?;
+        let device = engineering_store
+            .load_bacnet_server_projection(&station_id)
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Server projection recovery failed: {error:?}"),
+                )
+            })?
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "BACnet Server projection is not configured for the active Station",
+                )
+            })?;
+        let peer_registry_store = Arc::new(
+            avic_system_runtime::bacnet_peer_registry_store::BacnetPeerRegistryStore::open(
+                state_dir.join("bacnet-peer-registry.json"),
+                &station_id,
+                station_generation,
+            )
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Peer Registry recovery failed: {error:?}"),
+                )
+            })?,
+        );
+        let dispatcher_clock = clock.clone();
+        Some(Box::new(
+            avic_system_runtime::bacnet_server_dispatch::BacnetServerRuntimeDispatcher::new_read_only_with_owned_station_peer_registry_store(
+                device,
+                peer_registry_store,
+                move || dispatcher_clock.now_ms(),
+            ),
+        ) as Box<dyn avic_system_runtime::station_control_service::BacnetServerRpcDispatcher>)
+    } else {
+        None
+    };
     runtime
         .attach_command_ledger(state_dir.join("command-ledger.log"))
         .map_err(|error| {
@@ -475,15 +564,27 @@ fn build_linux_station_provisioning(
         audit_journal_path: state_dir.join("audit.wal"),
         lease_duration_ms,
     };
-    start_linux_station_runtime_host_composition(
-        runtime,
-        clock,
-        runtime_uds_config,
-        shutdown,
-        host_config,
-        Box::new(admission_authority.clone()),
-        admission_authority,
-    )
+    match bacnet_server_dispatcher {
+        Some(dispatcher) => start_linux_station_runtime_host_composition_with_bacnet_server(
+            runtime,
+            clock,
+            runtime_uds_config,
+            shutdown,
+            host_config,
+            Box::new(admission_authority.clone()),
+            admission_authority,
+            dispatcher,
+        ),
+        None => start_linux_station_runtime_host_composition(
+            runtime,
+            clock,
+            runtime_uds_config,
+            shutdown,
+            host_config,
+            Box::new(admission_authority.clone()),
+            admission_authority,
+        ),
+    }
 }
 
 #[cfg(target_os = "linux")]
