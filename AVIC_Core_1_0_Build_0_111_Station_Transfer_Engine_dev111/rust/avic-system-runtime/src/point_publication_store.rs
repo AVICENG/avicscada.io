@@ -318,10 +318,14 @@ impl PointPublicationJournalStore {
 
     #[cfg(windows)]
     fn compact_ack_log(&mut self) -> Result<(), PointPublicationStoreError> {
-        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| PointPublicationStoreError::InvalidConfiguration)?.as_nanos();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| PointPublicationStoreError::InvalidConfiguration)?
+            .as_nanos();
         let ack_path = self.path.with_extension("acks");
-        let temp_path = self.path.with_extension(format!("acks-compact-{}-{nonce}", std::process::id()));
+        let temp_path = self
+            .path
+            .with_extension(format!("acks-compact-{}-{nonce}", std::process::id()));
         use std::os::windows::fs::OpenOptionsExt;
         let mut temp = OpenOptions::new()
             .create_new(true)
@@ -338,11 +342,14 @@ impl PointPublicationJournalStore {
                 active: Some(true),
                 checksum: checksum(&tuple)?,
             };
-            let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
+            let mut bytes =
+                serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
             bytes.push(b'\n');
-            temp.write_all(&bytes).map_err(|e| ioerr("ack_compact_write", e))?;
+            temp.write_all(&bytes)
+                .map_err(|e| ioerr("ack_compact_write", e))?;
         }
-        temp.sync_all().map_err(|e| ioerr("ack_compact_sync", e))?;
+        temp.sync_all()
+            .map_err(|e| ioerr("ack_compact_sync", e))?;
         replace_file_atomic(&temp_path, &ack_path)?;
         self.ack_file = temp;
         Ok(())
