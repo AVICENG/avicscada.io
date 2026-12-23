@@ -3740,7 +3740,7 @@ fn run_bacnet_point_write_command_once(
         }
     };
     if authority_after_acquire.owner.as_ref() != Some(&durable_owner) {
-        release_new_owner_before_dispatch()?;
+        rollback_owner_before_dispatch()?;
         return Err("station_command_authority_owner_not_durable");
     }
 
@@ -3748,7 +3748,7 @@ fn run_bacnet_point_write_command_once(
         let priority_level = match u8::try_from(priority) {
             Ok(level) => level,
             Err(_) => {
-                release_new_owner_before_dispatch()?;
+                rollback_owner_before_dispatch()?;
                 return Err("bacnet_write_priority_invalid");
             }
         };
@@ -3762,7 +3762,7 @@ fn run_bacnet_point_write_command_once(
             let requested_value = match bacnet_priority_write_value(&protocol_value) {
                 Ok(value) => value,
                 Err(error) => {
-                    release_new_owner_before_dispatch()?;
+                    rollback_owner_before_dispatch()?;
                     return Err(error);
                 }
             };
@@ -3784,7 +3784,7 @@ fn run_bacnet_point_write_command_once(
                     Ok(Some(pending)) if pending.command_id == request_id => {
                         let _ = deps.runtime_client.mark_bacnet_priority_uncertain(pending.token);
                     }
-                    Ok(None) => release_new_owner_before_dispatch()?,
+                    Ok(None) => rollback_owner_before_dispatch()?,
                     Ok(Some(_)) | Err(_) => {}
                 }
                 return Err(if matches!(&protocol_value, &BacnetWriteValue::Null) {
