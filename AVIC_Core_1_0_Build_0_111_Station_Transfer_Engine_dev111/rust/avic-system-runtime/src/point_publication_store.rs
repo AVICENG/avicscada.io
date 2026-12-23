@@ -263,7 +263,32 @@ impl PointPublicationJournalStore {
     }
 
     #[cfg(windows)]
-    fn compact_ack_log(&mut self) -> Result<(), PointPublicationStoreError> { Ok(()) }
+    fn compact_ack_log(&mut self) -> Result<(), PointPublicationStoreError> {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| PointPublicationStoreError::InvalidConfiguration)?.as_nanos();
+        let ack_path = self.path.with_extension("acks");
+        let temp_path = self.path.with_extension(format!("acks-compact-{}-{nonce}", std::process::id()));
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut temp = OpenOptions::new().create_new(true).read(true).write(true)
+            .custom_flags(0x0020_0000).open(&temp_path)
+            .map_err(|e| ioerr("ack_compact_create", e))?;
+        for (consumer_id, event_id) in &self.consumer_acks {
+            let tuple = (consumer_id.as_str(), *event_id, true);
+            let record = AckRecord {
+                consumer_id: consumer_id.clone(),
+                event_id: *event_id,
+                active: Some(true),
+                checksum: checksum(&tuple)?,
+            };
+            let mut bytes = serde_json::to_vec(&record).map_err(|_| PointPublicationStoreError::Corrupt)?;
+            bytes.push(b'\n');
+            temp.write_all(&bytes).map_err(|e| ioerr("ack_compact_write", e))?;
+        }
+        temp.sync_all().map_err(|e| ioerr("ack_compact_sync", e))?;
+        fs::rename(&temp_path, &ack_path).map_err(|e| ioerr("ack_compact_rename", e))?;
+        self.ack_file = temp;
+        Ok(())
+    }
 
     /// Register a stable Station History consumer. Existing durable cursors win;
     /// a new consumer starts at the archive cursor supplied by the API.
@@ -352,7 +377,56 @@ impl PointPublicationJournalStore {
     }
 
     #[cfg(windows)]
-    pub fn compact_acknowledged(&mut self) -> Result<bool, PointPublicationStoreError> { Ok(false) }
+    pub fn compact_acknowledged(&mut self) -> Result<bool, PointPublicationStoreError> {
+        let Some(minimum_ack) = self.minimum_consumer_ack() else { return Ok(false); };
+        let acknowledged = self.index.partition_point(|(event_id, _, _)| *event_id <= minimum_ack);
+        let prefix = acknowledged.saturating_sub(1);
+        if prefix == 0 || (prefix < 4096 && prefix.saturating_mul(2) < self.index.len()) {
+            return Ok(false);
+        }
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| PointPublicationStoreError::InvalidConfiguration)?.as_nanos();
+        let temp_path = self.path.with_extension(format!("compact-{}-{nonce}", std::process::id()));
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut temp = OpenOptions::new().create_new(true).read(true).write(true)
+            .custom_flags(0x0020_0000).open(&temp_path)
+            .map_err(|e| ioerr("compact_create", e))?;
+        FileExt::try_lock_exclusive(&temp).map_err(|_| PointPublicationStoreError::LockUnavailable)?;
+        let tuple = ("header", MAGIC, VERSION, self.station_id.as_str());
+        let header = Header {
+            kind: "header".into(),
+            magic: MAGIC.into(),
+            version: VERSION,
+            station_id: self.station_id.clone(),
+            checksum: checksum(&tuple)?,
+        };
+        let mut header_bytes = serde_json::to_vec(&header).map_err(|_| PointPublicationStoreError::Corrupt)?;
+        header_bytes.push(b'\n');
+        temp.write_all(&header_bytes).map_err(|e| ioerr("compact_header", e))?;
+        let mut new_index = Vec::with_capacity(self.index.len() - prefix);
+        let mut new_bytes = header_bytes.len() as u64;
+        for (event_id, offset, length) in self.index.iter().copied().skip(prefix) {
+            let mut line = vec![0u8; length as usize];
+            self.file.seek(SeekFrom::Start(offset)).map_err(|e| ioerr("compact_seek", e))?;
+            self.file.read_exact(&mut line).map_err(|e| ioerr("compact_read", e))?;
+            let record: Record<serde_json::Value> = serde_json::from_slice(&line)
+                .map_err(|_| PointPublicationStoreError::Corrupt)?;
+            if record.payload.event_id != event_id || checksum(&record.payload)? != record.checksum {
+                return Err(PointPublicationStoreError::Corrupt);
+            }
+            temp.write_all(&line).and_then(|_| temp.write_all(b"\\n"))
+                .map_err(|e| ioerr("compact_record", e))?;
+            new_index.push((event_id, new_bytes, length));
+            new_bytes = new_bytes.saturating_add(length as u64 + 1);
+        }
+        temp.sync_all().map_err(|e| ioerr("compact_sync", e))?;
+        fs::rename(&temp_path, &self.path).map_err(|e| ioerr("compact_rename", e))?;
+        self.file = temp;
+        self.index = new_index;
+        self.record_count = self.index.len();
+        self.valid_bytes = new_bytes;
+        Ok(true)
+    }
 
     pub fn last_event_id(&self) -> u64 { self.last_event_id }
     pub fn append<T: Serialize>(&mut self, payload: &PointPublicationWalPayload<T>) -> Result<(), PointPublicationStoreError> {
