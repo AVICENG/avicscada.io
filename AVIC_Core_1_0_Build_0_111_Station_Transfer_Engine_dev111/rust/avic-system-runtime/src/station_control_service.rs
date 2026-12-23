@@ -3348,8 +3348,7 @@ mod tests {
                 subscription_now_ms.saturating_add(1),
             )
             .unwrap();
-        let service =
-            StationRuntimeControlService::start(runtime, station_clock).unwrap();
+        let service = StationRuntimeControlService::start(runtime, station_clock).unwrap();
         let adapter =
             HostStationRuntimeControlAdapter::new(service.client(), Duration::from_secs(2))
                 .unwrap();
