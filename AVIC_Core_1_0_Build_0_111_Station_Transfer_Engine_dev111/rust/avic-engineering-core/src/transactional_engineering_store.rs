@@ -5283,6 +5283,23 @@ mod tests {
         assert_eq!(audit[0].priority, 8);
         assert_eq!(audit[0].outcome, "committed");
 
+        // A retransmitted APDU with the same stable RPC ID and identical
+        // accepted transition returns the already committed transaction.
+        let replay = store
+            .commit_bacnet_server_write(
+                "rpc-write-0001",
+                2,
+                "s",
+                "engineer",
+                7,
+                "192.0.2.1:47808",
+                &candidate,
+                std::slice::from_ref(&event),
+            )
+            .unwrap();
+        assert_eq!(replay.transaction_id, committed.transaction_id);
+        assert_eq!(store.load_bacnet_server_write_audit("s").unwrap().len(), 1);
+
         let mut tampered = candidate.clone();
         tampered.object_name = "Unrelated mutation".into();
         assert!(store.commit_bacnet_server_write(
