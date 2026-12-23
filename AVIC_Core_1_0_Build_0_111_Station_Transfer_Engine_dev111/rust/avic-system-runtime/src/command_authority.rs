@@ -298,6 +298,7 @@ fn station_admin_lookup_hides_fenced_leases() {
  s.append(Event::Fence{generation:3,epoch:epoch+1}).unwrap();
  assert!(s.lease_for_station_admin("l1","pt1").is_none());
 }
+#[test]
 fn principal_admission_snapshot_requires_one_unambiguous_active_write_lease() {
  let d=tempdir().unwrap();
  let p=d.path().join("authority.wal");
@@ -419,7 +420,7 @@ fn relinquish_owner_does_not_require_current_priority_delegation() {
  let reopened=CommandAuthorityStore::open(&p,"s1",2).unwrap();
  assert!(reopened.owner("pt1").is_none());
 }
-#[test]fn restart_invalidates_old_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let e;{let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();e=s.fencing_epoch();s.grant(lease(e),1, |_|Ok(())).unwrap();}let s=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert!(s.fencing_epoch()>e);assert!(s.active_lease("l1",2).is_none());}#[test]fn audit_failure_denies_grant(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let l=lease(s.fencing_epoch());assert_eq!(s.grant(l,1, |_|Err(())),Err(AuthorityError::AuditRejected));assert!(s.active_lease("l1",2).is_none());}}
+#[test]fn restart_invalidates_old_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let e;{let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();e=s.fencing_epoch();s.grant(lease(e),1, |_|Ok(())).unwrap();}let s=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert!(s.fencing_epoch()>e);assert!(s.active_lease("l1",2).is_none());}#[test]fn audit_failure_denies_grant(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let l=lease(s.fencing_epoch());assert_eq!(s.grant(l,1, |_|Err(())),Err(AuthorityError::AuditRejected));assert!(s.active_lease("l1",2).is_none());}
 #[test]
 fn grant_rejects_overlapping_active_lease_for_same_principal_before_audit() {
  let d=tempdir().unwrap();
@@ -455,4 +456,5 @@ fn expired_or_disjoint_leases_do_not_block_new_grants() {
  third.lease_id="l3".into();
  third.point_scope=["pt1".to_owned()].into_iter().collect();
  s.grant(third,3, |_|Ok(())).unwrap();
+}
 }
