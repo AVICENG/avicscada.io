@@ -1943,7 +1943,14 @@ mod tests {
             .unwrap();
 
         let resolved = table
-            .resolve_bacnet_poll_target(1001, &["ahu.supply_temp".to_owned()])
+            .resolve_bacnet_poll_target(
+                1001,
+                &[
+                    "ahu.supply_temp".to_owned(),
+                    "ahu.schedule_day_2".to_owned(),
+                    "ahu.schedule_array_length".to_owned(),
+                ],
+            )
             .unwrap()
             .expect("active signed BACnet target");
         assert_eq!(resolved.0, "install-a");
