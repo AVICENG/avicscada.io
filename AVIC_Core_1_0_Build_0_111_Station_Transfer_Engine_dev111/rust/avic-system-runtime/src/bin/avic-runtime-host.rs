@@ -97,7 +97,7 @@ fn print_help() {
          Required: --config PATH --config-sha256 HEX --state-dir PATH --runtime-dir PATH --installation-id ID\n\
          Linux:    --core-uid UID --core-gid GID\n\
          Windows:  --host-sid SID --core-sid SID\n\
-         Host Control v1 is read-only; v2 is DriverInstance-scoped. This binary is control-only: provisioning dependencies are not configured, so DriverInstance start is unavailable."
+         Host Control v1 is read-only; v2 is DriverInstance-scoped. Linux requires a signed Station bootstrap and admission catalog for provisioning; Windows provisioning composition is not yet available."
     );
 }
 
@@ -224,7 +224,7 @@ fn run() -> io::Result<()> {
             connection_workers: 4,
             request_timeout: std::time::Duration::from_secs(5),
         })?;
-        eprintln!("AVIC Runtime Host control endpoint ready: transport=linux-uds; driver_instance_provisioning=disabled");
+        eprintln!("AVIC Runtime Host control endpoint ready: transport=linux-uds; driver_instance_provisioning=disabled; reason=windows_provisioning_composition_unavailable");
         mark_windows_service_running()?;
         server.run(client, shutdown.clone())
     };
