@@ -566,7 +566,7 @@ fn point_owner_release_requires_current_fence_null_readback_and_audit() {
  {
   let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
   assert_eq!(s.owner("pt1"),Some(&owner));
-  assert_eq!(s.arbitration_owner("pt1",4),Err(AuthorityError::Fenced));
+  assert_eq!(s.arbitration_owner("pt1", "write", 4),Err(AuthorityError::Fenced));
   let proof=BacnetOwnerReadbackProof::from_verified_worker_readback(
    "pt1".into(),"cmd1".into(),"worker-1".into(),2,s.fencing_epoch(),8,true,2,5
   ).unwrap();
@@ -592,14 +592,14 @@ fn revoking_or_expiring_operator_lease_keeps_physical_owner_blocked() {
   principal_id:"p1".into(),priority:8,command_priority:CommandPriority::Operator,generation:2,fencing_epoch:epoch,operation:"write".into(),
  };
  s.acquire_owner(owner.clone(),2, |_|Ok(())).unwrap();
- assert_eq!(s.arbitration_owner("pt1",10),Err(AuthorityError::Fenced));
+ assert_eq!(s.arbitration_owner("pt1", "write", 10),Err(AuthorityError::Fenced));
  assert_eq!(s.revoke("l1", |_|Err(())),Err(AuthorityError::AuditRejected));
  assert_eq!(s.owner("pt1"),Some(&owner));
  s.revoke("l1", |_|Ok(())).unwrap();
  let snapshot=s.admission_snapshot_for_principal("p1","pt1","write",3);
  assert!(snapshot.lease.is_none());
  assert_eq!(snapshot.owner,Some(owner.clone()));
- assert_eq!(s.arbitration_owner("pt1",3),Err(AuthorityError::Fenced));
+ assert_eq!(s.arbitration_owner("pt1", "write", 3),Err(AuthorityError::Fenced));
  let replacement=PointCommandOwner{command_id:"cmd2".into(),..owner.clone()};
  assert_eq!(s.acquire_owner(replacement,4, |_|Ok(())),Err(AuthorityError::OwnerConflict));
  assert_eq!(s.owner("pt1"),Some(&owner));
@@ -623,7 +623,7 @@ fn station_restart_requires_current_fence_and_null_priority_array_readback_to_re
  {
   let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();
   assert_eq!(s.owner("pt1"),Some(&owner));
-  assert_eq!(s.arbitration_owner("pt1",3),Err(AuthorityError::Fenced));
+  assert_eq!(s.arbitration_owner("pt1", "write", 3),Err(AuthorityError::Fenced));
   let replacement=PointCommandOwner{command_id:"cmd2".into(),..owner.clone()};
   assert_eq!(s.acquire_owner(replacement,4, |_|Ok(())),Err(AuthorityError::OwnerConflict));
   assert_eq!(s.release_owner("pt1","cmd1", |_|Ok(())),Err(AuthorityError::Fenced));
@@ -673,7 +673,7 @@ fn relinquish_owner_does_not_require_current_priority_delegation() {
  // Restart fences the lease but must preserve the physical owner as a blocker.
  let reopened=CommandAuthorityStore::open(&p,"s1",2).unwrap();
  assert_eq!(reopened.owner("pt1").as_ref().map(|owner| owner.command_id.as_str()),Some("release-cmd"));
- assert_eq!(reopened.arbitration_owner("pt1",3),Err(AuthorityError::Fenced));
+ assert_eq!(reopened.arbitration_owner("pt1", "write", 3),Err(AuthorityError::Fenced));
 }
 #[test]fn restart_invalidates_old_lease(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let e;{let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();e=s.fencing_epoch();s.grant(lease(e),1, |_|Ok(())).unwrap();}let s=CommandAuthorityStore::open(&p,"s1",2).unwrap();assert!(s.fencing_epoch()>e);assert!(s.active_lease("l1",2).is_none());}#[test]fn audit_failure_denies_grant(){let d=tempdir().unwrap();let p=d.path().join("a.wal");let mut s=CommandAuthorityStore::open(&p,"s1",2).unwrap();let l=lease(s.fencing_epoch());assert_eq!(s.grant(l,1, |_|Err(())),Err(AuthorityError::AuditRejected));assert!(s.active_lease("l1",2).is_none());}
 #[test]
