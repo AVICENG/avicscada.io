@@ -4295,6 +4295,11 @@ mod tests {
         runtime
             .publish_point_from_binding("session-fbd", "worker-a", 7, 101, "field.binary", good)
             .unwrap();
+        assert_eq!(runtime.point_receive_monotonic_ns.get("field.binary"), Some(&101_000_000));
+        assert_ne!(
+            runtime.point_receive_monotonic_ns.get("field.binary"),
+            Some(&runtime.point_snapshot("field.binary").unwrap().receive_timestamp_ns)
+        );
         runtime.execute_fbd_tick(1_000).unwrap();
         let output = runtime.point_snapshot("logic.inverted").unwrap();
         assert_eq!(output.value, Value::Bool(false));
