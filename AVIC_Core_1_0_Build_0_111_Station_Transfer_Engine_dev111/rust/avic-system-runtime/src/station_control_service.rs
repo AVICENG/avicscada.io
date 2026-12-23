@@ -432,6 +432,16 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map_err(|_| "station_runtime_bacnet_command_snapshot_failed")
     }
 
+    fn station_command_arbitration_snapshot(
+        &self,
+        point_id: &str,
+        now_ns: u64,
+    ) -> Result<crate::command_admission::ArbitrationSnapshot, &'static str> {
+        self.client
+            .station_command_arbitration_snapshot(point_id.to_owned(), now_ns, self.timeout)
+            .map_err(|_| "station_runtime_command_arbitration_snapshot_failed")
+    }
+
     fn command_authority_snapshot(
         &self, lease_id: &str, point_id: &str, now_ns: u64,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
