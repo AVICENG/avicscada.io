@@ -600,6 +600,15 @@ async fn login(
     )
     .is_err()
     {
+        if let Ok(session) = &outcome {
+            if let Ok(token) =
+                HeaderValue::from_str(&format!("Bearer {}", session.access_token))
+            {
+                let mut headers = HeaderMap::new();
+                headers.insert(axum::http::header::AUTHORIZATION, token);
+                let _ = authenticator.logout(&headers);
+            }
+        }
         return secured_error(StatusCode::SERVICE_UNAVAILABLE);
     }
 
