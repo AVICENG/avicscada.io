@@ -3554,6 +3554,50 @@ fn run_bacnet_point_write_command_once(
         .map_err(|_| "station_runtime_clock_unavailable")?;
     let dispatch_now_ns = dispatch_now_ms.saturating_mul(1_000_000);
 
+    // Only an owner acquired by this invocation may be released on a
+    // definitely pre-dispatch failure. A pre-existing owner (notably a
+    // relinquish of a previous write) must remain intact.
+    let owner_acquired_here = authority.owner.is_none();
+    let release_new_owner_before_dispatch = || -> Result<(), &'static str> {
+        if !owner_acquired_here {
+            return Ok(());
+        }
+        let audit = deps.audit_chain.clone();
+        let audit_request_id = request_id.to_owned();
+        let audit_actor_id = principal_id.to_owned();
+        let audit_station_id = station_id.to_owned();
+        let audit_point_id = point_id.to_owned();
+        let expected_owner = durable_owner.clone();
+        deps.runtime_client.release_command_owner(
+            point_id.to_owned(),
+            durable_owner.command_id.clone(),
+            Box::new(move |owner| {
+                if owner != &expected_owner { return Err(()); }
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+                let seed = format!("{audit_request_id}:bacnet_point_owner_pre_dispatch_release:{}:{audit_actor_id}", owner.command_id);
+                let digest = Sha256::digest(seed.as_bytes());
+                let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+                audit.append(AuditEvent {
+                    event_id,
+                    occurred_at: format!("unix-seconds:{now}"),
+                    actor_id: audit_actor_id,
+                    action: "bacnet.point_owner.release_pre_dispatch".to_owned(),
+                    resource_type: "bacnet_point_command_owner".to_owned(),
+                    resource_id: owner.command_id.clone(),
+                    outcome: "aborted_before_dispatch".to_owned(),
+                    details: serde_json::json!({
+                        "station_id": audit_station_id,
+                        "point_id": audit_point_id,
+                        "lease_id": owner.lease_id,
+                        "priority": owner.priority,
+                        "generation": owner.generation,
+                        "fencing_epoch": owner.fencing_epoch,
+                    }),
+                }).map(|_| ()).map_err(|_| ())
+            }),
+        ).map_err(|_| "station_command_authority_owner_pre_dispatch_release_failed")
+    };
+
     if authority.owner.is_none() {
         let audit = deps.audit_chain.clone();
         let audit_request_id = request_id.to_owned();
@@ -3590,15 +3634,27 @@ fn run_bacnet_point_write_command_once(
             }),
         ).map_err(|_| "station_command_authority_owner_acquire_failed")?;
     }
-    let authority_after_acquire = deps.runtime_client
-        .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
-        .map_err(|_| "station_command_authority_unavailable")?;
+    let authority_after_acquire = match deps.runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns) {
+        Ok(snapshot) => snapshot,
+        Err(_) => {
+            release_new_owner_before_dispatch()?;
+            return Err("station_command_authority_unavailable");
+        }
+    };
     if authority_after_acquire.owner.as_ref() != Some(&durable_owner) {
+        release_new_owner_before_dispatch()?;
         return Err("station_command_authority_owner_not_durable");
     }
 
     let priority_transition = if manage_priority {
-        let priority_level = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
+        let priority_level = match u8::try_from(priority) {
+            Ok(level) => level,
+            Err(_) => {
+                release_new_owner_before_dispatch()?;
+                return Err("bacnet_write_priority_invalid");
+            }
+        };
         let begin = if matches!(&protocol_value, &BacnetWriteValue::Null) {
             deps.runtime_client.begin_bacnet_priority_relinquish(
                 point_id,
@@ -3606,7 +3662,13 @@ fn run_bacnet_point_write_command_once(
                 priority_level,
             )
         } else {
-            let requested_value = bacnet_priority_write_value(&protocol_value)?;
+            let requested_value = match bacnet_priority_write_value(&protocol_value) {
+                Ok(value) => value,
+                Err(error) => {
+                    release_new_owner_before_dispatch()?;
+                    return Err(error);
+                }
+            };
             deps.runtime_client.begin_bacnet_priority_write(
                 point_id,
                 request_id,
@@ -3617,15 +3679,16 @@ fn run_bacnet_point_write_command_once(
         match begin {
             Ok(transition) => Some(transition),
             Err(_) => {
-                if let Ok(Some(pending)) = deps
-                    .runtime_client
-                    .pending_bacnet_priority_transition(point_id)
-                {
-                    if pending.command_id == request_id {
-                        let _ = deps
-                            .runtime_client
-                            .mark_bacnet_priority_uncertain(pending.token);
+                // A failed begin may have durably written a transition before
+                // returning an error. Release only when Station confirms that
+                // no transition exists for this point; inspection failure or
+                // any pending transition keeps the owner fail-closed.
+                match deps.runtime_client.pending_bacnet_priority_transition(point_id) {
+                    Ok(Some(pending)) if pending.command_id == request_id => {
+                        let _ = deps.runtime_client.mark_bacnet_priority_uncertain(pending.token);
                     }
+                    Ok(None) => release_new_owner_before_dispatch()?,
+                    Ok(Some(_)) | Err(_) => {}
                 }
                 return Err(if matches!(&protocol_value, &BacnetWriteValue::Null) {
                     "station_runtime_bacnet_priority_relinquish_begin_failed"
