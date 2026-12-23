@@ -1312,6 +1312,27 @@ impl StationRuntimeControlClient {
         rx.recv_timeout(timeout).map_err(|_| AuthorityError::Poisoned)
     }
 
+    pub fn grant_command_lease<F>(&self, lease: crate::command_authority::CommandLease, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
+    where F: FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send + 'static {
+        self.with_command_authority(timeout, move |store| store.grant(lease, now_ns, audit))?
+    }
+    pub fn renew_command_lease<F>(&self, lease_id: String, expires_at_ns: u64, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
+    where F: FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send + 'static {
+        self.with_command_authority(timeout, move |store| store.renew(&lease_id, expires_at_ns, now_ns, audit))?
+    }
+    pub fn revoke_command_lease<F>(&self, lease_id: String, timeout: Duration, audit: F) -> Result<(), AuthorityError>
+    where F: FnOnce(&str) -> Result<(), ()> + Send + 'static {
+        self.with_command_authority(timeout, move |store| store.revoke(&lease_id, audit))?
+    }
+    pub fn acquire_command_owner<F>(&self, owner: crate::command_authority::PointCommandOwner, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
+    where F: FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
+        self.with_command_authority(timeout, move |store| store.acquire_owner(owner, now_ns, audit))?
+    }
+    pub fn release_command_owner<F>(&self, point_id: String, command_id: String, timeout: Duration, audit: F) -> Result<(), AuthorityError>
+    where F: FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
+        self.with_command_authority(timeout, move |store| store.release_owner(&point_id, &command_id, audit))?
+    }
+
     pub fn bacnet_point_command_snapshot(
         &self,
         point_id: impl Into<String>,
