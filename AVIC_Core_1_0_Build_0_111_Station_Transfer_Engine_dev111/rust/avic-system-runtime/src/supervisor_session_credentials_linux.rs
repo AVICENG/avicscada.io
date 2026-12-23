@@ -120,6 +120,7 @@ pub fn start_linux_station_runtime_host_composition(
     shutdown: Arc<std::sync::atomic::AtomicBool>,
     host_config: LinuxHostProvisioningConfig,
     admission_authority: Box<dyn DriverAdmissionAuthority>,
+    station_admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
 ) -> io::Result<(
     crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
     HostControlProvisioningDeps,
@@ -131,6 +132,7 @@ pub fn start_linux_station_runtime_host_composition(
         shutdown,
         host_config,
         admission_authority,
+        station_admission_authority,
         None,
     )
 }
@@ -146,6 +148,7 @@ pub fn start_linux_station_runtime_host_composition_with_bacnet_server(
     shutdown: Arc<std::sync::atomic::AtomicBool>,
     host_config: LinuxHostProvisioningConfig,
     admission_authority: Box<dyn DriverAdmissionAuthority>,
+    station_admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
     dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
 ) -> io::Result<(
     crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
@@ -158,6 +161,7 @@ pub fn start_linux_station_runtime_host_composition_with_bacnet_server(
         shutdown,
         host_config,
         admission_authority,
+        station_admission_authority,
         Some(dispatcher),
     )
 }
@@ -169,6 +173,7 @@ fn start_linux_station_runtime_host_composition_inner(
     shutdown: Arc<std::sync::atomic::AtomicBool>,
     host_config: LinuxHostProvisioningConfig,
     admission_authority: Box<dyn DriverAdmissionAuthority>,
+    station_admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
     dispatcher: Option<Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>>,
 ) -> io::Result<(
     crate::station_runtime_owner_linux::LinuxStationRuntimeOwner,
@@ -232,12 +237,12 @@ fn start_linux_station_runtime_host_composition_inner(
         build_linux_station_control_credential_provider(Arc::clone(&credential_store));
     let (runtime_owner, runtime_client) = match dispatcher {
         Some(dispatcher) =>
-            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start_with_bacnet_server_dispatcher(
-                runtime, clock, runtime_uds_config, shutdown, dispatcher,
+            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start_with_bacnet_server_dispatcher_and_admission_authority(
+                runtime, clock, runtime_uds_config, shutdown, dispatcher, station_admission_authority,
             )?,
         None =>
-            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start(
-                runtime, clock, runtime_uds_config, shutdown,
+            crate::station_runtime_owner_linux::LinuxStationRuntimeOwner::start_with_admission_authority(
+                runtime, clock, runtime_uds_config, shutdown, station_admission_authority,
             )?,
     };
     let provisioning = build_linux_host_control_provisioning_deps(
