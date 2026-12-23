@@ -2249,7 +2249,7 @@ mod tests {
     }
 
     #[test]
-    fn point_publication_events_preserve_every_intermediate_value_and_detect_expired_cursor() {
+    fn point_publication_events_preserve_every_intermediate_value_and_validate_cursor_bounds() {
         let mut runtime = StationRuntime::new("station-history-events", 1).unwrap();
         let make_point = |sequence, value| PointValue {
             value: Value::from(value),
@@ -2273,6 +2273,11 @@ mod tests {
         assert_eq!(events.iter().map(|event| event.point.value.as_i64().unwrap()).collect::<Vec<_>>(), vec![20, 21, 22]);
         assert!(runtime.point_publications_since(3, 10).unwrap().is_empty());
         assert!(runtime.point_publications_since(0, 0).is_none());
+
+        for sequence in 4..=(POINT_PUBLICATION_JOURNAL_CAPACITY as u64 + 4) {
+            runtime.record_point_publication("zone.temperature", &make_point(sequence, 22));
+        }
+        assert!(runtime.point_publications_since(0, 1).is_none(), "expired consumers must be told about journal overflow");
     }
 
     #[test]
