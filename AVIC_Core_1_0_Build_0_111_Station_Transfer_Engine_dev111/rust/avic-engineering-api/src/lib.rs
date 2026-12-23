@@ -3643,6 +3643,7 @@ struct StationHistorySampleRecord {
     station_generation: u64,
     point_generation: u64,
     point_sequence: u64,
+    #[serde(default)]
     publication_event_id: u64,
     quality: String,
     value: serde_json::Value,
@@ -3785,11 +3786,20 @@ impl StationHistorySampleWriter {
                 ));
             }
             last_sample = Some((record.station_generation, record.point_sequence));
-            if record.publication_event_id == 0 || record.publication_event_id <= last_publication_event_id {
-                let _ = FileExt::unlock(&file);
-                return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History publication cursor is not monotonic"));
+            if record.publication_event_id == 0 {
+                // Pre-WAL archives did not carry a Runtime event cursor. They
+                // remain readable, but no legacy record may follow a WAL record.
+                if last_publication_event_id != 0 {
+                    let _ = FileExt::unlock(&file);
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "legacy Station History record follows a WAL cursor"));
+                }
+            } else {
+                if record.publication_event_id <= last_publication_event_id {
+                    let _ = FileExt::unlock(&file);
+                    return Err(io::Error::new(io::ErrorKind::InvalidData, "Station History publication cursor is not monotonic"));
+                }
+                last_publication_event_id = record.publication_event_id;
             }
-            last_publication_event_id = record.publication_event_id;
         }
         file.seek(SeekFrom::End(0))?;
         Ok(Self {
