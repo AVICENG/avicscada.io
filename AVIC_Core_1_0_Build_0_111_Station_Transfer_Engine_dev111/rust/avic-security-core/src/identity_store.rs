@@ -227,6 +227,15 @@ pub enum ScopedAccessDenied {
 }
 
 impl ScopedPrincipal {
+    /// Returns whether any persisted assignment grants this permission.
+    /// This is informational only; use require() before authorizing a resource.
+    pub fn has_permission(&self, permission_id: &str) -> bool {
+        !permission_id.trim().is_empty()
+            && self.grants.iter().any(|grant| {
+                grant.permission_id == permission_id || grant.permission_id == "*"
+            })
+    }
+
     pub fn require(
         &self,
         permission_id: &str,
