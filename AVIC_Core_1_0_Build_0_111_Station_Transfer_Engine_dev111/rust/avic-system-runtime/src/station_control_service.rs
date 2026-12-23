@@ -1980,8 +1980,12 @@ fn run_owner(
                 // Lease expiry is an owner event, not something that may wait
                 // for an API stop request. Fence expired sessions before draining
                 // telemetry so no queued frame can refresh a stale Good value.
-                expire_due_worker_bindings(&mut runtime, &mut ingress, clock.now_ms(), clock.now_ns());
-                if !matches!(runtime.state(), StationRuntimeState::Running) {
+                if expire_due_worker_bindings(
+                    &mut runtime,
+                    &mut ingress,
+                    clock.now_ms(),
+                    clock.now_ns(),
+                ) {
                     continue;
                 }
                 if let Some(dispatcher) = bacnet_server_dispatcher.as_mut() {
@@ -2802,7 +2806,7 @@ fn expire_due_worker_bindings(
     ingress: &mut WorkerIngressHub,
     now_monotonic_ms: u64,
     received_monotonic_ns: u64,
-) {
+) -> bool {
     let expired = runtime
         .control_bindings_mut()
         .take_expired_active_bindings(now_monotonic_ms);
@@ -2816,7 +2820,7 @@ fn expire_due_worker_bindings(
             .is_err()
         {
             runtime.fault_owner();
-            return;
+            return true;
         }
         if let Some((source_id, point_ids)) =
             ingress.worker_point_ownership(&snapshot.descriptor.worker_id)
@@ -2836,11 +2840,12 @@ fn expire_due_worker_bindings(
                     .is_err()
                 {
                     runtime.fault_owner();
-                    return;
+                    return true;
                 }
             }
         }
     }
+    false
 }
 
 fn expire_due_bacnet_cov_subscriptions(runtime: &mut StationRuntime, now_monotonic_ms: u64) {
