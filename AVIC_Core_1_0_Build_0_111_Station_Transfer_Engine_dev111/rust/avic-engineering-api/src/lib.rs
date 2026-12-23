@@ -6314,7 +6314,7 @@ mod tests {
         }
         let writer = StationHistorySampleWriter::open(&path, identity).unwrap();
         assert_eq!(writer.last_publication_event_id(), 500);
-        assert!(std::fs::read(&path).unwrap().ends_with(b"\\n"));
+        assert!(std::fs::read(&path).unwrap().ends_with(b"\n"));
     }
 
     #[test]
