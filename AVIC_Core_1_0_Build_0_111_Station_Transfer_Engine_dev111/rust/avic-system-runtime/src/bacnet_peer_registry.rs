@@ -243,6 +243,8 @@ impl BacnetPeerRegistry {
         #[derive(Deserialize)]
         struct CreateObject { object_type: u16, requested_instance: Option<u32> }
         #[derive(Deserialize)]
+        struct ReadRange { object_type: u16, object_instance: u32 }
+        #[derive(Deserialize)]
         struct ObjectList { specifications: Vec<ReadSpecification> }
         #[derive(Deserialize)]
         struct ReadSpecification { object: BacnetObjectId }
@@ -294,8 +296,14 @@ impl BacnetPeerRegistry {
             // ReadRange payload is the history-buffer identity, and device
             // management services target the local Server device, not a
             // remotely scoped object. The service grant still applies.
-            BacnetServerRpcService::ReadRange
-            | BacnetServerRpcService::DeviceCommunicationControl
+            BacnetServerRpcService::ReadRange => {
+                let value: ReadRange = serde_json::from_value(payload)
+                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
+                let object = BacnetObjectId { object_type: value.object_type, instance: value.object_instance };
+                object.validate().map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
+                Ok(vec![object])
+            }
+            BacnetServerRpcService::DeviceCommunicationControl
             | BacnetServerRpcService::ReinitializeDevice => Ok(Vec::new()),
         }
     }
