@@ -125,9 +125,8 @@ impl EngineeringAuthenticator for PersistentBearerAuthenticator {
             .identity
             .principal_for_user(&user_id)
             .map_err(|_| AuthenticationFailure::Unavailable)?;
-        Ok(EngineeringPrincipal::from_scoped_identity_principal(
-            principal,
-        ))
+        EngineeringPrincipal::from_authenticated_session(token.to_owned(), principal)
+            .map_err(|_| AuthenticationFailure::Unavailable)
     }
 }
 
