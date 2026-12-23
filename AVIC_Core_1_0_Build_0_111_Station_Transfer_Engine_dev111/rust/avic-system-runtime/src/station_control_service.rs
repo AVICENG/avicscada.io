@@ -444,6 +444,30 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         ).map_err(|_| "station_runtime_principal_command_authority_snapshot_failed")
     }
 
+    fn grant_command_lease(
+        &self, lease: crate::command_authority::CommandLease, now_ns: u64,
+        audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        self.client.grant_command_lease(lease, now_ns, self.timeout, audit)
+            .map_err(|_| "station_runtime_command_lease_grant_failed")
+    }
+
+    fn renew_command_lease(
+        &self, lease_id: String, expires_at_ns: u64, now_ns: u64,
+        audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        self.client.renew_command_lease(lease_id, expires_at_ns, now_ns, self.timeout, audit)
+            .map_err(|_| "station_runtime_command_lease_renew_failed")
+    }
+
+    fn revoke_command_lease(
+        &self, lease_id: String,
+        audit: Box<dyn FnOnce(&str) -> Result<(), ()> + Send>,
+    ) -> Result<(), &'static str> {
+        self.client.revoke_command_lease(lease_id, self.timeout, audit)
+            .map_err(|_| "station_runtime_command_lease_revoke_failed")
+    }
+
     fn take_due_bacnet_poll_lists(
         &self,
         max_items: usize,
