@@ -581,17 +581,27 @@ impl IdentityStore {
         assignment: RoleAssignment,
     ) -> Result<(), IdentityStoreError> {
         validate_assignment(&assignment)?;
-        require_role_assignment_authority(actor, &assignment)?;
-        self.assign_role(assignment)
-    }
-
-    pub(crate) fn assign_role(&self, assignment: RoleAssignment) -> Result<(), IdentityStoreError> {
-        validate_assignment(&assignment)?;
         if role_permissions(&assignment.role_id).is_empty() {
             return Err(IdentityStoreError::UnknownRole);
         }
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
+        // Never trust a previously-issued authorization snapshot for a
+        // security mutation. Rebuild the actor's grants from the same locked
+        // database revision that will receive the role change.
+        let current_actor = principal_from_database(&database, &actor.user_id)?;
+        require_role_assignment_authority(&current_actor, &assignment)?;
+        self.insert_role_assignment_unlocked(&mut database, assignment)
+    }
+
+    fn insert_role_assignment_unlocked(
+        &self,
+        database: &mut IdentityDatabase,
+        assignment: RoleAssignment,
+    ) -> Result<(), IdentityStoreError> {
+        if role_permissions(&assignment.role_id).is_empty() {
+            return Err(IdentityStoreError::UnknownRole);
+        }
         if !database.users.contains_key(&assignment.user_id) {
             return Err(IdentityStoreError::UserNotFound);
         }
@@ -607,7 +617,7 @@ impl IdentityStore {
         database
             .role_assignments
             .insert(assignment.assignment_id.clone(), assignment);
-        self.commit_unlocked(database)
+        self.commit_unlocked(database.clone())
     }
 
     /// Revoke a role only when the persisted actor principal grants role.assign
@@ -620,11 +630,14 @@ impl IdentityStore {
         validate_identifier("assignment_id", assignment_id)?;
         let _lock = StoreLock::acquire(&self.path)?;
         let mut database = self.load_unlocked()?;
+        // Rehydrate the actor under the mutation lock so revoked or disabled
+        // administrators cannot use a stale ScopedPrincipal snapshot.
+        let current_actor = principal_from_database(&database, &actor.user_id)?;
         let assignment = database
             .role_assignments
             .get(assignment_id)
             .ok_or(IdentityStoreError::AssignmentNotFound)?;
-        require_role_assignment_authority(actor, assignment)?;
+        require_role_assignment_authority(&current_actor, assignment)?;
         database.role_assignments.remove(assignment_id);
         self.commit_unlocked(database)
     }
@@ -647,34 +660,7 @@ impl IdentityStore {
         validate_identifier("user_id", user_id)?;
         let _lock = StoreLock::acquire(&self.path)?;
         let database = self.load_unlocked()?;
-        let user = database
-            .users
-            .get(user_id)
-            .ok_or(IdentityStoreError::UserNotFound)?;
-        if !user.enabled {
-            return Err(IdentityStoreError::UserDisabled);
-        }
-
-        let mut grants = Vec::new();
-        for assignment in database
-            .role_assignments
-            .values()
-            .filter(|item| item.user_id == user_id)
-        {
-            for permission_id in role_permissions(&assignment.role_id) {
-                grants.push(ScopedPermissionGrant {
-                    permission_id: (*permission_id).to_owned(),
-                    scope: assignment.scope,
-                    installation_id: assignment.installation_id.clone(),
-                    project_id: assignment.project_id.clone(),
-                    station_id: assignment.station_id.clone(),
-                });
-            }
-        }
-        Ok(ScopedPrincipal {
-            user_id: user_id.to_owned(),
-            grants,
-        })
+        principal_from_database(&database, user_id)
     }
 
     /// Issue a high-entropy opaque session token. Only its SHA-256 digest is persisted.
@@ -1099,6 +1085,40 @@ fn validate_assignment(assignment: &RoleAssignment) -> Result<(), IdentityStoreE
     } else {
         Err(IdentityStoreError::InvalidField("assignment_scope"))
     }
+}
+
+fn principal_from_database(
+    database: &IdentityDatabase,
+    user_id: &str,
+) -> Result<ScopedPrincipal, IdentityStoreError> {
+    let user = database
+        .users
+        .get(user_id)
+        .ok_or(IdentityStoreError::UserNotFound)?;
+    if !user.enabled {
+        return Err(IdentityStoreError::UserDisabled);
+    }
+
+    let mut grants = Vec::new();
+    for assignment in database
+        .role_assignments
+        .values()
+        .filter(|item| item.user_id == user_id)
+    {
+        for permission_id in role_permissions(&assignment.role_id) {
+            grants.push(ScopedPermissionGrant {
+                permission_id: (*permission_id).to_owned(),
+                scope: assignment.scope,
+                installation_id: assignment.installation_id.clone(),
+                project_id: assignment.project_id.clone(),
+                station_id: assignment.station_id.clone(),
+            });
+        }
+    }
+    Ok(ScopedPrincipal {
+        user_id: user_id.to_owned(),
+        grants,
+    })
 }
 
 fn require_role_assignment_authority(
