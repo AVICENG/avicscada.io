@@ -23,7 +23,15 @@
       <div class="dock-tabs"><button id="toggle-nav-dock" class="dock-collapse" type="button" aria-label="Свернуть панель навигации" aria-expanded="true" title="Свернуть панель">‹</button><button class="dock-tab active" type="button" data-dock="nav">Nav</button><button class="dock-tab" type="button" data-dock="palette">Palette</button></div>
       <section id="nav-dock-content" class="dock-content">
         <div class="dock-heading"><strong>My Network</strong><span>⌄</span></div>
-        <form id="project-form" class="project-form"><label for="project-id">Project ID</label><div class="project-input-row"><input id="project-id" name="project" autocomplete="off" spellcheck="false" placeholder="site-a" required><button type="submit">Open</button></div></form>
+        <form id="login-form" class="project-form login-form">
+          <label for="login-username">Username</label>
+          <input id="login-username" name="username" autocomplete="username" required maxlength="256">
+          <label for="login-password">Password</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required maxlength="1024>
+          <button type="submit">Sign in</button>
+          <p id="login-error" class="login-error" role="alert"></p>
+        </form>
+        <form id="project-form" class="project-form" hidden><label for="project-id">Project ID</label><div class="project-input-row"><input id="project-id" name="project" autocomplete="off" spellcheck="false" placeholder="site-a" required><button type="submit">Open</button></div></form>
         <div id="tree-root" class="tree-root" role="tree" aria-label="Project navigation tree"></div>
       </section>
       <section id="palette-dock-content" class="dock-content palette-content" hidden>
