@@ -888,7 +888,8 @@ impl StationRuntime {
                 point,
             });
         }
-        self.point_publication_sequence = self.point_publication_sequence.max(recovered_last_event_id);
+        self.point_publication_sequence =
+            self.point_publication_sequence.max(recovered_last_event_id);
         // A recovered WAL is the source of truth: cursor zero must replay from
         // its first retained record, including records older than the RAM tail.
         self.point_publication_start_cursor = if recovered_last_event_id == 0 {
@@ -913,7 +914,10 @@ impl StationRuntime {
         consumer_id: &str,
         initial_cursor: u64,
     ) -> Result<u64, RuntimeCommandLedgerError> {
-        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+        if !matches!(
+            self.state,
+            StationRuntimeState::Prepared | StationRuntimeState::Running
+        ) {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
         self.point_publication_store
@@ -951,7 +955,10 @@ impl StationRuntime {
         &mut self,
         consumer_id: &str,
     ) -> Result<bool, RuntimeCommandLedgerError> {
-        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
+        if !matches!(
+            self.state,
+            StationRuntimeState::Prepared | StationRuntimeState::Running
+        ) {
             return Err(RuntimeCommandLedgerError::InvalidRuntimeState(self.state));
         }
         let store = self
@@ -2534,7 +2541,10 @@ mod tests {
             vec![20, 21, 22]
         );
         let last_event_id = events.last().unwrap().event_id;
-        assert!(runtime.point_publications_since(last_event_id, 10).unwrap().is_empty());
+        assert!(runtime
+            .point_publications_since(last_event_id, 10)
+            .unwrap()
+            .is_empty());
         assert!(runtime.point_publications_since(0, 0).is_none());
 
         for sequence in 4..=(POINT_PUBLICATION_JOURNAL_CAPACITY as u64 + 4) {
@@ -2591,19 +2601,19 @@ mod tests {
             recovered.attach_command_ledger(&ledger_path).unwrap();
             let events = recovered.point_publications_since(0, 10).unwrap();
             assert_eq!(
-            events
-                .iter()
-                .map(|event| event.point.sequence)
-                .collect::<Vec<_>>(),
-            vec![1, 2, 3]
-        );
+                events
+                    .iter()
+                    .map(|event| event.point.sequence)
+                    .collect::<Vec<_>>(),
+                vec![1, 2, 3]
+            );
             assert_eq!(
-            events
-                .iter()
-                .map(|event| event.point.value.as_i64().unwrap())
-                .collect::<Vec<_>>(),
-            vec![20, 21, 22]
-        );
+                events
+                    .iter()
+                    .map(|event| event.point.value.as_i64().unwrap())
+                    .collect::<Vec<_>>(),
+                vec![20, 21, 22]
+            );
         }
         std::fs::remove_dir_all(directory).unwrap();
     }
