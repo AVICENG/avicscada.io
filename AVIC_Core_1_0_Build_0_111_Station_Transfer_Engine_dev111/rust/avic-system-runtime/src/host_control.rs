@@ -2650,7 +2650,7 @@ fn run_bacnet_point_write_command(
             project_id,
             station_id,
             driver_instance_id,
-            principal_id,
+            &principal_id,
             point_id,
             device_instance,
             object_type,
