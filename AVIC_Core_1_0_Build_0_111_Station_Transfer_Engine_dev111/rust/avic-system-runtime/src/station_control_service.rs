@@ -2930,7 +2930,7 @@ fn run_owner(
             Command::Shutdown => break,
         }
         drain_automatic_telemetry(&mut ingress, &mut runtime, clock.now_ms());
-        run_due_fbd_scan(&mut runtime);
+        run_due_fbd_scan(&mut runtime, clock.now_ns());
         pump_due_bacnet_polls(&mut runtime, &pending_bacnet_polls, clock.now_ms());
     }
 }
