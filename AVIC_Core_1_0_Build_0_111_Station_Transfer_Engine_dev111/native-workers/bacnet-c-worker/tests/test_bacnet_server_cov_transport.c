@@ -1,5 +1,7 @@
 #include "bacnet_server_cov_transport.h"
 
+#include "bacnet/basic/tsm/tsm.h"
+
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -95,6 +97,46 @@ static void test_error_reject_abort_and_timeout_reasons_are_preserved(void)
     }
 }
 
+static void test_terminal_ack_releases_owned_tsm_invoke_id(void)
+{
+    BACNET_ADDRESS destination = make_address(0xc0u, 0x03u, 0u);
+    avic_bacnet_cov_transport_event_t event;
+    uint8_t invoke_id = 0u;
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track_owned(
+        &destination, 12001u, &invoke_id));
+    assert(invoke_id != 0u);
+    assert(!tsm_invoke_id_free(invoke_id));
+
+    avic_bacnet_cov_transport_simple_ack(&destination, invoke_id);
+    assert(tsm_invoke_id_free(invoke_id));
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 12001u);
+    assert(event.invoke_id == invoke_id);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
+    assert(!avic_bacnet_cov_transport_take_event(&event));
+}
+
+static void test_terminal_failure_releases_owned_tsm_invoke_id(void)
+{
+    BACNET_ADDRESS destination = make_address(0xc0u, 0x04u, 0u);
+    avic_bacnet_cov_transport_event_t event;
+    uint8_t invoke_id = 0u;
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track_owned(
+        &destination, 12002u, &invoke_id));
+    assert(!tsm_invoke_id_free(invoke_id));
+
+    avic_bacnet_cov_transport_failure(&destination, invoke_id, 0x05u);
+    assert(tsm_invoke_id_free(invoke_id));
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 12002u);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_FAILED);
+    assert(event.reason == 0x05u);
+}
+
 static void test_full_event_queue_does_not_drop_pending_completion(void)
 {
     BACNET_ADDRESS destination = make_address(0xacU, 0x10u, 0u);
@@ -129,6 +171,8 @@ int main(void)
     test_ack_requires_exact_source_and_invoke_id();
     test_failure_requires_exact_source_and_preserves_reason();
     test_error_reject_abort_and_timeout_reasons_are_preserved();
+    test_terminal_ack_releases_owned_tsm_invoke_id();
+    test_terminal_failure_releases_owned_tsm_invoke_id();
     test_full_event_queue_does_not_drop_pending_completion();
     puts("BACnet COV transport correlation tests: PASS");
     return 0;
