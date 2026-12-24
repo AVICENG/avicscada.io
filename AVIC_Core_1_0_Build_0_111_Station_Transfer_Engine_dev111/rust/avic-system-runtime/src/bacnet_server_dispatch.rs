@@ -4115,6 +4115,22 @@ mod tests {
             ])
         );
 
+        let wire_values =
+            avic_engineering_core::bacnet_application_value::decode_application_values_hex(
+                "0c7e0c19ff1ea47e0101ffa47e0c1fff1f2bff0601",
+            )
+            .unwrap();
+        let from_wire = BacnetDecodedCreateObjectInitialValue {
+            property_id: 23,
+            array_index: None,
+            priority: None,
+            values: wire_values,
+        };
+        assert_eq!(
+            decode_calendar_date_list(&from_wire, 2),
+            decode_calendar_date_list(&initial, 2)
+        );
+
         let single = BacnetDecodedCreateObjectInitialValue {
             values: vec![Value::ContextPrimitive {
                 tag_number: 0,
