@@ -30,10 +30,13 @@ single BACnet C worker; AVIC must not implement a second APDU encoder.
   for a SimpleACK.
 - The C Worker uses the pinned Stack `Send_COV_Subscribe_Address`, separates
   Station request IDs from BACnet TSM invoke IDs, and reports SimpleACK,
-  Error, Abort, Reject, send failure and timeout. The acknowledged-subscription
-  allowlist is updated only after the matching successful ACK; inbound COV
-  telemetry is admitted against that allowlist and exact source/object/
-  process/property identity.
+  Error, Abort, Reject, send failure and timeout. The ACK status carries the
+  full monitored identity (device, object type/instance, process identifier,
+  object-vs-property mode, property identifier and optional array index).
+  Host commits the Station ACK only when every field matches the pending
+  command. The acknowledged-subscription allowlist is updated only after the
+  matching successful ACK; inbound COV telemetry is admitted against that
+  allowlist and exact source/object/process/property identity.
 - **PollList/RPM is dispatched independently by the Station scheduler** and
   remains available during pending, failed, expired or unavailable COV.
   Current implementation deliberately keeps polling active; it does not yet
