@@ -9,7 +9,6 @@ static void purge_expired_pending(
     avic_bacnet_network_layer *layer);
 static int request_router_for_network(
     avic_bacnet_network_layer *layer, uint16_t destination_network);
-
 static avic_bacnet_network_layer_port *find_port(
     avic_bacnet_network_layer *layer, uint16_t network_number)
 {
