@@ -6339,7 +6339,11 @@ static int process(worker_t *w,json_t *r) {
             const char *proto=strval(p,"protocol");const char *host=strval(p,"host");
             const char *ip_port_id=strval(p,"ip_port_id");
             json_int_t port,local_port,network_number,dev,to;
-            if (ip_port_id == NULL) ip_port_id = "ip/default";
+            if (json_object_get(p, "ip_port_id") != NULL && ip_port_id == NULL) {
+                out = error_payload("BACNET_IP_PORT_ID_INVALID", "ip_port_id must be a string");
+            } else {
+                if (ip_port_id == NULL) ip_port_id = "ip/default";
+            }
             if(!valid_bacnet_ip_config_keys(p)||
                !ip_port_id[0] || strlen(ip_port_id) > AVIC_BACNET_MAX_PORT_ID_BYTES ||
                !proto||strcmp(proto,"bacnet-ip")||!host||strlen(host)>=sizeof(w->host)||
