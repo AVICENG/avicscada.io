@@ -87,9 +87,10 @@ single BACnet C worker; AVIC must not implement a second APDU encoder.
 
 The optional increment is represented in the Station model as a validated
 BACnet REAL wrapper (IEEE-754 bits), separate from `CovKey` identity. It is
-stored in `CovDesiredSubscription` with a serde default, so pre-existing
-version-1 WAL records without the field recover with no increment configured.
-Subscribe, renew, retry and Worker-restart replay retain the same value.
+stored in `CovDesiredSubscription` with a serde default and omitted again when
+absent. This preserves the original version-1 WAL subscription shape and
+checksum, so legacy records recover with no increment configured. Subscribe,
+renew, retry and Worker-restart replay retain the same value.
 
 The Host control request parser accepts an optional finite, non-negative
 BACnet REAL only for property subscriptions; it rejects object-level and
@@ -140,11 +141,12 @@ and wrong-source notifications are dropped before quality or value updates.
 
 Dedicated C tests cover source/process/object/property/index mismatch,
 Status_Flags handling, object subscriptions, unsubscribe removal, capacity,
-and reset behavior. The registry regression test also verifies that a
-non-ACK result cannot open notification admission and that a confirmed ACK
-can. The receive-loop callback ordering is covered by code inspection; a
-full stack-level test that injects a notification immediately after SimpleACK
-is still outstanding. Linux and Windows execution is required before
+and reset behavior. The registry unit tests verify exact source/process/object/property/index
+matching, unsubscribe removal and reset behavior. In production, the Host
+status path calls the registry commit only after the Worker reports the
+matching successful SimpleACK. The receive-loop callback ordering is covered
+by code inspection; a full stack-level test that injects a notification
+immediately after SimpleACK is still outstanding. Linux and Windows execution is required before
 claiming this gate verified.
 
 ## Client desired-state WAL — implemented, awaiting verification
