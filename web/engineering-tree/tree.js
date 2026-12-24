@@ -478,7 +478,11 @@ async function runBacnetPointManagerAction(managerNode,context,object,action) {
   if(action==="facets") {
     setStatus("BACnet Facets завершён · свойств: "+String(result.worker?.result?.facets?.length||0),true);
   } else {
-    setStatus("BACnet Priority Array: "+(result.worker?.result?.supported ? "поддерживается" : "не подтверждён"),true);
+    const probe=result.worker?.result||{};
+    const state=probe.state==="present"&&probe.supported===true
+      ?"поддерживается":probe.state==="absent"&&probe.supported===false
+        ?"явно отсутствует":"не подтверждён — запись закрыта";
+    setStatus("BACnet Priority Array: "+state,true);
   }
 }
 async function expandBacnetPointArray(managerNode,context,object,propertyId) {
@@ -1310,8 +1314,15 @@ function addBacnetPointLearnTable(managerNode,host,entry) {
       const priority=state.bacnetPriorityArrayResults.get(branchKey);
       if(priority) {
         const note=document.createElement("p"); note.className="notice";
-        note.textContent="Priority_Array (87): "+(priority.result.worker?.result?.supported
-          ?"чтение успешно — поддерживается":"чтение не подтверждено");
+        const probe=priority.result.worker?.result||{};
+        const state=probe.state==="present"&&probe.supported===true
+          ?"present":probe.state==="absent"&&probe.supported===false
+            ?"absent":"unknown";
+        note.textContent="Priority_Array (87): "+({
+          present:"чтение успешно — свойство поддерживается",
+          absent:"свойство явно отсутствует (UNKNOWN_PROPERTY)",
+          unknown:"состояние не подтверждено — запись закрыта"
+        }[state]);
         branch.append(note);
       }
       addBacnetPointImportForm(managerNode,branch,entry,detail,resultRows,branchKey);
