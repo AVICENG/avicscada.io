@@ -1396,11 +1396,6 @@ pub fn provision_driver_instance_transaction(
     {
         return Err("driver_instance_unexpected_bacnet_port_dispatches");
     }
-    if resolved.protocol != DriverProtocol::BacnetIp
-        && !resolved.bacnet_port_dispatches.is_empty()
-    {
-        return Err("driver_instance_unexpected_bacnet_port_dispatches");
-    }
     match (&resolved.protocol, &resolved.serial_config) {
         (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, Some(config))
             if config.is_object() => {}
