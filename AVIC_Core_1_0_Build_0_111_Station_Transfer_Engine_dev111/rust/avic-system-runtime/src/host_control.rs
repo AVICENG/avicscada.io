@@ -4467,7 +4467,9 @@ pub(crate) fn dispatch_bacnet_poll_list(
         || list.entries.is_empty()
         || list.entries.len() > 128
         || list.entries.iter().any(|entry| {
-            entry.device_instance != list.device_instance || entry.point_id.trim().is_empty()
+            entry.device_instance != list.device_instance
+                || entry.network_number != list.network_number
+                || entry.point_id.trim().is_empty()
         })
     {
         return Err("bacnet_poll_list_invalid");
@@ -4585,6 +4587,23 @@ pub(crate) fn dispatch_bacnet_poll_list(
     // A protocol-level poll_batch_error is never a successful dispatch. Once
     // RPM fallback/splitting is exhausted, preserve the Station PollList obligation.
     if result.get("batch_error").is_some() {
+        return Err("bacnet_poll_worker_batch_failed");
+    }
+    // Niagara acquisition is complete only when every requested point was
+    // read and admitted to the authenticated Worker→Station telemetry ingress.
+    // "disabled" and "unmapped" are diagnostic outcomes, not successful polls.
+    let delivered = result
+        .get("items")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| {
+            rows.len() == list.entries.len()
+                && rows.iter().all(|row| {
+                    row.get("status").and_then(Value::as_str) == Some("success")
+                        && row.get("telemetry_delivery").and_then(Value::as_str)
+                            == Some("ingress_admitted")
+                })
+        });
+    if !delivered {
         return Err("bacnet_poll_worker_batch_failed");
     }
     Ok(result)
