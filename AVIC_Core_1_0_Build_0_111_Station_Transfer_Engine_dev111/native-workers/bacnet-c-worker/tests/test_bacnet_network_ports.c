@@ -89,27 +89,35 @@ static void test_runtime_port_failure_updates_registry_without_removing_identity
         AVIC_BACNET_PORTS_INVALID_ARGUMENT);
 }
 
-static void test_runtime_gate_rejects_registry_only_multiport_claims(void)
+static void test_runtime_gate_accepts_one_ip_plus_multiple_mstp_links(void)
 {
     avic_bacnet_network_ports ports;
     avic_bacnet_network_ports_init(&ports);
     assert(avic_bacnet_network_ports_add(&ports, "ip/default", 1,
         AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/floor-1", 200,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/floor-2", 201,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)199, 1u) == AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
         AVIC_BACNET_PORTS_OK);
 
-    assert(avic_bacnet_network_ports_add(&ports, "mstp/floor-1", 200,
-        AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_set_enabled(&ports, 200u, 0u) ==
+        AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+        AVIC_BACNET_PORTS_OK);
+
+    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/one", 10,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/two", 11,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
         AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
 
     avic_bacnet_network_ports_init(&ports);
-    assert(avic_bacnet_network_ports_add(&ports, "ip/nonzero-network", 10,
-        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
-    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
-        AVIC_BACNET_PORTS_OK);
-
-    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/only", 200,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) == AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
         AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
 }
@@ -157,7 +165,7 @@ int main(void)
     test_capacity_is_bounded();
     test_two_rj45_and_two_rs485_ports_fit_one_network_registry();
     test_runtime_port_failure_updates_registry_without_removing_identity();
-    test_runtime_gate_rejects_registry_only_multiport_claims();
+    test_runtime_gate_accepts_one_ip_plus_multiple_mstp_links();
     puts("BACnet Network port registry tests passed");
     return 0;
 }
