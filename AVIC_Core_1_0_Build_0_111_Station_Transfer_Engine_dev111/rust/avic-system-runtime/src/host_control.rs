@@ -4592,21 +4592,25 @@ pub(crate) fn dispatch_bacnet_poll_list(
     // Niagara acquisition is complete only when every requested point was
     // read and admitted to the authenticated Worker→Station telemetry ingress.
     // "disabled" and "unmapped" are diagnostic outcomes, not successful polls.
-    let delivered = result
+    let delivered = bacnet_poll_batch_all_points_delivered(&result, list.entries.len());
+    if !delivered {
+        return Err("bacnet_poll_worker_batch_failed");
+    }
+    Ok(result)
+}
+
+fn bacnet_poll_batch_all_points_delivered(result: &Value, expected_count: usize) -> bool {
+    result
         .get("items")
         .and_then(Value::as_array)
         .is_some_and(|rows| {
-            rows.len() == list.entries.len()
+            rows.len() == expected_count
                 && rows.iter().all(|row| {
                     row.get("status").and_then(Value::as_str) == Some("success")
                         && row.get("telemetry_delivery").and_then(Value::as_str)
                             == Some("ingress_admitted")
                 })
-        });
-    if !delivered {
-        return Err("bacnet_poll_worker_batch_failed");
-    }
-    Ok(result)
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6825,6 +6829,40 @@ impl HostControlRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn niagara_poll_requires_every_point_to_reach_station_telemetry_ingress() {
+        let admitted = serde_json::json!({
+            "items": [
+                {"status": "success", "telemetry_delivery": "ingress_admitted"},
+                {"status": "success", "telemetry_delivery": "ingress_admitted"}
+            ]
+        });
+        assert!(bacnet_poll_batch_all_points_delivered(&admitted, 2));
+
+        let disabled = serde_json::json!({
+            "items": [
+                {"status": "success", "telemetry_delivery": "disabled"}
+            ]
+        });
+        assert!(!bacnet_poll_batch_all_points_delivered(&disabled, 1));
+
+        let unmapped = serde_json::json!({
+            "items": [
+                {"status": "success", "telemetry_delivery": "unmapped"}
+            ]
+        });
+        assert!(!bacnet_poll_batch_all_points_delivered(&unmapped, 1));
+
+        let partial = serde_json::json!({
+            "items": [
+                {"status": "success", "telemetry_delivery": "ingress_admitted"},
+                {"status": "read_error", "telemetry_delivery": "unmapped"}
+            ]
+        });
+        assert!(!bacnet_poll_batch_all_points_delivered(&partial, 2));
+        assert!(!bacnet_poll_batch_all_points_delivered(&admitted, 1));
+    }
 
     fn envelope(operation: &str, payload: Value) -> Vec<u8> {
         serde_json::to_vec(&serde_json::json!({
