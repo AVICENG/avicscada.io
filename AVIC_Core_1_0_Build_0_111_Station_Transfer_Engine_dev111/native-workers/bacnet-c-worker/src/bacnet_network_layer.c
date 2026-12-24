@@ -61,6 +61,22 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
         avic_bacnet_network_port *port = &layer->ports[i];
         if (port->network_number == network_number) {
             port->enabled = enabled;
+            if (enabled == 0u) {
+                /* Niagara removes router-table entries when a port stops. */
+                size_t route_index = 0u;
+                while (route_index < layer->route_count) {
+                    if (layer->routes[route_index].egress_network ==
+                            network_number) {
+                        layer->routes[route_index] =
+                            layer->routes[layer->route_count - 1u];
+                        memset(&layer->routes[layer->route_count - 1u], 0,
+                            sizeof(layer->routes[layer->route_count - 1u]));
+                        --layer->route_count;
+                    } else {
+                        ++route_index;
+                    }
+                }
+            }
             return AVIC_BACNET_NETWORK_OK;
         }
     }
