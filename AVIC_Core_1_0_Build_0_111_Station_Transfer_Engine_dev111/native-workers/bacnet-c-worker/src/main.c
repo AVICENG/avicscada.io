@@ -6477,9 +6477,6 @@ static int process(worker_t *w,json_t *r) {
                                 "telemetry_enabled",telemetry_configured == 1,
                                 "registered_port_count",(json_int_t)w->network_ports.count,
                                 "router_entry_lifetime_ms",(json_int_t)w->router_entry_lifetime_ms);
-                                "configured",1,"protocol","bacnet-ip",
-                                "telemetry_enabled",telemetry_configured == 1,
-                                "registered_port_count",(json_int_t)w->network_ports.count);
                         }
                     }
                 }
