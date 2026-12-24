@@ -3735,8 +3735,7 @@ fn validate_bacnet_owner_release_snapshot(
     Ok(())
 }
 
-/// Retire the durable point owner only after the Station has confirmed that
-/// the previous BACnet Priority_Array slot was relinquished and read back.
+/// Inputs required to retire a BACnet point owner after verified NULL readback.
 struct BacnetOwnerReleaseRequest<'a> {
     deps: &'a HostControlProvisioningDeps,
     request_id: &'a str,
@@ -3757,8 +3756,17 @@ fn release_confirmed_bacnet_point_owner(
     request: BacnetOwnerReleaseRequest<'_>,
 ) -> Result<(), &'static str> {
     let BacnetOwnerReleaseRequest {
-        deps, request_id, principal_id, station_id, point_id, expected_priority,
-        generation, fencing_epoch, expected_worker_id, readback_command_id, worker_result,
+        deps,
+        request_id,
+        principal_id,
+        station_id,
+        point_id,
+        expected_priority,
+        generation,
+        fencing_epoch,
+        expected_worker_id,
+        readback_command_id,
+        worker_result,
     } = request;
     let now_ns = deps
         .runtime_client
