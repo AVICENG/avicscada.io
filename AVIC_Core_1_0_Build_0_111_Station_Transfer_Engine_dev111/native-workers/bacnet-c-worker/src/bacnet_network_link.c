@@ -67,6 +67,7 @@ int avic_bacnet_network_link_send(
                 IP_ADDRESS_MAX);
             decode_unsigned16(&link_destination->mac[IP_ADDRESS_MAX],
                 &destination.port);
+            if (destination.port == 0u) return 0;
             message_type = BVLC_ORIGINAL_UNICAST_NPDU;
         }
         header_length = bvlc_encode_header(
