@@ -35,8 +35,12 @@ typedef struct avic_mstp_dlmstp_port {
     uint16_t poll_bytes_consumed;
 } avic_mstp_dlmstp_port;
 
-/* One MS/TP link per worker process, matching the upstream dlmstp singleton.
- * The serial handle remains owned by the Rust Supervisor and is never closed here. */
+/* CURRENT LIMITATION: upstream generic dlmstp.c and this adapter use process-global
+ * state (`active_session`), so only one MS/TP link can run and it is not yet
+ * integrated with the BACnet/IP main.c event loop. This is NOT Niagara multi-port
+ * parity. Replace the singleton with per-port dlmstp contexts before enabling
+ * multiple MS/TP ports. The serial handle remains Supervisor-owned and is never
+ * closed here. */
 avic_mstp_serial_status avic_mstp_dlmstp_port_start(
     avic_mstp_dlmstp_port *session,
     intptr_t inherited_handle,
