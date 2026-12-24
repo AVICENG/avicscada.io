@@ -15277,11 +15277,36 @@ mod bacnet_mstp_serial_manifest_tests {
             merge_signed_mstp_ports_config(&mut config, &duplicate),
             Err("driver_instance_serial_endpoint_duplicate")
         );
-        let excessive = serde_json::json!({"ports": vec![port; 33]});
+        let excessive = serde_json::json!({"ports": vec![port; 256]});
         assert_eq!(
             merge_signed_mstp_ports_config(&mut config, &excessive),
             Err("driver_instance_serial_config_invalid")
         );
+    }
+
+    #[test]
+    fn signed_niagara_mstp_port_array_accepts_forty_five_physical_ports() {
+        let ports = (0..45)
+            .map(|index| serde_json::json!({
+                "endpoint": format!("/dev/ttyS{index}"),
+                "baud_rate": 38400,
+                "node_role": "master",
+                "station_mac": index,
+                "max_master": 127,
+                "max_info_frames": 1,
+                "data_bits": 8,
+                "stop_bits": 1,
+                "parity": "N",
+                "direction_control": "none"
+            }))
+            .collect::<Vec<_>>();
+        let serial = serde_json::json!({"ports": ports});
+        let mut config = serde_json::Map::new();
+        let endpoints = merge_signed_mstp_ports_config(&mut config, &serial).unwrap();
+        assert_eq!(endpoints.len(), 45);
+        assert_eq!(config["ports"][0]["port_id"], "port-0");
+        assert_eq!(config["ports"][44]["port_id"], "port-44");
+        assert_eq!(endpoints[44], "/dev/ttyS44");
     }
 
     #[test]
