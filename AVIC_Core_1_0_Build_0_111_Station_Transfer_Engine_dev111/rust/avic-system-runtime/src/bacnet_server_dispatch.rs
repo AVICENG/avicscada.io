@@ -403,6 +403,92 @@ fn decode_notification_class_priorities(
     ])
 }
 
+fn decode_notification_class_recipients(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    element_number: u32,
+) -> Result<Vec<avic_engineering_core::bacnet_server_events::BacnetNotificationRecipient>, BacnetObjectCreateFailure> {
+    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+    use avic_engineering_core::bacnet_server_events::BacnetNotificationRecipient;
+    use std::collections::BTreeSet;
+
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::NotificationClassInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    let root = avic_engineering_core::bacnet_creator_decode::decode_creator_values(&value.values)
+        .map_err(|_| invalid())?;
+    let nodes = match &root {
+        BacnetCreatorNode::Constructed { tag_number: u32::MAX, children } => children.as_slice(),
+        _ => std::slice::from_ref(&root),
+    };
+    // Niagara encodes Recipient_List as a sequence of BBacnetDestination
+    // values. Each destination has seven ordered fields; malformed sequences
+    // must not be silently converted into an empty recipient list.
+    if nodes.is_empty() || nodes.len() % 7 != 0 || nodes.len() / 7 > 256 {
+        return Err(invalid());
+    }
+
+    let mut recipients = Vec::with_capacity(nodes.len() / 7);
+    let mut identities = BTreeSet::new();
+    for fields in nodes.chunks_exact(7) {
+        let decoded_fields = fields
+            .iter()
+            .map(|node| node.as_primitive().map_err(|_| invalid()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let [
+            Value::BitString { unused_bits: 1, bytes: days },
+            Value::Time([start_hour, start_minute, start_second, start_hundredth]),
+            Value::Time([end_hour, end_minute, end_second, end_hundredth]),
+            Value::ObjectIdentifier { object_type: 8, instance: device_instance },
+            Value::Unsigned(process_identifier),
+            Value::Boolean(issue_confirmed_notifications),
+            Value::BitString { unused_bits: 5, bytes: transitions },
+        ] = decoded_fields.as_slice()
+        else {
+            // Niagara also permits the address CHOICE. The current Station
+            // recipient model is device-instance scoped, so address CHOICE is
+            // explicitly rejected rather than rewritten or dropped.
+            return Err(invalid());
+        };
+        if days.len() != 1 || days[0] & 0x01 != 0 || transitions.len() != 1
+            || transitions[0] & 0x1f != 0
+            || *start_hour > 23 || *start_minute > 59 || *start_second != 0 || *start_hundredth != 0
+            || *end_hour > 23 || *end_minute > 59 || *end_second != 0 || *end_hundredth != 0
+        {
+            // Station currently stores minute precision. Preserve semantics
+            // by rejecting Niagara seconds/hundredths instead of truncating.
+            return Err(invalid());
+        }
+        let mut valid_days_mask = 0u8;
+        for day in 0..7 {
+            if days[0] & (0x80 >> day) != 0 {
+                valid_days_mask |= 1 << day;
+            }
+        }
+        let transitions_mask = u8::from(transitions[0] & 0x80 != 0)
+            | (u8::from(transitions[0] & 0x40 != 0) << 1)
+            | (u8::from(transitions[0] & 0x20 != 0) << 2);
+        let recipient = BacnetNotificationRecipient {
+            device_instance: *device_instance,
+            process_identifier: u32::try_from(*process_identifier).map_err(|_| invalid())?,
+            valid_days_mask,
+            from_minutes: u16::from(*start_hour) * 60 + u16::from(*start_minute),
+            to_minutes: u16::from(*end_hour) * 60 + u16::from(*end_minute),
+            transitions_mask,
+            issue_confirmed_notifications: *issue_confirmed_notifications,
+        };
+        recipient.validate().map_err(|_| invalid())?;
+        if !identities.insert((recipient.device_instance, recipient.process_identifier)) {
+            return Err(invalid());
+        }
+        recipients.push(recipient);
+    }
+    Ok(recipients)
+}
+
 fn decode_notification_class_ack_required(
     value: &BacnetDecodedCreateObjectInitialValue,
     element_number: u32,
@@ -1280,6 +1366,7 @@ impl BacnetServerRuntimeDispatcher {
                 let mut description = String::new();
                 let mut notification_priorities = [1, 2, 3];
                 let mut ack_required_mask = 0u8;
+                let mut notification_recipients = Vec::new();
                 let mut calendar_date_list = Vec::new();
                 for (index, value) in decoded.iter().enumerate() {
                     let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
@@ -1351,6 +1438,10 @@ impl BacnetServerRuntimeDispatcher {
                             ack_required_mask =
                                 decode_notification_class_ack_required(value, element_number)?;
                         }
+                        102 if request.object_type == 15 => {
+                            notification_recipients =
+                                decode_notification_class_recipients(value, element_number)?;
+                        }
                         _ => {
                             return Err(BacnetObjectCreateFailure {
                                 error: BacnetObjectLifecycleError::InitialValueNotSupported,
@@ -1389,7 +1480,7 @@ impl BacnetServerRuntimeDispatcher {
                             component,
                             priorities: notification_priorities,
                             ack_required_mask,
-                            recipients: Vec::new(),
+                            recipients: notification_recipients,
                             folder_id: None,
                             revision: 1,
                         },
