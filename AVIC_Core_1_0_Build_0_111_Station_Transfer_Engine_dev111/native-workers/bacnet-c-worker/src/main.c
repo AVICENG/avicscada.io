@@ -6249,6 +6249,9 @@ static int process(worker_t *w,json_t *r) {
                         out=error_payload("INVALID_DATA_PLANE_CONFIGURATION",
                             "Data Plane descriptor and point_bindings must be complete, unique and valid");
                     } else {
+                        free(w->mstp_ports);
+                        w->mstp_ports = NULL;
+                        w->mstp_port_count = 0u;
                         avic_bacnet_network_ports_init(&w->network_ports);
                         avic_bacnet_ports_status port_status =
                             avic_bacnet_network_ports_add(&w->network_ports,
@@ -6259,6 +6262,14 @@ static int process(worker_t *w,json_t *r) {
                             w->telemetry = NULL;
                             out = error_payload("BACNET_NETWORK_PORT_INVALID",
                                 avic_bacnet_ports_status_string(port_status));
+                        } else if (!configure_mstp_ports(w, p)) {
+                            free(w->mstp_ports);
+                            w->mstp_ports = NULL;
+                            w->mstp_port_count = 0u;
+                            avic_bacnet_telemetry_publisher_destroy(w->telemetry);
+                            w->telemetry = NULL;
+                            out = error_payload("BACNET_MSTP_PORT_CONFIGURATION_INVALID",
+                                "Each MS/TP port requires a unique port_id/network_number and a Supervisor-inherited serial handle");
                         } else {
                             strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->network_number=(unsigned)network_number;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
                             out_kind="configured";out=json_pack("{s:b,s:s,s:b,s:i}",
@@ -6272,11 +6283,8 @@ static int process(worker_t *w,json_t *r) {
         }
     } else if(!strcmp(kind,"start")){
         if(!w->configured)out=error_payload("CONFIGURE_REQUIRED","Configure worker first");
-        else if (avic_bacnet_network_ports_validate_ip_runtime(&w->network_ports) !=
-            AVIC_BACNET_PORTS_OK)
-            out=error_payload("BACNET_NETWORK_TOPOLOGY_UNSUPPORTED",
-                "This C Worker currently starts one BACnet/IP link only; additional IP/MS-TP ports require live port configuration, leases and polling");
-        else if(!start_stack(w))out=error_payload("DATALINK_INIT_FAILED","BACnet/IP datalink initialization failed");
+        else if(!start_stack(w))out=error_payload("DATALINK_INIT_FAILED",
+            "BACnet Network could not start every configured IP/MS-TP port");
         else{w->started=1;out_kind="status";out=json_pack("{s:s,s:b}","state","RUNNING","write_supported",1);}
     } else if(!strcmp(kind,"who_has")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
