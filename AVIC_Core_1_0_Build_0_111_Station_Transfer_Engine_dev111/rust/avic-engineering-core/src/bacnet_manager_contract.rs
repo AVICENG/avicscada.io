@@ -385,10 +385,12 @@ pub fn manager_descriptors_for(owner: BacnetManagerOwner) -> Vec<&'static Bacnet
 pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Option<&'static str> {
     match job_for_operation(operation)? {
         BacnetDiscoveryJob::Devices => Some("discover"),
-        // These Niagara jobs have validated Rust contracts but are deliberately
-        // not exposed as Worker IPC until their C transport implementation and
-        // end-to-end response correlation are present.
-        BacnetDiscoveryJob::ChangeDeviceIds => Some("change_device_ids"),
+        // Change Device ID is a multi-step mutating Niagara job
+        // (batch preflight -> remote collision check -> WriteProperty ->
+        // readback -> Station commit). The C Worker does not yet implement
+        // that complete correlated transaction, so never advertise a raw
+        // one-shot IPC command for it.
+        BacnetDiscoveryJob::ChangeDeviceIds => None,
         BacnetDiscoveryJob::TimeSynchronize => Some("time_synchronize"),
         BacnetDiscoveryJob::WhoHas => Some("who_has"),
         BacnetDiscoveryJob::PointLearn => Some("enumerate_point_objects"),
