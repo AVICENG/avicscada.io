@@ -295,6 +295,7 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
     assert(ip.sends == 1u && mstp.sends == 1u);
+    assert(layer.pending_count == 1u);
     memset(&decoded_destination, 0, sizeof(decoded_destination));
     memset(&decoded_source, 0, sizeof(decoded_source));
     memset(&decoded_data, 0, sizeof(decoded_data));
@@ -304,20 +305,19 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
     assert(decoded_data.network_layer_message != 0u);
     assert(decoded_data.network_message_type ==
         NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
-    assert(ip.npdu[offset] == 0x01u && ip.npdu[offset + 1] == 0x2cu);
+    assert(ip.npdu[offset] == 0x01u && ip.npdu[offset + 1u] == 0x2cu);
 
-    /* Repeated application sends do not flood the link with router queries. */
+    /* More application traffic is retained without flooding discovery. */
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
     assert(ip.sends == 1u && mstp.sends == 1u);
-
-    /* The retry window opens again after one second. */
     avic_bacnet_network_layer_set_time(&layer, 6000u);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
-    assert(ip.sends == 2u && mstp.sends == 2u);
+    assert(ip.sends == 1u && mstp.sends == 1u);
+    assert(layer.pending_count == 3u);
 
-    /* I-Am-Router learns the DNET and clears its outstanding lookup. */
+    /* I-Am-Router learns the DNET and immediately replays all queued NPDUs. */
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
         MESSAGE_PRIORITY_NORMAL);
@@ -331,37 +331,66 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
         (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 1u);
     assert(layer.discovery_count == 0u);
-    /* Both original APDUs are replayed when the route is learned. */
     assert(layer.pending_count == 0u);
-    assert(ip.sends == 5u && mstp.sends == 2u);
+    assert(ip.sends == 4u && mstp.sends == 1u);
     assert(ip.destination.mac_len == 1u &&
         ip.destination.mac[0] == router_source.mac[0]);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
-    assert(ip.sends == 6u && mstp.sends == 2u);
+    assert(ip.sends == 5u && mstp.sends == 1u);
+}
 
-    /* A separate unanswered DNET is retried, then its lookup state expires. */
-    destination.net = 301u;
-    avic_bacnet_network_layer_set_time(&layer, 7000u);
+static void test_pending_npdu_retries_router_discovery_then_expires(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ip, mstp;
+    BACNET_ADDRESS destination;
+    BACNET_NPDU_DATA data;
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    memset(&ip, 0, sizeof(ip));
+    memset(&mstp, 0, sizeof(mstp));
+    memset(&destination, 0, sizeof(destination));
+    memset(&data, 0, sizeof(data));
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ip) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &mstp) == AVIC_BACNET_NETWORK_OK);
+    destination.net = 300u;
+    destination.len = 1u;
+    destination.adr[0] = 7u;
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
-    assert(ip.sends == 7u && mstp.sends == 3u);
-    assert(avic_bacnet_network_layer_send(
-        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
-    assert(ip.sends == 7u && mstp.sends == 3u);
-    avic_bacnet_network_layer_set_time(&layer, 8000u);
-    assert(avic_bacnet_network_layer_send(
-        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
-    assert(ip.sends == 8u && mstp.sends == 4u);
-    avic_bacnet_network_layer_set_time(&layer, 68000u);
-    assert(avic_bacnet_network_layer_send(
-        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
-    assert(ip.sends == 9u && mstp.sends == 5u);
-    assert(layer.discovery_count == 1u);
+    assert(ip.sends == 1u && mstp.sends == 1u);
     assert(layer.pending_count == 1u);
+
+    avic_bacnet_network_layer_set_time(&layer, 6000u);
     (void)avic_bacnet_network_layer_purge_expired(
-        &layer, 73000u, 24u * 60u * 60u * 1000u);
+        &layer, 6000u, 24u * 60u * 60u * 1000u);
+    assert(layer.pending_count == 1u);
+    assert(layer.pending[0].retry_count == 1u);
+    assert(ip.sends == 2u && mstp.sends == 2u);
+
+    avic_bacnet_network_layer_set_time(&layer, 11000u);
+    (void)avic_bacnet_network_layer_purge_expired(
+        &layer, 11000u, 24u * 60u * 60u * 1000u);
+    assert(layer.pending_count == 1u);
+    assert(layer.pending[0].retry_count == 2u);
+    assert(ip.sends == 3u && mstp.sends == 3u);
+
+    avic_bacnet_network_layer_set_time(&layer, 16000u);
+    (void)avic_bacnet_network_layer_purge_expired(
+        &layer, 16000u, 24u * 60u * 60u * 1000u);
+    assert(layer.pending_count == 1u);
+    assert(layer.pending[0].retry_count == 3u);
+    assert(ip.sends == 4u && mstp.sends == 4u);
+
+    avic_bacnet_network_layer_set_time(&layer, 21000u);
+    (void)avic_bacnet_network_layer_purge_expired(
+        &layer, 21000u, 24u * 60u * 60u * 1000u);
     assert(layer.pending_count == 0u);
+    assert(ip.sends == 4u && mstp.sends == 4u);
 }
 
 static void test_transit_unknown_dnet_requests_router_discovery(void)
@@ -1253,6 +1282,7 @@ int main(void)
     test_station_network_broadcast_uses_only_target_port();
     test_station_broadcast_sends_on_every_enabled_port();
     test_unknown_remote_network_requests_router_with_rate_limit();
+    test_pending_npdu_retries_router_discovery_then_expires();
     test_transit_unknown_dnet_requests_router_discovery();
     test_router_route_lifetime_refresh_and_expiry();
     test_disabled_local_network_cannot_be_shadowed_by_route();
