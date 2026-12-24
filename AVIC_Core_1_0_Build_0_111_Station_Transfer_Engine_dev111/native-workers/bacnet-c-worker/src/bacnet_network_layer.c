@@ -502,12 +502,19 @@ static avic_bacnet_network_result process_router_busy_or_available(
     }
     if ((payload_length & 1u) != 0u)
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+
+    /* Validate the complete DNET list before changing any router state.
+     * A malformed later entry must not leave earlier routes half-updated. */
     for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
         uint16_t destination_network = (uint16_t)(
             ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
         if (destination_network == 0u ||
             destination_network == BACNET_BROADCAST_NETWORK)
             return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+    }
+    for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
+        uint16_t destination_network = (uint16_t)(
+            ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
         set_router_status(layer, destination_network, ingress_network,
             source, status);
     }
