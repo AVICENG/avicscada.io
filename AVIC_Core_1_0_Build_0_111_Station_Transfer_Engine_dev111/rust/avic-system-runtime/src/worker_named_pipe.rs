@@ -95,7 +95,10 @@ fn build_cached_app_response(
     if !matches!(kind, WorkerFrameKind::AppResponse1 | WorkerFrameKind::AppResponse2)
         || payload.len() > WORKER_MAX_PAYLOAD_BYTES
     {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid cached BACnet RPC response"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid cached BACnet RPC response",
+        ));
     }
     let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
     reply[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
@@ -479,19 +482,30 @@ impl WorkerNamedPipeEndpoint {
             }
 
             if parsed.kind == WorkerFrameKind::AppRequest2 {
-                let mut response_cache = self.app_response_cache.lock()
+                let mut response_cache = self
+                    .app_response_cache
+                    .lock()
                     .map_err(|_| io::Error::other("BACnet RPC response cache poisoned"))?;
                 if acceptance.duplicate {
-                    let cached = response_cache.get(&parsed.sequence)
-                        .filter(|(correlation, kind, _)| *correlation == parsed.correlation_id
-                            && *kind == WorkerFrameKind::AppResponse2)
+                    let cached = response_cache
+                        .get(&parsed.sequence)
+                        .filter(|(correlation, kind, _)| {
+                            *correlation == parsed.correlation_id
+                                && *kind == WorkerFrameKind::AppResponse2
+                        })
                         .map(|(_, _, payload)| payload.clone());
                     let Some(payload) = cached else {
                         write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
-                        return Err(io::Error::new(io::ErrorKind::InvalidData,
-                            "duplicate BACnet COV RPC has no cached response"));
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "duplicate BACnet COV RPC has no cached response",
+                        ));
                     };
-                    let reply = build_cached_app_response(&parsed, WorkerFrameKind::AppResponse2, &payload)?;
+                    let reply = build_cached_app_response(
+                        &parsed,
+                        WorkerFrameKind::AppResponse2,
+                        &payload,
+                    )?;
                     let mut output = PipeDeadlineIo { pipe, deadline };
                     output.write_all(&reply)?;
                     return Ok((actual_pid, parsed, acceptance, 1));
@@ -596,9 +610,20 @@ impl WorkerNamedPipeEndpoint {
                     .map_err(|error| {
                         io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
                     })?;
-                response_cache.insert(parsed.sequence, (parsed.correlation_id, WorkerFrameKind::AppResponse2, response_payload.clone()));
+                response_cache.insert(
+                    parsed.sequence,
+                    (
+                        parsed.correlation_id,
+                        WorkerFrameKind::AppResponse2,
+                        response_payload.clone(),
+                    ),
+                );
                 while response_cache.len() > 4096 {
-                    if let Some(oldest) = response_cache.keys().next().copied() { response_cache.remove(&oldest); } else { break; }
+                    if let Some(oldest) = response_cache.keys().next().copied() {
+                        response_cache.remove(&oldest);
+                    } else {
+                        break;
+                    }
                 }
                 drop(response_cache);
                 let mut output = PipeDeadlineIo { pipe, deadline };
@@ -606,19 +631,30 @@ impl WorkerNamedPipeEndpoint {
                 return Ok((actual_pid, parsed, acceptance, 1));
             }
 
-            let mut response_cache = self.app_response_cache.lock()
+            let mut response_cache = self
+                .app_response_cache
+                .lock()
                 .map_err(|_| io::Error::other("BACnet RPC response cache poisoned"))?;
             if acceptance.duplicate {
-                let cached = response_cache.get(&parsed.sequence)
-                    .filter(|(correlation, kind, _)| *correlation == parsed.correlation_id
-                        && *kind == WorkerFrameKind::AppResponse1)
+                let cached = response_cache
+                    .get(&parsed.sequence)
+                    .filter(|(correlation, kind, _)| {
+                        *correlation == parsed.correlation_id
+                            && *kind == WorkerFrameKind::AppResponse1
+                    })
                     .map(|(_, _, payload)| payload.clone());
                 let Some(payload) = cached else {
                     write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
-                    return Err(io::Error::new(io::ErrorKind::InvalidData,
-                        "duplicate BACnet RPC has no cached response"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "duplicate BACnet RPC has no cached response",
+                    ));
                 };
-                let reply = build_cached_app_response(&parsed, WorkerFrameKind::AppResponse1, &payload)?;
+                let reply = build_cached_app_response(
+                    &parsed,
+                    WorkerFrameKind::AppResponse1,
+                    &payload,
+                )?;
                 let mut output = PipeDeadlineIo { pipe, deadline };
                 output.write_all(&reply)?;
                 return Ok((actual_pid, parsed, acceptance, 1));
@@ -675,9 +711,20 @@ impl WorkerNamedPipeEndpoint {
                 .map_err(|error| {
                     io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
                 })?;
-            response_cache.insert(parsed.sequence, (parsed.correlation_id, WorkerFrameKind::AppResponse1, response_payload.clone()));
+            response_cache.insert(
+                parsed.sequence,
+                (
+                    parsed.correlation_id,
+                    WorkerFrameKind::AppResponse1,
+                    response_payload.clone(),
+                ),
+            );
             while response_cache.len() > 4096 {
-                if let Some(oldest) = response_cache.keys().next().copied() { response_cache.remove(&oldest); } else { break; }
+                if let Some(oldest) = response_cache.keys().next().copied() {
+                    response_cache.remove(&oldest);
+                } else {
+                    break;
+                }
             }
             drop(response_cache);
             let mut output = PipeDeadlineIo { pipe, deadline };
