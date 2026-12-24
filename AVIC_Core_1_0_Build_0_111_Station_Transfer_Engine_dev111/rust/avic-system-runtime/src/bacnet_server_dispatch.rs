@@ -553,6 +553,8 @@ type AtomicFileWriteCommitter = Box<
     dyn FnMut(
             &BacnetServerDevice,
             &BacnetWritePrincipal,
+            &BacnetServerRpcRequest,
+            &TrustedWorkerIngressBinding,
             BacnetFileContentSnapshot,
             BacnetFileWritePlan,
         ) -> Result<BacnetFileWriteCommit, String>
@@ -1464,7 +1466,17 @@ impl BacnetServerRuntimeDispatcher {
             + 'static,
         Clock: FnMut() -> (BacnetCalendarDate, BacnetTime) + Send + 'static,
     {
-        self.authorize_file_write = Some(Box::new(authorize));
+        // Share the live authorization callback between preflight and the
+        // final commit boundary. The second invocation closes the lease/revoke
+        // race between request validation and the durable FileStore CAS.
+        let authorization = std::sync::Arc::new(std::sync::Mutex::new(authorize));
+        let authorization_for_preflight = std::sync::Arc::clone(&authorization);
+        self.authorize_file_write = Some(Box::new(move |principal, request, binding, object| {
+            let mut authorize = authorization_for_preflight
+                .lock()
+                .map_err(|_| "Station BACnet file authorization lock poisoned".to_owned())?;
+            authorize(principal, request, binding, object)
+        }));
         let modification_clock = std::sync::Arc::new(std::sync::Mutex::new(clock));
         let snapshot_store = store.clone();
         let snapshot_device = self.device.clone();
@@ -1482,7 +1494,8 @@ impl BacnetServerRuntimeDispatcher {
         }));
         let atomic_clock = modification_clock.clone();
         let atomic_store = store.clone();
-        self.file_write_commit = Some(Box::new(move |device, principal, snapshot, plan| {
+        let authorization_for_commit = std::sync::Arc::clone(&authorization);
+        self.file_write_commit = Some(Box::new(move |device, principal, request, ingress, snapshot, plan| {
             let binding = match &plan {
                 BacnetFileWritePlan::Stream { binding, .. }
                 | BacnetFileWritePlan::Record { binding, .. } => binding,
@@ -1494,6 +1507,14 @@ impl BacnetServerRuntimeDispatcher {
                 .find(|descriptor| descriptor.file == *binding)
                 .ok_or_else(|| "Station BACnet File descriptor binding not found".to_owned())?;
             let object = descriptor.id;
+            // Revalidate the exact authenticated peer/worker ingress and live
+            // Station lease immediately before computing and persisting bytes.
+            {
+                let mut authorize = authorization_for_commit
+                    .lock()
+                    .map_err(|_| "Station BACnet file authorization lock poisoned".to_owned())?;
+                authorize(principal, request, ingress, object)?;
+            }
             let (date, time) = {
                 let mut clock = atomic_clock
                     .lock()
@@ -1634,6 +1655,8 @@ impl BacnetServerRuntimeDispatcher {
         Commit: FnMut(
                 &BacnetServerDevice,
                 &BacnetWritePrincipal,
+                &BacnetServerRpcRequest,
+                &TrustedWorkerIngressBinding,
                 BacnetFileContentSnapshot,
                 BacnetFileWritePlan,
             ) -> Result<BacnetFileWriteCommit, String>
@@ -2612,7 +2635,14 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 let Some(commit_file) = self.file_write_commit.as_mut() else {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 };
-                let committed = match commit_file(&self.device, &principal, snapshot, plan) {
+                let committed = match commit_file(
+                    &self.device,
+                    &principal,
+                    request,
+                    binding,
+                    snapshot,
+                    plan,
+                ) {
                     Ok(committed) => committed,
                     Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
                 };
