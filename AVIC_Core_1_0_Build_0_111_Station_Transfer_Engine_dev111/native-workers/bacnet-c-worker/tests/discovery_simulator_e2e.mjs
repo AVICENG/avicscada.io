@@ -201,6 +201,24 @@ try {
   }, 1);
   if (response.kind !== "ready") throw new Error("Worker READY handshake failed: " + response.kind);
 
+  // Negative routerEntryLifetime is a configuration error, not a request
+  // to disable expiry or silently fall back to the default.
+  response = await request("configure", {
+    protocol: "bacnet-ip",
+    host: "127.0.0.1",
+    port: 47808,
+    local_port: 47809,
+    network_number: 1,
+    device_instance: 4194302,
+    timeout_ms: 10000,
+    router_entry_lifetime_ms: -1
+  }, 2);
+  if (response.kind !== "error"
+      || response.payload?.code !== "BACNET_ROUTER_LIFETIME_INVALID") {
+    throw new Error("Worker did not fail closed on negative router_entry_lifetime_ms: "
+      + JSON.stringify(response));
+  }
+
   response = await request("configure", {
     protocol: "bacnet-ip",
     host: "127.0.0.1",
