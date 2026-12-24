@@ -3401,9 +3401,14 @@ async fn change_bacnet_device_ids(
                 .as_ref()
                 .ok()
                 .and_then(|value| value.get("result"))
-                .and_then(|value| value.get("all_writes_acknowledged"))
-                .and_then(serde_json::Value::as_bool)
-                == Some(true);
+                .is_some_and(|value| {
+                    value.get("all_writes_acknowledged").and_then(serde_json::Value::as_bool)
+                        == Some(true)
+                        && value.get("all_readbacks_verified").and_then(serde_json::Value::as_bool)
+                            == Some(true)
+                        && value.get("reconciliation_required").and_then(serde_json::Value::as_bool)
+                            == Some(false)
+                });
             return if rollback_completed {
                 Err(ApiError::Conflict)
             } else {
@@ -3419,6 +3424,7 @@ async fn change_bacnet_device_ids(
             "runtime_generation": result.get("runtime_generation"),
             "change": result.get("result"),
             "all_writes_acknowledged": all_writes_acknowledged,
+            "all_readbacks_verified": all_readbacks_verified,
             "reconciliation_required": reconciliation_required,
             "station_configuration_committed": true
         }))
