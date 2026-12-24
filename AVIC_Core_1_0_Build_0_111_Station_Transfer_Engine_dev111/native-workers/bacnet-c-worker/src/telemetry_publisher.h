@@ -57,7 +57,8 @@ int avic_bacnet_telemetry_publish_read(
     uint32_t status_flags);
 
 /* Normalize the peer address of the active ingress link for Station RPC.
- * IPv4 returns dotted address + UDP port; MS/TP returns mstp://network/mac + port 0. */
+ * Direct IPv4 returns address + UDP port; routed IPv4 returns
+ * bip://network/address:port + port 0; MS/TP returns mstp://network/mac + port 0. */
 int avic_bacnet_server_peer_endpoint(
     const uint8_t *mac,
     uint8_t mac_length,
