@@ -1,3 +1,9 @@
+#![allow(
+    clippy::enum_variant_names,
+    clippy::type_complexity,
+    clippy::too_many_arguments
+)]
+
 //! Bounded in-process owner queue for the Station Runtime Control Plane.
 //!
 //! This service is intentionally separate from HostControlRuntime. It is the
