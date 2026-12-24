@@ -52,6 +52,8 @@ typedef struct avic_bacnet_network_route {
     uint64_t last_update_ms;
     uint64_t busy_until_ms;
     avic_bacnet_router_status router_status;
+    uint8_t port_info_length;
+    uint8_t port_info[UINT8_MAX];
 } avic_bacnet_network_route;
 
 typedef struct avic_bacnet_network_discovery {
