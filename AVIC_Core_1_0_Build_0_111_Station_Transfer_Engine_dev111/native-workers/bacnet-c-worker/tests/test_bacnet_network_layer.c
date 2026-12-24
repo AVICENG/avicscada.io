@@ -231,6 +231,8 @@ static void test_hop_limit_and_duplicate_network_are_rejected(void)
     ingress_source.mac[0] = 1u;
     avic_bacnet_network_layer_init(&layer, NULL, NULL);
     assert(avic_bacnet_network_layer_add_port(
+        &layer, 0u, capture_send, &egress) == AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
+    assert(avic_bacnet_network_layer_add_port(
         &layer, 100u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
     assert(avic_bacnet_network_layer_add_port(
         &layer, 100u, capture_send, &egress)
