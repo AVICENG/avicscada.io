@@ -1569,16 +1569,14 @@ static void test_initialize_routing_table_learns_routes_and_acks(void)
     avic_bacnet_network_layer_set_time(&layer, 1000u);
     assert(avic_bacnet_network_layer_send(
         &layer, &pending_destination, &send_data,
-        pending_apdu, sizeof(pending_apdu)) == 0);
+        pending_apdu, sizeof(pending_apdu)) > 0);
     assert(layer.pending_count == 1u);
     assert(ingress_capture.sends == 1u); /* Who-Is-Router */
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_INIT_RT_TABLE, false, MESSAGE_PRIORITY_NORMAL);
-    header_length = npdu_encode_pdu(NULL, NULL, NULL, &network_data);
+    header_length = npdu_encode_pdu(initialize, NULL, NULL, &network_data);
     assert(header_length > 0);
-    assert(npdu_encode_pdu(initialize, NULL, NULL, &network_data)
-        == header_length);
     initialize[header_length] = 1u; /* one route */
     initialize[header_length + 1u] = 0x01u;
     initialize[header_length + 2u] = 0x90u; /* DNET 400 */
@@ -1587,11 +1585,12 @@ static void test_initialize_routing_table_learns_routes_and_acks(void)
     initialize[header_length + 5u] = 0x55u;
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &router, initialize,
-        (uint16_t)(header_length + 6)) == AVIC_BACNET_NETWORK_OK);
+        (uint16_t)(header_length + 6u)) == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 1u);
     assert(layer.routes[0].destination_network == 400u);
-    assert(layer.pending_count == 0u);
-    assert(ingress_capture.sends == 3u); /* discovery, replay, ACK */
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_UNKNOWN);
+    assert(layer.pending_count == 1u); /* IRT does not confirm router status */
+    assert(ingress_capture.sends == 2u); /* discovery + ACK */
     offset = bacnet_npdu_decode(ingress_capture.npdu,
         ingress_capture.npdu_length, &decoded_destination,
         &decoded_source, &decoded_data);
@@ -1601,17 +1600,40 @@ static void test_initialize_routing_table_learns_routes_and_acks(void)
         NETWORK_MESSAGE_INIT_RT_TABLE_ACK);
     assert(ingress_capture.npdu[offset] == 0u);
 
-    /* Truncated table entries are rejected without changing the route table. */
-    initialize[header_length + 4u] = 3u;
+    /* I-Am-Router confirms the path and releases the queued application NPDU. */
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(initialize, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    initialize[header_length] = 0x01u;
+    initialize[header_length + 1u] = 0x90u;
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &router, initialize,
-        (uint16_t)(header_length + 6)) ==
+        (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
+    assert(layer.pending_count == 0u);
+    assert(ingress_capture.sends == 3u);
+
+    /* Truncated Initialize-Routing-Table entries are rejected atomically. */
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_INIT_RT_TABLE, false, MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(initialize, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    initialize[header_length] = 1u;
+    initialize[header_length + 1u] = 0x01u;
+    initialize[header_length + 2u] = 0x91u; /* DNET 401 */
+    initialize[header_length + 3u] = 3u;
+    initialize[header_length + 4u] = 3u; /* claims more bytes than provided */
+    initialize[header_length + 5u] = 0x55u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, initialize,
+        (uint16_t)(header_length + 6u)) ==
         AVIC_BACNET_NETWORK_MALFORMED_NPDU);
     assert(layer.route_count == 1u);
+    assert(layer.routes[0].destination_network == 400u);
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
 }
-
-
-
 
 static void test_initialize_routing_table_port_zero_withdraws_route(void)
 {
