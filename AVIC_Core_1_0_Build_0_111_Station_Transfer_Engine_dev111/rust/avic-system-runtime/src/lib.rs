@@ -1751,6 +1751,11 @@ mod worker_command_contract_tests {
             "",
             "write_property",
             "write_point",
+            // SubscribeCOV changes remote device state. It must use a dedicated
+            // Station-owned, generation-fenced lifecycle path, never this generic
+            // read-only worker-command channel.
+            "subscribe_cov",
+            "unsubscribe_cov",
             "schedule_export",
             "reinitialize_device",
             "unknown",
