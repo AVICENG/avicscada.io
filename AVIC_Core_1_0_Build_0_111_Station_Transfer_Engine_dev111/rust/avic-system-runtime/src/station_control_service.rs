@@ -24,7 +24,7 @@ use crate::driver_admission::DriverAdmissionApproval;
 use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{
-    PointPublicationEvent, PointValue, RuntimeControlError, RuntimeControlOutcome, StationCovError,
+    PointPublicationEvent, PointQuality, PointValue, RuntimeControlError, RuntimeControlOutcome, StationCovError,
     StationRuntime, StationRuntimeState,
 };
 use crate::worker_ingress::{
@@ -280,9 +280,10 @@ enum Command {
         list: NiagaraPollList,
         response: SyncSender<Result<(), crate::station_runtime::StationFbdError>>,
     },
-    MarkBacnetPollPointsCommLost {
+    MarkBacnetPollPointsQuality {
         worker_id: String,
         point_ids: Vec<String>,
+        quality: PointQuality,
         response: SyncSender<Result<usize, StationDataPlaneError>>,
     },
     RecordBacnetPollDuration {
@@ -630,15 +631,17 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map_err(|_| "station_runtime_command_owner_transfer_failed")
     }
 
-    fn mark_bacnet_poll_points_comm_lost(
+    fn mark_bacnet_poll_points_quality(
         &self,
         worker_id: &str,
         point_ids: Vec<String>,
+        quality: PointQuality,
     ) -> Result<usize, &'static str> {
         self.client
-            .mark_bacnet_poll_points_comm_lost(
+            .mark_bacnet_poll_points_quality(
                 worker_id.to_owned(),
                 point_ids,
+                quality,
                 self.timeout,
             )
             .map_err(|_| "station_runtime_bacnet_poll_quality_transition_failed")
@@ -1363,10 +1366,11 @@ impl StationRuntimeControlClient {
 
     /// Publish a point-scoped CommLost transition for the exact active Worker lane.
     /// The owner validates the allowlist and retains the last value/timestamps.
-    pub fn mark_bacnet_poll_points_comm_lost(
+    pub fn mark_bacnet_poll_points_quality(
         &self,
         worker_id: String,
         point_ids: Vec<String>,
+        quality: PointQuality,
         timeout: Duration,
     ) -> Result<usize, StationDataPlaneError> {
         if timeout.is_zero()
@@ -1382,9 +1386,13 @@ impl StationRuntimeControlClient {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (response_tx, response_rx) = mpsc::sync_channel(1);
-        self.enqueue_command(Command::MarkBacnetPollPointsCommLost {
+        if !matches!(quality, PointQuality::Bad | PointQuality::CommLost) {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        self.enqueue_command(Command::MarkBacnetPollPointsQuality {
             worker_id,
             point_ids,
+            quality,
             response: response_tx,
         })?;
         response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
@@ -3315,9 +3323,10 @@ fn run_owner(
                             .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
                             .unwrap_or(0);
                         runtime
-                            .mark_worker_points_comm_lost(
+                            .mark_worker_points_quality(
                                 &source_id,
                                 &point_ids,
+                                quality,
                                 now_unix_ns,
                                 clock.now_ns(),
                             )
@@ -3386,9 +3395,10 @@ fn run_owner(
                 let result = runtime.queue_bacnet_poll_now(list);
                 let _ = response.send(result);
             }
-            Command::MarkBacnetPollPointsCommLost {
+            Command::MarkBacnetPollPointsQuality {
                 worker_id,
                 point_ids,
+                quality,
                 response,
             } => {
                 let result = match ingress.worker_point_ownership(&worker_id) {
