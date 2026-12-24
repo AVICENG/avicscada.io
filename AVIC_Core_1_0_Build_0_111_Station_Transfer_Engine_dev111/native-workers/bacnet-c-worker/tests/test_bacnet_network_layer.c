@@ -948,6 +948,50 @@ static void test_busy_transit_route_returns_reject_to_original_source(void)
     assert(ingress.npdu[offset] == NETWORK_REJECT_NO_ROUTE);
 }
 
+static void test_unknown_who_is_router_is_forwarded_with_original_snet(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ingress, peer;
+    BACNET_ADDRESS requester, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA network_data, decoded_data;
+    uint8_t packet[16];
+    int header_length, offset;
+
+    memset(&ingress, 0, sizeof(ingress));
+    memset(&peer, 0, sizeof(peer));
+    memset(&requester, 0, sizeof(requester));
+    requester.mac_len = 1u;
+    requester.mac[0] = 0x05u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ingress) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &peer) == AVIC_BACNET_NETWORK_OK);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x01u;
+    packet[header_length + 1u] = 0x2cu; /* unknown DNET 300 */
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &requester, packet,
+        (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+    assert(ingress.sends == 0u);
+    assert(peer.sends == 1u);
+    offset = bacnet_npdu_decode(peer.npdu, peer.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_layer_message != 0u);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
+    assert(decoded_source.net == 100u);
+    assert(decoded_source.len == 1u && decoded_source.adr[0] == requester.mac[0]);
+    assert(peer.npdu[offset] == 0x01u &&
+        peer.npdu[offset + 1u] == 0x2cu);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -1264,8 +1308,7 @@ static void test_who_is_router_replies_with_known_network(void)
     who_is[header_length + 1u] = 100u;
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &requester, who_is,
-        (uint16_t)(header_length + 2))
-        == AVIC_BACNET_NETWORK_NO_ROUTE);
+        (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
     assert(ingress_capture.sends == 1u);
 }
 
@@ -1836,6 +1879,7 @@ int main(void)
     test_hop_limit_and_duplicate_network_are_rejected();
     test_i_am_router_learns_route_and_forwards_via_next_hop();
     test_who_is_router_replies_with_known_network();
+    test_unknown_who_is_router_is_forwarded_with_original_snet();
     test_initialize_routing_table_learns_routes_and_acks();
     test_initialize_routing_table_port_zero_withdraws_route();
     test_initialize_routing_table_empty_request_returns_local_table();
