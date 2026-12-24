@@ -482,11 +482,13 @@ static int request_router_for_network(
         }
         if (entry->used != 0u &&
             entry->destination_network == destination_network) {
-            if (layer->now_ms >= entry->last_request_ms &&
+            if (entry->exclude_network == exclude_network &&
+                layer->now_ms >= entry->last_request_ms &&
                 layer->now_ms - entry->last_request_ms <
                     AVIC_BACNET_NETWORK_LAYER_DISCOVERY_RETRY_MS)
                 return 0;
             entry->last_request_ms = layer->now_ms;
+            entry->exclude_network = exclude_network;
             slot = index;
             break;
         }
@@ -499,6 +501,7 @@ static int request_router_for_network(
         slot = layer->discovery_count++;
         memset(&layer->discoveries[slot], 0, sizeof(layer->discoveries[slot]));
         layer->discoveries[slot].destination_network = destination_network;
+        layer->discoveries[slot].exclude_network = exclude_network;
         layer->discoveries[slot].last_request_ms = layer->now_ms;
         layer->discoveries[slot].used = 1u;
     }
