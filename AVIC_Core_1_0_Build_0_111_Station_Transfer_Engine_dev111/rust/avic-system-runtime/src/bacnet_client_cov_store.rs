@@ -508,7 +508,7 @@ mod tests {
             checksum,
         };
         let mut encoded = serde_json::to_vec(&record).unwrap();
-        encoded.push(b"\n"[0]);
+        encoded.push(b'\n');
         OpenOptions::new().append(true).open(&path).unwrap()
             .write_all(&encoded).unwrap();
 
