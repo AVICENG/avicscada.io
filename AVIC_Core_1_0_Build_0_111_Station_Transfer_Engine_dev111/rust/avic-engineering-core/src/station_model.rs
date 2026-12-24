@@ -2493,6 +2493,8 @@ mod tests {
                 mstp: None,
             },
         ];
+        document.stations[0].networks[0].drivers[0].devices[0].port_id =
+            Some("ip/uplink".into());
         document.discovery_inbox.push(DiscoveryObservation {
             id: "obs-port-required".into(),
             source_driver_id: "driver-a".into(),
