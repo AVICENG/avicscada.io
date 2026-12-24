@@ -565,6 +565,34 @@ int avic_bacnet_server_rpc_exchange(
         response_out);
 }
 
+int avic_bacnet_server_peer_endpoint(
+    const uint8_t *mac,
+    uint8_t mac_length,
+    uint16_t ingress_network,
+    char endpoint[97],
+    uint16_t *port)
+{
+    if (!mac || !endpoint || !port)
+        return 0;
+    if (mac_length == 6u) {
+        if (snprintf(endpoint, 97, "%u.%u.%u.%u",
+                (unsigned)mac[0], (unsigned)mac[1],
+                (unsigned)mac[2], (unsigned)mac[3]) <= 0)
+            return 0;
+        *port = (uint16_t)(((uint16_t)mac[4] << 8) | mac[5]);
+        return *port != 0u;
+    }
+    if (mac_length == 1u && mac[0] <= 127u
+        && ingress_network != 0u && ingress_network != 0xffffu) {
+        if (snprintf(endpoint, 97, "mstp://%u/%u",
+                (unsigned)ingress_network, (unsigned)mac[0]) <= 0)
+            return 0;
+        *port = 0u;
+        return 1;
+    }
+    return 0;
+}
+
 static int valid_rpc_source(const char *source, uint16_t source_port)
 {
     if (!source || !*source || strlen(source) > 96u) return 0;
