@@ -1234,7 +1234,6 @@ impl BacnetServerRuntimeDispatcher {
         store: Arc<Mutex<TransactionalEngineeringStore>>,
         registry: Arc<BlockTypeRegistry>,
     ) -> Self {
-        let history_store = Arc::clone(&store);
         self.with_object_lifecycle_services(
             policy,
             authorize_lifecycle,
@@ -1245,24 +1244,6 @@ impl BacnetServerRuntimeDispatcher {
             authorize_create,
             // The dispatcher retains this resolver for its lifetime; move the shared store Arc into it.
             move |principal, request, decoded, object_id| {
-                // History recovery is a dependency only for the TrendLog
-                // Creator. Calendar and NotificationClass are independent
-                // Niagara managers and must remain creatable on a Station that
-                // has not configured History. Do not make unrelated Creators
-                // fail because an optional history catalog is absent or stale.
-                if request.object_type == 20 {
-                    history_store
-                        .lock()
-                        .map_err(|_| BacnetObjectCreateFailure {
-                            error: BacnetObjectLifecycleError::UnsupportedCreator,
-                            first_failed_element_number: 0,
-                        })?
-                        .load_station_history_manager(&principal.station_id)
-                        .map_err(|_| BacnetObjectCreateFailure {
-                            error: BacnetObjectLifecycleError::UnsupportedCreator,
-                            first_failed_element_number: 0,
-                        })?;
-                }
                 if !matches!(request.object_type, 6 | 15) {
                     return Err(BacnetObjectCreateFailure {
                         error: BacnetObjectLifecycleError::UnsupportedCreator,
