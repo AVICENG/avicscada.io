@@ -1508,15 +1508,20 @@ pub fn validate_station_document(
         if !ids.insert(format!("discovery/{}", observation.id)) {
             return Err(StationModelError::DuplicateId(observation.id.clone()));
         }
-        let source_driver = document
+        let source_network = document
             .stations
             .iter()
             .flat_map(|station| station.networks.iter())
-            .flat_map(|network| network.drivers.iter())
-            .find(|driver| driver.id == observation.source_driver_id)
+            .find(|network| network.drivers.iter().any(|driver| driver.id == observation.source_driver_id))
             .ok_or_else(|| {
                 StationModelError::UnknownDiscoveryDriver(observation.source_driver_id.clone())
             })?;
+        let source_driver = source_network.drivers.iter()
+            .find(|driver| driver.id == observation.source_driver_id)
+            .ok_or_else(|| StationModelError::UnknownDiscoveryDriver(observation.source_driver_id.clone()))?;
+        let network_bacnet_ports: Vec<_> = source_network.drivers.iter()
+            .flat_map(|driver| driver.bacnet_ports.iter())
+            .collect();
         let source_manifest = manifests
             .get(&(
                 source_driver.manifest_id.as_str(),
@@ -1531,14 +1536,15 @@ pub fn validate_station_document(
                 observation.id.clone(),
             ));
         }
-        if !source_driver.bacnet_ports.is_empty() && observation.port_id.is_none() {
+        if observation.protocol.0 == "bacnet"
+            && !network_bacnet_ports.is_empty()
+            && observation.port_id.is_none()
+        {
             return Err(StationModelError::MissingBacnetPort(observation.id.clone()));
         }
         if let Some(port_id) = observation.port_id.as_deref() {
-            if !source_driver
-                .bacnet_ports
-                .iter()
-                .any(|port| port.identity.port_id == port_id)
+            if observation.protocol.0 != "bacnet"
+                || !network_bacnet_ports.iter().any(|port| port.identity.port_id == port_id)
             {
                 return Err(StationModelError::UnknownBacnetPort {
                     entity_id: observation.id.clone(),
