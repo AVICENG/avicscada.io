@@ -6454,6 +6454,22 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
             dispatch_bacnet_network_npdu_on_port(
                 w, (uint16_t)w->network_number, &source, rx, received);
         }
+        for (size_t i = 0u; i < w->mstp_port_count; ++i) {
+            mstp_runtime_port_t *port = &w->mstp_ports[i];
+            if (!port->started) continue;
+            memset(&source, 0, sizeof(source));
+            received = avic_bacnet_network_link_receive(
+                &port->link, &source, rx, MAX_MPDU);
+            if (received > 0u) {
+                dispatch_bacnet_network_npdu_on_port(
+                    w, port->network_number, &source, rx, received);
+            }
+            if (avic_mstp_dlmstp_port_faulted(&port->session)) {
+                fprintf(stderr, "BACnet MS/TP port %s entered a faulted state\\n",
+                    port->port_id);
+                port->started = 0;
+            }
+        }
         tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
         cov_client_tick(now_ms);
         avic_bacnet_cov_transport_tick();
@@ -6481,7 +6497,7 @@ int main(int argc,char **argv) {
     uint64_t previous_ms = 0, maintenance_ms = 0;
     if (!monotonic_milliseconds(&previous_ms)) return 5;
     for (;;) {
-        int ready = supervisor_input_ready(10);
+        int ready = supervisor_input_ready(1);
         if (ready < 0) {
             if (w.started) stop_stack(&w);
             return 2;
