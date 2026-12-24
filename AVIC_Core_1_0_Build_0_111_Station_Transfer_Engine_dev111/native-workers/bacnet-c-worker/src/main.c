@@ -144,22 +144,34 @@ static int bacnet_network_deliver_to_station(
     return 1;
 }
 
-static void dispatch_bacnet_network_npdu(
+static void dispatch_bacnet_network_npdu_on_port(
+    worker_t *worker, uint16_t ingress_network,
     BACNET_ADDRESS *source, uint8_t *npdu, uint16_t npdu_length)
 {
     avic_bacnet_network_result result;
+    if (worker == NULL || source == NULL || npdu == NULL ||
+        npdu_length == 0u) return;
+    result = avic_bacnet_network_layer_receive(
+        &worker->network_layer, ingress_network,
+        source, npdu, npdu_length);
+    if (result != AVIC_BACNET_NETWORK_OK) {
+        fprintf(stderr, "BACnet Network Layer dropped NPDU on network %u: %s\\n",
+            (unsigned)ingress_network,
+            avic_bacnet_network_result_string(result));
+    }
+}
+
+static void dispatch_bacnet_network_npdu(
+    BACNET_ADDRESS *source, uint8_t *npdu, uint16_t npdu_length)
+{
     if (active_network_worker == NULL) {
         npdu_handler(source, npdu, npdu_length);
         return;
     }
-    result = avic_bacnet_network_layer_receive(
-        &active_network_worker->network_layer,
+    dispatch_bacnet_network_npdu_on_port(
+        active_network_worker,
         (uint16_t)active_network_worker->network_number,
         source, npdu, npdu_length);
-    if (result != AVIC_BACNET_NETWORK_OK) {
-        fprintf(stderr, "BACnet Network Layer dropped NPDU: %s\n",
-            avic_bacnet_network_result_string(result));
-    }
 }
 static BACNET_ADDRESS active_cov_source;
 static int active_cov_source_valid;
@@ -6266,8 +6278,12 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
     if (w->started) {
         BACNET_ADDRESS source = {0};
         uint8_t rx[MAX_MPDU] = {0};
-        uint16_t received = datalink_receive(&source, rx, MAX_MPDU, 0);
-        if (received > 0) dispatch_bacnet_network_npdu(&source, rx, received);
+        uint16_t received = avic_bacnet_network_link_receive(
+            &w->ip_network_link, &source, rx, MAX_MPDU);
+        if (received > 0u) {
+            dispatch_bacnet_network_npdu_on_port(
+                w, (uint16_t)w->network_number, &source, rx, received);
+        }
         tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
         cov_client_tick(now_ms);
         avic_bacnet_cov_transport_tick();
