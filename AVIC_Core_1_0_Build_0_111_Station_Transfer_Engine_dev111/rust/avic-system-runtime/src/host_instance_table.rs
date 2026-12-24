@@ -179,6 +179,25 @@ impl HostInstanceTable {
             .collect()
     }
 
+    /// Resolve the exact registered Host scope for a currently ACTIVE Worker.
+    /// Callers still validate the session and Supervisor binding independently.
+    pub fn active_instance_scope(
+        &self,
+        worker_id: &str,
+    ) -> Option<(String, String, String, String)> {
+        self.current.iter().find_map(|(key, record)| {
+            (record.state == HostInstanceState::Active
+                && record.prepared.spec.id == worker_id
+                && record.active_session.as_ref().is_some_and(|session| session.worker_id == worker_id))
+            .then(|| (
+                key.installation_id.clone(),
+                key.project_id.clone(),
+                key.station_id.clone(),
+                key.driver_instance_id.clone(),
+            ))
+        })
+    }
+
     /// The caller must be the single Host Control owner thread. The API accepts
     /// only a parsed descriptor; executable and launch policy come from registry.
     pub fn register(
