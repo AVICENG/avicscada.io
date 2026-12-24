@@ -1486,12 +1486,6 @@ impl StationRuntime {
         self.generation
     }
 
-    /// Monotonic receive timestamp for a live point sample, if one has been
-    /// admitted in this Runtime generation. The value is intentionally ephemeral.
-    pub(crate) fn point_receive_monotonic_ns(&self, point_id: &str) -> Option<u64> {
-        self.point_receive_monotonic_ns.get(point_id).copied()
-    }
-
     pub fn state(&self) -> StationRuntimeState {
         self.state
     }
