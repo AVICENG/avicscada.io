@@ -1382,6 +1382,10 @@ impl StationRuntime {
         Ok(desired.len())
     }
 
+    pub fn has_durable_bacnet_client_cov_journal(&self) -> bool {
+        self.bacnet_client_cov_store.is_some()
+    }
+
     fn persist_bacnet_client_cov_intent(&mut self) -> Result<(), CovError> {
         let Some(store) = self.bacnet_client_cov_store.as_mut() else {
             return Ok(());
