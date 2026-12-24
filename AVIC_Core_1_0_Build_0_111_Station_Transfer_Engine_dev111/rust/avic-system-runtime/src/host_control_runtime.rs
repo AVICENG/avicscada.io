@@ -14,7 +14,7 @@ use crate::host_generation_ledger::HostGenerationLedger;
 use crate::host_instance_table::HostInstanceTable;
 use crate::worker_registry::WorkerRegistry;
 use crate::WorkerSupervisor;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -825,6 +825,7 @@ fn run_dispatcher_with_watchdog<F>(
         String,
         Vec<crate::host_control::PendingBacnetClientCovStatus>,
     > = BTreeMap::new();
+    let mut cov_initialized_sessions: BTreeSet<String> = BTreeSet::new();
 
     'dispatcher: loop {
         let mut watchdog_events = watchdog_tick(&mut supervisor);
@@ -972,7 +973,12 @@ fn run_dispatcher_with_watchdog<F>(
             pending_cov.retain(|session_id, _| {
                 active_sessions.iter().any(|session| &session.session_id == session_id)
             });
+            cov_initialized_sessions.retain(|session_id| {
+                active_sessions.iter().any(|session| &session.session_id == session_id)
+            });
             for session in active_sessions {
+                let restore_session_intent =
+                    cov_initialized_sessions.insert(session.session_id.clone());
                 let pending = pending_cov.entry(session.session_id.clone()).or_default();
                 match crate::host_control::pump_bacnet_client_cov_for_session(
                     &mut supervisor,
@@ -980,6 +986,7 @@ fn run_dispatcher_with_watchdog<F>(
                     deps.runtime_client.as_ref(),
                     &session,
                     pending,
+                    restore_session_intent,
                 ) {
                     Ok((dispatched, failed)) if dispatched > 0 || failed > 0 => {
                         eprintln!(
