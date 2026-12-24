@@ -6020,7 +6020,7 @@ static int process(worker_t *w,json_t *r) {
                             out_kind="configured";out=json_pack("{s:b,s:s,s:b,s:i}",
                                 "configured",1,"protocol","bacnet-ip",
                                 "telemetry_enabled",telemetry_configured == 1,
-                                "network_port_count",(json_int_t)w->network_ports.count);
+                                "registered_port_count",(json_int_t)w->network_ports.count);
                         }
                     }
                 }
