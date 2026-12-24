@@ -21,12 +21,12 @@ typedef int (*avic_bacnet_network_deliver_fn)(
     void *context, const BACNET_ADDRESS *source,
     const uint8_t *npdu, uint16_t npdu_length);
 
-typedef struct avic_bacnet_network_port {
+typedef struct avic_bacnet_network_layer_port {
     uint16_t network_number;
     avic_bacnet_network_send_fn send;
     void *context;
     unsigned enabled;
-} avic_bacnet_network_port;
+} avic_bacnet_network_layer_port;
 
 typedef struct avic_bacnet_network_route {
     uint16_t destination_network;
@@ -36,7 +36,7 @@ typedef struct avic_bacnet_network_route {
 } avic_bacnet_network_route;
 
 typedef struct avic_bacnet_network_layer {
-    avic_bacnet_network_port ports[AVIC_BACNET_NETWORK_LAYER_MAX_PORTS];
+    avic_bacnet_network_layer_port ports[AVIC_BACNET_NETWORK_LAYER_MAX_PORTS];
     size_t port_count;
     avic_bacnet_network_route routes[AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES];
     size_t route_count;
