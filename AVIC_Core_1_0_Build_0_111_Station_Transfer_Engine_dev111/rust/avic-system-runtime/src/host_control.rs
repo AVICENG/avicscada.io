@@ -9548,9 +9548,21 @@ impl HostControlRequest {
                             .into_bytes()
                         }
                     };
+                    // Keep the exact Runtime session identity until Supervisor has
+                    // synchronously stopped/reaped this Worker. Endpoint fencing alone
+                    // does not release the Runtime's process reservation.
+                    let runtime_session = table
+                        .active_runtime_sessions()
+                        .into_iter()
+                        .find(|session| session.worker_id == worker_id);
                     let fence_result = provisioning_deps
                         .ok_or("driver_instance_endpoint_fence_unavailable")
-                        .and_then(|deps| fence_worker_data_plane(deps, &worker_id));
+                        .and_then(|deps| {
+                            runtime_session
+                                .as_ref()
+                                .ok_or("driver_instance_runtime_session_unavailable")?;
+                            fence_worker_data_plane(deps, &worker_id)
+                        });
                     if fence_result.is_err() {
                         let _ = table.transition_durable(
                             &installation_id,
@@ -9569,17 +9581,42 @@ impl HostControlRequest {
                         .into_bytes();
                     }
                     match supervisor.stop(&worker_id) {
-                        Ok(status) if status.state == crate::WorkerState::Stopped => table
-                            .transition_durable(
-                                &installation_id,
-                                &project_id,
-                                &station_id,
-                                &driver_instance_id,
-                                crate::host_instance_table::HostInstanceState::Stopped,
-                                ledger,
-                            )
-                            .map(|_| worker_status_value(&status))
-                            .map_err(|_| "driver_instance_stop_persistence_failed"),
+                        Ok(status) if status.state == crate::WorkerState::Stopped => {
+                            let reap_result = provisioning_deps
+                                .ok_or("driver_instance_endpoint_fence_unavailable")
+                                .and_then(|deps| {
+                                    let session = runtime_session
+                                        .as_ref()
+                                        .ok_or("driver_instance_runtime_session_unavailable")?;
+                                    deps.runtime_client.confirm_process_reaped(
+                                        &session.session_id,
+                                        session.process_identity.clone(),
+                                    )
+                                });
+                            if reap_result.is_err() {
+                                let _ = table.transition_durable(
+                                    &installation_id,
+                                    &project_id,
+                                    &station_id,
+                                    &driver_instance_id,
+                                    crate::host_instance_table::HostInstanceState::Quarantined,
+                                    ledger,
+                                );
+                                Err("driver_instance_runtime_reap_unconfirmed")
+                            } else {
+                                table
+                                    .transition_durable(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                        crate::host_instance_table::HostInstanceState::Stopped,
+                                        ledger,
+                                    )
+                                    .map(|_| worker_status_value(&status))
+                                    .map_err(|_| "driver_instance_stop_persistence_failed")
+                            }
+                        }
                         _ => {
                             let _ = table.transition_durable(
                                 &installation_id,
