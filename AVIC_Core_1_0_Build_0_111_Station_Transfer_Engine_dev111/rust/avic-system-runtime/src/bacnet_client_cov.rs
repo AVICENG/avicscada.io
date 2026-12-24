@@ -151,7 +151,7 @@ impl CovRegistry {
         if k.driver_instance_id.trim().is_empty() || k.driver_instance_id.len() > 128 {
             return Err(CovError::InvalidDriverInstance);
         }
-        if k.device_instance > 4_194_303 {
+        if k.device_instance > 4_194_302 {
             return Err(CovError::InvalidDevice);
         }
         if k.object_type > 1023 {
@@ -812,6 +812,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn reserved_device_instance_is_rejected() {
+        let mut invalid = key();
+        invalid.device_instance = 4_194_303;
+        let mut registry = CovRegistry::default();
+        assert_eq!(
+            registry.subscribe(invalid, true, 300, 0, 7, 3),
+            Err(CovError::InvalidDevice)
+        );
+    }
     #[test]
     fn cov_increment_rejects_negative_nan_and_infinity() {
         assert!(CovIncrement::new(-0.1).is_err());
