@@ -4410,7 +4410,10 @@ mod tests {
             },
             || Ok(1_000),
         )
-        .unwrap();
+        .unwrap()
+        // Every APDU requires the binding-aware peer authorization stage,
+        // including DeviceCommunicationControl on the Station owner.
+        .with_binding_peer_authorizer(|_, _, _, _| Ok(()));
 
         let mut runtime =
             StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
