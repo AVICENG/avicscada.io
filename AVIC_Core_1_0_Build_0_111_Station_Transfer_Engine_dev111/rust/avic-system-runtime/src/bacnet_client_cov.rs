@@ -453,7 +453,13 @@ impl CovRegistry {
                 self.pending.remove(&id);
                 continue;
             }
-            let _ = self.fail(id, driver_instance_id, "request_timeout", request_generation, request_epoch);
+            let _ = self.fail(
+                driver_instance_id,
+                id,
+                "request_timeout",
+                request_generation,
+                request_epoch,
+            );
         }
         let due: Vec<CovKey> = self
             .subscriptions
