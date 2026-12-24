@@ -69,7 +69,7 @@ use crate::bacnet_peer_registry::BacnetPeerRegistry;
 use crate::bacnet_peer_registry_store::BacnetPeerRegistryStore;
 use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
-    BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
+    BacnetServerRpcService, BacnetServerRpcTransport, BACNET_SERVER_RPC_SCHEMA_VERSION,
 };
 use crate::command_authority::CommandAuthorityStore;
 use crate::host_control_runtime::{
