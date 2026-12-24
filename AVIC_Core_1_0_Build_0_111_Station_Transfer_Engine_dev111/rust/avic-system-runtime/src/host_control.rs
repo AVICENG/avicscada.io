@@ -1456,6 +1456,12 @@ pub fn provision_driver_instance_transaction(
     if expected_protocol.as_ref() != Some(&resolved.protocol) {
         return Err("driver_instance_protocol_profile_mismatch");
     }
+    if resolved.protocol == DriverProtocol::BacnetIp
+        && !resolved.bacnet_port_dispatches.is_empty()
+        && resolved.serial_config.is_some()
+    {
+        return Err("driver_instance_bacnet_port_config_duplicated");
+    }
     match (&resolved.protocol, &resolved.serial_config) {
         (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, Some(config))
             if config.is_object() => {}
@@ -1773,7 +1779,20 @@ impl StagedStartDriverInstance {
             return Err("driver_instance_admission_scope_mismatch");
         }
 
-        let serial_endpoints = if matches!(
+        let serial_endpoints = if protocol == DriverProtocol::BacnetIp
+            && !manifest.bacnet_port_dispatches.is_empty()
+        {
+            let config = prepared
+                .spec
+                .initial_config
+                .as_mut()
+                .and_then(Value::as_object_mut)
+                .ok_or("driver_instance_staged_start_input_invalid")?;
+            Some(merge_bacnet_port_dispatches_config(
+                config,
+                &manifest.bacnet_port_dispatches,
+            )?)
+        } else if matches!(
             protocol,
             DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp | DriverProtocol::BacnetIp
         ) && (protocol != DriverProtocol::BacnetIp || manifest.serial_config.is_some())
