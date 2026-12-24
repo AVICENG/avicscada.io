@@ -43,6 +43,47 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicPtr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+#[cfg(target_os = "linux")]
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(target_os = "linux")]
+fn station_bacnet_file_modification_clock() -> (
+    avic_engineering_core::bacnet_server_calendar::BacnetCalendarDate,
+    avic_engineering_core::bacnet_server_calendar::BacnetTime,
+) {
+    use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
+
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let timestamp: libc::time_t = match now.as_secs().try_into() {
+        Ok(value) => value,
+        Err(_) => {
+            return (
+                BacnetCalendarDate { year: 255, month: 255, day: 255, weekday: 255 },
+                BacnetTime { hour: 255, minute: 255, second: 255, hundredths: 255 },
+            );
+        }
+    };
+    let mut local: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&timestamp, &mut local) }.is_null() {
+        return (
+            BacnetCalendarDate { year: 255, month: 255, day: 255, weekday: 255 },
+            BacnetTime { hour: 255, minute: 255, second: 255, hundredths: 255 },
+        );
+    }
+    let date = BacnetCalendarDate {
+        year: u8::try_from(local.tm_year).unwrap_or(255),
+        month: u8::try_from(local.tm_mon + 1).unwrap_or(255),
+        day: u8::try_from(local.tm_mday).unwrap_or(255),
+        weekday: u8::try_from((local.tm_wday + 6).rem_euclid(7) + 1).unwrap_or(255),
+    };
+    let time = BacnetTime {
+        hour: u8::try_from(local.tm_hour).unwrap_or(255),
+        minute: u8::try_from(local.tm_min).unwrap_or(255),
+        second: u8::try_from(local.tm_sec).unwrap_or(255),
+        hundredths: (now.subsec_nanos() / 10_000_000) as u8,
+    };
+    (date, time)
+}
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
@@ -490,11 +531,41 @@ fn build_linux_station_provisioning(
             })?,
         );
         let dispatcher_clock = clock.clone();
+        let file_authorization_clock = clock.clone();
+        let file_peer_registry = peer_registry_store.shared_registry();
+        let file_store = avic_system_runtime::station_bacnet_file_store::StationBacnetFileStore::open(
+            state_dir.join("bacnet-files"),
+        )
+        .map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("BACnet Station FileStore recovery failed: {error:?}"),
+            )
+        })?;
         Some(Box::new(
             avic_system_runtime::bacnet_server_dispatch::BacnetServerRuntimeDispatcher::new_read_only_with_owned_station_peer_registry_store(
                 device,
                 peer_registry_store,
                 move || dispatcher_clock.now_ms(),
+            )
+            .with_station_file_store(
+                file_store,
+                move |principal, request, binding, object| {
+                    let now_ms = file_authorization_clock.now_ms();
+                    let registry = file_peer_registry
+                        .read()
+                        .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
+                    registry
+                        .authorize_request_from_binding(
+                            principal,
+                            request,
+                            binding,
+                            Some((object.object_type, object.instance)),
+                            now_ms,
+                        )
+                        .map_err(|error| format!("bacnet_file_peer_authorization:{error:?}"))
+                },
+                station_bacnet_file_modification_clock,
             )
             .with_host_control_client_slot(host_client_slot)
             .with_transactional_server_write_store(Arc::new(
