@@ -1388,7 +1388,15 @@ impl StationRuntime {
 
     fn persist_bacnet_client_cov_intent(&mut self) -> Result<(), CovError> {
         let Some(store) = self.bacnet_client_cov_store.as_mut() else {
-            return Ok(());
+            #[cfg(test)]
+            {
+                return Ok(());
+            }
+            #[cfg(not(test))]
+            {
+                self.fault_owner();
+                return Err(CovError::Persistence);
+            }
         };
         let desired: Vec<CovDesiredSubscription> = self.bacnet_client_cov.desired_subscriptions();
         if store.persist(&desired).is_err() {
