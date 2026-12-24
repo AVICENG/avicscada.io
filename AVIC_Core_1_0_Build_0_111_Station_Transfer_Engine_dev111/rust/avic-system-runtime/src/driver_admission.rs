@@ -814,35 +814,57 @@ impl StationBackedDriverAdmissionAuthority {
         use sha2::Digest as _;
         let seed = format!("{}:{}:{}", r.station_id, r.command_id, r.now_ns);
         let hash = sha2::Sha256::digest(seed.as_bytes());
-        let event_id = format!("bacnet-admission-{}", hash.iter().map(|b| format!("{b:02x}")).collect::<String>());
-        let (outcome, reason) = match result { Ok(_) => ("authorized", None), Err(e) => ("denied", Some(*e)) };
-        self.audit.append(avic_security_core::audit::AuditEvent {
-            event_id, occurred_at: format!("station-monotonic-ns:{}", r.now_ns),
-            actor_id: if r.principal_id.trim().is_empty() { "unauthenticated".into() } else { r.principal_id.clone() },
-            action: "bacnet.point_command.admission".into(), resource_type: "bacnet_point_command".into(),
-            resource_id: if r.point_id.trim().is_empty() { "invalid-point".into() } else { r.point_id.clone() },
-            outcome: outcome.into(),
-            details: serde_json::json!({
-                "command_id": r.command_id, "driver_instance_id": r.driver_instance_id,
-                "worker_id": r.worker_id, "artifact_id": r.artifact_id, "point_id": r.point_id,
-                "generation": r.generation, "fencing_epoch": r.fencing_epoch,
-                "device_instance": r.device_instance, "object_type": r.object_type,
-                "object_instance": r.object_instance, "property_id": r.property_id,
-                "bacnet_priority": r.bacnet_priority, "value": format!("{:?}", r.value),
-                "reason": reason
-            }),
-        }).map(|_| ()).map_err(|_| "bacnet_point_command_admission_audit_failed")
+        let event_id = format!(
+            "bacnet-admission-{}",
+            hash.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        );
+        let (outcome, reason) = match result {
+            Ok(_) => ("authorized", None),
+            Err(e) => ("denied", Some(*e)),
+        };
+        self.audit
+            .append(avic_security_core::audit::AuditEvent {
+                event_id,
+                occurred_at: format!("station-monotonic-ns:{}", r.now_ns),
+                actor_id: if r.principal_id.trim().is_empty() {
+                    "unauthenticated".into()
+                } else {
+                    r.principal_id.clone()
+                },
+                action: "bacnet.point_command.admission".into(),
+                resource_type: "bacnet_point_command".into(),
+                resource_id: if r.point_id.trim().is_empty() {
+                    "invalid-point".into()
+                } else {
+                    r.point_id.clone()
+                },
+                outcome: outcome.into(),
+                details: serde_json::json!({
+                    "command_id": r.command_id, "driver_instance_id": r.driver_instance_id,
+                    "worker_id": r.worker_id, "artifact_id": r.artifact_id, "point_id": r.point_id,
+                    "generation": r.generation, "fencing_epoch": r.fencing_epoch,
+                    "device_instance": r.device_instance, "object_type": r.object_type,
+                    "object_instance": r.object_instance, "property_id": r.property_id,
+                    "bacnet_priority": r.bacnet_priority, "value": format!("{:?}", r.value),
+                    "reason": reason
+                }),
+            })
+            .map(|_| ())
+            .map_err(|_| "bacnet_point_command_admission_audit_failed")
     }
 }
 
 impl crate::host_control::DriverAdmissionAuthority for StationBackedDriverAdmissionAuthority {
     fn approve(
-        &self, prepared: &crate::worker_registry::PreparedWorkerInstance, protocol: &DriverProtocol,
+        &self,
+        prepared: &crate::worker_registry::PreparedWorkerInstance,
+        protocol: &DriverProtocol,
     ) -> Result<DriverAdmissionApproval, &'static str> {
         self.worker.approve(prepared, protocol)
     }
     fn point_command_admission(
-        &self, request: &crate::host_control::PointCommandAdmissionRequest,
+        &self,
+        request: &crate::host_control::PointCommandAdmissionRequest,
     ) -> Result<crate::host_control::PointCommandAdmissionContext, &'static str> {
         let result = self.decide(request);
         self.audit(request, &result)?;
@@ -853,7 +875,9 @@ impl crate::host_control::DriverAdmissionAuthority for StationBackedDriverAdmiss
 #[cfg(test)]
 mod station_backed_admission_tests {
     use super::*;
-    use crate::host_control::{DriverAdmissionAuthority, PointCommandAdmissionRequest, StationRuntimeControlClient};
+    use crate::host_control::{
+        DriverAdmissionAuthority, PointCommandAdmissionRequest, StationRuntimeControlClient,
+    };
     use crate::command_admission::CommandValue;
     use avic_security_core::audit::AuditChain;
     use std::sync::Arc;
