@@ -9164,6 +9164,19 @@ mod tests {
             HostControlOperation::TimeSynchronizeBacnetDevice { .. }
         ));
 
+        let mut missing_session = valid.clone();
+        missing_session["payload"].as_object_mut().unwrap().remove("session_token");
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&missing_session).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+        let mut malformed_session = valid.clone();
+        malformed_session["payload"]["session_token"] = Value::String("not-a-session".into());
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&malformed_session).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
         for invalid_probe in [
             serde_json::json!({ "mode": "utc" }),
             serde_json::json!({ "mode": "local", "scope": "all_networks" }),
