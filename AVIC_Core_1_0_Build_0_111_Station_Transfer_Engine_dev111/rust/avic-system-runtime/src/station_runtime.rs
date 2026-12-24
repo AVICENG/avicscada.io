@@ -6497,3 +6497,78 @@ mod bacnet_priority_station_wal_tests {
     }
 
 }
+
+
+#[cfg(test)]
+mod bacnet_client_cov_station_wal_tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn wal_path() -> std::path::PathBuf {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        std::env::temp_dir().join(format!("avic-station-client-cov-{}-{nonce}.wal", std::process::id()))
+    }
+
+    fn key() -> CovKey {
+        CovKey {
+            driver_instance_id: "driver-1".into(),
+            device_instance: 1200,
+            object_type: 0,
+            object_instance: 7,
+            process_identifier: 9,
+            property_identifier: Some(85),
+            array_index: None,
+        }
+    }
+
+    fn cleanup(path: &std::path::Path) {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(path.with_extension("client-cov.lock"));
+    }
+
+    #[test]
+    fn station_client_cov_desired_state_survives_runtime_reopen_and_replays_with_new_fence() {
+        let path = wal_path();
+        {
+            let mut runtime = StationRuntime::new("station-client-cov-wal", 3).unwrap();
+            assert_eq!(runtime.attach_bacnet_client_cov_journal(&path).unwrap(), 0);
+            runtime.begin_bacnet_client_cov(
+                key(), CovOperation::Subscribe, true, 300, 10, 4,
+            ).unwrap();
+        }
+        let mut recovered = StationRuntime::new("station-client-cov-wal", 8).unwrap();
+        assert_eq!(recovered.attach_bacnet_client_cov_journal(&path).unwrap(), 1);
+        let snapshot = recovered.bacnet_client_cov_snapshot(&key()).unwrap();
+        assert_eq!(snapshot.state, crate::bacnet_client_cov::CovState::Failed);
+        let commands = recovered.restart_bacnet_client_cov("driver-1", 20, 11).unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].operation, CovOperation::Subscribe);
+        assert_eq!(commands[0].station_generation, 8);
+        assert_eq!(commands[0].worker_epoch, 11);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn station_client_cov_restart_preserves_pending_unsubscribe_intent() {
+        let path = wal_path();
+        {
+            let mut runtime = StationRuntime::new("station-client-cov-cancel", 3).unwrap();
+            runtime.attach_bacnet_client_cov_journal(&path).unwrap();
+            let subscribe = runtime.begin_bacnet_client_cov(
+                key(), CovOperation::Subscribe, true, 300, 10, 4,
+            ).unwrap();
+            runtime.acknowledge_bacnet_client_cov("driver-1", subscribe.request_id, 20, 4).unwrap();
+            runtime.begin_bacnet_client_cov(
+                key(), CovOperation::Unsubscribe, true, 0, 30, 4,
+            ).unwrap();
+        }
+        let mut recovered = StationRuntime::new("station-client-cov-cancel", 8).unwrap();
+        recovered.attach_bacnet_client_cov_journal(&path).unwrap();
+        let commands = recovered.restart_bacnet_client_cov("driver-1", 40, 11).unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].operation, CovOperation::Unsubscribe);
+        assert_eq!(commands[0].station_generation, 8);
+        assert_eq!(commands[0].worker_epoch, 11);
+        cleanup(&path);
+    }
+}
