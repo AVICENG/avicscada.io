@@ -7391,7 +7391,7 @@ impl HostControlRequest {
                 if request_id == 0
                     || request_id > u64::from(u8::MAX)
                     || device_instance > 4_194_302
-                    || object_instance > 4_194_302
+                    || object_instance > 4_194_303
                     || process_identifier > u64::from(u32::MAX)
                     || lifetime_seconds > 86_400
                     || (operation == "unsubscribe" && lifetime_seconds != 0)
@@ -14541,6 +14541,29 @@ mod bacnet_cov_host_control_tests {
                 ..
             } if value == u64::from(u32::MAX)
         ));
+    }
+
+    #[test]
+    fn accepts_maximum_bacnet_object_instance_but_rejects_reserved_device_instance() {
+        let mut maximum_object = valid_payload();
+        maximum_object["object_instance"] = Value::from(4_194_303u64);
+        assert!(HostControlRequest::parse(
+            &serde_json::to_vec(&request(maximum_object)).unwrap()
+        ).is_ok());
+
+        let mut invalid_device = valid_payload();
+        invalid_device["device_instance"] = Value::from(4_194_303u64);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid_device)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid_object = valid_payload();
+        invalid_object["object_instance"] = Value::from(4_194_304u64);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid_object)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
     }
 
     #[test]
