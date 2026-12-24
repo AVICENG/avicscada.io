@@ -207,7 +207,7 @@ static void test_hop_limit_and_duplicate_network_are_rejected(void)
         == AVIC_BACNET_NETWORK_DUPLICATE_NETWORK);
     assert(avic_bacnet_network_layer_add_port(
         &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
-    uint16_t length = make_npdu(packet, sizeof(packet), 200u, 2u, 1u,
+    uint16_t length = make_npdu(packet, sizeof(packet), 200u, 2u, 0u,
         apdu, sizeof(apdu));
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &ingress_source, packet, length)
