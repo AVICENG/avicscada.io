@@ -31,6 +31,21 @@ export function bacnetPointManagerCanWrite(row) {
     || row?.write_status === "Writable · Priority Array absent";
 }
 
+export function bacnetPointManagerWithPriorityArrayProbe(point, probe) {
+  if (!point || !probe
+      || Number(probe.object_type) !== Number(point.object_type)
+      || Number(probe.object_instance) !== Number(point.object_instance)
+      || typeof probe.supported !== "boolean") {
+    return point;
+  }
+  // The current Worker contract reports only a successful-read boolean.
+  // A positive probe proves the array exists; a negative probe may be an
+  // access/transport failure and must never be treated as proof of absence.
+  return probe.supported
+    ? { ...point, priority_array_checked: true, priority_array_used: true }
+    : { ...point, priority_array_checked: false };
+}
+
 function displayValue(value) {
   return value === null || value === undefined ? "—"
     : typeof value === "string" ? value : String(value);
