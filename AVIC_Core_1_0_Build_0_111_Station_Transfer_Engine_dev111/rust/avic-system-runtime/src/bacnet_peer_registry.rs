@@ -834,8 +834,12 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_source_ip() {
+        let mut second_peer = grant();
+        // Keep the source IP duplicated while making the stable peer identity
+        // distinct, so this test reaches the source-address uniqueness guard.
+        second_peer.peer_id = "peer-b".into();
         assert_eq!(
-            BacnetPeerRegistry::from_grants(vec![grant(), grant()]).unwrap_err(),
+            BacnetPeerRegistry::from_grants(vec![grant(), second_peer]).unwrap_err(),
             BacnetPeerRegistryError::DuplicateSourceIp
         );
     }
