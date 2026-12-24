@@ -2407,6 +2407,7 @@ pub enum HostControlOperation {
         process_identifier: u64,
         property_id: Option<u64>,
         array_index: Option<u64>,
+        cov_increment: Option<crate::bacnet_client_cov::CovIncrement>,
         confirmed: bool,
         lifetime_seconds: u64,
         timeout_ms: u64,
@@ -7960,7 +7961,7 @@ impl HostControlRequest {
             }
             "bacnet_cov_subscription"
                 if version == HOST_CONTROL_MUTATION_VERSION
-                    && (14..=16).contains(&payload.len())
+                    && (14..=17).contains(&payload.len())
                     && [
                         "installation_id",
                         "project_id",
@@ -7995,6 +7996,7 @@ impl HostControlRequest {
                                 | "process_identifier"
                                 | "property_id"
                                 | "array_index"
+                                | "cov_increment"
                                 | "confirmed"
                                 | "lifetime_seconds"
                                 | "timeout_ms"
@@ -8050,6 +8052,23 @@ impl HostControlRequest {
                     .get("array_index")
                     .map(|_| number("array_index"))
                     .transpose()?;
+                let cov_increment = payload
+                    .get("cov_increment")
+                    .map(|_| {
+                        let value = payload.get("cov_increment")
+                            .and_then(Value::as_f64)
+                            .ok_or(HostControlError::InvalidPayload)?;
+                        if !value.is_finite() || value < 0.0 || value > f64::from(f32::MAX) {
+                            return Err(HostControlError::InvalidPayload);
+                        }
+                        let real = value as f32;
+                        if value > 0.0 && real == 0.0 {
+                            return Err(HostControlError::InvalidPayload);
+                        }
+                        crate::bacnet_client_cov::CovIncrement::new(real)
+                            .map_err(|_| HostControlError::InvalidPayload)
+                    })
+                    .transpose()?;
                 validate_bacnet_point_probe(
                     device_instance,
                     timeout_ms,
@@ -8067,6 +8086,7 @@ impl HostControlRequest {
                     || property_id.is_some_and(|value| value > 4_194_303)
                     || array_index.is_some_and(|value| value > u64::from(u32::MAX))
                     || (array_index.is_some() && property_id.is_none())
+                    || (cov_increment.is_some() && (property_id.is_none() || operation == "unsubscribe"))
                 {
                     return Err(HostControlError::InvalidPayload);
                 }
@@ -8084,6 +8104,7 @@ impl HostControlRequest {
                     process_identifier,
                     property_id,
                     array_index,
+                    cov_increment,
                     confirmed,
                     lifetime_seconds,
                     timeout_ms,
@@ -10988,6 +11009,7 @@ impl HostControlRequest {
                 process_identifier,
                 property_id,
                 array_index,
+                cov_increment,
                 confirmed,
                 lifetime_seconds,
                 timeout_ms,
@@ -11075,6 +11097,7 @@ impl HostControlRequest {
                                             "object_type": object_type,
                                             "object_instance": object_instance,
                                             "process_identifier": process_identifier,
+                                            "cov_increment": cov_increment.map(|value| f64::from(value.value())),
                                             "operation": operation,
                                             "request_id": request_id,
                                             "phase": phase
@@ -11101,7 +11124,7 @@ impl HostControlRequest {
                                 return Err("bacnet_cov_worker_binding_mismatch");
                             }
                             let worker_epoch = active.epoch;
-                            let station_request = deps.runtime_client.begin_bacnet_client_cov(
+                            let station_request = deps.runtime_client.begin_bacnet_client_cov_with_increment(
                                 crate::bacnet_client_cov::CovKey {
                                     driver_instance_id: driver_instance_id.clone(),
                                     device_instance: u32::try_from(device_instance)
@@ -11125,6 +11148,7 @@ impl HostControlRequest {
                                 confirmed,
                                 u32::try_from(lifetime_seconds)
                                     .map_err(|_| "bacnet_cov_lifetime_invalid")?,
+                                cov_increment,
                                 deps.runtime_client.monotonic_now_ms()?,
                                 worker_epoch,
                             )?;
@@ -11145,6 +11169,9 @@ impl HostControlRequest {
                             }
                             if let Some(array_index) = array_index {
                                 worker_payload["array_index"] = Value::from(array_index);
+                            }
+                            if let Some(increment) = station_request.cov_increment {
+                                worker_payload["cov_increment"] = Value::from(f64::from(increment.value()));
                             }
                             let result = run_bacnet_point_worker_command(
                                 supervisor,
@@ -15523,6 +15550,37 @@ mod bacnet_cov_host_control_tests {
         ));
     }
 
+    #[test]
+    fn parses_and_validates_optional_cov_increment() {
+        let mut property = valid_payload();
+        property["property_id"] = Value::from(85);
+        property["cov_increment"] = Value::from(0.25);
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&request(property)).unwrap()).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::BacnetCovSubscription {
+                cov_increment: Some(value),
+                property_id: Some(85),
+                ..
+            } if (value.value() - 0.25).abs() < f32::EPSILON
+        ));
+
+        let mut invalid = valid_payload();
+        invalid["property_id"] = Value::from(85);
+        invalid["cov_increment"] = Value::from(-0.25);
+        assert_eq!(HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()), Err(HostControlError::InvalidPayload));
+
+        let mut object_level = valid_payload();
+        object_level["cov_increment"] = Value::from(0.25);
+        assert_eq!(HostControlRequest::parse(&serde_json::to_vec(&request(object_level)).unwrap()), Err(HostControlError::InvalidPayload));
+
+        let mut cancellation = valid_payload();
+        cancellation["operation"] = Value::from("unsubscribe");
+        cancellation["lifetime_seconds"] = Value::from(0);
+        cancellation["property_id"] = Value::from(85);
+        cancellation["cov_increment"] = Value::from(0.25);
+        assert_eq!(HostControlRequest::parse(&serde_json::to_vec(&request(cancellation)).unwrap()), Err(HostControlError::InvalidPayload));
+    }
     #[test]
     fn accepts_maximum_bacnet_object_instance_but_rejects_reserved_device_instance() {
         let mut maximum_object = valid_payload();
