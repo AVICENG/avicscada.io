@@ -9,7 +9,7 @@ extern "C" {
 #endif
 
 #define AVIC_BACNET_MAX_NETWORK_PORTS 255u
-#define AVIC_BACNET_MAX_PORT_ID_BYTES 64u
+#define AVIC_BACNET_MAX_PORT_ID_BYTES 128u
 #define AVIC_BACNET_MAX_NETWORK_NUMBER 65534u
 
 typedef enum avic_bacnet_port_transport {
