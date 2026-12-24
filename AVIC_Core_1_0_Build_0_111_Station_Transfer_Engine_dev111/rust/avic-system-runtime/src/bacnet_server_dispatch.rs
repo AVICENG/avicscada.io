@@ -842,7 +842,7 @@ impl BacnetServerRuntimeDispatcher {
                         &principal.station_id,
                         &principal.principal_id,
                         principal.lease_epoch,
-                        &format!("{}:{}", request.source, request.source_port),
+                        &request.peer_id(),
                         candidate,
                         events,
                     )
@@ -861,7 +861,7 @@ impl BacnetServerRuntimeDispatcher {
                         &principal.station_id,
                         request.station_generation,
                         &principal.principal_id,
-                        &format!("{}:{}", request.source, request.source_port),
+                        &request.peer_id(),
                         &event.point_id,
                         event.object,
                         event.property_id,
@@ -2369,7 +2369,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 station_id: principal.station_id.clone(),
                 station_generation: principal.expected_station_generation,
                 lease_epoch: principal.lease_epoch,
-                peer_id: format!("{}:{}", request.source, request.source_port),
+                peer_id: request.peer_id(),
                 operation: BacnetObjectLifecycleOperation::Create,
                 object: created,
                 outcome: "accepted".to_owned(),
@@ -2452,7 +2452,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 station_id: principal.station_id.clone(),
                 station_generation: principal.expected_station_generation,
                 lease_epoch: principal.lease_epoch,
-                peer_id: format!("{}:{}", request.source, request.source_port),
+                peer_id: request.peer_id(),
                 operation: BacnetObjectLifecycleOperation::Delete,
                 object: apdu_request.object,
                 outcome: "accepted".to_owned(),
@@ -3785,7 +3785,7 @@ fn device_audit_event(
     BacnetDeviceAuditEvent {
         generation: request.station_generation,
         principal_id: principal.principal_id.clone(),
-        peer_id: format!("{}:{}", request.source, request.source_port),
+        peer_id: request.peer_id(),
         operation: operation.to_owned(),
         outcome: outcome.to_owned(),
         reason,
@@ -3866,7 +3866,7 @@ fn dispatch_device_handler(
     if handler.state.generation != runtime.generation() {
         return response(BacnetServerRpcOutcome::Abort { reason: 0 });
     }
-    let peer_id = format!("{}:{}", request.source, request.source_port);
+    let peer_id = request.peer_id();
     let now = match (handler.clock)() {
         Ok(value) => value,
         Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
