@@ -42,11 +42,14 @@ export function bacnetPointManagerWithPriorityArrayProbe(point, probe) {
   // BACnet PROPERTY/UNKNOWN_PROPERTY Error (absent). Legacy false-only
   // responses and all unknown/error outcomes remain non-commandable.
   const state = probe.state;
-  if (state === "present") {
+  if (state === "present" && probe.supported === true) {
     return { ...point, priority_array_checked: true,
       priority_array_supported: true, priority_array_state: "present" };
   }
-  if (state === "absent") {
+  // Do not trust a normalized "absent" label by itself. Require the exact
+  // BACnet Error evidence emitted by the C Worker for PROPERTY/UNKNOWN_PROPERTY.
+  if (state === "absent" && probe.supported === false
+      && probe.error_class === 2 && probe.error_code === 32) {
     return { ...point, priority_array_checked: true,
       priority_array_supported: false, priority_array_state: "absent" };
   }
