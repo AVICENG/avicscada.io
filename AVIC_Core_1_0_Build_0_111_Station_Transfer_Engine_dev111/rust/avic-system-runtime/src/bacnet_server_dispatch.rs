@@ -3291,14 +3291,11 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                             return None;
                         };
                         match self.durable_point_write_replay_lookup.as_mut() {
-                            Some(lookup) => lookup(
-                                prefix_id,
-                                &pending.request,
-                                &pending.principal,
-                                event,
-                            )
-                            .ok()
-                            .map(|replay| replay.is_some()),
+                            Some(lookup) => {
+                                lookup(prefix_id, &pending.request, &pending.principal, event)
+                                    .ok()
+                                    .map(|replay| replay.is_some())
+                            }
                             None => None,
                         }
                     },
@@ -3314,12 +3311,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     return abort();
                 };
                 let replay = match self.durable_point_write_replay_lookup.as_mut() {
-                    Some(lookup) => lookup(
-                        &commit_id,
-                        &pending.request,
-                        &pending.principal,
-                        event,
-                    ),
+                    Some(lookup) => lookup(&commit_id, &pending.request, &pending.principal, event),
                     None => return abort(),
                 };
                 match replay {

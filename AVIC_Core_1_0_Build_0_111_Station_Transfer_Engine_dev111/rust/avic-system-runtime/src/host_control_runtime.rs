@@ -117,7 +117,9 @@ impl HostControlClientSlot {
         self.client()
             .ok_or(HostControlSubmitError::ServiceStopped)?
             .submit_bacnet_point_write_for_principal(request)
-    }    pub(crate) fn client(&self) -> Option<HostControlClient> {
+    }
+
+    pub(crate) fn client(&self) -> Option<HostControlClient> {
         self.client.read().ok()?.clone()
     }
 }
