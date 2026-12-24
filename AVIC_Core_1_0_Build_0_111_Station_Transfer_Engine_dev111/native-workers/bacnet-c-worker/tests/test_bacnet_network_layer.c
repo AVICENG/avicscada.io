@@ -189,9 +189,7 @@ static void test_global_broadcast_hop_one_is_forwarded_with_zero(void)
         == AVIC_BACNET_NETWORK_OK);
     assert(delivered.deliveries == 1u);
     assert(egress.sends == 1u);
-    BACNET_ADDRESS decoded_destination, decoded_source;
-    BACNET_NPDU_DATA decoded_data;
-    int offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
+    offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
         &decoded_destination, &decoded_source, &decoded_data);
     assert(offset > 0);
     assert(decoded_data.hop_count == 0u);
