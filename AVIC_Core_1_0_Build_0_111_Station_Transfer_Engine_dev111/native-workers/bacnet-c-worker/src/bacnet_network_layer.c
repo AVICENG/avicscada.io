@@ -686,16 +686,23 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
 
     if (destination.net == BACNET_BROADCAST_NETWORK) {
         int forwarding_failed = 0;
+        int local_delivery_failed = 0;
         BACNET_ADDRESS local_source;
-        if (layer->deliver == NULL)
-            return AVIC_BACNET_NETWORK_NO_ROUTE;
-        build_station_source(&local_source, ingress_network, source,
-            &decoded_source);
-        if (!layer->deliver(layer->deliver_context, &local_source,
-                npdu, npdu_length))
-            return AVIC_BACNET_NETWORK_DELIVERY_FAILED;
+
+        /* Niagara's Network Layer routes a global broadcast independently
+         * of local APDU consumption. A missing Station handler, or a local
+         * handler failure, must not prevent delivery to the other ports. */
+        if (layer->deliver != NULL) {
+            build_station_source(&local_source, ingress_network, source,
+                &decoded_source);
+            if (!layer->deliver(layer->deliver_context, &local_source,
+                    npdu, npdu_length))
+                local_delivery_failed = 1;
+        }
         if (npdu_data.hop_count == 0u)
-            return AVIC_BACNET_NETWORK_OK;
+            return local_delivery_failed != 0
+                ? AVIC_BACNET_NETWORK_DELIVERY_FAILED
+                : AVIC_BACNET_NETWORK_OK;
         for (size_t i = 0u; i < layer->port_count; ++i) {
             avic_bacnet_network_layer_port *egress = &layer->ports[i];
             BACNET_ADDRESS broadcast;
@@ -713,7 +720,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
             if (send_result != AVIC_BACNET_NETWORK_OK)
                 forwarding_failed = 1;
         }
-        if (forwarding_failed != 0)
+        if (forwarding_failed != 0 || local_delivery_failed != 0)
             return AVIC_BACNET_NETWORK_DELIVERY_FAILED;
         return AVIC_BACNET_NETWORK_OK;
     }
