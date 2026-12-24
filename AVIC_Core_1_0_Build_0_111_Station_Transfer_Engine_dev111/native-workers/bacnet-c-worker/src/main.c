@@ -1192,6 +1192,14 @@ static int start_stack(worker_t *w) {
         datalink_cleanup();
         return 0;
     }
+    if (avic_bacnet_network_layer_announce_port(
+            &w->network_layer, (uint16_t)w->network_number) !=
+            AVIC_BACNET_NETWORK_OK) {
+        datalink_cleanup();
+        memset(&w->network_layer, 0, sizeof(w->network_layer));
+        memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
+        return 0;
+    }
     active_network_worker = w;
     active_cov_worker = w;
     return 1;
