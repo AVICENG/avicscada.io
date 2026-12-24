@@ -45,7 +45,9 @@ static void test_property_subscription_requires_exact_source_process_object_and_
     value.propertyArrayIndex = BACNET_ARRAY_ALL;
 
     BACNET_COV_DATA notification = test_notification(&value, 55u);
+    (void)fprintf(stderr, "cov property: setup complete\\n"); (void)fflush(stderr);
     assert(avic_bacnet_cov_client_notification_matches(&source, &notification) == 0);
+    (void)fprintf(stderr, "cov property: empty registry checked\\n"); (void)fflush(stderr);
 
     assert(avic_bacnet_cov_client_settle(
         0, &source, 1001u, 55u, OBJECT_ANALOG_INPUT, 4u,
@@ -54,7 +56,9 @@ static void test_property_subscription_requires_exact_source_process_object_and_
     assert(avic_bacnet_cov_client_settle(
         1, &source, 1001u, 55u, OBJECT_ANALOG_INPUT, 4u,
         1, PROP_PRESENT_VALUE, BACNET_ARRAY_ALL, 0) == 1);
+    (void)fprintf(stderr, "cov property: subscription inserted\\n"); (void)fflush(stderr);
     assert(avic_bacnet_cov_client_notification_matches(&source, &notification) == 1);
+    (void)fprintf(stderr, "cov property: matching notification checked\\n"); (void)fflush(stderr);
 
     notification.subscriberProcessIdentifier = 56u;
     assert(avic_bacnet_cov_client_notification_matches(&source, &notification) == 0);
@@ -73,6 +77,7 @@ static void test_property_subscription_requires_exact_source_process_object_and_
     value.propertyIdentifier = PROP_PRESENT_VALUE;
 
     const BACNET_ADDRESS wrong_source = test_address(0x02u);
+    (void)fprintf(stderr, "cov property: mutation checks complete\\n"); (void)fflush(stderr);
     assert(avic_bacnet_cov_client_notification_matches(&wrong_source, &notification) == 0);
 
     value.propertyIdentifier = PROP_STATUS_FLAGS;
