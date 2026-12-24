@@ -2368,7 +2368,7 @@ impl StationRuntime {
         now_monotonic_ms: u64,
         received_monotonic_ns: u64,
         point_id: impl Into<String>,
-        point: PointValue,
+        mut point: PointValue,
     ) -> Result<(), PointPublishError> {
         if !self.control_bindings.admits(
             session_id,
@@ -2380,6 +2380,19 @@ impl StationRuntime {
             return Err(PointPublishError::SessionNotAdmitted);
         }
         let point_id = point_id.into();
+        // WorkerSessionGuard has already validated the authenticated frame's
+        // monotonic sequence. PointValue.sequence is Station's per-Point
+        // publication sequence; quality-only Station events may advance it
+        // beyond the Worker-wide frame sequence, so rebase this accepted
+        // live sample instead of rejecting recovery after CommLost/Bad.
+        if let Some(current) = self.points.get(&point_id) {
+            if point.sequence <= current.sequence {
+                point.sequence = current
+                    .sequence
+                    .checked_add(1)
+                    .ok_or(PointPublishError::PublicationPersistenceFailed)?;
+            }
+        }
         self.validate_point(&point_id, &point)?;
         let now_monotonic_ns = now_monotonic_ms
             .checked_mul(1_000_000)
@@ -5030,26 +5043,48 @@ mod tests {
         assert_eq!(output.sequence, 1);
         assert_eq!(output.source_timestamp_ns, Some(900));
 
-        let mut lost = point(42, 2);
-        lost.value = Value::Null;
-        lost.quality = PointQuality::CommLost;
-        runtime
-            .publish_point_from_binding(
-                "session-fbd",
-                "worker-a",
-                7,
-                102,
+        let point_ids = vec!["field.binary".to_owned()];
+        assert_eq!(
+            runtime.mark_worker_points_quality(
+                "worker:hvac-01",
+                &point_ids,
+                PointQuality::CommLost,
+                2_000,
                 102_000_000,
-                "field.binary",
-                lost,
-            )
-            .unwrap();
+            ),
+            Ok(1)
+        );
         runtime.execute_fbd_tick(1_100, 1_100).unwrap();
         let output = runtime.point_snapshot("logic.inverted").unwrap();
         assert_eq!(output.value, Value::Null);
         assert_eq!(output.quality, PointQuality::CommLost);
         assert_eq!(output.generation, 42);
         assert_eq!(output.sequence, 2);
+
+        // Worker frame sequence is 2 after one failed read. Station's
+        // quality event used per-Point sequence 2, so the next live sample
+        // is rebased to sequence 3 and restores Good.
+        let mut recovered = point(42, 2);
+        recovered.value = Value::Bool(true);
+        recovered.source_timestamp_ns = Some(901);
+        runtime
+            .publish_point_from_binding(
+                "session-fbd",
+                "worker-a",
+                7,
+                103,
+                103_000_000,
+                "field.binary",
+                recovered,
+            )
+            .unwrap();
+        runtime.execute_fbd_tick(1_200, 1_200).unwrap();
+        let output = runtime.point_snapshot("logic.inverted").unwrap();
+        assert_eq!(output.value, Value::Bool(false));
+        assert_eq!(output.quality, PointQuality::Good);
+        assert_eq!(output.generation, 42);
+        assert_eq!(output.sequence, 3);
+        assert_eq!(output.source_timestamp_ns, Some(901));
     }
 
     #[test]
