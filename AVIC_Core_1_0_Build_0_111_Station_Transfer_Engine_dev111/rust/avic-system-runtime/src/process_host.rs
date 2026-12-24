@@ -451,16 +451,25 @@ fn spawn_unix(
     command.process_group(0);
 
     if !serial_handles.is_empty() {
-        let mappings: Vec<(i32, i32)> = serial_handles.iter().enumerate()
-            .map(|(index, file)| (file.as_raw_fd(), WORKER_SERIAL_FD + index as i32))
-            .collect();
-        for (source, target) in &mappings {
-            if *source < 3 || *source == *target ||
-                mappings.iter().any(|(_, reserved)| reserved == source) {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput,
-                    "Supervisor serial descriptor conflicts with Worker descriptor mapping"));
-            }
+        let sources: Vec<i32> = serial_handles.iter()
+            .map(|file| file.as_raw_fd()).collect();
+        if sources.iter().any(|source| *source < 3) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput,
+                "Supervisor serial descriptor must not alias standard streams"));
         }
+        let mut target_base = WORKER_SERIAL_FD;
+        loop {
+            let range_end = target_base.checked_add(sources.len() as i32)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,
+                    "Worker descriptor range overflow"))?;
+            if sources.iter().all(|source| *source < target_base || *source >= range_end) {
+                break;
+            }
+            target_base = range_end;
+        }
+        let mappings: Vec<(i32, i32)> = sources.iter().enumerate()
+            .map(|(index, source)| (*source, target_base + index as i32))
+            .collect();
         for (index, (_, target)) in mappings.iter().enumerate() {
             command.env(format!("AVIC_WORKER_SERIAL_FD_{index}"), target.to_string());
         }
