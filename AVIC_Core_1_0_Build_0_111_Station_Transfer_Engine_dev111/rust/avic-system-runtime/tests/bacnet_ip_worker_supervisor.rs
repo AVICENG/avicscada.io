@@ -464,8 +464,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         request.extend_from_slice(&[0x19, 85]); // Present_Value.
         let response = send_confirmed(client, target, invoke_id, 12, &request);
         assert_eq!(
-            response[0],
-            0x30,
+            response[0], 0x30,
             "ReadProperty must return ComplexACK; response APDU={response:02x?}"
         );
         assert_eq!(response[1], invoke_id);
