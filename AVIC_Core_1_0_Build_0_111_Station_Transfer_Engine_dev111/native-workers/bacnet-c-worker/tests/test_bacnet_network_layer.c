@@ -14,6 +14,9 @@ typedef struct {
     BACNET_ADDRESS destination;
     uint8_t npdu[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
     uint16_t npdu_length;
+    BACNET_ADDRESS first_destination;
+    uint8_t first_npdu[512];
+    uint16_t first_npdu_length;
 } capture_t;
 
 typedef struct {
@@ -30,6 +33,11 @@ static int capture_send(
     assert(destination != NULL);
     assert(npdu != NULL);
     assert(npdu_length <= sizeof(capture->npdu));
+    if (capture->sends == 0u && npdu_length <= sizeof(capture->first_npdu)) {
+        capture->first_destination = *destination;
+        memcpy(capture->first_npdu, npdu, npdu_length);
+        capture->first_npdu_length = npdu_length;
+    }
     capture->sends++;
     capture->destination = *destination;
     memcpy(capture->npdu, npdu, npdu_length);
@@ -571,7 +579,7 @@ static void test_initialize_routing_table_ack_does_not_learn_routes(void)
 }
 
 
-static void test_single_network_accepts_and_advertises_forty_five_ports(void)
+static void test_network_layer_accepts_more_than_four_logical_ports(void)
 {
     avic_bacnet_network_layer layer;
     capture_t capture;
@@ -610,6 +618,52 @@ static void test_single_network_accepts_and_advertises_forty_five_ports(void)
     assert(capture.npdu[offset + (44u * 4u) + 3u] == 45u);
 }
 
+
+static void test_port_start_advertises_other_networks_and_its_network_number(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t capture;
+    BACNET_ADDRESS next_hop, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA decoded_data;
+    uint16_t offset;
+    memset(&capture, 0, sizeof(capture));
+    memset(&next_hop, 0, sizeof(next_hop));
+    next_hop.mac_len = 1u;
+    next_hop.mac[0] = 7u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 400u, 200u, &next_hop) == AVIC_BACNET_NETWORK_OK);
+
+    assert(avic_bacnet_network_layer_announce_port(&layer, 100u)
+        == AVIC_BACNET_NETWORK_OK);
+    assert(capture.sends == 2u);
+    assert(capture.first_destination.mac_len == 0u);
+    offset = (uint16_t)bacnet_npdu_decode(capture.first_npdu,
+        capture.first_npdu_length, &decoded_destination,
+        &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK);
+    assert(capture.first_npdu[offset] == 0u);
+    assert(capture.first_npdu[offset + 1u] == 200u);
+    assert(capture.first_npdu[offset + 2u] == 1u);
+    assert(capture.first_npdu[offset + 3u] == 144u);
+
+    offset = (uint16_t)bacnet_npdu_decode(capture.npdu,
+        capture.npdu_length, &decoded_destination,
+        &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_NETWORK_NUMBER_IS);
+    assert(capture.destination.mac_len == 0u);
+    assert(capture.npdu[offset] == 0u);
+    assert(capture.npdu[offset + 1u] == 100u);
+    assert(capture.npdu[offset + 2u] == NETWORK_NUMBER_CONFIGURED);
+}
 
 static void test_what_is_network_number_replies_on_ingress_port(void)
 {
@@ -775,6 +829,7 @@ int main(void)
     test_initialize_routing_table_empty_request_returns_local_table();
     test_initialize_routing_table_ack_does_not_learn_routes();
     test_router_table_capacity_failure_is_atomic();
+    test_port_start_advertises_other_networks_and_its_network_number();
     test_what_is_network_number_replies_on_ingress_port();
     test_network_number_is_is_consumed_not_delivered_as_apdu();
     test_single_network_accepts_and_advertises_forty_five_ports();
