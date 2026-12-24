@@ -1095,6 +1095,7 @@ mod tests {
             station_id: "station-atomic".into(),
             station_generation: 9,
             file_id: "backup/main".into(),
+            file_ord: "station:files/backup/main".into(),
             name: "backup.bin".into(),
             mime_type: "application/octet-stream".into(),
             revision: 1,
