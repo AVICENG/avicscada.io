@@ -109,6 +109,26 @@ size_t avic_bacnet_network_ports_enabled_count(
     return count;
 }
 
+avic_bacnet_ports_status avic_bacnet_network_ports_validate_ip_runtime(
+    const avic_bacnet_network_ports *ports)
+{
+    size_t enabled = 0u;
+    if (ports == NULL) return AVIC_BACNET_PORTS_INVALID_ARGUMENT;
+    for (size_t i = 0u; i < ports->count; ++i) {
+        const avic_bacnet_network_port *port = &ports->items[i];
+        if (port->enabled == 0u) continue;
+        ++enabled;
+        /* dlenv_init() starts one BACnet/IP datalink on local network 0.
+         * It does not instantiate Niagara's shared multi-port NetworkLayer. */
+        if (port->transport != AVIC_BACNET_PORT_IP ||
+            port->network_number != 0u) {
+            return AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY;
+        }
+    }
+    if (enabled != 1u) return AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY;
+    return AVIC_BACNET_PORTS_OK;
+}
+
 const char *avic_bacnet_ports_status_string(avic_bacnet_ports_status status)
 {
     switch (status) {
@@ -123,6 +143,7 @@ const char *avic_bacnet_ports_status_string(avic_bacnet_ports_status status)
     case AVIC_BACNET_PORTS_MISSING_SERIAL_HANDLE: return "missing-serial-handle";
     case AVIC_BACNET_PORTS_UNEXPECTED_SERIAL_HANDLE: return "unexpected-serial-handle";
     case AVIC_BACNET_PORTS_NOT_FOUND: return "not-found";
+    case AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY: return "unsupported-runtime-topology";
     default: return "unknown";
     }
 }
