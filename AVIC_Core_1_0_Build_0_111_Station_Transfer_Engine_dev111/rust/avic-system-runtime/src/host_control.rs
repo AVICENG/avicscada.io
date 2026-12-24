@@ -3536,6 +3536,17 @@ fn run_revoke_bacnet_command_lease(
     {
         return Err("bacnet_lease_not_found_or_fenced");
     }
+    // A lease cannot be released while its point still has a Station-owned
+    // command. Otherwise the operator would lose the authority needed to
+    // perform the required BACnet NULL relinquish and strand the priority slot.
+    let now_ns = station_now_ns(deps)?;
+    let authority = deps
+        .runtime_client
+        .command_authority_snapshot(lease_id, point_id, now_ns)
+        .map_err(|_| "station_command_authority_unavailable")?;
+    if authority.owner.is_some() {
+        return Err("bacnet_lease_has_owned_priority_slot");
+    }
     let audit = bacnet_lease_revoke_audit_callback(
         deps,
         request_id.to_owned(),
