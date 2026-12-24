@@ -155,6 +155,20 @@ static worker_t *active_cov_worker;
 static worker_t *active_network_worker;
 static uint16_t active_receive_network;
 
+static void worker_disable_faulted_mstp_port(
+    worker_t *worker, mstp_runtime_port_t *port)
+{
+    if (worker == NULL || port == NULL || !port->started ||
+        !avic_mstp_dlmstp_port_faulted(&port->session))
+        return;
+    fprintf(stderr, "BACnet MS/TP port %s entered a faulted state\\n",
+        port->port_id);
+    (void)avic_bacnet_network_layer_set_port_enabled(
+        &worker->network_layer, port->network_number, 0u);
+    avic_mstp_dlmstp_port_stop(&port->session, worker->generation);
+    port->started = 0;
+}
+
 static uint16_t worker_datalink_receive(
     BACNET_ADDRESS *source, uint8_t *npdu, uint16_t capacity,
     unsigned timeout_ms)
@@ -169,6 +183,7 @@ static uint16_t worker_datalink_receive(
         if (!port->started) continue;
         uint16_t received = avic_bacnet_network_link_receive(
             &port->link, source, npdu, capacity);
+        worker_disable_faulted_mstp_port(worker, port);
         if (received > 0u) {
             active_receive_network = port->network_number;
             worker->mstp_receive_cursor = (index + 1u) % worker->mstp_port_count;
@@ -6552,14 +6567,7 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
                 dispatch_bacnet_network_npdu_on_port(
                     w, port->network_number, &source, rx, received);
             }
-            if (avic_mstp_dlmstp_port_faulted(&port->session)) {
-                fprintf(stderr, "BACnet MS/TP port %s entered a faulted state\\n",
-                    port->port_id);
-                (void)avic_bacnet_network_layer_set_port_enabled(
-                    &w->network_layer, port->network_number, 0u);
-                avic_mstp_dlmstp_port_stop(&port->session, w->generation);
-                port->started = 0;
-            }
+            worker_disable_faulted_mstp_port(w, port);
         }
         tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
         cov_client_tick(now_ms);
