@@ -18,6 +18,14 @@ int avic_bacnet_telemetry_publisher_configure(
 /* Update the cached Status_Flags for an object from a validated COV notification.
  * Returns 1 when the object is part of the signed point bindings, 0 when it is
  * not bound, and -1 for invalid flags or an internal capacity failure. */
+/* Remap every signed point binding and cached quality entry after a
+ * verified remote Device Object_Identifier change. Returns 1 when remapped,
+ * 0 when the old instance has no cached bindings, and -1 on collision. */
+int avic_bacnet_telemetry_remap_device_instance(
+    avic_bacnet_telemetry_publisher *publisher,
+    uint32_t old_instance,
+    uint32_t new_instance);
+
 int avic_bacnet_telemetry_update_status_flags(
     avic_bacnet_telemetry_publisher *publisher,
     uint32_t device_instance,
