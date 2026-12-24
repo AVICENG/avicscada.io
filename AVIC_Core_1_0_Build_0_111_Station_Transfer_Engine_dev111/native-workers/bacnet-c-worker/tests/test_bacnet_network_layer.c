@@ -1214,6 +1214,83 @@ static void test_transit_pending_npdu_replays_with_hop_decrement(void)
     assert(memcmp(egress.npdu + offset, apdu, sizeof(apdu)) == 0);
 }
 
+static void test_station_source_identity_and_broadcast_scope(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t local_port, remote_port;
+    BACNET_ADDRESS station_source, next_hop;
+    BACNET_ADDRESS local_broadcast, global_broadcast, remote_destination;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA data, decoded_data;
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    int offset;
+
+    memset(&local_port, 0, sizeof(local_port));
+    memset(&remote_port, 0, sizeof(remote_port));
+    memset(&station_source, 0, sizeof(station_source));
+    memset(&next_hop, 0, sizeof(next_hop));
+    memset(&local_broadcast, 0, sizeof(local_broadcast));
+    memset(&global_broadcast, 0, sizeof(global_broadcast));
+    memset(&remote_destination, 0, sizeof(remote_destination));
+    memset(&data, 0, sizeof(data));
+    station_source.net = 100u;
+    station_source.len = 1u;
+    station_source.adr[0] = 0x11u;
+    station_source.mac_len = 1u;
+    station_source.mac[0] = 0x11u;
+    next_hop.mac_len = 1u;
+    next_hop.mac[0] = 0x08u;
+    global_broadcast.net = BACNET_BROADCAST_NETWORK;
+    remote_destination.net = 400u;
+    remote_destination.len = 1u;
+    remote_destination.adr[0] = 0x22u;
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &local_port) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &remote_port) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_set_source_address(
+        &layer, &station_source) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 400u, 200u, &next_hop) == AVIC_BACNET_NETWORK_OK);
+
+    /* Local broadcast stays on the Station source network. */
+    assert(avic_bacnet_network_layer_send(
+        &layer, &local_broadcast, &data, apdu, sizeof(apdu)) > 0);
+    assert(local_port.sends == 1u && remote_port.sends == 0u);
+    offset = bacnet_npdu_decode(local_port.npdu, local_port.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == 0u);
+    assert(decoded_source.net == 100u);
+    assert(decoded_source.len == 1u && decoded_source.adr[0] == 0x11u);
+
+    /* Global broadcast retains DNET 65535 and fans out to every port. */
+    assert(avic_bacnet_network_layer_send(
+        &layer, &global_broadcast, &data, apdu, sizeof(apdu)) > 0);
+    assert(local_port.sends == 2u && remote_port.sends == 1u);
+    offset = bacnet_npdu_decode(remote_port.npdu, remote_port.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == BACNET_BROADCAST_NETWORK);
+    assert(decoded_source.net == 100u);
+    assert(decoded_source.len == 1u && decoded_source.adr[0] == 0x11u);
+
+    /* Routed Station traffic carries the same SNET/SADR identity. */
+    assert(avic_bacnet_network_layer_send(
+        &layer, &remote_destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(remote_port.sends == 2u);
+    offset = bacnet_npdu_decode(remote_port.npdu, remote_port.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == 400u);
+    assert(decoded_destination.len == 1u &&
+        decoded_destination.adr[0] == 0x22u);
+    assert(decoded_source.net == 100u);
+    assert(decoded_source.len == 1u && decoded_source.adr[0] == 0x11u);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -2278,6 +2355,7 @@ int main(void)
     test_local_apdu_is_delivered_with_ingress_network();
     test_hop_limit_and_duplicate_network_are_rejected();
     test_i_am_router_learns_route_and_forwards_via_next_hop();
+    test_station_source_identity_and_broadcast_scope();
     test_forwarded_i_am_learns_via_original_local_snet();
     test_who_is_router_replies_with_known_network();
     test_unknown_who_is_router_is_forwarded_with_original_snet();
