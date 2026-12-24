@@ -5609,8 +5609,9 @@ mod host_write_readback_tests {
             request.rpc_id.clone(),
             PendingPointWriteCommit {
                 command_id: "bwp-stale-generation".to_owned(),
-                host_target: (1234, 1, 17, 85),
-                host_priority: 8,
+                item_command_ids: vec!["bwp-stale-generation-00".to_owned()],
+                host_targets: vec![(1234, 1, 17, 85)],
+                host_priorities: vec![8],
                 request: request.clone(),
                 principal,
                 candidate: test_device(),
@@ -5625,7 +5626,7 @@ mod host_write_readback_tests {
             station_generation: request.station_generation,
             worker_epoch: request.worker_epoch,
             outcome: BacnetServerRpcOutcome::Ack {
-                encoded_value: serde_json::json!({"host_result": {"result": {}}}),
+                encoded_value: serde_json::json!({"host_results": [{"ok": {"result": {}}}]}),
             },
         };
 
