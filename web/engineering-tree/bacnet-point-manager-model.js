@@ -42,8 +42,8 @@ export function bacnetPointManagerWithPriorityArrayProbe(point, probe) {
   // A positive probe proves the array exists; a negative probe may be an
   // access/transport failure and must never be treated as proof of absence.
   return probe.supported
-    ? { ...point, priority_array_checked: true, priority_array_used: true }
-    : { ...point, priority_array_checked: false };
+    ? { ...point, priority_array_checked: true, priority_array_supported: true }
+    : { ...point, priority_array_checked: false, priority_array_supported: false };
 }
 
 function displayValue(value) {
@@ -68,7 +68,8 @@ export function bacnetPointManagerRow(point, sample) {
   const objectType = Number(objectTypeValue);
   const priorityArrayManagedOutput = [1, 4, 14].includes(objectType);
   const priorityArrayCheckedValue = [2, 5, 19].includes(objectType)
-    && point?.priority_array_checked === true;
+    && point?.priority_array_checked === true
+    && point?.priority_array_supported === true;
   // Keep the command surface fail-closed: only BACnet output objects with
   // intrinsic Priority_Array semantics, or value objects with a completed
   // live Priority_Array check, may be presented as writable.
@@ -76,9 +77,7 @@ export function bacnetPointManagerRow(point, sample) {
     : priorityArrayManagedOutput ? "Writable · Priority Array managed"
     : [2, 5, 19].includes(objectType)
       ? !priorityArrayCheckedValue ? "readonly"
-        : point?.priority_array_used === true ? "Disabled · Priority Array in use"
-          : point?.priority_array_used === false ? "Writable · Priority Array absent"
-            : "readonly"
+        : "Writable · Priority Array managed"
       : "readonly";
 
   return {
