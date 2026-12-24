@@ -115,6 +115,9 @@ pub enum BacnetCovDeliveryRpcError {
 #[serde(rename_all = "snake_case")]
 pub enum BacnetServerRpcTransport {
     BacnetIp,
+    /// Routed BACnet MS/TP peer. `source` is `mstp://<network>/<mac>`;
+    /// source_port is zero because MS/TP has no UDP port.
+    BacnetMstp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,10 +198,17 @@ impl BacnetServerRpcRequest {
         if !valid_uuid(&self.rpc_id) {
             return Err(BacnetServerRpcError::InvalidRpcId);
         }
-        if self.source.len() > BACNET_SERVER_RPC_MAX_SOURCE_BYTES
-            || self.source_port == 0
-            || self.source.parse::<std::net::IpAddr>().is_err()
-        {
+        let valid_source = match self.transport {
+            BacnetServerRpcTransport::BacnetIp => {
+                self.source.len() <= BACNET_SERVER_RPC_MAX_SOURCE_BYTES
+                    && self.source_port != 0
+                    && self.source.parse::<std::net::IpAddr>().is_ok()
+            }
+            BacnetServerRpcTransport::BacnetMstp => {
+                self.source_port == 0 && valid_mstp_source(&self.source)
+            }
+        };
+        if !valid_source {
             return Err(BacnetServerRpcError::InvalidTransportSource);
         }
         if self.station_generation == 0 || self.worker_epoch == 0 {
@@ -319,6 +329,25 @@ pub enum BacnetServerRpcError {
     StaleResponseFence,
 }
 
+fn valid_mstp_source(value: &str) -> bool {
+    let Some(endpoint) = value.strip_prefix("mstp://") else {
+        return false;
+    };
+    let Some((network, mac)) = endpoint.split_once('/') else {
+        return false;
+    };
+    if network.is_empty() || mac.is_empty() || mac.contains('/') {
+        return false;
+    }
+    let Ok(network) = network.parse::<u16>() else {
+        return false;
+    };
+    let Ok(mac) = mac.parse::<u8>() else {
+        return false;
+    };
+    (1..=65_534).contains(&network) && mac <= 127
+}
+
 fn valid_uuid(value: &str) -> bool {
     if value.len() != 36 {
         return false;
@@ -360,6 +389,43 @@ mod tests {
         let decoded: BacnetServerRpcRequest =
             serde_json::from_slice(&serde_json::to_vec(&request).unwrap()).unwrap();
         assert_eq!(decoded, request);
+    }
+
+    #[test]
+    fn accepts_canonical_mstp_source_without_udp_port() {
+        let mut request = request();
+        request.transport = BacnetServerRpcTransport::BacnetMstp;
+        request.source = "mstp://2001/42".to_owned();
+        request.source_port = 0;
+        request.validate().unwrap();
+    }
+
+    #[test]
+    fn rejects_invalid_mstp_network_mac_and_udp_port() {
+        let mut request = request();
+        request.transport = BacnetServerRpcTransport::BacnetMstp;
+        request.source_port = 0;
+        for source in [
+            "mstp://0/42",
+            "mstp://65535/42",
+            "mstp://2001/128",
+            "mstp://2001/-1",
+            "mstp://2001/42/extra",
+            "2001:42",
+        ] {
+            request.source = source.to_owned();
+            assert_eq!(
+                request.validate(),
+                Err(BacnetServerRpcError::InvalidTransportSource),
+                "source {source}"
+            );
+        }
+        request.source = "mstp://2001/42".to_owned();
+        request.source_port = 47808;
+        assert_eq!(
+            request.validate(),
+            Err(BacnetServerRpcError::InvalidTransportSource)
+        );
     }
 
     #[test]
