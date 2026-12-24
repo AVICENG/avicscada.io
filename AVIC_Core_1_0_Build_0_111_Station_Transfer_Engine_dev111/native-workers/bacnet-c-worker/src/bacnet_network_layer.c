@@ -1182,19 +1182,38 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                 NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK) {
             if ((payload_length & 1u) != 0u || source->mac_len == 0u)
                 return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            /* Validate and learn the complete DNET list atomically. */
             for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
                 uint16_t advertised_network = (uint16_t)(
                     ((uint16_t)npdu[apdu_offset + offset] << 8) |
                     npdu[apdu_offset + offset + 1u]);
                 if (advertised_network == 0u ||
                     advertised_network == BACNET_BROADCAST_NETWORK)
-                    continue;
+                    return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            }
+            avic_bacnet_network_layer candidate = *layer;
+            candidate.discovery_count = 0u;
+            candidate.pending_count = 0u;
+            for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
+                uint16_t advertised_network = (uint16_t)(
+                    ((uint16_t)npdu[apdu_offset + offset] << 8) |
+                    npdu[apdu_offset + offset + 1u]);
                 avic_bacnet_network_result route_status =
                     avic_bacnet_network_layer_add_route(
-                        layer, advertised_network, ingress_network, source);
+                        &candidate, advertised_network, ingress_network,
+                        source);
                 if (route_status != AVIC_BACNET_NETWORK_OK &&
                     route_status != AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
                     return route_status;
+            }
+            memcpy(layer->routes, candidate.routes, sizeof(layer->routes));
+            layer->route_count = candidate.route_count;
+            for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
+                uint16_t advertised_network = (uint16_t)(
+                    ((uint16_t)npdu[apdu_offset + offset] << 8) |
+                    npdu[apdu_offset + offset + 1u]);
+                forget_route_discovery(layer, advertised_network);
+                flush_pending_for_route(layer, advertised_network);
             }
             if (payload_length == 0u)
                 return AVIC_BACNET_NETWORK_OK;
