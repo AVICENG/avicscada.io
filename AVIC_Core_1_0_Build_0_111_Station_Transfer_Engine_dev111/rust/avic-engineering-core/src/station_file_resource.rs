@@ -130,7 +130,9 @@ pub enum StationFileResourceStoreError {
 }
 
 impl StationFileResourceStore {
-    pub fn open(root: impl Into<std::path::PathBuf>) -> Result<Self, StationFileResourceStoreError> {
+    pub fn open(
+        root: impl Into<std::path::PathBuf>,
+    ) -> Result<Self, StationFileResourceStoreError> {
         let root = root.into();
         std::fs::create_dir_all(&root)
             .map_err(|error| StationFileResourceStoreError::Transaction(error.to_string()))?;
@@ -174,7 +176,8 @@ impl StationFileResourceStore {
         &self,
         station_id: &str,
         file_id: &str,
-    ) -> Result<crate::transaction_manifest::TransactionManifestStore, StationFileResourceStoreError> {
+    ) -> Result<crate::transaction_manifest::TransactionManifestStore, StationFileResourceStoreError>
+    {
         if !valid_token(station_id, MAX_STATION_FILE_ID_BYTES)
             || !valid_token(file_id, MAX_STATION_FILE_ID_BYTES)
         {
@@ -198,9 +201,11 @@ impl StationFileResourceStore {
             .validate()
             .map_err(StationFileResourceStoreError::InvalidResource)?;
         let store = self.resource_store(&resource.station_id, &resource.file_id)?;
-        if store.load_current().map_err(|error| {
-            StationFileResourceStoreError::Transaction(format!("{error:?}"))
-        })?.is_some() {
+        if store
+            .load_current()
+            .map_err(|error| StationFileResourceStoreError::Transaction(format!("{error:?}")))?
+            .is_some()
+        {
             return Err(StationFileResourceStoreError::AlreadyExists);
         }
         let bytes = serde_json::to_vec(resource)
@@ -310,9 +315,10 @@ impl StationFileResourceStore {
         content: Vec<u8>,
     ) -> Result<StationFileResource, StationFileResourceStoreError> {
         let store = self.resource_store(station_id, file_id)?;
-        let manifest = store.load_current().map_err(|error| {
-            StationFileResourceStoreError::Transaction(format!("{error:?}"))
-        })?.ok_or(StationFileResourceStoreError::NotFound)?;
+        let manifest = store
+            .load_current()
+            .map_err(|error| StationFileResourceStoreError::Transaction(format!("{error:?}")))?
+            .ok_or(StationFileResourceStoreError::NotFound)?;
         let snapshot = manifest.resources.get("file").ok_or_else(|| {
             StationFileResourceStoreError::Corrupt("missing file resource".into())
         })?;
