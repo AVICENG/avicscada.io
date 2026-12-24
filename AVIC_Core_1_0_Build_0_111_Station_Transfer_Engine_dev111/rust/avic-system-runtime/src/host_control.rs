@@ -2209,6 +2209,14 @@ pub enum HostControlOperation {
         driver_instance_id: String,
         probe: Value,
     },
+    /// Explicit Device Manager TimeSynchronization; never scheduled implicitly.
+    TimeSynchronizeBacnetDevice {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        probe: Value,
+    },
     LearnBacnetPoints {
         installation_id: String,
         project_id: String,
@@ -2475,6 +2483,21 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
         || high > 4_194_303
         || !(100..=10_000).contains(&timeout)
         || !(1..=128).contains(&maximum)
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    Ok(())
+}
+
+fn validate_bacnet_time_sync_probe(probe: &Value) -> Result<(), HostControlError> {
+    let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
+    if object.len() != 2
+        || object.keys().any(|key| !matches!(key.as_str(), "mode" | "scope"))
+        || !matches!(object.get("mode").and_then(Value::as_str), Some("local" | "utc"))
+        || !matches!(
+            object.get("scope").and_then(Value::as_str),
+            Some("local_network_ports" | "global_broadcast")
+        )
     {
         return Err(HostControlError::InvalidPayload);
     }
@@ -6615,6 +6638,52 @@ impl HostControlRequest {
                 return Err(HostControlError::InvalidPayload)
             }
 
+            "time_synchronize_bacnet_device"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 5
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "probe",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let probe = payload
+                    .get("probe")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .ok_or(HostControlError::InvalidPayload)?;
+                validate_bacnet_time_sync_probe(&probe)?;
+                HostControlOperation::TimeSynchronizeBacnetDevice {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    probe,
+                }
+            }
+            "time_synchronize_bacnet_device" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "time_synchronize_bacnet_device" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+
             "learn_bacnet_points"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 8
@@ -8955,6 +9024,43 @@ mod tests {
     }
 
     #[test]
+    fn v2_bacnet_time_synchronization_requires_explicit_mode_and_scope() {
+        let valid = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "bacnet-time-sync-01",
+            "operation": "time_synchronize_bacnet_device",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-main",
+                "probe": { "mode": "utc", "scope": "global_broadcast" }
+            }
+        });
+        assert!(matches!(
+            HostControlRequest::parse(&serde_json::to_vec(&valid).unwrap())
+                .unwrap()
+                .operation,
+            HostControlOperation::TimeSynchronizeBacnetDevice { .. }
+        ));
+
+        for invalid_probe in [
+            serde_json::json!({ "mode": "utc" }),
+            serde_json::json!({ "mode": "local", "scope": "all_networks" }),
+            serde_json::json!({ "mode": "local", "scope": "local_network_ports", "automatic": true }),
+            serde_json::json!({ "mode": "ntp", "scope": "global_broadcast" }),
+        ] {
+            let mut invalid = valid.clone();
+            invalid["payload"]["probe"] = invalid_probe;
+            assert_eq!(
+                HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+                Err(HostControlError::InvalidPayload)
+            );
+        }
+    }
+
+    #[test]
     fn v2_bacnet_discovery_accepts_only_bounded_instance_range_probe() {
         let valid = serde_json::json!({
             "contract": HOST_CONTROL_CONTRACT,
@@ -9281,6 +9387,21 @@ impl HostControlRequest {
                         supervisor, table, &installation_id, &project_id,
                         &station_id, &driver_instance_id, "who_has", "who_has_result",
                         probe, None,
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::TimeSynchronizeBacnetDevice {
+                installation_id, project_id, station_id, driver_instance_id, probe,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    run_bacnet_point_worker_command(
+                        supervisor, table, &installation_id, &project_id,
+                        &station_id, &driver_instance_id, "time_synchronize",
+                        "time_synchronized", probe, None,
                     )
                 } else {
                     Err("durable_instance_state_unavailable")
