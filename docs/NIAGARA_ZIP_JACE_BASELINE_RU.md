@@ -124,3 +124,13 @@ IPC поле `registered_port_count` означает только число з
 - C Worker configure теперь требует положительный `network_number` (1..65534) и передаёт его в ingress dispatch и shared Network Layer. Для полноценной интеграции Station Tree/Artifact ещё требуется канонически доставлять этот номер из Station-модели, а не задавать его отдельной локальной настройкой.
 
 Следовательно, текущий runtime не имеет Niagara multi-port parity. Fail-closed ограничение на один BACnet/IP port сохраняется до появления одного общего Worker/Network, реального receive/send/poll на каждом порту, port identity в каждом NPDU и межпортовых integration tests.
+
+## 9. Физические интерфейсы и логические BACnet-порты — разные уровни
+
+- Четыре разъёма целевой платы AVIC (2 × RJ45 + 2 × RS-485) — инвентаризация конкретной аппаратной комплектации, а не лимит Niagara, Station или BACnet Network.
+- Один Ethernet-интерфейс может одновременно нести несколько IP-протоколов. BACnet/IP binding не резервирует RJ45 целиком и не запрещает другие драйверы Station.
+- Каждый физический RS-485 bus получает один эксклюзивный protocol binding/lease. Два разных протокола на одной линии не допускаются; разные RS-485 линии могут иметь разные драйверы.
+- BACnet Network Layer содержит только BACnet-порты. Modbus RTU, Modbus TCP, OPC UA и другие драйверы не помещаются в BACnet port registry и не добавляются в BACnet C Worker.
+- Текущая ёмкость BACnet port registry — 255 записей (8-bit port ID); это техническая ёмкость структуры, не доказательство, что все 255 портов одновременно реализованы и запущены. Для inherited serial handles действует тот же диапазон индексов, но реальная доступность ограничивается физическими интерфейсами, Supervisor leases и runtime lifecycle.
+- Текущий C Worker по-прежнему запускает только один реальный BACnet/IP link. Наличие MS/TP adapter, network link API или тестов на 45 логических записей не означает, что MS/TP и multi-port lifecycle уже включены в рабочий путь. До подключения всех port contexts, per-port polling и обратной маршрутизации через исходный ingress port multi-port Niagara parity не заявляется.
+
