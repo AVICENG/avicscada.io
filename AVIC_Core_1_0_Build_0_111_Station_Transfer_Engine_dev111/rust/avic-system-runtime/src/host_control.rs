@@ -4680,9 +4680,14 @@ fn run_bacnet_point_write_command_once(
             .runtime_client
             .station_command_arbitration_snapshot(point_id, operation, dispatch_now_ns)
             .map_err(|_| "station_command_arbitration_unavailable")?;
+        let arbitration_owner_matches = final_arbitration.owner.as_ref().is_some_and(|owner| {
+            owner.command_id == durable_owner.command_id
+                && owner.principal_id == durable_owner.principal_id
+                && owner.priority == durable_owner.command_priority
+        });
         if final_arbitration.active_generation != record.prepared.artifact_generation
             || final_arbitration.active_fencing_epoch != active.epoch
-            || final_arbitration.owner.as_ref() != Some(&durable_owner)
+            || !arbitration_owner_matches
         {
             return Err("station_command_arbitration_changed_before_dispatch");
         }
