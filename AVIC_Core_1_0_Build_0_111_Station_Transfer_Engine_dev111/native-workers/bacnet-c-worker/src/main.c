@@ -284,6 +284,29 @@ static void cov_client_release(cov_client_transaction_t *transaction)
     memset(transaction, 0, sizeof(*transaction));
 }
 
+/* Advance every outstanding client-side SubscribeCOV transaction from the
+ * shared BACnet receive loop. This must run during ordinary idle operation,
+ * not only while a discovery command happens to be executing. */
+static void cov_client_tick(uint64_t now_ms)
+{
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        cov_client_transaction_t *transaction = &cov_client_transactions[i];
+        if (!transaction->active) continue;
+        if (transaction->state == 0 &&
+            (now_ms < transaction->started_ms ||
+             now_ms - transaction->started_ms >= transaction->timeout_ms ||
+             tsm_invoke_id_failed(transaction->invoke_id))) {
+            transaction->state = -5;
+        }
+        if (transaction->state != 0 &&
+            now_ms >= transaction->started_ms &&
+            now_ms - transaction->started_ms >=
+                (uint64_t)transaction->timeout_ms + COV_RESULT_RETENTION_MS) {
+            cov_client_release(transaction);
+        }
+    }
+}
+
 static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
     if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
         a->mac_len > MAX_MAC_LEN || b->mac_len > MAX_MAC_LEN) return 0;
@@ -2316,22 +2339,7 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
         }
         uint64_t delta_ms = now_ms - previous_ms;
         tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
-        for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
-            cov_client_transaction_t *transaction = &cov_client_transactions[i];
-            if (!transaction->active) continue;
-            if (transaction->state == 0 &&
-                (now_ms < transaction->started_ms ||
-                 now_ms - transaction->started_ms >= transaction->timeout_ms ||
-                 tsm_invoke_id_failed(transaction->invoke_id))) {
-                transaction->state = -5;
-            }
-            if (transaction->state != 0 &&
-                now_ms >= transaction->started_ms &&
-                now_ms - transaction->started_ms >=
-                    (uint64_t)transaction->timeout_ms + COV_RESULT_RETENTION_MS) {
-                cov_client_release(transaction);
-            }
-        }
+        cov_client_tick(now_ms);
         avic_bacnet_cov_transport_tick();
         maintenance_ms += delta_ms;
         while (maintenance_ms >= 1000u) {
@@ -6022,6 +6030,7 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
         uint16_t received = datalink_receive(&source, rx, MAX_MPDU, 0);
         if (received > 0) npdu_handler(&source, rx, received);
         tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        cov_client_tick(now_ms);
         avic_bacnet_cov_transport_tick();
         if (w->telemetry && !avic_bacnet_cov_worker_pump(
                 w->telemetry, w->device_instance, now_ms)) return 0;
