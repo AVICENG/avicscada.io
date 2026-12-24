@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define AVIC_MSTP_SERIAL_MAX_PORTS 255u
+
 #ifdef __cplusplus
 extern "C" {
 #endif
