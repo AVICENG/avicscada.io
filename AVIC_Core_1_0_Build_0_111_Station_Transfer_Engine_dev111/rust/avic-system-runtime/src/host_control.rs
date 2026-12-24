@@ -9514,30 +9514,13 @@ impl HostControlRequest {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
                 } else if let Some((table, Some(ledger))) = instance_state {
-                    let worker_id = match table.get(
+                    let record = match table.get(
                         &installation_id,
                         &project_id,
                         &station_id,
                         &driver_instance_id,
                     ) {
-                        Some(record)
-                            if matches!(
-                                record.state,
-                                crate::host_instance_table::HostInstanceState::Active
-                                    | crate::host_instance_table::HostInstanceState::Quarantined
-                            ) =>
-                        {
-                            record.prepared.spec.id.clone()
-                        }
-                        Some(_) => {
-                            return host_control_error_response(
-                                &request_id,
-                                version,
-                                "driver_instance_not_active",
-                            )
-                            .to_string()
-                            .into_bytes()
-                        }
+                        Some(record) => record,
                         None => {
                             return host_control_error_response(
                                 &request_id,
@@ -9548,6 +9531,40 @@ impl HostControlRequest {
                             .into_bytes()
                         }
                     };
+                    let worker_id = record.prepared.spec.id.clone();
+                    if record.state == crate::host_instance_table::HostInstanceState::Stopped {
+                        // Stop is idempotent after the durable transition: that
+                        // transition is written only after Supervisor reaps the
+                        // process and Runtime confirms the exact ProcessIdentity.
+                        // Verify Supervisor still reports Stopped before ACKing.
+                        return match supervisor.status(&worker_id) {
+                            Ok(status) if status.state == crate::WorkerState::Stopped => {
+                                host_control_success_response_bytes(
+                                    &request_id,
+                                    version,
+                                    worker_status_value(&status),
+                                )
+                            }
+                            _ => host_control_error_response_bytes(
+                                &request_id,
+                                version,
+                                "driver_instance_stopped_state_unconfirmed",
+                            ),
+                        };
+                    }
+                    if !matches!(
+                        record.state,
+                        crate::host_instance_table::HostInstanceState::Active
+                            | crate::host_instance_table::HostInstanceState::Quarantined
+                    ) {
+                        return host_control_error_response(
+                            &request_id,
+                            version,
+                            "driver_instance_not_active",
+                        )
+                        .to_string()
+                        .into_bytes();
+                    }
                     // Keep the exact Runtime session identity until Supervisor has
                     // synchronously stopped/reaped this Worker. Endpoint fencing alone
                     // does not release the Runtime's process reservation.
