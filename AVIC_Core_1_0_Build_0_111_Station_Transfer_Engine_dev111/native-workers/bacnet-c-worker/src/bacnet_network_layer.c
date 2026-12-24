@@ -311,13 +311,16 @@ avic_bacnet_network_result avic_bacnet_network_layer_announce_port(
 
     for (size_t i = 0u; i < layer->port_count; ++i) {
         const avic_bacnet_network_layer_port *candidate = &layer->ports[i];
-        if (candidate->enabled == 0u) continue;
+        if (candidate->enabled == 0u ||
+            candidate->network_number == network_number)
+            continue;
         announced[announced_count++] = candidate->network_number;
     }
     for (size_t i = 0u; i < layer->route_count; ++i) {
         const avic_bacnet_network_route *route = &layer->routes[i];
         int duplicate = 0;
         if (route->enabled == 0u ||
+            route->egress_network == network_number ||
             find_port(layer, route->egress_network) == NULL)
             continue;
         for (size_t j = 0u; j < announced_count; ++j)
@@ -325,23 +328,25 @@ avic_bacnet_network_result avic_bacnet_network_layer_announce_port(
         if (!duplicate) announced[announced_count++] = route->destination_network;
     }
 
-    npdu_encode_npdu_network(&network_data,
-        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
-        MESSAGE_PRIORITY_NORMAL);
-    header_length = npdu_encode_pdu(
-        router_message, NULL, NULL, &network_data);
-    if (header_length <= 0 ||
-        (size_t)header_length + announced_count * 2u >
-            sizeof(router_message))
-        return AVIC_BACNET_NETWORK_CAPACITY;
-    size_t cursor = (size_t)header_length;
-    for (size_t i = 0u; i < announced_count; ++i) {
-        router_message[cursor++] = (uint8_t)(announced[i] >> 8);
-        router_message[cursor++] = (uint8_t)announced[i];
+    if (announced_count != 0u) {
+        npdu_encode_npdu_network(&network_data,
+            NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
+            MESSAGE_PRIORITY_NORMAL);
+        header_length = npdu_encode_pdu(
+            router_message, NULL, NULL, &network_data);
+        if (header_length <= 0 ||
+            (size_t)header_length + announced_count * 2u >
+                sizeof(router_message))
+            return AVIC_BACNET_NETWORK_CAPACITY;
+        size_t cursor = (size_t)header_length;
+        for (size_t i = 0u; i < announced_count; ++i) {
+            router_message[cursor++] = (uint8_t)(announced[i] >> 8);
+            router_message[cursor++] = (uint8_t)announced[i];
+        }
+        if (!port->send(port->context, &broadcast, router_message,
+                (uint16_t)cursor))
+            return AVIC_BACNET_NETWORK_DELIVERY_FAILED;
     }
-    if (!port->send(port->context, &broadcast, router_message,
-            (uint16_t)cursor))
-        return AVIC_BACNET_NETWORK_DELIVERY_FAILED;
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_NETWORK_NUMBER_IS, false,
