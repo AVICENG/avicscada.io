@@ -10,10 +10,10 @@ use crate::bacnet_device_handler_store::{
     BacnetDeviceHandlerJournalStore, BacnetDeviceHandlerStoreError,
 };
 use crate::station_runtime::StationHistoryError;
+use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode;
 use avic_engineering_core::bacnet_server_calendar::{
     BacnetCalendarDate, BacnetCalendarEntry, BacnetTime,
 };
-use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode;
 use avic_engineering_core::bacnet_server_contract::{
     BacnetObjectId, BacnetServerDevice, BacnetServerValue,
 };
@@ -421,9 +421,7 @@ fn decode_calendar_date(
     })
 }
 
-fn decode_calendar_entry(
-    node: &BacnetCreatorNode,
-) -> Option<BacnetCalendarEntry> {
+fn decode_calendar_entry(node: &BacnetCreatorNode) -> Option<BacnetCalendarEntry> {
     use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
 
     let entry = match node {
