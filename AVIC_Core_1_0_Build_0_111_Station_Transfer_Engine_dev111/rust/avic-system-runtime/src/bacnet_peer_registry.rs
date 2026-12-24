@@ -58,6 +58,8 @@ pub enum BacnetPeerRegistryError {
     WorkerEpochMismatch,
     ServiceDenied,
     ObjectScopeDenied,
+    InvalidObjectPayload,
+    UnresolvedObjectTarget,
 }
 
 /// Immutable authorization snapshot. Replace it atomically only after the
