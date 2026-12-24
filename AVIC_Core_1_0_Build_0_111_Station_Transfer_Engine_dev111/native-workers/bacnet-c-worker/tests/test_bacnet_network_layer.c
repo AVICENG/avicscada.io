@@ -462,7 +462,8 @@ static void test_transit_unknown_dnet_requests_router_discovery(void)
 
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &source, packet, length) ==
-        AVIC_BACNET_NETWORK_NO_ROUTE);
+        AVIC_BACNET_NETWORK_OK);
+    assert(layer.pending_count == 1u);
     assert(ingress.sends == 1u && egress.sends == 1u);
     memset(&decoded_destination, 0, sizeof(decoded_destination));
     memset(&decoded_source, 0, sizeof(decoded_source));
@@ -480,7 +481,8 @@ static void test_transit_unknown_dnet_requests_router_discovery(void)
     /* A repeated transit packet is throttled by the same per-DNET lookup. */
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &source, packet, length) ==
-        AVIC_BACNET_NETWORK_NO_ROUTE);
+        AVIC_BACNET_NETWORK_OK);
+    assert(layer.pending_count == 2u);
     assert(ingress.sends == 1u && egress.sends == 1u);
 }
 
