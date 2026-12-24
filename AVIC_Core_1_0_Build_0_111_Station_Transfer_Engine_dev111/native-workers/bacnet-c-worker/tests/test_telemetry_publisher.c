@@ -115,6 +115,18 @@ static void test_device_scoped_bindings_allow_same_object_tuple(void)
     assert(avic_bacnet_telemetry_publisher_configure(
         &publisher, config, "12345678-1234-4234-8234-123456789abc", 9) == 1);
     assert(publisher != NULL);
+    json_t *typed = json_pack("{s:s,s:f}", "value_type", "real", "value", 22.0);
+    assert(typed != NULL);
+    /* COV is fail-closed until PollList has supplied a trusted quality snapshot. */
+    assert(avic_bacnet_telemetry_publish_cov_read(
+        publisher, 1001, 0, 1, 85, UINT32_MAX, typed) == 0);
+    assert(avic_bacnet_telemetry_update_status_flags(
+        publisher, 1001, 0, 1, 0) == 1);
+    assert(avic_bacnet_telemetry_update_status_flags(
+        publisher, 9999, 0, 1, 0) == 0);
+    assert(avic_bacnet_telemetry_update_status_flags(
+        publisher, 1001, 0, 1, 16) == -1);
+    json_decref(typed);
     avic_bacnet_telemetry_publisher_destroy(publisher);
     json_decref(config);
 }
