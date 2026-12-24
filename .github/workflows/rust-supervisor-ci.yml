@@ -47,6 +47,8 @@ jobs:
           cmake --build $build --config Release --target avic_worker_named_pipe_e2e_client
           $helper = (Resolve-Path "$build/Release/avic_worker_named_pipe_e2e_client.exe").Path
           "AVIC_WORKER_NAMED_PIPE_E2E_CLIENT=$helper" >> $env:GITHUB_ENV
+      - name: Build all Rust workspace binaries (release gate)
+        run: cargo build --manifest-path ../Cargo.toml --workspace --bins
       - name: Build staged-start test Worker
         run: cargo build --bin avic-host-test-worker
       - name: Export staged-start test Worker path (Linux)
