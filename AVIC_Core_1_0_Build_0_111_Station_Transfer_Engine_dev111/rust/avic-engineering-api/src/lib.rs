@@ -3337,7 +3337,14 @@ async fn change_bacnet_device_ids(
                 }),
                 Duration::from_secs(batch_timeout_secs),
             );
-            return if rollback.is_ok() {
+            let rollback_completed = rollback
+                .as_ref()
+                .ok()
+                .and_then(|value| value.get("result"))
+                .and_then(|value| value.get("all_writes_acknowledged"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true);
+            return if rollback_completed {
                 Err(ApiError::Conflict)
             } else {
                 Err(ApiError::Unavailable)
