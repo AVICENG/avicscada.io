@@ -911,33 +911,6 @@ fn run_dispatcher_with_watchdog<F>(
             };
             if let Some(bytes) = completion {
                 if let Some((_transaction, response)) = pending_starts.remove(&worker_id) {
-                    let replay_result = if let Some(deps) = provisioning_deps.as_ref() {
-                        instance_table
-                            .active_runtime_sessions()
-                            .into_iter()
-                            .find(|session| session.worker_id == worker_id)
-                            .ok_or("staged_start_active_session_missing")
-                            .and_then(|session| {
-                                crate::host_control::replay_bacnet_client_cov_for_session(
-                                    &mut supervisor,
-                                    instance_table,
-                                    deps.runtime_client.as_ref(),
-                                    &session,
-                                )
-                            })
-                    } else {
-                        Err("staged_start_runtime_dependencies_missing")
-                    };
-                    if let Err(error) = replay_result {
-                        eprintln!(
-                            "AVIC BACnet client COV reconciliation failed after trusted Worker activation ({worker_id}): {error}; entering fail-closed shutdown"
-                        );
-                        let _ = response.send(Err(HostControlError::InvalidPayload));
-                        if let Some(signal) = shutdown_signal.as_ref() {
-                            signal.store(true, Ordering::Release);
-                        }
-                        break 'dispatcher;
-                    }
                     let _ = response.send(Ok(bytes));
                 }
             }
