@@ -21,7 +21,7 @@ use crate::host_instance_table::{ActiveRuntimeSession, HostInstanceState, HostIn
 use crate::ipc::WorkerScope;
 use crate::session_auth::VerifiedSession;
 use crate::station_control_service::StationMonotonicClock;
-use crate::station_runtime::StationPointCommandSnapshot;
+use crate::station_runtime::{PointQuality, StationPointCommandSnapshot};
 use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding};
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use avic_engineering_core::bacnet_manager_contract::{
@@ -760,10 +760,11 @@ pub trait StationRuntimeControlClient: Send + Sync {
 
     /// Publish a point-scoped communication loss for a BACnet poll failure.
     /// Station verifies that every requested Point belongs to this live Worker lane.
-    fn mark_bacnet_poll_points_comm_lost(
+    fn mark_bacnet_poll_points_quality(
         &self,
         _worker_id: &str,
         _point_ids: Vec<String>,
+        _quality: PointQuality,
     ) -> Result<usize, &'static str> {
         Err("station_runtime_bacnet_poll_quality_transition_not_configured")
     }
@@ -5063,10 +5064,15 @@ pub(crate) fn dispatch_bacnet_poll_list(
     // A BACnet property/read/decode failure is a point-level state transition,
     // not a reason to forceRead the whole PollList. Station checks Worker lane
     // ownership and journals CommLost while preserving the last good value.
-    let failed_points = bacnet_poll_failed_point_ids(&result, &point_ids)?;
-    if !failed_points.is_empty() {
+    let (comm_lost_points, bad_points) = bacnet_poll_failed_point_ids(&result, &point_ids)?;
+    if !comm_lost_points.is_empty() {
         runtime
-            .mark_bacnet_poll_points_comm_lost(&worker_id, failed_points)
+            .mark_bacnet_poll_points_quality(&worker_id, comm_lost_points, PointQuality::CommLost)
+            .map_err(|_| "bacnet_poll_quality_transition_failed")?;
+    }
+    if !bad_points.is_empty() {
+        runtime
+            .mark_bacnet_poll_points_quality(&worker_id, bad_points, PointQuality::Bad)
             .map_err(|_| "bacnet_poll_quality_transition_failed")?;
     }
 
@@ -5082,9 +5088,9 @@ pub(crate) fn dispatch_bacnet_poll_list(
 fn bacnet_poll_failed_point_ids(
     result: &Value,
     expected_point_ids: &[String],
-) -> Result<Vec<String>, &'static str> {
+) -> Result<(Vec<String>, Vec<String>), &'static str> {
     if result.get("batch_error").is_some() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
     let rows = result
         .get("items")
@@ -5093,20 +5099,26 @@ fn bacnet_poll_failed_point_ids(
     if rows.len() != expected_point_ids.len() {
         return Err("bacnet_poll_worker_batch_failed");
     }
-    let mut failed = Vec::new();
+    let mut comm_lost = Vec::new();
+    let mut bad = Vec::new();
     for row in rows {
         let status = row.get("status").and_then(Value::as_str)
             .ok_or("bacnet_poll_worker_batch_failed")?;
-        if matches!(status, "read_error" | "property_error" | "decode_error") {
-            let point_id = row.get("point_id").and_then(Value::as_str)
-                .filter(|id| expected_point_ids.iter().any(|expected| expected == id))
-                .ok_or("bacnet_poll_worker_batch_failed")?;
-            if !failed.iter().any(|existing| existing == point_id) {
-                failed.push(point_id.to_owned());
-            }
+        let target = match status {
+            // No usable BACnet response: Niagara communication fault.
+            "read_error" => &mut comm_lost,
+            // A response arrived but the property/error payload is unusable.
+            "property_error" | "decode_error" => &mut bad,
+            _ => continue,
+        };
+        let point_id = row.get("point_id").and_then(Value::as_str)
+            .filter(|id| expected_point_ids.iter().any(|expected| expected == id))
+            .ok_or("bacnet_poll_worker_batch_failed")?;
+        if !target.iter().any(|existing| existing == point_id) {
+            target.push(point_id.to_owned());
         }
     }
-    Ok(failed)
+    Ok((comm_lost, bad))
 }
 
 fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'static str> {
@@ -7583,7 +7595,10 @@ mod tests {
                 &point_failures,
                 &["ahu.sat".into(), "ahu.rat".into(), "ahu.dat".into()]
             ).unwrap(),
-            vec!["ahu.sat".to_owned(), "ahu.dat".to_owned()]
+            (
+                vec!["ahu.sat".to_owned()],
+                vec!["ahu.dat".to_owned()]
+            )
         );
         let telemetry_failure = serde_json::json!({
             "items": [
