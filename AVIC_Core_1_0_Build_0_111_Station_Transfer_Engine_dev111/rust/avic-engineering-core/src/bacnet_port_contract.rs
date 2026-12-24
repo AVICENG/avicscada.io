@@ -105,8 +105,8 @@ pub fn dispatch_for_port(
 /// One Supervisor launch plan for a Niagara-style BACnet Network.
 ///
 /// All enabled ports are dispatched together to exactly one C worker process.
-/// This is a plan/contract only: the Host and C worker must still implement the
-/// multi-port lifecycle before this plan can be activated in production.
+/// Rust owns the Station topology and serial leases; the C worker instantiates
+/// the IP/MS-TP links under one shared BACnet Network Layer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetNetworkDispatch {
