@@ -2082,6 +2082,47 @@ function renderInspector(node) {
   host.append(dl);
   renderNiagaraEvidence(host,node);
 }
+
+function stationFilesPath(node) {
+  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)$/);
+  if(!match) return null;
+  return "/api/v1/projects/"+encodeURIComponent(state.projectId)
+    +"/applications/"+encodeURIComponent(match[1])
+    +"/stations/"+encodeURIComponent(match[2])+"/files";
+}
+async function loadStationFiles(node,host) {
+  const path=stationFilesPath(node);
+  if(!path) return;
+  const title=document.createElement("h3");title.className="section-title";title.textContent="Station File Manager";
+  const note=document.createElement("p");note.className="notice";note.textContent="Загрузка канонических Station File Resources…";
+  host.append(title,note);
+  const epoch=state.viewEpoch,projectId=state.projectId;
+  try {
+    const files=await getJson(path);
+    if(!isCurrentView(epoch)||state.projectId!==projectId||state.selected?.node_id!==node.node_id||!host.isConnected)return;
+    note.textContent=files.length?("Файлов: "+files.length):"Station пока не содержит файлов.";
+    if(!files.length)return;
+    const table=document.createElement("table");table.className="runtime-table";
+    const head=document.createElement("thead"),headRow=document.createElement("tr");
+    for(const label of ["Ord","Name","Type","Size","Revision","Access"]) {const th=document.createElement("th");th.textContent=label;headRow.append(th);}
+    head.append(headRow);table.append(head);
+    const body=document.createElement("tbody");
+    for(const file of files) {
+      const row=document.createElement("tr");
+      for(const value of [file.file_ord,file.name,file.mime_type,String(file.size_bytes)+" B",String(file.revision),file.read_only?"Read only":"Read / Write"]) {
+        const cell=document.createElement("td");cell.textContent=value;row.append(cell);
+      }
+      body.append(row);
+    }
+    table.append(body);host.append(table);
+  } catch(error) {
+    if(!isAbortError(error)&&isCurrentView(epoch)&&state.projectId===projectId&&state.selected?.node_id===node.node_id&&host.isConnected) {
+      note.textContent=error.status===403
+        ?"Нет разрешения engineering.station.files.read для File Manager."
+        :"Station File Manager API недоступен: "+error.message;
+    }
+  }
+}
 function renderNodeDetails(node) {
   const host=$("detail-content");host.replaceChildren();
   const heading=document.createElement("div");heading.className="object-heading";
@@ -2095,6 +2136,7 @@ function renderNodeDetails(node) {
     const cached=key?state.runtimeByStation.get(key):null;
     if(cached) renderRuntime(host,cached);
     else {const note=document.createElement("p");note.className="notice";note.textContent="Runtime ещё не запрошен. Нажмите «Обновить Runtime». Для чтения необходимы engineering.tree.read и engineering.runtime.read.";host.append(note);}
+    void loadStationFiles(node,host);
   }
   if(node.kind==="driver_instance" || node.kind==="bacnet_network") {
     const title=document.createElement("h3"); title.className="section-title"; title.textContent=node.kind==="bacnet_network"?"BACnet Network Interface":"Driver Interface"; host.append(title);
