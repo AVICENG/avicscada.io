@@ -436,11 +436,18 @@ async function changeBacnetDeviceIdsFromManager(node,currentText,targetText,note
   );
   if(state.projectId!==projectId) return;
   if(response.station_configuration_committed!==true) {
-    throw new Error("Удалённый ответ получен, но Station configuration commit не подтверждён.");
+    note.textContent="Удалённая операция не подтверждена полностью. Station model не менялся; выполните Discovery перед повтором.";
+    setStatus("BACnet Change Device ID: требуется сверка сети и Station.");
+    return;
   }
-  note.textContent="Change Device ID завершён. Station Tree, ProxyExt и BACnet resource references обновлены.";
   await openProject(projectId);
-  setStatus("BACnet Change Device ID committed · "+mapping.replace(/\n/g,"; "),true);
+  if(response.all_writes_acknowledged===true) {
+    note.textContent="Change Device ID завершён. Station Tree, ProxyExt и BACnet resource references обновлены.";
+    setStatus("BACnet Change Device ID committed · "+mapping.replace(/\n/g,"; "),true);
+  } else {
+    note.textContent="Часть устройств успешно переименована и сохранена в Station. Для незавершённой части требуется Discovery и ручная сверка; не повторяйте пакет целиком.";
+    setStatus("BACnet Change Device ID partial · подтверждённая часть сохранена · требуется Discovery.");
+  }
 }
 function addBacnetChangeDeviceIdForm(node,host,note) {
   const title=document.createElement("h4");
