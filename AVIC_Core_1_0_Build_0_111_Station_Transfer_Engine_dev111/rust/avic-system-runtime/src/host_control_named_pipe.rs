@@ -627,6 +627,9 @@ fn serve_one_request(
         Err(HostControlSubmitError::EmptyFrame | HostControlSubmitError::FrameTooLarge) => {
             return Ok(())
         }
+        Err(HostControlSubmitError::InvalidPayload) => {
+            error_response(&request_id, "invalid_request")
+        }
     };
 
     let mut io = PipeDeadlineIo {
