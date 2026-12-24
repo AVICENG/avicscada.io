@@ -143,6 +143,45 @@ fn same_bacnet_point_identity(left: &BacnetProxyExt, right: &BacnetProxyExt) -> 
         && left.array_index == right.array_index
 }
 
+/// The canonical Station store repeats the BACnet WritablePoint gate.
+/// API discovery is not a trust boundary: only commandable scalar Present_Value
+/// bindings with a value type understood by the BACnet command worker may be
+/// persisted as ReadWrite. ReadOnly candidates remain importable.
+fn physical_candidate_access_matches_protocol(
+    protocol: &str,
+    candidate: &PhysicalPointCandidate,
+) -> bool {
+    match (protocol, candidate.bacnet_proxy.as_ref(), candidate.access) {
+        ("bacnet", Some(_), PointAccess::ReadOnly) => true,
+        ("bacnet", Some(proxy), PointAccess::ReadWrite) => {
+            proxy.property_id == 85
+                && proxy.array_index.is_none()
+                && match proxy.object_type {
+                    1 | 2 => matches!(
+                        candidate.value_type.scalar,
+                        crate::station_model::ScalarType::F32
+                            | crate::station_model::ScalarType::F64
+                    ),
+                    4 | 5 => {
+                        candidate.value_type.scalar == crate::station_model::ScalarType::Bool
+                    }
+                    14 | 19 => matches!(
+                        candidate.value_type.scalar,
+                        crate::station_model::ScalarType::I32
+                            | crate::station_model::ScalarType::U32
+                    ),
+                    _ => false,
+                }
+        }
+        // BACnet WriteOnly is not produced by Niagara WritablePoint import;
+        // do not allow callers to bypass the explicit ReadWrite contract.
+        ("bacnet", Some(_), PointAccess::WriteOnly) => false,
+        ("bacnet", None, _) => false,
+        (_, None, _) => true,
+        (_, Some(_), _) => false,
+    }
+}
+
 fn physical_candidate_binding_matches_protocol(
     protocol: &str,
     candidate: &PhysicalPointCandidate,
@@ -3710,6 +3749,7 @@ impl TransactionalEngineeringStore {
                             })
                 })
                 || !physical_candidate_binding_matches_protocol(&batch.protocol, candidate)
+                || !physical_candidate_access_matches_protocol(&batch.protocol, candidate)
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                     "invalid or duplicate physical point identity/binding".into(),
@@ -4401,6 +4441,45 @@ mod tests {
             "modbus_tcp",
             &candidate
         ));
+    }
+
+    #[test]
+    fn canonical_store_rejects_unverified_or_unsupported_bacnet_writable_access() {
+        let mut candidate = bacnet_acceptance("generation-1").points.remove(0);
+        candidate.access = PointAccess::ReadWrite;
+
+        // Read-only BACnet inputs may reference any supported property/object.
+        candidate.bacnet_proxy.as_mut().unwrap().object_type = 0;
+        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+
+        // AO/AV Present_Value supports numeric scalar writes.
+        candidate.bacnet_proxy.as_mut().unwrap().object_type = 1;
+        candidate.value_type.scalar = StationScalar::F64;
+        assert!(physical_candidate_access_matches_protocol("bacnet", &candidate));
+
+        // Binary objects require Boolean, and multi-state requires an integer state.
+        candidate.bacnet_proxy.as_mut().unwrap().object_type = 4;
+        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        candidate.value_type.scalar = StationScalar::Bool;
+        assert!(physical_candidate_access_matches_protocol("bacnet", &candidate));
+        candidate.bacnet_proxy.as_mut().unwrap().object_type = 14;
+        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        candidate.value_type.scalar = StationScalar::U32;
+        assert!(physical_candidate_access_matches_protocol("bacnet", &candidate));
+
+        // No array element, non-Present_Value property, or WriteOnly bypass.
+        candidate.bacnet_proxy.as_mut().unwrap().array_index = Some(1);
+        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        candidate.bacnet_proxy.as_mut().unwrap().array_index = None;
+        candidate.bacnet_proxy.as_mut().unwrap().property_id = 117;
+        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        candidate.bacnet_proxy.as_mut().unwrap().property_id = 85;
+        candidate.access = PointAccess::WriteOnly;
+        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+
+        // The BACnet ProxyExt cannot be smuggled into another protocol's store path.
+        candidate.access = PointAccess::ReadOnly;
+        assert!(!physical_candidate_access_matches_protocol("modbus_tcp", &candidate));
     }
 
     #[test]
