@@ -694,6 +694,40 @@ mod tests {
     }
 
     #[test]
+    fn extracts_single_property_targets_without_rejecting_service_fields() {
+        let mut read = request();
+        read.decoded_request = json!({
+            "object": {"object_type": 1, "instance": 90},
+            "property_id": 85,
+            "array_index": null
+        });
+        assert_eq!(
+            BacnetPeerRegistry::request_objects(&read).unwrap(),
+            vec![avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+                object_type: 1,
+                instance: 90
+            }]
+        );
+
+        let mut write = request();
+        write.service = BacnetServerRpcService::WriteProperty;
+        write.decoded_request = json!({
+            "object": {"object_type": 1, "instance": 90},
+            "property_id": 85,
+            "array_index": null,
+            "value": {"kind": "real", "value": 42.5},
+            "priority": 16
+        });
+        assert_eq!(
+            BacnetPeerRegistry::request_objects(&write).unwrap(),
+            vec![avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+                object_type: 1,
+                instance: 90
+            }]
+        );
+    }
+
+    #[test]
     fn rejects_unknown_fields_in_peer_scope_payloads() {
         let mut read = request();
         read.decoded_request = json!({
