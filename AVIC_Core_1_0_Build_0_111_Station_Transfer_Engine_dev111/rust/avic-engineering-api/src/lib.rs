@@ -6892,9 +6892,9 @@ mod tests {
             // byte-range lock until UnlockFileEx completes).
             writer.file.write_all(b"{torn-tail").unwrap();
             writer.file.sync_all().unwrap();
-            FileExt::unlock(&writer.file).unwrap();
-            // Close the Windows file handle before reopening the archive; an
-            // unlocked byte-range lock still leaves the original handle live.
+            // Closing the owner handle releases its exclusive byte-range lock
+            // on both Windows and Unix. Explicit UnlockFileEx is not required
+            // and can fail with ERROR_ACCESS_DENIED on Windows append handles.
             drop(writer);
         }
         let writer = StationHistorySampleWriter::open(&path, identity).unwrap();
