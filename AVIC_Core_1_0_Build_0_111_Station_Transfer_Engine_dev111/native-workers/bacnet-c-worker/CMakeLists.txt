@@ -48,8 +48,9 @@ endif()
 # IMPORTANT: BACDL_MULTIPLE only enables stack datalink selection support.
 # The MS/TP adapter keeps independent per-port FSM/queue state, and
 # bacnet_network_layer.c provides tested direct-network NPDU forwarding,
-# SNET/SADR preservation and global-broadcast fan-out. The transport callbacks
-# are not yet bound to the IP socket and inherited MS/TP sessions in main.c;
+# learned I-Am-Router routes, SNET/SADR preservation and global-broadcast
+# fan-out. bacnet_network_link.c now implements raw IP/MS/TP link send/receive
+# callbacks, but main.c has not yet instantiated them from a single Network config;
 # dlenv_init() still starts one IP datalink. Keep routing disabled and do not
 # claim Niagara multi-port parity until those live link bindings exist.
 if(TARGET bacnet-stack)
@@ -114,6 +115,14 @@ target_include_directories(avic_bacnet_mstp_dlmstp_port PUBLIC
 target_link_libraries(avic_bacnet_mstp_dlmstp_port PUBLIC
   avic_bacnet_mstp_serial_hal bacnet-stack)
 
+add_library(avic_bacnet_network_links STATIC
+  src/bacnet_network_link.c)
+target_include_directories(avic_bacnet_network_links PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/src
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/mstp)
+target_link_libraries(avic_bacnet_network_links PUBLIC
+  bacnet-stack avic_bacnet_mstp_dlmstp_port)
+
 add_executable(avic-bacnet-c-worker src/main.c src/bacnet_client_cov_registry.c src/bacnet_status_flags.c src/bacnet_server_device_service.c src/bacnet_server_object_service.c src/value_codec.c src/bacnet_server_cov_apdu.c src/bacnet_server_cov_transport.c src/bacnet_server_cov_worker.c src/bacnet_server_cov_value_codec.c src/bacnet_server_cov_lease_codec.c src/bacnet_server_cov_service.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/bacnet_schedule_wire.c src/bacnet_server_file_apdu.c src/bacnet_server_file_rpc.c src/bacnet_server_file_service.c src/bacnet_server_value_codec.c src/bacnet_server_read_range.c src/telemetry_batch.c src/telemetry_publisher.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
@@ -121,7 +130,8 @@ target_link_libraries(avic-bacnet-c-worker PRIVATE
   avic_worker_data_v1
   avic_worker_retry
   avic_bacnet_mstp_dlmstp_port
-  avic_bacnet_network_ports)
+  avic_bacnet_network_ports
+  avic_bacnet_network_links)
 if(WIN32)
   target_link_libraries(avic-bacnet-c-worker PRIVATE avic_worker_named_pipe_client)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
