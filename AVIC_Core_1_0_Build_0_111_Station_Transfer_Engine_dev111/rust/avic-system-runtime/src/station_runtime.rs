@@ -25,6 +25,7 @@ pub mod point_publication_store;
 use self::bacnet_cov_delivery_store::{BacnetCovDeliveryJournalStore, BacnetCovDeliverySnapshot};
 use self::bacnet_priority_store::BacnetPriorityJournalStore;
 use self::point_publication_store::{PointPublicationJournalStore, PointPublicationWalPayload};
+use crate::bacnet_client_cov::{CovCommand, CovError, CovKey, CovOperation, CovRegistry, CovSnapshot};
 use crate::bacnet_priority::{
     BacnetPriorityOwnership, BacnetPriorityWriteValue, PrioritySlotObservation, PriorityTransition,
     PriorityTransitionError,
@@ -369,6 +370,9 @@ pub struct StationRuntime {
         Option<crate::station_command_ownership::StationCommandSourceRegistry>,
     /// Station-owned BACnet lastWriteLevel transition state and durable journal.
     bacnet_priority: BacnetPriorityOwnership,
+    /// Outbound BACnet client COV desired state and transaction correlation.
+    /// Mutated only by the Station Runtime owner thread; C Worker owns transport only.
+    bacnet_client_cov: CovRegistry,
     bacnet_priority_store: Option<BacnetPriorityJournalStore>,
     point_publication_store: Option<PointPublicationJournalStore>,
     station_id: String,
@@ -468,6 +472,7 @@ impl StationRuntime {
             command_ledger: None,
             station_command_ownership: None,
             bacnet_priority: BacnetPriorityOwnership::default(),
+            bacnet_client_cov: CovRegistry::default(),
             bacnet_priority_store: None,
             point_publication_store: None,
             station_id,
@@ -1349,6 +1354,79 @@ impl StationRuntime {
 
     pub fn bacnet_last_write_level(&self, point_id: &str) -> Option<u8> {
         self.bacnet_priority.last_write_level(point_id)
+    }
+
+    /// Begin an outbound BACnet client COV operation on the Station owner.
+    /// The Worker epoch is supplied by the trusted Host binding, never by a UI caller.
+    pub fn begin_bacnet_client_cov(
+        &mut self,
+        key: CovKey,
+        operation: CovOperation,
+        confirmed: bool,
+        lifetime_seconds: u32,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<CovCommand, CovError> {
+        match operation {
+            CovOperation::Subscribe => self.bacnet_client_cov.subscribe(
+                key, confirmed, lifetime_seconds, now_monotonic_ms,
+                self.generation, worker_epoch,
+            ),
+            CovOperation::Unsubscribe => self.bacnet_client_cov.unsubscribe(
+                &key, now_monotonic_ms, self.generation, worker_epoch,
+            ),
+            CovOperation::Renew => Err(CovError::OperationPending),
+        }
+    }
+
+    /// Apply a verified C Worker SimpleACK to the Station-owned COV registry.
+    pub fn acknowledge_bacnet_client_cov(
+        &mut self,
+        request_id: u8,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<(), CovError> {
+        self.bacnet_client_cov.acknowledge(
+            request_id, now_monotonic_ms, self.generation, worker_epoch,
+        )
+    }
+
+    /// Apply a verified C Worker Error/Reject/Abort/timeout to the registry.
+    pub fn fail_bacnet_client_cov(
+        &mut self,
+        request_id: u8,
+        reason: &str,
+        worker_epoch: u64,
+    ) -> Result<(), CovError> {
+        self.bacnet_client_cov.fail(request_id, reason, self.generation, worker_epoch)
+    }
+
+    /// Reconcile desired subscriptions after a Worker epoch changes.
+    /// Pending BACnet transaction IDs are discarded and fresh requests are returned.
+    pub fn restart_bacnet_client_cov(
+        &mut self,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<Vec<CovCommand>, CovError> {
+        self.bacnet_client_cov.worker_restarted(
+            now_monotonic_ms, self.generation, worker_epoch,
+        )
+    }
+
+    pub fn bacnet_client_cov_tick(
+        &mut self,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Vec<CovCommand> {
+        self.bacnet_client_cov.tick(now_monotonic_ms, self.generation, worker_epoch)
+    }
+
+    pub fn bacnet_client_cov_snapshot(&self, key: &CovKey) -> Option<CovSnapshot> {
+        self.bacnet_client_cov.snapshot(key)
+    }
+
+    pub fn bacnet_client_cov_snapshots(&self) -> Vec<CovSnapshot> {
+        self.bacnet_client_cov.snapshots()
     }
 
     /// Attach the Station-owned durable COV delivery journal before activation.
