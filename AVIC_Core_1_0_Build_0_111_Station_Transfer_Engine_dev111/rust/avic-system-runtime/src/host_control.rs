@@ -3321,6 +3321,23 @@ fn run_grant_bacnet_command_lease(
     if snapshot.lease.is_some() {
         return Err("bacnet_lease_already_active_for_point");
     }
+    // A multi-point lease is one Station-fenced grant. Inspect every scoped
+    // Point before issuing it; checking only the first Point could overlap an
+    // existing lease on another Point in the requested scope.
+    for point_id in point_ids.iter().skip(1) {
+        let point_snapshot = deps
+            .runtime_client
+            .command_authority_snapshot_for_principal(&principal_id, point_id, "write", now_ns)
+            .map_err(|_| "station_command_authority_unavailable")?;
+        if point_snapshot.lease.is_some() {
+            return Err("bacnet_lease_already_active_for_point");
+        }
+        if point_snapshot.generation != snapshot.generation
+            || point_snapshot.fencing_epoch != snapshot.fencing_epoch
+        {
+            return Err("station_command_authority_fence_mismatch");
+        }
+    }
     let expires_at_ns = now_ns
         .checked_add(duration_ms.saturating_mul(1_000_000))
         .ok_or("bacnet_lease_expiry_overflow")?;
