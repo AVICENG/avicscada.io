@@ -5533,7 +5533,7 @@ mod host_write_readback_tests {
             object_type: 1,
             instance: 18,
         };
-        let exported = BacnetExportObject::new(
+        let mut exported = BacnetExportObject::new(
             event.object,
             BacnetExportObjectType::AnalogOutput,
             "Exported-Point".to_owned(),
@@ -5545,6 +5545,14 @@ mod host_write_readback_tests {
             BacnetServerValue::Real(18.0),
         )
         .unwrap();
+        // Seed the exported Server object's own slots independently of the
+        // downstream ProxyExt priority (8) used by the Host write.
+        exported
+            .write_present_value(BacnetServerValue::Real(10.0), BacnetPriority(4))
+            .unwrap();
+        exported
+            .write_present_value(BacnetServerValue::Real(21.5), BacnetPriority(8))
+            .unwrap();
         candidate.export_table.insert(exported).unwrap();
         event.priority = BacnetPriority(16);
         // The exported Server slot stores the APDU value at priority 16;
