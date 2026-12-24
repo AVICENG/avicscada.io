@@ -43,6 +43,19 @@ typedef struct {
 } AVIC_SEGMENTED_ACK_STATE;
 static AVIC_SEGMENTED_ACK_STATE Avic_Segmented_Ack;
 static uint32_t Avic_Segmented_Ack_Reassembled_Count;
+#ifdef AVIC_SEGMENTED_ACK_TESTING
+static void (*Avic_Segmented_Ack_Test_Get_Address)(BACNET_ADDRESS *);
+static int (*Avic_Segmented_Ack_Test_Send_Pdu)(
+    BACNET_ADDRESS *, BACNET_NPDU_DATA *, uint8_t *, unsigned);
+
+void avic_bacnet_segmented_ack_set_test_transport(
+    void (*get_address)(BACNET_ADDRESS *),
+    int (*send_pdu)(BACNET_ADDRESS *, BACNET_NPDU_DATA *, uint8_t *, unsigned))
+{
+    Avic_Segmented_Ack_Test_Get_Address = get_address;
+    Avic_Segmented_Ack_Test_Send_Pdu = send_pdu;
+}
+#endif
 
 uint32_t avic_bacnet_segmented_ack_reassembled_count(void)
 {
@@ -74,7 +87,14 @@ static bool avic_send_segment_ack(
     if (!destination || window_size == 0u || window_size > 127u) {
         return false;
     }
-    datalink_get_my_address(&local_address);
+#ifdef AVIC_SEGMENTED_ACK_TESTING
+    if (Avic_Segmented_Ack_Test_Get_Address != NULL) {
+        Avic_Segmented_Ack_Test_Get_Address(&local_address);
+    } else
+#endif
+    {
+        datalink_get_my_address(&local_address);
+    }
     npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
     npdu_length = npdu_encode_pdu(
         packet, destination, &local_address, &npdu_data);
@@ -86,6 +106,12 @@ static bool avic_send_segment_ack(
     packet[npdu_length + 1] = invoke_id;
     packet[npdu_length + 2] = sequence;
     packet[npdu_length + 3] = window_size;
+#ifdef AVIC_SEGMENTED_ACK_TESTING
+    if (Avic_Segmented_Ack_Test_Send_Pdu != NULL) {
+        return Avic_Segmented_Ack_Test_Send_Pdu(
+            destination, &npdu_data, packet, (unsigned)npdu_length + 4u) > 0;
+    }
+#endif
     return datalink_send_pdu(
         destination, &npdu_data, packet, npdu_length + 4) > 0;
 }
