@@ -118,7 +118,10 @@ pub struct ResolvedPointManifest {
     pub point_bindings: Value,
     /// Signed Station Artifact mapping from protocol Points to FBD external inputs.
     pub fbd_input_bindings: Vec<FbdInputBinding>,
-    /// Signed serial settings; BACnet/IP may attach multiple leased MS/TP ports to its shared Network.
+    /// Canonical enabled BACnet Network link ports, including each port's Network Number.
+    pub bacnet_port_dispatches:
+        Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>,
+    /// Legacy signed serial settings for Modbus RTU/BACnet MS/TP artifacts.
     pub serial_config: Option<Value>,
 }
 
@@ -265,6 +268,128 @@ fn merge_signed_serial_config(
         worker_config.insert(worker_key.to_owned(), signed_value.clone());
     }
     Ok(endpoint.to_owned())
+}
+
+fn merge_bacnet_port_dispatches_config(
+    worker_config: &mut serde_json::Map<String, Value>,
+    dispatches: &[avic_engineering_core::bacnet_port_contract::BacnetPortDispatch],
+) -> Result<Vec<String>, &'static str> {
+    use avic_engineering_core::bacnet_port_contract::{
+        BacnetPortTransport, BacnetPortWorkerBackend, MstpNodeRole,
+        Rs485DirectionControl,
+    };
+    if dispatches.is_empty() {
+        return Err("driver_instance_bacnet_network_ports_missing");
+    }
+    let network_id = dispatches[0].network_id.as_str();
+    let ip_network_number = worker_config
+        .get("network_number")
+        .and_then(Value::as_u64)
+        .ok_or("driver_instance_bacnet_ip_network_number_missing")?;
+    let mut ip_count = 0usize;
+    let mut port_ids: Vec<&str> = Vec::new();
+    let mut network_numbers: Vec<u16> = Vec::new();
+    let mut endpoints: Vec<String> = Vec::new();
+    let mut mstp_ports = Vec::new();
+
+    for dispatch in dispatches {
+        if dispatch.network_id != network_id
+            || dispatch.port_id.trim().is_empty()
+            || dispatch.port_id.len() > 64
+            || dispatch.backend != BacnetPortWorkerBackend::BacnetCWorker
+            || port_ids.iter().any(|id| *id == dispatch.port_id)
+            || dispatch.network_number == 0
+            || dispatch.network_number == u16::MAX
+            || network_numbers.contains(&dispatch.network_number)
+        {
+            return Err("driver_instance_bacnet_network_port_invalid");
+        }
+        port_ids.push(dispatch.port_id.as_str());
+        network_numbers.push(dispatch.network_number);
+
+        match dispatch.transport {
+            BacnetPortTransport::Ip => {
+                if dispatch.mstp.is_some()
+                    || dispatch.network_number as u64 != ip_network_number
+                {
+                    return Err("driver_instance_bacnet_ip_port_mismatch");
+                }
+                ip_count += 1;
+            }
+            BacnetPortTransport::Mstp => {
+                let mstp = dispatch
+                    .mstp
+                    .as_ref()
+                    .ok_or("driver_instance_bacnet_mstp_config_missing")?;
+                if mstp.serial_port.trim().is_empty()
+                    || mstp.serial_port.len() >= 256
+                    || mstp.baud_rate == 0
+                    || mstp.station_mac > 127
+                    || mstp.max_master == 0
+                    || mstp.max_master > 127
+                    || mstp.station_mac > mstp.max_master
+                    || mstp.max_info_frames == 0
+                    || endpoints.iter().any(|endpoint| endpoint == &mstp.serial_port)
+                {
+                    return Err("driver_instance_bacnet_mstp_config_invalid");
+                }
+                let node_role = match mstp.node_role {
+                    MstpNodeRole::Master => "master",
+                    MstpNodeRole::Slave => "slave",
+                };
+                let direction_control = match mstp.direction_control {
+                    Rs485DirectionControl::None => "none",
+                    Rs485DirectionControl::RtsActiveHigh => "rts_active_high",
+                    Rs485DirectionControl::RtsActiveLow => "rts_active_low",
+                    Rs485DirectionControl::KernelManaged => "kernel_rs485",
+                };
+                endpoints.push(mstp.serial_port.clone());
+                mstp_ports.push(serde_json::json!({
+                    "port_id": dispatch.port_id,
+                    "network_number": dispatch.network_number,
+                    "serial_port": mstp.serial_port,
+                    "baud_rate": mstp.baud_rate,
+                    "node_role": node_role,
+                    "station_mac": mstp.station_mac,
+                    "max_master": mstp.max_master,
+                    "max_info_frames": mstp.max_info_frames,
+                    "data_bits": 8,
+                    "stop_bits": 1,
+                    "parity": "N",
+                    "direction_control": direction_control
+                }));
+            }
+        }
+    }
+    if ip_count != 1 || endpoints.len() + 1 != dispatches.len() ||
+        endpoints.len() >= u8::MAX as usize
+    {
+        return Err("driver_instance_bacnet_network_topology_invalid");
+    }
+    let normalized = Value::Array(mstp_ports);
+    if worker_config
+        .get("ports")
+        .is_some_and(|existing| existing != &normalized)
+    {
+        return Err("driver_instance_serial_config_mismatch");
+    }
+    worker_config.insert("ports".to_owned(), normalized.clone());
+    if let Some(Value::Object(first)) = normalized
+        .as_array()
+        .and_then(|ports| ports.first())
+        .cloned()
+    {
+        for key in [
+            "serial_port", "baud_rate", "node_role", "station_mac",
+            "max_master", "max_info_frames", "data_bits", "stop_bits",
+            "parity", "direction_control",
+        ] {
+            if let Some(value) = first.get(key) {
+                worker_config.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    Ok(endpoints)
 }
 
 fn driver_protocol_for_id(driver_id: &str) -> Option<DriverProtocol> {
@@ -12695,6 +12820,7 @@ pub(crate) mod provisioning_fault_injection_tests {
                     serde_json::json!([{"unit_id": 1, "function": 3, "address": 10, "point_id": "holding.10"}])
                 },
                 fbd_input_bindings: Vec::new(),
+                bacnet_port_dispatches: Vec::new(),
                 serial_config: None,
             })
         }
