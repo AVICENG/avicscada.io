@@ -236,8 +236,79 @@ typedef struct {
     int state;
     unsigned error_class, error_code;
     unsigned abort_reason, reject_reason;
+    uint32_t process_identifier;
+    uint32_t object_type;
+    uint32_t object_instance;
+    uint32_t property_identifier;
+    uint32_t array_index;
+    int property_subscription;
 } cov_client_transaction_t;
+
+typedef struct {
+    int active;
+    BACNET_ADDRESS target;
+    uint32_t device_instance;
+    uint32_t process_identifier;
+    uint32_t object_type;
+    uint32_t object_instance;
+    uint32_t property_identifier;
+    uint32_t array_index;
+    int property_subscription;
+} cov_client_subscription_t;
+
 static cov_client_transaction_t cov_client_transactions[MAX_COV_CLIENT_TRANSACTIONS];
+static cov_client_subscription_t cov_client_subscriptions[MAX_COV_CLIENT_TRANSACTIONS];
+
+static int cov_client_same_subscription_key(
+    const cov_client_subscription_t *subscription,
+    const cov_client_transaction_t *transaction)
+{
+    if (!subscription || !transaction || !subscription->active ||
+        !address_match(&subscription->target, &transaction->target) ||
+        subscription->device_instance != transaction->device_instance ||
+        subscription->process_identifier != transaction->process_identifier ||
+        subscription->object_type != transaction->object_type ||
+        subscription->object_instance != transaction->object_instance ||
+        subscription->property_subscription != transaction->property_subscription)
+        return 0;
+    if (!subscription->property_subscription) return 1;
+    return subscription->property_identifier == transaction->property_identifier &&
+        subscription->array_index == transaction->array_index;
+}
+
+/* Commit the local notification allowlist only after the remote SimpleACK. */
+static int cov_client_apply_subscription(
+    const cov_client_transaction_t *transaction)
+{
+    cov_client_subscription_t *match = NULL;
+    cov_client_subscription_t *free_slot = NULL;
+    if (!transaction) return 0;
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        cov_client_subscription_t *subscription = &cov_client_subscriptions[i];
+        if (cov_client_same_subscription_key(subscription, transaction)) {
+            match = subscription;
+            break;
+        }
+        if (!subscription->active && !free_slot) free_slot = subscription;
+    }
+    if (strcmp(transaction->operation, "unsubscribe") == 0) {
+        if (match) memset(match, 0, sizeof(*match));
+        return 1;
+    }
+    if (!match) match = free_slot;
+    if (!match) return 0;
+    memset(match, 0, sizeof(*match));
+    match->active = 1;
+    match->target = transaction->target;
+    match->device_instance = transaction->device_instance;
+    match->process_identifier = transaction->process_identifier;
+    match->object_type = transaction->object_type;
+    match->object_instance = transaction->object_instance;
+    match->property_identifier = transaction->property_identifier;
+    match->array_index = transaction->array_index;
+    match->property_subscription = transaction->property_subscription;
+    return 1;
+}
 
 static cov_client_transaction_t *cov_client_find_request(uint8_t request_id)
 {
@@ -981,11 +1052,54 @@ static json_t *cov_application_value_json(
         encoded, (size_t)length);
 }
 
+static int cov_client_notification_matches_subscription(
+    const BACNET_COV_DATA *notification)
+{
+    if (!notification || !active_cov_source_valid ||
+        !cov_notification_device(notification)) return 0;
+    const uint32_t device_instance = notification->initiatingDeviceIdentifier;
+    const uint32_t object_type = (uint32_t)notification->monitoredObjectIdentifier.type;
+    const uint32_t object_instance = notification->monitoredObjectIdentifier.instance;
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        const cov_client_subscription_t *subscription = &cov_client_subscriptions[i];
+        if (!subscription->active ||
+            !address_match(&subscription->target, &active_cov_source) ||
+            subscription->device_instance != device_instance ||
+            subscription->object_type != object_type ||
+            subscription->object_instance != object_instance ||
+            subscription->process_identifier != notification->subscriberProcessIdentifier)
+            continue;
+        int saw_allowed_property = 0;
+        for (const BACNET_PROPERTY_VALUE *property = notification->listOfValues;
+             property; property = property->next) {
+            const uint32_t property_id = (uint32_t)property->propertyIdentifier;
+            const uint32_t array_index = (uint32_t)property->propertyArrayIndex;
+            if (property_id == PROP_STATUS_FLAGS &&
+                property->propertyArrayIndex == BACNET_ARRAY_ALL) {
+                saw_allowed_property = 1;
+                continue;
+            }
+            if (subscription->property_subscription) {
+                if (property_id != subscription->property_identifier) return 0;
+                if (subscription->array_index != BACNET_ARRAY_ALL &&
+                    array_index != subscription->array_index) return 0;
+                saw_allowed_property = 1;
+                continue;
+            }
+            if (property_id != PROP_PRESENT_VALUE) return 0;
+            if (property->propertyArrayIndex != BACNET_ARRAY_ALL) return 0;
+            saw_allowed_property = 1;
+        }
+        if (saw_allowed_property) return 1;
+    }
+    return 0;
+}
+
 static void cov_notification_publish(BACNET_COV_DATA *notification)
 {
     if (!active_cov_worker || !active_cov_worker->telemetry || !notification)
         return;
-    if (!cov_notification_device(notification)) return;
+    if (!cov_client_notification_matches_subscription(notification)) return;
     const uint32_t device_instance = notification->initiatingDeviceIdentifier;
     const uint32_t object_type = (uint32_t)notification->monitoredObjectIdentifier.type;
     const uint32_t object_instance = notification->monitoredObjectIdentifier.instance;
@@ -1110,6 +1224,7 @@ static void stop_stack(worker_t *w) {
     active_cov_source_valid = 0;
     for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i)
         cov_client_release(&cov_client_transactions[i]);
+    memset(cov_client_subscriptions, 0, sizeof(cov_client_subscriptions));
     avic_bacnet_server_file_service_set_publisher(NULL);
     avic_bacnet_server_cov_service_set_publisher(NULL);
     avic_bacnet_server_device_service_set_publisher(NULL);
@@ -5763,6 +5878,12 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
     transaction->request_id = (uint8_t)request_id;
     transaction->device_instance = (uint32_t)device_value;
     transaction->timeout_ms = (uint32_t)timeout_value;
+    transaction->process_identifier = (uint32_t)process_value;
+    transaction->object_type = (uint32_t)object_type_value;
+    transaction->object_instance = (uint32_t)object_value;
+    transaction->property_subscription = property_json != NULL;
+    transaction->property_identifier = property_json ? (uint32_t)property_value : 0u;
+    transaction->array_index = array_json ? (uint32_t)array_value : BACNET_ARRAY_ALL;
     (void)snprintf(transaction->operation, sizeof(transaction->operation), "%s", operation);
     transaction->started_ms = start_ms;
     invoke_id = Send_COV_Subscribe_Address(
@@ -5817,6 +5938,14 @@ static json_t *do_cov_subscription_status(json_t *payload, const char **kind)
             "state", "pending");
     }
     if (state == 1) {
+        if (!cov_client_apply_subscription(transaction)) {
+            result = json_pack("{s:i,s:i,s:s,s:s}",
+                "request_id", (int)transaction->request_id,
+                "bacnet_invoke_id", (int)transaction->invoke_id,
+                "state", "failed",
+                "code", "COV_ACTIVE_SUBSCRIPTION_CAPACITY");
+            return result;
+        }
         result = json_pack("{s:i,s:i,s:s,s:s,s:i}",
             "request_id", (int)transaction->request_id,
             "bacnet_invoke_id", (int)transaction->invoke_id,
