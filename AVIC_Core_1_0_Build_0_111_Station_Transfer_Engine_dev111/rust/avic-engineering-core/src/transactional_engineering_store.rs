@@ -127,6 +127,9 @@ pub struct PhysicalPointCandidate {
     pub quality_semantics: QualitySemantics,
     /// Read/write authority is set only by a protocol-specific, live capability check.
     pub access: PointAccess,
+    /// True only when the exact BACnet Present_Value Priority_Array probe succeeded.
+    /// Required independently of the requested PointAccess at the canonical store boundary.
+    pub bacnet_priority_array_verified: bool,
     /// Present only for BACnet candidates; copied into the canonical Point ProxyExt.
     pub bacnet_proxy: Option<BacnetProxyExt>,
 }
@@ -154,7 +157,8 @@ fn physical_candidate_access_matches_protocol(
     match (protocol, candidate.bacnet_proxy.as_ref(), candidate.access) {
         ("bacnet", Some(_), PointAccess::ReadOnly) => true,
         ("bacnet", Some(proxy), PointAccess::ReadWrite) => {
-            proxy.property_id == 85
+            candidate.bacnet_priority_array_verified
+                && proxy.property_id == 85
                 && proxy.array_index.is_none()
                 && match proxy.object_type {
                     1 | 2 => matches!(
@@ -177,7 +181,7 @@ fn physical_candidate_access_matches_protocol(
         // do not allow callers to bypass the explicit ReadWrite contract.
         ("bacnet", Some(_), PointAccess::WriteOnly) => false,
         ("bacnet", None, _) => false,
-        (_, None, _) => true,
+        (_, None, _) => !candidate.bacnet_priority_array_verified,
         (_, Some(_), _) => false,
     }
 }
@@ -4357,6 +4361,7 @@ mod tests {
                 source_binding: "bacnet://device/1001/object/0:7/property/85".into(),
                 quality_semantics: QualitySemantics::ReportedBySource,
                 access: PointAccess::ReadOnly,
+                bacnet_priority_array_verified: false,
                 bacnet_proxy: Some(BacnetProxyExt {
                     device_instance: 1001,
                     object_type: 0,
@@ -4394,6 +4399,7 @@ mod tests {
                 source_binding: "holding_register:40001".into(),
                 quality_semantics: QualitySemantics::ReportedBySource,
                 access: PointAccess::ReadOnly,
+                bacnet_priority_array_verified: false,
                 bacnet_proxy: None,
             }],
         }
@@ -4420,6 +4426,7 @@ mod tests {
             source_binding: "bacnet://device/1001/object/0:7/property/85".into(),
             quality_semantics: QualitySemantics::ReportedBySource,
             access: PointAccess::ReadOnly,
+            bacnet_priority_array_verified: false,
             bacnet_proxy: Some(proxy.clone()),
         };
         assert!(physical_candidate_binding_matches_protocol(
@@ -4447,10 +4454,18 @@ mod tests {
     fn canonical_store_rejects_unverified_or_unsupported_bacnet_writable_access() {
         let mut candidate = bacnet_acceptance("generation-1").points.remove(0);
         candidate.access = PointAccess::ReadWrite;
+        candidate.bacnet_priority_array_verified = false;
 
         // Read-only BACnet inputs may reference any supported property/object.
         candidate.bacnet_proxy.as_mut().unwrap().object_type = 0;
         assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+
+        // Even a structurally valid AO/AV write remains blocked without live probe evidence.
+        candidate.bacnet_proxy.as_mut().unwrap().object_type = 1;
+        candidate.value_type.scalar = StationScalar::F64;
+        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        candidate.bacnet_priority_array_verified = true;
+        assert!(physical_candidate_access_matches_protocol("bacnet", &candidate));
 
         // AO/AV Present_Value supports numeric scalar writes.
         candidate.bacnet_proxy.as_mut().unwrap().object_type = 1;
@@ -4479,6 +4494,7 @@ mod tests {
 
         // The BACnet ProxyExt cannot be smuggled into another protocol's store path.
         candidate.access = PointAccess::ReadOnly;
+        candidate.bacnet_priority_array_verified = false;
         assert!(!physical_candidate_access_matches_protocol("modbus_tcp", &candidate));
     }
 
