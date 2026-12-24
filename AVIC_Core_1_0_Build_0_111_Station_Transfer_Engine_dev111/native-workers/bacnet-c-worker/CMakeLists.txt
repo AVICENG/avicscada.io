@@ -46,21 +46,17 @@ if(TARGET bacnet-stack)
 endif()
 
 # Build the IP and MS/TP protocol components into the single BACnet worker.
-# IMPORTANT: BACDL_MULTIPLE only enables stack datalink selection support.
-# The MS/TP adapter keeps independent per-port FSM/queue state, and
-# bacnet_network_layer.c provides tested direct-network NPDU forwarding,
-# learned I-Am-Router routes, SNET/SADR preservation and global-broadcast
-# fan-out. bacnet_network_link.c implements raw IP/MS/TP link send/receive
-# callbacks, and main.c now binds the shared router to one live IP link. The
-# Supervisor config still instantiates only that IP port: no inherited MS/TP
-# sessions are started or polled yet. Keep upstream BAC_ROUTING disabled and
-# do not claim Niagara multi-port parity until the common port lifecycle exists.
+# The shared Network Layer owns port registration, inbound dispatch and
+# Station-originated direct/routed egress across the live IP/MS/TP sessions.
+# Keep upstream BAC_ROUTING disabled: AVIC's Rust Station and this C Network
+# Layer are the single routing authority.
 if(TARGET bacnet-stack)
   target_compile_definitions(bacnet-stack PUBLIC BACDL_MULTIPLE=1)
 endif()
 
-# Patch the pinned stack's client-side segmented ComplexACK receive path.
+# Patch the pinned stack's segmented ACK and shared Network Layer send paths.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetSegmentedAckPatch.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetNetworkLayerSendPatch.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyBacnetScheduleStringValuePatch.cmake)
 
 if(BUILD_TESTING AND TARGET bacnet-stack)
