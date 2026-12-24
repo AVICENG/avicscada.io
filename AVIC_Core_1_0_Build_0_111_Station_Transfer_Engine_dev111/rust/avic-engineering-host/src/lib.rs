@@ -706,10 +706,16 @@ async fn inject_authenticated_principal(
 ) -> Response {
     let method = request.method().to_string();
     let path = request.uri().path().to_owned();
-    let public_asset = method == "GET" && matches!(path.as_str(), "/" | "/tree.css" | "/tree.js");
+    // Only credential issuance is public. Workbench HTML, CSS and JavaScript
+    // are protected resources because they expose the authenticated Station API.
     let login_request = method == "POST" && path == "/api/v1/auth/login";
-    if public_asset || login_request {
+    if login_request {
         return next.run(request).await;
+    }
+    // Verify the complete chain on every protected request. Appending alone is
+    // insufficient: a corrupted tail must never be extended or bypassed.
+    if state.audit.verify().is_err() {
+        return secured_error(StatusCode::SERVICE_UNAVAILABLE);
     }
     match state.authenticator.authenticate(request.headers()) {
         Ok(principal) if !principal.subject.trim().is_empty() => {
