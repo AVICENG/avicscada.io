@@ -511,7 +511,7 @@ static avic_bacnet_network_result forward_one(
         /* Niagara decrements routed traffic and drops it when the resulting
          * hop count reaches zero. Directly connected forwarding is not routed
          * through another router and therefore preserves the hop count. */
-        if (received_npdu_data->hop_count <= 1u)
+        if (received_npdu_data->hop_count == 0u)
             return AVIC_BACNET_NETWORK_HOP_LIMIT;
         outgoing_data.hop_count =
             (uint8_t)(received_npdu_data->hop_count - 1u);
@@ -676,7 +676,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
         if (!layer->deliver(layer->deliver_context, &local_source,
                 npdu, npdu_length))
             return AVIC_BACNET_NETWORK_DELIVERY_FAILED;
-        if (npdu_data.hop_count <= 1u)
+        if (npdu_data.hop_count == 0u)
             return AVIC_BACNET_NETWORK_OK;
         for (size_t i = 0u; i < layer->port_count; ++i) {
             avic_bacnet_network_layer_port *egress = &layer->ports[i];
@@ -722,7 +722,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     }
     return forward_one(egress, &link_destination, &routed_source,
         &npdu_data, npdu + apdu_offset, apdu_length, routed_destination,
-        route != NULL);
+        1);
 }
 
 const char *avic_bacnet_network_result_string(
