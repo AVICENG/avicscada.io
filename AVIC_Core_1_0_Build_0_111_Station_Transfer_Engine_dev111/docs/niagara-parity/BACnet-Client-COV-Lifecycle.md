@@ -1,0 +1,95 @@
+# BACnet Client COV lifecycle — Niagara parity contract
+
+## Evidence and scope
+
+The Niagara 4.7 archive inventory contains the distinct BACnet runtime types
+`BBacnetClientCov` and `BBacnetCovSubscription`, alongside
+`BBacnetCovWorker`, `BacnetPoll` and `BacnetMultiPoll`. This is evidence
+that Niagara models client subscriptions separately from polling and from the
+server-side COV source/worker. The archive contains compiled JAR classes rather
+than Java source; this document records the behavioral target and does not
+claim a bytecode-level implementation audit.
+
+The pinned AVIC BACnet Stack revision is
+`45f9831996f1a17504a790da91a4113f2974595c`. Its `bacnet/cov.h` and
+`basic/service/s_cov.h` expose SubscribeCOV and SubscribeCOVProperty encoders
+and `Send_COV_Subscribe_Address`. These upstream APIs should be reused by the
+single BACnet C worker; AVIC must not implement a second APDU encoder.
+
+## Existing AVIC boundary
+
+- `avic-engineering-core::bacnet_server_cov` is **server-side** COV: remote
+  clients subscribe to AVIC Station values. Its subscription registry,
+  durable delivery queue and COV delivery lease are not the client subscription
+  registry for AVIC monitoring remote BACnet devices.
+- The C worker currently registers Confirmed and Unconfirmed COV Notification
+  receive handlers and can deliver mapped values to telemetry after source,
+  object-binding and Status_Flags checks.
+- No end-to-end client SubscribeCOV / SubscribeCOVProperty command, ACK
+  correlation, renewal/cancel flow or restart reconciliation is wired through
+  Station → Host → worker. Receipt of a COV notification alone is not proof
+  that AVIC owns an active subscription.
+- PollList/RPM remains the authoritative fallback when client COV is not
+  subscribed, not confirmed, expired or unavailable.
+
+## Required client-side ownership model
+
+1. **Station desired state (Rust):** one canonical record per
+   Station point + remote device + monitored object/property/array index.
+   Record the subscriber process identifier, confirmed/unconfirmed mode,
+   lifetime, optional COV increment, Station generation, revision and desired
+   state (Active / Cancelled). The record must be tied to the canonical
+   BACnet ProxyExt, not a UI-only point or a worker-local discovery cache.
+2. **Host reconciliation:** derive the worker command only from the current
+   Station generation and trusted BACnet device binding. A worker restart,
+   epoch change, device rebind or Station generation change invalidates prior
+   transport confirmation and triggers reconciliation from Station desired
+   state.
+3. **C worker transport:** use the pinned stack's
+   `Send_COV_Subscribe_Address` for object subscriptions and its property
+   variant for SubscribeCOVProperty. Correlate each invoke ID with the exact
+   device endpoint and requested subscription. Return success only after a
+   matching SimpleACK; surface BACnet Error, Reject, Abort, timeout and
+   send failure distinctly. Cancellation is a SubscribeCOV request with
+   cancellation set and lifetime zero; it is not local-only deletion.
+4. **Renewal:** renew before the confirmed server-side lifetime expires.
+   Station monotonic time owns the deadline. A successful transport ACK
+   updates the confirmed transport revision; a timeout must not extend the
+   Station's confirmed-until deadline.
+5. **Notification admission:** accept a notification only when its source
+   endpoint, initiating device, subscriber process identifier, monitored
+   object and delivered property/index match an active Station-desired
+   subscription confirmed for the current worker binding. Reject unsolicited,
+   stale-generation and stale-worker notifications. Status_Flags (property
+   111) must be validated before publishing values; a cold/invalid flags cache
+   falls back to PollList and must never manufacture GOOD quality.
+6. **Fallback and recovery:** on subscription failure, expiry or restart,
+   retain polling. Re-subscribe with bounded backoff; do not mark the point
+   event-driven until the current subscription is ACK-confirmed. Cancellation
+   and point removal must stop renewal and send a best-effort network cancel
+   while Station revokes local desired state durably.
+
+## Acceptance tests before claiming Niagara client-COV parity
+
+- SubscribeCOV and SubscribeCOVProperty encode the expected object/property
+  references, process ID, confirmed flag, lifetime and increment.
+- Only a matching SimpleACK activates the subscription; Error/Reject/Abort,
+  wrong source, wrong invoke ID and timeout do not.
+- Renewal changes the confirmed expiry only after ACK; cancellation is
+  idempotent and removes the active transport record only after the cancel
+  outcome is recorded.
+- Worker restart replays desired subscriptions exactly once per current
+  binding; stale worker/generation responses cannot reactivate old records.
+- Notifications with wrong source, process ID, object, property or array index
+  are rejected; unconfirmed and confirmed notifications follow their
+  corresponding protocol handling.
+- A cold or invalid Status_Flags sample never yields GOOD telemetry; PollList
+  establishes a trusted baseline and continues when COV is unavailable.
+- Tests cover duplicate subscription requests, bounded capacity, invoke-ID
+  exhaustion, lifetime zero, finite lifetime, renewal races and cancellation
+  racing with notification delivery.
+
+Until these conditions are implemented and tested, the AVIC client-COV row in
+the Niagara compliance matrix must remain **Not implemented / not verified**.
+The existing server-COV implementation must not be counted as client-COV
+parity.
