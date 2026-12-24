@@ -5899,6 +5899,8 @@ fn bacnet_cov_status_ack_payload_is_valid(payload: &Value) -> bool {
         .is_some_and(|instance| instance <= 4_194_302)
 }
 
+const MAX_BACNET_COV_STATUS_POLLS_PER_CYCLE: usize = 16;
+
 pub(crate) struct PendingBacnetClientCovStatus {
     request_id: u8,
     operation: String,
@@ -5999,6 +6001,7 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
     }
 
     let mut remaining = Vec::with_capacity(pending.len());
+    let mut status_polls = 0usize;
     for transaction in pending.drain(..) {
         if transaction.deadline <= std::time::Instant::now() {
             failed += 1;
@@ -6008,6 +6011,13 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
             );
             continue;
         }
+        // Bound per-cycle IPC so a Station with the full 255-subscription
+        // allowance cannot monopolize the Supervisor owner loop.
+        if status_polls >= MAX_BACNET_COV_STATUS_POLLS_PER_CYCLE {
+            remaining.push(transaction);
+            continue;
+        }
+        status_polls += 1;
         match run_bacnet_point_worker_command(
             supervisor, table, &installation_id, &project_id, &station_id,
             &driver_instance_id, "cov_subscription_status",
