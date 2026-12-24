@@ -9885,9 +9885,28 @@ impl HostControlRequest {
                     // A Quarantined record may be retried after an earlier Stop
                     // confirmed the exact process reap and cleared its session,
                     // but failed before clearing the remaining descriptor state.
-                    let fence_result = provisioning_deps
-                        .ok_or("driver_instance_endpoint_fence_unavailable")
-                        .and_then(|deps| fence_worker_data_plane(deps, &worker_id));
+                    let endpoint_attached = table.endpoint_descriptor_attached(
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
+                    );
+                    // A previous Stop may have completed Runtime confirmation and
+                    // removed the endpoint, then failed while persisting Stopped.
+                    // In that retry state there is nothing left to fence; Supervisor
+                    // must still prove the exact Worker is stopped below.
+                    let fence_result = if endpoint_attached {
+                        provisioning_deps
+                            .ok_or("driver_instance_endpoint_fence_unavailable")
+                            .and_then(|deps| fence_worker_data_plane(deps, &worker_id))
+                    } else if instance_state
+                        == crate::host_instance_table::HostInstanceState::Quarantined
+                        && runtime_session.is_none()
+                    {
+                        Ok(())
+                    } else {
+                        Err("driver_instance_endpoint_fence_unavailable")
+                    };
                     if fence_result.is_err() {
                         let _ = table.transition_durable(
                             &installation_id,
@@ -9908,9 +9927,9 @@ impl HostControlRequest {
                     match supervisor.stop(&worker_id) {
                         Ok(status) if status.state == crate::WorkerState::Stopped => {
                             let finalize_result = (|| -> Result<(), &'static str> {
-                                let deps = provisioning_deps
-                                    .ok_or("driver_instance_endpoint_fence_unavailable")?;
                                 if let Some(session) = runtime_session.as_ref() {
+                                    let deps = provisioning_deps
+                                        .ok_or("driver_instance_endpoint_fence_unavailable")?;
                                     deps.runtime_client
                                         .confirm_process_reaped(
                                             &session.session_id,
