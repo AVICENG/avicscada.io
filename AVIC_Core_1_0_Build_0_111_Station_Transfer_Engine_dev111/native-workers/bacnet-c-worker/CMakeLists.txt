@@ -30,6 +30,20 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(bacnet_stack)
 
+# The Supervisor owns the serial handle. Do not link platform dlmstp/rs485
+# implementations that open and close a device path; use the generic
+# single-thread dlmstp core with AVIC's inherited-handle adapter.
+if(TARGET bacnet-stack)
+  get_target_property(_bacnet_stack_sources bacnet-stack SOURCES)
+  list(FILTER _bacnet_stack_sources EXCLUDE REGEX
+    "ports/(linux|win32)/(dlmstp|rs485)\\.(c|h)")
+  list(FILTER _bacnet_stack_sources EXCLUDE REGEX
+    "ports/linux/termios2\\.h")
+  set_property(TARGET bacnet-stack PROPERTY SOURCES "${_bacnet_stack_sources}")
+  target_sources(bacnet-stack PRIVATE
+    "${bacnet_stack_SOURCE_DIR}/src/bacnet/datalink/dlmstp.c")
+endif()
+
 # Niagara's BacnetNetwork selects its active link layer per NetworkPort.
 # Compile IP and MS/TP into this one stack and let dlenv_init() select the
 # configured link via BACNET_DATALINK; do not build a second BACnet worker.
@@ -74,12 +88,25 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
+add_library(avic_bacnet_mstp_config STATIC src/mstp/mstp_config.c)
+target_include_directories(avic_bacnet_mstp_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/mstp)
+add_library(avic_bacnet_mstp_serial_hal STATIC src/mstp/mstp_serial_hal.c)
+target_include_directories(avic_bacnet_mstp_serial_hal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/mstp)
+target_link_libraries(avic_bacnet_mstp_serial_hal PUBLIC avic_bacnet_mstp_config)
+add_library(avic_bacnet_mstp_dlmstp_port STATIC src/mstp/mstp_dlmstp_port.c)
+target_include_directories(avic_bacnet_mstp_dlmstp_port PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/mstp
+  ${bacnet_stack_SOURCE_DIR}/src)
+target_link_libraries(avic_bacnet_mstp_dlmstp_port PUBLIC
+  avic_bacnet_mstp_serial_hal bacnet-stack)
+
 add_executable(avic-bacnet-c-worker src/main.c src/bacnet_client_cov_registry.c src/bacnet_status_flags.c src/bacnet_server_device_service.c src/bacnet_server_object_service.c src/value_codec.c src/bacnet_server_cov_apdu.c src/bacnet_server_cov_transport.c src/bacnet_server_cov_worker.c src/bacnet_server_cov_value_codec.c src/bacnet_server_cov_lease_codec.c src/bacnet_server_cov_service.c src/bacnet_rpm_plan.c src/bacnet_schedule_plan.c src/bacnet_schedule_wire.c src/bacnet_server_file_apdu.c src/bacnet_server_file_rpc.c src/bacnet_server_file_service.c src/bacnet_server_value_codec.c src/bacnet_server_read_range.c src/telemetry_batch.c src/telemetry_publisher.c)
 target_link_libraries(avic-bacnet-c-worker PRIVATE
   bacnet-stack
   ${JANSSON_TARGET}
   avic_worker_data_v1
-  avic_worker_retry)
+  avic_worker_retry
+  avic_bacnet_mstp_dlmstp_port)
 if(WIN32)
   target_link_libraries(avic-bacnet-c-worker PRIVATE avic_worker_named_pipe_client)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -554,4 +581,34 @@ if(AVIC_ENABLE_LIBFUZZER)
     -fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer)
   target_link_options(avic-bacnet-rpm-plan-fuzz PRIVATE
     -fsanitize=fuzzer,address,undefined)
+endif()
+
+ 
+if(BUILD_TESTING)
+  add_executable(avic_bacnet_mstp_serial_hal_tests tests/mstp/test_mstp_serial_hal.c)
+  target_link_libraries(avic_bacnet_mstp_serial_hal_tests PRIVATE avic_bacnet_mstp_serial_hal)
+  add_test(NAME avic_bacnet_mstp_serial_hal_tests COMMAND avic_bacnet_mstp_serial_hal_tests)
+
+  add_executable(avic_bacnet_mstp_dlmstp_port_tests tests/mstp/test_mstp_dlmstp_port.c)
+  target_include_directories(avic_bacnet_mstp_dlmstp_port_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/mstp ${bacnet_stack_SOURCE_DIR}/src)
+  target_link_libraries(avic_bacnet_mstp_dlmstp_port_tests PRIVATE
+    avic_bacnet_mstp_dlmstp_port bacnet-stack)
+  add_test(NAME avic_bacnet_mstp_dlmstp_port_tests COMMAND avic_bacnet_mstp_dlmstp_port_tests)
+
+  add_executable(avic_bacnet_mstp_config_tests tests/mstp/test_mstp_config.c)
+  target_link_libraries(avic_bacnet_mstp_config_tests PRIVATE avic_bacnet_mstp_config)
+  add_test(NAME avic_bacnet_mstp_config_tests COMMAND avic_bacnet_mstp_config_tests)
+
+  foreach(_mstp_target
+      avic_bacnet_mstp_serial_hal_tests
+      avic_bacnet_mstp_dlmstp_port_tests
+      avic_bacnet_mstp_config_tests)
+    if(MSVC)
+      target_compile_options(${_mstp_target} PRIVATE /W4 /WX)
+      target_compile_definitions(${_mstp_target} PRIVATE _CRT_SECURE_NO_WARNINGS)
+    else()
+      target_compile_options(${_mstp_target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+  endforeach()
 endif()
