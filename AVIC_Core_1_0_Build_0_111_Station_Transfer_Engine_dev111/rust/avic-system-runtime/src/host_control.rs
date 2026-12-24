@@ -1367,7 +1367,10 @@ impl StagedStartDriverInstance {
                     &driver_instance_id,
                 )
                 .ok_or("driver_instance_not_registered")?;
-            if record.state != HostInstanceState::Prepared {
+            if !matches!(
+                record.state,
+                HostInstanceState::Prepared | HostInstanceState::Stopped
+            ) {
                 return Err("driver_instance_not_prepared");
             }
             if record.active_session.is_some() {
@@ -9599,28 +9602,38 @@ impl HostControlRequest {
                     }
                     match supervisor.stop(&worker_id) {
                         Ok(status) if status.state == crate::WorkerState::Stopped => {
-                            let reap_result = provisioning_deps
-                                .ok_or("driver_instance_endpoint_fence_unavailable")
-                                .and_then(|deps| {
-                                    let session = runtime_session
-                                        .as_ref()
-                                        .ok_or("driver_instance_runtime_session_unavailable")?;
-                                    deps.runtime_client.confirm_process_reaped(
+                            let finalize_result = (|| -> Result<(), &'static str> {
+                                let deps = provisioning_deps
+                                    .ok_or("driver_instance_endpoint_fence_unavailable")?;
+                                let session = runtime_session
+                                    .as_ref()
+                                    .ok_or("driver_instance_runtime_session_unavailable")?;
+                                deps.runtime_client
+                                    .confirm_process_reaped(
                                         &session.session_id,
                                         session.process_identity.clone(),
                                     )
-                                });
-                            if reap_result.is_err() {
-                                let _ = table.transition_durable(
-                                    &installation_id,
-                                    &project_id,
-                                    &station_id,
-                                    &driver_instance_id,
-                                    crate::host_instance_table::HostInstanceState::Quarantined,
-                                    ledger,
-                                );
-                                Err("driver_instance_runtime_reap_unconfirmed")
-                            } else {
+                                    .map_err(|_| "driver_instance_runtime_reap_unconfirmed")?;
+                                table
+                                    .clear_active_runtime_session(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                        true,
+                                        true,
+                                    )
+                                    .map_err(|_| "driver_instance_runtime_session_clear_failed")?;
+                                table
+                                    .clear_data_plane_provisioning(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                        true,
+                                        true,
+                                    )
+                                    .map_err(|_| "driver_instance_endpoint_state_clear_failed")?;
                                 table
                                     .transition_durable(
                                         &installation_id,
@@ -9630,8 +9643,22 @@ impl HostControlRequest {
                                         crate::host_instance_table::HostInstanceState::Stopped,
                                         ledger,
                                     )
-                                    .map(|_| worker_status_value(&status))
-                                    .map_err(|_| "driver_instance_stop_persistence_failed")
+                                    .map_err(|_| "driver_instance_stop_persistence_failed")?;
+                                Ok(())
+                            })();
+                            match finalize_result {
+                                Ok(()) => Ok(worker_status_value(&status)),
+                                Err(error) => {
+                                    let _ = table.transition_durable(
+                                        &installation_id,
+                                        &project_id,
+                                        &station_id,
+                                        &driver_instance_id,
+                                        crate::host_instance_table::HostInstanceState::Quarantined,
+                                        ledger,
+                                    );
+                                    Err(error)
+                                }
                             }
                         }
                         _ => {
