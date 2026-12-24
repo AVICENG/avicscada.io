@@ -468,6 +468,57 @@ mod tests {
         }
     }
 
+    #[derive(Serialize)]
+    struct LegacyDesiredSubscription {
+        key: CovKey,
+        confirmed: bool,
+        lifetime_seconds: u32,
+        unsubscribe_requested: bool,
+    }
+
+    #[derive(Serialize)]
+    struct LegacyRecord {
+        sequence: u64,
+        station_id: String,
+        subscriptions: Vec<LegacyDesiredSubscription>,
+        checksum: [u8; 32],
+    }
+
+    #[test]
+    fn client_cov_journal_accepts_legacy_record_with_original_checksum() {
+        let path = path("legacy-checksum");
+        {
+            let (store, recovered) =
+                BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+            assert!(recovered.is_empty());
+            drop(store);
+        }
+        let current = intent(false);
+        let legacy_subscriptions = vec![LegacyDesiredSubscription {
+            key: current.key.clone(),
+            confirmed: current.confirmed,
+            lifetime_seconds: current.lifetime_seconds,
+            unsubscribe_requested: current.unsubscribe_requested,
+        }];
+        let checksum = digest(&(1u64, "station-a", legacy_subscriptions.as_slice())).unwrap();
+        let record = LegacyRecord {
+            sequence: 1,
+            station_id: "station-a".to_owned(),
+            subscriptions: legacy_subscriptions,
+            checksum,
+        };
+        let mut encoded = serde_json::to_vec(&record).unwrap();
+        encoded.push(b"\n"[0]);
+        OpenOptions::new().append(true).open(&path).unwrap()
+            .write_all(&encoded).unwrap();
+
+        let (store, recovered) =
+            BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+        assert_eq!(recovered, vec![current]);
+        drop(store);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("client-cov.lock"));
+    }
     #[test]
     fn client_cov_journal_reopens_latest_desired_state_without_runtime_fences() {
         let path = path("reopen");
