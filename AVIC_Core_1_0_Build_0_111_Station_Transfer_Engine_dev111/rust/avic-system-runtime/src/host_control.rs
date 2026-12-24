@@ -14169,6 +14169,13 @@ mod bacnet_cov_host_control_tests {
         );
 
         let mut invalid = valid_payload();
+        invalid["object_type"] = Value::from(64);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid = valid_payload();
         invalid["operation"] = Value::from("unsubscribe");
         invalid["lifetime_seconds"] = Value::from(300);
         assert_eq!(
