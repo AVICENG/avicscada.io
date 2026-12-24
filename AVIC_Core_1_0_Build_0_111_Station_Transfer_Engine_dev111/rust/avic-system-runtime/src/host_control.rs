@@ -10294,8 +10294,41 @@ impl HostControlRequest {
                                 if let Err(error) = audit("requested", "requested") {
                                     Err(error)
                                 } else {
+                                    let cov_operation = match operation.as_str() {
+                                        "subscribe" => crate::bacnet_client_cov::CovOperation::Subscribe,
+                                        "unsubscribe" => crate::bacnet_client_cov::CovOperation::Unsubscribe,
+                                        _ => return Err("bacnet_cov_operation_unsupported"),
+                                    };
+                                    let worker_id = driver.as_ref()
+                                        .ok_or("driver_instance_not_registered")?
+                                        .prepared.spec.id.clone();
+                                    let binding = supervisor.runtime_binding(&worker_id)
+                                        .map_err(|_| "driver_instance_runtime_binding_unavailable")?;
+                                    let station_request = deps.runtime_client.begin_bacnet_client_cov(
+                                        crate::bacnet_client_cov::CovKey {
+                                            device_instance: u32::try_from(device_instance)
+                                                .map_err(|_| "bacnet_cov_device_invalid")?,
+                                            object_type: u16::try_from(object_type)
+                                                .map_err(|_| "bacnet_cov_object_type_invalid")?,
+                                            object_instance: u32::try_from(object_instance)
+                                                .map_err(|_| "bacnet_cov_object_instance_invalid")?,
+                                            process_identifier: u32::try_from(process_identifier)
+                                                .map_err(|_| "bacnet_cov_process_invalid")?,
+                                            property_identifier: property_id.map(u32::try_from)
+                                                .transpose().map_err(|_| "bacnet_cov_property_invalid")?,
+                                            array_index: array_index.map(u32::try_from)
+                                                .transpose().map_err(|_| "bacnet_cov_array_index_invalid")?,
+                                        },
+                                        cov_operation,
+                                        confirmed,
+                                        u32::try_from(lifetime_seconds)
+                                            .map_err(|_| "bacnet_cov_lifetime_invalid")?,
+                                        deps.runtime_client.monotonic_now_ms()?,
+                                        binding.epoch(),
+                                    )?;
+                                    let station_request_id = u64::from(station_request.request_id);
                                     let mut worker_payload = serde_json::json!({
-                            "request_id": request_id,
+                            "request_id": station_request_id,
                             "operation": operation,
                             "device_instance": device_instance,
                             "object_type": object_type,
