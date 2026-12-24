@@ -1668,6 +1668,9 @@ int avic_bacnet_network_layer_send(
     BACNET_ADDRESS link_destination;
     avic_bacnet_network_layer_port *egress = NULL;
     avic_bacnet_network_route *route = NULL;
+    const BACNET_ADDRESS *source_address =
+        layer != NULL && layer->local_source_address_set != 0u ?
+        &layer->local_source_address : NULL;
     uint16_t encoded_length;
     int header_length;
     unsigned sent = 0u;
@@ -1682,10 +1685,39 @@ int avic_bacnet_network_layer_send(
     memset(&link_destination, 0, sizeof(link_destination));
 
     if (destination == NULL ||
-        (destination->net == 0u && destination->mac_len == 0u) ||
-        (destination->net == BACNET_BROADCAST_NETWORK &&
-            destination->len == 0u)) {
-        header_length = npdu_encode_pdu(packet, NULL, NULL, npdu_data);
+        (destination->net == 0u && destination->mac_len == 0u)) {
+        /* DNET 0 is a local-network broadcast, not a global broadcast. */
+        uint16_t source_network = source_address != NULL ?
+            source_address->net : 0u;
+        if (source_network == 0u) {
+            for (size_t i = 0u; i < layer->port_count; ++i) {
+                if (layer->ports[i].enabled != 0u) {
+                    source_network = layer->ports[i].network_number;
+                    break;
+                }
+            }
+        }
+        egress = find_port(layer, source_network);
+        if (egress == NULL) return 0;
+        header_length = npdu_encode_pdu(
+            packet, NULL, source_address, npdu_data);
+        if (header_length <= 0 ||
+            (unsigned)header_length + apdu_length > sizeof(packet))
+            return 0;
+        if (apdu_length != 0u)
+            memcpy(packet + header_length, apdu, apdu_length);
+        encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
+        memset(&link_destination, 0, sizeof(link_destination));
+        return egress->send(egress->context, &link_destination,
+            packet, encoded_length) ? (int)encoded_length : 0;
+    }
+
+    if (destination->net == BACNET_BROADCAST_NETWORK &&
+        destination->len == 0u) {
+        /* DNET 0xFFFF is a global broadcast and is sent on every enabled
+         * BACnet port while retaining the global DNET in the NPDU. */
+        header_length = npdu_encode_pdu(
+            packet, destination, source_address, npdu_data);
         if (header_length <= 0 ||
             (unsigned)header_length + apdu_length > sizeof(packet))
             return 0;
