@@ -447,12 +447,35 @@ static int request_router_for_network(
 
 #define AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS 30000u
 
+static int build_router_source_address(
+    avic_bacnet_network_layer *layer, uint16_t ingress_network,
+    const BACNET_ADDRESS *link_source,
+    const BACNET_ADDRESS *decoded_source,
+    uint16_t *router_network, BACNET_ADDRESS *router_address)
+{
+    if (layer == NULL || link_source == NULL || decoded_source == NULL ||
+        router_network == NULL || router_address == NULL)
+        return 0;
+    memset(router_address, 0, sizeof(*router_address));
+    if (decoded_source->net != 0u && decoded_source->len != 0u) {
+        if (decoded_source->len > MAX_MAC_LEN) return 0;
+        *router_network = decoded_source->net;
+        router_address->mac_len = decoded_source->len;
+        memcpy(router_address->mac, decoded_source->adr,
+            decoded_source->len);
+    } else {
+        *router_network = ingress_network;
+        *router_address = *link_source;
+    }
+    return find_port(layer, *router_network) != NULL;
+}
+
 static int router_address_matches(
-    const avic_bacnet_network_route *route, uint16_t ingress_network,
+    const avic_bacnet_network_route *route, uint16_t router_network,
     const BACNET_ADDRESS *source)
 {
     return route != NULL && source != NULL &&
-        route->egress_network == ingress_network &&
+        route->egress_network == router_network &&
         route->next_hop.mac_len == source->mac_len &&
         source->mac_len != 0u && source->mac_len <= MAX_MAC_LEN &&
         memcmp(route->next_hop.mac, source->mac, source->mac_len) == 0;
@@ -460,7 +483,7 @@ static int router_address_matches(
 
 static void set_router_status(
     avic_bacnet_network_layer *layer, uint16_t destination_network,
-    uint16_t ingress_network, const BACNET_ADDRESS *source,
+    uint16_t router_network, const BACNET_ADDRESS *source,
     avic_bacnet_router_status status, int learn_if_missing)
 {
     avic_bacnet_network_route *route = NULL;
@@ -474,13 +497,11 @@ static void set_router_status(
         (status == AVIC_BACNET_ROUTER_BUSY ||
          status == AVIC_BACNET_ROUTER_AVAILABLE ||
          status == AVIC_BACNET_ROUTER_NOT_CONNECTED)) {
-        /* A Busy/NotConnected entry must be installed before pending traffic
-         * can be flushed; Available flushes explicitly below. */
         size_t pending_count = layer->pending_count;
         layer->pending_count = 0u;
         avic_bacnet_network_result add_status =
             avic_bacnet_network_layer_add_route(
-                layer, destination_network, ingress_network, source);
+                layer, destination_network, router_network, source);
         layer->pending_count = pending_count;
         if (add_status == AVIC_BACNET_NETWORK_OK) {
             for (size_t i = 0u; i < layer->route_count; ++i) {
@@ -493,7 +514,7 @@ static void set_router_status(
         }
     }
     if (route == NULL ||
-        !router_address_matches(route, ingress_network, source))
+        !router_address_matches(route, router_network, source))
         return;
     route->router_status = status;
     route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
@@ -505,7 +526,7 @@ static void set_router_status(
 }
 
 static avic_bacnet_network_result process_router_busy_or_available(
-    avic_bacnet_network_layer *layer, uint16_t ingress_network,
+    avic_bacnet_network_layer *layer, uint16_t router_network,
     const BACNET_ADDRESS *source, const uint8_t *payload,
     uint16_t payload_length, avic_bacnet_router_status status)
 {
@@ -516,7 +537,7 @@ static avic_bacnet_network_result process_router_busy_or_available(
     if (payload_length == 0u) {
         for (size_t i = 0u; i < layer->route_count; ++i) {
             avic_bacnet_network_route *route = &layer->routes[i];
-            if (!router_address_matches(route, ingress_network, source))
+            if (!router_address_matches(route, router_network, source))
                 continue;
             route->router_status = status;
             route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
@@ -530,41 +551,37 @@ static avic_bacnet_network_result process_router_busy_or_available(
     }
     if ((payload_length & 1u) != 0u)
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
-    /* Validate the complete DNET list before mutating any route state. */
     for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
-        uint16_t destination_network = (uint16_t)(
+        uint16_t dnet = (uint16_t)(
             ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
-        if (destination_network == 0u ||
-            destination_network == BACNET_BROADCAST_NETWORK)
+        if (dnet == 0u || dnet == BACNET_BROADCAST_NETWORK)
             return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
     }
     for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
-        uint16_t destination_network = (uint16_t)(
+        uint16_t dnet = (uint16_t)(
             ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
-        set_router_status(layer, destination_network, ingress_network,
-            source, status, 1);
+        set_router_status(layer, dnet, router_network, source, status, 1);
     }
     return AVIC_BACNET_NETWORK_OK;
 }
 
 static avic_bacnet_network_result process_router_reject(
-    avic_bacnet_network_layer *layer, uint16_t ingress_network,
+    avic_bacnet_network_layer *layer, uint16_t router_network,
     const BACNET_ADDRESS *source, const uint8_t *payload,
     uint16_t payload_length)
 {
     if (payload == NULL || payload_length != 3u)
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
-    uint16_t destination_network = (uint16_t)(
+    uint16_t dnet = (uint16_t)(
         ((uint16_t)payload[1] << 8) | payload[2]);
-    if (destination_network == 0u ||
-        destination_network == BACNET_BROADCAST_NETWORK)
+    if (dnet == 0u || dnet == BACNET_BROADCAST_NETWORK)
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
     if (payload[0] == NETWORK_REJECT_NO_ROUTE) {
-        set_router_status(layer, destination_network, ingress_network,
-            source, AVIC_BACNET_ROUTER_UNAVAILABLE, 0);
+        set_router_status(layer, dnet, router_network, source,
+            AVIC_BACNET_ROUTER_UNAVAILABLE, 0);
     } else if (payload[0] == NETWORK_REJECT_ROUTER_BUSY) {
-        set_router_status(layer, destination_network, ingress_network,
-            source, AVIC_BACNET_ROUTER_BUSY, 0);
+        set_router_status(layer, dnet, router_network, source,
+            AVIC_BACNET_ROUTER_BUSY, 0);
     }
     return AVIC_BACNET_NETWORK_OK;
 }
