@@ -4432,6 +4432,15 @@ mod tests {
             stable_bacnet_server_lifecycle_transaction_id(&event),
             stable_bacnet_server_lifecycle_transaction_id(&later_reuse)
         );
+        let delete = BacnetObjectLifecycleAuditEvent {
+            operation: BacnetObjectLifecycleOperation::Delete,
+            reason: "DeleteObject rpc_id=11111111-1111-4111-8111-111111111111".into(),
+            ..event.clone()
+        };
+        assert_ne!(
+            stable_bacnet_server_lifecycle_transaction_id(&event),
+            stable_bacnet_server_lifecycle_transaction_id(&delete)
+        );
     }
 
     #[test]
