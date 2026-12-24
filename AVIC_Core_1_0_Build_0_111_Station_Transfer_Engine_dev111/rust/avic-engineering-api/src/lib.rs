@@ -3014,6 +3014,9 @@ async fn who_has_bacnet_objects(
     }
 }
 
+/// Execute the Niagara Device Manager batch against the live BACnet Worker,
+/// then commit only readback-confirmed mappings under the Station generation
+/// CAS. A lost CAS triggers a reverse Worker operation for the confirmed prefix.
 async fn change_bacnet_device_ids(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
