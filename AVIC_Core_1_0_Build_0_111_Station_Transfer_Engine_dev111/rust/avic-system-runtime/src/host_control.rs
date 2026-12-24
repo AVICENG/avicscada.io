@@ -5358,6 +5358,25 @@ fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'
 }
 
 #[allow(clippy::too_many_arguments)]
+fn bacnet_priority_array_state_is_valid(
+    state: Option<&str>,
+    supported: Option<bool>,
+    error_class: Option<u64>,
+    error_code: Option<u64>,
+) -> bool {
+    match state {
+        Some("present") => supported == Some(true),
+        Some("absent") => {
+            supported == Some(false) && error_class == Some(2) && error_code == Some(32)
+        }
+        Some("unknown") => {
+            supported == Some(false)
+                && !(error_class == Some(2) && error_code == Some(32))
+        }
+        _ => false,
+    }
+}
+
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
@@ -5743,11 +5762,9 @@ fn run_bacnet_point_worker_command(
             let state = payload.get("state").and_then(Value::as_str);
             let error_class = payload.get("error_class").and_then(Value::as_u64);
             let error_code = payload.get("error_code").and_then(Value::as_u64);
-            let state_consistent = match state {
-                Some("present") => supported == Some(true),
-                Some("absent" | "unknown") => supported == Some(false),
-                _ => false,
-            };
+            let state_consistent = bacnet_priority_array_state_is_valid(
+                state, supported, error_class, error_code,
+            );
             if payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
                 || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
                 || payload.get("property_id").and_then(Value::as_u64) != Some(87)
@@ -7746,6 +7763,37 @@ impl HostControlRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bacnet_priority_array_absence_requires_exact_unknown_property_error() {
+        assert!(bacnet_priority_array_state_is_valid(
+            Some("present"), Some(true), Some(0), Some(0),
+        ));
+        assert!(bacnet_priority_array_state_is_valid(
+            Some("absent"), Some(false), Some(2), Some(32),
+        ));
+        assert!(bacnet_priority_array_state_is_valid(
+            Some("unknown"), Some(false), Some(2), Some(31),
+        ));
+        assert!(bacnet_priority_array_state_is_valid(
+            Some("unknown"), Some(false), Some(0), Some(0),
+        ));
+        assert!(!bacnet_priority_array_state_is_valid(
+            Some("absent"), Some(false), Some(2), Some(31),
+        ));
+        assert!(!bacnet_priority_array_state_is_valid(
+            Some("absent"), Some(false), Some(1), Some(32),
+        ));
+        assert!(!bacnet_priority_array_state_is_valid(
+            Some("absent"), Some(false), None, None,
+        ));
+        assert!(!bacnet_priority_array_state_is_valid(
+            Some("unknown"), Some(false), Some(2), Some(32),
+        ));
+        assert!(!bacnet_priority_array_state_is_valid(
+            Some("present"), Some(false), Some(0), Some(0),
+        ));
+    }
 
     #[test]
     fn quarantined_stop_retry_skips_only_already_removed_endpoint() {
