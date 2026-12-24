@@ -33,7 +33,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_port(
     avic_bacnet_network_send_fn send,
     void *context)
 {
-    if (layer == NULL || send == NULL ||
+    if (layer == NULL || send == NULL || network_number == 0u ||
         network_number == BACNET_BROADCAST_NETWORK)
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
     if (layer->port_count >= AVIC_BACNET_NETWORK_LAYER_MAX_PORTS)
