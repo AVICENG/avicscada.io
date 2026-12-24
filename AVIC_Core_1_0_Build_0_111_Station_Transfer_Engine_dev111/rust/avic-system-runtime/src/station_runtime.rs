@@ -1499,9 +1499,18 @@ impl StationRuntime {
         worker_epoch: u64,
     ) -> Vec<CovCommand> {
         let previous = self.bacnet_client_cov.clone();
+        let previous_snapshots = self.bacnet_client_cov.snapshots();
         let commands = self.bacnet_client_cov.tick(
             driver_instance_id, now_monotonic_ms, self.generation, worker_epoch,
         );
+        // The Host calls this pump frequently. Avoid appending identical WAL
+        // snapshots on every idle cycle; persist only an actual state transition
+        // (including timeout-to-Failed) or a newly issued Worker command.
+        if commands.is_empty()
+            && self.bacnet_client_cov.snapshots() == previous_snapshots
+        {
+            return commands;
+        }
         if self.persist_bacnet_client_cov_intent().is_err() {
             self.bacnet_client_cov = previous;
             return Vec::new();
