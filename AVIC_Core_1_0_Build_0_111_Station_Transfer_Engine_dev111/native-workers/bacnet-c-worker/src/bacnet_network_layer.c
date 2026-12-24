@@ -1578,7 +1578,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                     npdu, npdu_length))
                 local_delivery_failed = 1;
         }
-        if (npdu_data.hop_count == 0u)
+        if (npdu_data.hop_count <= 1u)
             return local_delivery_failed != 0
                 ? AVIC_BACNET_NETWORK_DELIVERY_FAILED
                 : AVIC_BACNET_NETWORK_OK;
