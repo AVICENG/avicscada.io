@@ -100,7 +100,9 @@ target_include_directories(avic_bacnet_mstp_config PUBLIC ${CMAKE_CURRENT_SOURCE
 add_library(avic_bacnet_mstp_serial_hal STATIC src/mstp/mstp_serial_hal.c)
 target_include_directories(avic_bacnet_mstp_serial_hal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/mstp)
 target_link_libraries(avic_bacnet_mstp_serial_hal PUBLIC avic_bacnet_mstp_config)
-add_library(avic_bacnet_mstp_dlmstp_port STATIC src/mstp/mstp_dlmstp_port.c)
+add_library(avic_bacnet_mstp_dlmstp_port STATIC
+  src/mstp/mstp_dlmstp_port.c
+  src/mstp/dlmstp_cleanup_compat.c)
 target_include_directories(avic_bacnet_mstp_dlmstp_port PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src/mstp
   ${bacnet_stack_SOURCE_DIR}/src)
