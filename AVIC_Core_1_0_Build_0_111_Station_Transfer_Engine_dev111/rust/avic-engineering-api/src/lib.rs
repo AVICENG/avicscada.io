@@ -1061,7 +1061,7 @@ pub fn router_with_transactional_store_and_supervisor_registry_and_station_files
         store: store.clone(),
         registry: registry.clone(),
     };
-    let tree = EngineeringTreeReadService::new_transactional(store, registry);
+    let tree = EngineeringTreeReadService::new_transactional(store.clone(), registry);
     router_with_runtime_and_supervisor_registries_and_discovery(
         tree,
         runtimes,
