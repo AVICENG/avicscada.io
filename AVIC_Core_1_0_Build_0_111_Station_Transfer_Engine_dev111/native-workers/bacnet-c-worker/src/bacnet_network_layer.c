@@ -111,6 +111,7 @@ size_t avic_bacnet_network_layer_purge_expired(
     size_t removed = 0u;
     if (layer == NULL || lifetime_ms == 0u) return 0u;
     layer->now_ms = now_ms;
+    purge_expired_pending(layer);
     size_t index = 0u;
     while (index < layer->route_count) {
         avic_bacnet_network_route *route = &layer->routes[index];
@@ -129,6 +130,8 @@ size_t avic_bacnet_network_layer_purge_expired(
 }
 
 static void forget_route_discovery(
+    avic_bacnet_network_layer *layer, uint16_t destination_network);
+static void flush_pending_for_route(
     avic_bacnet_network_layer *layer, uint16_t destination_network);
 
 avic_bacnet_network_result avic_bacnet_network_layer_add_route(
@@ -156,6 +159,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_route(
             route->enabled = 1u;
             route->last_update_ms = layer->now_ms;
             forget_route_discovery(layer, destination_network);
+            flush_pending_for_route(layer, destination_network);
             return AVIC_BACNET_NETWORK_OK;
         }
     }
@@ -169,6 +173,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_route(
     route->enabled = 1u;
     route->last_update_ms = layer->now_ms;
     forget_route_discovery(layer, destination_network);
+    flush_pending_for_route(layer, destination_network);
     return AVIC_BACNET_NETWORK_OK;
 }
 
@@ -204,6 +209,76 @@ static avic_bacnet_network_route *find_route(
             return route;
     }
     return NULL;
+}
+
+static void purge_expired_pending(
+    avic_bacnet_network_layer *layer)
+{
+    size_t index = 0u;
+    while (index < layer->pending_count) {
+        avic_bacnet_pending_npdu *pending = &layer->pending[index];
+        if (layer->now_ms >= pending->queued_at_ms &&
+            layer->now_ms - pending->queued_at_ms >=
+                AVIC_BACNET_NETWORK_LAYER_PENDING_LIFETIME_MS) {
+            layer->pending[index] = layer->pending[layer->pending_count - 1u];
+            memset(&layer->pending[layer->pending_count - 1u], 0,
+                sizeof(layer->pending[layer->pending_count - 1u]));
+            --layer->pending_count;
+        } else {
+            ++index;
+        }
+    }
+}
+
+static int queue_pending_npdu(
+    avic_bacnet_network_layer *layer, uint16_t destination_network,
+    const uint8_t *npdu, uint16_t npdu_length)
+{
+    if (layer == NULL || npdu == NULL || npdu_length == 0u ||
+        npdu_length > AVIC_BACNET_NETWORK_LAYER_MAX_PDU)
+        return 0;
+    purge_expired_pending(layer);
+    if (layer->pending_count >= AVIC_BACNET_NETWORK_LAYER_MAX_PENDING_NPDUS)
+        return 0;
+    avic_bacnet_pending_npdu *pending =
+        &layer->pending[layer->pending_count++];
+    memset(pending, 0, sizeof(*pending));
+    pending->destination_network = destination_network;
+    pending->npdu_length = npdu_length;
+    pending->queued_at_ms = layer->now_ms;
+    pending->used = 1u;
+    memcpy(pending->npdu, npdu, npdu_length);
+    return 1;
+}
+
+static void flush_pending_for_route(
+    avic_bacnet_network_layer *layer, uint16_t destination_network)
+{
+    if (layer == NULL) return;
+    avic_bacnet_network_route *route =
+        find_route(layer, destination_network);
+    if (route == NULL) return;
+    avic_bacnet_network_layer_port *egress =
+        find_port(layer, route->egress_network);
+    if (egress == NULL) return;
+    purge_expired_pending(layer);
+    size_t index = 0u;
+    while (index < layer->pending_count) {
+        avic_bacnet_pending_npdu *pending = &layer->pending[index];
+        if (pending->destination_network != destination_network) {
+            ++index;
+            continue;
+        }
+        if (!egress->send(egress->context, &route->next_hop,
+                pending->npdu, pending->npdu_length)) {
+            ++index;
+            continue;
+        }
+        layer->pending[index] = layer->pending[layer->pending_count - 1u];
+        memset(&layer->pending[layer->pending_count - 1u], 0,
+            sizeof(layer->pending[layer->pending_count - 1u]));
+        --layer->pending_count;
+    }
 }
 
 static void forget_route_discovery(
@@ -966,9 +1041,20 @@ int avic_bacnet_network_layer_send(
         }
     }
     if (egress == NULL || egress->enabled == 0u) {
-        if (destination->net != 0u &&
-            destination->net != BACNET_BROADCAST_NETWORK)
-            (void)request_router_for_network(layer, destination->net);
+        if (destination->net == 0u ||
+            destination->net == BACNET_BROADCAST_NETWORK)
+            return 0;
+        header_length = npdu_encode_pdu(
+            packet, &local_destination, NULL, npdu_data);
+        if (header_length <= 0 ||
+            (unsigned)header_length + apdu_length > sizeof(packet))
+            return 0;
+        if (apdu_length != 0u)
+            memcpy(packet + header_length, apdu, apdu_length);
+        encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
+        (void)queue_pending_npdu(
+            layer, destination->net, packet, encoded_length);
+        (void)request_router_for_network(layer, destination->net);
         return 0;
     }
     if (link_destination.mac_len == 0u)
