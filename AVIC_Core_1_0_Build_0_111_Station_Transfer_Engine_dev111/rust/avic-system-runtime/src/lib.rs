@@ -4526,14 +4526,20 @@ mod tests {
             let fd = unsafe {
                 libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC)
             };
-            assert!(fd >= 0, "posix_openpt failed: {}", io::Error::last_os_error());
+            assert!(
+                fd >= 0,
+                "posix_openpt failed: {}",
+                io::Error::last_os_error()
+            );
             let master = unsafe { File::from_raw_fd(fd) };
             assert_eq!(unsafe { libc::grantpt(fd) }, 0);
             assert_eq!(unsafe { libc::unlockpt(fd) }, 0);
             let name = unsafe { libc::ptsname(fd) };
             assert!(!name.is_null());
             let endpoint = unsafe { std::ffi::CStr::from_ptr(name) }
-                .to_str().unwrap().to_owned();
+                .to_str()
+                .unwrap()
+                .to_owned();
             (master, endpoint)
         }
 
@@ -4542,7 +4548,9 @@ mod tests {
         let endpoints = vec![endpoint_a.clone(), endpoint_b.clone()];
         let mut supervisor = WorkerSupervisor::new();
         let spec = fixture_spec("multi-port-lease-owner", true);
-        supervisor.start_with_serial_endpoints(spec, &endpoints).unwrap();
+        supervisor
+            .start_with_serial_endpoints(spec, &endpoints)
+            .unwrap();
         assert_eq!(
             supervisor.workers["multi-port-lease-owner"].serial_leases.len(),
             2,
