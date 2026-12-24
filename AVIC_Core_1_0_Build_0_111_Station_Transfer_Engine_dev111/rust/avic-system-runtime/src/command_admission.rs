@@ -562,9 +562,9 @@ mod tests {
             PointDataType::Unsigned
         );
         multistate.value_type.scalar = ScalarType::F32;
-        assert!(point_contract_from_station(
-            &multistate, true, 9, 90_000, 100_000, 20_000
-        ).is_none());
+        assert!(
+            point_contract_from_station(&multistate, true, 9, 90_000, 100_000, 20_000).is_none()
+        );
 
         let mut unsupported = point;
         unsupported.value_type.scalar = ScalarType::String;
