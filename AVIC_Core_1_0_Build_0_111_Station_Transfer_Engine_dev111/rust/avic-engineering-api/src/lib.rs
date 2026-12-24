@@ -1712,12 +1712,10 @@ fn bacnet_scalar_matches_niagara_proposal(
     array_index: Option<u32>,
 ) -> bool {
     let target_type = match point_type {
-        "BNumericPoint" => LearnTargetType::NumericPoint,
-        "BBooleanPoint" => LearnTargetType::BooleanPoint,
-        "BEnumPoint" => LearnTargetType::EnumPoint,
-        "BStringPoint" => LearnTargetType::StringPoint,
-        // Writable Niagara candidates remain distinct engineering types. The
-        // current physical-point import contract is intentionally read-only.
+        "BNumericPoint" | "BNumericWritable" => LearnTargetType::NumericPoint,
+        "BBooleanPoint" | "BBooleanWritable" => LearnTargetType::BooleanPoint,
+        "BEnumPoint" | "BEnumWritable" => LearnTargetType::EnumPoint,
+        "BStringPoint" | "BStringWritable" => LearnTargetType::StringPoint,
         _ => return false,
     };
     let candidate = PointLearnCandidate {
@@ -1751,11 +1749,32 @@ fn bacnet_scalar_matches_niagara_proposal(
 /// A successful Priority_Array probe grants command access only to the
 /// exact Present_Value binding. Other properties on the same commandable
 /// object remain read-only, matching Niagara's writable-point semantics.
+fn bacnet_import_candidate_is_writable(candidate: &BacnetPointImportCandidate) -> bool {
+    matches!(
+        candidate.niagara_type.as_str(),
+        "BNumericWritable" | "BBooleanWritable" | "BEnumWritable" | "BStringWritable"
+    )
+}
+
+/// A Niagara WritablePoint is distinct from a read-only Point. Promote it
+/// only when the exact scalar Present_Value binding passed the live
+/// Priority_Array probe. Read-only Point choices never inherit command rights.
+fn bacnet_import_write_type_is_verified(
+    candidate: &BacnetPointImportCandidate,
+    writable_objects: &BTreeSet<(u32, u32)>,
+) -> bool {
+    !bacnet_import_candidate_is_writable(candidate)
+        || (candidate.property_id == 85
+            && candidate.array_index.is_none()
+            && writable_objects.contains(&(candidate.object_type, candidate.object_instance)))
+}
+
 fn bacnet_import_point_access(
     candidate: &BacnetPointImportCandidate,
     writable_objects: &BTreeSet<(u32, u32)>,
 ) -> PointAccess {
-    if candidate.property_id == 85
+    if bacnet_import_candidate_is_writable(candidate)
+        && candidate.property_id == 85
         && candidate.array_index.is_none()
         && writable_objects.contains(&(candidate.object_type, candidate.object_instance))
     {
@@ -2145,6 +2164,16 @@ async fn import_bacnet_points(
                     writable_objects.insert(key);
                 }
             }
+        }
+
+        // Preserve Niagara's distinct Point vs WritablePoint choice. A
+        // WritablePoint is accepted only when the live Present_Value
+        // Priority_Array probe succeeded; it must never silently degrade to
+        // read-only, and a read-only Point never gains command authority.
+        if request.points.iter().any(|candidate| {
+            !bacnet_import_write_type_is_verified(candidate, &writable_objects)
+        }) {
+            return Err(ApiError::Conflict);
         }
 
         let mut points = Vec::with_capacity(request.points.len());
@@ -8396,6 +8425,34 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[test]
+    fn bacnet_niagara_writable_type_requires_verified_present_value_priority_array() {
+        use std::collections::BTreeSet;
+        let writable = BTreeSet::from([(1, 42)]);
+        let mut candidate = bacnet_import_candidate(None);
+        candidate.object_type = 1;
+        candidate.object_instance = 42;
+        candidate.niagara_type = "BNumericWritable".into();
+        assert!(bacnet_scalar_matches_niagara_proposal(
+            ScalarType::F32, 1, 85, 4, Some("Real"), "BNumericWritable", None
+        ));
+        assert!(bacnet_import_candidate_is_writable(&candidate));
+        assert!(bacnet_import_write_type_is_verified(&candidate, &writable));
+        assert_eq!(bacnet_import_point_access(&candidate, &writable), PointAccess::ReadWrite);
+        assert!(!bacnet_import_write_type_is_verified(&candidate, &BTreeSet::new()));
+        assert_eq!(bacnet_import_point_access(&candidate, &BTreeSet::new()), PointAccess::ReadOnly);
+        candidate.niagara_type = "BNumericPoint".into();
+        assert!(!bacnet_import_candidate_is_writable(&candidate));
+        assert!(bacnet_import_write_type_is_verified(&candidate, &BTreeSet::new()));
+        assert_eq!(bacnet_import_point_access(&candidate, &writable), PointAccess::ReadOnly);
+        candidate.niagara_type = "BNumericWritable".into();
+        candidate.property_id = 117;
+        assert!(!bacnet_import_write_type_is_verified(&candidate, &writable));
+        candidate.property_id = 85;
+        candidate.array_index = Some(1);
+        assert!(!bacnet_import_write_type_is_verified(&candidate, &writable));
     }
 
     #[test]
