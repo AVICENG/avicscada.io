@@ -78,8 +78,11 @@ impl DeviceIdChangeJob {
         configured_instances: &BTreeSet<u32>,
     ) -> Result<Self, DeviceIdJobError> {
         let job_id = job_id.into();
-        if job_id.is_empty() || job_id.len() > 128
-            || !job_id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b))
+        if job_id.is_empty()
+            || job_id.len() > 128
+            || !job_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_:.".contains(&b))
         {
             return Err(DeviceIdJobError::InvalidJobId);
         }
@@ -94,13 +97,21 @@ impl DeviceIdChangeJob {
         }
         let mut seen_current = BTreeSet::new();
         for id in current {
-            if *id > BACNET_MAX_DEVICE_INSTANCE { return Err(DeviceIdJobError::InvalidInstance); }
-            if !seen_current.insert(*id) { return Err(DeviceIdJobError::DuplicateCurrent); }
+            if *id > BACNET_MAX_DEVICE_INSTANCE {
+                return Err(DeviceIdJobError::InvalidInstance);
+            }
+            if !seen_current.insert(*id) {
+                return Err(DeviceIdJobError::DuplicateCurrent);
+            }
         }
         let mut seen_target = BTreeSet::new();
         for id in target {
-            if *id > BACNET_MAX_DEVICE_INSTANCE { return Err(DeviceIdJobError::InvalidInstance); }
-            if !seen_target.insert(*id) { return Err(DeviceIdJobError::DuplicateTarget); }
+            if *id > BACNET_MAX_DEVICE_INSTANCE {
+                return Err(DeviceIdJobError::InvalidInstance);
+            }
+            if !seen_target.insert(*id) {
+                return Err(DeviceIdJobError::DuplicateTarget);
+            }
             // Matches Niagara's local doLookupDeviceById preflight: even an
             // in-batch swap or no-op is not allowed to target an occupied ID.
             if seen_current.contains(id) || configured_instances.contains(id) {
@@ -110,23 +121,36 @@ impl DeviceIdChangeJob {
         Ok(Self {
             job_id,
             phase: DeviceIdJobPhase::CollisionCheck,
-            items: current.iter().zip(target).map(|(current_instance, target_instance)| {
-                DeviceIdChangeItem {
+            items: current
+                .iter()
+                .zip(target)
+                .map(|(current_instance, target_instance)| DeviceIdChangeItem {
                     current_instance: *current_instance,
                     target_instance: *target_instance,
                     phase: DeviceIdItemPhase::Pending,
                     failure_code: None,
-                }
-            }).collect(),
+                })
+                .collect(),
         })
     }
 
     /// Record the result of the network-wide Who-Is collision check. No write
     /// can be issued until every item is collision-free.
-    pub fn collision_result(&mut self, index: usize, collision: bool) -> Result<(), DeviceIdJobError> {
-        if self.phase != DeviceIdJobPhase::CollisionCheck { return Err(DeviceIdJobError::WrongPhase); }
-        let item = self.items.get_mut(index).ok_or(DeviceIdJobError::InvalidItemIndex)?;
-        if item.phase != DeviceIdItemPhase::Pending { return Err(DeviceIdJobError::ItemNotReady); }
+    pub fn collision_result(
+        &mut self,
+        index: usize,
+        collision: bool,
+    ) -> Result<(), DeviceIdJobError> {
+        if self.phase != DeviceIdJobPhase::CollisionCheck {
+            return Err(DeviceIdJobError::WrongPhase);
+        }
+        let item = self
+            .items
+            .get_mut(index)
+            .ok_or(DeviceIdJobError::InvalidItemIndex)?;
+        if item.phase != DeviceIdItemPhase::Pending {
+            return Err(DeviceIdJobError::ItemNotReady);
+        }
         if collision {
             item.phase = DeviceIdItemPhase::Collision;
             item.failure_code = Some("remote_device_instance_collision".into());
@@ -134,8 +158,16 @@ impl DeviceIdChangeJob {
             item.phase = DeviceIdItemPhase::CollisionFree;
         }
         // Drain every preflight response before permitting the first write.
-        if self.items.iter().all(|entry| entry.phase != DeviceIdItemPhase::Pending) {
-            self.phase = if self.items.iter().any(|entry| entry.phase == DeviceIdItemPhase::Collision) {
+        if self
+            .items
+            .iter()
+            .all(|entry| entry.phase != DeviceIdItemPhase::Pending)
+        {
+            self.phase = if self
+                .items
+                .iter()
+                .any(|entry| entry.phase == DeviceIdItemPhase::Collision)
+            {
                 DeviceIdJobPhase::Failed
             } else {
                 DeviceIdJobPhase::Writing
@@ -147,18 +179,37 @@ impl DeviceIdChangeJob {
     /// Record a per-device WriteProperty result. A failed write does not
     /// discard other devices' in-flight work; acknowledged devices still
     /// require readback, but the batch can never become globally committed.
-    pub fn write_result(&mut self, index: usize, acknowledged: bool) -> Result<(), DeviceIdJobError> {
-        if self.phase != DeviceIdJobPhase::Writing { return Err(DeviceIdJobError::WrongPhase); }
-        let item = self.items.get_mut(index).ok_or(DeviceIdJobError::InvalidItemIndex)?;
-        if item.phase != DeviceIdItemPhase::CollisionFree { return Err(DeviceIdJobError::ItemNotReady); }
+    pub fn write_result(
+        &mut self,
+        index: usize,
+        acknowledged: bool,
+    ) -> Result<(), DeviceIdJobError> {
+        if self.phase != DeviceIdJobPhase::Writing {
+            return Err(DeviceIdJobError::WrongPhase);
+        }
+        let item = self
+            .items
+            .get_mut(index)
+            .ok_or(DeviceIdJobError::InvalidItemIndex)?;
+        if item.phase != DeviceIdItemPhase::CollisionFree {
+            return Err(DeviceIdJobError::ItemNotReady);
+        }
         if acknowledged {
             item.phase = DeviceIdItemPhase::WriteAcknowledged;
         } else {
             item.phase = DeviceIdItemPhase::WriteFailed;
             item.failure_code = Some("write_not_acknowledged".into());
         }
-        if self.items.iter().all(|entry| entry.phase != DeviceIdItemPhase::CollisionFree) {
-            self.phase = if self.items.iter().any(|entry| entry.phase == DeviceIdItemPhase::WriteAcknowledged) {
+        if self
+            .items
+            .iter()
+            .all(|entry| entry.phase != DeviceIdItemPhase::CollisionFree)
+        {
+            self.phase = if self
+                .items
+                .iter()
+                .any(|entry| entry.phase == DeviceIdItemPhase::WriteAcknowledged)
+            {
                 DeviceIdJobPhase::Readback
             } else {
                 DeviceIdJobPhase::Partial
@@ -170,12 +221,25 @@ impl DeviceIdChangeJob {
     /// Only a matching remote Device Object identifier readback verifies the
     /// change. Station identity remains untouched until the entire batch is
     /// committed; partial results are exposed for reconciliation only.
-    pub fn readback_result(&mut self, index: usize, actual_instance: Option<u32>) -> Result<(), DeviceIdJobError> {
-        if self.phase != DeviceIdJobPhase::Readback { return Err(DeviceIdJobError::WrongPhase); }
-        let item = self.items.get_mut(index).ok_or(DeviceIdJobError::InvalidItemIndex)?;
-        if item.phase != DeviceIdItemPhase::WriteAcknowledged { return Err(DeviceIdJobError::ItemNotReady); }
+    pub fn readback_result(
+        &mut self,
+        index: usize,
+        actual_instance: Option<u32>,
+    ) -> Result<(), DeviceIdJobError> {
+        if self.phase != DeviceIdJobPhase::Readback {
+            return Err(DeviceIdJobError::WrongPhase);
+        }
+        let item = self
+            .items
+            .get_mut(index)
+            .ok_or(DeviceIdJobError::InvalidItemIndex)?;
+        if item.phase != DeviceIdItemPhase::WriteAcknowledged {
+            return Err(DeviceIdJobError::ItemNotReady);
+        }
         match actual_instance {
-            Some(actual) if actual == item.target_instance => item.phase = DeviceIdItemPhase::Verified,
+            Some(actual) if actual == item.target_instance => {
+                item.phase = DeviceIdItemPhase::Verified
+            }
             Some(_) => {
                 item.phase = DeviceIdItemPhase::ReadbackMismatch;
                 item.failure_code = Some("device_instance_readback_mismatch".into());
@@ -185,8 +249,16 @@ impl DeviceIdChangeJob {
                 item.failure_code = Some("device_instance_readback_failed".into());
             }
         }
-        if self.items.iter().all(|entry| entry.phase != DeviceIdItemPhase::WriteAcknowledged) {
-            self.phase = if self.items.iter().all(|entry| entry.phase == DeviceIdItemPhase::Verified) {
+        if self
+            .items
+            .iter()
+            .all(|entry| entry.phase != DeviceIdItemPhase::WriteAcknowledged)
+        {
+            self.phase = if self
+                .items
+                .iter()
+                .all(|entry| entry.phase == DeviceIdItemPhase::Verified)
+            {
                 DeviceIdJobPhase::Committed
             } else {
                 DeviceIdJobPhase::Partial
@@ -196,13 +268,19 @@ impl DeviceIdChangeJob {
     }
 
     pub fn verified_mapping(&self) -> Vec<(u32, u32)> {
-        self.items.iter().filter(|item| item.phase == DeviceIdItemPhase::Verified)
-            .map(|item| (item.current_instance, item.target_instance)).collect()
+        self.items
+            .iter()
+            .filter(|item| item.phase == DeviceIdItemPhase::Verified)
+            .map(|item| (item.current_instance, item.target_instance))
+            .collect()
     }
 
     pub fn station_commit_allowed(&self) -> bool {
         self.phase == DeviceIdJobPhase::Committed
-            && self.items.iter().all(|item| item.phase == DeviceIdItemPhase::Verified)
+            && self
+                .items
+                .iter()
+                .all(|item| item.phase == DeviceIdItemPhase::Verified)
     }
 }
 
@@ -211,9 +289,7 @@ mod tests {
     use super::*;
 
     fn job() -> DeviceIdChangeJob {
-        DeviceIdChangeJob::new(
-            "job-1", &[10, 11], &[20, 21], &BTreeSet::from([10, 11]),
-        ).unwrap()
+        DeviceIdChangeJob::new("job-1", &[10, 11], &[20, 21], &BTreeSet::from([10, 11])).unwrap()
     }
 
     #[test]
@@ -295,9 +371,15 @@ mod tests {
     #[test]
     fn invalid_or_replayed_job_responses_are_rejected() {
         let mut job = job();
-        assert_eq!(job.collision_result(9, false), Err(DeviceIdJobError::InvalidItemIndex));
+        assert_eq!(
+            job.collision_result(9, false),
+            Err(DeviceIdJobError::InvalidItemIndex)
+        );
         job.collision_result(0, false).unwrap();
-        assert_eq!(job.collision_result(0, false), Err(DeviceIdJobError::ItemNotReady));
+        assert_eq!(
+            job.collision_result(0, false),
+            Err(DeviceIdJobError::ItemNotReady)
+        );
         assert_eq!(job.write_result(0, true), Err(DeviceIdJobError::WrongPhase));
     }
 
