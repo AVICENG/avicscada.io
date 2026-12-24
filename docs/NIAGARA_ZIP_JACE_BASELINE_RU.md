@@ -97,9 +97,22 @@ IPC поле `registered_port_count` означает только число з
 - BBacnetIpLinkLayer.udpPort имеет default 0xBAC0 (47808); присутствуют adapter, IP address, IP device type, BBMD address, registration lifetime, BDT и FDT.
 - BBacnetMstpLinkLayer содержит portName, mstpTrunk, baudRate, mstpAddress, maxMaster, maxInfoFrames, supportExtendedFrames, usageTimeout. Байткод показывает defaults: COM1, trunk 0, 9600 baud, station address 0, maxMaster 127, maxInfoFrames 20, extended frames false, usage timeout 20 ms. Это defaults Niagara, а не значения, которые следует безусловно навязывать всем устройствам.
 
+
+### Физическая топология целевого AVIC устройства: 2 × RJ45 + 2 × RS-485
+
+Повторная проверка `niagara.zip` непосредственно по `bacnet-rt.jar` подтвердила:
+
+- **Два RJ45:** создаются два отдельных `BBacnetIpLinkLayer` внутри двух `BNetworkPort`. У каждого IP link собственные `adapter`, `adapterId`, `ipAddress` и `udpPort`. Байткод перечисляет системные `NetworkInterface`, выбирает интерфейс по `adapterId`, конкретный IPv4 по `ipAddress` и открывает UDP socket, привязанный к этому локальному адресу. Это именно выбор двух физических Ethernet-интерфейсов, а не два UDP endpoint на одном интерфейсе.
+- **Два RS-485:** создаются два отдельных `BBacnetMstpLinkLayer` внутри двух `BNetworkPort`. У каждого свой `portName` (serial service/OS port), свой `mstpTrunk` и собственные baud/MAC/max-master/max-info-frames/usage-timeout параметры. `linkCommStart()` запускает platform driver для соответствующего serial port. Лицензия Niagara задаёт `port.limit`; байткод ограничивает его максимумом 6 и использует этот лимит для выделения независимых trunk. Для двух линий лицензия должна разрешать минимум два MSTP port.
+- **Все четыре link входят в один `BBacnetNetworkLayer`.** `getPorts()` собирает все дочерние `BNetworkPort`; маршрутизация выбирает порт по DNET/network number, а `BNetworkPort.rcvIndication()` сохраняет точный ingress port. Каждый из четырёх портов должен иметь собственный уникальный положительный BACnet network number; `0` переводит порт в fault, дубликат отклоняется.
+- `BBacnetNetworkLayer.ipPort` — отдельная ссылка на один предпочтительный IP port для fallback polling, когда pollable не содержит DNET. Это не отменяет остальные IP ports и не превращает их в отдельные BACnet Networks. Для двух RJ45 нужно назначить один primary/fallback IP port, второй остаётся полноценным портом общего Network Layer.
+- Каждый `BNetworkPort` имеет собственный `pollService`. `multiPoll` по умолчанию true, поэтому IP port тоже использует `BBacnetMultiPoll` по умолчанию; MS/TP всегда требует `BBacnetMultiPoll`. Если `multiPoll=false` на обычном IP port, Niagara использует `BBacnetPoll`.
+
+Целевая AVIC-конфигурация, следовательно, ровно четыре link context: `ip/eth0`, `ip/eth1`, `mstp/rs485-0`, `mstp/rs485-1`; одна BACnet Network, одна router table, один Device Manager, один Point Manager и один C BACnet Worker. Две RS-485 линии физически независимы: каждая принадлежит только BACnet MS/TP и не разделяет шину с Modbus RTU.
+
 ### Текущие несовпадения AVIC, которые остаются открытыми
 
-1. C Worker фактически запускает только один dlenv_init() BACnet/IP link. dispatch_bacnet_network_npdu() передаёт ingress network number 0. Реальные MS/TP link contexts не создаются и не опрашиваются.
+1. C Worker фактически запускает только один dlenv_init() BACnet/IP link. dispatch_bacnet_network_npdu() передаёт настроенный положительный network number единственного IP link. Реальные дополнительные IP и MS/TP link contexts не создаются и не опрашиваются.
 2. bacnet_network_link.c содержит MS/TP send adapter, но это не полноценный MS/TP receive/token/poll lifecycle в общем Network Layer.
 3. Rust Host Control по-прежнему трактует bacnet-ip и bacnet-mstp как разные DriverProtocol/Worker identities. merge_signed_mstp_ports_config() готовит несколько serial endpoints для отдельного BACnet-MSTP Worker; это не доказывает один общий BACnet Network с IP и несколькими MS/TP ports.
 4. Конфигурация ports[] пока не несёт канонический BACnet network number и стабильный port identity в том контракте, который реально потребляет C Worker.
@@ -107,7 +120,7 @@ IPC поле `registered_port_count` означает только число з
 
 
 - Повторная проверка `BNetworkPort.changed()` подтвердила: `networkNumber == 0` переводит порт в fault (`Invalid network number`); при `networkNumber > 0` проверяется уникальность и обновляется router table. AVIC больше не должен регистрировать `ip/default` с номером 0.
-- В BACnet `Initialize-Routing-Table` количество записей передаётся одним октетом; AVIC registry/Network Layer и Rust normalizer расширены с прежнего лимита 32 до 255. Добавлены проверки на 45 портов. Это capacity/configuration coverage, а не утверждение, что 45 физических link уже запускаются в C Worker.
+- В AVIC ранее ошибочно появились тесты на 45 физических портов: это не целевая аппаратная конфигурация и не требование Niagara. Их заменяем проверкой четырёх реальных физических link: два RJ45 BACnet/IP и две независимые RS-485 BACnet MS/TP. Внутренний предел реестра 255 — только техническая ёмкость массива, не число портов устройства и не Niagara hardware limit.
 - C Worker configure теперь требует положительный `network_number` (1..65534) и передаёт его в ingress dispatch и shared Network Layer. Для полноценной интеграции Station Tree/Artifact ещё требуется канонически доставлять этот номер из Station-модели, а не задавать его отдельной локальной настройкой.
 
 Следовательно, текущий runtime не имеет Niagara multi-port parity. Fail-closed ограничение на один BACnet/IP port сохраняется до появления одного общего Worker/Network, реального receive/send/poll на каждом порту, port identity в каждом NPDU и межпортовых integration tests.
