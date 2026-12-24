@@ -125,11 +125,25 @@ size_t avic_bacnet_network_layer_purge_expired(
         avic_bacnet_network_route *route = &layer->routes[index];
         if (now_ms >= route->last_update_ms &&
             now_ms - route->last_update_ms >= lifetime_ms) {
+            uint16_t expired_network = route->destination_network;
             layer->routes[index] = layer->routes[layer->route_count - 1u];
             memset(&layer->routes[layer->route_count - 1u], 0,
                 sizeof(layer->routes[layer->route_count - 1u]));
             --layer->route_count;
             ++removed;
+
+            /* A route can age out while application NPDUs are waiting behind
+             * a Busy router. Preserve those NPDUs and restart discovery now;
+             * do not leave the queue dependent on a later application send. */
+            for (size_t pending_index = 0u;
+                 pending_index < layer->pending_count; ++pending_index) {
+                if (layer->pending[pending_index].used != 0u &&
+                    layer->pending[pending_index].destination_network ==
+                        expired_network) {
+                    (void)request_router_for_network(layer, expired_network);
+                    break;
+                }
+            }
         } else {
             if (route->router_status == AVIC_BACNET_ROUTER_BUSY &&
                 now_ms >= route->busy_until_ms) {
