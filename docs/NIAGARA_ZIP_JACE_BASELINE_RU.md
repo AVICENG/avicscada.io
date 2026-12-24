@@ -36,7 +36,7 @@
 - Каждый port независимо проходит configured → starting → online/fault → stopping. Ошибка одного порта не должна останавливать исправные порты.
 - Shared Network Layer принимает NPDU от конкретного ingress port и сохраняет этот port как source context для ответа/маршрута.
 - Router table связывает DNET с выходным port ID. Реализация обязана обрабатывать DNET/SNET, SADR/DADR и hop count согласно BACnet routing semantics; запрещено отправлять пакет обратно на ingress port без требуемой маршрутизации.
-- IP использует обычный `BBacnetPoll`; MS/TP использует `BBacnetMultiPoll`. Один общий глобальный poll loop, который теряет port identity, не является эквивалентом Niagara.
+- Выбор poll service выполняет `BNetworkPort.started()`: MS/TP link всегда получает `BBacnetMultiPoll`; для остальных link `multiPoll=true` также выбирает `BBacnetMultiPoll`, а `multiPoll=false` — `BBacnetPoll`. В архиве свойство `multiPoll` и начальный `pollService` по умолчанию включены в MultiPoll. Поэтому правило «IP всегда BBacnetPoll» неверно. Один общий poll loop, который теряет port identity и настройки каждого port service, не является эквивалентом Niagara.
 - MS/TP port использует serial settings Niagara-профиля: baud rate, station address, max master, max info frames, extended frames support и usage timeout. Inherited handle принадлежит Supervisor; Worker не открывает serial path самостоятельно.
 - Network discovery и Point Learn работают через общую BACnet Network и учитывают network/port selection. Не создавать транспортно-специфичные дубликаты Device Manager или Point Manager.
 
@@ -82,3 +82,27 @@ IPC поле `registered_port_count` означает только число з
 ## 7. Правило изменений
 
 Перед изменением реализации указывать Niagara class/behavior из раздела 2, затем менять единственный канонический Rust/C путь и добавлять поведенческий тест соответствующего gate. Если код не воспроизводит указанное поведение — исправлять код или явно оставлять gate незакрытым. Не создавать альтернативную архитектуру, второй Worker, второй manager, второй Station Runtime или временную Python реализацию.
+
+## 8. Повторная сверка байткода niagara.zip (2026-12-24)
+
+Проверены непосредственно классы из bacnet-rt.jar (javap -p и javap -p -c), а не только названия модулей:
+
+- BBacnetNetworkLayer.getPortByNetwork() ищет среди всех дочерних BNetworkPort и при двух одинаковых network number пишет ошибку конфигурации и возвращает null.
+- BNetworkPort.started() назначает port ID; выбирает BBacnetMultiPoll, если link — BBacnetMstpLinkLayer или multiPoll=true, иначе BBacnetPoll; затем вызывает linkInit().
+- BNetworkPort.doEnable() выполняет linkInit → addLinkListener → linkStart → updateRouterAddress → pollStart, отправляет I-Am-Router-To-Networks, NetworkNumberIs и локальный I-Am, после чего переводит порт в enabled/OK.
+- BNetworkPort.rcvIndication() разбирает NPDU с network number данного порта, записывает сам BNetworkPort как sourcePort и помещает NPDU в очередь общего BBacnetNetworkLayer.
+- BNetworkPort.stackStopped() останавливает poll service, удаляет router entries по port ID, снимает listener, вызывает linkStop() и linkCleanup().
+- BBacnetNetworkLayer.receiveRemoteTraffic() сначала отправляет DNET на непосредственно подключённый network без уменьшения hop count. Для маршрута через router и global broadcast hop count уменьшается; если после уменьшения он равен нулю, дальнейшая пересылка прекращается. Global broadcast сначала попадает в локальный transport, затем пересылается на остальные порты, кроме ingress.
+- Initialize-Routing-Table содержит список BBacnetRouterEntry: DNET(2), portId(1), portInfoLength(1), portInfo(n). portId=0 удаляет запись по DNET; ненулевой portId добавляет/обновляет маршрут. Пустая таблица запрашивает таблицу маршрутизатора; ответ Initialize-Routing-Table-Ack несёт таблицу. Полученный ACK Niagara только обрабатывает/логирует, не использует его для обучения маршрутов.
+- BBacnetIpLinkLayer.udpPort имеет default 0xBAC0 (47808); присутствуют adapter, IP address, IP device type, BBMD address, registration lifetime, BDT и FDT.
+- BBacnetMstpLinkLayer содержит portName, mstpTrunk, baudRate, mstpAddress, maxMaster, maxInfoFrames, supportExtendedFrames, usageTimeout. Байткод показывает defaults: COM1, trunk 0, 9600 baud, station address 0, maxMaster 127, maxInfoFrames 20, extended frames false, usage timeout 20 ms. Это defaults Niagara, а не значения, которые следует безусловно навязывать всем устройствам.
+
+### Текущие несовпадения AVIC, которые остаются открытыми
+
+1. C Worker фактически запускает только один dlenv_init() BACnet/IP link. dispatch_bacnet_network_npdu() передаёт ingress network number 0. Реальные MS/TP link contexts не создаются и не опрашиваются.
+2. bacnet_network_link.c содержит MS/TP send adapter, но это не полноценный MS/TP receive/token/poll lifecycle в общем Network Layer.
+3. Rust Host Control по-прежнему трактует bacnet-ip и bacnet-mstp как разные DriverProtocol/Worker identities. merge_signed_mstp_ports_config() готовит несколько serial endpoints для отдельного BACnet-MSTP Worker; это не доказывает один общий BACnet Network с IP и несколькими MS/TP ports.
+4. Конфигурация ports[] пока не несёт канонический BACnet network number и стабильный port identity в том контракте, который реально потребляет C Worker.
+5. Нет полного Niagara-equivalent Initialize-Routing-Table/ACK, router status/lifetime и независимого per-port enable/disable lifecycle на реально запущенных IP/MS/TP link contexts. Исправления wire parsing и hop count — только часть соответствия, не закрытие маршрутизатора целиком.
+
+Следовательно, текущий runtime не имеет Niagara multi-port parity. Fail-closed ограничение на один BACnet/IP port сохраняется до появления одного общего Worker/Network, реального receive/send/poll на каждом порту, port identity в каждом NPDU и межпортовых integration tests.
