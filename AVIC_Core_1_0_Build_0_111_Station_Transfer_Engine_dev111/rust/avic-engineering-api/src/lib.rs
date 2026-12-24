@@ -5987,8 +5987,6 @@ async fn write_bacnet_point(
     }
 }
 
-
-
 fn bacnet_lease_session(
     principal: &EngineeringPrincipal,
     installation_id: &str,
@@ -6096,7 +6094,8 @@ async fn grant_bacnet_command_lease(
         .ok_or(ApiError::Unavailable)?;
     // bacnet_lease_session performs the authoritative installation/project/station RBAC check.
     // Do not consult the legacy installation_ids cache: persisted scoped principals intentionally leave it empty.
-    let session_token = bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
+    let session_token =
+        bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
     let client = entry.client.clone();
     let installation_id = entry.installation_id.clone();
     let store = command.store.clone();
