@@ -403,6 +403,16 @@ mod tests {
     }
 
     #[test]
+    fn peer_identity_keeps_mstp_network_and_mac_without_fake_port() {
+        let mut request = request();
+        assert_eq!(request.peer_id(), "192.0.2.10:47808");
+        request.transport = BacnetServerRpcTransport::BacnetMstp;
+        request.source = "mstp://2001/42".to_owned();
+        request.source_port = 0;
+        assert_eq!(request.peer_id(), "mstp://2001/42");
+    }
+
+    #[test]
     fn accepts_canonical_mstp_source_without_udp_port() {
         let mut request = request();
         request.transport = BacnetServerRpcTransport::BacnetMstp;
