@@ -69,17 +69,26 @@ single BACnet C worker; AVIC must not implement a second APDU encoder.
    and point removal must stop renewal and send a best-effort network cancel
    while Station revokes local desired state durably.
 
-## COV Increment — implementation gap
+## COV Increment — implemented, awaiting CI
 
-The current Rust `CovKey`, `CovDesiredSubscription` and `CovCommand`
-types do not carry an optional COV increment. Host replay therefore cannot
-forward one, and the C Worker IPC allowlist/SubscribeCOV payload does not
-accept or apply one to the pinned stack request. The current client path must
-not claim Niagara parity for configured COV increment thresholds. Add the
-field as an optional, range-validated value end-to-end (including backward-
-compatible WAL deserialization), then verify exact wire encoding and restart
-replay. A missing increment must retain BACnet's default behavior; it must not
-be silently converted to zero.
+The optional increment is represented in the Station model as a validated
+BACnet REAL wrapper (IEEE-754 bits), separate from `CovKey` identity. It is
+stored in `CovDesiredSubscription` with a serde default, so pre-existing
+version-1 WAL records without the field recover with no increment configured.
+Subscribe, renew, retry and Worker-restart replay retain the same value.
+
+The Host IPC builder emits `cov_increment` only when configured. The C Worker
+allowlist accepts it only on SubscribeCOVProperty, rejects negative,
+non-finite, object-level and cancellation values, and assigns the decoded
+value to the pinned stack's `covIncrementPresent` / `covIncrement` fields.
+The pinned stack encoder emits the optional REAL context field; omission
+continues to use the remote object's default behavior rather than zero.
+
+Rust tests cover validation, legacy WAL compatibility, durable WAL round-trip,
+restart replay and Host IPC serialization. The existing C property-subscription
+codec test checks the encoded/decoded increment. Linux and Windows CI for the
+current branch revision remain pending; the Niagara compliance row stays
+Not verified until those checks complete.
 
 ## Client desired-state WAL — release blocker
 
