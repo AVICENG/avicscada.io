@@ -768,9 +768,10 @@ static avic_bacnet_network_result reply_who_is_router(
             return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
 
         avic_bacnet_network_layer_port *direct =
-            find_port(layer, requested_network);
+            find_port_any(layer, requested_network);
         if (direct != NULL) {
-            if (direct->network_number == ingress_network)
+            if (direct->enabled == 0u ||
+                direct->network_number == ingress_network)
                 return AVIC_BACNET_NETWORK_OK;
             advertised[advertised_count++] = requested_network;
         } else {
