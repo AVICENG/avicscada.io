@@ -10362,9 +10362,17 @@ impl HostControlRequest {
                                                 Err(audit_error) => Err(audit_error),
                                             }
                                         }
-                                        Err(error) => match audit("failed", "failed") {
-                                            Ok(()) => Err(error),
-                                            Err(audit_error) => Err(audit_error),
+                                        Err(error) => {
+                                            let station_failure = deps.runtime_client.fail_bacnet_client_cov(
+                                                station_request.request_id,
+                                                error,
+                                                binding.epoch(),
+                                            );
+                                            match (station_failure, audit("failed", "failed")) {
+                                                (Err(station_error), _) => Err(station_error),
+                                                (_, Err(audit_error)) => Err(audit_error),
+                                                _ => Err(error),
+                                            }
                                         }
                                     }
                                 }
