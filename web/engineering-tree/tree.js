@@ -1,6 +1,6 @@
 import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
 import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches } from "./bacnet-runtime-readback.js";
-import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
+import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerWithPriorityArrayProbe, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
 export { bacnetPointManagerColumnIds };
 const $ = (id) => document.getElementById(id);
 const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
@@ -941,15 +941,9 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
     const priorityRecord=state.bacnetPriorityArrayResults.get(bacnetLearnBranchKey(
       managerNode,{object_type:point.object_type,object_instance:point.object_instance}
     ));
-    const priorityProbe=priorityRecord?.result?.worker?.result;
-    // A successful ReadProperty(Priority_Array[0]) proves the array exists,
-    // so Niagara disables this writable value point. A failed/unavailable
-    // probe is NOT proof that the array is absent; keep the point read-only.
-    const projectedPoint=priorityProbe?.supported===true
-      && Number(priorityProbe.object_type)===Number(point.object_type)
-      && Number(priorityProbe.object_instance)===Number(point.object_instance)
-        ? {...point,priority_array_checked:true,priority_array_used:true}
-        : point;
+    const projectedPoint=bacnetPointManagerWithPriorityArrayProbe(
+      point,priorityRecord?.result?.worker?.result
+    );
     const cells=bacnetPointManagerRow(projectedPoint,sample);
     const row=document.createElement("tr");
     const icon=document.createElement("td");icon.textContent="●";icon.title="BACnet Station point";row.append(icon);
