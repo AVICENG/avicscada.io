@@ -146,7 +146,7 @@ pub struct BacnetServerRpcRequest {
     pub rpc_id: String,
     pub invoke_id: u8,
     pub transport: BacnetServerRpcTransport,
-    /// Canonical peer endpoint captured by C (`IPv4` or `mstp://network/mac`), never a principal.
+    /// Canonical peer endpoint captured by C (`IPv4`, `bip://network/IPv4:port`, or `mstp://network/mac`), never a principal.
     pub source: String,
     pub source_port: u16,
     pub station_generation: u64,
