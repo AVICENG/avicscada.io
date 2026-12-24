@@ -221,16 +221,67 @@ static int who_has_filter_by_name;
 static BACNET_OBJECT_ID who_has_expected_object;
 static char who_has_expected_name[256];
 
-static BACNET_ADDRESS cov_client_target;
-static uint8_t cov_client_invoke_id;
-static uint8_t cov_client_request_id;
-static uint32_t cov_client_device_instance;
-static uint32_t cov_client_timeout_ms;
-static uint64_t cov_client_started_ms;
-static char cov_client_operation[16];
-static int cov_client_state;
-static unsigned cov_client_error_class, cov_client_error_code;
-static unsigned cov_client_abort_reason, cov_client_reject_reason;
+#define MAX_COV_CLIENT_TRANSACTIONS 255u
+typedef struct {
+    int active;
+    BACNET_ADDRESS target;
+    uint8_t invoke_id;
+    uint8_t request_id;
+    uint32_t device_instance;
+    uint32_t timeout_ms;
+    uint64_t started_ms;
+    char operation[16];
+    int state;
+    unsigned error_class, error_code;
+    unsigned abort_reason, reject_reason;
+} cov_client_transaction_t;
+static cov_client_transaction_t cov_client_transactions[MAX_COV_CLIENT_TRANSACTIONS];
+
+static cov_client_transaction_t *cov_client_find_request(uint8_t request_id)
+{
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        cov_client_transaction_t *transaction = &cov_client_transactions[i];
+        if (transaction->active && transaction->request_id == request_id)
+            return transaction;
+    }
+    return NULL;
+}
+
+static cov_client_transaction_t *cov_client_find_invoke(
+    const BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    if (!source) return NULL;
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        cov_client_transaction_t *transaction = &cov_client_transactions[i];
+        if (transaction->active && transaction->state == 0 &&
+            transaction->invoke_id == invoke_id &&
+            address_match(&transaction->target, source))
+            return transaction;
+    }
+    return NULL;
+}
+
+static cov_client_transaction_t *cov_client_allocate(void)
+{
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        if (!cov_client_transactions[i].active) {
+            memset(&cov_client_transactions[i], 0,
+                sizeof(cov_client_transactions[i]));
+            cov_client_transactions[i].active = 1;
+            return &cov_client_transactions[i];
+        }
+    }
+    return NULL;
+}
+
+static void cov_client_release(cov_client_transaction_t *transaction)
+{
+    if (!transaction) return;
+    if (transaction->invoke_id != 0u &&
+        !tsm_invoke_id_free(transaction->invoke_id))
+        tsm_free_invoke_id(transaction->invoke_id);
+    memset(transaction, 0, sizeof(*transaction));
+}
 
 static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
     if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
@@ -761,11 +812,12 @@ static void error_handler(BACNET_ADDRESS *src, uint8_t invoke,
         write_error_code = (unsigned)e;
         write_state = -2;
     }
-    if (src && cov_client_state == 0 &&
-        address_match(&cov_client_target, src) && invoke == cov_client_invoke_id) {
-        cov_client_error_class = (unsigned)c;
-        cov_client_error_code = (unsigned)e;
-        cov_client_state = -2;
+    cov_client_transaction_t *cov_error =
+        cov_client_find_invoke(src, invoke);
+    if (cov_error) {
+        cov_error->error_class = (unsigned)c;
+        cov_error->error_code = (unsigned)e;
+        cov_error->state = -2;
     }
     avic_bacnet_cov_transport_failure(src, invoke, (uint8_t)e);
 }
@@ -792,10 +844,11 @@ static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
         write_abort_reason = reason;
         write_state = -3;
     }
-    if (src && cov_client_state == 0 &&
-        address_match(&cov_client_target, src) && invoke == cov_client_invoke_id) {
-        cov_client_abort_reason = reason;
-        cov_client_state = -3;
+    cov_client_transaction_t *cov_abort =
+        cov_client_find_invoke(src, invoke);
+    if (cov_abort) {
+        cov_abort->abort_reason = reason;
+        cov_abort->state = -3;
     }
     avic_bacnet_cov_transport_failure(src, invoke, reason);
 }
@@ -820,20 +873,19 @@ static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
         write_reject_reason = reason;
         write_state = -4;
     }
-    if (src && cov_client_state == 0 &&
-        address_match(&cov_client_target, src) && invoke == cov_client_invoke_id) {
-        cov_client_reject_reason = reason;
-        cov_client_state = -4;
+    cov_client_transaction_t *cov_reject =
+        cov_client_find_invoke(src, invoke);
+    if (cov_reject) {
+        cov_reject->reject_reason = reason;
+        cov_reject->state = -4;
     }
     avic_bacnet_cov_transport_failure(src, invoke, reason);
 }
 static void cov_client_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
 {
-    if (source && cov_client_state == 0 &&
-        address_match(&cov_client_target, source) &&
-        invoke_id == cov_client_invoke_id) {
-        cov_client_state = 1;
-    }
+    cov_client_transaction_t *transaction =
+        cov_client_find_invoke(source, invoke_id);
+    if (transaction) transaction->state = 1;
 }
 
 static void write_property_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
@@ -1006,18 +1058,8 @@ static int start_stack(worker_t *w) {
 static void stop_stack(worker_t *w) {
     active_cov_worker = NULL;
     active_cov_source_valid = 0;
-    if (cov_client_invoke_id != 0u &&
-        !tsm_invoke_id_free(cov_client_invoke_id)) {
-        tsm_free_invoke_id(cov_client_invoke_id);
-    }
-    cov_client_invoke_id = 0u;
-    cov_client_request_id = 0u;
-    cov_client_device_instance = 0u;
-    cov_client_timeout_ms = 0u;
-    cov_client_started_ms = 0u;
-    cov_client_state = 0;
-    memset(cov_client_operation, 0, sizeof(cov_client_operation));
-    memset(&cov_client_target, 0, sizeof(cov_client_target));
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i)
+        cov_client_release(&cov_client_transactions[i]);
     avic_bacnet_server_file_service_set_publisher(NULL);
     avic_bacnet_server_cov_service_set_publisher(NULL);
     avic_bacnet_server_device_service_set_publisher(NULL);
@@ -2273,27 +2315,21 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
         }
         uint64_t delta_ms = now_ms - previous_ms;
         tsm_timer_milliseconds((uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
-        if (cov_client_invoke_id != 0u && cov_client_state == 0) {
-            if (now_ms < cov_client_started_ms ||
-                now_ms - cov_client_started_ms >= cov_client_timeout_ms ||
-                tsm_invoke_id_failed(cov_client_invoke_id)) {
-                cov_client_state = -5;
+        for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+            cov_client_transaction_t *transaction = &cov_client_transactions[i];
+            if (!transaction->active) continue;
+            if (transaction->state == 0 &&
+                (now_ms < transaction->started_ms ||
+                 now_ms - transaction->started_ms >= transaction->timeout_ms ||
+                 tsm_invoke_id_failed(transaction->invoke_id))) {
+                transaction->state = -5;
             }
-        }
-        if (cov_client_invoke_id != 0u && cov_client_state != 0 &&
-            now_ms >= cov_client_started_ms &&
-            now_ms - cov_client_started_ms >=
-                (uint64_t)cov_client_timeout_ms + COV_RESULT_RETENTION_MS) {
-            if (!tsm_invoke_id_free(cov_client_invoke_id))
-                tsm_free_invoke_id(cov_client_invoke_id);
-            cov_client_invoke_id = 0u;
-            cov_client_request_id = 0u;
-            cov_client_device_instance = 0u;
-            cov_client_timeout_ms = 0u;
-            cov_client_started_ms = 0u;
-            cov_client_state = 0;
-            memset(cov_client_operation, 0, sizeof(cov_client_operation));
-            memset(&cov_client_target, 0, sizeof(cov_client_target));
+            if (transaction->state != 0 &&
+                now_ms >= transaction->started_ms &&
+                now_ms - transaction->started_ms >=
+                    (uint64_t)transaction->timeout_ms + COV_RESULT_RETENTION_MS) {
+                cov_client_release(transaction);
+            }
         }
         avic_bacnet_cov_transport_tick();
         maintenance_ms += delta_ms;
@@ -5539,18 +5575,15 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
     const discovery_entry_t *entry = NULL;
     BACNET_ADDRESS target = {0};
     BACNET_SUBSCRIBE_COV_DATA subscription = {0};
+    cov_client_transaction_t *transaction = NULL;
     uint8_t invoke_id = 0u;
     uint64_t start_ms = 0u;
     int is_unsubscribe = operation && strcmp(operation, "unsubscribe") == 0;
 
-    if (cov_client_invoke_id != 0u) {
-        *kind = "cov_subscription_error";
-        return error_payload("COV_OPERATION_PENDING",
-            "A COV request is already awaiting its BACnet service result");
-    }
     if (!valid_cov_subscription_keys(payload) ||
         !intval(payload, "request_id", &request_id) ||
         request_id < 1 || request_id > UINT8_MAX ||
+        cov_client_find_request((uint8_t)request_id) != NULL ||
         !operation ||
         (strcmp(operation, "subscribe") != 0 &&
          strcmp(operation, "renew") != 0 &&
@@ -5634,29 +5667,32 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
             array_json ? (BACNET_ARRAY_INDEX)array_value : BACNET_ARRAY_ALL;
     }
 
-    cov_client_target = target;
-    cov_client_state = 0;
-    cov_client_error_class = cov_client_error_code = 0u;
-    cov_client_abort_reason = cov_client_reject_reason = 0u;
+    transaction = cov_client_allocate();
+    if (!transaction) {
+        *kind = "cov_subscription_error";
+        return error_payload("COV_CAPACITY",
+            "All bounded COV client transaction slots are in use");
+    }
+    transaction->target = target;
+    transaction->request_id = (uint8_t)request_id;
+    transaction->device_instance = (uint32_t)device_value;
+    transaction->timeout_ms = (uint32_t)timeout_value;
+    (void)snprintf(transaction->operation, sizeof(transaction->operation), "%s", operation);
     invoke_id = Send_COV_Subscribe_Address(
         &target,
         (uint16_t)(entry->max_apdu ? entry->max_apdu : MAX_APDU),
         &subscription);
     if (!invoke_id) {
-        memset(&cov_client_target, 0, sizeof(cov_client_target));
+        cov_client_release(transaction);
         *kind = "cov_subscription_error";
         return error_payload("COV_TSM_UNAVAILABLE",
             "BACnet Stack could not allocate or send a COV transaction");
     }
     if (!monotonic_milliseconds(&start_ms)) {
-        cov_client_state = -6;
+        transaction->state = -6;
     }
-    cov_client_invoke_id = invoke_id;
-    cov_client_request_id = (uint8_t)request_id;
-    cov_client_device_instance = (uint32_t)device_value;
-    cov_client_timeout_ms = (uint32_t)timeout_value;
-    cov_client_started_ms = start_ms;
-    (void)snprintf(cov_client_operation, sizeof(cov_client_operation), "%s", operation);
+    transaction->invoke_id = invoke_id;
+    transaction->started_ms = start_ms;
 
     *kind = "cov_subscription_pending";
     return json_pack("{s:i,s:i,s:s,s:i,s:s}",
@@ -5677,79 +5713,70 @@ static json_t *do_cov_subscription_status(json_t *payload, const char **kind)
 {
     json_int_t request_id;
     json_t *result = NULL;
+    cov_client_transaction_t *transaction = NULL;
     int state;
 
     if (!valid_cov_subscription_status_keys(payload) ||
         !intval(payload, "request_id", &request_id) ||
         request_id < 1 || request_id > UINT8_MAX ||
-        cov_client_invoke_id == 0u ||
-        (uint8_t)request_id != cov_client_request_id) {
+        (transaction = cov_client_find_request((uint8_t)request_id)) == NULL) {
         *kind = "cov_subscription_error";
         return error_payload("COV_REQUEST_NOT_FOUND",
             "No pending COV operation matches this Station request ID");
     }
 
-    state = cov_client_state;
+    state = transaction->state;
     *kind = "cov_subscription_status_result";
     if (state == 0) {
         return json_pack("{s:i,s:i,s:s}",
-            "request_id", (int)cov_client_request_id,
-            "bacnet_invoke_id", (int)cov_client_invoke_id,
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
             "state", "pending");
     }
     if (state == 1) {
         result = json_pack("{s:i,s:i,s:s,s:s,s:i}",
-            "request_id", (int)cov_client_request_id,
-            "bacnet_invoke_id", (int)cov_client_invoke_id,
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
             "state", "acknowledged",
-            "operation", cov_client_operation,
-            "device_instance", (int)cov_client_device_instance);
+            "operation", transaction->operation,
+            "device_instance", (int)transaction->device_instance);
     } else if (state == -2) {
         result = json_pack("{s:i,s:i,s:s,s:s,s:i,s:i}",
-            "request_id", (int)cov_client_request_id,
-            "bacnet_invoke_id", (int)cov_client_invoke_id,
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
             "state", "failed",
             "code", "BACNET_ERROR",
-            "error_class", (int)cov_client_error_class,
-            "error_code", (int)cov_client_error_code);
+            "error_class", (int)transaction->error_class,
+            "error_code", (int)transaction->error_code);
     } else if (state == -3) {
         result = json_pack("{s:i,s:i,s:s,s:s,s:i}",
-            "request_id", (int)cov_client_request_id,
-            "bacnet_invoke_id", (int)cov_client_invoke_id,
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
             "state", "failed",
             "code", "BACNET_ABORT",
-            "abort_reason", (int)cov_client_abort_reason);
+            "abort_reason", (int)transaction->abort_reason);
     } else if (state == -4) {
         result = json_pack("{s:i,s:i,s:s,s:s,s:i}",
-            "request_id", (int)cov_client_request_id,
-            "bacnet_invoke_id", (int)cov_client_invoke_id,
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
             "state", "failed",
             "code", "BACNET_REJECT",
-            "reject_reason", (int)cov_client_reject_reason);
+            "reject_reason", (int)transaction->reject_reason);
     } else if (state == -5) {
         result = json_pack("{s:i,s:i,s:s,s:s}",
-            "request_id", (int)cov_client_request_id,
-            "bacnet_invoke_id", (int)cov_client_invoke_id,
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
             "state", "failed",
             "code", "BACNET_TIMEOUT");
     } else {
         result = json_pack("{s:i,s:i,s:s,s:s}",
-            "request_id", (int)cov_client_request_id,
-            "bacnet_invoke_id", (int)cov_client_invoke_id,
+            "request_id", (int)transaction->request_id,
+            "bacnet_invoke_id", (int)transaction->invoke_id,
             "state", "failed",
             "code", "COV_TRANSACTION_FAILED");
     }
 
-    if (cov_client_invoke_id && !tsm_invoke_id_free(cov_client_invoke_id))
-        tsm_free_invoke_id(cov_client_invoke_id);
-    cov_client_invoke_id = 0u;
-    cov_client_request_id = 0u;
-    cov_client_device_instance = 0u;
-    cov_client_timeout_ms = 0u;
-    cov_client_started_ms = 0u;
-    cov_client_state = 0;
-    memset(cov_client_operation, 0, sizeof(cov_client_operation));
-    memset(&cov_client_target, 0, sizeof(cov_client_target));
+    cov_client_release(transaction);
     return result;
 }
 
