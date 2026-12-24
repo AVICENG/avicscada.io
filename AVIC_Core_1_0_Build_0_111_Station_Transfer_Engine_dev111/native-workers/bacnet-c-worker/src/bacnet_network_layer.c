@@ -347,7 +347,7 @@ static avic_bacnet_network_result forward_one(
     int header_length;
     size_t total_length;
 
-    if (received_npdu_data->hop_count <= 1u)
+    if (received_npdu_data->hop_count == 0u)
         return AVIC_BACNET_NETWORK_HOP_LIMIT;
     outgoing_data.hop_count = (uint8_t)(received_npdu_data->hop_count - 1u);
     source = *routed_source;
@@ -489,7 +489,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
         if (!layer->deliver(layer->deliver_context, &local_source,
                 npdu, npdu_length))
             return AVIC_BACNET_NETWORK_DELIVERY_FAILED;
-        if (npdu_data.hop_count <= 1u)
+        if (npdu_data.hop_count == 0u)
             return AVIC_BACNET_NETWORK_OK;
         for (size_t i = 0u; i < layer->port_count; ++i) {
             avic_bacnet_network_port *egress = &layer->ports[i];
