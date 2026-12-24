@@ -5819,8 +5819,9 @@ fn run_bacnet_point_worker_command(
         }
         "cov_subscription_pending" => {
             let request_id = expected_cov_request_id.ok_or("bacnet_cov_expectation_missing")?;
-            let (operation, device_instance) =
-                expected_cov_start.as_ref().ok_or("bacnet_cov_expectation_missing")?;
+            let (operation, device_instance) = expected_cov_start
+                .as_ref()
+                .ok_or("bacnet_cov_expectation_missing")?;
             if payload.as_object().is_none_or(|fields| fields.len() != 5)
                 || payload.get("request_id").and_then(Value::as_u64) != Some(request_id)
                 || payload.get("operation").and_then(Value::as_str) != Some(operation.as_str())
@@ -5843,13 +5844,19 @@ fn run_bacnet_point_worker_command(
                     .and_then(Value::as_u64)
                     .is_none_or(|invoke_id| !(1..=u64::from(u8::MAX)).contains(&invoke_id))
                 || !matches!(state, Some("pending" | "acknowledged" | "failed"))
-                || (state == Some("pending") && payload.as_object().is_none_or(|fields| fields.len() != 3))
+                || (state == Some("pending")
+                    && payload.as_object().is_none_or(|fields| fields.len() != 3))
                 || (state == Some("acknowledged")
                     && (payload.as_object().is_none_or(|fields| fields.len() != 5)
                         || payload.get("operation").and_then(Value::as_str).is_none()
-                        || payload.get("device_instance").and_then(Value::as_u64).is_none()))
+                        || payload
+                            .get("device_instance")
+                            .and_then(Value::as_u64)
+                            .is_none()))
                 || (state == Some("failed")
-                    && (payload.as_object().is_none_or(|fields| !(4..=6).contains(&fields.len()))
+                    && (payload
+                        .as_object()
+                        .is_none_or(|fields| !(4..=6).contains(&fields.len()))
                         || payload.get("code").and_then(Value::as_str).is_none()))
             {
                 return Err("bacnet_cov_subscription_status_invalid");
@@ -7427,17 +7434,27 @@ impl HostControlRequest {
                     ]
                     .iter()
                     .all(|key| payload.contains_key(*key))
-                    && payload.keys().all(|key| matches!(
-                        key.as_str(),
-                        "installation_id" | "project_id" | "station_id"
-                            | "driver_instance_id" | "session_token" | "request_id"
-                    )) =>
+                    && payload.keys().all(|key| {
+                        matches!(
+                            key.as_str(),
+                            "installation_id"
+                                | "project_id"
+                                | "station_id"
+                                | "driver_instance_id"
+                                | "session_token"
+                                | "request_id"
+                        )
+                    }) =>
             {
                 let identifier = |key: &str| {
-                    payload.get(key).and_then(Value::as_str)
-                        .filter(|value| !value.trim().is_empty()
-                            && value.len() <= 128
-                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
@@ -7447,7 +7464,9 @@ impl HostControlRequest {
                 {
                     return Err(HostControlError::InvalidPayload);
                 }
-                let request_id = payload.get("request_id").and_then(Value::as_u64)
+                let request_id = payload
+                    .get("request_id")
+                    .and_then(Value::as_u64)
                     .filter(|value| (1..=u64::from(u8::MAX)).contains(value))
                     .ok_or(HostControlError::InvalidPayload)?;
                 HostControlOperation::BacnetCovSubscriptionStatus {
@@ -14543,10 +14562,7 @@ mod bacnet_cov_host_control_tests {
         let parsed = HostControlRequest::parse(&serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(matches!(
             parsed.operation,
-            HostControlOperation::BacnetCovSubscriptionStatus {
-                request_id: 17,
-                ..
-            }
+            HostControlOperation::BacnetCovSubscriptionStatus { request_id: 17, .. }
         ));
     }
 
