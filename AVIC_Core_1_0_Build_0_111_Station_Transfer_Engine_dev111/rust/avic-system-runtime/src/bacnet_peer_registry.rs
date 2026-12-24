@@ -689,6 +689,23 @@ mod tests {
     }
 
     #[test]
+    fn allows_write_only_when_peer_grant_is_bound_to_the_lease_principal() {
+        let mut configured = grant();
+        configured.principal_id = "integration-admin".into();
+        configured.allowed_services = vec![BacnetServerRpcService::WriteProperty];
+        let registry = BacnetPeerRegistry::from_grants(vec![configured]).unwrap();
+        let mut write = request();
+        write.service = BacnetServerRpcService::WriteProperty;
+        let principal = registry
+            .resolve_principal(&write, "station-a", 7, 3, 100)
+            .unwrap();
+        assert_eq!(principal.principal_id, "integration-admin");
+        assert!(registry
+            .authorize_request(&principal, &write, Some((0, 1)), 100)
+            .is_ok());
+    }
+
+    #[test]
     fn extracts_every_object_from_rpm_and_wpm_payloads() {
         let mut rpm = request();
         rpm.service = BacnetServerRpcService::ReadPropertyMultiple;
