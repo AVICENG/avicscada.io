@@ -35,7 +35,7 @@ avic_bacnet_ports_status avic_bacnet_network_ports_add(
     avic_bacnet_network_port *entry;
     if (ports == NULL || !valid_port_id(port_id) || enabled > 1u)
         return AVIC_BACNET_PORTS_INVALID_ARGUMENT;
-    if (network_number > AVIC_BACNET_MAX_NETWORK_NUMBER)
+    if (network_number == 0u || network_number > AVIC_BACNET_MAX_NETWORK_NUMBER)
         return AVIC_BACNET_PORTS_INVALID_NETWORK_NUMBER;
     if (transport == AVIC_BACNET_PORT_MSTP) {
         if (inherited_serial_handle < 0)
@@ -118,10 +118,10 @@ avic_bacnet_ports_status avic_bacnet_network_ports_validate_ip_runtime(
         const avic_bacnet_network_port *port = &ports->items[i];
         if (port->enabled == 0u) continue;
         ++enabled;
-        /* dlenv_init() starts one BACnet/IP datalink on local network 0.
-         * It does not instantiate Niagara's shared multi-port NetworkLayer. */
+        /* dlenv_init() starts one BACnet/IP datalink only. Niagara requires
+         * a positive, unique network number for every enabled BNetworkPort. */
         if (port->transport != AVIC_BACNET_PORT_IP ||
-            port->network_number != 0u) {
+            port->network_number == 0u) {
             return AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY;
         }
     }
