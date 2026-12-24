@@ -91,6 +91,7 @@ extern void datalink_set_send_callback(
 /* Niagara BBacnetNetworkLayer defaults routerEntryLifetime to one day;
  * its getter clamps configured values to at least five minutes. */
 #define AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS (24u * 60u * 60u * 1000u)
+#define AVIC_BACNET_ROUTER_ENTRY_MIN_LIFETIME_MS (5u * 60u * 1000u)
 static int monotonic_milliseconds(uint64_t *value);
 
 /* Monotonic per-process sequence for independently completed BACnet readbacks.
@@ -146,6 +147,7 @@ typedef struct {
     avic_bacnet_telemetry_publisher *telemetry;
     char host[64];
     unsigned port, local_port, network_number, device_instance, timeout_ms;
+    uint64_t router_entry_lifetime_ms;
     avic_bacnet_network_ports network_ports;
     avic_bacnet_network_layer network_layer;
     avic_bacnet_network_link ip_network_link;
@@ -165,7 +167,9 @@ static int worker_age_router_table(worker_t *worker)
     avic_bacnet_network_layer_set_time(&worker->network_layer, now_ms);
     (void)avic_bacnet_network_layer_purge_expired(
         &worker->network_layer, now_ms,
-        AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
+        worker->router_entry_lifetime_ms != 0u ?
+            worker->router_entry_lifetime_ms :
+            AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
     return 1;
 }
 
@@ -686,7 +690,8 @@ static int object_has_only_keys(json_t *object,
 static int valid_bacnet_ip_config_keys(json_t *payload) {
     static const char *const allowed[] = {
         "protocol", "host", "port", "local_port", "network_number", "device_instance", "timeout_ms",
-        "data_plane", "point_bindings", "ports", "ip_port_id", "serial_port", "baud_rate",
+        "data_plane", "point_bindings", "ports", "ip_port_id",
+        "router_entry_lifetime_ms", "serial_port", "baud_rate",
         "node_role", "station_mac", "max_master", "max_info_frames",
         "data_bits", "stop_bits", "parity", "direction_control"
     };
@@ -6398,10 +6403,30 @@ static int process(worker_t *w,json_t *r) {
             const char *proto=strval(p,"protocol");const char *host=strval(p,"host");
             const char *ip_port_id=strval(p,"ip_port_id");
             json_int_t port,local_port,network_number,dev,to;
+            json_int_t configured_router_lifetime = 0;
+            json_t *router_lifetime_value =
+                json_object_get(p, "router_entry_lifetime_ms");
+            uint64_t router_lifetime_ms = AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS;
+            int router_lifetime_invalid = router_lifetime_value != NULL &&
+                (!json_is_integer(router_lifetime_value) ||
+                 (configured_router_lifetime =
+                    json_integer_value(router_lifetime_value)) < 0);
+            if (!router_lifetime_invalid && router_lifetime_value != NULL) {
+                router_lifetime_ms = (uint64_t)configured_router_lifetime;
+                /* Niagara BBacnetNetworkLayer clamps configured lifetimes
+                 * below five minutes instead of disabling route aging. */
+                if (router_lifetime_ms <
+                    AVIC_BACNET_ROUTER_ENTRY_MIN_LIFETIME_MS)
+                    router_lifetime_ms =
+                        AVIC_BACNET_ROUTER_ENTRY_MIN_LIFETIME_MS;
+            }
             int ip_port_id_invalid =
                 json_object_get(p, "ip_port_id") != NULL && ip_port_id == NULL;
             if (ip_port_id == NULL) ip_port_id = "ip/default";
-            if (ip_port_id_invalid) {
+            if (router_lifetime_invalid) {
+                out = error_payload("BACNET_ROUTER_LIFETIME_INVALID",
+                    "router_entry_lifetime_ms must be a non-negative integer");
+            } else if (ip_port_id_invalid) {
                 out = error_payload("BACNET_IP_PORT_ID_INVALID", "ip_port_id must be a string");
             } else if(!valid_bacnet_ip_config_keys(p)||
                !ip_port_id[0] || strlen(ip_port_id) > AVIC_BACNET_MAX_PORT_ID_BYTES ||
@@ -6446,8 +6471,12 @@ static int process(worker_t *w,json_t *r) {
                             out = error_payload("BACNET_MSTP_PORT_CONFIGURATION_INVALID",
                                 "Each MS/TP port requires a unique port_id/network_number and a Supervisor-inherited serial handle");
                         } else {
-                            strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->network_number=(unsigned)network_number;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
-                            out_kind="configured";out=json_pack("{s:b,s:s,s:b,s:i}",
+                            strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->network_number=(unsigned)network_number;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->router_entry_lifetime_ms=router_lifetime_ms;w->configured=1;
+                            out_kind="configured";out=json_pack("{s:b,s:s,s:b,s:i,s:I}",
+                                "configured",1,"protocol","bacnet-ip",
+                                "telemetry_enabled",telemetry_configured == 1,
+                                "registered_port_count",(json_int_t)w->network_ports.count,
+                                "router_entry_lifetime_ms",(json_int_t)w->router_entry_lifetime_ms);
                                 "configured",1,"protocol","bacnet-ip",
                                 "telemetry_enabled",telemetry_configured == 1,
                                 "registered_port_count",(json_int_t)w->network_ports.count);
@@ -6659,7 +6688,9 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
             avic_bacnet_network_layer_set_time(&w->network_layer, now_ms);
             (void)avic_bacnet_network_layer_purge_expired(
                 &w->network_layer, now_ms,
-                AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
+                w->router_entry_lifetime_ms != 0u ?
+                    w->router_entry_lifetime_ms :
+                    AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
             datalink_maintenance_timer(1u);
         }
         /* DCC duration is a Station-issued mirror and continues while the
