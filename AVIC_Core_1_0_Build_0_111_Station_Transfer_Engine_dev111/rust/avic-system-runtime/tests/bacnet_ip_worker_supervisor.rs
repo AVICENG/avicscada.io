@@ -614,7 +614,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
                     BacnetServerRpcService::ReadProperty
                         | BacnetServerRpcService::WriteProperty
                 )
-                || objects.as_slice() != [expected_object]
+                || objects.len() != 1 || objects.first() != Some(&expected_object)
             {
                 return Err("BACnet integration peer/object binding rejected".to_owned());
             }
