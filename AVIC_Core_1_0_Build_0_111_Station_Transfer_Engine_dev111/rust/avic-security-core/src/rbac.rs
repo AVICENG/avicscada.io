@@ -609,7 +609,17 @@ mod tests {
         let security_admin = Principal::from_roles_and_grants(
             "security-admin-1",
             ["avic_security_admin".to_owned()],
-            Vec::<Grant>::new(),
+            [
+                "bacnet.priority.delegate",
+                "bacnet.lease.manage",
+            ]
+            .into_iter()
+            .map(|permission_id| Grant {
+                permission_id: permission_id.to_owned(),
+                installation_id: Some("installation-1".to_owned()),
+                project_id: Some("project-A".to_owned()),
+                station_id: Some("station-A".to_owned()),
+            }),
         )
         .unwrap();
         let authorization = AuthorizationService;
