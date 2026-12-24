@@ -4578,7 +4578,21 @@ pub(crate) fn dispatch_bacnet_poll_list(
                 "items": rows
             })
         } else {
-            return Err("bacnet_poll_worker_batch_failed");
+            // A one-item PollList cannot be split any further. Niagara's
+            // adaptive path must finish that item with individual ReadProperty
+            // instead of requeueing the same impossible RPM request forever.
+            run_bacnet_poll_batch(
+                supervisor,
+                table,
+                &installation_id,
+                &project_id,
+                &station_id,
+                &driver_instance_id,
+                list.device_instance,
+                &items,
+                false,
+                capability.max_apdu,
+            )?
         }
     } else {
         first
