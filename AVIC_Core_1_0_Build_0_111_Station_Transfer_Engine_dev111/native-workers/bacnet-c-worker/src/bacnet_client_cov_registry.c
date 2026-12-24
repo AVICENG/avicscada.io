@@ -1,0 +1,158 @@
+#include "bacnet_client_cov_registry.h"
+
+#include <string.h>
+
+typedef struct {
+    int active;
+    BACNET_ADDRESS target;
+    uint32_t device_instance;
+    uint32_t process_identifier;
+    uint32_t object_type;
+    uint32_t object_instance;
+    uint32_t property_identifier;
+    uint32_t array_index;
+    int property_subscription;
+} cov_client_subscription_t;
+
+static cov_client_subscription_t subscriptions[AVIC_BACNET_COV_CLIENT_CAPACITY];
+
+static int same_address(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b)
+{
+    if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
+        a->mac_len > MAX_MAC_LEN || b->mac_len > MAX_MAC_LEN) return 0;
+    return a->net == b->net && a->len == b->len &&
+        a->mac_len == b->mac_len &&
+        memcmp(a->adr, b->adr, a->len) == 0 &&
+        memcmp(a->mac, b->mac, a->mac_len) == 0;
+}
+
+static int same_key(
+    const cov_client_subscription_t *subscription,
+    const BACNET_ADDRESS *target,
+    uint32_t device_instance,
+    uint32_t process_identifier,
+    uint32_t object_type,
+    uint32_t object_instance,
+    int property_subscription,
+    uint32_t property_identifier,
+    uint32_t array_index)
+{
+    if (!subscription || !subscription->active ||
+        !same_address(&subscription->target, target) ||
+        subscription->device_instance != device_instance ||
+        subscription->process_identifier != process_identifier ||
+        subscription->object_type != object_type ||
+        subscription->object_instance != object_instance ||
+        subscription->property_subscription != property_subscription)
+        return 0;
+    if (!property_subscription) return 1;
+    return subscription->property_identifier == property_identifier &&
+        subscription->array_index == array_index;
+}
+
+void avic_bacnet_cov_client_reset(void)
+{
+    memset(subscriptions, 0, sizeof(subscriptions));
+}
+
+int avic_bacnet_cov_client_apply(
+    const BACNET_ADDRESS *target,
+    uint32_t device_instance,
+    uint32_t process_identifier,
+    uint32_t object_type,
+    uint32_t object_instance,
+    int property_subscription,
+    uint32_t property_identifier,
+    uint32_t array_index,
+    int unsubscribe)
+{
+    cov_client_subscription_t *match = NULL;
+    cov_client_subscription_t *free_slot = NULL;
+    if (!target || device_instance > BACNET_MAX_INSTANCE ||
+        object_type >= MAX_BACNET_OBJECT_TYPE ||
+        object_instance > BACNET_MAX_INSTANCE ||
+        (property_subscription != 0 && property_subscription != 1))
+        return 0;
+
+    for (unsigned i = 0; i < AVIC_BACNET_COV_CLIENT_CAPACITY; ++i) {
+        cov_client_subscription_t *subscription = &subscriptions[i];
+        if (same_key(subscription, target, device_instance, process_identifier,
+                object_type, object_instance, property_subscription,
+                property_identifier, array_index)) {
+            match = subscription;
+            break;
+        }
+        if (!subscription->active && !free_slot) free_slot = subscription;
+    }
+
+    if (unsubscribe) {
+        if (match) memset(match, 0, sizeof(*match));
+        return 1;
+    }
+    if (!match) match = free_slot;
+    if (!match) return 0;
+
+    memset(match, 0, sizeof(*match));
+    match->active = 1;
+    match->target = *target;
+    match->device_instance = device_instance;
+    match->process_identifier = process_identifier;
+    match->object_type = object_type;
+    match->object_instance = object_instance;
+    match->property_identifier = property_identifier;
+    match->array_index = array_index;
+    match->property_subscription = property_subscription;
+    return 1;
+}
+
+int avic_bacnet_cov_client_notification_matches(
+    const BACNET_ADDRESS *source,
+    const BACNET_COV_DATA *notification)
+{
+    if (!source || !notification ||
+        notification->initiatingDeviceIdentifier > BACNET_MAX_INSTANCE ||
+        (uint32_t)notification->monitoredObjectIdentifier.type >= MAX_BACNET_OBJECT_TYPE ||
+        notification->monitoredObjectIdentifier.instance > BACNET_MAX_INSTANCE ||
+        !notification->listOfValues)
+        return 0;
+
+    const uint32_t device_instance = notification->initiatingDeviceIdentifier;
+    const uint32_t object_type = (uint32_t)notification->monitoredObjectIdentifier.type;
+    const uint32_t object_instance = notification->monitoredObjectIdentifier.instance;
+
+    for (unsigned i = 0; i < AVIC_BACNET_COV_CLIENT_CAPACITY; ++i) {
+        const cov_client_subscription_t *subscription = &subscriptions[i];
+        if (!subscription->active ||
+            !same_address(&subscription->target, source) ||
+            subscription->device_instance != device_instance ||
+            subscription->process_identifier != notification->subscriberProcessIdentifier ||
+            subscription->object_type != object_type ||
+            subscription->object_instance != object_instance)
+            continue;
+
+        int saw_allowed_property = 0;
+        for (const BACNET_PROPERTY_VALUE *property = notification->listOfValues;
+             property; property = property->next) {
+            const uint32_t property_id = (uint32_t)property->propertyIdentifier;
+            const uint32_t array_index = (uint32_t)property->propertyArrayIndex;
+            if (property_id == PROP_STATUS_FLAGS &&
+                property->propertyArrayIndex == BACNET_ARRAY_ALL) {
+                saw_allowed_property = 1;
+                continue;
+            }
+            if (subscription->property_subscription) {
+                if (property_id != subscription->property_identifier) return 0;
+                if (subscription->array_index != BACNET_ARRAY_ALL &&
+                    array_index != subscription->array_index) return 0;
+                saw_allowed_property = 1;
+                continue;
+            }
+            if (property_id != PROP_PRESENT_VALUE ||
+                property->propertyArrayIndex != BACNET_ARRAY_ALL)
+                return 0;
+            saw_allowed_property = 1;
+        }
+        if (saw_allowed_property) return 1;
+    }
+    return 0;
+}
