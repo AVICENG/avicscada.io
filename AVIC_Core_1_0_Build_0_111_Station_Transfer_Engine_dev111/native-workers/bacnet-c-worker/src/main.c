@@ -44,6 +44,20 @@
 #include "bacnet_rpm_plan.h"
 
 extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
+extern void datalink_set_send_callback(
+    int (*callback)(BACNET_ADDRESS *, BACNET_NPDU_DATA *, uint8_t *, unsigned));
+
+static int bacnet_station_network_send(
+    BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
+    uint8_t *apdu, unsigned apdu_length)
+{
+    if (active_network_worker == NULL || npdu_data == NULL)
+        return 0;
+    return avic_bacnet_network_layer_send(
+        &active_network_worker->network_layer,
+        destination, npdu_data, apdu, apdu_length);
+}
+
 #include "bacnet_object_type_metadata.h"
 #include "telemetry_publisher.h"
 #include "bacnet_server_file_service.h"
@@ -1369,9 +1383,11 @@ static int start_stack(worker_t *w) {
     }
     active_network_worker = w;
     active_cov_worker = w;
+    datalink_set_send_callback(bacnet_station_network_send);
     return 1;
 }
 static void stop_stack(worker_t *w) {
+    datalink_set_send_callback(NULL);
     active_cov_worker = NULL;
     active_network_worker = NULL;
     active_cov_source_valid = 0;
