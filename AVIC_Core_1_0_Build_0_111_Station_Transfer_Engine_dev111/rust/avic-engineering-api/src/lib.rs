@@ -28,7 +28,6 @@ use avic_engineering_core::{
     durable_project_store::DurableProjectStoreError,
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_file_resource::{StationFileResource, StationFileResourceStore},
-    station_file_resource::{StationFileResource, StationFileResourceStore},
     station_model::{
         bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetCalendarOrigin,
         BacnetProxyExt, BacnetSchedule, BacnetScheduleOrigin, BacnetScheduleValueKind,
@@ -87,7 +86,6 @@ const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
 const HISTORY_CONFIGURE_SCOPE: &str = "engineering.history.configure";
-const STATION_FILE_READ_SCOPE: &str = "station.file.read";
 const STATION_FILE_READ_SCOPE: &str = "station.file.read";
 const POINT_WRITE_SCOPE: &str = "point.write";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
@@ -285,11 +283,6 @@ impl EngineeringPrincipal {
             || principal.permissions.contains("*")
         {
             scopes.insert(HISTORY_CONFIGURE_SCOPE.to_owned());
-        }
-        if principal.permissions.contains("station.file.read")
-            || principal.permissions.contains("*")
-        {
-            scopes.insert(STATION_FILE_READ_SCOPE.to_owned());
         }
         if principal.permissions.contains(STATION_FILE_READ_SCOPE)
             || principal.permissions.contains("*")
