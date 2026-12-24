@@ -3483,6 +3483,7 @@ fn run_renew_bacnet_command_lease(
         .ok_or("bacnet_lease_not_found_or_fenced")?;
     if current.lease_id != lease_id
         || current.station_id != station_id
+        || current.principal_id != principal_id
         || !current.point_scope.contains(point_id)
     {
         return Err("bacnet_lease_not_found_or_fenced");
@@ -3532,6 +3533,7 @@ fn run_revoke_bacnet_command_lease(
         .ok_or("bacnet_lease_not_found_or_fenced")?;
     if current.lease_id != lease_id
         || current.station_id != station_id
+        || current.principal_id != principal_id
         || !current.point_scope.contains(point_id)
     {
         return Err("bacnet_lease_not_found_or_fenced");
