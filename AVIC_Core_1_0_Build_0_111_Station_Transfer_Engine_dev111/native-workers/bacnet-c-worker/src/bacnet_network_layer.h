@@ -58,6 +58,7 @@ typedef struct avic_bacnet_network_route {
 
 typedef struct avic_bacnet_network_discovery {
     uint16_t destination_network;
+    uint16_t exclude_network;
     uint64_t last_request_ms;
     unsigned used;
 } avic_bacnet_network_discovery;
