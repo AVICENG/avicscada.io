@@ -4750,12 +4750,55 @@ mod host_write_readback_tests {
                 instance: 17,
             })
             .unwrap();
-        assert_eq!(object.priority_array[3], BacnetServerValue::Null);
+        // Relinquishing physical ProxyExt priority 4 must not erase the
+        // independently owned exported Server object's priority-4 slot.
+        assert_eq!(object.priority_array[3], BacnetServerValue::Real(10.0));
         assert_eq!(object.priority_array[7], BacnetServerValue::Real(21.5));
         assert_eq!(object.present_value, BacnetServerValue::Real(21.5));
         assert_eq!(object.value_revision, 3);
         assert_eq!(events[0].resulting_value, BacnetServerValue::Real(21.5));
         assert_eq!(events[0].resulting_revision, 3);
+    }
+
+    #[test]
+    fn omitted_priority_keeps_server_slot_16_separate_from_proxy_priority() {
+        let mut candidate = test_device();
+        let mut event = test_event();
+        event.priority = BacnetPriority(16);
+        let mut events = vec![event];
+        let mut host_result = worker_result(
+            "bwp-0123456789abcdef0123456789abcdef",
+            8,
+            serde_json::json!({"value_type": "real", "value": 27.0}),
+            serde_json::json!({"value_type": "real", "value": 10.0}),
+        );
+        host_result["relinquished_priority"] = serde_json::json!(4);
+        host_result["relinquish_result"] = worker_result(
+            "bwp-relinquish-0123456789abcdef",
+            4,
+            serde_json::json!({"value_type": "null", "value": null}),
+            serde_json::json!({"value_type": "real", "value": 27.0}),
+        );
+
+        apply_host_bacnet_write_readback(
+            &mut candidate,
+            &mut events,
+            "bwp-0123456789abcdef0123456789abcdef",
+            8,
+            &host_result,
+        )
+        .unwrap();
+
+        let object = candidate
+            .export_table
+            .get(BacnetObjectId {
+                object_type: 1,
+                instance: 17,
+            })
+            .unwrap();
+        assert_eq!(object.priority_array[3], BacnetServerValue::Real(10.0));
+        assert_eq!(object.priority_array[7], BacnetServerValue::Real(21.5));
+        assert_eq!(object.priority_array[15], BacnetServerValue::Real(27.0));
     }
 
     #[test]
@@ -4809,6 +4852,7 @@ mod host_write_readback_tests {
             &mut candidate,
             &mut events,
             "bwp-0123456789abcdef0123456789abcdef",
+            8,
             &host_result,
         )
         .is_err());
