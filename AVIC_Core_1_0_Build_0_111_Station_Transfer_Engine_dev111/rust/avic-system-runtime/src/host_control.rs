@@ -11152,27 +11152,8 @@ impl HostControlRequest {
                                 deps.runtime_client.monotonic_now_ms()?,
                                 worker_epoch,
                             )?;
-                            let station_request_id = u64::from(station_request.request_id);
-                            let mut worker_payload = serde_json::json!({
-                                "request_id": station_request_id,
-                                "operation": operation,
-                                "device_instance": device_instance,
-                                "object_type": object_type,
-                                "object_instance": object_instance,
-                                "process_identifier": process_identifier,
-                                "confirmed": confirmed,
-                                "lifetime_seconds": lifetime_seconds,
-                                "timeout_ms": timeout_ms
-                            });
-                            if let Some(property_id) = property_id {
-                                worker_payload["property_id"] = Value::from(property_id);
-                            }
-                            if let Some(array_index) = array_index {
-                                worker_payload["array_index"] = Value::from(array_index);
-                            }
-                            if let Some(increment) = station_request.cov_increment {
-                                worker_payload["cov_increment"] = Value::from(f64::from(increment.value()));
-                            }
+                            let mut worker_payload = bacnet_cov_command_payload(&station_request);
+                            worker_payload["timeout_ms"] = Value::from(timeout_ms);
                             let result = run_bacnet_point_worker_command(
                                 supervisor,
                                 table,
