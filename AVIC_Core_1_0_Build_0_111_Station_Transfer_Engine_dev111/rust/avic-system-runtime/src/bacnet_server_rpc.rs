@@ -195,6 +195,9 @@ impl BacnetServerRpcRequest {
     /// MS/TP has no UDP port, so keep its canonical network/MAC key intact.
     pub fn peer_id(&self) -> String {
         match self.transport {
+            BacnetServerRpcTransport::BacnetIp if self.source_port == 0 => {
+                self.source.clone()
+            }
             BacnetServerRpcTransport::BacnetIp => {
                 format!("{}:{}", self.source, self.source_port)
             }
@@ -212,8 +215,9 @@ impl BacnetServerRpcRequest {
         let valid_source = self.source.len() <= BACNET_SERVER_RPC_MAX_SOURCE_BYTES
             && match self.transport {
                 BacnetServerRpcTransport::BacnetIp => {
-                    self.source_port != 0
-                        && self.source.parse::<std::net::IpAddr>().is_ok()
+                    (self.source_port != 0
+                        && self.source.parse::<std::net::IpAddr>().is_ok())
+                        || (self.source_port == 0 && valid_routed_ip_source(&self.source))
                 }
                 BacnetServerRpcTransport::BacnetMstp => {
                     self.source_port == 0 && valid_mstp_source(&self.source)
@@ -340,6 +344,28 @@ pub enum BacnetServerRpcError {
     StaleResponseFence,
 }
 
+fn valid_routed_ip_source(value: &str) -> bool {
+    let Some(endpoint) = value.strip_prefix("bip://") else {
+        return false;
+    };
+    let Some((network, peer)) = endpoint.split_once('/') else {
+        return false;
+    };
+    let Ok(network) = network.parse::<u16>() else {
+        return false;
+    };
+    let Some((address, port)) = peer.rsplit_once(':') else {
+        return false;
+    };
+    if address.parse::<std::net::Ipv4Addr>().is_err() {
+        return false;
+    }
+    let Ok(port) = port.parse::<u16>() else {
+        return false;
+    };
+    (1..=65_534).contains(&network) && port != 0
+}
+
 fn valid_mstp_source(value: &str) -> bool {
     let Some(endpoint) = value.strip_prefix("mstp://") else {
         return false;
@@ -400,6 +426,27 @@ mod tests {
         let decoded: BacnetServerRpcRequest =
             serde_json::from_slice(&serde_json::to_vec(&request).unwrap()).unwrap();
         assert_eq!(decoded, request);
+    }
+
+    #[test]
+    fn accepts_routed_bacnet_ip_source_with_network_and_embedded_udp_port() {
+        let mut request = request();
+        request.source = "bip://2001/192.0.2.10:47808".to_owned();
+        request.source_port = 0;
+        request.validate().unwrap();
+        assert_eq!(request.peer_id(), "bip://2001/192.0.2.10:47808");
+        for source in [
+            "bip://0/192.0.2.10:47808",
+            "bip://65535/192.0.2.10:47808",
+            "bip://2001/not-an-ip:47808",
+            "bip://2001/192.0.2.10:0",
+        ] {
+            request.source = source.to_owned();
+            assert_eq!(
+                request.validate(),
+                Err(BacnetServerRpcError::InvalidTransportSource)
+            );
+        }
     }
 
     #[test]
