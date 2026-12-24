@@ -567,7 +567,7 @@ fn build_linux_station_provisioning(
             })?;
         let station_file_resources =
             avic_engineering_core::station_file_resource::StationFileResourceStore::open(
-                state_dir.join("station-files"),
+                engineering_store_dir.join("station-files"),
             )
             .map_err(|error| {
                 io::Error::new(
