@@ -4,12 +4,12 @@
 
 #include <string.h>
 
-static avic_bacnet_network_port *find_port(
+static avic_bacnet_network_layer_port *find_port(
     avic_bacnet_network_layer *layer, uint16_t network_number)
 {
     if (layer == NULL) return NULL;
     for (size_t i = 0u; i < layer->port_count; ++i) {
-        avic_bacnet_network_port *port = &layer->ports[i];
+        avic_bacnet_network_layer_port *port = &layer->ports[i];
         if (port->network_number == network_number && port->enabled != 0u)
             return port;
     }
@@ -42,7 +42,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_port(
         if (layer->ports[i].network_number == network_number)
             return AVIC_BACNET_NETWORK_DUPLICATE_NETWORK;
     }
-    avic_bacnet_network_port *port = &layer->ports[layer->port_count++];
+    avic_bacnet_network_layer_port *port = &layer->ports[layer->port_count++];
     port->network_number = network_number;
     port->send = send;
     port->context = context;
@@ -58,7 +58,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
     if (layer == NULL || enabled > 1u)
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
     for (size_t i = 0u; i < layer->port_count; ++i) {
-        avic_bacnet_network_port *port = &layer->ports[i];
+        avic_bacnet_network_layer_port *port = &layer->ports[i];
         if (port->network_number == network_number) {
             port->enabled = enabled;
             if (enabled == 0u) {
@@ -210,7 +210,7 @@ static avic_bacnet_network_result reply_init_routing_table_ack(
     uint8_t response[8];
     BACNET_NPDU_DATA response_data;
     int header_length;
-    avic_bacnet_network_port *ingress;
+    avic_bacnet_network_layer_port *ingress;
     if (link_source->mac_len == 0u)
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
     ingress = find_port(layer, ingress_network);
@@ -257,7 +257,7 @@ static avic_bacnet_network_result reply_who_is_router(
         advertised[advertised_count++] = requested_network;
     } else {
         for (size_t i = 0u; i < layer->port_count; ++i) {
-            const avic_bacnet_network_port *port = &layer->ports[i];
+            const avic_bacnet_network_layer_port *port = &layer->ports[i];
             if (port->enabled == 0u || port->network_number == 0u ||
                 port->network_number == ingress_network)
                 continue;
@@ -289,7 +289,7 @@ static avic_bacnet_network_result reply_who_is_router(
         response[header_length + i * 2u + 1u] =
             (uint8_t)advertised[i];
     }
-    avic_bacnet_network_port *ingress = find_port(layer, ingress_network);
+    avic_bacnet_network_layer_port *ingress = find_port(layer, ingress_network);
     if (ingress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
     return ingress->send(ingress->context, link_source, response,
         (uint16_t)((size_t)header_length + advertised_count * 2u))
@@ -332,7 +332,7 @@ static void build_station_source(
 }
 
 static avic_bacnet_network_result forward_one(
-    avic_bacnet_network_port *egress,
+    avic_bacnet_network_layer_port *egress,
     const BACNET_ADDRESS *link_destination,
     const BACNET_ADDRESS *routed_source,
     const BACNET_NPDU_DATA *received_npdu_data,
@@ -492,7 +492,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
         if (npdu_data.hop_count == 0u)
             return AVIC_BACNET_NETWORK_OK;
         for (size_t i = 0u; i < layer->port_count; ++i) {
-            avic_bacnet_network_port *egress = &layer->ports[i];
+            avic_bacnet_network_layer_port *egress = &layer->ports[i];
             BACNET_ADDRESS broadcast;
             BACNET_ADDRESS global_destination;
             avic_bacnet_network_result send_result;
@@ -513,7 +513,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
         return AVIC_BACNET_NETWORK_OK;
     }
 
-    avic_bacnet_network_port *egress =
+    avic_bacnet_network_layer_port *egress =
         find_port(layer, destination.net);
     avic_bacnet_network_route *route = NULL;
     BACNET_ADDRESS link_destination;
