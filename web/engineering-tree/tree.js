@@ -938,7 +938,19 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
   }
   for(const point of points) {
     const sample=runtime?.points?.find(item=>item.point_id===point.point_id)?.value;
-    const cells=bacnetPointManagerRow(point,sample);
+    const priorityRecord=state.bacnetPriorityArrayResults.get(bacnetLearnBranchKey(
+      managerNode,{object_type:point.object_type,object_instance:point.object_instance}
+    ));
+    const priorityProbe=priorityRecord?.result?.worker?.result;
+    // A successful ReadProperty(Priority_Array[0]) proves the array exists,
+    // so Niagara disables this writable value point. A failed/unavailable
+    // probe is NOT proof that the array is absent; keep the point read-only.
+    const projectedPoint=priorityProbe?.supported===true
+      && Number(priorityProbe.object_type)===Number(point.object_type)
+      && Number(priorityProbe.object_instance)===Number(point.object_instance)
+        ? {...point,priority_array_checked:true,priority_array_used:true}
+        : point;
+    const cells=bacnetPointManagerRow(projectedPoint,sample);
     const row=document.createElement("tr");
     const icon=document.createElement("td");icon.textContent="●";icon.title="BACnet Station point";row.append(icon);
     for(const column of BACNET_POINT_MANAGER_COLUMNS) {
