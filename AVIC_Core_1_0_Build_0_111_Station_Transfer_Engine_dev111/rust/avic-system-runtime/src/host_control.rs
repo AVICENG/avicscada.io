@@ -10634,7 +10634,7 @@ impl HostControlRequest {
                                         u32::try_from(lifetime_seconds)
                                             .map_err(|_| "bacnet_cov_lifetime_invalid")?,
                                         deps.runtime_client.monotonic_now_ms()?,
-                                        binding.generation,
+                                        binding.epoch,
                                     )?;
                                     let station_request_id = u64::from(station_request.request_id);
                                     let mut worker_payload = serde_json::json!({
@@ -10676,7 +10676,7 @@ impl HostControlRequest {
                                             let station_failure = deps.runtime_client.fail_bacnet_client_cov(
                                                 station_request.request_id,
                                                 error,
-                                                binding.generation,
+                                                binding.epoch,
                                             );
                                             match (station_failure, audit("failed", "failed")) {
                                                 (Err(station_error), _) => Err(station_error),
@@ -10761,7 +10761,7 @@ impl HostControlRequest {
                                                 deps.runtime_client.acknowledge_bacnet_client_cov(
                                                     station_request_id,
                                                     deps.runtime_client.monotonic_now_ms()?,
-                                                    binding.generation,
+                                                    binding.epoch,
                                                 )
                                             } else {
                                                 let reason = value.get("result")
@@ -10769,7 +10769,7 @@ impl HostControlRequest {
                                                     .and_then(Value::as_str)
                                                     .unwrap_or("worker_cov_failed");
                                                 deps.runtime_client.fail_bacnet_client_cov(
-                                                    station_request_id, reason, binding.generation,
+                                                    station_request_id, reason, binding.epoch,
                                                 )
                                             };
                                             if let Err(error) = station_transition {
