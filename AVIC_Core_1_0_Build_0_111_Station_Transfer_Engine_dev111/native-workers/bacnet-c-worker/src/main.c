@@ -5404,6 +5404,11 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
             return error_payload("LOCAL_DEVICE_ID_CHANGE_FORBIDDEN",
                 "Device Manager cannot change the BACnet C Worker's own Device Instance");
         }
+        if (w && new_id == w->device_instance) {
+            *kind = "change_device_ids_error";
+            return error_payload("TARGET_DEVICE_INSTANCE_IS_LOCAL",
+                "Target Device Instance is already owned by the BACnet C Worker");
+        }
         if (old_id == new_id) {
             *kind = "change_device_ids_error";
             return error_payload("UNCHANGED_DEVICE_INSTANCE",
