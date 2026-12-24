@@ -385,6 +385,111 @@ function addBacnetWhoHasForm(node,host,note) {
   });
 }
 
+async function changeBacnetDeviceIdsFromManager(node,currentText,targetText,note) {
+  const match=(node.parent_id||"").match(
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+  );
+  if(!match || !node.node_id.endsWith("/manager/bacnet-device-manager")) {
+    throw new Error("Не удалось определить BACnetNetwork для Change Device ID.");
+  }
+  const projectId=state.projectId;
+  const [,appId,stationId,networkId,driverId]=match;
+  const detail=await getJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/networks/"+encodeURIComponent(networkId)
+      +"/drivers/"+encodeURIComponent(driverId)
+  );
+  if(detail.manifest?.protocol!=="bacnet" || detail.driver?.transport?.kind!=="ip") {
+    throw new Error("Change Device ID разрешён только для BACnet/IP Driver.");
+  }
+  const parseInstances=(text,label)=>{
+    const values=text.split(",").map(value=>value.trim()).filter(Boolean);
+    if(!values.length) throw new Error(label+": укажите хотя бы один Device Instance.");
+    const parsed=values.map(value=>{
+      if(!/^(?:0|[1-9]\d{0,6})$/.test(value)) throw new Error(label+": допустимы только целые Device Instance.");
+      const number=Number(value);
+      if(!Number.isSafeInteger(number)||number>4194302) throw new Error(label+": диапазон 0..4194302.");
+      return number;
+    });
+    if(new Set(parsed).size!==parsed.length) throw new Error(label+": повторяющиеся значения запрещены.");
+    return parsed;
+  };
+  const current_device_instances=parseInstances(currentText,"Текущие ID");
+  const new_device_instances=parseInstances(targetText,"Новые ID");
+  if(current_device_instances.length!==new_device_instances.length) {
+    throw new Error("Количество текущих и новых Device Instance должно совпадать.");
+  }
+  const mapping=current_device_instances.map((oldId,index)=>String(oldId)+" → "+String(new_device_instances[index])).join("\n");
+  if(!window.confirm(
+    "Изменить BACnet Device Instance на удалённых устройствах?\n\n"+mapping
+      +"\n\nОперация выполняет глобальный Who-Is, WriteProperty Object_Identifier и удалённый readback. "
+      +"Устройства должны поддерживать изменение Object_Identifier."
+  )) return;
+  const response=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/drivers/"+encodeURIComponent(driverId)+"/device-manager/change-device-ids",
+    {current_device_instances,new_device_instances}
+  );
+  if(state.projectId!==projectId) return;
+  if(response.station_configuration_committed!==true) {
+    throw new Error("Удалённый ответ получен, но Station configuration commit не подтверждён.");
+  }
+  note.textContent="Change Device ID завершён. Station Tree, ProxyExt и BACnet resource references обновлены.";
+  await openProject(projectId);
+  setStatus("BACnet Change Device ID committed · "+mapping.replace(/\n/g,"; "),true);
+}
+function addBacnetChangeDeviceIdForm(node,host,note) {
+  const title=document.createElement("h4");
+  title.textContent="Change Device ID · Niagara Device Manager";
+  host.append(title);
+  const form=document.createElement("form");
+  form.className="manager-command-form";
+  const makeField=(labelText,placeholder)=>{
+    const label=document.createElement("label");
+    label.className="manager-command-field";
+    const caption=document.createElement("span");
+    caption.textContent=labelText;
+    const input=document.createElement("input");
+    input.type="text";
+    input.placeholder=placeholder;
+    input.autocomplete="off";
+    label.append(caption,input);
+    form.append(label);
+    return input;
+  };
+  const current=makeField("Current Device Instance(s)","Например 1001,1002");
+  const targets=makeField("New Device Instance(s)","Например 2001,2002");
+  const submit=document.createElement("button");
+  submit.type="submit";
+  submit.className="discovery-action";
+  submit.textContent="Change Device ID";
+  form.append(submit);
+  const hint=document.createElement("p");
+  hint.className="notice";
+  hint.textContent="Требуется роль с bacnet.change_device_id. Все цели проверяются до записи; для каждого устройства обязателен ACK и readback.";
+  host.append(form,hint);
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    submit.disabled=true;
+    submit.textContent="Changing Device ID…";
+    try {
+      await changeBacnetDeviceIdsFromManager(node,current.value,targets.value,note);
+    } catch(error) {
+      if(!isAbortError(error)) {
+        note.textContent="Change Device ID не выполнен: "+error.message;
+        setStatus("BACnet Change Device ID: "+error.message);
+      }
+    } finally {
+      submit.disabled=false;
+      submit.textContent="Change Device ID";
+    }
+  });
+}
+
 async function discoverBacnetFromManager(node) {
   const networkNodeId=node.parent_id||"";
   const match=networkNodeId.match(/^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/);
@@ -1978,6 +2083,7 @@ function addBacnetManagerDetails(node,host) {
     });
     host.append(note,button);
     addBacnetWhoHasForm(node,host,note);
+    addBacnetChangeDeviceIdForm(node,host,note);
   } else if(node.node_id.endsWith("/manager/bacnet-point")) {
     note.textContent="Point Manager использует Rust Host Control → BACnet C Worker. Learn показывает Object_List, Object_Name и свойства Niagara; Discover выбранной точки использует RPM ALL с metadata fallback.";
     const button=document.createElement("button"); button.type="button";
