@@ -1418,4 +1418,91 @@ mod tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn atomic_write_retry_reconciles_station_resource_after_interrupted_projection_commit() {
+        let (descriptor, _snapshot, object, root) = fixture();
+        let resources_root = root.join("station-resources");
+        let resources =
+            avic_engineering_core::station_file_resource::StationFileResourceStore::open(
+                &resources_root,
+            )
+            .unwrap();
+        let resource = avic_engineering_core::station_file_resource::StationFileResource {
+            schema_version:
+                avic_engineering_core::station_file_resource::STATION_FILE_RESOURCE_SCHEMA_VERSION,
+            station_id: "station-atomic".into(),
+            station_generation: 9,
+            file_id: "backup/main".into(),
+            file_ord: "station:files/backup/main".into(),
+            name: "backup.bin".into(),
+            mime_type: "application/octet-stream".into(),
+            revision: 1,
+            read_only: false,
+            content: b"abcdef".to_vec(),
+        };
+        resources.create(&resource).unwrap();
+
+        let store = StationBacnetFileStore::open(&root).unwrap();
+        store
+            .provision_from_station_resource(&resources, descriptor.clone())
+            .unwrap();
+        let principal = BacnetWritePrincipal {
+            principal_id: "engineer-1".into(),
+            station_id: "station-atomic".into(),
+            expected_station_generation: 9,
+            lease_epoch: 17,
+        };
+        let plan = BacnetFileWritePlan::Stream {
+            binding: descriptor.file.clone(),
+            start_position: 2,
+            file_data: b"XYZ".to_vec(),
+            expected_content_revision: 1,
+        };
+        let candidate = BacnetFileWriteCommit {
+            descriptor: BacnetServerFileDescriptor {
+                file_size: 6,
+                content_revision: 2,
+                ..descriptor.clone()
+            },
+            snapshot: BacnetFileContentSnapshot {
+                binding: descriptor.file.clone(),
+                content_revision: 2,
+                stream_data: Some(b"abXYZf".to_vec()),
+                records: None,
+            },
+        };
+
+        // Simulate process interruption after the atomic BACnet envelope
+        // (including its audit entry) was committed, but before the canonical
+        // Station resource projection was advanced.
+        store
+            .commit_atomic_write(&principal, object, 1, &plan, candidate.clone())
+            .unwrap();
+        let canonical_before_retry =
+            resources.load("station-atomic", "backup/main", 9).unwrap();
+        assert_eq!(canonical_before_retry.revision, 1);
+        assert_eq!(canonical_before_retry.content, b"abcdef");
+
+        let recovered = store
+            .commit_atomic_write_with_station_resource(
+                &resources,
+                &principal,
+                object,
+                1,
+                &plan,
+                candidate,
+            )
+            .unwrap();
+
+        let canonical_after_retry =
+            resources.load("station-atomic", "backup/main", 9).unwrap();
+        assert_eq!(canonical_after_retry.revision, 2);
+        assert_eq!(canonical_after_retry.content, b"abXYZf");
+        assert_eq!(recovered.snapshot.content_revision, 2);
+        assert_eq!(recovered.snapshot.stream_data.as_deref(), Some(&b"abXYZf"[..]));
+        assert_eq!(store.audit_history(&descriptor.file).unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
 }
