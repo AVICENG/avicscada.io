@@ -145,6 +145,7 @@ struct PendingPointWriteCommit {
 
 struct HostBacnetServerWriteContinuation {
     pending: HostControlPendingRequest,
+    batch: bool,
     response: BacnetServerRpcResponse,
     failure_response: BacnetServerRpcResponse,
 }
@@ -156,21 +157,33 @@ impl BacnetServerRpcContinuation for HostBacnetServerWriteContinuation {
     ) -> Option<
         Result<BacnetServerRpcResponse, crate::station_control_service::StationDataPlaneError>,
     > {
-        match self.pending.try_wait_bacnet_point_write() {
-            Ok(None) => None,
-            Ok(Some(Ok(verified_host_result))) => {
-                let mut response = self.response.clone();
-                let BacnetServerRpcOutcome::Ack { encoded_value } = &mut response.outcome else {
-                    return Some(Ok(self.failure_response.clone()));
-                };
-                let Some(encoded_object) = encoded_value.as_object_mut() else {
-                    return Some(Ok(self.failure_response.clone()));
-                };
-                encoded_object.insert("host_result".to_owned(), verified_host_result);
-                Some(Ok(response))
+        let verified_host_result = if self.batch {
+            match self.pending.try_wait_bacnet_point_write_batch() {
+                Ok(None) => return None,
+                Ok(Some(mut results)) if results.len() == 1 => match results.remove(0) {
+                    Ok(value) => value,
+                    Err(_) => return Some(Ok(self.failure_response.clone())),
+                },
+                _ => return Some(Ok(self.failure_response.clone())),
             }
-            Ok(Some(Err(_))) | Err(_) => Some(Ok(self.failure_response.clone())),
-        }
+        } else {
+            match self.pending.try_wait_bacnet_point_write() {
+                Ok(None) => return None,
+                Ok(Some(Ok(value))) => value,
+                Ok(Some(Err(_))) | Err(_) => {
+                    return Some(Ok(self.failure_response.clone()));
+                }
+            }
+        };
+        let mut response = self.response.clone();
+        let BacnetServerRpcOutcome::Ack { encoded_value } = &mut response.outcome else {
+            return Some(Ok(self.failure_response.clone()));
+        };
+        let Some(encoded_object) = encoded_value.as_object_mut() else {
+            return Some(Ok(self.failure_response.clone()));
+        };
+        encoded_object.insert("host_result".to_owned(), verified_host_result);
+        Some(Ok(response))
     }
 }
 /// Must route every point write through LEASE -> ARB -> VALID, reserve the
@@ -1868,7 +1881,7 @@ impl BacnetServerRuntimeDispatcher {
         self.point_write_dispatcher = Some(Box::new(
             move |_runtime, _binding, _request, candidate, events, principal| {
                 if events.len() != 1 {
-                    return Err("bacnet_server_single_write_required".to_owned());
+                    return Err("bacnet_server_wpm_batch_not_supported".to_owned());
                 }
                 let mut slot = capture_target
                     .lock()
@@ -1896,10 +1909,26 @@ impl BacnetServerRuntimeDispatcher {
         else {
             return BacnetServerRpcDispatch::Complete(abort());
         };
+        // A one-element WPM is equivalent to one Present_Value write.
+        // Multi-element WPM remains fail-closed until Station can durably
+        // settle every Host result and per-item audit in one batch contract.
+        let batch = request.service == BacnetServerRpcService::WritePropertyMultiple;
+        let mut host_request_source = request.clone();
+        if batch {
+            let Some(writes) = request
+                .decoded_request
+                .get("writes")
+                .and_then(Value::as_array)
+                .filter(|writes| writes.len() == 1)
+            else {
+                return BacnetServerRpcDispatch::Complete(abort());
+            };
+            host_request_source.decoded_request = writes[0].clone();
+        }
         let Some(host_request) = host_bacnet_point_write_request(
             runtime,
             binding,
-            request,
+            &host_request_source,
             &principal,
             event,
             &command_id,
@@ -1944,7 +1973,12 @@ impl BacnetServerRuntimeDispatcher {
         let Some(encoded_ack) = bacnet_write_ack_value(&candidate, event) else {
             return BacnetServerRpcDispatch::Complete(abort());
         };
-        let pending = match client.submit_bacnet_point_write_for_principal(host_request) {
+        let pending = if batch {
+            client.submit_bacnet_point_write_batch_for_principal(vec![host_request])
+        } else {
+            client.submit_bacnet_point_write_for_principal(host_request)
+        };
+        let pending = match pending {
             Ok(pending) => pending,
             Err(_) => return BacnetServerRpcDispatch::Complete(abort()),
         };
@@ -1974,6 +2008,7 @@ impl BacnetServerRuntimeDispatcher {
         );
         BacnetServerRpcDispatch::Pending(Box::new(HostBacnetServerWriteContinuation {
             pending,
+            batch,
             response: success_response,
             failure_response: abort(),
         }))
@@ -3050,13 +3085,11 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             worker_epoch: request.worker_epoch,
             outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
         };
-        if request.service == BacnetServerRpcService::WritePropertyMultiple {
-            // WPM has no batch Host Control transaction yet. Never let it fall
-            // through to the synchronous model-only dispatcher: that path
-            // cannot prove controller readback for every linked ProxyExt.
-            return BacnetServerRpcDispatch::Complete(abort());
-        }
-        if request.service == BacnetServerRpcService::WriteProperty {
+        if matches!(
+            request.service,
+            BacnetServerRpcService::WriteProperty
+                | BacnetServerRpcService::WritePropertyMultiple
+        ) {
             let Some(authority) = authority else {
                 return BacnetServerRpcDispatch::Complete(abort());
             };
