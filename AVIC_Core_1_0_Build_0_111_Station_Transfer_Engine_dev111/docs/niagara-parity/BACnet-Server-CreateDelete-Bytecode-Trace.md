@@ -68,7 +68,7 @@ Built-in Deletors are registered for the same five types: Calendar (6), Event En
 - Rust lifecycle gates default to disabled. The Device Object is explicitly non-deletable.
 - Rust deletion routes to typed Calendar, EventEnrollment, NotificationClass, Schedule and TrendLog table operations, validates a cloned candidate model, then swaps the candidate atomically.
 - Object instance allocation reads the canonical `Object_List` projection and selects the lowest free instance of the requested type.
-- The current Rust lifecycle contract does **not** yet implement CreateObject's typed initial-property decoder, dynamic component creation/export, per-Creator allowed-property matrices, or the complete C APDU → authenticated Rust RPC → Station transaction → BACnet ACK path. Those capabilities must be implemented per Creator; do not enable the wire service by merely calling `resolve_creator`.
+- The Rust CreateObject path now decodes Calendar (6) `Object_Name`, `Description`, and `Date_List` (Date, DateRange, WeekNDay choices), plus NotificationClass (15) `Object_Name`, `Description`, `Priority`, and `Ack_Required`. The per-Creator property matrices are checked before decoding. EventEnrollment (9), Schedule (17), and TrendLog (20) still lack typed initial-value decoders. Dynamic component creation/export and the complete production C APDU → authenticated Rust RPC → Station transaction → BACnet ACK path remain incomplete. Do not enable the wire service by merely calling `resolve_creator`.
 - Point objects remain owned by Niagara-style Device/Point Manager workflows, not the built-in CreateObject Creator registry.
 
 ## Required AVIC transaction contract before enabling wire Create/Delete
