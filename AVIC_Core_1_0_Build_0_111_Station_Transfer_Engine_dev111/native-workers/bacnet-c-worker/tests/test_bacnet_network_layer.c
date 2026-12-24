@@ -1144,6 +1144,69 @@ static void test_unqualified_who_is_advertises_only_routes_off_ingress(void)
     assert(ingress.npdu_length == (uint16_t)(offset + 2));
 }
 
+static void test_transit_pending_npdu_replays_with_hop_decrement(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ingress, egress;
+    BACNET_ADDRESS device_source, router_source;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA network_data, decoded_data;
+    uint8_t packet[64];
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    int header_length, offset;
+
+    memset(&ingress, 0, sizeof(ingress));
+    memset(&egress, 0, sizeof(egress));
+    memset(&device_source, 0, sizeof(device_source));
+    memset(&router_source, 0, sizeof(router_source));
+    device_source.mac_len = 1u;
+    device_source.mac[0] = 0x04u;
+    router_source.mac_len = 1u;
+    router_source.mac[0] = 0x08u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ingress) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
+
+    uint16_t npdu_length = make_npdu(
+        packet, sizeof(packet), 300u, 0x09u, 8u, apdu, sizeof(apdu));
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &device_source, packet, npdu_length) ==
+        AVIC_BACNET_NETWORK_OK);
+    assert(layer.pending_count == 1u);
+    assert(ingress.sends == 1u && egress.sends == 1u); /* Who-Is */
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x01u;
+    packet[header_length + 1u] = 0x2cu;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 200u, &router_source, packet,
+        (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+
+    assert(layer.pending_count == 0u);
+    assert(egress.sends == 2u);
+    assert(egress.destination.mac_len == 1u);
+    assert(egress.destination.mac[0] == router_source.mac[0]);
+    offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == 300u);
+    assert(decoded_destination.len == 1u &&
+        decoded_destination.adr[0] == 0x09u);
+    assert(decoded_source.net == 100u);
+    assert(decoded_source.len == 1u &&
+        decoded_source.adr[0] == device_source.mac[0]);
+    assert(decoded_data.hop_count == 7u);
+    assert(egress.npdu_length - (uint16_t)offset == sizeof(apdu));
+    assert(memcmp(egress.npdu + offset, apdu, sizeof(apdu)) == 0);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -2224,6 +2287,7 @@ int main(void)
     test_router_status_list_validation_is_atomic();
     test_pending_npdu_retries_router_discovery_then_expires();
     test_transit_unknown_dnet_requests_router_discovery();
+    test_transit_pending_npdu_replays_with_hop_decrement();
     test_router_route_lifetime_refresh_and_expiry();
     test_explicit_route_withdrawal_restarts_pending_discovery();
     test_stopped_egress_restarts_pending_route_discovery();
