@@ -66,6 +66,31 @@ static void test_disabled_port_is_retained_but_not_scheduled(void)
     assert(avic_bacnet_network_ports_at(&ports, 1u) == NULL);
 }
 
+static void test_runtime_gate_rejects_registry_only_multiport_claims(void)
+{
+    avic_bacnet_network_ports ports;
+    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/default", 0,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+        AVIC_BACNET_PORTS_OK);
+
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/floor-1", 200,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+        AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
+
+    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/nonzero-network", 10,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+        AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
+
+    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
+        AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
+}
+
 static void test_capacity_is_bounded(void)
 {
     avic_bacnet_network_ports ports;
@@ -87,6 +112,7 @@ int main(void)
     test_transport_handle_contract_is_fail_closed();
     test_disabled_port_is_retained_but_not_scheduled();
     test_capacity_is_bounded();
+    test_runtime_gate_rejects_registry_only_multiport_claims();
     puts("BACnet Network port registry tests passed");
     return 0;
 }
