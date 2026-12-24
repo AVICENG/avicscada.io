@@ -126,6 +126,9 @@ type ContextualDurableWriteReplayLookup = Box<
 
 struct PendingPointWriteCommit {
     command_id: String,
+    /// Priority used against the physical controller ProxyExt. This can differ
+    /// from the inbound Server Priority_Array slot when the APDU omits priority.
+    host_priority: u8,
     request: BacnetServerRpcRequest,
     principal: BacnetWritePrincipal,
     candidate: BacnetServerDevice,
@@ -1542,6 +1545,9 @@ impl BacnetServerRuntimeDispatcher {
         ) else {
             return BacnetServerRpcDispatch::Complete(abort());
         };
+        let Ok(host_priority) = u8::try_from(host_request.priority) else {
+            return BacnetServerRpcDispatch::Complete(abort());
+        };
         let replay_result = match self.durable_point_write_replay_lookup.as_mut() {
             Some(lookup) => lookup(&command_id, request, &principal, event),
             None => return BacnetServerRpcDispatch::Complete(abort()),
@@ -1590,6 +1596,7 @@ impl BacnetServerRuntimeDispatcher {
             request.rpc_id.clone(),
             PendingPointWriteCommit {
                 command_id,
+                host_priority,
                 request: request.clone(),
                 principal,
                 candidate,
@@ -1646,7 +1653,7 @@ impl BacnetServerRuntimeDispatcher {
             u32,
             Option<u32>,
             avic_engineering_core::bacnet_server_contract::BacnetServerValue,
-            u8,
+            Option<u8>,
         )> = match service_request {
             BacnetServerServiceRequest::WriteProperty {
                 object,
@@ -1659,7 +1666,7 @@ impl BacnetServerRuntimeDispatcher {
                 property_id,
                 array_index,
                 value,
-                priority.unwrap_or(16),
+                priority,
             )],
             BacnetServerServiceRequest::WritePropertyMultiple { writes } => writes
                 .into_iter()
@@ -1669,15 +1676,17 @@ impl BacnetServerRuntimeDispatcher {
                         write.property_id,
                         write.array_index,
                         write.value,
-                        write.priority.unwrap_or(16),
+                        write.priority,
                     )
                 })
                 .collect(),
             _ => return Err("bacnet_command_authority_service_mismatch".to_owned()),
         };
 
-        for (object_id, property_id, array_index, value, priority) in writes {
-            if !(1..=16).contains(&priority) || array_index.is_some() {
+        for (object_id, property_id, array_index, value, requested_priority) in writes {
+            if requested_priority.is_some_and(|priority| !(1..=16).contains(&priority))
+                || array_index.is_some()
+            {
                 return Err("bacnet_command_authority_priority_or_array_denied".to_owned());
             }
             let exported = self
@@ -1700,6 +1709,14 @@ impl BacnetServerRuntimeDispatcher {
             // selects the physical BACnet device/object/property dispatched by
             // the Host point-write pipeline. Never compare the export object's
             // instance/type to the downstream controller address.
+            // If the APDU omitted priority, use the linked ProxyExt's configured
+            // write_priority for the physical command. The Server object's own
+            // Priority_Array still records BACnet's omitted-priority default 16.
+            let priority = effective_bacnet_proxy_write_priority(
+                requested_priority,
+                point.proxy.write_priority,
+            )
+            .ok_or_else(|| "bacnet_command_authority_priority_or_array_denied".to_owned())?;
             if property_id != 85
                 || point.station_id != runtime.station_id()
                 || point.generation != runtime.generation()
@@ -2716,6 +2733,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             &mut pending.candidate,
             &mut pending.events,
             &pending.command_id,
+            pending.host_priority,
             &host_result,
         )
         .is_err()
@@ -2923,6 +2941,7 @@ fn apply_host_bacnet_write_readback(
     candidate: &mut BacnetServerDevice,
     events: &mut [BacnetWriteAuditEvent],
     command_id: &str,
+    host_priority: u8,
     host_result: &Value,
 ) -> Result<(), String> {
     let event = events
@@ -2932,7 +2951,7 @@ fn apply_host_bacnet_write_readback(
     if write_payload.get("command_id").and_then(Value::as_str) != Some(command_id) {
         return Err("host_bacnet_write_command_id_mismatch".to_owned());
     }
-    validate_host_write_payload(write_payload, event, event.priority.0)?;
+    validate_host_write_payload(write_payload, event, host_priority)?;
     let priority_slot = parse_host_bacnet_server_value(
         write_payload
             .get("priority_slot")
@@ -2942,14 +2961,14 @@ fn apply_host_bacnet_write_readback(
         return Err("host_bacnet_priority_slot_does_not_match_request".to_owned());
     }
 
-    let (final_payload, relinquished_priority) = if let Some(previous_priority) = host_result
+    let final_payload = if let Some(previous_priority) = host_result
         .get("relinquished_priority")
         .and_then(Value::as_u64)
     {
         let previous_priority = u8::try_from(previous_priority)
             .ok()
             .filter(|priority| (1..=16).contains(priority))
-            .filter(|priority| *priority != event.priority.0)
+            .filter(|priority| *priority != host_priority)
             .ok_or_else(|| "host_bacnet_previous_priority_invalid".to_owned())?;
         let relinquish_wrapper = host_result
             .get("relinquish_result")
@@ -2964,9 +2983,9 @@ fn apply_host_bacnet_write_readback(
         if relinquished_slot != BacnetServerValue::Null {
             return Err("host_bacnet_previous_priority_not_relinquished".to_owned());
         }
-        (relinquish_payload, Some(previous_priority))
+        relinquish_payload
     } else {
-        (write_payload, None)
+        write_payload
     };
 
     let readback = parse_host_bacnet_server_value(
@@ -2981,10 +3000,11 @@ fn apply_host_bacnet_write_readback(
     if object.point.point_id != event.point_id {
         return Err("host_bacnet_export_point_binding_changed".to_owned());
     }
+    // This array belongs to the exported Server object and tracks the APDU's
+    // priority (including BACnet's default 16). The Host may separately
+    // relinquish a previous physical ProxyExt slot; that must not clear an
+    // unrelated inbound Server Priority_Array entry.
     object.priority_array[usize::from(event.priority.0 - 1)] = priority_slot;
-    if let Some(previous_priority) = relinquished_priority {
-        object.priority_array[usize::from(previous_priority - 1)] = BacnetServerValue::Null;
-    }
     if object.present_value != readback {
         object.value_revision = object
             .value_revision
@@ -3017,6 +3037,14 @@ fn bacnet_write_audit_ack_value(
             "active_priority": active_priority,
         }
     }))
+}
+
+fn effective_bacnet_proxy_write_priority(
+    requested_priority: Option<u8>,
+    proxy_default_priority: u8,
+) -> Option<u8> {
+    let priority = requested_priority.unwrap_or(proxy_default_priority);
+    (1..=16).contains(&priority).then_some(priority)
 }
 
 fn host_bacnet_point_write_request(
@@ -3092,6 +3120,16 @@ fn host_bacnet_point_write_request(
         return None;
     }
 
+    let explicit_priority = request
+        .decoded_request
+        .get("priority")
+        .and_then(Value::as_u64)
+        .map(u8::try_from)
+        .transpose()
+        .ok()?;
+    let host_priority =
+        effective_bacnet_proxy_write_priority(explicit_priority, point.proxy.write_priority)?;
+
     let value = match &event.requested_value {
         BacnetServerValue::Null => serde_json::json!({"kind": "null", "value": null}),
         BacnetServerValue::Real(value) if value.is_finite() => {
@@ -3121,9 +3159,9 @@ fn host_bacnet_point_write_request(
         property_id: u64::from(point.proxy.property_id),
         // The current Host point-write DTO supports Present_Value only.
         array_index: u64::from(u32::MAX),
-        // BACnet WriteProperty carries the active command priority. The
-        // ProxyExt write_priority is only the default when a client omits it.
-        priority: u64::from(event.priority.0),
+        // The Server Priority_Array slot and physical ProxyExt command slot
+        // are distinct when the APDU omits priority (server default 16).
+        priority: u64::from(host_priority),
         value,
         timeout_ms: u64::from(request.deadline_budget_ms).min(30_000),
     })
@@ -4670,6 +4708,14 @@ mod host_write_readback_tests {
     }
 
     #[test]
+    fn omitted_server_write_priority_uses_proxy_default_for_physical_command() {
+        assert_eq!(effective_bacnet_proxy_write_priority(None, 8), Some(8));
+        assert_eq!(effective_bacnet_proxy_write_priority(Some(5), 8), Some(5));
+        assert_eq!(effective_bacnet_proxy_write_priority(None, 0), None);
+        assert_eq!(effective_bacnet_proxy_write_priority(Some(17), 8), None);
+    }
+
+    #[test]
     fn host_readback_reconciles_priority_handoff_and_advances_cov_revision() {
         let mut candidate = test_device();
         let mut events = vec![test_event()];
@@ -4692,6 +4738,7 @@ mod host_write_readback_tests {
             &mut candidate,
             &mut events,
             "bwp-0123456789abcdef0123456789abcdef",
+            8,
             &host_result,
         )
         .unwrap();
@@ -4726,6 +4773,7 @@ mod host_write_readback_tests {
             &mut candidate,
             &mut events,
             "bwp-0123456789abcdef0123456789abcdef",
+            8,
             &host_result,
         )
         .unwrap();
