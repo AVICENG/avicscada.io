@@ -1999,19 +1999,9 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             {
                 return response(BacnetServerRpcOutcome::Reject { reason: 4 });
             }
-            if apdu_request.requested_instance.is_some_and(|instance| {
-                BacnetObjectId {
-                    object_type: apdu_request.object_type,
-                    instance,
-                }
-                .validate()
-                .is_err()
-            }) {
-                return response(BacnetServerRpcOutcome::Error {
-                    error_class: 1,
-                    error_code: 37,
-                });
-            }
+            // Instance range validation belongs to the typed Creator stage:
+            // Niagara resolves type/policy/Creator and checks duplicate IDs
+            // before createObject() enforces the maximum instance number.
             // Niagara BObjectHandler checks ObjectTypeList before the
             // createEnabled gate. Unknown standard object types therefore
             // remain Unsupported_Object_Type even while dynamic creation is
