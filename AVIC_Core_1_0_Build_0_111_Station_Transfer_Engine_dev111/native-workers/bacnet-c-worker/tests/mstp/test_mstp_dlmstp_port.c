@@ -214,15 +214,21 @@ int main(void)
             peer_address.mac[0] = (uint8_t)(config.station_mac + 1u);
             npdu_data.data_expecting_reply = false;
             npdu[0] = 0x01u;
-            if (avic_mstp_dlmstp_port_send(&session, 41u, &own_address,
-                                            &npdu_data, npdu, 1u) != 0 ||
-                avic_mstp_dlmstp_port_send(&session, 41u, &peer_address,
-                                            &npdu_data, npdu, 1u) != 1) {
-                (void)fprintf(stderr, "own-MAC rejection or unicast NPDU queueing failed\\n");
-                avic_mstp_dlmstp_port_stop(&session, 41u);
-                (void)close(slave);
-                (void)close(master);
-                return 1;
+            {
+                int own_result = avic_mstp_dlmstp_port_send(&session, 41u,
+                    &own_address, &npdu_data, npdu, 1u);
+                int peer_result = avic_mstp_dlmstp_port_send(&session, 41u,
+                    &peer_address, &npdu_data, npdu, 1u);
+                if (own_result != 0 || peer_result != 1) {
+                    (void)fprintf(stderr,
+                        "own-MAC/unicast queue failed: own=%d peer=%d queue_depth=%u queue_capacity=%u\\n",
+                        own_result, peer_result, session.user.PDU_Queue.depth,
+                        session.user.PDU_Queue.element_count);
+                    avic_mstp_dlmstp_port_stop(&session, 41u);
+                    (void)close(slave);
+                    (void)close(master);
+                    return 1;
+                }
             }
         }
         avic_mstp_dlmstp_port_stop(&session, 41u);
