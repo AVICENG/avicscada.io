@@ -210,6 +210,18 @@ impl CovRegistry {
         // Expire against the request's own fence so stale pending IDs are released;
         // fail() updates a snapshot only if it still carries that same fence.
         for (id, request_generation, request_epoch) in expired {
+            // A request from an older Station/worker fence can no longer complete.
+            // Retire its invoke ID at timeout, but do not mutate the newer snapshot.
+            let snapshot_is_current = self.pending.get(&id).is_some_and(|pending| {
+                self.subscriptions.get(&pending.key).is_some_and(|snapshot| {
+                    snapshot.station_generation == request_generation
+                        && snapshot.worker_epoch == request_epoch
+                })
+            });
+            if !snapshot_is_current {
+                self.pending.remove(&id);
+                continue;
+            }
             let _ = self.fail(id, "request_timeout", request_generation, request_epoch);
         }
         let due: Vec<CovKey> = self.subscriptions.values().filter(|s| s.state == CovState::Active
@@ -495,5 +507,21 @@ mod tests {
         let mut bad = key(); bad.array_index = Some(0);
         assert_eq!(r.subscribe(bad, true, 60, 0, 7, 3), Err(CovError::InvalidPropertyReference));
         assert_eq!(c.operation, CovOperation::Subscribe);
+    }
+    #[test]
+    fn expired_old_fence_retires_invoke_id_without_mutating_new_snapshot() {
+        let mut r = CovRegistry::default();
+        let command = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+        let snapshot = r.subscriptions.get_mut(&key()).unwrap();
+        snapshot.station_generation = 8;
+        snapshot.worker_epoch = 4;
+
+        r.tick(REQUEST_TIMEOUT_MS, 8, 4);
+
+        assert!(!r.pending.contains_key(&command.invoke_id));
+        let snapshot = r.snapshot(&key()).unwrap();
+        assert_eq!(snapshot.state, CovState::PendingSubscribe);
+        assert_eq!(snapshot.station_generation, 8);
+        assert_eq!(snapshot.worker_epoch, 4);
     }
 }
