@@ -83,4 +83,6 @@ bool avic_mstp_dlmstp_port_faulted(const avic_mstp_dlmstp_port *session);
 #ifdef __cplusplus
 }
 #endif
+void avic_mstp_dlmstp_port_cleanup(void);
+
 #endif
