@@ -698,12 +698,12 @@ impl StationRuntime {
     }
 
     /// Enumerate enabled transport ports belonging to one shared Network.
-    pub fn bacnet_network_port_dispatches(
-        &self,
-        network_id: &str,
+    pub fn bacnet_network_port_dispatches<'a>(
+        &'a self,
+        network_id: &'a str,
     ) -> impl Iterator<
-        Item = &avic_engineering_core::bacnet_port_contract::BacnetPortDispatch,
-    > {
+        Item = &'a avic_engineering_core::bacnet_port_contract::BacnetPortDispatch,
+    > + 'a {
         self.bacnet_port_dispatches
             .iter()
             .filter(move |((id, _), _)| id == network_id)
