@@ -5615,21 +5615,20 @@ static int bacnet_initiation_blocked(void)
 
 /* Device Manager TimeSynchronization is an explicit Supervisor command.
  * The worker never chooses the clock source or broadcast scope implicitly. */
-static int send_device_time_synchronization(const char *mode, const char *scope)
+static int send_device_time_synchronization(
+    worker_t *worker, const char *mode, const char *scope)
 {
     time_t now = time(NULL);
     struct tm broken_down;
     BACNET_DATE date = { 0 };
     BACNET_TIME time_value = { 0 };
     BACNET_ADDRESS destination = { 0 };
-    BACNET_ADDRESS local_address = { 0 };
     BACNET_NPDU_DATA npdu_data = { 0 };
-    uint8_t packet[MAX_NPDU];
-    int npdu_length;
+    uint8_t apdu[MAX_NPDU];
     int apdu_length;
     int sent;
 
-    if (now == (time_t)-1 || !mode || !scope ||
+    if (worker == NULL || now == (time_t)-1 || !mode || !scope ||
         (strcmp(mode, "local") != 0 && strcmp(mode, "utc") != 0) ||
         (strcmp(scope, "local_network_ports") != 0 &&
          strcmp(scope, "global_broadcast") != 0) ||
@@ -5680,27 +5679,25 @@ static int send_device_time_synchronization(const char *mode, const char *scope)
         destination.len = 0u;
     }
 
-    datalink_get_my_address(&local_address);
     npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
-    npdu_length = npdu_encode_pdu(
-        packet, &destination, &local_address, &npdu_data);
-    if (npdu_length <= 0 || (size_t)npdu_length >= sizeof(packet)) {
-        return 0;
-    }
     if (strcmp(mode, "utc") == 0) {
         apdu_length = timesync_utc_encode_apdu(
-            packet + npdu_length, &date, &time_value);
+            apdu, &date, &time_value);
     } else {
         apdu_length = timesync_encode_apdu(
-            packet + npdu_length, &date, &time_value);
+            apdu, &date, &time_value);
     }
-    if (apdu_length <= 0 ||
-        (size_t)npdu_length + (size_t)apdu_length > sizeof(packet)) {
+    if (apdu_length <= 0 || (size_t)apdu_length > sizeof(apdu))
         return 0;
+    if (strcmp(scope, "local_network_ports") == 0) {
+        sent = avic_bacnet_network_layer_send_local_broadcast_all_ports(
+            &worker->network_layer, &npdu_data, apdu,
+            (unsigned)apdu_length);
+    } else {
+        sent = avic_bacnet_network_layer_send(
+            &worker->network_layer, &destination, &npdu_data,
+            apdu, (unsigned)apdu_length);
     }
-    sent = datalink_send_pdu(
-        &destination, &npdu_data, packet,
-        (uint16_t)((size_t)npdu_length + (size_t)apdu_length));
     return sent > 0;
 }
 
@@ -6063,7 +6060,8 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
         "all_readbacks_verified", 1);
 }
 
-static json_t *do_time_synchronize(json_t *payload, const char **kind)
+static json_t *do_time_synchronize(
+    worker_t *worker, json_t *payload, const char **kind)
 {
     json_t *mode_value = json_object_get(payload, "mode");
     json_t *scope_value = json_object_get(payload, "scope");
@@ -6081,10 +6079,10 @@ static json_t *do_time_synchronize(json_t *payload, const char **kind)
         return error_payload("INVALID_TIME_SYNCHRONIZATION",
             "Expected exactly mode=local|utc and scope=local_network_ports|global_broadcast");
     }
-    if (!send_device_time_synchronization(mode, scope)) {
+    if (!send_device_time_synchronization(worker, mode, scope)) {
         *kind = "time_synchronize_error";
         return error_payload("TIME_SYNCHRONIZATION_SEND_FAILED",
-            "BACnet TimeSynchronization datalink send failed or the system clock is unavailable");
+            "BACnet Network Layer TimeSynchronization send failed or the system clock is unavailable");
     }
     *kind = "time_synchronized";
     return json_pack("{s:s,s:s}", "mode", mode, "scope", scope);
@@ -6523,7 +6521,7 @@ static int process(worker_t *w,json_t *r) {
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
-        else out=do_time_synchronize(p,&out_kind);
+        else out=do_time_synchronize(w,p,&out_kind);
     } else if(!strcmp(kind,"change_device_ids")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
