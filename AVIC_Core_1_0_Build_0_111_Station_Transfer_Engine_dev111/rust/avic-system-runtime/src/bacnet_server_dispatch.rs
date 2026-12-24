@@ -141,6 +141,9 @@ struct PendingPointWriteCommit {
     host_priorities: Vec<u8>,
     request: BacnetServerRpcRequest,
     principal: BacnetWritePrincipal,
+    /// Pre-dispatch projection used to discard candidate-only values for
+    /// failed and not-yet-executed WPM elements before durable commit.
+    original_device: BacnetServerDevice,
     candidate: BacnetServerDevice,
     events: Vec<BacnetWriteAuditEvent>,
 }
@@ -1877,6 +1880,7 @@ impl BacnetServerRuntimeDispatcher {
         // exported object, peer grant, typed WriteProperty and candidate model.
         // Intercept the final point-write callback so no synchronous Worker
         // call or premature durable commit can occur on the Station owner.
+        let original_device = self.device.clone();
         let captured = Arc::new(Mutex::new(None));
         let capture_target = Arc::clone(&captured);
         let previous_point_writer = self.point_write_dispatcher.take();
@@ -2015,6 +2019,7 @@ impl BacnetServerRuntimeDispatcher {
                 host_priorities,
                 request: request.clone(),
                 principal,
+                original_device,
                 candidate,
                 events,
             },
@@ -3169,6 +3174,29 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             || pending.host_priorities.len() != pending.events.len()
         {
             return abort();
+        }
+
+        // dispatch_server_service stages every WPM item into its candidate
+        // before the Host runs. Reset the point projection to its pre-request
+        // snapshot, then overlay only independently confirmed Host readbacks.
+        // This prevents a failed/later WPM element leaking into the Station
+        // projection when an earlier element has already succeeded.
+        for event in &pending.events {
+            let original = pending
+                .original_device
+                .export_table
+                .get(event.object)
+                .map_err(|_| ())
+                .ok();
+            let Some(original) = original else {
+                return abort();
+            };
+            let Ok(candidate) = pending.candidate.export_table.get_mut(event.object) else {
+                return abort();
+            };
+            candidate.present_value = original.present_value.clone();
+            candidate.priority_array = original.priority_array.clone();
+            candidate.value_revision = original.value_revision;
         }
 
         let mut successful_count = 0usize;
@@ -5649,6 +5677,7 @@ mod host_write_readback_tests {
                 host_priorities: vec![8],
                 request: request.clone(),
                 principal,
+                original_device: test_device(),
                 candidate: test_device(),
                 events: vec![test_event()],
             },
