@@ -240,12 +240,32 @@ static cov_client_transaction_t cov_client_transactions[MAX_COV_CLIENT_TRANSACTI
 
 static cov_client_transaction_t *cov_client_find_request(uint8_t request_id)
 {
+    /* A Station request ID may be reused as soon as Rust settles the prior
+     * operation. Prefer the new pending transaction over an older terminal
+     * record that is retained only to quarantine its BACnet invoke ID. */
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        cov_client_transaction_t *transaction = &cov_client_transactions[i];
+        if (transaction->active && transaction->request_id == request_id &&
+            transaction->state == 0)
+            return transaction;
+    }
     for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
         cov_client_transaction_t *transaction = &cov_client_transactions[i];
         if (transaction->active && transaction->request_id == request_id)
             return transaction;
     }
     return NULL;
+}
+
+static int cov_client_has_pending_request(uint8_t request_id)
+{
+    for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
+        const cov_client_transaction_t *transaction = &cov_client_transactions[i];
+        if (transaction->active && transaction->state == 0 &&
+            transaction->request_id == request_id)
+            return 1;
+    }
+    return 0;
 }
 
 static cov_client_transaction_t *cov_client_find_invoke(
@@ -5607,7 +5627,7 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
     if (!valid_cov_subscription_keys(payload) ||
         !intval(payload, "request_id", &request_id) ||
         request_id < 1 || request_id > UINT8_MAX ||
-        cov_client_find_request((uint8_t)request_id) != NULL ||
+        cov_client_has_pending_request((uint8_t)request_id) ||
         !operation ||
         (strcmp(operation, "subscribe") != 0 &&
          strcmp(operation, "renew") != 0 &&
