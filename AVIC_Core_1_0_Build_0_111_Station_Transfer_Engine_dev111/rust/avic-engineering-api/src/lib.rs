@@ -11173,10 +11173,10 @@ mod tests {
             bacnet_lease_session(&principal, "install-A", "project-A", "station-A").is_ok(),
             "lease authorization must use the exact persisted Station grant"
         );
-        assert_eq!(
+        assert!(matches!(
             bacnet_lease_session(&principal, "install-A", "project-A", "station-B"),
             Err(ApiError::Forbidden)
-        );
+        ));
         assert!(!principal.can_write_point_at("install-A", "project-A", "station-B"));
         assert!(!principal.can_write_point_at("install-B", "project-A", "station-A"));
     }
