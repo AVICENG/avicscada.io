@@ -950,6 +950,8 @@ static avic_bacnet_network_result reply_who_is_router(
     uint16_t payload_length)
 {
     uint16_t requested_network = 0u;
+    uint16_t reply_network = decoded_source != NULL &&
+        decoded_source->net != 0u ? decoded_source->net : ingress_network;
     uint16_t advertised[AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES];
     size_t advertised_count = 0u;
     uint8_t response[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
@@ -975,7 +977,7 @@ static avic_bacnet_network_result reply_who_is_router(
             find_port_any(layer, requested_network);
         if (direct != NULL) {
             if (direct->enabled == 0u ||
-                direct->network_number == ingress_network)
+                direct->network_number == reply_network)
                 return AVIC_BACNET_NETWORK_OK;
             advertised[advertised_count++] = requested_network;
         } else {
@@ -989,7 +991,7 @@ static avic_bacnet_network_result reply_who_is_router(
                 }
             }
             if (route != NULL) {
-                if (route->egress_network == ingress_network)
+                if (route->egress_network == reply_network)
                     return AVIC_BACNET_NETWORK_OK;
                 advertised[advertised_count++] = requested_network;
             } else {
@@ -1036,7 +1038,7 @@ static avic_bacnet_network_result reply_who_is_router(
         for (size_t i = 0u; i < layer->route_count; ++i) {
             const avic_bacnet_network_route *route = &layer->routes[i];
             if (route->enabled == 0u ||
-                route->egress_network == ingress_network ||
+                route->egress_network == reply_network ||
                 find_port(layer, route->egress_network) == NULL)
                 continue;
             if (advertised_count < AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES)
@@ -1060,10 +1062,11 @@ static avic_bacnet_network_result reply_who_is_router(
         response[header_length + i * 2u + 1u] =
             (uint8_t)advertised[i];
     }
-    avic_bacnet_network_layer_port *ingress = find_port(layer, ingress_network);
-    if (ingress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+    avic_bacnet_network_layer_port *reply_port =
+        find_port(layer, reply_network);
+    if (reply_port == NULL) return AVIC_BACNET_NETWORK_OK;
     memset(&broadcast, 0, sizeof(broadcast));
-    return ingress->send(ingress->context, &broadcast, response,
+    return reply_port->send(reply_port->context, &broadcast, response,
         (uint16_t)((size_t)header_length + advertised_count * 2u))
         ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
 }
