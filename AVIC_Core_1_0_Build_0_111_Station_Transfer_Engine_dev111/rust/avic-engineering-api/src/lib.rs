@@ -7785,7 +7785,8 @@ mod tests {
                                     bacnet_proxy: None,
                                 },
                             ],
-                            bacnet_schedules: vec![],
+                            interlocks: vec![],
+                            bacnet_schedules: vec![]
                             bacnet_calendars: vec![],
                             bacnet_notification_classes: vec![],
                             bacnet_event_enrollments: vec![],
@@ -9491,6 +9492,16 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let store = IdentityStore::open(directory.path().join("identity.json")).unwrap();
         store
+            .bootstrap_first_system_administrator(
+                "admin-1",
+                "admin.one",
+                "Administrator",
+                "CorrectHorseBattery9",
+                "install-A",
+                "2026-12-23T00:00:00Z",
+            )
+            .unwrap();
+        store
             .create_user(
                 "engineer-1",
                 "engineer.one",
@@ -9499,9 +9510,10 @@ mod tests {
                 "2026-12-23T00:00:00Z",
             )
             .unwrap();
+        let admin = store.principal_for_user("admin-1").unwrap();
 
         store
-            .assign_role(RoleAssignment {
+            .assign_role_authorized(&admin, RoleAssignment {
                 assignment_id: "project-viewer".into(),
                 user_id: "engineer-1".into(),
                 role_id: "viewer".into(),
@@ -9514,7 +9526,7 @@ mod tests {
             })
             .unwrap();
         store
-            .assign_role(RoleAssignment {
+            .assign_role_authorized(&admin, RoleAssignment {
                 assignment_id: "station-engineer".into(),
                 user_id: "engineer-1".into(),
                 role_id: "engineer".into(),
@@ -9526,6 +9538,11 @@ mod tests {
                 assigned_at: "2026-12-23T00:00:00Z".into(),
             })
             .unwrap();
+        let audit = avic_security_core::audit::AuditChain::open(
+            directory.path().join("identity-audit.jsonl"),
+        )
+        .unwrap();
+        store.flush_audit_outbox(&audit).unwrap();
 
         let persisted = store.principal_for_user("engineer-1").unwrap();
         let token = "a".repeat(64);
