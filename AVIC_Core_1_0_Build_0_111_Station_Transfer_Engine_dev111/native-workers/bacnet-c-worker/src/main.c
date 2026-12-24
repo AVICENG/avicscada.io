@@ -2777,7 +2777,7 @@ static json_t *do_discover_schedules(
         device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
         !intval(payload, "timeout_ms", &timeout_value) ||
         timeout_value < 100 || timeout_value > 30000 ||
-        (unsigned)timeout_value != w->timeout_ms ||
+        (unsigned)timeout_value > w->timeout_ms ||
         !intval(payload, "offset", &offset_value) ||
         offset_value < 0 || offset_value > 4096 ||
         !intval(payload, "limit", &limit_value) ||
