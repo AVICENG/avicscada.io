@@ -330,6 +330,11 @@ impl BacnetClientCovJournalStore {
         let result = (|| {
             let mut temp = open_compaction_temp(&temp_path)
                 .map_err(|error| ioerr("create_compaction_temp", error))?;
+            // Lock the replacement inode before publishing it. On Unix the
+            // lock moves with the inode; Windows requires releasing it during
+            // MoveFileExW while the stable sidecar lock remains held.
+            FileExt::try_lock_exclusive(&temp)
+                .map_err(|_| BacnetClientCovStoreError::LockUnavailable)?;
             temp.write_all(&self.header_record)
                 .map_err(|error| ioerr("write_compaction_header", error))?;
             let compacted_record = if let Some(last_record) = self.last_record.as_ref() {
@@ -355,9 +360,23 @@ impl BacnetClientCovJournalStore {
                 None
             };
             temp.sync_all().map_err(|error| ioerr("sync_compaction_temp", error))?;
-            FileExt::unlock(&self.file).map_err(|error| ioerr("unlock_old_journal", error))?;
+            #[cfg(unix)]
+            {
+                FileExt::unlock(&self.file)
+                    .map_err(|error| ioerr("unlock_old_journal", error))?;
+                if let Err(error) = atomic_replace(&temp_path, &self.path) {
+                    let _ = FileExt::try_lock_exclusive(&self.file);
+                    return Err(error);
+                }
+                // Keep the replacement inode locked continuously across rename.
+                self.file = temp;
+            }
             #[cfg(windows)]
             {
+                FileExt::unlock(&temp)
+                    .map_err(|error| ioerr("unlock_compaction_temp", error))?;
+                FileExt::unlock(&self.file)
+                    .map_err(|error| ioerr("unlock_old_journal", error))?;
                 // Windows cannot replace a destination while its journal handle
                 // remains open. The stable sidecar lock stays held throughout.
                 let placeholder = self
@@ -366,21 +385,21 @@ impl BacnetClientCovJournalStore {
                     .map_err(|error| ioerr("clone_lock_placeholder", error))?;
                 let old_journal = std::mem::replace(&mut self.file, placeholder);
                 drop(old_journal);
-            }
-            drop(temp);
-            if let Err(error) = atomic_replace(&temp_path, &self.path) {
-                let restored = open_secure(&self.path)
-                    .map_err(|restore| ioerr("reopen_after_replace_failure", restore))?;
-                FileExt::try_lock_exclusive(&restored)
+                drop(temp);
+                if let Err(error) = atomic_replace(&temp_path, &self.path) {
+                    let restored = open_secure(&self.path)
+                        .map_err(|restore| ioerr("reopen_after_replace_failure", restore))?;
+                    FileExt::try_lock_exclusive(&restored)
+                        .map_err(|_| BacnetClientCovStoreError::LockUnavailable)?;
+                    self.file = restored;
+                    return Err(error);
+                }
+                let replacement = open_secure(&self.path)
+                    .map_err(|error| ioerr("reopen_replaced_journal", error))?;
+                FileExt::try_lock_exclusive(&replacement)
                     .map_err(|_| BacnetClientCovStoreError::LockUnavailable)?;
-                self.file = restored;
-                return Err(error);
+                self.file = replacement;
             }
-            let replacement = open_secure(&self.path)
-                .map_err(|error| ioerr("reopen_replaced_journal", error))?;
-            FileExt::try_lock_exclusive(&replacement)
-                .map_err(|_| BacnetClientCovStoreError::LockUnavailable)?;
-            self.file = replacement;
             self.file
                 .seek(SeekFrom::End(0))
                 .map_err(|error| ioerr("seek_replaced_journal", error))?;
