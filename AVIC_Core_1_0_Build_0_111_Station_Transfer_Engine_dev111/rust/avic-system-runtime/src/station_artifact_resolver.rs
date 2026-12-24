@@ -3274,8 +3274,8 @@ mod tests {
                 "mstp": {
                     "serial_port": "/dev/ttyS5",
                     "baud_rate": 76800,
-                    "node_role": "master",
-                    "station_mac": 6,
+                    "node_role": "slave",
+                    "station_mac": 128,
                     "max_master": 127,
                     "max_info_frames": 1,
                     "direction_control": "none"
