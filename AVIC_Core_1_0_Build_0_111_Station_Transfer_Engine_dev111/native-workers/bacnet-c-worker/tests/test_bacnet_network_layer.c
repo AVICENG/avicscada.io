@@ -484,6 +484,13 @@ static void test_transit_unknown_dnet_requests_router_discovery(void)
         AVIC_BACNET_NETWORK_OK);
     assert(layer.pending_count == 2u);
     assert(ingress.sends == 1u && egress.sends == 1u);
+
+    uint16_t one_hop_length = make_npdu(
+        packet, sizeof(packet), 300u, 0x09u, 1u, apdu, sizeof(apdu));
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &source, packet, one_hop_length) ==
+        AVIC_BACNET_NETWORK_HOP_LIMIT);
+    assert(layer.pending_count == 2u);
 }
 
 static void test_router_busy_available_reject_and_busy_timeout(void)
