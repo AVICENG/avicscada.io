@@ -59,13 +59,13 @@ function stopRuntimeAutoRefresh() {
 function startRuntimeAutoRefresh() {
   stopRuntimeAutoRefresh();
   if (!state.selected || state.selected.kind !== "station") return;
-  void refreshRuntime();
+  void refreshRuntime(true);
   state.runtimeRefreshTimer = window.setInterval(() => {
     if (!state.selected || state.selected.kind !== "station") {
       stopRuntimeAutoRefresh();
       return;
     }
-    void refreshRuntime();
+    void refreshRuntime(true);
   }, 3000);
 }
 function beginViewTransition() {
@@ -2781,20 +2781,21 @@ function renderRuntime(host,snapshot) {
   }
   table.append(tbody);host.append(table);
 }
-async function refreshRuntime() {
+async function refreshRuntime(silent = false) {
   const node=state.selected;if(!node||node.kind!=="station"||state.runtimeRefreshInFlight)return;
+  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)$/);
+  if(!match){if(!silent)setStatus("Не удалось определить Station identity");return;}
   state.runtimeRefreshInFlight=true;
   const epoch = state.viewEpoch;
   const projectId = state.projectId;
-  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)$/);
-  if(!match){setStatus("Не удалось определить Station identity");return;}
   const [,appId,stationId]=match;
-  setStatus("Чтение Runtime snapshot…");
+  if(!silent)setStatus("Чтение Runtime snapshot…");
   try {
     const snapshot=await getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/applications/${encodeURIComponent(appId)}/stations/${encodeURIComponent(stationId)}/runtime/points`);
     if (!isCurrentView(epoch) || state.projectId!==projectId || state.selected?.node_id!==node.node_id) return;
     applyBacnetRuntimeSnapshot({appId,stationId},snapshot);
-    renderNodeDetails(node);setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
+    renderNodeDetails(node);
+    if(!silent)setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
   } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
   finally { state.runtimeRefreshInFlight=false; }
 }
