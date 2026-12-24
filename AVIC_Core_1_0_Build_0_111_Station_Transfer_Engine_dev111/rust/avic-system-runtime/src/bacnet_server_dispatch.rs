@@ -2876,7 +2876,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
 
     fn complete_pending(
         &mut self,
-        _runtime: &mut StationRuntime,
+        runtime: &mut StationRuntime,
         request: &BacnetServerRpcRequest,
         mut response: BacnetServerRpcResponse,
     ) -> BacnetServerRpcResponse {
@@ -2892,7 +2892,21 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         let Some(mut pending) = self.pending_point_writes.remove(&request.rpc_id) else {
             return abort();
         };
-        if pending.request.rpc_id != request.rpc_id {
+        // Host completion is asynchronous. Re-check the Station fence at the
+        // commit boundary: a valid ACK from the old generation must never
+        // mutate the projection or audit journal after redeployment/restart.
+        if runtime.state() != crate::station_runtime::StationRuntimeState::Running
+            || runtime.generation() != pending.request.station_generation
+            || runtime.generation() != request.station_generation
+            || runtime.station_id() != pending.principal.station_id
+            || pending.principal.expected_station_generation != runtime.generation()
+            || pending.principal.lease_epoch != pending.request.worker_epoch
+            || pending.request.rpc_id != request.rpc_id
+            || pending.request.station_generation != request.station_generation
+            || pending.request.worker_epoch != request.worker_epoch
+            || pending.request.service != request.service
+            || pending.request.invoke_id != request.invoke_id
+        {
             return abort();
         }
         if !matches!(&response.outcome, BacnetServerRpcOutcome::Ack { .. }) {
