@@ -6637,8 +6637,9 @@ mod bacnet_client_cov_station_wal_tests {
         {
             let mut runtime = StationRuntime::new("station-client-cov-cancel", 3).unwrap();
             runtime.attach_bacnet_client_cov_journal(&path).unwrap();
-            let subscribe = runtime.begin_bacnet_client_cov(
-                key(), CovOperation::Subscribe, true, 300, 10, 4,
+            let increment = crate::bacnet_client_cov::CovIncrement::new(0.25).unwrap();
+            let subscribe = runtime.begin_bacnet_client_cov_with_increment(
+                key(), CovOperation::Subscribe, true, 300, Some(increment), 10, 4,
             ).unwrap();
             runtime.acknowledge_bacnet_client_cov("driver-1", subscribe.request_id, 20, 4).unwrap();
             runtime.begin_bacnet_client_cov(
@@ -6650,6 +6651,7 @@ mod bacnet_client_cov_station_wal_tests {
         let commands = recovered.restart_bacnet_client_cov("driver-1", 40, 11).unwrap();
         assert_eq!(commands.len(), 1);
         assert_eq!(commands[0].operation, CovOperation::Unsubscribe);
+        assert_eq!(commands[0].cov_increment, None);
         assert_eq!(commands[0].station_generation, 8);
         assert_eq!(commands[0].worker_epoch, 11);
         cleanup(&path);
