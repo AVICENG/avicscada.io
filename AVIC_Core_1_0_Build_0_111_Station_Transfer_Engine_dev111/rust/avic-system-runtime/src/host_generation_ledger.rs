@@ -766,7 +766,7 @@ mod tests {
     }
 
     #[test]
-    fn stopped_instance_can_restart_same_generation_and_replay_active_state() {
+    fn recovered_active_instance_is_quarantined_after_host_restart() {
         let path = temp_path("restart-same-generation");
         {
             let mut ledger = HostGenerationLedger::open(&path).unwrap();
@@ -785,7 +785,9 @@ mod tests {
         {
             let ledger = HostGenerationLedger::open(&path).unwrap();
             assert_eq!(ledger.high_water_generation(&key()), Some(4));
-            assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Active));
+            // The previous Host process may have died while its Worker or
+            // Runtime binding was still live. Recovery must fail closed.
+            assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Quarantined));
         }
         super::remove_test_ledger(&path);
     }
