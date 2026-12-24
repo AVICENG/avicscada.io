@@ -192,12 +192,12 @@ fn merge_signed_mstp_ports_config(
     worker_config.insert("ports".to_owned(), normalized);
     // Keep the legacy singular field bound to the first port for older
     // worker diagnostics; the indexed descriptor contract carries all ports.
-    if let Some(first) = worker_config
+    let first_port = worker_config
         .get("ports")
         .and_then(Value::as_array)
         .and_then(|ports| ports.first())
-        .and_then(Value::as_object)
-    {
+        .cloned();
+    if let Some(Value::Object(first)) = first_port {
         for key in ["serial_port", "baud_rate", "node_role", "station_mac",
             "max_master", "max_info_frames", "data_bits", "stop_bits",
             "parity", "direction_control"] {
