@@ -347,7 +347,9 @@ impl SignedDriverAdmissionAuthority {
         }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| "system_clock_before_unix_epoch")?            .as_secs();        if now < payload.issued_at_unix || now >= payload.expires_at_unix {
+            .map_err(|_| "system_clock_before_unix_epoch")?
+            .as_secs();
+        if now < payload.issued_at_unix || now >= payload.expires_at_unix {
             return Err("admission_catalog_expired_or_not_yet_valid");
         }
         if payload.entries.is_empty() || payload.entries.len() > 256 {
@@ -695,8 +697,10 @@ mod signed_admission_tests {
         );
     }
 }
-/// Production point admission: combines the signed Worker release authority/// with current Station LEASE, ARB and VALID evidence and a durable audit record.
-pub struct StationBackedDriverAdmissionAuthority {    worker: Box<dyn crate::host_control::DriverAdmissionAuthority>,
+/// Production point admission: combines the signed Worker release authority
+/// with current Station LEASE, ARB and VALID evidence and a durable audit record.
+pub struct StationBackedDriverAdmissionAuthority {
+    worker: Box<dyn crate::host_control::DriverAdmissionAuthority>,
     station: std::sync::Arc<dyn crate::host_control::StationRuntimeControlClient>,
     audit: std::sync::Arc<avic_security_core::audit::AuditChain>,
     max_point_age_ns: u64,
