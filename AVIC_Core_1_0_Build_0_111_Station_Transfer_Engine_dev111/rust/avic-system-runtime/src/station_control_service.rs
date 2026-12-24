@@ -1889,8 +1889,10 @@ impl StationRuntimeControlClient {
             .map_err(|_| AuthorityError::Poisoned)
     }
 
-    /// Execute generic Station command ownership work on the sole mutable Runtime owner.
-    /// Thi    operation: String,
+    pub(crate) fn station_command_arbitration_snapshot(
+        &self,
+        point_id: String,
+        operation: String,
         now_ns: u64,
         timeout: Duration,
     ) -> Result<crate::command_admission::ArbitrationSnapshot, StationDataPlaneError> {
