@@ -412,6 +412,9 @@ mod tests {
             reopened.load("station-1", "file-1", 7).unwrap(),
             resource
         );
+        let listed = reopened.list("station-1", 7).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].file_ord, "station:files/file-1");
         assert_eq!(
             reopened.load("station-1", "file-1", 8),
             Err(StationFileResourceStoreError::StaleGeneration {
