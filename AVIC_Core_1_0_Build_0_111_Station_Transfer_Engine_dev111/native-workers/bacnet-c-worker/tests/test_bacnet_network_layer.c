@@ -796,6 +796,69 @@ static void test_i_could_be_router_rejects_malformed_networks_atomically(void)
     assert(layer.route_count == 0u);
 }
 
+static void test_establish_and_disconnect_connection_are_rejected(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t port;
+    BACNET_ADDRESS source, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA network_data, decoded_data;
+    uint8_t packet[16];
+    int header_length, offset;
+
+    memset(&port, 0, sizeof(port));
+    memset(&source, 0, sizeof(source));
+    source.mac_len = 1u;
+    source.mac[0] = 0x07u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &port) == AVIC_BACNET_NETWORK_OK);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_ESTABLISH_CONNECTION_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x01u;
+    packet[header_length + 1u] = 0x90u;
+    packet[header_length + 2u] = 120u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &source, packet,
+        (uint16_t)(header_length + 3u)) == AVIC_BACNET_NETWORK_OK);
+    assert(port.sends == 1u);
+    assert(port.destination.mac_len == 1u);
+    assert(port.destination.mac[0] == source.mac[0]);
+    offset = bacnet_npdu_decode(port.npdu, port.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_layer_message != 0u);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_REJECT_MESSAGE_TO_NETWORK);
+    assert(port.npdu[offset] == NETWORK_REJECT_UNKNOWN_ERROR);
+    assert(port.npdu[offset + 1u] == 0x01u &&
+        port.npdu[offset + 2u] == 0x90u);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_DISCONNECT_CONNECTION_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x01u;
+    packet[header_length + 1u] = 0x90u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &source, packet,
+        (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+    assert(port.sends == 2u);
+    offset = bacnet_npdu_decode(port.npdu, port.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_layer_message != 0u);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_REJECT_MESSAGE_TO_NETWORK);
+    assert(port.npdu[offset] == NETWORK_REJECT_UNKNOWN_ERROR);
+    assert(port.npdu[offset + 1u] == 0x01u &&
+        port.npdu[offset + 2u] == 0x90u);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -1703,6 +1766,7 @@ int main(void)
     test_router_busy_available_reject_and_busy_timeout();
     test_router_busy_available_propagates_to_peer_ports();
     test_i_could_be_router_marks_not_connected_until_i_am();
+    test_establish_and_disconnect_connection_are_rejected();
     test_i_could_be_router_rejects_malformed_networks_atomically();
     test_router_status_list_validation_is_atomic();
     test_pending_npdu_retries_router_discovery_then_expires();
