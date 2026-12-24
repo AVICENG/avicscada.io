@@ -1837,7 +1837,7 @@ impl StagedStartDriverInstance {
         if binding.worker_id() != self.prepared.spec.id
             || binding.session_id() != session_id
             || binding.generation() != self.prepared.artifact_generation
-            || binding.epoch() != self.runtime_epoch
+            || binding.generation() != self.runtime_epoch
             || binding.process_identity() != &process_identity
         {
             return Err("driver_instance_runtime_binding_identity_mismatch");
@@ -1951,7 +1951,7 @@ impl StagedStartDriverInstance {
             || binding.artifact_id() != self.manifest.verified_identity.artifact_id
             || binding.session_id() != session_id
             || binding.generation() != self.prepared.artifact_generation
-            || binding.epoch() != self.runtime_epoch
+            || binding.generation() != self.runtime_epoch
             || binding.process_identity() != &process_identity
         {
             return Err("driver_instance_active_runtime_binding_changed");
@@ -1979,7 +1979,7 @@ impl StagedStartDriverInstance {
                     artifact_id: binding.artifact_id().to_owned(),
                     lease_id: binding.lease_id().to_owned(),
                     session_id,
-                    epoch: binding.epoch(),
+                    epoch: binding.generation(),
                     process_identity,
                     data_plane_descriptor: descriptor,
                 },
@@ -10603,12 +10603,16 @@ impl HostControlRequest {
                                 if let Err(error) = audit("requested", "requested") {
                                     Err(error)
                                 } else {
-                                    let cov_operation = match operation.as_str() {
-                                        "subscribe" => crate::bacnet_client_cov::CovOperation::Subscribe,
-                                        "unsubscribe" => crate::bacnet_client_cov::CovOperation::Unsubscribe,
-                                        "renew" => crate::bacnet_client_cov::CovOperation::Renew,
-                                        _ => return Err("bacnet_cov_operation_unsupported"),
-                                    };
+                                    if !matches!(operation.as_str(), "subscribe" | "unsubscribe" | "renew") {
+                                        Err("bacnet_cov_operation_unsupported")
+                                    } else {
+                                        let cov_operation = if operation == "subscribe" {
+                                            crate::bacnet_client_cov::CovOperation::Subscribe
+                                        } else if operation == "unsubscribe" {
+                                            crate::bacnet_client_cov::CovOperation::Unsubscribe
+                                        } else {
+                                            crate::bacnet_client_cov::CovOperation::Renew
+                                        };
                                     let worker_id = driver.as_ref()
                                         .ok_or("driver_instance_not_registered")?
                                         .prepared.spec.id.clone();
@@ -10634,7 +10638,7 @@ impl HostControlRequest {
                                         u32::try_from(lifetime_seconds)
                                             .map_err(|_| "bacnet_cov_lifetime_invalid")?,
                                         deps.runtime_client.monotonic_now_ms()?,
-                                        binding.epoch,
+                                        binding.generation,
                                     )?;
                                     let station_request_id = u64::from(station_request.request_id);
                                     let mut worker_payload = serde_json::json!({
@@ -10676,7 +10680,7 @@ impl HostControlRequest {
                                             let station_failure = deps.runtime_client.fail_bacnet_client_cov(
                                                 station_request.request_id,
                                                 error,
-                                                binding.epoch,
+                                                binding.generation,
                                             );
                                             match (station_failure, audit("failed", "failed")) {
                                                 (Err(station_error), _) => Err(station_error),
@@ -10684,6 +10688,7 @@ impl HostControlRequest {
                                                 _ => Err(error),
                                             }
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -10761,7 +10766,7 @@ impl HostControlRequest {
                                                 deps.runtime_client.acknowledge_bacnet_client_cov(
                                                     station_request_id,
                                                     deps.runtime_client.monotonic_now_ms()?,
-                                                    binding.epoch,
+                                                    binding.generation,
                                                 )
                                             } else {
                                                 let reason = value.get("result")
@@ -10769,7 +10774,7 @@ impl HostControlRequest {
                                                     .and_then(Value::as_str)
                                                     .unwrap_or("worker_cov_failed");
                                                 deps.runtime_client.fail_bacnet_client_cov(
-                                                    station_request_id, reason, binding.epoch,
+                                                    station_request_id, reason, binding.generation,
                                                 )
                                             };
                                             if let Err(error) = station_transition {
