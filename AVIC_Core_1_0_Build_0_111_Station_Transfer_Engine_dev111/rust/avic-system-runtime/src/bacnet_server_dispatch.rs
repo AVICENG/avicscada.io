@@ -1,7 +1,5 @@
 #![allow(clippy::type_complexity, clippy::needless_lifetimes)]
 
-#![allow(clippy::type_complexity, clippy::needless_lifetimes)]
-
 //! Concrete Station-owner BACnet confirmed-service dispatcher.
 //!
 //! The dispatcher owns a private working copy of the Niagara-derived BACnet
@@ -1915,8 +1913,12 @@ impl BacnetServerRuntimeDispatcher {
         else {
             return BacnetServerRpcDispatch::Complete(abort());
         };
-        let writes: Vec<Value> = if request.service == BacnetServerRpcService::WritePropertyMultiple {
-            let Some(writes) = request.decoded_request.get("writes").and_then(Value::as_array)
+        let writes: Vec<Value> = if request.service == BacnetServerRpcService::WritePropertyMultiple
+        {
+            let Some(writes) = request
+                .decoded_request
+                .get("writes")
+                .and_then(Value::as_array)
             else {
                 return BacnetServerRpcDispatch::Complete(abort());
             };
@@ -3096,8 +3098,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         };
         if matches!(
             request.service,
-            BacnetServerRpcService::WriteProperty
-                | BacnetServerRpcService::WritePropertyMultiple
+            BacnetServerRpcService::WriteProperty | BacnetServerRpcService::WritePropertyMultiple
         ) {
             let Some(authority) = authority else {
                 return BacnetServerRpcDispatch::Complete(abort());
