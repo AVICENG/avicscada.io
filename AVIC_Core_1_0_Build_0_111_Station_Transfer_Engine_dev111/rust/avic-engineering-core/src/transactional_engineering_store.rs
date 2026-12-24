@@ -1676,7 +1676,6 @@ impl TransactionalEngineeringStore {
     /// transactions use commit_bacnet_server_lifecycle and do advance it.
     // Keep the full trusted ingress tuple explicit at this transaction boundary.
     #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     pub fn commit_bacnet_server_write(
         &self,
         request_id: &str,
@@ -1702,7 +1701,6 @@ impl TransactionalEngineeringStore {
     }
 
     // Retry context remains explicit so each CAS attempt is generation/lease fenced.
-    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     fn commit_bacnet_server_write_attempt(
         &self,
@@ -2153,7 +2151,6 @@ impl TransactionalEngineeringStore {
     /// identity and decoded operation; a key collision with different content
     /// is an error, never a cache hit.
     // Replay identity is deliberately explicit: every field participates in collision checks.
-    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     pub fn lookup_bacnet_server_write_replay(
         &self,
