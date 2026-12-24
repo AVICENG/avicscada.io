@@ -151,7 +151,7 @@ static void test_device_instance_remap_is_atomic_and_collision_safe(void)
     assert(avic_bacnet_telemetry_remap_device_instance(
         publisher, 456, 456) == -1);
     assert(avic_bacnet_telemetry_remap_device_instance(
-        publisher, 456, 4_194_303u) == -1);
+        publisher, 456, 4194303u) == -1);
     avic_bacnet_telemetry_publisher_destroy(publisher);
     json_decref(config);
 
