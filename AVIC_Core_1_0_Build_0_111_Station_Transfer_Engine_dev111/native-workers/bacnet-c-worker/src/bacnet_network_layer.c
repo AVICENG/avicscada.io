@@ -419,6 +419,7 @@ static avic_bacnet_network_result reply_who_is_router(
             ((uint16_t)payload[0] << 8) | payload[1]);
         if (requested_network == 0u ||
             requested_network == BACNET_BROADCAST_NETWORK ||
+            requested_network == ingress_network ||
             !network_is_reachable(layer, requested_network))
             return AVIC_BACNET_NETWORK_NO_ROUTE;
         advertised[advertised_count++] = requested_network;
