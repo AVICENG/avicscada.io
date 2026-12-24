@@ -5156,6 +5156,297 @@ static int send_device_time_synchronization(const char *mode, const char *scope)
     return sent > 0;
 }
 
+static int change_device_id_probe(uint32_t target_instance, unsigned timeout_ms)
+{
+    discovery_entry_t saved_entries[BACNET_DISCOVERY_MAX];
+    unsigned saved_count = discovery_count;
+    unsigned saved_limit = discovery_limit;
+    uint32_t saved_low = discovery_low, saved_high = discovery_high;
+    int saved_overflow = discovery_overflow;
+    uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u;
+    uint64_t maintenance_ms = 0u;
+
+    memcpy(saved_entries, discovery_entries, sizeof(saved_entries));
+    memset(discovery_entries, 0, sizeof(discovery_entries));
+    discovery_count = 0u;
+    discovery_limit = BACNET_DISCOVERY_MAX;
+    discovery_low = target_instance;
+    discovery_high = target_instance;
+    discovery_overflow = 0;
+    Send_WhoIs((int32_t)target_instance, (int32_t)target_instance);
+
+    int clock_ok = monotonic_milliseconds(&start_ms);
+    previous_ms = start_ms;
+    while (clock_ok && discovery_count == 0u && !discovery_overflow) {
+        if (!monotonic_milliseconds(&now_ms) ||
+            now_ms < start_ms || now_ms < previous_ms) {
+            clock_ok = 0;
+            break;
+        }
+        uint64_t elapsed = now_ms - start_ms;
+        if (elapsed >= timeout_ms) break;
+        uint64_t remaining = timeout_ms - elapsed;
+        uint16_t receive_timeout =
+            (uint16_t)(remaining < 100u ? remaining : 100u);
+        BACNET_ADDRESS source = {0};
+        uint8_t rx[MAX_MPDU] = {0};
+        uint16_t received =
+            datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+        if (received > 0u) npdu_handler(&source, rx, received);
+        if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+            clock_ok = 0;
+            break;
+        }
+        uint64_t delta_ms = now_ms - previous_ms;
+        tsm_timer_milliseconds(
+            (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+        maintenance_ms += delta_ms;
+        while (maintenance_ms >= 1000u) {
+            datalink_maintenance_timer(1u);
+            maintenance_ms -= 1000u;
+        }
+        previous_ms = now_ms;
+    }
+
+    int available = clock_ok && discovery_count == 0u && !discovery_overflow;
+    memcpy(discovery_entries, saved_entries, sizeof(saved_entries));
+    discovery_count = saved_count;
+    discovery_limit = saved_limit;
+    discovery_low = saved_low;
+    discovery_high = saved_high;
+    discovery_overflow = saved_overflow;
+    return available;
+}
+
+static int change_device_id_write(
+    const discovery_entry_t *entry,
+    uint32_t new_instance,
+    unsigned timeout_ms,
+    unsigned *error_class,
+    unsigned *error_code,
+    unsigned *abort_reason,
+    unsigned *reject_reason)
+{
+    uint8_t encoded[8] = {0};
+    int encoded_length;
+    if (!entry || !error_class || !error_code ||
+        !abort_reason || !reject_reason) return 0;
+
+    encoded_length = bacapp_encode_application_object_id(
+        encoded, OBJECT_DEVICE, new_instance);
+    if (encoded_length <= 0 || (size_t)encoded_length > sizeof(encoded))
+        return 0;
+
+    BACNET_ADDRESS destination = entry->source;
+    write_target = entry->source;
+    write_state = 0;
+    write_invoke_id = 0;
+    write_error_class = write_error_code = write_abort_reason = write_reject_reason = 0;
+    address_add(entry->device_instance,
+        entry->max_apdu ? entry->max_apdu : MAX_APDU, &entry->source);
+    address_set_device_TTL(entry->device_instance, 0u, true);
+    write_invoke_id = Send_Write_Property_Request_Data_Address(
+        &destination,
+        (uint16_t)(entry->max_apdu ? entry->max_apdu : MAX_APDU),
+        OBJECT_DEVICE,
+        entry->device_instance,
+        PROP_OBJECT_IDENTIFIER,
+        encoded,
+        encoded_length,
+        0u,
+        BACNET_ARRAY_ALL);
+    if (!write_invoke_id) return 0;
+
+    uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u;
+    uint64_t maintenance_ms = 0u;
+    if (!monotonic_milliseconds(&start_ms)) {
+        write_state = -6;
+    } else {
+        previous_ms = start_ms;
+        while (write_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                write_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= timeout_ms) break;
+            uint64_t remaining = timeout_ms - elapsed;
+            uint16_t receive_timeout =
+                (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source = {0};
+            uint8_t rx[MAX_MPDU] = {0};
+            uint16_t received =
+                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0u) npdu_handler(&source, rx, received);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                write_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds(
+                (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                datalink_maintenance_timer(1u);
+                maintenance_ms -= 1000u;
+            }
+            previous_ms = now_ms;
+            if (tsm_invoke_id_failed(write_invoke_id) && write_state == 0)
+                write_state = -5;
+        }
+    }
+
+    int acknowledged = write_state == 1;
+    if (write_invoke_id && !tsm_invoke_id_free(write_invoke_id))
+        tsm_free_invoke_id(write_invoke_id);
+    write_invoke_id = 0;
+    *error_class = write_error_class;
+    *error_code = write_error_code;
+    *abort_reason = write_abort_reason;
+    *reject_reason = write_reject_reason;
+    return acknowledged;
+}
+
+static json_t *do_change_device_ids(json_t *payload, const char **kind)
+{
+    json_t *current = json_object_get(payload, "current_device_instances");
+    json_t *targets = json_object_get(payload, "new_device_instances");
+    json_int_t timeout_value = 0;
+    json_t *changed = NULL;
+    const discovery_entry_t *entries[ BACNET_DISCOVERY_MAX ] = {0};
+    uint32_t target_ids[BACNET_DISCOVERY_MAX] = {0};
+    size_t count;
+
+    if (!json_is_object(payload) ||
+        json_object_size(payload) != 3u ||
+        !json_is_array(current) || !json_is_array(targets) ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100u || timeout_value > 30000u ||
+        (unsigned)timeout_value != 5000u) {
+        *kind = "change_device_ids_error";
+        return error_payload("INVALID_CHANGE_DEVICE_IDS",
+            "Expected current_device_instances, new_device_instances and timeout_ms=5000");
+    }
+    count = json_array_size(current);
+    if (count == 0u || count > BACNET_DISCOVERY_MAX ||
+        json_array_size(targets) != count) {
+        *kind = "change_device_ids_error";
+        return error_payload("INVALID_CHANGE_DEVICE_ID_BATCH",
+            "Change Device ID requires equally sized non-empty batches within the Worker limit");
+    }
+
+    for (size_t i = 0; i < count; ++i) {
+        json_t *old_value = json_array_get(current, i);
+        json_t *new_value = json_array_get(targets, i);
+        if (!json_is_integer(old_value) || !json_is_integer(new_value) ||
+            json_integer_value(old_value) < 0 ||
+            json_integer_value(old_value) > BACNET_MAX_INSTANCE ||
+            json_integer_value(new_value) < 0 ||
+            json_integer_value(new_value) > BACNET_MAX_INSTANCE) {
+            *kind = "change_device_ids_error";
+            return error_payload("INVALID_DEVICE_INSTANCE",
+                "Device instances must be within the BACnet Device Instance range");
+        }
+        uint32_t old_id = (uint32_t)json_integer_value(old_value);
+        uint32_t new_id = (uint32_t)json_integer_value(new_value);
+        if (old_id == new_id) {
+            *kind = "change_device_ids_error";
+            return error_payload("UNCHANGED_DEVICE_INSTANCE",
+                "Old and new Device Instance values must differ");
+        }
+        for (size_t j = 0; j < i; ++j) {
+            if (target_ids[j] == new_id ||
+                (uint32_t)json_integer_value(json_array_get(current, j)) == old_id) {
+                *kind = "change_device_ids_error";
+                return error_payload("DUPLICATE_DEVICE_INSTANCE",
+                    "Change Device ID batch contains duplicate source or target instances");
+            }
+        }
+        target_ids[i] = new_id;
+        for (unsigned j = 0; j < discovery_count; ++j) {
+            if (discovery_entries[j].device_instance == old_id &&
+                !discovery_entries[j].address_conflict &&
+                discovery_entries[j].source.mac_len == 6u) {
+                if (entries[i]) {
+                    *kind = "change_device_ids_error";
+                    return error_payload("AMBIGUOUS_SOURCE_DEVICE",
+                        "Source Device Instance has multiple BACnet addresses");
+                }
+                entries[i] = &discovery_entries[j];
+            }
+            if (discovery_entries[j].device_instance == new_id) {
+                *kind = "change_device_ids_error";
+                return error_payload("TARGET_DEVICE_INSTANCE_IN_USE",
+                    "Target Device Instance is already present in the discovered network");
+            }
+        }
+        if (!entries[i]) {
+            *kind = "change_device_ids_error";
+            return error_payload("SOURCE_DEVICE_NOT_UNIQUE",
+                "Every source Device Instance must be discovered with one unambiguous address");
+        }
+    }
+
+    /* Niagara preflights every proposed ID with a global Who-Is and waits
+     * five seconds before sending any WriteProperty. Do the complete preflight
+     * first so a collision never leaves a partially renamed batch. */
+    for (size_t i = 0; i < count; ++i) {
+        if (!change_device_id_probe(target_ids[i], 5000u)) {
+            *kind = "change_device_ids_error";
+            return error_payload("TARGET_DEVICE_INSTANCE_ALREADY_IN_USE",
+                "Global Who-Is found the target Device Instance or the collision probe could not complete");
+        }
+    }
+
+    changed = json_array();
+    if (!changed) {
+        *kind = "change_device_ids_error";
+        return error_payload("OUT_OF_MEMORY", "Unable to allocate Change Device ID result");
+    }
+    for (size_t i = 0; i < count; ++i) {
+        unsigned error_class = 0u, error_code = 0u;
+        unsigned abort_reason = 0u, reject_reason = 0u;
+        if (!change_device_id_write(entries[i], target_ids[i], 5000u,
+                &error_class, &error_code, &abort_reason, &reject_reason)) {
+            json_decref(changed);
+            *kind = "change_device_ids_error";
+            if (error_class || error_code)
+                return json_pack("{s:s,s:s,s:i,s:i,s:I}",
+                    "code", "BACNET_ERROR",
+                    "message", "Remote device rejected Object_Identifier WriteProperty",
+                    "error_class", (int)error_class,
+                    "error_code", (int)error_code,
+                    "completed_count", (json_int_t)i);
+            if (abort_reason)
+                return json_pack("{s:s,s:s,s:i,s:I}",
+                    "code", "BACNET_ABORT",
+                    "message", "Remote device aborted Object_Identifier WriteProperty",
+                    "abort_reason", (int)abort_reason,
+                    "completed_count", (json_int_t)i);
+            if (reject_reason)
+                return json_pack("{s:s,s:s,s:i,s:I}",
+                    "code", "BACNET_REJECT",
+                    "message", "Remote device rejected Object_Identifier WriteProperty APDU",
+                    "reject_reason", (int)reject_reason,
+                    "completed_count", (json_int_t)i);
+            return json_pack("{s:s,s:s,s:I}",
+                "code", "CHANGE_DEVICE_ID_WRITE_FAILED",
+                "message", "Object_Identifier WriteProperty did not receive a valid SimpleACK",
+                "completed_count", (json_int_t)i);
+        }
+        json_array_append_new(changed, json_pack("{s:i,s:i}",
+            "old_device_instance",
+            (int)entries[i]->device_instance,
+            "new_device_instance", (int)target_ids[i]));
+    }
+
+    *kind = "change_device_ids_result";
+    return json_pack("{s:o,s:b}",
+        "changed", changed,
+        "all_writes_acknowledged", 1);
+}
+
 static json_t *do_time_synchronize(json_t *payload, const char **kind)
 {
     json_t *mode_value = json_object_get(payload, "mode");
