@@ -477,8 +477,19 @@ async function changeBacnetDeviceIdsFromManager(node,currentText,targetText,note
   if(state.projectId!==projectId) return;
   if(response.station_configuration_committed!==true) {
     const failure=String(response.change?.failure_code||"unknown");
-    note.textContent="Нет подтверждённых изменений для сохранения. Station model не менялся; выполните Discovery перед повтором. Причина: "+failure+".";
-    setStatus("BACnet Change Device ID: требуется сверка сети и Station.");
+    const changed=Array.isArray(response.change?.changed)?response.change.changed:[];
+    const confirmed=changed.map(item=>
+      String(item.old_device_instance)+" → "+String(item.new_device_instance)
+    ).join("; ");
+    const failedIndex=Number.isInteger(response.change?.failed_index)
+      ?String(response.change.failed_index+1):"не определён";
+    note.textContent="Пакет Change Device ID не зафиксирован в Station. "
+      +(confirmed
+        ?"Удалённые устройства с подтверждённым readback: "+confirmed+". "
+        :"Подтверждённый readback для завершённых элементов отсутствует. ")
+      +"Возможное частичное изменение удалённой сети требует сверки через Discovery; "
+      +"не повторяйте пакет до проверки. Ошибка на элементе №"+failedIndex+": "+failure+".";
+    setStatus("BACnet Change Device ID: частичный результат; требуется reconciliation.");
     return;
   }
   await openProject(projectId);
