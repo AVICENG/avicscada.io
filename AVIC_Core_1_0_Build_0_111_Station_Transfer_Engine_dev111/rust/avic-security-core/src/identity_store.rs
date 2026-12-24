@@ -1735,18 +1735,18 @@ mod tests {
         assign_role(&security_store, security_admin).unwrap();
         let principal = security_store.principal_for_user("user-1").unwrap();
         assert!(principal
-            .require_bacnet_lease_authority("install-A", "project-A", "station-A")
+            .require_bacnet_lease_authority("installation-1", "project-1", "station-1")
             .is_ok());
         assert_eq!(
-            principal.require_bacnet_lease_authority("install-A", "project-A", "station-B"),
+            principal.require_bacnet_lease_authority("installation-1", "project-1", "station-2"),
             Err(ScopedAccessDenied::ScopeDenied)
         );
         assert_eq!(
-            principal.require_bacnet_lease_authority("install-A", "project-B", "station-A"),
+            principal.require_bacnet_lease_authority("installation-1", "project-2", "station-1"),
             Err(ScopedAccessDenied::ScopeDenied)
         );
         assert_eq!(
-            principal.require_bacnet_lease_authority("install-B", "project-A", "station-A"),
+            principal.require_bacnet_lease_authority("installation-2", "project-1", "station-1"),
             Err(ScopedAccessDenied::ScopeDenied)
         );
     }
