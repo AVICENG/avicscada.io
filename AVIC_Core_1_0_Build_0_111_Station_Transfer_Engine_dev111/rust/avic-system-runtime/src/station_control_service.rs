@@ -169,9 +169,6 @@ enum Command {
     StationCommandAuthority {
         operation: Box<dyn FnOnce(&mut StationRuntime, Option<&mut CommandAuthorityStore>) + Send>,
     },
-    StationCommandOwnership {
-        operation: Box<dyn FnOnce(&mut StationRuntime) + Send>,
-    },
     StationCommandArbitrationSnapshot {
         point_id: String,
         operation: String,
@@ -983,7 +980,7 @@ fn cache_completed_bacnet_server_rpc(
     }
 }
 
-pub trait BacnetServerRpcDispatcher: Send {
+pub(crate) trait BacnetServerRpcDispatcher: Send {
     /// Periodic Station-owner maintenance for DCC expiry and related DeviceHandler timers.
     fn tick(&mut self, _runtime: &mut StationRuntime) {}
 
@@ -1893,63 +1890,7 @@ impl StationRuntimeControlClient {
     }
 
     /// Execute generic Station command ownership work on the sole mutable Runtime owner.
-    /// This API is crate-private so browser/API clients cannot register trusted sources.
-    pub(crate) fn with_station_command_ownership<T, F>(
-        &self,
-        timeout: Duration,
-        operation: F,
-    ) -> Result<T, StationDataPlaneError>
-    where
-        T: Send + 'static,
-        F: FnOnce(&mut StationRuntime) -> Result<T, StationDataPlaneError> + Send + 'static,
-    {
-        if timeout.is_zero() {
-            return Err(StationDataPlaneError::InvalidRequest);
-        }
-        let (tx, rx) = mpsc::sync_channel(1);
-        let command = Command::StationCommandOwnership {
-            operation: Box::new(move |runtime| {
-                let _ = tx.send(operation(runtime));
-            }),
-        };
-        {
-            let accepting = self
-                .accepting
-                .lock()
-                .map_err(|_| StationDataPlaneError::Stopped)?;
-            if !*accepting {
-                return Err(StationDataPlaneError::Stopped);
-            }
-            self.sender.try_send(command).map_err(|error| match error {
-                mpsc::TrySendError::Full(_) => StationDataPlaneError::QueueFull,
-                mpsc::TrySendError::Disconnected(_) => StationDataPlaneError::Stopped,
-            })?;
-        }
-        match rx.recv_timeout(timeout) {
-            Ok(result) => result,
-            Err(RecvTimeoutError::Timeout) => Err(StationDataPlaneError::Timeout),
-            Err(RecvTimeoutError::Disconnected) => Err(StationDataPlaneError::Stopped),
-        }
-    }
-
-    /// Trusted Station composition hook; never expose this to remote control clients.
-    pub(crate) fn register_station_command_source(
-        &self,
-        source: crate::station_command_ownership::StationCommandSource,
-        source_id: String,
-        timeout: Duration,
-    ) -> Result<(), StationDataPlaneError> {
-        self.with_station_command_ownership(timeout, move |runtime| {
-            runtime
-                .register_station_command_source(source, source_id)
-                .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
-        })
-    }
-
-    pub(crate) fn station_command_arbitration_snapshot(
-        &self,
-        point_id: String,
-        operation: String,
+    /// Thi    operation: String,
         now_ns: u64,
         timeout: Duration,
     ) -> Result<crate::command_admission::ArbitrationSnapshot, StationDataPlaneError> {
@@ -3072,9 +3013,6 @@ fn run_owner(
             Err(RecvTimeoutError::Disconnected) => break,
         };
         match command {
-            Command::StationCommandOwnership { operation } => {
-                operation(&mut runtime);
-            }
             Command::StationCommandAuthority { operation } => {
                 operation(&mut runtime, command_authority.as_mut());
             }
