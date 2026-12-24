@@ -5838,6 +5838,7 @@ fn bacnet_cov_status_request_matches(result: &Value, request_id: u8) -> bool {
 
 fn bacnet_cov_command_payload(
     command: &crate::bacnet_client_cov::CovCommand,
+    timeout_ms: u64,
 ) -> Value {
     let operation = match command.operation {
         crate::bacnet_client_cov::CovOperation::Subscribe => "subscribe",
@@ -5852,7 +5853,8 @@ fn bacnet_cov_command_payload(
         "object_instance": command.key.object_instance,
         "process_identifier": command.key.process_identifier,
         "confirmed": command.confirmed,
-        "lifetime_seconds": command.lifetime_seconds
+        "lifetime_seconds": command.lifetime_seconds,
+        "timeout_ms": timeout_ms
     });
     if let Some(increment) = command.cov_increment {
         payload["cov_increment"] = Value::from(f64::from(increment.value()));
@@ -5956,6 +5958,16 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
     } else {
         runtime_client.tick_bacnet_client_cov(&driver_instance_id, now, session.epoch)?
     };
+    let configured_worker_timeout_ms = table
+        .get(&installation_id, &project_id, &station_id, &driver_instance_id)
+        .and_then(|record| record.prepared.spec.initial_config.as_ref())
+        .and_then(Value::as_object)
+        .and_then(|config| config.get("timeout_ms"))
+        .and_then(Value::as_u64)
+        .filter(|timeout| (100..=30_000).contains(timeout))
+        .ok_or("bacnet_cov_worker_timeout_missing")?;
+    let cov_timeout_ms = configured_worker_timeout_ms
+        .min(crate::bacnet_client_cov::REQUEST_TIMEOUT_MS);
     let deadline = std::time::Instant::now()
         + std::time::Duration::from_millis(crate::bacnet_client_cov::REQUEST_TIMEOUT_MS);
     let mut dispatched = 0usize;
@@ -5976,7 +5988,7 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
             crate::bacnet_client_cov::CovOperation::Renew => "renew",
             crate::bacnet_client_cov::CovOperation::Unsubscribe => "unsubscribe",
         };
-        let payload = bacnet_cov_command_payload(&command);
+        let payload = bacnet_cov_command_payload(&command, cov_timeout_ms);
         match run_bacnet_point_worker_command(
             supervisor, table, &installation_id, &project_id, &station_id,
             &driver_instance_id, "cov_subscription", "cov_subscription_pending",
@@ -8081,6 +8093,7 @@ impl HostControlRequest {
                     || object_instance > 4_194_303
                     || process_identifier > u64::from(u32::MAX)
                     || lifetime_seconds > 86_400
+                    || timeout_ms > crate::bacnet_client_cov::REQUEST_TIMEOUT_MS
                     || (operation == "unsubscribe" && lifetime_seconds != 0)
                     || (operation == "renew" && lifetime_seconds == 0)
                     || property_id.is_some_and(|value| value > 4_194_303)
@@ -11107,6 +11120,21 @@ impl HostControlRequest {
                                     .map_err(|_| "audit_append_failed")
                             };
                             audit("requested", "requested")?;
+                            let configured_worker_timeout_ms = driver
+                                .prepared
+                                .spec
+                                .initial_config
+                                .as_ref()
+                                .and_then(Value::as_object)
+                                .and_then(|config| config.get("timeout_ms"))
+                                .and_then(Value::as_u64)
+                                .filter(|timeout| (100..=30_000).contains(timeout))
+                                .ok_or("bacnet_cov_worker_timeout_missing")?;
+                            if timeout_ms > configured_worker_timeout_ms
+                                || timeout_ms > crate::bacnet_client_cov::REQUEST_TIMEOUT_MS
+                            {
+                                return Err("bacnet_cov_timeout_exceeds_worker_or_station_deadline");
+                            }
                             let worker_id = driver.prepared.spec.id.clone();
                             let active = driver
                                 .active_session
@@ -11152,8 +11180,7 @@ impl HostControlRequest {
                                 deps.runtime_client.monotonic_now_ms()?,
                                 worker_epoch,
                             )?;
-                            let mut worker_payload = bacnet_cov_command_payload(&station_request);
-                            worker_payload["timeout_ms"] = Value::from(timeout_ms);
+                            let worker_payload = bacnet_cov_command_payload(&station_request, timeout_ms);
                             let result = run_bacnet_point_worker_command(
                                 supervisor,
                                 table,
@@ -15687,13 +15714,14 @@ mod bacnet_cov_command_payload_tests {
         let configured = registry.subscribe_with_increment(
             key.clone(), true, 300, Some(increment), 0, 7, 3,
         ).unwrap();
-        let payload = bacnet_cov_command_payload(&configured);
+        let payload = bacnet_cov_command_payload(&configured, 5_000);
         assert_eq!(payload["cov_increment"].as_f64(), Some(0.25));
         assert_eq!(payload["property_id"].as_u64(), Some(85));
+        assert_eq!(payload["timeout_ms"].as_u64(), Some(5_000));
 
         let mut default_registry = crate::bacnet_client_cov::CovRegistry::default();
         let default_command = default_registry.subscribe(key, true, 300, 0, 7, 3).unwrap();
-        let default_payload = bacnet_cov_command_payload(&default_command);
+        let default_payload = bacnet_cov_command_payload(&default_command, 5_000);
         assert!(default_payload.get("cov_increment").is_none());
     }
 }
