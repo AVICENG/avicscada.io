@@ -2012,16 +2012,18 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     error_code: 37,
                 });
             }
-            if !self.object_lifecycle_policy.create_enabled {
-                return response(map_object_lifecycle_error(
-                    BacnetObjectLifecycleError::CreateDisabled,
-                ));
-            }
-            if avic_engineering_core::bacnet_server_object_lifecycle::BacnetObjectCreatorKind::for_object_type(
+            // Niagara BObjectHandler checks ObjectTypeList before the
+            // createEnabled gate. Unknown standard object types therefore
+            // remain Unsupported_Object_Type even while dynamic creation is
+            // disabled; known types without a registered Creator are mapped
+            // to Dynamic_Creation_Not_Supported only after the policy gate.
+            if let Err(error) = validate_create_object_type(
+                self.object_lifecycle_policy,
                 apdu_request.object_type,
-            )
-            .is_none()
-            {
+            ) {
+                return response(map_object_lifecycle_error(error));
+            }
+            if resolve_creator_kind(apdu_request.object_type).is_err() {
                 return response(map_object_lifecycle_error(
                     BacnetObjectLifecycleError::UnsupportedCreator,
                 ));
