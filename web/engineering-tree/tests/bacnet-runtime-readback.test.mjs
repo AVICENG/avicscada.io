@@ -37,6 +37,10 @@ test("BACnet runtime readback requires a newer sample in the same generation", (
   }, "zone.temp", 22, baseline), false);
   assert.equal(bacnetRuntimeReadbackMatches({
     generation: 7,
+    points: [{ point_id: "zone.temp", value: { sequence: 13, value: 22, generation: 7, quality: "Uncertain" } }],
+  }, "zone.temp", 22, baseline), false);
+  assert.equal(bacnetRuntimeReadbackMatches({
+    generation: 7,
     points: [{ point_id: "zone.temp", value: { sequence: 13, value: 22, generation: 8, quality: "Good" } }],
   }, "zone.temp", 22, baseline), false);
 });
