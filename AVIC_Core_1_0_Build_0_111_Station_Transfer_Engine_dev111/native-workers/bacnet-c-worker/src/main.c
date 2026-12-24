@@ -5183,9 +5183,10 @@ static int valid_cov_subscription_keys(json_t *payload)
  * Station correlation token only; BACnet invoke IDs are allocated by the
  * stack and are never supplied by the caller.
  *
- * This command waits for the correlated service result while continuing to
- * service BACnet/IP, TSM retries, DCC and inbound COV traffic. Renewal is
- * represented on the wire by another SubscribeCOV with a refreshed lifetime.
+ * The command starts one bounded TSM transaction and returns immediately.
+ * The idle loop services BACnet/IP, TSM retries, DCC and inbound COV traffic;
+ * Supervisor polls the result by Station request ID. Renewal is another
+ * SubscribeCOV request with a refreshed lifetime.
  */
 static json_t *do_cov_subscription(worker_t *w, json_t *payload,
                                    const char **kind)
