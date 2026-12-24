@@ -10860,12 +10860,12 @@ mod real_http_e2e {
                 }
                 _ => return Err(io::Error::other("unexpected Host Control operation")),
             };
-            let frame = match self
-                .supervisor
-                .lock()
-                .unwrap()
-                .request_worker_command(&self.worker_id, command_kind, worker_payload, timeout)
-            {
+            let frame = match self.supervisor.lock().unwrap().request_worker_command(
+                &self.worker_id,
+                command_kind,
+                worker_payload,
+                timeout,
+            ) {
                 Ok(frame) => frame,
                 Err(error) => {
                     let detail = format!("{error:?}");
