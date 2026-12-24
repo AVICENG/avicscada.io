@@ -1453,6 +1453,43 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_point_write_slot_routes_to_attached_host_owner_and_never_fabricates_ack() {
+        let runtime = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
+        let slot = HostControlClientSlot::default();
+        slot.attach(runtime.client()).unwrap();
+
+        let request = HostBacnetPointWriteRequest {
+            request_id: "bacnet-write-slot-owner-test".to_owned(),
+            installation_id: "installation".to_owned(),
+            project_id: "project".to_owned(),
+            station_id: "station".to_owned(),
+            driver_instance_id: "driver".to_owned(),
+            principal_id: "principal".to_owned(),
+            point_id: "point".to_owned(),
+            device_instance: 1,
+            object_type: 0,
+            object_instance: 1,
+            property_id: 85,
+            array_index: u64::MAX,
+            priority: 8,
+            value: serde_json::json!(42),
+            timeout_ms: 1_000,
+        };
+        let pending = slot.submit_bacnet_point_write(request).unwrap();
+        // This test Host intentionally has no production provisioning
+        // dependencies. Reaching it proves the slot forwarded to the sole
+        // Host Owner; the missing authority context must reject the command.
+        let error = pending
+            .try_wait_bacnet_point_write()
+            .expect("Host Owner must return a well-formed rejection")
+            .expect("Host Owner must complete the request")
+            .expect_err("unprovisioned Host must never acknowledge a BACnet write");
+        assert_eq!(error, "host_rejected_bacnet_point_write");
+
+        runtime.shutdown().unwrap();
+    }
+
+    #[test]
     fn bacnet_write_completion_treats_host_ok_false_as_rejection() {
         let (sender, receiver) = mpsc::sync_channel(1);
         let pending = HostControlPendingRequest { receiver };
