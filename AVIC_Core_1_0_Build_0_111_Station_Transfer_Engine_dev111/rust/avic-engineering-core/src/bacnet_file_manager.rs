@@ -86,7 +86,6 @@ pub struct BacnetFileExportRow {
     pub read_only: bool,
 }
 
-
 /// A Niagara File Export Manager discovery row. Unlike an exported row, a
 /// candidate may not yet have a BACnet File object assigned.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,7 +140,6 @@ pub fn next_file_object_instance(
         Err(BacnetFileManagerError::InstanceSpaceExhausted)
     }
 }
-
 
 /// Discover Station files in stable File Ord order and annotate existing BACnet
 /// File descriptors. This is the File Export Manager's Learn source: unexported
@@ -359,7 +357,7 @@ mod tests {
         assert_eq!(metadata.last_modified_unix_ms, None);
     }
 
- 
+
     #[test]
     fn discovers_unexported_station_files_and_marks_existing_exports() {
         let device = device();
