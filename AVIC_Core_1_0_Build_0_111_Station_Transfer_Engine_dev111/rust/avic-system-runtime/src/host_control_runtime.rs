@@ -108,7 +108,7 @@ impl HostControlClientSlot {
     }
 
     /// Submit through the currently attached Host Owner; an empty slot is a hard denial.
-    pub(crate) fn submit_bacnet_point_write(
+    pub fn submit_bacnet_point_write(
         &self,
         request: HostBacnetPointWriteRequest,
     ) -> Result<HostControlPendingRequest, HostControlSubmitError> {
@@ -126,7 +126,7 @@ impl HostControlClientSlot {
 /// Holding this value never blocks the Station owner or the Host submitter.
 /// Host-owner-only BACnet point write request. Every identity field must
 /// come from trusted Station/Host state, never from decoded APDU fields.
-pub(crate) struct HostBacnetPointWriteRequest {
+pub struct HostBacnetPointWriteRequest {
     pub request_id: String,
     pub installation_id: String,
     pub project_id: String,
