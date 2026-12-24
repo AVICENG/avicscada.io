@@ -97,7 +97,7 @@ avic_mstp_serial_status avic_mstp_serial_parse_inherited_handle_at(
     const char *value;
     int written;
     if (native_handle != NULL) *native_handle = (intptr_t)-1;
-    if (native_handle == NULL || port_index >= 32u)
+    if (native_handle == NULL || port_index >= AVIC_MSTP_SERIAL_MAX_PORTS)
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
 #ifdef _WIN32
     written = snprintf(variable, sizeof(variable),
