@@ -5870,6 +5870,16 @@ fn bacnet_cov_ack_identity_matches(
     })
 }
 
+fn bacnet_cov_status_ack_payload_is_valid(payload: &Value) -> bool {
+    matches!(
+        payload.get("operation").and_then(Value::as_str),
+        Some("subscribe" | "renew" | "unsubscribe")
+    ) && payload
+        .get("device_instance")
+        .and_then(Value::as_u64)
+        .is_some_and(|instance| instance <= 4_194_302)
+}
+
 pub(crate) struct PendingBacnetClientCovStatus {
     request_id: u8,
     operation: String,
@@ -6589,11 +6599,7 @@ fn run_bacnet_point_worker_command(
                     && payload.as_object().is_none_or(|fields| fields.len() != 3))
                 || (state == Some("acknowledged")
                     && (payload.as_object().is_none_or(|fields| fields.len() != 5)
-                        || payload.get("operation").and_then(Value::as_str).is_none()
-                        || payload
-                            .get("device_instance")
-                            .and_then(Value::as_u64)
-                            .is_none()))
+                        || !bacnet_cov_status_ack_payload_is_valid(&payload)))
                 || (state == Some("failed")
                     && (payload
                         .as_object()
@@ -9144,6 +9150,28 @@ mod tests {
             &serde_json::json!({"request_id": "17", "state": "pending"}),
             17,
         ));
+    }
+
+    #[test]
+    fn cov_ack_payload_rejects_unknown_operations_and_reserved_device_instances() {
+        assert!(bacnet_cov_status_ack_payload_is_valid(&serde_json::json!({
+            "operation": "subscribe",
+            "device_instance": 4_194_302
+        })));
+        for operation in ["read", "write", "cancel"] {
+            assert!(!bacnet_cov_status_ack_payload_is_valid(&serde_json::json!({
+                "operation": operation,
+                "device_instance": 123
+            })));
+        }
+        assert!(!bacnet_cov_status_ack_payload_is_valid(&serde_json::json!({
+            "operation": "subscribe",
+            "device_instance": 4_194_303
+        })));
+        assert!(!bacnet_cov_status_ack_payload_is_valid(&serde_json::json!({
+            "operation": "subscribe",
+            "device_instance": "123"
+        })));
     }
 
     #[test]
