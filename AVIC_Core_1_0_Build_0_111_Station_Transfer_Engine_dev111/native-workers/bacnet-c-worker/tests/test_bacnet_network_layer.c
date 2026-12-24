@@ -1336,6 +1336,19 @@ static void test_station_router_discovery_excludes_source_port(void)
         NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
     assert(peer_port.npdu[offset] == 0x01u &&
         peer_port.npdu[offset + 1u] == 0x2cu);
+
+    /* A second source network gets its own discovery fan-out, even inside
+     * the first source network's rate-limit window. */
+    source.net = 200u;
+    source.adr[0] = 0x12u;
+    source.mac[0] = 0x12u;
+    assert(avic_bacnet_network_layer_set_source_address(
+        &layer, &source) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(layer.pending_count == 2u);
+    assert(source_port.sends == 1u);
+    assert(peer_port.sends == 1u);
 }
 
 static void test_router_route_lifetime_refresh_and_expiry(void)
