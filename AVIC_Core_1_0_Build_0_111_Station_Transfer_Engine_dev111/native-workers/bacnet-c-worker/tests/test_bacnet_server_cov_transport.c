@@ -55,6 +55,32 @@ static void test_ack_requires_exact_source_and_invoke_id(void)
     assert(!avic_bacnet_cov_transport_take_event(&event));
 }
 
+static void test_routed_mstp_ack_matches_original_sadr_not_router_mac(void)
+{
+    BACNET_ADDRESS destination = { 0 };
+    BACNET_ADDRESS routed_source = { 0 };
+    avic_bacnet_cov_transport_event_t event;
+
+    destination.net = 2001u;
+    destination.mac_len = 1u;
+    destination.mac[0] = 42u;
+
+    routed_source.net = 2001u;
+    routed_source.len = 1u;
+    routed_source.adr[0] = 42u; /* Original MS/TP peer in SADR. */
+    routed_source.mac_len = 1u;
+    routed_source.mac[0] = 9u;  /* Previous-hop router MAC. */
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track(
+        &destination, 18u, 7002u));
+    avic_bacnet_cov_transport_simple_ack(&routed_source, 18u);
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 7002u);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
+    assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
+}
+
 static void test_failure_requires_exact_source_and_preserves_reason(void)
 {
     BACNET_ADDRESS destination = make_address(0xc6u, 0x33u, 0u);
@@ -202,6 +228,7 @@ static void test_full_event_queue_does_not_drop_pending_completion(void)
 int main(void)
 {
     test_ack_requires_exact_source_and_invoke_id();
+    test_routed_mstp_ack_matches_original_sadr_not_router_mac();
     test_failure_requires_exact_source_and_preserves_reason();
     test_error_reject_abort_and_timeout_reasons_are_preserved();
     test_terminal_ack_releases_owned_tsm_invoke_id();
