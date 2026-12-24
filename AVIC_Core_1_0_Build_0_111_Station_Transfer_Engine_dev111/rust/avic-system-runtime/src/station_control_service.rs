@@ -280,6 +280,11 @@ enum Command {
         list: NiagaraPollList,
         response: SyncSender<Result<(), crate::station_runtime::StationFbdError>>,
     },
+    MarkBacnetPollPointsCommLost {
+        worker_id: String,
+        point_ids: Vec<String>,
+        response: SyncSender<Result<usize, StationDataPlaneError>>,
+    },
     RecordBacnetPollDuration {
         frequency: NiagaraPollFrequency,
         duration_ms: u64,
@@ -623,6 +628,20 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         self.client
             .transfer_command_owner(previous, owner, now_ns, self.timeout, audit)
             .map_err(|_| "station_runtime_command_owner_transfer_failed")
+    }
+
+    fn mark_bacnet_poll_points_comm_lost(
+        &self,
+        worker_id: &str,
+        point_ids: Vec<String>,
+    ) -> Result<usize, &'static str> {
+        self.client
+            .mark_bacnet_poll_points_comm_lost(
+                worker_id.to_owned(),
+                point_ids,
+                self.timeout,
+            )
+            .map_err(|_| "station_runtime_bacnet_poll_quality_transition_failed")
     }
 
     fn take_due_bacnet_poll_lists(
@@ -1340,6 +1359,35 @@ impl StationRuntimeControlClient {
             .recv_timeout(timeout)
             .map_err(map_owner_timeout)?
             .map_err(|_| StationDataPlaneError::InvalidRequest)
+    }
+
+    /// Publish a point-scoped CommLost transition for the exact active Worker lane.
+    /// The owner validates the allowlist and retains the last value/timestamps.
+    pub fn mark_bacnet_poll_points_comm_lost(
+        &self,
+        worker_id: String,
+        point_ids: Vec<String>,
+        timeout: Duration,
+    ) -> Result<usize, StationDataPlaneError> {
+        if timeout.is_zero()
+            || worker_id.trim().is_empty()
+            || point_ids.is_empty()
+            || point_ids.len() > 128
+            || point_ids.iter().any(|id| id.trim().is_empty() || id.len() > 128)
+        {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let mut unique = std::collections::BTreeSet::new();
+        if point_ids.iter().any(|id| !unique.insert(id.clone())) {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::MarkBacnetPollPointsCommLost {
+            worker_id,
+            point_ids,
+            response: response_tx,
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
 
     /// Feed measured Host→Worker round-trip duration back into Niagara's
@@ -3336,6 +3384,32 @@ fn run_owner(
             }
             Command::QueueBacnetPollNow { list, response } => {
                 let result = runtime.queue_bacnet_poll_now(list);
+                let _ = response.send(result);
+            }
+            Command::MarkBacnetPollPointsCommLost {
+                worker_id,
+                point_ids,
+                response,
+            } => {
+                let result = match ingress.worker_point_ownership(&worker_id) {
+                    Some((source_id, allowed_point_ids))
+                        if point_ids.iter().all(|point_id| allowed_point_ids.contains(point_id)) =>
+                    {
+                        let now_unix_ns = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
+                            .unwrap_or(0);
+                        runtime
+                            .mark_worker_points_comm_lost(
+                                &source_id,
+                                &point_ids,
+                                now_unix_ns,
+                                clock.now_ns(),
+                            )
+                            .map_err(|_| StationDataPlaneError::PointPublicationFailed)
+                    }
+                    _ => Err(StationDataPlaneError::InvalidRequest),
+                };
                 let _ = response.send(result);
             }
             Command::RecordBacnetPollDuration {
