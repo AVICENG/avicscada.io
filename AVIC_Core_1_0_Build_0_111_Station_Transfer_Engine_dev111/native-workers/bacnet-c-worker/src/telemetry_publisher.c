@@ -654,6 +654,24 @@ static int valid_rpc_source(const char *source, uint16_t source_port)
         unsigned long mac = strtoul(mac_text, &end, 10);
         return end != mac_text && *end == '\0' && mac <= 127u;
     }
+    if (strncmp(source, "bip://", 6u) == 0) {
+        char *end = NULL;
+        unsigned long network = strtoul(source + 6u, &end, 10);
+        if (end == source + 6u || *end != '/' || network == 0u || network > 65534u)
+            return 0;
+        const char *ip = end + 1u;
+        const char *colon = strrchr(ip, ':');
+        if (!colon || colon == ip || strchr(ip, '/') != NULL) return 0;
+        unsigned dots = 0u;
+        for (const char *p = ip; p < colon; ++p) {
+            if (*p == '.') ++dots;
+            else if (*p < '0' || *p > '9') return 0;
+        }
+        if (dots != 3u) return 0;
+        unsigned long udp_port = strtoul(colon + 1u, &end, 10);
+        return end != colon + 1u && *end == '\0' && udp_port > 0u
+            && udp_port <= UINT16_MAX;
+    }
     return 0;
 }
 
@@ -722,7 +740,7 @@ int avic_bacnet_server_rpc_call(
         "schema_version", 1,
         "rpc_id", rpc_id,
         "invoke_id", (int)invoke_id,
-        "transport", source_port == 0u ? "bacnet_mstp" : "bacnet_ip",
+        "transport", source_port == 0u && strncmp(source, "mstp://", 7u) == 0\n            ? "bacnet_mstp" : "bacnet_ip",
         "source", source,
         "source_port", (int)source_port,
         "station_generation", (json_int_t)publisher->generation,
