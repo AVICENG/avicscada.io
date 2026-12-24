@@ -7000,7 +7000,7 @@ mod bacnet_network_port_runtime_tests {
     }
 
     #[test]
-    fn one_station_network_indexes_ip_and_mstp_as_distinct_transport_ports() {
+    fn one_station_network_indexes_ip_and_mstp_under_one_shared_c_worker() {
         let id = "site-a/bacnet";
         let ports = vec![
             ip_port(id, "ip/uplink", 100),
@@ -7011,14 +7011,14 @@ mod bacnet_network_port_runtime_tests {
         assert_eq!(index.len(), 2);
         assert_eq!(
             index.get(&(id.into(), "ip/uplink".into())).unwrap().backend,
-            BacnetPortWorkerBackend::BacnetIpCWorker
+            BacnetPortWorkerBackend::BacnetCWorker
         );
         assert_eq!(
             index
                 .get(&(id.into(), "mstp/floor-1".into()))
                 .unwrap()
                 .backend,
-            BacnetPortWorkerBackend::BacnetMstpCWorker
+            BacnetPortWorkerBackend::BacnetCWorker
         );
         assert!(index.values().all(|entry| entry.network_id == id));
     }
