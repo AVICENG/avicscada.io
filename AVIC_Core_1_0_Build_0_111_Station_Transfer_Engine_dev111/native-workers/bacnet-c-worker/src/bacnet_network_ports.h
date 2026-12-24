@@ -28,7 +28,8 @@ typedef enum avic_bacnet_ports_status {
     AVIC_BACNET_PORTS_INVALID_NETWORK_NUMBER,
     AVIC_BACNET_PORTS_MISSING_SERIAL_HANDLE,
     AVIC_BACNET_PORTS_UNEXPECTED_SERIAL_HANDLE,
-    AVIC_BACNET_PORTS_NOT_FOUND
+    AVIC_BACNET_PORTS_NOT_FOUND,
+    AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY
 } avic_bacnet_ports_status;
 
 typedef struct avic_bacnet_network_port {
@@ -60,6 +61,10 @@ const avic_bacnet_network_port *avic_bacnet_network_ports_by_network(
 const avic_bacnet_network_port *avic_bacnet_network_ports_at(
     const avic_bacnet_network_ports *ports, size_t index);
 size_t avic_bacnet_network_ports_enabled_count(
+    const avic_bacnet_network_ports *ports);
+/* Current C Worker datalink is single BACnet/IP. Reject topologies it cannot
+ * actually start; registry membership alone is not runtime capability. */
+avic_bacnet_ports_status avic_bacnet_network_ports_validate_ip_runtime(
     const avic_bacnet_network_ports *ports);
 const char *avic_bacnet_ports_status_string(avic_bacnet_ports_status status);
 
