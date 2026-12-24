@@ -1340,11 +1340,7 @@ async fn list_station_files(
         .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
-    if !principal.can_read_station_file_at(
-        &supervisor.installation_id,
-        &project_id,
-        &station_id,
-    ) {
+    if !principal.can_read_station_file_at(&supervisor.installation_id, &project_id, &station_id) {
         return Err(ApiError::Forbidden);
     }
     let context = state.station_files.clone().ok_or(ApiError::Unavailable)?;
@@ -1403,11 +1399,7 @@ async fn read_station_file(
         .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
-    if !principal.can_read_station_file_at(
-        &supervisor.installation_id,
-        &project_id,
-        &station_id,
-    ) {
+    if !principal.can_read_station_file_at(&supervisor.installation_id, &project_id, &station_id) {
         return Err(ApiError::Forbidden);
     }
     let context = state.station_files.clone().ok_or(ApiError::Unavailable)?;
@@ -7308,26 +7300,10 @@ mod tests {
             [("project-a".to_owned(), "station-a".to_owned())],
         );
 
-        assert!(principal.can_read_station_file_at(
-            "installation-a",
-            "project-a",
-            "station-a",
-        ));
-        assert!(!principal.can_read_station_file_at(
-            "installation-b",
-            "project-a",
-            "station-a",
-        ));
-        assert!(!principal.can_read_station_file_at(
-            "installation-a",
-            "project-b",
-            "station-a",
-        ));
-        assert!(!principal.can_read_station_file_at(
-            "installation-a",
-            "project-a",
-            "station-b",
-        ));
+        assert!(principal.can_read_station_file_at("installation-a", "project-a", "station-a",));
+        assert!(!principal.can_read_station_file_at("installation-b", "project-a", "station-a",));
+        assert!(!principal.can_read_station_file_at("installation-a", "project-b", "station-a",));
+        assert!(!principal.can_read_station_file_at("installation-a", "project-a", "station-b",));
 
         let without_permission = EngineeringPrincipal::new_scoped(
             "engineer",
