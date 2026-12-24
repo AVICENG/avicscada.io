@@ -772,8 +772,8 @@ impl HostInstanceTable {
             .is_some_and(|record| record.data_plane_provisioned)
     }
 
-    /// True when trusted Provision has attached the immutable manifest to this
-    /// Prepared instance. Endpoint descriptor attachment is queried separately.
+    /// True when the Host has attached the live Data Plane endpoint descriptor.
+    /// The signed immutable manifest may remain cached after Stop for reprovisioning.
     pub fn data_plane_provisioned(
         &self,
         installation_id: &str,
@@ -782,7 +782,7 @@ impl HostInstanceTable {
         driver_instance_id: &str,
     ) -> bool {
         self.get(installation_id, project_id, station_id, driver_instance_id)
-            .is_some_and(|record| record.provisioned_manifest.is_some())
+            .is_some_and(|record| record.data_plane_provisioned)
     }
 
     /// Return the Host-owned DriverInstance inventory for one exact
