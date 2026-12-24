@@ -1624,11 +1624,19 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
     assert_eq!(packet[5] & 0x03, 0, "reserved NPDU control bits");
     let apdu_offset = 6;
     assert_eq!(packet[apdu_offset] & 0xf0, 0x00, "Confirmed Request APDU");
+    assert_ne!(
+        packet[apdu_offset + 2], 0,
+        "Confirmed COV Notification must carry a nonzero Invoke-ID"
+    );
     assert_eq!(
         packet[apdu_offset + 3], 1,
         "Confirmed COV Notification service choice"
     );
-    assert_eq!(dispatched.load(Ordering::Acquire), 1, "Worker must have claimed exactly one Station COV lease before UDP send");
+    assert_eq!(
+        dispatched.load(Ordering::Acquire),
+        1,
+        "Worker must have claimed exactly one Station COV lease before UDP send"
+    );
 
     // The peer has received the confirmed COV datagram, but no SimpleACK
     // reaches the Worker and no Station settlement RPC can be sent.
