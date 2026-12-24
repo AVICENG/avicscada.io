@@ -1766,88 +1766,12 @@ impl StagedStartDriverInstance {
                             return Some(self.rollback(supervisor, table, ledger, deps, code));
                         }
 
-                        // Niagara-style COV intent belongs to Station. Replay it
-                        // only after the new Worker session is READY, bound and
-                        // durably ACTIVE in the Host table.
-                        let cov_recovery = if self.prepared.spec.expected_identity.driver_id
-                            == "bacnet-ip"
-                        {
-                            match deps.runtime_client.monotonic_now_ms() {
-                                Ok(now_ms) => match deps.runtime_client.restart_bacnet_client_cov(
-                                    &self.driver_instance_id,
-                                    now_ms,
-                                    self.runtime_epoch,
-                                ) {
-                                    Ok(commands) => {
-                                        let mut dispatched = 0usize;
-                                        let mut failed = 0usize;
-                                        for command in commands {
-                                            let operation = match command.operation {
-                                                crate::bacnet_client_cov::CovOperation::Subscribe => "subscribe",
-                                                crate::bacnet_client_cov::CovOperation::Renew => "renew",
-                                                crate::bacnet_client_cov::CovOperation::Unsubscribe => "unsubscribe",
-                                            };
-                                            let payload = serde_json::json!({
-                                                "request_id": u64::from(command.request_id),
-                                                "operation": operation,
-                                                "device_instance": u64::from(command.key.device_instance),
-                                                "object_type": u64::from(command.key.object_type),
-                                                "object_instance": u64::from(command.key.object_instance),
-                                                "process_identifier": u64::from(command.key.process_identifier),
-                                                "property_id": command.key.property_identifier.map(u64::from),
-                                                "array_index": command.key.array_index.map(u64::from),
-                                                "confirmed": command.confirmed,
-                                                "lifetime_seconds": u64::from(command.lifetime_seconds),
-                                                "timeout_ms": crate::bacnet_client_cov::REQUEST_TIMEOUT_MS
-                                            });
-                                            let result = run_bacnet_point_worker_command(
-                                                supervisor,
-                                                table,
-                                                &self.installation_id,
-                                                &self.project_id,
-                                                &self.station_id,
-                                                &self.driver_instance_id,
-                                                "cov_subscription",
-                                                "cov_subscription_pending",
-                                                payload,
-                                                Some((
-                                                    u64::from(command.key.object_type),
-                                                    u64::from(command.key.object_instance),
-                                                )),
-                                            );
-                                            match result {
-                                                Ok(_) => dispatched += 1,
-                                                Err(error) => {
-                                                    failed += 1;
-                                                    let _ = deps.runtime_client.fail_bacnet_client_cov(
-                                                        &self.driver_instance_id,
-                                                        command.request_id,
-                                                        error,
-                                                        command.worker_epoch,
-                                                    );
-                                                }
-                                            }
-                                        }
-                                        serde_json::json!({
-                                            "state": "reconciled",
-                                            "dispatched": dispatched,
-                                            "failed": failed
-                                        })
-                                    }
-                                    Err(_) => serde_json::json!({"state": "deferred"}),
-                                },
-                                Err(_) => serde_json::json!({"state": "deferred"}),
-                            }
-                        } else {
-                            serde_json::json!({"state": "not_applicable"})
-                        };
                         Some(host_control_success_response_bytes(
                             &self.request_id,
                             self.version,
                             serde_json::json!({
                                 "worker_id": self.prepared.spec.id,
-                                "state": "running",
-                                "bacnet_cov_recovery": cov_recovery
+                                "state": "running"
                             }),
                         ))
                     }
