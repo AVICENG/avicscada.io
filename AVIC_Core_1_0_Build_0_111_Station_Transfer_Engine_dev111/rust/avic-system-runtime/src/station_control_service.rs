@@ -24,8 +24,8 @@ use crate::driver_admission::DriverAdmissionApproval;
 use crate::session_auth::{SessionContext, SessionKeyMaterial, VerifiedSession};
 use crate::station_deployment_identity::StationDeploymentIdentity;
 use crate::station_runtime::{
-    PointPublicationEvent, PointQuality, PointValue, RuntimeControlError, RuntimeControlOutcome, StationCovError,
-    StationRuntime, StationRuntimeState,
+    PointPublicationEvent, PointQuality, PointValue, RuntimeControlError, RuntimeControlOutcome,
+    StationCovError, StationRuntime, StationRuntimeState,
 };
 use crate::worker_ingress::{
     TrustedWorkerIngressBinding, WorkerIngressError, WorkerIngressHub, WorkerIngressLimits,
@@ -638,12 +638,7 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         quality: PointQuality,
     ) -> Result<usize, &'static str> {
         self.client
-            .mark_bacnet_poll_points_quality(
-                worker_id.to_owned(),
-                point_ids,
-                quality,
-                self.timeout,
-            )
+            .mark_bacnet_poll_points_quality(worker_id.to_owned(), point_ids, quality, self.timeout)
             .map_err(|_| "station_runtime_bacnet_poll_quality_transition_failed")
     }
 
@@ -1377,7 +1372,9 @@ impl StationRuntimeControlClient {
             || worker_id.trim().is_empty()
             || point_ids.is_empty()
             || point_ids.len() > 128
-            || point_ids.iter().any(|id| id.trim().is_empty() || id.len() > 128)
+            || point_ids
+                .iter()
+                .any(|id| id.trim().is_empty() || id.len() > 128)
         {
             return Err(StationDataPlaneError::InvalidRequest);
         }
@@ -1395,7 +1392,9 @@ impl StationRuntimeControlClient {
             quality,
             response: response_tx,
         })?;
-        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)?
+        response_rx
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 
     /// Feed measured Host→Worker round-trip duration back into Niagara's
@@ -3326,7 +3325,7 @@ fn run_owner(
                             .mark_worker_points_quality(
                                 &source_id,
                                 &point_ids,
-                                quality,
+                                PointQuality::CommLost,
                                 now_unix_ns,
                                 clock.now_ns(),
                             )
@@ -3403,7 +3402,9 @@ fn run_owner(
             } => {
                 let result = match ingress.worker_point_ownership(&worker_id) {
                     Some((source_id, allowed_point_ids))
-                        if point_ids.iter().all(|point_id| allowed_point_ids.contains(point_id)) =>
+                        if point_ids
+                            .iter()
+                            .all(|point_id| allowed_point_ids.contains(point_id)) =>
                     {
                         let now_unix_ns = SystemTime::now()
                             .duration_since(UNIX_EPOCH)
