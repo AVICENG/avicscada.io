@@ -69,6 +69,28 @@ single BACnet C worker; AVIC must not implement a second APDU encoder.
    and point removal must stop renewal and send a best-effort network cancel
    while Station revokes local desired state durably.
 
+## Client desired-state WAL — release blocker
+
+The current `BacnetClientCovJournalStore` is a separate Station-owned journal
+for client subscription intent. It uses checksummed full-state records and
+holds both a stable sidecar lock and the journal inode lock. Its current
+limits are 32 MiB, 128 KiB per record and 65,536 records.
+
+The current implementation rejects a persist when the byte or record limit
+is reached. It does not compact the journal to the latest committed desired
+subscription snapshot. This is distinct from the server-side COV delivery
+journal, whose compaction implementation must not be counted as client-WAL
+compaction.
+
+Do not work around this with truncate-in-place: a crash during rewrite could
+destroy the last committed desired state. Closure requires same-directory
+temporary snapshot creation, checksum and fsync, atomic replacement while
+preserving the stable single-writer lock and compatibility inode lock,
+reopening the replacement handle, and parent-directory sync where supported.
+Add crash-boundary recovery tests and Linux + Windows lock/replacement tests.
+Until then, a long-running Station can eventually hit `LimitExceeded` while
+persisting a subscription change; client-COV durability is not release-ready.
+
 ## Acceptance tests before claiming Niagara client-COV parity
 
 - SubscribeCOV and SubscribeCOVProperty encode the expected object/property
