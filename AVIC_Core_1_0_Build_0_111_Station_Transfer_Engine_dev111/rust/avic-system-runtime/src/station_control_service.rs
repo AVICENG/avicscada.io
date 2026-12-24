@@ -5059,7 +5059,7 @@ mod tests {
 
         let lease = service
             .client()
-            .claim_next_bacnet_cov_delivery(stale_binding.clone(), 15_000, Duration::from_secs(2))
+            .claim_next_bacnet_cov_delivery(stale_binding.clone(), 25, Duration::from_secs(2))
             .unwrap()
             .expect("first authenticated Worker claims the Station COV lease");
 
@@ -5102,6 +5102,22 @@ mod tests {
         )
         .unwrap();
 
+        // A replacement Worker cannot inherit the dead process's delivery ID.
+        // Wait for the Station-owned lease deadline, then require the new
+        // authenticated binding to claim the requeued notification itself.
+        std::thread::sleep(Duration::from_millis(60));
+        let retry = service
+            .client()
+            .claim_next_bacnet_cov_delivery(
+                current_binding.clone(),
+                15_000,
+                Duration::from_secs(2),
+            )
+            .unwrap()
+            .expect("the Station must requeue an expired lease for the replacement Worker");
+        assert_eq!(retry.attempt, 2);
+        assert_eq!(retry.candidate.source_revision, 1);
+
         assert_eq!(
             service.client().complete_bacnet_cov_delivery(
                 stale_binding,
@@ -5115,10 +5131,10 @@ mod tests {
             .client()
             .complete_bacnet_cov_delivery(
                 current_binding,
-                lease.delivery_id,
+                retry.delivery_id,
                 Duration::from_secs(2),
             )
-            .expect("the replacement authenticated Worker may settle the recovered lease");
+            .expect("the replacement authenticated Worker may settle only its newly claimed lease");
 
         crate::host_control::StationRuntimeControlClient::revoke_binding(
             &adapter,
