@@ -10275,12 +10275,14 @@ impl HostControlRequest {
                                                 .and_then(|payload| payload.get("state"))
                                                 .and_then(Value::as_str)
                                                 .unwrap_or("pending");
-                                            audit("submitted", state)?;
-                                            Ok(value)
+                                            match audit("submitted", state) {
+                                                Ok(()) => Ok(value),
+                                                Err(audit_error) => Err(audit_error),
+                                            }
                                         }
-                                        Err(error) => {
-                                            audit("failed", "failed")?;
-                                            Err(error)
+                                        Err(error) => match audit("failed", "failed") {
+                                            Ok(()) => Err(error),
+                                            Err(audit_error) => Err(audit_error),
                                         }
                                     }
                                 }
