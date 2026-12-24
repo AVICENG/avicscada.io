@@ -1295,21 +1295,28 @@ async fn list_station_files(
     let context = state.station_files.clone().ok_or(ApiError::Unavailable)?;
     let task = task::spawn_blocking(move || {
         let generation = current_station_file_generation(&context)?;
-        let resources = context.resources.list(&station_id, generation)
+        let resources = context
+            .resources
+            .list(&station_id, generation)
             .map_err(|error| match error {
                 avic_engineering_core::station_file_resource::StationFileResourceStoreError::NotFound => ApiError::NotFound,
                 avic_engineering_core::station_file_resource::StationFileResourceStoreError::StaleGeneration { .. } => ApiError::Conflict,
                 _ => ApiError::Unavailable,
             })?;
-        Ok::<_, ApiError>(resources.into_iter().map(|resource| StationFileListItem {
-            file_id: resource.file_id,
-            file_ord: resource.file_ord,
-            name: resource.name,
-            mime_type: resource.mime_type,
-            revision: resource.revision,
-            read_only: resource.read_only,
-            size_bytes: resource.content.len(),
-        }).collect())
+        Ok::<_, ApiError>(
+            resources
+                .into_iter()
+                .map(|resource| StationFileListItem {
+                    file_id: resource.file_id,
+                    file_ord: resource.file_ord,
+                    name: resource.name,
+                    mime_type: resource.mime_type,
+                    revision: resource.revision,
+                    read_only: resource.read_only,
+                    size_bytes: resource.content.len(),
+                })
+                .collect(),
+        )
     });
     match time::timeout(READ_TIMEOUT, task).await {
         Ok(Ok(result)) => result.map(Json),
@@ -1321,7 +1328,12 @@ async fn list_station_files(
 async fn read_station_file(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
-    Path((project_id, _application_id, station_id, file_id)): Path<(String, String, String, String)>,
+    Path((project_id, _application_id, station_id, file_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
 ) -> Result<Json<StationFileReadDto>, ApiError> {
     validate_id(&project_id)?;
     validate_id(&station_id)?;
