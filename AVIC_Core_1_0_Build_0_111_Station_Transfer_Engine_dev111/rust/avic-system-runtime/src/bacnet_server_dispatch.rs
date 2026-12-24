@@ -3260,20 +3260,20 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             let mut replayed_device = None;
             let mut committed_prefix = 0usize;
             if is_wpm {
-                // Resolve both partial retries and the final successful retry
-                // against prior WPM commits. A final ACK may follow one or
-                // more partial commits, so it must not recommit their prefix.
-                // A partial-N transaction may begin at any suffix index,
-                // depending on how much of the WPM prefix was committed by an
-                // earlier attempt. Find its exact replay record by matching
-                // the first item actually included in that transaction.
-                for start_index in 0..successful_count {
-                    let Some(event) = pending.events.get(start_index) else {
+                // Reconstruct the monotonic commit chain before looking up the
+                // current transaction. A partial-N audit starts at the first
+                // item NOT included in the preceding partial commit, not
+                // necessarily at item zero. Looking it up against item zero
+                // first turns a legitimate retry into an idempotency collision.
+                for prefix_count in 1..successful_count {
+                    let prefix_id =
+                        format!("{}-partial-{prefix_count}", pending.command_id);
+                    let Some(event) = pending.events.get(committed_prefix) else {
                         return abort();
                     };
                     let replay = match self.durable_point_write_replay_lookup.as_mut() {
                         Some(lookup) => lookup(
-                            &commit_id,
+                            &prefix_id,
                             &pending.request,
                             &pending.principal,
                             event,
@@ -3281,45 +3281,33 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                         None => return abort(),
                     };
                     match replay {
-                        Ok(Some((device, _record))) => {
-                            replayed_device = Some(device);
-                            break;
+                        Ok(Some((_device, _record))) => {
+                            committed_prefix = prefix_count;
                         }
                         Ok(None) => {}
                         Err(_) => return abort(),
                     }
                 }
 
-                // If this exact prefix was not committed, locate the longest
-                // earlier committed prefix. Its count determines the first
-                // event that belongs in the next atomic suffix transaction.
-                if replayed_device.is_none() {
-                    'prefix_search: for prefix_count in (1..successful_count).rev() {
-                        let prefix_id =
-                            format!("{}-partial-{prefix_count}", pending.command_id);
-                        for start_index in 0..prefix_count {
-                            let Some(event) = pending.events.get(start_index) else {
-                                return abort();
-                            };
-                            let replay = match self.durable_point_write_replay_lookup.as_mut() {
-                                Some(lookup) => lookup(
-                                    &prefix_id,
-                                    &pending.request,
-                                    &pending.principal,
-                                    event,
-                                ),
-                                None => return abort(),
-                            };
-                            match replay {
-                                Ok(Some((_device, _record))) => {
-                                    committed_prefix = prefix_count;
-                                    break 'prefix_search;
-                                }
-                                Ok(None) => {}
-                                Err(_) => return abort(),
-                            }
-                        }
-                    }
+                // The exact current transaction begins immediately after the
+                // longest previously committed prefix. Preserve strict
+                // collision handling: only an absent key may be committed.
+                let Some(event) = pending.events.get(committed_prefix) else {
+                    return abort();
+                };
+                let replay = match self.durable_point_write_replay_lookup.as_mut() {
+                    Some(lookup) => lookup(
+                        &commit_id,
+                        &pending.request,
+                        &pending.principal,
+                        event,
+                    ),
+                    None => return abort(),
+                };
+                match replay {
+                    Ok(Some((device, _record))) => replayed_device = Some(device),
+                    Ok(None) => {}
+                    Err(_) => return abort(),
                 }
             }
 
