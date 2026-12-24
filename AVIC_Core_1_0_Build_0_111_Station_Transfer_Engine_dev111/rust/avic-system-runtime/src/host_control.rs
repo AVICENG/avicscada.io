@@ -5012,33 +5012,42 @@ pub(crate) fn dispatch_bacnet_poll_list(
         first
     };
 
-    // A protocol-level poll_batch_error is never a successful dispatch. Once
-    // RPM fallback/splitting is exhausted, preserve the Station PollList obligation.
-    if result.get("batch_error").is_some() {
-        return Err("bacnet_poll_worker_batch_failed");
-    }
-    // Niagara acquisition is complete only when every requested point was
-    // read and admitted to the authenticated Worker→Station telemetry ingress.
-    // "disabled" and "unmapped" are diagnostic outcomes, not successful polls.
-    let delivered = bacnet_poll_batch_all_points_delivered(&result, list.entries.len());
-    if !delivered {
-        return Err("bacnet_poll_worker_batch_failed");
+    // Preserve transport/protocol batch failures for the retry path, but do
+    // not turn a per-point read error or a telemetry mapping/configuration
+    // failure into an immediate DIBS loop. The normal Niagara bucket will
+    // revisit those points on its next scheduled cycle.
+    if let Some(reason) = bacnet_poll_batch_failure(&result, list.entries.len()) {
+        return Err(reason);
     }
     Ok(result)
 }
 
+fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'static str> {
+    if result.get("batch_error").is_some() {
+        return Some("bacnet_poll_worker_batch_failed");
+    }
+    let Some(rows) = result.get("items").and_then(Value::as_array) else {
+        return Some("bacnet_poll_worker_batch_failed");
+    };
+    if rows.len() != expected_count {
+        return Some("bacnet_poll_worker_batch_failed");
+    }
+    if rows
+        .iter()
+        .any(|row| row.get("status").and_then(Value::as_str) != Some("success"))
+    {
+        return Some("bacnet_poll_point_read_failed");
+    }
+    if rows.iter().any(|row| {
+        row.get("telemetry_delivery").and_then(Value::as_str) != Some("ingress_admitted")
+    }) {
+        return Some("bacnet_poll_telemetry_ingress_not_admitted");
+    }
+    None
+}
+
 fn bacnet_poll_batch_all_points_delivered(result: &Value, expected_count: usize) -> bool {
-    result
-        .get("items")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| {
-            rows.len() == expected_count
-                && rows.iter().all(|row| {
-                    row.get("status").and_then(Value::as_str) == Some("success")
-                        && row.get("telemetry_delivery").and_then(Value::as_str)
-                            == Some("ingress_admitted")
-                })
-        })
+    bacnet_poll_batch_failure(result, expected_count).is_none()
 }
 
 #[allow(clippy::too_many_arguments)]
