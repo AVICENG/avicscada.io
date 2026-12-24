@@ -1407,11 +1407,8 @@ fn spawn_child_io(
         .iter()
         .map(SerialLease::worker_handle)
         .collect();
-    let spawned = WorkerProcess::spawn_with_serial_handles(
-        verified.path(),
-        &spec.args,
-        &serial_handles,
-    );
+    let spawned =
+        WorkerProcess::spawn_with_serial_handles(verified.path(), &spec.args, &serial_handles);
     let (mut child, containment) = spawned.map_err(SupervisorError::Spawn)?;
     let containment = Arc::new(containment);
     let mut stdin = match child.take_stdin() {
@@ -4523,9 +4520,7 @@ mod tests {
         use std::os::fd::FromRawFd;
 
         fn pty_endpoint() -> (File, String) {
-            let fd = unsafe {
-                libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC)
-            };
+            let fd = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
             assert!(
                 fd >= 0,
                 "posix_openpt failed: {}",
@@ -4552,23 +4547,25 @@ mod tests {
             .start_with_serial_endpoints(spec, &endpoints)
             .unwrap();
         assert_eq!(
-            supervisor.workers["multi-port-lease-owner"].serial_leases.len(),
+            supervisor.workers["multi-port-lease-owner"]
+                .serial_leases
+                .len(),
             2,
             "both port leases must remain owned by the same ManagedWorker"
         );
         supervisor.stop("multi-port-lease-owner").unwrap();
         assert!(
-            supervisor.workers["multi-port-lease-owner"].serial_leases.is_empty(),
+            supervisor.workers["multi-port-lease-owner"]
+                .serial_leases
+                .is_empty(),
             "leases may be released only after process reap and I/O cleanup"
         );
 
         let mut duplicate_supervisor = WorkerSupervisor::new();
         let duplicate_spec = fixture_spec("duplicate-multi-port-lease", true);
         assert!(matches!(
-            duplicate_supervisor.start_with_serial_endpoints(
-                duplicate_spec,
-                &[endpoint_a.clone(), endpoint_a]
-            ),
+            duplicate_supervisor
+                .start_with_serial_endpoints(duplicate_spec, &[endpoint_a.clone(), endpoint_a]),
             Err(SupervisorError::Ipc(_))
         ));
         assert_eq!(duplicate_supervisor.worker_count(), 0);
