@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 pub const STATION_FILE_RESOURCE_SCHEMA_VERSION: u16 = 1;
 pub const MAX_STATION_FILE_ID_BYTES: usize = 128;
 pub const MAX_STATION_FILE_NAME_BYTES: usize = 255;
+pub const MAX_STATION_FILE_ORD_BYTES: usize = 512;
 // The manifest stores JSON snapshots with bounded expansion for Vec<u8>.
 pub const MAX_STATION_FILE_CONTENT_BYTES: usize = 6 * 1024 * 1024;
 pub const MAX_STATION_FILE_MIME_BYTES: usize = 128;
@@ -30,6 +31,8 @@ pub struct StationFileResource {
     pub station_generation: u64,
     /// Stable Station-local identity; never derived from a path or BACnet object ID.
     pub file_id: String,
+    /// Niagara-compatible Station Ord used by File Manager projections.
+    pub file_ord: String,
     pub name: String,
     pub mime_type: String,
     pub revision: u64,
@@ -59,6 +62,9 @@ impl StationFileResource {
             || self.station_generation == 0
         {
             return Err(StationFileResourceError::InvalidIdentity);
+        }
+        if self.file_ord.trim().is_empty() || self.file_ord.len() > MAX_STATION_FILE_ORD_BYTES {
+            return Err(StationFileResourceError::InvalidName);
         }
         if self.name.trim().is_empty() || self.name.len() > MAX_STATION_FILE_NAME_BYTES {
             return Err(StationFileResourceError::InvalidName);
@@ -149,6 +155,22 @@ impl StationFileResourceStore {
         encoded
     }
 
+    fn decode_hex_component(value: &str) -> Option<String> {
+        if value.is_empty() || value.len() % 2 != 0 {
+            return None;
+        }
+        let bytes = value
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| {
+                let high = (pair[0] as char).to_digit(16)?;
+                let low = (pair[1] as char).to_digit(16)?;
+                Some(((high << 4) | low) as u8)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        String::from_utf8(bytes).ok()
+    }
+
     fn resource_store(
         &self,
         station_id: &str,
@@ -223,6 +245,53 @@ impl StationFileResourceStore {
         Ok(resource)
     }
 
+    /// Enumerate Station resources in stable Ord order. Only regular child
+    /// directories are considered; symlinks and unrecognized entries are ignored.
+    pub fn list(
+        &self,
+        station_id: &str,
+        expected_station_generation: u64,
+    ) -> Result<Vec<StationFileResource>, StationFileResourceStoreError> {
+        if !valid_token(station_id, MAX_STATION_FILE_ID_BYTES)
+            || expected_station_generation == 0
+        {
+            return Err(StationFileResourceStoreError::InvalidResource(
+                StationFileResourceError::InvalidIdentity,
+            ));
+        }
+        let station_root = self.root.join(Self::hex_component(station_id));
+        let entries = match std::fs::read_dir(&station_root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => {
+                return Err(StationFileResourceStoreError::Transaction(error.to_string()))
+            }
+        };
+        let mut resources = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                StationFileResourceStoreError::Transaction(error.to_string())
+            })?;
+            let file_type = entry.file_type().map_err(|error| {
+                StationFileResourceStoreError::Transaction(error.to_string())
+            })?;
+            if !file_type.is_dir() {
+                continue;
+            }
+            let encoded = entry.file_name().to_string_lossy().into_owned();
+            let Some(file_id) = Self::decode_hex_component(&encoded) else {
+                continue;
+            };
+            match self.load(station_id, &file_id, expected_station_generation) {
+                Ok(resource) => resources.push(resource),
+                Err(StationFileResourceStoreError::NotFound) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        resources.sort_by(|left, right| left.file_ord.cmp(&right.file_ord));
+        Ok(resources)
+    }
+
     pub fn replace_content(
         &self,
         station_id: &str,
@@ -282,6 +351,7 @@ mod tests {
             station_id: "station-1".into(),
             station_generation: 7,
             file_id: "file-1".into(),
+            file_ord: "station:files/file-1".into(),
             name: "controller-backup.bin".into(),
             mime_type: "application/octet-stream".into(),
             revision: 1,
