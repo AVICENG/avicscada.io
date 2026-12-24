@@ -152,6 +152,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_route(
             route->next_hop = *next_hop;
             route->enabled = 1u;
             route->last_update_ms = layer->now_ms;
+            forget_route_discovery(layer, destination_network);
             return AVIC_BACNET_NETWORK_OK;
         }
     }
@@ -164,6 +165,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_route(
     route->next_hop = *next_hop;
     route->enabled = 1u;
     route->last_update_ms = layer->now_ms;
+    forget_route_discovery(layer, destination_network);
     return AVIC_BACNET_NETWORK_OK;
 }
 
@@ -198,6 +200,77 @@ static avic_bacnet_network_route *find_route(
             return route;
     }
     return NULL;
+}
+
+static void forget_route_discovery(
+    avic_bacnet_network_layer *layer, uint16_t destination_network)
+{
+    if (layer == NULL) return;
+    for (size_t i = 0u; i < layer->discovery_count; ++i) {
+        avic_bacnet_network_discovery *entry = &layer->discoveries[i];
+        if (entry->used != 0u &&
+            entry->destination_network == destination_network) {
+            *entry = layer->discoveries[layer->discovery_count - 1u];
+            memset(&layer->discoveries[layer->discovery_count - 1u], 0,
+                sizeof(layer->discoveries[layer->discovery_count - 1u]));
+            --layer->discovery_count;
+            return;
+        }
+    }
+}
+
+static int request_router_for_network(
+    avic_bacnet_network_layer *layer, uint16_t destination_network)
+{
+    uint8_t packet[8];
+    BACNET_NPDU_DATA network_data;
+    BACNET_ADDRESS broadcast;
+    int header_length;
+    size_t slot = AVIC_BACNET_NETWORK_LAYER_MAX_DISCOVERIES;
+    if (layer == NULL || destination_network == 0u ||
+        destination_network == BACNET_BROADCAST_NETWORK)
+        return 0;
+    for (size_t i = 0u; i < layer->discovery_count; ++i) {
+        avic_bacnet_network_discovery *entry = &layer->discoveries[i];
+        if (entry->used != 0u &&
+            entry->destination_network == destination_network) {
+            if (layer->now_ms >= entry->last_request_ms &&
+                layer->now_ms - entry->last_request_ms <
+                    AVIC_BACNET_NETWORK_LAYER_DISCOVERY_RETRY_MS)
+                return 0;
+            entry->last_request_ms = layer->now_ms;
+            slot = i;
+            break;
+        }
+    }
+    if (slot == AVIC_BACNET_NETWORK_LAYER_MAX_DISCOVERIES) {
+        if (layer->discovery_count >=
+            AVIC_BACNET_NETWORK_LAYER_MAX_DISCOVERIES)
+            return 0;
+        slot = layer->discovery_count++;
+        memset(&layer->discoveries[slot], 0, sizeof(layer->discoveries[slot]));
+        layer->discoveries[slot].destination_network = destination_network;
+        layer->discoveries[slot].last_request_ms = layer->now_ms;
+        layer->discoveries[slot].used = 1u;
+    }
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    if (header_length <= 0 || (size_t)header_length + 2u > sizeof(packet))
+        return 0;
+    packet[header_length] = (uint8_t)(destination_network >> 8);
+    packet[header_length + 1u] = (uint8_t)destination_network;
+    memset(&broadcast, 0, sizeof(broadcast));
+    int sent = 0;
+    for (size_t i = 0u; i < layer->port_count; ++i) {
+        avic_bacnet_network_layer_port *port = &layer->ports[i];
+        if (port->enabled != 0u &&
+            port->send(port->context, &broadcast, packet,
+                (uint16_t)(header_length + 2)))
+            sent = 1;
+    }
+    return sent;
 }
 
 static int network_is_reachable(
@@ -872,7 +945,12 @@ int avic_bacnet_network_layer_send(
             }
         }
     }
-    if (egress == NULL || egress->enabled == 0u) return 0;
+    if (egress == NULL || egress->enabled == 0u) {
+        if (destination->net != 0u &&
+            destination->net != BACNET_BROADCAST_NETWORK)
+            (void)request_router_for_network(layer, destination->net);
+        return 0;
+    }
     if (link_destination.mac_len == 0u)
         link_destination = local_destination;
     header_length = npdu_encode_pdu(
