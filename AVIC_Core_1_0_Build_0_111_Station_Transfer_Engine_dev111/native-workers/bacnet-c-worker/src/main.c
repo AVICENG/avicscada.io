@@ -262,15 +262,34 @@ static void dispatch_bacnet_network_npdu_on_port(
     BACNET_ADDRESS *source, uint8_t *npdu, uint16_t npdu_length)
 {
     avic_bacnet_network_result result;
+    uint16_t previous_receive_network;
+    int mstp_ingress = 0;
     if (worker == NULL || source == NULL || npdu == NULL ||
         npdu_length == 0u) return;
     if (!worker_age_router_table(worker)) {
-        fprintf(stderr, "BACnet Network Layer cannot age router entries: monotonic clock unavailable\n");
+        fprintf(stderr, "BACnet Network Layer cannot age router entries: monotonic clock unavailable\\n");
         return;
     }
+    for (size_t i = 0u; i < worker->mstp_port_count; ++i) {
+        if (worker->mstp_ports[i].network_number == ingress_network) {
+            mstp_ingress = 1;
+            break;
+        }
+    }
+    /*
+     * Niagara routes every received APDU through the owning Network Layer
+     * port. Keep that ingress identity active while the APDU handler runs:
+     * server replies, COV peer identities and routed acknowledgements must
+     * use the same physical/network ingress, including frames consumed by
+     * the idle receive loop (not only synchronous client transactions).
+     */
+    previous_receive_network = active_receive_network;
+    active_receive_network = ingress_network;
+    if (mstp_ingress) source->net = ingress_network;
     result = avic_bacnet_network_layer_receive(
         &worker->network_layer, ingress_network,
         source, npdu, npdu_length);
+    active_receive_network = previous_receive_network;
     if (result != AVIC_BACNET_NETWORK_OK) {
         fprintf(stderr, "BACnet Network Layer dropped NPDU on network %u: %s\\n",
             (unsigned)ingress_network,
