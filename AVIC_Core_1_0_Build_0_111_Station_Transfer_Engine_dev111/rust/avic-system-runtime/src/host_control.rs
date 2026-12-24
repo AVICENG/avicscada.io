@@ -10208,16 +10208,18 @@ impl HostControlRequest {
                                 Err("bacnet_cov_requires_bacnet_ip")
                             } else {
                                 let audit = |phase: &str, outcome: &str| -> Result<(), &'static str> {
-                                    let seed = format!("{request_id}:bacnet-cov:{phase}:{principal_id}");
+                                    let now = SystemTime::now()
+                                        .duration_since(UNIX_EPOCH)
+                                        .map_err(|_| "audit_clock_unavailable")?;
+                                    let seed = format!(
+                                        "{request_id}:bacnet-cov:{phase}:{principal_id}:{}",
+                                        now.as_nanos()
+                                    );
                                     let digest = Sha256::digest(seed.as_bytes());
                                     let event_id = format!(
                                         "bacnet-cov-{}",
                                         digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
                                     );
-                                    let now = SystemTime::now()
-                                        .duration_since(UNIX_EPOCH)
-                                        .map_err(|_| "audit_clock_unavailable")?
-                                        .as_secs();
                                     deps.audit_chain.append(AuditEvent {
                                         event_id,
                                         occurred_at: format!("unix-seconds:{now}"),
@@ -10343,19 +10345,24 @@ impl HostControlRequest {
                                             .and_then(|payload| payload.get("state"))
                                             .and_then(Value::as_str)
                                             .unwrap_or("failed");
-                                        let seed = format!("{request_id}:bacnet-cov:status:{principal_id}:{state}");
+                                        if state == "pending" {
+                                            return Ok(value);
+                                        }
+                                        let now = SystemTime::now()
+                                            .duration_since(UNIX_EPOCH)
+                                            .map_err(|_| "audit_clock_unavailable")?;
+                                        let seed = format!(
+                                            "{request_id}:bacnet-cov:status:{principal_id}:{state}:{}",
+                                            now.as_nanos()
+                                        );
                                         let digest = Sha256::digest(seed.as_bytes());
                                         let event_id = format!(
                                             "bacnet-cov-{}",
                                             digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
                                         );
-                                        let now = SystemTime::now()
-                                            .duration_since(UNIX_EPOCH)
-                                            .map_err(|_| "audit_clock_unavailable")?
-                                            .as_secs();
                                         deps.audit_chain.append(AuditEvent {
                                             event_id,
-                                            occurred_at: format!("unix-seconds:{now}"),
+                                            occurred_at: format!("unix-seconds:{}", now.as_secs()),
                                             actor_id: principal_id,
                                             action: "bacnet.client_cov.subscription.status".to_owned(),
                                             resource_type: "bacnet_device_manager".to_owned(),
