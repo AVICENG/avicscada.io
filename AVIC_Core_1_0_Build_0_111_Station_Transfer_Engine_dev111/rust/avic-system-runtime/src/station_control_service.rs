@@ -2012,7 +2012,7 @@ impl StationRuntimeControlClient {
         &self,
         source: crate::station_command_ownership::StationCommandSource,
         source_id: String,
-        mut owner: crate::command_authority::PointCommandOwner,
+        owner: crate::command_authority::PointCommandOwner,
         now_ns: u64,
         timeout: Duration,
         audit: F,
@@ -3397,7 +3397,7 @@ fn run_owner(
             Command::MarkBacnetPollPointsQuality {
                 worker_id,
                 point_ids,
-                quality,
+                quality: _,
                 response,
             } => {
                 let result = match ingress.worker_point_ownership(&worker_id) {
