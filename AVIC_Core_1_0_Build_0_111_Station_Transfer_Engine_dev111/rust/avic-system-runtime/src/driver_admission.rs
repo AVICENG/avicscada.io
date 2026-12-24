@@ -849,3 +849,82 @@ impl crate::host_control::DriverAdmissionAuthority for StationBackedDriverAdmiss
         result
     }
 }
+
+#[cfg(test)]
+mod station_backed_admission_tests {
+    use super::*;
+    use crate::host_control::{DriverAdmissionAuthority, PointCommandAdmissionRequest, StationRuntimeControlClient};
+    use crate::command_admission::CommandValue;
+    use avic_security_core::audit::AuditChain;
+    use std::sync::Arc;
+
+    struct TestWorkerAuthority;
+    impl DriverAdmissionAuthority for TestWorkerAuthority {
+        fn approve(
+            &self,
+            prepared: &crate::worker_registry::PreparedWorkerInstance,
+            protocol: &DriverProtocol,
+        ) -> Result<crate::host_control::DriverAdmissionApproval, &'static str> {
+            DriverAdmissionGate::evaluate(
+                prepared.spec.id.clone(),
+                protocol.clone(),
+                test_complete_evidence(),
+            )
+            .map_err(|_| "test_worker_admission_failed")
+        }
+    }
+
+    struct UnconfiguredStation;
+    impl StationRuntimeControlClient for UnconfiguredStation {}
+
+    #[test]
+    fn station_snapshot_failure_is_audited_and_denied() {
+        let path = std::env::temp_dir().join(format!(
+            "avic-bacnet-admission-audit-{}-{}.wal",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let _ = std::fs::remove_file(&path);
+        let audit = Arc::new(AuditChain::open(&path).unwrap());
+        let authority = StationBackedDriverAdmissionAuthority::new(
+            Box::new(TestWorkerAuthority),
+            Arc::new(UnconfiguredStation),
+            Arc::clone(&audit),
+            5_000_000_000,
+        )
+        .unwrap();
+        let request = PointCommandAdmissionRequest {
+            command_id: "command-audit-deny".into(),
+            installation_id: "install-a".into(),
+            project_id: "project-a".into(),
+            station_id: "station-a".into(),
+            driver_instance_id: "bacnet-a".into(),
+            principal_id: "operator-a".into(),
+            worker_id: "worker-a".into(),
+            artifact_id: "artifact-a".into(),
+            worker_session_id: "session-a".into(),
+            generation: 7,
+            fencing_epoch: 3,
+            point_id: "plant.room.temp".into(),
+            device_instance: 1001,
+            object_type: 2,
+            object_instance: 1,
+            property_id: 85,
+            bacnet_priority: 8,
+            value: CommandValue::Number(21.5),
+            deadline_ns: 20_000_000,
+            now_ns: 10_000_000,
+        };
+
+        assert_eq!(
+            authority.point_command_admission(&request),
+            Err("station_principal_command_authority_snapshot_not_configured")
+        );
+        let verification = audit.verify().unwrap();
+        assert_eq!(verification.records, 1);
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("\"outcome\":\"denied\""));
+        assert!(content.contains("bacnet.point_command.admission"));
+        let _ = std::fs::remove_file(path);
+    }
+}
