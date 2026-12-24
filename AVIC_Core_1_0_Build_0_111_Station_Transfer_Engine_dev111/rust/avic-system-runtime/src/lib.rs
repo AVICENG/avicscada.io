@@ -1713,6 +1713,7 @@ fn is_approved_read_only_worker_command(kind: &str) -> bool {
     matches!(
         kind,
         "discover"
+            | "who_has"
             | "read"
             | "poll_batch"
             | "enumerate_point_objects"
