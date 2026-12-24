@@ -210,19 +210,8 @@ static void forget_route_discovery(
     avic_bacnet_network_layer *layer, uint16_t destination_network)
 {
     if (layer == NULL) return;
-    size_t discovery_index = 0u;
-    while (discovery_index < layer->discovery_count) {
-        avic_bacnet_network_discovery *entry =
-            &layer->discoveries[discovery_index];
-        if (layer->now_ms >= entry->last_request_ms &&
-            layer->now_ms - entry->last_request_ms >=
-                AVIC_BACNET_NETWORK_LAYER_DISCOVERY_LIFETIME_MS) {
-            *entry = layer->discoveries[layer->discovery_count - 1u];
-            memset(&layer->discoveries[layer->discovery_count - 1u], 0,
-                sizeof(layer->discoveries[layer->discovery_count - 1u]));
-            --layer->discovery_count;
-            continue;
-        }
+    for (size_t index = 0u; index < layer->discovery_count; ++index) {
+        avic_bacnet_network_discovery *entry = &layer->discoveries[index];
         if (entry->used != 0u &&
             entry->destination_network == destination_network) {
             *entry = layer->discoveries[layer->discovery_count - 1u];
