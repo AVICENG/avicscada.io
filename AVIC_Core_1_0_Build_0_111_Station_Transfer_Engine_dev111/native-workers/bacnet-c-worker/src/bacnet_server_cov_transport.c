@@ -14,6 +14,7 @@
 typedef struct {
     int active;
     uint8_t invoke_id;
+    int owns_invoke_id;
     uint64_t delivery_id;
     BACNET_ADDRESS destination;
     int completion_pending;
@@ -79,6 +80,16 @@ static void finish_pending(
     uint8_t reason)
 {
     if (!delivery || !delivery->active) return;
+    /* Release the TSM transaction on every terminal APDU outcome. The
+     * Station delivery may remain queued if its bounded event ring is full,
+     * but the network invoke ID is no longer needed after ACK/Error/Reject/
+     * Abort/timeout and must not leak until the worker is restarted. */
+    if (delivery->owns_invoke_id) {
+        if (!tsm_invoke_id_free(delivery->invoke_id)) {
+            tsm_free_invoke_id(delivery->invoke_id);
+        }
+        delivery->owns_invoke_id = 0;
+    }
     if (push_event(delivery->delivery_id, delivery->invoke_id, result, reason)) {
         memset(delivery, 0, sizeof(*delivery));
         return;
@@ -154,6 +165,7 @@ int avic_bacnet_cov_transport_send(
 
     if (confirmed) {
         slot->active = 1;
+        slot->owns_invoke_id = 1;
         slot->invoke_id = invoke_id;
         slot->delivery_id = delivery_id;
         slot->destination = *destination;
@@ -209,9 +221,7 @@ void avic_bacnet_cov_transport_tick(void)
         }
 
         if (tsm_invoke_id_failed(pending[i].invoke_id)) {
-            uint8_t invoke_id = pending[i].invoke_id;
             finish_pending(&pending[i], AVIC_BACNET_COV_TRANSPORT_FAILED, 0xffu);
-            if (!tsm_invoke_id_free(invoke_id)) tsm_free_invoke_id(invoke_id);
         }
     }
 }
@@ -239,6 +249,7 @@ int avic_bacnet_cov_transport_test_track(
     for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
         if (!pending[i].active) {
             pending[i].active = 1;
+            pending[i].owns_invoke_id = 0;
             pending[i].invoke_id = invoke_id;
             pending[i].delivery_id = delivery_id;
             pending[i].destination = *destination;
@@ -262,7 +273,8 @@ size_t avic_bacnet_cov_transport_test_pending_count(void)
 void avic_bacnet_cov_transport_reset(void)
 {
     for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
-        if (pending[i].active && !tsm_invoke_id_free(pending[i].invoke_id)) {
+        if (pending[i].active && pending[i].owns_invoke_id &&
+            !tsm_invoke_id_free(pending[i].invoke_id)) {
             tsm_free_invoke_id(pending[i].invoke_id);
         }
     }
