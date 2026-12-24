@@ -6062,7 +6062,8 @@ async fn grant_bacnet_command_lease(
     }
     let key = SupervisorStationKey { project_id: project_id.clone(), application_id: application_id.clone(), station_id: station_id.clone() };
     let entry = state.supervisors.get(&key).map_err(|_| ApiError::Unavailable)?.ok_or(ApiError::Unavailable)?;
-    if !principal.can_read_installation(&entry.installation_id) { return Err(ApiError::Forbidden); }
+    // bacnet_lease_session performs the authoritative installation/project/station RBAC check.
+    // Do not consult the legacy installation_ids cache: persisted scoped principals intentionally leave it empty.
     let session_token = bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
     let client = entry.client.clone();
     let installation_id = entry.installation_id.clone();
@@ -6097,7 +6098,8 @@ async fn renew_bacnet_command_lease(
     if !(1_000..=300_000).contains(&request.duration_ms) { return Err(ApiError::BadRequest("Invalid BACnet lease duration")); }
     let key = SupervisorStationKey { project_id: project_id.clone(), application_id: application_id.clone(), station_id: station_id.clone() };
     let entry = state.supervisors.get(&key).map_err(|_| ApiError::Unavailable)?.ok_or(ApiError::Unavailable)?;
-    if !principal.can_read_installation(&entry.installation_id) { return Err(ApiError::Forbidden); }
+    // bacnet_lease_session performs the authoritative installation/project/station RBAC check.
+    // Do not consult the legacy installation_ids cache: persisted scoped principals intentionally leave it empty.
     let session_token = bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
     let client = entry.client.clone();
     let installation_id = entry.installation_id.clone();
@@ -6128,7 +6130,8 @@ async fn revoke_bacnet_command_lease(
     for id in [&project_id, &application_id, &station_id, &driver_id, &request.lease_id, &request.point_id] { validate_id(id)?; }
     let key = SupervisorStationKey { project_id: project_id.clone(), application_id: application_id.clone(), station_id: station_id.clone() };
     let entry = state.supervisors.get(&key).map_err(|_| ApiError::Unavailable)?.ok_or(ApiError::Unavailable)?;
-    if !principal.can_read_installation(&entry.installation_id) { return Err(ApiError::Forbidden); }
+    // bacnet_lease_session performs the authoritative installation/project/station RBAC check.
+    // Do not consult the legacy installation_ids cache: persisted scoped principals intentionally leave it empty.
     let session_token = bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
     let client = entry.client.clone();
     let installation_id = entry.installation_id.clone();
@@ -10325,6 +10328,9 @@ mod tests {
             "Debug must redact bearer token"
         );
         assert!(principal.can_write_point_at("install-A", "project-A", "station-A"));
+        assert!(!principal.can_read_installation("install-A"), "scoped principals do not populate the legacy installation cache");
+        assert!(bacnet_lease_session(&principal, "install-A", "project-A", "station-A").is_ok(), "lease authorization must use the exact persisted Station grant");
+        assert_eq!(bacnet_lease_session(&principal, "install-A", "project-A", "station-B"), Err(ApiError::Forbidden));
         assert!(!principal.can_write_point_at("install-A", "project-A", "station-B"));
         assert!(!principal.can_write_point_at("install-B", "project-A", "station-A"));
     }
