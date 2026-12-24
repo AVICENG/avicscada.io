@@ -1292,7 +1292,10 @@ mod tests {
             .find(|node| node.kind == TreeNodeKind::BacnetPortsFolder)
             .expect("Niagara BACnetNetwork must expose its link Ports folder");
         assert_eq!(ports_folder.display_name, "Ports");
-        assert_eq!(ports_folder.parent_id.as_deref(), Some(expected_driver_id.as_str()));
+        assert_eq!(
+            ports_folder.parent_id.as_deref(),
+            Some(expected_driver_id.as_str())
+        );
         let port_children = children_with_station_resources(
             &project,
             std::slice::from_ref(&station),
