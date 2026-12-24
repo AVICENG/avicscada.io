@@ -817,6 +817,19 @@ static void test_initialize_routing_table_port_zero_withdraws_route(void)
         &layer, 100u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
     assert(avic_bacnet_network_layer_add_route(
         &layer, 400u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+    /* Existing application traffic must survive an explicit route withdrawal. */
+    BACNET_ADDRESS pending_destination;
+    BACNET_NPDU_DATA application_data;
+    const uint8_t application_apdu[] = { 0x10u, 0x20u };
+    memset(&pending_destination, 0, sizeof(pending_destination));
+    pending_destination.net = 400u;
+    pending_destination.len = 1u;
+    pending_destination.adr[0] = 0x22u;
+    npdu_encode_npdu_data(&application_data, false, MESSAGE_PRIORITY_NORMAL);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &pending_destination, &application_data,
+        application_apdu, sizeof(application_apdu)) == 0);
+    assert(layer.pending_count == 1u);
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_INIT_RT_TABLE, false, MESSAGE_PRIORITY_NORMAL);
     header_length = npdu_encode_pdu(NULL, NULL, NULL, &network_data);
@@ -831,7 +844,11 @@ static void test_initialize_routing_table_port_zero_withdraws_route(void)
         &layer, 100u, &router, packet, (uint16_t)(header_length + 5u))
         == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 0u);
-    assert(capture.sends == 1u);
+    /* Initial Who-Is-Router, Initialize-Routing-Table ACK, then a fresh
+     * Who-Is-Router after the withdrawal. The queued APDU remains bounded. */
+    assert(capture.sends == 3u);
+    assert(layer.pending_count == 1u);
+    assert(layer.discovery_count == 1u);
     offset = bacnet_npdu_decode(capture.npdu, capture.npdu_length,
         &decoded_destination, &decoded_source, &decoded_data);
     assert(offset > 0);
