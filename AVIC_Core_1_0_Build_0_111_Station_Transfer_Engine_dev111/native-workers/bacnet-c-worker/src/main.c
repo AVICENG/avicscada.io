@@ -1299,6 +1299,7 @@ static int parse_mstp_port_config(
 
 static int configure_mstp_ports(worker_t *w, json_t *payload)
 {
+    avic_bacnet_network_ports next_network_ports;
     json_t *array = json_object_get(payload, "ports");
     size_t count = json_is_array(array) ? json_array_size(array) : 0u;
     static const char *const legacy_keys[] = {
@@ -1307,6 +1308,9 @@ static int configure_mstp_ports(worker_t *w, json_t *payload)
         "parity", "direction_control"
     };
     if (count > AVIC_BACNET_WORKER_MAX_MSTP_PORTS) return 0;
+    /* Build the new port registry off to the side. A malformed later entry
+     * must not leave earlier ports partially registered for a retry. */
+    next_network_ports = w->network_ports;
     if (count == 0u) {
         if (array != NULL && !json_is_array(array)) return 0;
         for (size_t key_index = 0u;
@@ -1343,13 +1347,14 @@ static int configure_mstp_ports(worker_t *w, json_t *payload)
         if (!parse_mstp_port_config(
                 json_array_get(array, i), i, &ports[i], &network_number) ||
             avic_bacnet_network_ports_add(
-                &w->network_ports, ports[i].port_id, network_number,
+                &next_network_ports, ports[i].port_id, network_number,
                 AVIC_BACNET_PORT_MSTP, ports[i].inherited_handle, 1u) !=
                 AVIC_BACNET_PORTS_OK) {
             free(ports);
             return 0;
         }
     }
+    w->network_ports = next_network_ports;
     free(w->mstp_ports);
     w->mstp_ports = ports;
     w->mstp_port_count = count;
@@ -1507,6 +1512,15 @@ static void stop_stack(worker_t *w) {
     memset(&w->ip_network_link, 0, sizeof(w->ip_network_link));
     datalink_cleanup(); read_invoke_id=0; read_state=0; rpm_invoke_id=0; rpm_state=0; history_invoke_id=0; history_state=0; write_invoke_id=0; write_state=0;
 }
+static void worker_release(worker_t *w)
+{
+    if (w == NULL) return;
+    if (w->started) stop_stack(w);
+    free(w->mstp_ports);
+    w->mstp_ports = NULL;
+    w->mstp_port_count = 0u;
+}
+
 static int valid_bacnet_discover_keys(json_t *payload) {
     static const char *const allowed[] = {
         "low_device_instance", "high_device_instance", "timeout_ms", "max_devices"
@@ -6616,7 +6630,7 @@ int main(int argc,char **argv) {
     for (;;) {
         int ready = supervisor_input_ready(1);
         if (ready < 0) {
-            if (w.started) stop_stack(&w);
+            worker_release(&w);
             return 2;
         }
         if (ready > 0) {
@@ -6624,28 +6638,28 @@ int main(int argc,char **argv) {
             int rc = read_frame(&r);
             if (rc == 0) break;
             if (rc < 0) {
-                if (w.started) stop_stack(&w);
+                worker_release(&w);
                 return 2;
             }
             int ok = process(&w, r);
             json_decref(r);
             if (!ok) {
-                if (w.started) stop_stack(&w);
+                worker_release(&w);
                 return 3;
             }
             /* A synchronous command may have spent time in its own receive
              * loop. Rebase the idle timer before returning to multiplexing. */
             if (!monotonic_milliseconds(&previous_ms)) {
-                if (w.started) stop_stack(&w);
+                worker_release(&w);
                 return 5;
             }
             maintenance_ms = 0;
         }
         if (!bacnet_idle_receive_tick(&w, &previous_ms, &maintenance_ms)) {
-            if (w.started) stop_stack(&w);
+            worker_release(&w);
             return 5;
         }
     }
-    if (w.started) stop_stack(&w);
+    worker_release(&w);
     return 0;
 }
