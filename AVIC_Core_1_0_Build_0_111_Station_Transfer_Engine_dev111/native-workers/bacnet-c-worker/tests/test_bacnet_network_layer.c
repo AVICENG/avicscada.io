@@ -293,7 +293,7 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
     avic_bacnet_network_layer_set_time(&layer, 5000u);
 
     assert(avic_bacnet_network_layer_send(
-        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+        &layer, &destination, &data, apdu, sizeof(apdu))  > 0);
     assert(ip.sends == 1u && mstp.sends == 1u);
     assert(layer.pending_count == 1u);
     memset(&decoded_destination, 0, sizeof(decoded_destination));
@@ -309,11 +309,11 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
 
     /* More application traffic is retained without flooding discovery. */
     assert(avic_bacnet_network_layer_send(
-        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+        &layer, &destination, &data, apdu, sizeof(apdu))  > 0);
     assert(ip.sends == 1u && mstp.sends == 1u);
     avic_bacnet_network_layer_set_time(&layer, 6000u);
     assert(avic_bacnet_network_layer_send(
-        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+        &layer, &destination, &data, apdu, sizeof(apdu))  > 0);
     assert(ip.sends == 1u && mstp.sends == 1u);
     assert(layer.pending_count == 3u);
 
@@ -361,7 +361,7 @@ static void test_pending_npdu_retries_router_discovery_then_expires(void)
     destination.adr[0] = 7u;
     avic_bacnet_network_layer_set_time(&layer, 1000u);
     assert(avic_bacnet_network_layer_send(
-        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+        &layer, &destination, &data, apdu, sizeof(apdu))  > 0);
     assert(ip.sends == 1u && mstp.sends == 1u);
     assert(layer.pending_count == 1u);
 
