@@ -1,3 +1,13 @@
+// Host Control mirrors the versioned RPC contract; its typed payloads and
+// explicit argument lists intentionally remain visible at this trust boundary.
+#![allow(
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    clippy::needless_borrow,
+    clippy::let_and_return,
+    clippy::clone_on_copy
+)]
+
 //! Strict, versioned local control-plane request envelope.
 //!
 //! DEV340-B starts with read-only operations. Mutations are gated until the
@@ -201,6 +211,16 @@ fn is_bacnet_driver_id(driver_id: &str) -> bool {
         driver_protocol_for_id(driver_id),
         Some(DriverProtocol::BacnetIp | DriverProtocol::BacnetMstp)
     )
+}
+
+fn stop_can_skip_endpoint_fence(
+    state: &crate::host_instance_table::HostInstanceState,
+    runtime_session_present: bool,
+    endpoint_descriptor_attached: bool,
+) -> bool {
+    *state == crate::host_instance_table::HostInstanceState::Quarantined
+        && !runtime_session_present
+        && !endpoint_descriptor_attached
 }
 
 /// Resolves and verifies the exact immutable Station Artifact before any Host
@@ -9836,9 +9856,29 @@ impl HostControlRequest {
                     // A Quarantined record may be retried after an earlier Stop
                     // confirmed the exact process reap and cleared its session,
                     // but failed before clearing the remaining descriptor state.
-                    let fence_result = provisioning_deps
-                        .ok_or("driver_instance_endpoint_fence_unavailable")
-                        .and_then(|deps| fence_worker_data_plane(deps, &worker_id));
+                    let endpoint_attached = table.endpoint_descriptor_attached(
+                        &installation_id,
+                        &project_id,
+                        &station_id,
+                        &driver_instance_id,
+                    );
+                    let skip_redundant_fence = stop_can_skip_endpoint_fence(
+                        &instance_state,
+                        runtime_session.is_some(),
+                        endpoint_attached,
+                    );
+                    let fence_result = if skip_redundant_fence {
+                        // A prior confirmed Stop may already have removed the
+                        // endpoint and Runtime session before persistence failed.
+                        // Retry only skips that completed endpoint cleanup.
+                        Ok(())
+                    } else if endpoint_attached {
+                        provisioning_deps
+                            .ok_or("driver_instance_endpoint_fence_unavailable")
+                            .and_then(|deps| fence_worker_data_plane(deps, &worker_id))
+                    } else {
+                        Err("driver_instance_endpoint_fence_unavailable")
+                    };
                     if fence_result.is_err() {
                         let _ = table.transition_durable(
                             &installation_id,
@@ -9859,9 +9899,9 @@ impl HostControlRequest {
                     match supervisor.stop(&worker_id) {
                         Ok(status) if status.state == crate::WorkerState::Stopped => {
                             let finalize_result = (|| -> Result<(), &'static str> {
-                                let deps = provisioning_deps
-                                    .ok_or("driver_instance_endpoint_fence_unavailable")?;
                                 if let Some(session) = runtime_session.as_ref() {
+                                    let deps = provisioning_deps
+                                        .ok_or("driver_instance_endpoint_fence_unavailable")?;
                                     deps.runtime_client
                                         .confirm_process_reaped(
                                             &session.session_id,
