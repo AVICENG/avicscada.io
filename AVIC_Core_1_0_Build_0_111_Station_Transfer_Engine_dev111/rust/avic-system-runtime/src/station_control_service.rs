@@ -511,7 +511,12 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         let driver_instance_id = driver_instance_id.to_owned();
         self.client
             .with_station_runtime(self.timeout, move |runtime| {
-                runtime.acknowledge_bacnet_client_cov(&driver_instance_id, request_id, now_monotonic_ms, worker_epoch)
+                runtime.acknowledge_bacnet_client_cov(
+                    &driver_instance_id,
+                    request_id,
+                    now_monotonic_ms,
+                    worker_epoch,
+                )
             })
             .map_err(|_| "station_runtime_bacnet_client_cov_ack_failed")?
             .map_err(|_| "station_runtime_bacnet_client_cov_ack_rejected")
@@ -528,7 +533,12 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         let reason = reason.to_owned();
         self.client
             .with_station_runtime(self.timeout, move |runtime| {
-                runtime.fail_bacnet_client_cov(&driver_instance_id, request_id, &reason, worker_epoch)
+                runtime.fail_bacnet_client_cov(
+                    &driver_instance_id,
+                    request_id,
+                    &reason,
+                    worker_epoch,
+                )
             })
             .map_err(|_| "station_runtime_bacnet_client_cov_failure_failed")?
             .map_err(|_| "station_runtime_bacnet_client_cov_failure_rejected")
@@ -562,11 +572,7 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         let driver_instance_id = driver_instance_id.to_owned();
         self.client
             .with_station_runtime(self.timeout, move |runtime| {
-                runtime.bacnet_client_cov_tick(
-                    &driver_instance_id,
-                    now_monotonic_ms,
-                    worker_epoch,
-                )
+                runtime.bacnet_client_cov_tick(&driver_instance_id, now_monotonic_ms, worker_epoch)
             })
             .map_err(|_| "station_runtime_bacnet_client_cov_tick_failed")
     }
