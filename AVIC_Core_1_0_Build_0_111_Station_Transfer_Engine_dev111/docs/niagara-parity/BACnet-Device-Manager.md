@@ -281,14 +281,14 @@ Niagara Device Manager Who-Has is now wired through one BACnet/IP path:
 - Collection is bounded to 128 distinct responses. Overflow is explicit as `truncated=true`; response window is 100..30000 ms and uses a monotonic deadline. Unsolicited I-Have traffic outside an active query is ignored.
 - Simulator E2E now exercises both Object Identifier and Object Name queries and verifies returned Device ID, Object ID, Object Name and BACnet/IP source address.
 
-**Remaining verification gate:** the C Worker and Rust Supervisor CI jobs must pass on the exact current HEAD, then the simulator E2E must run successfully. No physical BACnet device acceptance is implied by simulator coverage. Time Synchronization and Change Device ID remain contract-only and are not executable.
+**Remaining verification gate:** the C Worker and Rust Supervisor CI jobs must pass on the exact current HEAD, then the simulator E2E must run successfully. No physical BACnet device acceptance is implied by simulator coverage. At that historical checkpoint Time Synchronization and Change Device ID were contract-only; see Section 14 for the later implementation trace.
 Who-Has HTTP acceptance extension:
 - The existing ignored Linux real-worker HTTP E2E now exercises the Device Manager `device-manager/who-has` route after Point Learn, using the same supervised real C Worker and pinned BACnet simulator.
 - The test asserts the API response includes the correlated Device Instance, Object Identifier and source endpoint. It is an executable test gate; it remains unverified until the ignored E2E job is actually run in CI.
 
 ## 14. Device Manager command implementation — 2026-12-24
 
-The current PR #285 line now exposes the three Niagara Device Manager operations through the existing Station/Host/Supervisor/C Worker path:
+The current PR #285 line exposes the three Niagara Device Manager operations through the existing Station/Host/Supervisor/C Worker path:
 
 - **Who-Has:** read-only Object Identifier or Object Name query, bounded response window, I-Have correlation and source provenance. Simulator and ignored HTTP E2E coverage exist; acceptance remains gated on the exact-head CI/E2E result.
 - **Time Synchronization:** HTML5 Device Manager form requires explicit Local/UTC mode and Local Network Ports/Global Broadcast scope. Global Broadcast requires a second UI confirmation. Rust API checks the dedicated `bacnet.time_sync` authorization scope and BACnet/IP transport; Host/Supervisor dispatches to the C Worker. The C Worker encodes TimeSynchronization or UTCTimeSynchronization and sends to the selected BACnet broadcast recipient. It is a one-way BACnet service: successful datalink send is not proof that remote device clocks were updated. No remote acknowledgement is claimed.
