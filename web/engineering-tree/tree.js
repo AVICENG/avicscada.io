@@ -67,6 +67,13 @@ function selectedRuntimeIdentity(node) {
     const match = node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
     return match ? { appId: match[1], stationId: match[2] } : null;
   }
+  if (node.kind === "bacnet_manager" && node.node_id.endsWith("/manager/bacnet-point")) {
+    const learned = state.bacnetPointLearnResults.get(node.node_id);
+    const context = learned?.context;
+    return context?.appId && context?.stationId
+      ? { appId: context.appId, stationId: context.stationId }
+      : null;
+  }
   return null;
 }
 function startRuntimeAutoRefresh() {
