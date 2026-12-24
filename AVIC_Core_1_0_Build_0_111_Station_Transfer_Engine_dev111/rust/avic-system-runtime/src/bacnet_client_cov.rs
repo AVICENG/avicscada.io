@@ -453,7 +453,7 @@ impl CovRegistry {
                 self.pending.remove(&id);
                 continue;
             }
-            let _ = self.fail(id, "driver-1", "request_timeout", request_generation, request_epoch);
+            let _ = self.fail(id, driver_instance_id, "request_timeout", request_generation, request_epoch);
         }
         let due: Vec<CovKey> = self
             .subscriptions
@@ -867,6 +867,24 @@ mod tests {
         );
         assert_eq!(c.operation, CovOperation::Subscribe);
     }
+    #[test]
+    fn timeout_uses_the_target_driver_instance_not_a_hard_coded_driver() {
+        let mut registry = CovRegistry::default();
+        let mut subscription_key = key();
+        subscription_key.driver_instance_id = "driver-b".to_owned();
+        let command = registry
+            .subscribe(subscription_key.clone(), true, 60, 0, 7, 3)
+            .unwrap();
+
+        registry.tick(REQUEST_TIMEOUT_MS, "driver-b", 7, 3);
+
+        assert!(!registry.pending.contains_key(&command.request_id));
+        assert_eq!(
+            registry.snapshot(&subscription_key).unwrap().state,
+            CovState::Failed
+        );
+    }
+
     #[test]
     fn expired_old_fence_retires_request_id_without_mutating_new_snapshot() {
         let mut r = CovRegistry::default();
