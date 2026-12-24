@@ -19,6 +19,28 @@ use std::collections::BTreeMap;
 pub const BACNET_COV_SCHEMA_VERSION: u16 = 1;
 pub const BACNET_PRESENT_VALUE_PROPERTY_ID: u32 = 85;
 
+fn valid_routed_ip_peer(address: &str) -> bool {
+    let Some(endpoint) = address.strip_prefix("bip://") else {
+        return false;
+    };
+    let Some((network, peer)) = endpoint.split_once('/') else {
+        return false;
+    };
+    let Ok(network) = network.parse::<u16>() else {
+        return false;
+    };
+    let Some((ip, port)) = peer.rsplit_once(':') else {
+        return false;
+    };
+    if ip.parse::<std::net::Ipv4Addr>().is_err() {
+        return false;
+    }
+    let Ok(port) = port.parse::<u16>() else {
+        return false;
+    };
+    (1..=65_534).contains(&network) && port != 0
+}
+
 fn valid_mstp_peer(address: &str) -> bool {
     let Some(endpoint) = address.strip_prefix("mstp://") else {
         return false;
@@ -81,7 +103,8 @@ impl BacnetCovSubscriber {
         let valid_ip = self.address.parse::<std::net::IpAddr>().is_ok()
             && self.port != 0;
         let valid_mstp = self.port == 0 && valid_mstp_peer(&self.address);
-        if !valid_ip && !valid_mstp {
+        let valid_routed_ip = self.port == 0 && valid_routed_ip_peer(&self.address);
+        if !valid_ip && !valid_mstp && !valid_routed_ip {
             return Err(BacnetCovError::InvalidSubscriberAddress);
         }
         Ok(())
@@ -430,6 +453,16 @@ mod tests {
             subscriber.validate(),
             Err(BacnetCovError::InvalidSubscriberAddress)
         );
+    }
+
+    #[test]
+    fn subscriber_accepts_routed_bacnet_ip_peer_without_separate_port() {
+        let subscriber = BacnetCovSubscriber {
+            address: "bip://2001/192.0.2.42:47808".into(),
+            port: 0,
+            process_id: 7,
+        };
+        subscriber.validate().unwrap();
     }
 
     #[test]
