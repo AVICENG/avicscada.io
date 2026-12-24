@@ -1,5 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
+#![allow(clippy::too_many_arguments)]
+
 //! Station-owned command lease and point-owner journal. Restart advances fencing and drops active grants.
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
@@ -659,6 +661,12 @@ impl CommandAuthorityStore {
     where
         F: FnOnce(&PointCommandOwner) -> Result<(), ()>,
     {
+        // The durable owner is the physical-write blocker. Check it before
+        // lease lookup because revoke/expiry/restart can remove the lease while
+        // the BACnet Priority_Array slot remains owned.
+        if self.owners.contains_key(&o.point_id) {
+            return Err(AuthorityError::OwnerConflict);
+        }
         // A durable physical owner remains a blocker after its lease expires,
         // is revoked, or is lost during restart. Never let lease lookup mask it.
         if self.owners.contains_key(&o.point_id) {
@@ -1097,8 +1105,9 @@ mod tests {
 
         let mut second = first;
         second.lease_id = "l2".into();
-        // Legacy WAL replay can contain overlapping grants; public grant
-        // validation still rejects creating this state.
+        // A legacy WAL can contain overlapping grants even though the public
+        // grant path prevents creating them. Exercise the fail-closed resolver
+        // against that replayed state rather than weakening grant validation.
         s.append(Event::Grant { lease: second }).unwrap();
         let ambiguous = s.admission_snapshot_for_principal("p1", "pt1", "write", 50);
         assert!(ambiguous.lease.is_none());
@@ -1767,6 +1776,8 @@ mod tests {
     fn point_owner_rollback_rejects_expired_previous_lease() {
         let d = tempdir().unwrap();
         let p = d.path().join("expired-rollback.wal");
+        let mut store = CommandAuthorityStore::open(&p, "s1", 2).unwrap();
+        let epoch = store.fencing_epoch();
         let mut store = CommandAuthorityStore::open(&p, "s1", 2).unwrap();
         let epoch = store.fencing_epoch();
         let previous = PointCommandOwner {
