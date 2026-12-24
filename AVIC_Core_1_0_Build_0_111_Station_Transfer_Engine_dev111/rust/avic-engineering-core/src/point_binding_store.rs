@@ -800,6 +800,7 @@ mod tests {
                     quality_semantics: crate::station_model::QualitySemantics::NotProvidedBySource,
                     bacnet_proxy: None,
                 }],
+                interlocks: vec![],
                 bacnet_schedules: vec![],
                 bacnet_calendars: vec![],
                 bacnet_notification_classes: vec![],
