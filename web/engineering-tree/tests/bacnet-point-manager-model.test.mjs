@@ -120,6 +120,14 @@ test("Niagara output objects use Priority_Array directly while value objects req
     "readonly",
   );
   assert.equal(
+    bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: false, priority_array_used: false }, null).write_status,
+    "readonly",
+  );
+  assert.equal(
+    bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true }, null).write_status,
+    "readonly",
+  );
+  assert.equal(
     bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_used: true }, null).write_status,
     "Disabled · Priority Array in use",
   );
