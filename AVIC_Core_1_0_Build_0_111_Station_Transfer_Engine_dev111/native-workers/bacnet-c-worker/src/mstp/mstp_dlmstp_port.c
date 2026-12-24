@@ -312,6 +312,16 @@ void avic_mstp_dlmstp_port_stop(avic_mstp_dlmstp_port *session,
     /* Deliberately do not close the handle: Supervisor owns the lease. */
 }
 
+/* The generic single-thread dlmstp.c core owns no OS thread, mutex, or
+ * serial descriptor. Platform dlmstp_cleanup() implementations are therefore
+ * intentionally not linked: the Supervisor owns inherited handles and this
+ * adapter owns only caller-allocated per-port state. datalink_cleanup() still
+ * calls the upstream API, so provide its resource-free counterpart here. */
+void dlmstp_cleanup(void)
+{
+    select_session(NULL);
+}
+
 bool avic_mstp_dlmstp_port_faulted(const avic_mstp_dlmstp_port *session)
 {
     return session == NULL || session->faulted;
