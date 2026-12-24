@@ -3193,14 +3193,44 @@ async fn change_bacnet_device_ids(
             .and_then(|value| value.get("reconciliation_required"))
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
-        if changed.len() > request.current_device_instances.len()
-            || (all_writes_acknowledged
-                && changed.len() != request.current_device_instances.len())
-            || (!all_writes_acknowledged && !reconciliation_required)
-        {
+        let all_readbacks_verified = result
+            .get("result")
+            .and_then(|value| value.get("all_readbacks_verified"))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+
+        // Never persist a partial remote batch into the Station model. Niagara
+        // Device Manager separates remote operation outcome from configured
+        // Station identity: only the fully readback-verified batch may commit.
+        if changed.len() > request.current_device_instances.len() {
             return Err(ApiError::Unavailable);
         }
-        if changed.is_empty() {
+        let mut observed = std::collections::BTreeSet::new();
+        for change in changed.iter() {
+            let old_instance = change
+                .get("old_device_instance")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or(ApiError::Unavailable)?;
+            let new_instance = change
+                .get("new_device_instance")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .ok_or(ApiError::Unavailable)?;
+            let expected = request.current_device_instances.iter()
+                .position(|value| *value == old_instance)
+                .and_then(|index| request.new_device_instances.get(index))
+                .copied();
+            if expected != Some(new_instance) || !observed.insert(old_instance) {
+                return Err(ApiError::Unavailable);
+            }
+        }
+        let complete_batch = changed.len() == request.current_device_instances.len()
+            && observed.len() == request.current_device_instances.len();
+        if !all_writes_acknowledged || !all_readbacks_verified || !complete_batch {
+            if !reconciliation_required {
+                return Err(ApiError::Unavailable);
+            }
             return Ok(serde_json::json!({
                 "project_id": project_id,
                 "station_id": station_id,
@@ -3208,7 +3238,8 @@ async fn change_bacnet_device_ids(
                 "worker_id": result.get("worker_id"),
                 "runtime_generation": result.get("runtime_generation"),
                 "change": result.get("result"),
-                "all_writes_acknowledged": false,
+                "all_writes_acknowledged": all_writes_acknowledged,
+                "all_readbacks_verified": all_readbacks_verified,
                 "reconciliation_required": true,
                 "station_configuration_committed": false
             }));
