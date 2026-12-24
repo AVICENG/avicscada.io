@@ -1003,7 +1003,7 @@ static avic_bacnet_network_result reply_who_is_router(
                 }
             }
             if (route != NULL) {
-                if (route->egress_network == reply_network)
+                if (route->egress_network == ingress_network)
                     return AVIC_BACNET_NETWORK_OK;
                 advertised[advertised_count++] = requested_network;
             } else {
@@ -1050,7 +1050,7 @@ static avic_bacnet_network_result reply_who_is_router(
         for (size_t i = 0u; i < layer->route_count; ++i) {
             const avic_bacnet_network_route *route = &layer->routes[i];
             if (route->enabled == 0u ||
-                route->egress_network == reply_network ||
+                route->egress_network == ingress_network ||
                 find_port(layer, route->egress_network) == NULL)
                 continue;
             if (advertised_count < AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES)
