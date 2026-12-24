@@ -7299,6 +7299,51 @@ mod tests {
     use tower::ServiceExt;
 
     #[test]
+    fn station_file_read_requires_permission_and_exact_installation_project_station_grant() {
+        let principal = EngineeringPrincipal::new_scoped(
+            "engineer",
+            [STATION_FILE_READ_SCOPE.to_owned()],
+            ["installation-a".to_owned()],
+            Vec::<String>::new(),
+            [("project-a".to_owned(), "station-a".to_owned())],
+        );
+
+        assert!(principal.can_read_station_file_at(
+            "installation-a",
+            "project-a",
+            "station-a",
+        ));
+        assert!(!principal.can_read_station_file_at(
+            "installation-b",
+            "project-a",
+            "station-a",
+        ));
+        assert!(!principal.can_read_station_file_at(
+            "installation-a",
+            "project-b",
+            "station-a",
+        ));
+        assert!(!principal.can_read_station_file_at(
+            "installation-a",
+            "project-a",
+            "station-b",
+        ));
+
+        let without_permission = EngineeringPrincipal::new_scoped(
+            "engineer",
+            Vec::<String>::new(),
+            ["installation-a".to_owned()],
+            Vec::<String>::new(),
+            [("project-a".to_owned(), "station-a".to_owned())],
+        );
+        assert!(!without_permission.can_read_station_file_at(
+            "installation-a",
+            "project-a",
+            "station-a",
+        ));
+    }
+
+    #[test]
     fn station_history_archive_recovers_publication_cursor_and_reads_legacy_records() {
         let directory = tempdir().unwrap();
         let path = directory.path().join("history.jsonl");
