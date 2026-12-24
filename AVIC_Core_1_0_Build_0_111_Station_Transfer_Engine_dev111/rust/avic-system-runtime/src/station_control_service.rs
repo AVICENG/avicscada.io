@@ -475,6 +475,32 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map_err(|_| "station_runtime_bacnet_client_cov_begin_rejected")
     }
 
+    fn begin_bacnet_client_cov_with_increment(
+        &self,
+        key: crate::bacnet_client_cov::CovKey,
+        operation: crate::bacnet_client_cov::CovOperation,
+        confirmed: bool,
+        lifetime_seconds: u32,
+        cov_increment: Option<crate::bacnet_client_cov::CovIncrement>,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str> {
+        self.client
+            .with_station_runtime(self.timeout, move |runtime| {
+                runtime.begin_bacnet_client_cov_with_increment(
+                    key,
+                    operation,
+                    confirmed,
+                    lifetime_seconds,
+                    cov_increment,
+                    now_monotonic_ms,
+                    worker_epoch,
+                )
+            })
+            .map_err(|_| "station_runtime_bacnet_client_cov_begin_failed")?
+            .map_err(|_| "station_runtime_bacnet_client_cov_begin_rejected")
+    }
+
     fn acknowledge_bacnet_client_cov(
         &self,
         driver_instance_id: &str,
