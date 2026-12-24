@@ -404,6 +404,7 @@ mod tests {
         )
         .unwrap();
         assert!(maintenance.permissions.contains("bacnet.time_sync"));
+        assert!(maintenance.permissions.contains("bacnet.cov.manage"));
         assert!(maintenance.permissions.contains("station.read"));
         assert!(!maintenance.permissions.contains("point.write"));
         assert!(!maintenance.permissions.contains("driver.configure"));
