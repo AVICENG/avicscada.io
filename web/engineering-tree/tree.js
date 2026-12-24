@@ -1,6 +1,6 @@
 import { bacnetCalendarImportCandidate, bacnetScheduleCalendarCandidates } from "./bacnet-schedule-calendar.js";
 import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches } from "./bacnet-runtime-readback.js";
-import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
+import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
 export { bacnetPointManagerColumnIds };
 const $ = (id) => document.getElementById(id);
 const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
@@ -944,9 +944,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
     for(const column of BACNET_POINT_MANAGER_COLUMNS) {
       const cell=document.createElement("td");cell.dataset.column=column.id;
       cell.textContent=String(cells[column.id]??"—");cell.hidden=!visibility.get(column.id);
-      if(column.id==="write_status" && point.access==="read_write"
-          && Number(point.property_id)===85
-          && (point.array_index===null||point.array_index===undefined)) {
+      if(column.id==="write_status" && bacnetPointManagerCanWrite(cells)) {
         const write=document.createElement("button");write.type="button";
         write.className="secondary-button";write.textContent="Write";
         write.title="BACnet WriteProperty · selectable priority 1..16 · ACK + remote readback";
