@@ -1648,6 +1648,11 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
         );
         thread::sleep(Duration::from_millis(5));
     }
+    assert_eq!(
+        dispatched.load(Ordering::Acquire),
+        1,
+        "crashed Worker must not report a post-ACK settlement to Station"
+    );
 
     supervisor.stop(worker_id).expect("reap crashed BACnet C Worker");
 
