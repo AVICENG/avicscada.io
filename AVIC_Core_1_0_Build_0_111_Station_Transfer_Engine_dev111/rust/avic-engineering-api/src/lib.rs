@@ -4142,7 +4142,7 @@ impl StationHistorySampleWriter {
             }
         }
         let mut options = OpenOptions::new();
-        options.create(true).read(true).write(true).append(true);
+        options.create(true).read(true).write(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -4351,6 +4351,10 @@ impl StationHistorySampleWriter {
                 "Station History archive limit reached",
             ));
         }
+        // Do not use append-only access: Windows must retain permission to
+        // truncate a torn final record during recovery. The exclusive file lock
+        // serializes writers, so seeking to EOF preserves append semantics.
+        self.file.seek(SeekFrom::End(0))?;
         self.file.write_all(&line)?;
         self.file.sync_all()?;
         self.file_bytes = next_size;
