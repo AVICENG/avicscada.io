@@ -58,6 +58,7 @@ static void test_property_subscription_requires_exact_source_process_object_and_
         1, PROP_PRESENT_VALUE, BACNET_ARRAY_ALL, 0) == 1);
     (void)fprintf(stderr, "cov property: subscription inserted\\n"); (void)fflush(stderr);
     assert(avic_bacnet_cov_client_notification_matches(&source, &notification) == 1);
+    (void)fprintf(stderr, "cov object: after first match\\n"); (void)fflush(stderr);
     (void)fprintf(stderr, "cov property: matching notification checked\\n"); (void)fflush(stderr);
 
     notification.subscriberProcessIdentifier = 56u;
@@ -120,9 +121,12 @@ static void test_object_subscription_accepts_present_value_and_status_flags_only
     flags.next = &present_value;
 
     BACNET_COV_DATA notification = test_notification(&flags, 88u);
+    (void)fprintf(stderr, "cov object: setup complete\\n"); (void)fflush(stderr);
+    (void)fprintf(stderr, "cov object: before apply\\n"); (void)fflush(stderr);
     assert(avic_bacnet_cov_client_apply(
         &source, 1001u, 88u, OBJECT_ANALOG_INPUT, 4u,
         0, 0u, BACNET_ARRAY_ALL, 0) == 1);
+    (void)fprintf(stderr, "cov object: after apply\\n"); (void)fflush(stderr);
     assert(avic_bacnet_cov_client_notification_matches(&source, &notification) == 1);
 
     present_value.propertyIdentifier = PROP_RELIABILITY;
