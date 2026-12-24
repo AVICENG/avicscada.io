@@ -570,8 +570,7 @@ static avic_bacnet_network_result process_router_busy_or_available(
 }
 
 static avic_bacnet_network_result process_router_reject(
-    avic_bacnet_network_layer *layer, uint16_t router_network,
-    const BACNET_ADDRESS *source, const uint8_t *payload,
+    avic_bacnet_network_layer *layer, const uint8_t *payload,
     uint16_t payload_length)
 {
     if (payload == NULL || payload_length != 3u)
@@ -1343,8 +1342,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                 NETWORK_MESSAGE_REJECT_MESSAGE_TO_NETWORK) {
             return router_source_valid != 0 ?
                 process_router_reject(
-                    layer, router_network, &router_address,
-                    npdu + apdu_offset, payload_length) :
+                    layer, npdu + apdu_offset, payload_length) :
                 AVIC_BACNET_NETWORK_OK;
         }
         if (npdu_data.network_message_type ==
