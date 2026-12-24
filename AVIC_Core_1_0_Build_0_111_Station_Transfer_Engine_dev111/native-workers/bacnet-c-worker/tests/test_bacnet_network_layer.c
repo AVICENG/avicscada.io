@@ -589,6 +589,72 @@ static void test_single_network_accepts_and_advertises_forty_five_ports(void)
 }
 
 
+static void test_what_is_network_number_replies_on_ingress_port(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t capture;
+    BACNET_ADDRESS requester, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA request_data, decoded_data;
+    uint8_t request[16], response[16];
+    int header_length, offset;
+    memset(&capture, 0, sizeof(capture));
+    memset(&requester, 0, sizeof(requester));
+    requester.mac_len = 1u;
+    requester.mac[0] = 9u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    npdu_encode_npdu_network(&request_data,
+        NETWORK_MESSAGE_WHAT_IS_NETWORK_NUMBER, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(NULL, NULL, NULL, &request_data);
+    assert(header_length > 0);
+    assert(npdu_encode_pdu(request, NULL, NULL, &request_data) == header_length);
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &requester, request, (uint16_t)header_length)
+        == AVIC_BACNET_NETWORK_OK);
+    assert(capture.sends == 1u);
+    memcpy(response, capture.npdu, capture.npdu_length);
+    offset = bacnet_npdu_decode(response, capture.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_message_type == NETWORK_MESSAGE_NETWORK_NUMBER_IS);
+    assert(response[offset] == 0u);
+    assert(response[offset + 1u] == 100u);
+    assert(response[offset + 2u] == NETWORK_NUMBER_CONFIGURED);
+}
+
+static void test_network_number_is_is_consumed_not_delivered_as_apdu(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t capture;
+    BACNET_ADDRESS source;
+    BACNET_NPDU_DATA data;
+    uint8_t packet[16];
+    int header_length;
+    memset(&capture, 0, sizeof(capture));
+    memset(&source, 0, sizeof(source));
+    source.mac_len = 1u;
+    source.mac[0] = 7u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    npdu_encode_npdu_network(&data,
+        NETWORK_MESSAGE_NETWORK_NUMBER_IS, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(NULL, NULL, NULL, &data);
+    assert(header_length > 0);
+    assert(npdu_encode_pdu(packet, NULL, NULL, &data) == header_length);
+    packet[header_length] = 0u;
+    packet[header_length + 1u] = 200u; /* mismatch is diagnostic in Niagara */
+    packet[header_length + 2u] = NETWORK_NUMBER_CONFIGURED;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &source, packet, (uint16_t)(header_length + 3u))
+        == AVIC_BACNET_NETWORK_OK);
+    assert(capture.sends == 0u);
+}
+
+
 static void test_router_table_capacity_failure_is_atomic(void)
 {
     avic_bacnet_network_layer layer;
@@ -686,6 +752,8 @@ int main(void)
     test_initialize_routing_table_empty_request_returns_local_table();
     test_initialize_routing_table_ack_does_not_learn_routes();
     test_router_table_capacity_failure_is_atomic();
+    test_what_is_network_number_replies_on_ingress_port();
+    test_network_number_is_is_consumed_not_delivered_as_apdu();
     test_single_network_accepts_and_advertises_forty_five_ports();
     test_routed_local_delivery_keeps_previous_hop_mac();
     puts("BACnet shared Network Layer tests passed");
