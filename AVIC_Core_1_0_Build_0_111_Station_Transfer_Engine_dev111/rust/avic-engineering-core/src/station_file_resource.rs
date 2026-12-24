@@ -104,6 +104,173 @@ impl StationFileResource {
     }
 }
 
+
+/// Durable per-resource store backed by the same immutable manifest/CAS
+/// primitive used by the engineering configuration store. Each Station/file
+/// identity has its own manifest namespace, so no peer-controlled path is used.
+#[derive(Clone, Debug)]
+pub struct StationFileResourceStore {
+    root: std::path::PathBuf,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StationFileResourceStoreError {
+    InvalidResource(StationFileResourceError),
+    NotFound,
+    AlreadyExists,
+    StaleGeneration { expected: u64, actual: u64 },
+    Transaction(String),
+    Corrupt(String),
+}
+
+impl StationFileResourceStore {
+    pub fn open(root: impl Into<std::path::PathBuf>) -> Result<Self, StationFileResourceStoreError> {
+        let root = root.into();
+        std::fs::create_dir_all(&root)
+            .map_err(|error| StationFileResourceStoreError::Transaction(error.to_string()))?;
+        if !std::fs::metadata(&root)
+            .map_err(|error| StationFileResourceStoreError::Transaction(error.to_string()))?
+            .is_dir()
+        {
+            return Err(StationFileResourceStoreError::Transaction(
+                "Station file resource root is not a directory".into(),
+            ));
+        }
+        Ok(Self { root })
+    }
+
+    fn hex_component(value: &str) -> String {
+        use std::fmt::Write as _;
+        let mut encoded = String::with_capacity(value.len() * 2);
+        for byte in value.as_bytes() {
+            let _ = write!(encoded, "{byte:02x}");
+        }
+        encoded
+    }
+
+    fn resource_store(
+        &self,
+        station_id: &str,
+        file_id: &str,
+    ) -> Result<crate::transaction_manifest::TransactionManifestStore, StationFileResourceStoreError> {
+        if !valid_token(station_id, MAX_STATION_FILE_ID_BYTES)
+            || !valid_token(file_id, MAX_STATION_FILE_ID_BYTES)
+        {
+            return Err(StationFileResourceStoreError::InvalidResource(
+                StationFileResourceError::InvalidIdentity,
+            ));
+        }
+        let path = self
+            .root
+            .join(Self::hex_component(station_id))
+            .join(Self::hex_component(file_id));
+        crate::transaction_manifest::TransactionManifestStore::open(path)
+            .map_err(|error| StationFileResourceStoreError::Transaction(format!("{error:?}")))
+    }
+
+    pub fn create(&self, resource: &StationFileResource) -> Result<(), StationFileResourceStoreError> {
+        resource.validate().map_err(StationFileResourceStoreError::InvalidResource)?;
+        let store = self.resource_store(&resource.station_id, &resource.file_id)?;
+        if store.load_current().map_err(|error| {
+            StationFileResourceStoreError::Transaction(format!("{error:?}"))
+        })?.is_some() {
+            return Err(StationFileResourceStoreError::AlreadyExists);
+        }
+        let bytes = serde_json::to_vec(resource)
+            .map_err(|error| StationFileResourceStoreError::Corrupt(error.to_string()))?;
+        store.commit(
+            &format!("revision-{}", resource.revision),
+            None,
+            vec![crate::transaction_manifest::ResourceSnapshot {
+                resource_id: "file".into(),
+                revision: resource.revision,
+                bytes,
+            }],
+        ).map_err(|error| StationFileResourceStoreError::Transaction(format!("{error:?}")))?;
+        Ok(())
+    }
+
+    pub fn load(
+        &self,
+        station_id: &str,
+        file_id: &str,
+        expected_station_generation: u64,
+    ) -> Result<StationFileResource, StationFileResourceStoreError> {
+        let store = self.resource_store(station_id, file_id)?;
+        let manifest = store.load_current().map_err(|error| {
+            StationFileResourceStoreError::Transaction(format!("{error:?}"))
+        })?.ok_or(StationFileResourceStoreError::NotFound)?;
+        let snapshot = manifest.resources.get("file").ok_or_else(|| {
+            StationFileResourceStoreError::Corrupt("missing file resource".into())
+        })?;
+        let resource: StationFileResource = serde_json::from_slice(&snapshot.bytes)
+            .map_err(|error| StationFileResourceStoreError::Corrupt(error.to_string()))?;
+        resource.validate().map_err(StationFileResourceStoreError::InvalidResource)?;
+        if resource.station_id != station_id || resource.file_id != file_id
+            || resource.revision != snapshot.revision
+        {
+            return Err(StationFileResourceStoreError::Corrupt(
+                "Station file resource identity/revision mismatch".into(),
+            ));
+        }
+        if resource.station_generation != expected_station_generation {
+            return Err(StationFileResourceStoreError::StaleGeneration {
+                expected: expected_station_generation,
+                actual: resource.station_generation,
+            });
+        }
+        Ok(resource)
+    }
+
+    pub fn replace_content(
+        &self,
+        station_id: &str,
+        file_id: &str,
+        expected_station_generation: u64,
+        expected_revision: u64,
+        content: Vec<u8>,
+    ) -> Result<StationFileResource, StationFileResourceStoreError> {
+        let store = self.resource_store(station_id, file_id)?;
+        let manifest = store.load_current().map_err(|error| {
+            StationFileResourceStoreError::Transaction(format!("{error:?}"))
+        })?.ok_or(StationFileResourceStoreError::NotFound)?;
+        let snapshot = manifest.resources.get("file").ok_or_else(|| {
+            StationFileResourceStoreError::Corrupt("missing file resource".into())
+        })?;
+        let current: StationFileResource = serde_json::from_slice(&snapshot.bytes)
+            .map_err(|error| StationFileResourceStoreError::Corrupt(error.to_string()))?;
+        current.validate().map_err(StationFileResourceStoreError::InvalidResource)?;
+        if current.station_id != station_id || current.file_id != file_id
+            || current.revision != snapshot.revision
+        {
+            return Err(StationFileResourceStoreError::Corrupt(
+                "Station file resource identity/revision mismatch".into(),
+            ));
+        }
+        if current.station_generation != expected_station_generation {
+            return Err(StationFileResourceStoreError::StaleGeneration {
+                expected: expected_station_generation,
+                actual: current.station_generation,
+            });
+        }
+        let next = current
+            .replace_content(expected_revision, content)
+            .map_err(StationFileResourceStoreError::InvalidResource)?;
+        let bytes = serde_json::to_vec(&next)
+            .map_err(|error| StationFileResourceStoreError::Corrupt(error.to_string()))?;
+        store.commit(
+            &format!("revision-{}", next.revision),
+            Some(&manifest.transaction_id),
+            vec![crate::transaction_manifest::ResourceSnapshot {
+                resource_id: "file".into(),
+                revision: next.revision,
+                bytes,
+            }],
+        ).map_err(|error| StationFileResourceStoreError::Transaction(format!("{error:?}")))?;
+        Ok(next)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
