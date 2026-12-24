@@ -828,7 +828,8 @@ static avic_bacnet_network_result reply_network_reject(
     uint8_t reject_payload[3];
     const uint8_t reason = NETWORK_REJECT_UNKNOWN_ERROR;
     if (layer == NULL || link_source == NULL || decoded_source == NULL ||
-        link_source->mac_len == 0u || link_source->mac_len > MAX_MAC_LEN)
+        link_source->mac_len == 0u || link_source->mac_len > MAX_MAC_LEN ||
+        decoded_source->len > MAX_MAC_LEN)
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
 
     memset(&reply_destination, 0, sizeof(reply_destination));
