@@ -26,6 +26,11 @@ export function bacnetPointManagerColumnIds() {
   return BACNET_POINT_MANAGER_COLUMNS.map(column => column.id);
 }
 
+export function bacnetPointManagerCanWrite(row) {
+  return row?.write_status === "Writable · Priority Array managed"
+    || row?.write_status === "Writable · Priority Array absent";
+}
+
 function displayValue(value) {
   return value === null || value === undefined ? "—"
     : typeof value === "string" ? value : String(value);
