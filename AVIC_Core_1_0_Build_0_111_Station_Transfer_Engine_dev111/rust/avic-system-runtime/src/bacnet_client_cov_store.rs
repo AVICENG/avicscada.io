@@ -473,6 +473,10 @@ mod tests {
             assert!(store.record_count < COMPACT_AT_RECORDS);
             let compacted_len = fs::metadata(&path).unwrap().len();
             assert!(compacted_len < 16 * 1024, "unexpected compacted size: {compacted_len}");
+            assert!(matches!(
+                BacnetClientCovJournalStore::open(&path, "station-a"),
+                Err(BacnetClientCovStoreError::LockUnavailable)
+            ));
         }
         let (store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
         let mut expected = intent(true);
