@@ -1762,6 +1762,17 @@ fn bacnet_import_candidate_is_writable(candidate: &BacnetPointImportCandidate) -
 /// A Niagara WritablePoint is distinct from a read-only Point. Promote it
 /// only when the exact scalar Present_Value binding passed the live
 /// Priority_Array probe. Read-only Point choices never inherit command rights.
+fn bacnet_import_write_value_matches_object(candidate: &BacnetPointImportCandidate) -> bool {
+    // Keep Station's scalar type aligned with the value tag accepted by the
+    // BACnet command channel and C worker for each supported commandable object.
+    match candidate.object_type {
+        1 | 2 => matches!(candidate.scalar, ScalarType::F32 | ScalarType::F64),
+        4 | 5 => candidate.scalar == ScalarType::Bool,
+        14 | 19 => matches!(candidate.scalar, ScalarType::I32 | ScalarType::U32),
+        _ => false,
+    }
+}
+
 fn bacnet_import_write_type_is_verified(
     candidate: &BacnetPointImportCandidate,
     writable_objects: &BTreeSet<(u32, u32)>,
@@ -1769,6 +1780,7 @@ fn bacnet_import_write_type_is_verified(
     !bacnet_import_candidate_is_writable(candidate)
         || (candidate.property_id == 85
             && candidate.array_index.is_none()
+            && bacnet_import_write_value_matches_object(candidate)
             && writable_objects.contains(&(candidate.object_type, candidate.object_instance)))
 }
 
@@ -8450,7 +8462,21 @@ mod tests {
         assert!(!bacnet_import_candidate_is_writable(&candidate));
         assert!(bacnet_import_write_type_is_verified(&candidate, &BTreeSet::new()));
         assert_eq!(bacnet_import_point_access(&candidate, &writable), PointAccess::ReadOnly);
+        // Writable scalar type must match the actual BACnet object write tag.
         candidate.niagara_type = "BNumericWritable".into();
+        candidate.scalar = ScalarType::I32;
+        assert!(!bacnet_import_write_type_is_verified(&candidate, &writable));
+        candidate.scalar = ScalarType::F32;
+        candidate.object_type = 4;
+        assert!(!bacnet_import_write_type_is_verified(&candidate, &writable));
+        candidate.niagara_type = "BBooleanWritable".into();
+        candidate.scalar = ScalarType::Bool;
+        candidate.object_type = 4;
+        assert!(bacnet_import_write_type_is_verified(&candidate, &writable));
+        candidate.niagara_type = "BEnumWritable".into();
+        candidate.scalar = ScalarType::I32;
+        candidate.object_type = 14;
+        assert!(bacnet_import_write_type_is_verified(&candidate, &writable));
         candidate.property_id = 117;
         assert!(!bacnet_import_write_type_is_verified(&candidate, &writable));
         candidate.property_id = 85;
