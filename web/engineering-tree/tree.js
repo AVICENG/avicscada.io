@@ -401,8 +401,8 @@ async function changeBacnetDeviceIdsFromManager(node,currentText,targetText,note
       +"/networks/"+encodeURIComponent(networkId)
       +"/drivers/"+encodeURIComponent(driverId)
   );
-  if(detail.manifest?.protocol!=="bacnet" || detail.driver?.transport?.kind!=="ip") {
-    throw new Error("Change Device ID разрешён только для BACnet/IP Driver.");
+  if(detail.manifest?.protocol!=="bacnet") {
+    throw new Error("Change Device ID разрешён только для BACnet Driver.");
   }
   const parseInstances=(text,label)=>{
     const values=text.split(",").map(value=>value.trim()).filter(Boolean);
