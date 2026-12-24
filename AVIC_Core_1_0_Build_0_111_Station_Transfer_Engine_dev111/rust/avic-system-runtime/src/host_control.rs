@@ -5324,6 +5324,7 @@ fn bacnet_poll_failed_point_ids(
     Ok((comm_lost, bad))
 }
 
+#[cfg(test)]
 fn bacnet_poll_batch_all_points_delivered(result: &Value, expected_count: usize) -> bool {
     bacnet_poll_batch_failure(result, expected_count).is_none()
 }
