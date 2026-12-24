@@ -159,6 +159,9 @@ typedef struct {
 static worker_t *active_cov_worker;
 static worker_t *active_network_worker;
 static uint16_t active_receive_network;
+/* Nested Network Layer deliveries share one worker thread; clear the one-shot
+ * receive-port hint only after the outermost APDU callback returns. */
+static unsigned active_receive_depth;
 
 static int worker_age_router_table(worker_t *worker)
 {
@@ -284,12 +287,15 @@ static void dispatch_bacnet_network_npdu_on_port(
      * the idle receive loop (not only synchronous client transactions).
      */
     previous_receive_network = active_receive_network;
+    ++active_receive_depth;
     active_receive_network = ingress_network;
     if (mstp_ingress) source->net = ingress_network;
     result = avic_bacnet_network_layer_receive(
         &worker->network_layer, ingress_network,
         source, npdu, npdu_length);
-    active_receive_network = previous_receive_network;
+    if (active_receive_depth > 0u) --active_receive_depth;
+    active_receive_network = active_receive_depth > 0u
+        ? previous_receive_network : 0u;
     if (result != AVIC_BACNET_NETWORK_OK) {
         fprintf(stderr, "BACnet Network Layer dropped NPDU on network %u: %s\n",
             (unsigned)ingress_network,
@@ -1563,6 +1569,7 @@ static void stop_stack(worker_t *w) {
     active_cov_worker = NULL;
     active_network_worker = NULL;
     active_receive_network = 0u;
+    active_receive_depth = 0u;
     active_cov_source_valid = 0;
     for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i)
         cov_client_release(&cov_client_transactions[i]);
