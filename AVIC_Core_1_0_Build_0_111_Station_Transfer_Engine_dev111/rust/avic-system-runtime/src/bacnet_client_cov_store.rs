@@ -68,8 +68,8 @@ fn encode_record(
         subscriptions: subscriptions.to_vec(),
         checksum: digest(&payload)?,
     };
-    let mut encoded = serde_json::to_vec(&record)
-        .map_err(|_| BacnetClientCovStoreError::Corrupt)?;
+    let mut encoded =
+        serde_json::to_vec(&record).map_err(|_| BacnetClientCovStoreError::Corrupt)?;
     if encoded.len() > MAX_RECORD_BYTES {
         return Err(BacnetClientCovStoreError::LimitExceeded);
     }
@@ -83,7 +83,9 @@ fn open_secure(path: &Path) -> std::io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
     }
     #[cfg(windows)]
     {
@@ -96,7 +98,10 @@ fn open_secure(path: &Path) -> std::io::Result<File> {
 fn compaction_temp_path(path: &Path) -> PathBuf {
     let nonce = COMPACTION_NONCE.fetch_add(1, Ordering::Relaxed);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    path.with_file_name(format!(".{name}.compact-{}-{nonce}.tmp", std::process::id()))
+    path.with_file_name(format!(
+        ".{name}.compact-{}-{nonce}.tmp",
+        std::process::id()
+    ))
 }
 
 fn open_compaction_temp(path: &Path) -> std::io::Result<File> {
@@ -105,7 +110,9 @@ fn open_compaction_temp(path: &Path) -> std::io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
     }
     #[cfg(windows)]
     {
@@ -118,9 +125,12 @@ fn open_compaction_temp(path: &Path) -> std::io::Result<File> {
 fn sync_parent_directory(path: &Path) -> Result<(), BacnetClientCovStoreError> {
     #[cfg(unix)]
     {
-        let parent = path.parent().filter(|value| !value.as_os_str().is_empty())
+        let parent = path
+            .parent()
+            .filter(|value| !value.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        File::open(parent).and_then(|directory| directory.sync_all())
+        File::open(parent)
+            .and_then(|directory| directory.sync_all())
             .map_err(|error| ioerr("sync_parent_directory", error))?;
     }
     #[cfg(windows)]
@@ -142,7 +152,11 @@ fn atomic_replace(source: &Path, destination: &Path) -> Result<(), BacnetClientC
             MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
         };
         let source_w: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
-        let destination_w: Vec<u16> = destination.as_os_str().encode_wide().chain(Some(0)).collect();
+        let destination_w: Vec<u16> = destination
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
         let moved = unsafe {
             MoveFileExW(
                 source_w.as_ptr(),
@@ -197,11 +211,16 @@ impl BacnetClientCovJournalStore {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            lock_file.set_permissions(fs::Permissions::from_mode(0o600))
+            lock_file
+                .set_permissions(fs::Permissions::from_mode(0o600))
                 .map_err(|error| ioerr("secure_lock", error))?;
         }
         let file = open_secure(&path).map_err(|error| ioerr("open", error))?;
-        if !file.metadata().map_err(|error| ioerr("metadata", error))?.is_file() {
+        if !file
+            .metadata()
+            .map_err(|error| ioerr("metadata", error))?
+            .is_file()
+        {
             return Err(BacnetClientCovStoreError::InvalidConfiguration);
         }
         FileExt::try_lock_exclusive(&file)
@@ -227,17 +246,32 @@ impl BacnetClientCovJournalStore {
     }
 
     fn recover(&mut self) -> Result<Vec<CovDesiredSubscription>, BacnetClientCovStoreError> {
-        let len = self.file.metadata().map_err(|error| ioerr("metadata_recovery", error))?.len();
+        let len = self
+            .file
+            .metadata()
+            .map_err(|error| ioerr("metadata_recovery", error))?
+            .len();
         if len > MAX_FILE_BYTES {
             return Err(BacnetClientCovStoreError::LimitExceeded);
         }
         let mut bytes = Vec::with_capacity(len as usize);
-        self.file.seek(SeekFrom::Start(0)).map_err(|error| ioerr("seek_recovery", error))?;
-        self.file.read_to_end(&mut bytes).map_err(|error| ioerr("read_recovery", error))?;
+        self.file
+            .seek(SeekFrom::Start(0))
+            .map_err(|error| ioerr("seek_recovery", error))?;
+        self.file
+            .read_to_end(&mut bytes)
+            .map_err(|error| ioerr("read_recovery", error))?;
         if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-            let valid = bytes.iter().rposition(|byte| *byte == b'\n').map_or(0, |index| index + 1);
-            self.file.set_len(valid as u64).map_err(|error| ioerr("truncate_torn_tail", error))?;
-            self.file.sync_all().map_err(|error| ioerr("sync_truncation", error))?;
+            let valid = bytes
+                .iter()
+                .rposition(|byte| *byte == b'\n')
+                .map_or(0, |index| index + 1);
+            self.file
+                .set_len(valid as u64)
+                .map_err(|error| ioerr("truncate_torn_tail", error))?;
+            self.file
+                .sync_all()
+                .map_err(|error| ioerr("sync_truncation", error))?;
             bytes.truncate(valid);
         }
         if bytes.is_empty() {
@@ -249,46 +283,84 @@ impl BacnetClientCovJournalStore {
                 station_id: self.station_id.clone(),
                 checksum: digest(&tuple)?,
             };
-            let mut encoded = serde_json::to_vec(&header).map_err(|_| BacnetClientCovStoreError::Corrupt)?;
+            let mut encoded =
+                serde_json::to_vec(&header).map_err(|_| BacnetClientCovStoreError::Corrupt)?;
             encoded.push(b'\n');
-            self.file.write_all(&encoded).map_err(|error| ioerr("write_header", error))?;
-            self.file.sync_all().map_err(|error| ioerr("sync_header", error))?;
+            self.file
+                .write_all(&encoded)
+                .map_err(|error| ioerr("write_header", error))?;
+            self.file
+                .sync_all()
+                .map_err(|error| ioerr("sync_header", error))?;
             self.header_record = encoded;
             #[cfg(unix)]
             {
-                let parent = self.path.parent().filter(|value| !value.as_os_str().is_empty())
+                let parent = self
+                    .path
+                    .parent()
+                    .filter(|value| !value.as_os_str().is_empty())
                     .unwrap_or_else(|| Path::new("."));
-                File::open(parent).and_then(|directory| directory.sync_all())
+                File::open(parent)
+                    .and_then(|directory| directory.sync_all())
                     .map_err(|error| ioerr("sync_parent", error))?;
             }
-            self.file.seek(SeekFrom::End(0)).map_err(|error| ioerr("seek_append", error))?;
+            self.file
+                .seek(SeekFrom::End(0))
+                .map_err(|error| ioerr("seek_append", error))?;
             return Ok(Vec::new());
         }
-        let mut lines = bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty());
+        let mut lines = bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty());
         let header_line = lines.next().ok_or(BacnetClientCovStoreError::Corrupt)?;
-        let header: Header = serde_json::from_slice(header_line).map_err(|_| BacnetClientCovStoreError::Corrupt)?;
-        let header_tuple = (header.kind.as_str(), header.magic.as_str(), header.version, header.station_id.as_str());
-        if header.kind != "header" || header.magic != MAGIC || header.version != VERSION
-            || digest(&header_tuple)? != header.checksum {
+        let header: Header =
+            serde_json::from_slice(header_line).map_err(|_| BacnetClientCovStoreError::Corrupt)?;
+        let header_tuple = (
+            header.kind.as_str(),
+            header.magic.as_str(),
+            header.version,
+            header.station_id.as_str(),
+        );
+        if header.kind != "header"
+            || header.magic != MAGIC
+            || header.version != VERSION
+            || digest(&header_tuple)? != header.checksum
+        {
             return Err(BacnetClientCovStoreError::Corrupt);
         }
         if header.station_id != self.station_id {
             return Err(BacnetClientCovStoreError::StationMismatch);
         }
-        self.header_record = header_line.iter().copied().chain(std::iter::once(b'\n')).collect();
+        self.header_record = header_line
+            .iter()
+            .copied()
+            .chain(std::iter::once(b'\n'))
+            .collect();
         let mut latest = Vec::new();
         for line in lines {
             if line.len() > MAX_RECORD_BYTES || self.record_count >= MAX_RECORDS {
                 return Err(BacnetClientCovStoreError::LimitExceeded);
             }
-            let record: Record = serde_json::from_slice(line).map_err(|_| BacnetClientCovStoreError::Corrupt)?;
-            let payload = (record.sequence, record.station_id.as_str(), &record.subscriptions);
-            if record.sequence != self.sequence + 1 || record.station_id != self.station_id
-                || digest(&payload)? != record.checksum || record.subscriptions.len() > 255 {
+            let record: Record =
+                serde_json::from_slice(line).map_err(|_| BacnetClientCovStoreError::Corrupt)?;
+            let payload = (
+                record.sequence,
+                record.station_id.as_str(),
+                &record.subscriptions,
+            );
+            if record.sequence != self.sequence + 1
+                || record.station_id != self.station_id
+                || digest(&payload)? != record.checksum
+                || record.subscriptions.len() > 255
+            {
                 return Err(BacnetClientCovStoreError::Corrupt);
             }
             let mut unique = std::collections::BTreeSet::new();
-            if record.subscriptions.iter().any(|entry| !unique.insert(&entry.key)) {
+            if record
+                .subscriptions
+                .iter()
+                .any(|entry| !unique.insert(&entry.key))
+            {
                 return Err(BacnetClientCovStoreError::Corrupt);
             }
             self.sequence = record.sequence;
@@ -296,21 +368,31 @@ impl BacnetClientCovJournalStore {
             self.last_record = Some(line.iter().copied().chain(std::iter::once(b'\n')).collect());
             latest = record.subscriptions;
         }
-        self.file.seek(SeekFrom::End(0)).map_err(|error| ioerr("seek_append", error))?;
+        self.file
+            .seek(SeekFrom::End(0))
+            .map_err(|error| ioerr("seek_append", error))?;
         Ok(latest)
     }
 
     /// Commit a complete desired-state snapshot before any Worker command is dispatched.
-    pub fn persist(&mut self, subscriptions: &[CovDesiredSubscription]) -> Result<(), BacnetClientCovStoreError> {
+    pub fn persist(
+        &mut self,
+        subscriptions: &[CovDesiredSubscription],
+    ) -> Result<(), BacnetClientCovStoreError> {
         if subscriptions.len() > 255 {
             return Err(BacnetClientCovStoreError::LimitExceeded);
         }
 
-        let mut sequence = self.sequence.checked_add(1)
+        let mut sequence = self
+            .sequence
+            .checked_add(1)
             .ok_or(BacnetClientCovStoreError::SequenceOverflow)?;
         let mut encoded = encode_record(&self.station_id, sequence, subscriptions)?;
-        let mut current = self.file.metadata()
-            .map_err(|error| ioerr("metadata_append", error))?.len();
+        let mut current = self
+            .file
+            .metadata()
+            .map_err(|error| ioerr("metadata_append", error))?
+            .len();
 
         if current.saturating_add(encoded.len() as u64) > MAX_FILE_BYTES
             || self.record_count >= MAX_RECORDS
@@ -318,24 +400,38 @@ impl BacnetClientCovJournalStore {
             self.compact()?;
             // Compaction renumbers the retained snapshot to sequence 1.
             // Rebuild the pending record against the new sequence space.
-            sequence = self.sequence.checked_add(1)
+            sequence = self
+                .sequence
+                .checked_add(1)
                 .ok_or(BacnetClientCovStoreError::SequenceOverflow)?;
             encoded = encode_record(&self.station_id, sequence, subscriptions)?;
-            current = self.file.metadata()
-                .map_err(|error| ioerr("metadata_after_compact", error))?.len();
+            current = self
+                .file
+                .metadata()
+                .map_err(|error| ioerr("metadata_after_compact", error))?
+                .len();
         }
 
         if current.saturating_add(encoded.len() as u64) > MAX_FILE_BYTES {
             return Err(BacnetClientCovStoreError::LimitExceeded);
         }
-        self.file.seek(SeekFrom::End(0)).map_err(|error| ioerr("seek_append", error))?;
-        self.file.write_all(&encoded).map_err(|error| ioerr("append", error))?;
-        self.file.sync_all().map_err(|error| ioerr("sync_record", error))?;
+        self.file
+            .seek(SeekFrom::End(0))
+            .map_err(|error| ioerr("seek_append", error))?;
+        self.file
+            .write_all(&encoded)
+            .map_err(|error| ioerr("append", error))?;
+        self.file
+            .sync_all()
+            .map_err(|error| ioerr("sync_record", error))?;
         self.sequence = sequence;
         self.record_count += 1;
         self.last_record = Some(encoded);
-        let committed_len = self.file.metadata()
-            .map_err(|error| ioerr("metadata_after_append", error))?.len();
+        let committed_len = self
+            .file
+            .metadata()
+            .map_err(|error| ioerr("metadata_after_append", error))?
+            .len();
         if committed_len >= COMPACT_AT_BYTES || self.record_count >= COMPACT_AT_RECORDS {
             self.compact()?;
         }
@@ -360,17 +456,22 @@ impl BacnetClientCovJournalStore {
             temp.write_all(&self.header_record)
                 .map_err(|error| ioerr("write_compaction_header", error))?;
             let compacted_record = if let Some(last_record) = self.last_record.as_ref() {
-                let record_bytes = last_record.strip_suffix(b"\n")
+                let record_bytes = last_record
+                    .strip_suffix(b"\n")
                     .ok_or(BacnetClientCovStoreError::Corrupt)?;
                 let mut record: Record = serde_json::from_slice(record_bytes)
                     .map_err(|_| BacnetClientCovStoreError::Corrupt)?;
                 // Sequence numbers are local to the retained WAL history. Reset
                 // the sole retained snapshot to one so recovery can validate it.
                 record.sequence = 1;
-                let payload = (record.sequence, record.station_id.as_str(), &record.subscriptions);
+                let payload = (
+                    record.sequence,
+                    record.station_id.as_str(),
+                    &record.subscriptions,
+                );
                 record.checksum = digest(&payload)?;
-                let mut encoded = serde_json::to_vec(&record)
-                    .map_err(|_| BacnetClientCovStoreError::Corrupt)?;
+                let mut encoded =
+                    serde_json::to_vec(&record).map_err(|_| BacnetClientCovStoreError::Corrupt)?;
                 encoded.push(b'\n');
                 if encoded.len() > MAX_RECORD_BYTES + 1 {
                     return Err(BacnetClientCovStoreError::LimitExceeded);
@@ -381,11 +482,11 @@ impl BacnetClientCovJournalStore {
             } else {
                 None
             };
-            temp.sync_all().map_err(|error| ioerr("sync_compaction_temp", error))?;
+            temp.sync_all()
+                .map_err(|error| ioerr("sync_compaction_temp", error))?;
             #[cfg(unix)]
             {
-                FileExt::unlock(&self.file)
-                    .map_err(|error| ioerr("unlock_old_journal", error))?;
+                FileExt::unlock(&self.file).map_err(|error| ioerr("unlock_old_journal", error))?;
                 if let Err(error) = atomic_replace(&temp_path, &self.path) {
                     let _ = FileExt::try_lock_exclusive(&self.file);
                     return Err(error);
@@ -395,10 +496,8 @@ impl BacnetClientCovJournalStore {
             }
             #[cfg(windows)]
             {
-                FileExt::unlock(&temp)
-                    .map_err(|error| ioerr("unlock_compaction_temp", error))?;
-                FileExt::unlock(&self.file)
-                    .map_err(|error| ioerr("unlock_old_journal", error))?;
+                FileExt::unlock(&temp).map_err(|error| ioerr("unlock_compaction_temp", error))?;
+                FileExt::unlock(&self.file).map_err(|error| ioerr("unlock_old_journal", error))?;
                 // Windows cannot replace a destination while its journal handle
                 // remains open. The stable sidecar lock stays held throughout.
                 let placeholder = self
@@ -438,7 +537,6 @@ impl BacnetClientCovJournalStore {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,8 +544,14 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn path(label: &str) -> PathBuf {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        std::env::temp_dir().join(format!("avic-client-cov-{label}-{}-{nonce}.wal", std::process::id()))
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "avic-client-cov-{label}-{}-{nonce}.wal",
+            std::process::id()
+        ))
     }
 
     fn intent(unsubscribe_requested: bool) -> CovDesiredSubscription {
@@ -488,8 +592,7 @@ mod tests {
     fn client_cov_journal_accepts_legacy_record_with_original_checksum() {
         let path = path("legacy-checksum");
         {
-            let (store, recovered) =
-                BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+            let (store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
             assert!(recovered.is_empty());
             drop(store);
         }
@@ -509,11 +612,14 @@ mod tests {
         };
         let mut encoded = serde_json::to_vec(&record).unwrap();
         encoded.push(b'\n');
-        OpenOptions::new().append(true).open(&path).unwrap()
-            .write_all(&encoded).unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&encoded)
+            .unwrap();
 
-        let (store, recovered) =
-            BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+        let (store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
         assert_eq!(recovered, vec![current]);
         drop(store);
         let _ = fs::remove_file(&path);
@@ -523,7 +629,8 @@ mod tests {
     fn client_cov_journal_reopens_latest_desired_state_without_runtime_fences() {
         let path = path("reopen");
         {
-            let (mut store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+            let (mut store, recovered) =
+                BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
             assert!(recovered.is_empty());
             store.persist(&[intent(false)]).unwrap();
             store.persist(&[intent(true)]).unwrap();
@@ -535,22 +642,19 @@ mod tests {
         let _ = fs::remove_file(path.with_extension("client-cov.lock"));
     }
 
-
     #[test]
     fn client_cov_journal_persists_configured_increment() {
         let path = path("increment");
         let mut configured = intent(false);
-        configured.cov_increment = Some(
-            crate::bacnet_client_cov::CovIncrement::new(0.125).unwrap()
-        );
+        configured.cov_increment =
+            Some(crate::bacnet_client_cov::CovIncrement::new(0.125).unwrap());
         {
             let (mut store, recovered) =
                 BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
             assert!(recovered.is_empty());
             store.persist(&[configured.clone()]).unwrap();
         }
-        let (store, recovered) =
-            BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+        let (store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
         assert_eq!(recovered, vec![configured]);
         drop(store);
         let _ = fs::remove_file(&path);
@@ -564,8 +668,12 @@ mod tests {
             let (mut store, _) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
             store.persist(&[intent(false)]).unwrap();
         }
-        OpenOptions::new().append(true).open(&path).unwrap()
-            .write_all(br#"{"sequence":2"#).unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(br#"{"sequence":2"#)
+            .unwrap();
         let (store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
         assert_eq!(recovered, vec![intent(false)]);
         drop(store);
@@ -573,12 +681,12 @@ mod tests {
         let _ = fs::remove_file(path.with_extension("client-cov.lock"));
     }
 
- 
     #[test]
     fn client_cov_journal_compacts_to_latest_durable_snapshot_and_reopens() {
         let path = path("compact");
         {
-            let (mut store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+            let (mut store, recovered) =
+                BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
             assert!(recovered.is_empty());
             for index in 0..(COMPACT_AT_RECORDS + 8) {
                 let mut desired = intent(index % 2 == 1);
@@ -587,7 +695,10 @@ mod tests {
             }
             assert!(store.record_count < COMPACT_AT_RECORDS);
             let compacted_len = fs::metadata(&path).unwrap().len();
-            assert!(compacted_len < 16 * 1024, "unexpected compacted size: {compacted_len}");
+            assert!(
+                compacted_len < 16 * 1024,
+                "unexpected compacted size: {compacted_len}"
+            );
             assert!(matches!(
                 BacnetClientCovJournalStore::open(&path, "station-a"),
                 Err(BacnetClientCovStoreError::LockUnavailable)
@@ -621,8 +732,7 @@ mod tests {
             store.persist(&[latest]).unwrap();
         }
 
-        let (store, recovered) =
-            BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+        let (store, recovered) = BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
         let mut expected = intent(false);
         expected.lifetime_seconds = 777;
         assert_eq!(recovered, vec![expected]);
