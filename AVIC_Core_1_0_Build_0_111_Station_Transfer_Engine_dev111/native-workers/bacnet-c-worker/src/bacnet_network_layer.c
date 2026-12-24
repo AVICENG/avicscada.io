@@ -448,7 +448,7 @@ static void set_router_status(
             break;
         }
     }
-    if (route == NULL &&
+    if (route == NULL && learn_if_missing != 0 &&
         (status == AVIC_BACNET_ROUTER_BUSY ||
          status == AVIC_BACNET_ROUTER_AVAILABLE)) {
         /* add_route normally flushes queued traffic after learning. A Busy
@@ -521,7 +521,7 @@ static avic_bacnet_network_result process_router_busy_or_available(
         uint16_t destination_network = (uint16_t)(
             ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
         set_router_status(layer, destination_network, ingress_network,
-            source, status);
+            source, status, 1);
     }
     return AVIC_BACNET_NETWORK_OK;
 }
@@ -540,10 +540,10 @@ static avic_bacnet_network_result process_router_reject(
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
     if (payload[0] == NETWORK_REJECT_NO_ROUTE) {
         set_router_status(layer, destination_network, ingress_network,
-            source, AVIC_BACNET_ROUTER_UNAVAILABLE);
+            source, AVIC_BACNET_ROUTER_UNAVAILABLE, 0);
     } else if (payload[0] == NETWORK_REJECT_ROUTER_BUSY) {
         set_router_status(layer, destination_network, ingress_network,
-            source, AVIC_BACNET_ROUTER_BUSY);
+            source, AVIC_BACNET_ROUTER_BUSY, 0);
     }
     return AVIC_BACNET_NETWORK_OK;
 }
