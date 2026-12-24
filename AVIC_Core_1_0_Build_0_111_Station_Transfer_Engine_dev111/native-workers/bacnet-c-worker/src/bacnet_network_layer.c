@@ -24,6 +24,14 @@ static void forget_route_discovery(
     avic_bacnet_network_layer *layer, uint16_t destination_network);
 static void flush_pending_for_route(
     avic_bacnet_network_layer *layer, uint16_t destination_network);
+static avic_bacnet_network_result send_pending_npdu(
+    avic_bacnet_network_layer *layer,
+    avic_bacnet_pending_npdu *pending,
+    avic_bacnet_network_route *route);
+static void build_source_address(
+    BACNET_ADDRESS *routed_source, uint16_t ingress_network,
+    const BACNET_ADDRESS *link_source,
+    const BACNET_ADDRESS *decoded_source);
 static avic_bacnet_network_layer_port *find_port(
     avic_bacnet_network_layer *layer, uint16_t network_number)
 {
@@ -301,9 +309,12 @@ static void purge_expired_pending(
                 find_route(layer, pending->destination_network);
             avic_bacnet_network_layer_port *egress = route != NULL ?
                 find_port(layer, route->egress_network) : NULL;
-            if (egress != NULL &&
-                egress->send(egress->context, &route->next_hop,
-                    pending->npdu, pending->npdu_length)) {
+            avic_bacnet_network_result send_status =
+                route != NULL ? send_pending_npdu(layer, pending, route) :
+                AVIC_BACNET_NETWORK_NO_ROUTE;
+            if (send_status == AVIC_BACNET_NETWORK_OK ||
+                send_status == AVIC_BACNET_NETWORK_HOP_LIMIT ||
+                send_status == AVIC_BACNET_NETWORK_MALFORMED_NPDU) {
                 layer->pending[index] =
                     layer->pending[layer->pending_count - 1u];
                 memset(&layer->pending[layer->pending_count - 1u], 0,
@@ -339,10 +350,14 @@ static void purge_expired_pending(
 
 static int queue_pending_npdu(
     avic_bacnet_network_layer *layer, uint16_t destination_network,
-    const uint8_t *npdu, uint16_t npdu_length)
+    const uint8_t *npdu, uint16_t npdu_length, int transit,
+    uint16_t ingress_network, const BACNET_ADDRESS *link_source)
 {
     if (layer == NULL || npdu == NULL || npdu_length == 0u ||
-        npdu_length > AVIC_BACNET_NETWORK_LAYER_MAX_PDU)
+        npdu_length > AVIC_BACNET_NETWORK_LAYER_MAX_PDU ||
+        (transit != 0 && (link_source == NULL ||
+            link_source->mac_len == 0u ||
+            link_source->mac_len > MAX_MAC_LEN)))
         return 0;
     purge_expired_pending(layer);
     if (layer->pending_count >= AVIC_BACNET_NETWORK_LAYER_MAX_PENDING_NPDUS)
@@ -352,6 +367,9 @@ static int queue_pending_npdu(
     memset(pending, 0, sizeof(*pending));
     pending->destination_network = destination_network;
     pending->npdu_length = npdu_length;
+    pending->transit = transit != 0 ? 1u : 0u;
+    pending->ingress_network = ingress_network;
+    if (link_source != NULL) pending->link_source = *link_source;
     pending->queued_at_ms = layer->now_ms;
     pending->used = 1u;
     memcpy(pending->npdu, npdu, npdu_length);
@@ -376,8 +394,11 @@ static void flush_pending_for_route(
             ++index;
             continue;
         }
-        if (!egress->send(egress->context, &route->next_hop,
-                pending->npdu, pending->npdu_length)) {
+        avic_bacnet_network_result send_status =
+            send_pending_npdu(layer, pending, route);
+        if (send_status != AVIC_BACNET_NETWORK_OK &&
+            send_status != AVIC_BACNET_NETWORK_HOP_LIMIT &&
+            send_status != AVIC_BACNET_NETWORK_MALFORMED_NPDU) {
             ++index;
             continue;
         }
@@ -1627,7 +1648,8 @@ int avic_bacnet_network_layer_send(
             memcpy(packet + header_length, apdu, apdu_length);
         encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
         if (!queue_pending_npdu(
-                layer, destination->net, packet, encoded_length))
+                layer, destination->net, packet, encoded_length,
+                0, 0u, NULL))
             return 0;
         avic_bacnet_network_route *known_route =
             find_route_any(layer, destination->net);
