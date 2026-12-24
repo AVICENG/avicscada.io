@@ -781,7 +781,7 @@ impl StationRuntime {
         device_instance: u32,
         advertised_max_apdu: u32,
     ) -> Result<NiagaraRpmCapability, StationFbdError> {
-        if device_instance > 4_194_302 || advertised_max_apdu < 50 || advertised_max_apdu > 65_535 {
+        if device_instance > 4_194_302 || !(50..=65_535).contains(&advertised_max_apdu) {
             return Err(StationFbdError::InvalidOutputBinding);
         }
         if self.state != StationRuntimeState::Running {
