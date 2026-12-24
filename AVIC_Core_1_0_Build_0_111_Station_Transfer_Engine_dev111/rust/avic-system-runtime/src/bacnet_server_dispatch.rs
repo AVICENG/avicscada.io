@@ -1743,13 +1743,7 @@ impl BacnetServerRuntimeDispatcher {
                 array_index,
                 value,
                 priority,
-            } => vec![(
-                object,
-                property_id,
-                array_index,
-                value,
-                priority,
-            )],
+            } => vec![(object, property_id, array_index, value, priority)],
             BacnetServerServiceRequest::WritePropertyMultiple { writes } => writes
                 .into_iter()
                 .map(|write| {
