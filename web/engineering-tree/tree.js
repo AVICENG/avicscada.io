@@ -482,15 +482,11 @@ async function changeBacnetDeviceIdsFromManager(node,currentText,targetText,note
     return;
   }
   await openProject(projectId);
-  if(response.all_writes_acknowledged===true) {
-    note.textContent="Change Device ID завершён. Station Tree, ProxyExt и BACnet resource references обновлены.";
-    setStatus("BACnet Change Device ID committed · "+mapping.replace(/\n/g,"; "),true);
-  } else {
-    const failure=String(response.change?.failure_code||"unknown");
-    const failedIndex=Number(response.change?.failed_index);
-    note.textContent="Часть устройств успешно переименована и сохранена в Station. Незавершённая часть требует Discovery и ручной сверки; не повторяйте пакет целиком. Причина: "+failure+(Number.isInteger(failedIndex)?"; позиция: "+String(failedIndex+1):"")+".";
-    setStatus("BACnet Change Device ID partial · подтверждённая часть сохранена · требуется Discovery.");
+  if(response.all_writes_acknowledged!==true || response.all_readbacks_verified!==true) {
+    throw new Error("API не подтвердил полный ACK и readback для всего пакета; Station Tree не должен показывать операцию как завершённую.");
   }
+  note.textContent="Change Device ID завершён: все удалённые WriteProperty подтверждены, Object_Identifier прочитан обратно и Station Tree, ProxyExt и BACnet resource references сохранены одной транзакцией.";
+  setStatus("BACnet Change Device ID committed · "+mapping.replace(/\n/g,"; "),true);
 }
 function addBacnetChangeDeviceIdForm(node,host,note) {
   const title=document.createElement("h4");
