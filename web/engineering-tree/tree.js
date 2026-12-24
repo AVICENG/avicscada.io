@@ -2118,7 +2118,7 @@ async function loadStationFiles(node,host) {
   } catch(error) {
     if(!isAbortError(error)&&isCurrentView(epoch)&&state.projectId===projectId&&state.selected?.node_id===node.node_id&&host.isConnected) {
       note.textContent=error.status===403
-        ?"Нет разрешения engineering.station.files.read для File Manager."
+        ?"Нет разрешения engineering.tree.read для File Manager."
         :"Station File Manager API недоступен: "+error.message;
     }
   }
