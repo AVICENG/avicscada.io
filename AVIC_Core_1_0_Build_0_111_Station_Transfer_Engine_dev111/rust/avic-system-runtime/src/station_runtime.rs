@@ -3166,18 +3166,13 @@ impl StationRuntime {
     }
 
     /// Monotonic receive time of the latest live sample, if one was accepted.
-    pub(crate) fn point_receive_monotonic_ns(&self, point_id: &str) -> Option<u64> {
+    /// This is ephemeral runtime metadata and is intentionally not restored from WAL.
+    pub fn point_receive_monotonic_ns(&self, point_id: &str) -> Option<u64> {
         self.point_receive_monotonic_ns.get(point_id).copied()
     }
 
     pub fn point_snapshot(&self, point_id: &str) -> Option<PointValue> {
         self.points.get(point_id).cloned()
-    }
-
-    /// Monotonic receive timestamp for the current live sample, if one exists.
-    /// This is ephemeral runtime metadata and is intentionally not restored from WAL.
-    pub fn point_receive_monotonic_ns(&self, point_id: &str) -> Option<u64> {
-        self.point_receive_monotonic_ns.get(point_id).copied()
     }
 
     /// Evaluate the signed Station interlock rule against current-generation
