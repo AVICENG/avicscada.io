@@ -5684,14 +5684,35 @@ mod tests {
                     component_id: "calendar.holidays".into(),
                     generation: 1,
                 },
-                date_list: vec![crate::bacnet_server_calendar::BacnetCalendarEntry::Date {
-                    date: crate::bacnet_server_calendar::BacnetCalendarDate {
-                        year: 255,
-                        month: 12,
-                        day: 25,
-                        weekday: 255,
+                date_list: vec![
+                    crate::bacnet_server_calendar::BacnetCalendarEntry::Date {
+                        date: crate::bacnet_server_calendar::BacnetCalendarDate {
+                            year: 255,
+                            month: 12,
+                            day: 25,
+                            weekday: 255,
+                        },
                     },
-                }],
+                    crate::bacnet_server_calendar::BacnetCalendarEntry::DateRange {
+                        start: crate::bacnet_server_calendar::BacnetCalendarDate {
+                            year: 126,
+                            month: 1,
+                            day: 1,
+                            weekday: 255,
+                        },
+                        end: crate::bacnet_server_calendar::BacnetCalendarDate {
+                            year: 126,
+                            month: 12,
+                            day: 31,
+                            weekday: 255,
+                        },
+                    },
+                    crate::bacnet_server_calendar::BacnetCalendarEntry::WeekNDay {
+                        month: 255,
+                        week: 6,
+                        weekday: 1,
+                    },
+                ],
                 folder_id: None,
                 revision: 1,
             })
@@ -5841,7 +5862,19 @@ mod tests {
         assert_eq!(committed.bindings[0].station_revision, 3);
         assert_eq!(station.bacnet_calendars.len(), 1);
         assert_eq!(station.bacnet_calendars[0].id, "calendar.holidays");
-        assert_eq!(station.bacnet_calendars[0].entries.len(), 1);
+        assert_eq!(station.bacnet_calendars[0].entries.len(), 3);
+        assert_eq!(
+            station.bacnet_calendars[0].entries[0]["value"]["kind"],
+            "date"
+        );
+        assert_eq!(
+            station.bacnet_calendars[0].entries[1]["value"]["kind"],
+            "date_range"
+        );
+        assert_eq!(
+            station.bacnet_calendars[0].entries[2]["value"]["kind"],
+            "week_n_day"
+        );
         assert_eq!(station.bacnet_schedules.len(), 1);
         assert_eq!(station.bacnet_schedules[0].id, "schedule.occupied");
         assert_eq!(station.bacnet_schedules[0].object_instance, 7);
