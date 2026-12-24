@@ -1428,20 +1428,22 @@ impl StationRuntime {
     /// Pending BACnet transaction IDs are discarded and fresh requests are returned.
     pub fn restart_bacnet_client_cov(
         &mut self,
+        driver_instance_id: &str,
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Result<Vec<CovCommand>, CovError> {
         self.bacnet_client_cov
-            .worker_restarted(now_monotonic_ms, self.generation, worker_epoch)
+            .worker_restarted(driver_instance_id, now_monotonic_ms, self.generation, worker_epoch)
     }
 
     pub fn bacnet_client_cov_tick(
         &mut self,
+        driver_instance_id: &str,
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Vec<CovCommand> {
         self.bacnet_client_cov
-            .tick(now_monotonic_ms, self.generation, worker_epoch)
+            .tick(driver_instance_id, now_monotonic_ms, self.generation, worker_epoch)
     }
 
     pub fn bacnet_client_cov_snapshot(&self, key: &CovKey) -> Option<CovSnapshot> {
