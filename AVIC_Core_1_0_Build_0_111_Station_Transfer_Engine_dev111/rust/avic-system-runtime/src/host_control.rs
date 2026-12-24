@@ -1837,7 +1837,7 @@ impl StagedStartDriverInstance {
         if binding.worker_id() != self.prepared.spec.id
             || binding.session_id() != session_id
             || binding.generation() != self.prepared.artifact_generation
-            || binding.generation() != self.runtime_epoch
+            || binding.epoch() != self.runtime_epoch
             || binding.process_identity() != &process_identity
         {
             return Err("driver_instance_runtime_binding_identity_mismatch");
@@ -1979,7 +1979,7 @@ impl StagedStartDriverInstance {
                     artifact_id: binding.artifact_id().to_owned(),
                     lease_id: binding.lease_id().to_owned(),
                     session_id,
-                    epoch: binding.generation(),
+                    epoch: binding.epoch(),
                     process_identity,
                     data_plane_descriptor: descriptor,
                 },
