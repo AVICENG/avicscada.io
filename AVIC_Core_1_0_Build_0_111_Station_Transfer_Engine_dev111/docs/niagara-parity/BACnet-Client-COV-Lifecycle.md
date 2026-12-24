@@ -37,11 +37,8 @@ single BACnet C worker; AVIC must not implement a second APDU encoder.
   command. The acknowledged-subscription allowlist is updated only after the
   matching successful ACK; inbound COV telemetry is admitted against that
   allowlist and exact source/object/process/property identity.
-- PollList/RPM remains the fallback acquisition path. After a matching SubscribeCOV SimpleACK is admitted and persisted, Station Runtime resolves the COV object/property back to exactly one signed Station Point + BacnetProxyExt and omits that Point from cyclic Fast/Normal/Slow PollLists. DIBS `pollNow()` remains an explicit forced poll. Renewal-pending retains suppression; failure, expiry or Worker restart restores polling. Ambiguous duplicate device/proxy identities remain polled (fail-safe).
-  remains available during pending, failed, expired or unavailable COV.
-  Current implementation deliberately keeps polling active; it does not yet
-  remove individual active-COV points from PollLists. This is safe fallback
-  behavior, but not yet Niagara's optimized event-driven polling transition.
+- PollList/RPM remains the fallback acquisition path. After a matching SubscribeCOV SimpleACK is admitted and persisted, Station Runtime resolves the COV object/property through the signed Station topology to exactly one Device and one Station Point + BacnetProxyExt, then omits that Point from cyclic Fast/Normal/Slow PollLists. DIBS `pollNow()` remains an explicit forced poll. A pending initial subscription stays polled; an ACK-confirmed subscription (including renewal-pending) suppresses cyclic polling. Failure, renewal timeout or Worker restart restores polling. Ambiguous duplicate device/proxy identities remain polled (fail-safe).
+  The WAL continues to persist protocol-level desired intent; Point identity is re-resolved from the signed Station model rather than duplicated into the C Worker. Full BACnet route/port identity is still an open binding dimension.
 - Client and server COV remain separate: server delivery leases and outbound
   notification transport do not prove client subscription parity.
 
