@@ -5,7 +5,6 @@
 //! One read-only request is handled per connection. Transport threads submit
 //! only through HostControlClient and never access WorkerSupervisor directly.
 
-
 use crate::host_control::HostControlRequest;
 use crate::host_control_runtime::{
     HostControlClient, HostControlRequestClient, HostControlSubmitError,
