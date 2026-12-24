@@ -690,6 +690,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
                 "schedule.details.read",
                 "schedule.calendar.read",
                 "diagnostics.read",
+                "cov.client.subscription",
             ]
             .into_iter()
             .map(str::to_owned)
@@ -1388,6 +1389,7 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
                 "schedule.details.read",
                 "schedule.calendar.read",
                 "diagnostics.read",
+                "cov.client.subscription",
             ]
             .into_iter()
             .map(str::to_owned)
@@ -1792,6 +1794,7 @@ fn bacnet_c_worker_process_crash_restarts_with_new_generation() {
                 "schedule.details.read",
                 "schedule.calendar.read",
                 "diagnostics.read",
+                "cov.client.subscription",
             ]
             .into_iter()
             .map(str::to_owned)
