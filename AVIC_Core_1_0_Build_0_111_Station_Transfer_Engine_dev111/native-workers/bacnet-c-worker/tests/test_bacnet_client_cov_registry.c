@@ -46,8 +46,12 @@ static void test_property_subscription_requires_exact_source_process_object_and_
     BACNET_COV_DATA notification = test_notification(&value, 55u);
     assert(avic_bacnet_cov_client_notification_matches(&source, &notification) == 0);
 
-    assert(avic_bacnet_cov_client_apply(
-        &source, 1001u, 55u, OBJECT_ANALOG_INPUT, 4u,
+    assert(avic_bacnet_cov_client_settle(
+        0, &source, 1001u, 55u, OBJECT_ANALOG_INPUT, 4u,
+        1, PROP_PRESENT_VALUE, BACNET_ARRAY_ALL, 0) == 0);
+    assert(avic_bacnet_cov_client_notification_matches(&source, &notification) == 0);
+    assert(avic_bacnet_cov_client_settle(
+        1, &source, 1001u, 55u, OBJECT_ANALOG_INPUT, 4u,
         1, PROP_PRESENT_VALUE, BACNET_ARRAY_ALL, 0) == 1);
     assert(avic_bacnet_cov_client_notification_matches(&source, &notification) == 1);
 
