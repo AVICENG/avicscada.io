@@ -308,10 +308,16 @@ mod tests {
     fn rejects_invalid_station_generation_and_oversized_content() {
         let mut resource = fixture();
         resource.station_generation = 0;
-        assert_eq!(resource.validate(), Err(StationFileResourceError::InvalidIdentity));
+        assert_eq!(
+            resource.validate(),
+            Err(StationFileResourceError::InvalidIdentity)
+        );
         let mut resource = fixture();
         resource.content = vec![0; MAX_STATION_FILE_CONTENT_BYTES + 1];
-        assert_eq!(resource.validate(), Err(StationFileResourceError::ContentTooLarge));
+        assert_eq!(
+            resource.validate(),
+            Err(StationFileResourceError::ContentTooLarge)
+        );
     }
 
     #[test]
