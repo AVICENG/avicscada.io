@@ -148,6 +148,7 @@ pub struct BacnetServerRpcRequest {
     pub transport: BacnetServerRpcTransport,
     /// Canonical peer endpoint captured by C (`IPv4`, `bip://network/IPv4:port`, or `mstp://network/mac`), never a principal.
     pub source: String,
+    /// UDP port for a direct IP peer; zero when the routed peer key embeds its transport address.
     pub source_port: u16,
     pub station_generation: u64,
     pub worker_epoch: u64,
