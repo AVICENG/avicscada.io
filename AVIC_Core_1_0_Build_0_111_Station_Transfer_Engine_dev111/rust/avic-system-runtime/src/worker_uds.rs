@@ -1,3 +1,5 @@
+#![allow(clippy::type_complexity)]
+
 //! Linux per-Worker Unix-domain socket transport for Worker Data Plane v1.
 //!
 //! Each Worker receives a dedicated socket path and an expected OS process
