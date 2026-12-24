@@ -175,6 +175,10 @@ enum Command {
     StationCommandAuthority {
         operation: Box<dyn FnOnce(&mut StationRuntime, Option<&mut CommandAuthorityStore>) + Send>,
     },
+    /// Bounded synchronous mutation executed exclusively on the Station owner thread.
+    StationMutation {
+        operation: Box<dyn FnOnce(&mut StationRuntime) + Send>,
+    },
     StationCommandArbitrationSnapshot {
         point_id: String,
         operation: String,
@@ -1124,6 +1128,25 @@ impl StationBacnetServerRpcPending {
 }
 
 impl StationRuntimeControlClient {
+    /// Execute a bounded mutation against Station-owned state on the single owner thread.
+    /// No mutable StationRuntime reference escapes this closure or the owner queue.
+    pub fn with_station_runtime<T: Send + 'static>(
+        &self,
+        timeout: Duration,
+        operation: impl FnOnce(&mut StationRuntime) -> T + Send + 'static,
+    ) -> Result<T, StationDataPlaneError> {
+        if timeout.is_zero() {
+            return Err(StationDataPlaneError::InvalidRequest);
+        }
+        let (response_tx, response_rx) = mpsc::sync_channel(1);
+        self.enqueue_command(Command::StationMutation {
+            operation: Box::new(move |runtime| {
+                let _ = response_tx.send(operation(runtime));
+            }),
+        })?;
+        response_rx.recv_timeout(timeout).map_err(map_owner_timeout)
+    }
+
     /// Queue one authenticated BACnet server APDU and return immediately.
     /// Queue admission is bounded; completion is delivered only by the owner.
     pub fn submit_bacnet_server_rpc(
@@ -3024,6 +3047,9 @@ fn run_owner(
         match command {
             Command::StationCommandAuthority { operation } => {
                 operation(&mut runtime, command_authority.as_mut());
+            }
+            Command::StationMutation { operation } => {
+                operation(&mut runtime);
             }
             Command::StationCommandArbitrationSnapshot {
                 point_id,
