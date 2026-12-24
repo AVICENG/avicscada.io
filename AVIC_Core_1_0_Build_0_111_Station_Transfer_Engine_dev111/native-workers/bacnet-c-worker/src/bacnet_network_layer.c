@@ -142,7 +142,8 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
                         /* A stopped egress invalidates its learned routes.
                          * Preserve accepted application NPDUs and restart
                          * discovery through the remaining live ports. */
-                        forget_route_discovery(layer, destination_network);
+                        forget_route_discovery(layer, destination_network,
+                                    layer->pending[pending_index].source_network);
                         for (size_t pending_index = 0u;
                              pending_index < layer->pending_count;
                              ++pending_index) {
@@ -150,7 +151,8 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
                                 layer->pending[pending_index].destination_network ==
                                     destination_network) {
                                 (void)request_router_for_network(
-                                    layer, destination_network);
+                                    layer, destination_network,
+                        layer->pending[pending_index].source_network);
                                 break;
                             }
                         }
@@ -198,7 +200,8 @@ size_t avic_bacnet_network_layer_purge_expired(
                 if (layer->pending[pending_index].used != 0u &&
                     layer->pending[pending_index].destination_network ==
                         expired_network) {
-                    (void)request_router_for_network(layer, expired_network);
+                    (void)request_router_for_network(layer, expired_network,
+                        layer->pending[pending_index].source_network);
                     break;
                 }
             }
@@ -328,7 +331,8 @@ static void purge_expired_pending(
             layer->now_ms - pending->queued_at_ms >=
                 AVIC_BACNET_NETWORK_LAYER_PENDING_LIFETIME_MS) {
             avic_bacnet_network_route *route =
-                find_route(layer, pending->destination_network);
+                find_route(layer, pending->destination_network,
+                            pending->source_network);
             avic_bacnet_network_result send_status =
                 route != NULL ? send_pending_npdu(layer, pending, route) :
                 AVIC_BACNET_NETWORK_NO_ROUTE;
@@ -371,7 +375,8 @@ static void purge_expired_pending(
 static int queue_pending_npdu(
     avic_bacnet_network_layer *layer, uint16_t destination_network,
     const uint8_t *npdu, uint16_t npdu_length, int transit,
-    uint16_t ingress_network, const BACNET_ADDRESS *link_source)
+    uint16_t ingress_network, uint16_t source_network,
+    const BACNET_ADDRESS *link_source)
 {
     if (layer == NULL || npdu == NULL || npdu_length == 0u ||
         npdu_length > AVIC_BACNET_NETWORK_LAYER_MAX_PDU ||
@@ -389,6 +394,7 @@ static int queue_pending_npdu(
     pending->npdu_length = npdu_length;
     pending->transit = transit != 0 ? 1u : 0u;
     pending->ingress_network = ingress_network;
+    pending->source_network = source_network;
     if (link_source != NULL) pending->link_source = *link_source;
     pending->queued_at_ms = layer->now_ms;
     pending->used = 1u;
@@ -800,17 +806,21 @@ static avic_bacnet_network_result learn_router_table(
              * the queue can sit until its retry timer despite the router
              * explicitly telling us that the route is gone. */
             int has_pending = 0;
+            uint16_t source_network = 0u;
             for (size_t pending_index = 0u;
                  pending_index < layer->pending_count; ++pending_index) {
                 if (layer->pending[pending_index].used != 0u &&
                     layer->pending[pending_index].destination_network ==
                         network_number) {
                     has_pending = 1;
+                    source_network =
+                        layer->pending[pending_index].source_network;
                     break;
                 }
             }
             if (has_pending)
-                (void)request_router_for_network(layer, network_number);
+                (void)request_router_for_network(
+                    layer, network_number, source_network);
         }
         offset = (uint16_t)(offset + 4u + info_length);
     }
@@ -1627,9 +1637,11 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
             if (npdu_data.hop_count <= 1u)
                 return AVIC_BACNET_NETWORK_HOP_LIMIT;
             if (!queue_pending_npdu(layer, destination.net,
-                    npdu, npdu_length, 1, ingress_network, source))
+                    npdu, npdu_length, 1, ingress_network,
+                    routed_source.net, source))
                 return AVIC_BACNET_NETWORK_CAPACITY;
-            (void)request_router_for_network(layer, destination.net);
+            (void)request_router_for_network(
+                layer, destination.net, routed_source.net);
             return AVIC_BACNET_NETWORK_OK;
         }
         egress = find_port(layer, route->egress_network);
@@ -1724,7 +1736,10 @@ int avic_bacnet_network_layer_send(
         encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
         if (!queue_pending_npdu(
                 layer, destination->net, packet, encoded_length,
-                0, 0u, NULL))
+                0, 0u,
+                layer->local_source_address_set != 0u ?
+                    layer->local_source_address.net : 0u,
+                NULL))
             return 0;
         avic_bacnet_network_layer_port *configured_direct =
             find_port_any(layer, destination->net);
@@ -1735,7 +1750,9 @@ int avic_bacnet_network_layer_send(
             find_route_any(layer, destination->net);
         if (known_route == NULL ||
             known_route->router_status != AVIC_BACNET_ROUTER_BUSY)
-            (void)request_router_for_network(layer, destination->net);
+            (void)request_router_for_network(layer, destination->net,
+                layer->local_source_address_set != 0u ?
+                    layer->local_source_address.net : 0u);
         /* Positive means accepted by the bounded pending queue, not yet
          * physically transmitted. This preserves datalink_send semantics. */
         return (int)encoded_length;
