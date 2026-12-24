@@ -32,7 +32,7 @@ jobs:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           components: rustfmt, clippy
       - name: Check formatting (entire Rust workspace)
@@ -85,7 +85,7 @@ jobs:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-api
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           components: rustfmt, clippy
       - name: Check formatting
@@ -108,7 +108,7 @@ jobs:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-security-core
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           components: rustfmt, clippy
       - name: Check formatting
@@ -131,7 +131,7 @@ jobs:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-host
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           components: rustfmt, clippy
       - name: Check formatting
@@ -154,7 +154,7 @@ jobs:
         working-directory: AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-engineering-core
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.91.1
         with:
           components: rustfmt, clippy
       - name: Check formatting
