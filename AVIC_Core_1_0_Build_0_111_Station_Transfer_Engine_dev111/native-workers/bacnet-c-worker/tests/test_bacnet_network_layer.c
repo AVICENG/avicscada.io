@@ -1345,6 +1345,35 @@ static void test_station_router_discovery_excludes_source_port(void)
     assert(peer_port.sends == 1u);
 }
 
+static void test_explicit_local_broadcast_all_ports_for_management(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ip, mstp;
+    BACNET_NPDU_DATA data, decoded_data;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    int offset;
+
+    memset(&ip, 0, sizeof(ip));
+    memset(&mstp, 0, sizeof(mstp));
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ip) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &mstp) == AVIC_BACNET_NETWORK_OK);
+    npdu_encode_npdu_data(&data, false, MESSAGE_PRIORITY_NORMAL);
+    assert(avic_bacnet_network_layer_send_local_broadcast_all_ports(
+        &layer, &data, apdu, sizeof(apdu)) > 0);
+    assert(ip.sends == 1u && mstp.sends == 1u);
+    offset = bacnet_npdu_decode(mstp.npdu, mstp.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == 0u);
+    assert(decoded_data.network_layer_message == 0u);
+    assert(mstp.npdu_length - (uint16_t)offset == sizeof(apdu));
+    assert(memcmp(mstp.npdu + offset, apdu, sizeof(apdu)) == 0);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -2454,6 +2483,7 @@ int main(void)
     test_hop_limit_and_duplicate_network_are_rejected();
     test_i_am_router_learns_route_and_forwards_via_next_hop();
     test_station_source_identity_and_broadcast_scope();
+    test_explicit_local_broadcast_all_ports_for_management();
     test_station_router_discovery_excludes_source_port();
     test_forwarded_i_am_learns_via_original_local_snet();
     test_who_is_router_replies_with_known_network();
