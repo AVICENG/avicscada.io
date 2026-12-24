@@ -697,8 +697,6 @@ mod signed_admission_tests {
         );
     }
 }
-
-
 /// Production point admission: combines the signed Worker release authority
 /// with current Station LEASE, ARB and VALID evidence and a durable audit record.
 pub struct StationBackedDriverAdmissionAuthority {
