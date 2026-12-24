@@ -1291,6 +1291,52 @@ static void test_station_source_identity_and_broadcast_scope(void)
     assert(decoded_source.len == 1u && decoded_source.adr[0] == 0x11u);
 }
 
+static void test_station_router_discovery_excludes_source_port(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t source_port, peer_port;
+    BACNET_ADDRESS source, destination, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA data, decoded_data;
+    const uint8_t apdu[] = { 0x10u };
+    int offset;
+
+    memset(&source_port, 0, sizeof(source_port));
+    memset(&peer_port, 0, sizeof(peer_port));
+    memset(&source, 0, sizeof(source));
+    memset(&destination, 0, sizeof(destination));
+    memset(&data, 0, sizeof(data));
+    source.net = 100u;
+    source.len = 1u;
+    source.adr[0] = 0x11u;
+    source.mac_len = 1u;
+    source.mac[0] = 0x11u;
+    destination.net = 300u;
+    destination.len = 1u;
+    destination.adr[0] = 0x22u;
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &source_port) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &peer_port) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_set_source_address(
+        &layer, &source) == AVIC_BACNET_NETWORK_OK);
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
+
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(layer.pending_count == 1u);
+    assert(source_port.sends == 0u);
+    assert(peer_port.sends == 1u);
+    offset = bacnet_npdu_decode(peer_port.npdu, peer_port.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
+    assert(peer_port.npdu[offset] == 0x01u &&
+        peer_port.npdu[offset + 1u] == 0x2cu);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -2356,6 +2402,7 @@ int main(void)
     test_hop_limit_and_duplicate_network_are_rejected();
     test_i_am_router_learns_route_and_forwards_via_next_hop();
     test_station_source_identity_and_broadcast_scope();
+    test_station_router_discovery_excludes_source_port();
     test_forwarded_i_am_learns_via_original_local_snet();
     test_who_is_router_replies_with_known_network();
     test_unknown_who_is_router_is_forwarded_with_original_snet();
