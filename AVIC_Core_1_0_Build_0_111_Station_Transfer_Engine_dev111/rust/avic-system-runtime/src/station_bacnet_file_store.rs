@@ -1085,10 +1085,11 @@ mod tests {
     fn canonical_station_resource_provisions_and_receives_bacnet_file_writes() {
         let (descriptor, _snapshot, object, root) = fixture();
         let resources_root = root.join("station-resources");
-        let resources = avic_engineering_core::station_file_resource::StationFileResourceStore::open(
-            &resources_root,
-        )
-        .unwrap();
+        let resources =
+            avic_engineering_core::station_file_resource::StationFileResourceStore::open(
+                &resources_root,
+            )
+            .unwrap();
         let resource = avic_engineering_core::station_file_resource::StationFileResource {
             schema_version:
                 avic_engineering_core::station_file_resource::STATION_FILE_RESOURCE_SCHEMA_VERSION,
@@ -1109,7 +1110,10 @@ mod tests {
             .provision_from_station_resource(&resources, descriptor.clone())
             .unwrap();
         let projected = store.load(&descriptor.file).unwrap();
-        assert_eq!(projected.snapshot.stream_data.as_deref(), Some(&b"abcdef"[..]));
+        assert_eq!(
+            projected.snapshot.stream_data.as_deref(),
+            Some(&b"abcdef"[..])
+        );
 
         let principal = BacnetWritePrincipal {
             principal_id: "engineer-1".into(),
@@ -1138,12 +1142,7 @@ mod tests {
         };
         store
             .commit_atomic_write_with_station_resource(
-                &resources,
-                &principal,
-                object,
-                1,
-                &plan,
-                candidate,
+                &resources, &principal, object, 1, &plan, candidate,
             )
             .unwrap();
         let canonical = resources.load("station-atomic", "backup/main", 9).unwrap();
