@@ -49,6 +49,8 @@ void avic_bacnet_cov_transport_reset(void);
 #ifdef AVIC_BACNET_COV_TRANSPORT_TESTING
 int avic_bacnet_cov_transport_test_track(
     const BACNET_ADDRESS *destination, uint8_t invoke_id, uint64_t delivery_id);
+int avic_bacnet_cov_transport_test_track_owned(
+    const BACNET_ADDRESS *destination, uint64_t delivery_id, uint8_t *invoke_id);
 int avic_bacnet_cov_transport_test_push_event(uint64_t delivery_id);
 size_t avic_bacnet_cov_transport_test_pending_count(void);
 #endif
