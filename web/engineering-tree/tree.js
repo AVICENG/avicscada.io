@@ -417,36 +417,34 @@ async function resolveBacnetDeviceContext(managerNode) {
     deviceId:deviceNode.node_id.split("/").pop()
   };
 }
-async function withBacnetCommandLease(context,point,priority,writeOperation) {
+async function withBacnetCommandLease(context,point,priority,activeLease,writeOperation) {
   const base="/api/v1/projects/"+encodeURIComponent(context.projectId)
     +"/applications/"+encodeURIComponent(context.appId)
     +"/stations/"+encodeURIComponent(context.stationId)
     +"/drivers/"+encodeURIComponent(context.driverId)+"/points/leases";
-  const grant=await postJson(base,{
-    point_ids:[point.point_id],
-    allowed_priorities:[priority],
+  if(typeof activeLease?.lease_id!=="string"||!activeLease.lease_id) {
+    throw new Error("An active Station-owned BACnet lease is required before WriteProperty");
+  }
+  if(Number(activeLease.priority)!==Number(priority)) {
+    throw new Error("BACnet lease priority changed; renew or reacquire control before writing");
+  }
+  // Reuse the lease already shown in Point Manager. A second grant for the
+  // same point could create competing command ownership during WriteProperty.
+  const renewed=await postJson(base+"/renew",{
+    lease_id:activeLease.lease_id,
+    point_id:point.point_id,
     duration_ms:30000
   });
-  const leaseId=grant.lease_id;
-  if(typeof leaseId!=="string"||!leaseId) {
-    throw new Error("Station did not return a BACnet command lease");
+  const leaseId=renewed.lease_id||activeLease.lease_id;
+  if(leaseId!==activeLease.lease_id) {
+    throw new Error("Station changed the BACnet lease identity during renewal");
   }
-  let operationError=null;
-  try {
-    return await writeOperation();
-  } catch(error) {
-    operationError=error;
-    throw error;
-  } finally {
-    try {
-      await postJson(base+"/revoke",{lease_id:leaseId,point_id:point.point_id});
-    } catch(revokeError) {
-      if(!operationError) {
-        throw new Error("BACnet command completed but Station lease revocation failed: "+revokeError.message);
-      }
-      setStatus("BACnet lease revocation failed; lease remains bounded by its 30-second expiry: "+revokeError.message);
-    }
-  }
+  const leaseKey=context.appId+"::"+context.stationId+"::"+point.point_id;
+  state.bacnetCommandLeases.set(leaseKey,{
+    ...activeLease,lease_id:leaseId,priority,
+    expires_at_ns:renewed.expires_at_ns??activeLease.expires_at_ns
+  });
+  return writeOperation();
 }
 function bacnetResultValue(record) {
   if(!record) return "—";
@@ -1084,7 +1082,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           try {
             const context=entry.context;
             const { baseline }=await captureBacnetRuntimeBaseline(context,point.point_id);
-            const result=await withBacnetCommandLease(context,point,priority,()=>postJson(
+            const result=await withBacnetCommandLease(context,point,priority,activeLease,()=>postJson(
               "/api/v1/projects/"+encodeURIComponent(context.projectId)
                 +"/applications/"+encodeURIComponent(context.appId)
                 +"/stations/"+encodeURIComponent(context.stationId)
@@ -1134,7 +1132,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
           try {
             const context=entry.context;
             const { baseline }=await captureBacnetRuntimeBaseline(context,point.point_id);
-            const result=await withBacnetCommandLease(context,point,priority,()=>postJson(
+            const result=await withBacnetCommandLease(context,point,priority,activeLease,()=>postJson(
               "/api/v1/projects/"+encodeURIComponent(context.projectId)
                 +"/applications/"+encodeURIComponent(context.appId)
                 +"/stations/"+encodeURIComponent(context.stationId)
