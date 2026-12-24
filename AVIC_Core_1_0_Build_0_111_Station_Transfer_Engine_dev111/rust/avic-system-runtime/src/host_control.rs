@@ -4019,11 +4019,24 @@ fn admit_final_bacnet_point_command(
         owner: None,
     };
     if is_relinquish {
-        admit_command(request, Some(lease), &arbitration_without_verified_self_owner,
-            point, trusted_priority, now_ns)
+        admit_command(
+            request,
+            Some(lease),
+            &arbitration_without_verified_self_owner,
+            point,
+            trusted_priority,
+            now_ns,
+        )
     } else {
-        admit_bacnet_command(request, Some(lease), &arbitration_without_verified_self_owner,
-            point, trusted_priority, bacnet_priority, now_ns)
+        admit_bacnet_command(
+            request,
+            Some(lease),
+            &arbitration_without_verified_self_owner,
+            point,
+            trusted_priority,
+            bacnet_priority,
+            now_ns,
+        )
     }
 }
 
@@ -7740,30 +7753,43 @@ mod tests {
     #[test]
     fn final_bacnet_admission_rejects_latest_station_contract_changes_before_dispatch() {
         let request = CommandRequest {
-            command_id: "cmd-final".into(), principal_id: "operator-1".into(),
-            station_id: "station-1".into(), point_id: "ahu.fan.enable".into(),
-            operation: CommandOperation::Write, generation: 7, fencing_epoch: 3,
-            value: CommandValue::Boolean(true), deadline_ns: 900,
+            command_id: "cmd-final".into(),
+            principal_id: "operator-1".into(),
+            station_id: "station-1".into(),
+            point_id: "ahu.fan.enable".into(),
+            operation: CommandOperation::Write,
+            generation: 7,
+            fencing_epoch: 3,
+            value: CommandValue::Boolean(true),
+            deadline_ns: 900,
         };
         let lease = AccessLease {
-            lease_id: "lease-final".into(), principal_id: "operator-1".into(),
+            lease_id: "lease-final".into(),
+            principal_id: "operator-1".into(),
             station_id: "station-1".into(),
             point_scope: ["ahu.fan.enable".into()].into_iter().collect(),
             operations: [CommandOperation::Write].into_iter().collect(),
-            allowed_bacnet_priorities: (1..=16).collect(), expires_at_ns: 1_000,
+            allowed_bacnet_priorities: (1..=16).collect(),
+            expires_at_ns: 1_000,
             revoked: false,
         };
         let arbitration = ArbitrationSnapshot {
-            active_generation: 7, active_fencing_epoch: 3,
+            active_generation: 7,
+            active_fencing_epoch: 3,
             owner: Some(crate::command_admission::CommandOwner {
-                command_id: "cmd-final".into(), principal_id: "operator-1".into(),
+                command_id: "cmd-final".into(),
+                principal_id: "operator-1".into(),
                 priority: CommandPriority::Operator,
             }),
         };
         let good = PointContract {
             data_type: crate::command_admission::PointDataType::Boolean,
-            writable: true, quality_good: true, fresh: true,
-            interlocks_permissive: true, minimum: None, maximum: None,
+            writable: true,
+            quality_good: true,
+            fresh: true,
+            interlocks_permissive: true,
+            minimum: None,
+            maximum: None,
         };
         assert!(admit_final_bacnet_point_command(&request, &lease, &arbitration,
             &good, CommandPriority::Operator, 16, 100, false).is_ok());
@@ -7799,9 +7825,9 @@ mod tests {
             sequence: 12,
             observed_at_ns: 900,
         };
-        assert!(validate_bacnet_priority_readback_identity(
-            &readback, "bacnet-worker-a", 44
-        ).is_ok());
+        assert!(
+            validate_bacnet_priority_readback_identity(&readback, "bacnet-worker-a", 44).is_ok()
+        );
         assert_eq!(
             validate_bacnet_priority_readback_identity(&readback, "bacnet-worker-b", 44),
             Err("bacnet_priority_recovery_readback_worker_mismatch")
