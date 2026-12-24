@@ -35,6 +35,7 @@ typedef struct avic_bacnet_network_route {
     uint16_t egress_network;
     BACNET_ADDRESS next_hop;
     unsigned enabled;
+    uint64_t last_update_ms;
 } avic_bacnet_network_route;
 
 typedef struct avic_bacnet_network_layer {
@@ -44,6 +45,8 @@ typedef struct avic_bacnet_network_layer {
     size_t route_count;
     avic_bacnet_network_deliver_fn deliver;
     void *deliver_context;
+    /* Monotonic clock supplied by the owning Worker event loop. */
+    uint64_t now_ms;
 } avic_bacnet_network_layer;
 
 typedef enum avic_bacnet_network_result {
@@ -76,6 +79,16 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
     avic_bacnet_network_layer *layer,
     uint16_t network_number,
     unsigned enabled);
+
+/* Set monotonic Worker time before processing incoming router advertisements. */
+void avic_bacnet_network_layer_set_time(
+    avic_bacnet_network_layer *layer, uint64_t now_ms);
+
+/* Remove learned routes older than lifetime_ms. Directly connected networks
+ * are represented by ports and are never aged out. Returns removed count. */
+size_t avic_bacnet_network_layer_purge_expired(
+    avic_bacnet_network_layer *layer, uint64_t now_ms,
+    uint64_t lifetime_ms);
 
 avic_bacnet_network_result avic_bacnet_network_layer_add_route(
     avic_bacnet_network_layer *layer,
