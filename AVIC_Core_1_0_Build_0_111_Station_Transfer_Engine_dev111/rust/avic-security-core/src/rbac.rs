@@ -395,6 +395,28 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_maintenance_role_has_only_explicit_time_sync_capability() {
+        let maintenance = Principal::from_roles_and_grants(
+            "bacnet-tech",
+            ["bacnet_maintenance".to_owned()],
+            Vec::<Grant>::new(),
+        )
+        .unwrap();
+        assert!(maintenance.permissions.contains("bacnet.time_sync"));
+        assert!(maintenance.permissions.contains("station.read"));
+        assert!(!maintenance.permissions.contains("point.write"));
+        assert!(!maintenance.permissions.contains("driver.configure"));
+
+        let engineer = Principal::from_roles_and_grants(
+            "engineer-without-bacnet-maintenance",
+            ["engineer".to_owned()],
+            Vec::<Grant>::new(),
+        )
+        .unwrap();
+        assert!(!engineer.permissions.contains("bacnet.time_sync"));
+    }
+
+    #[test]
     fn engineer_role_does_not_gain_user_management_or_global_scope() {
         let principal = Principal::from_roles_and_grants(
             "engineer-1",
