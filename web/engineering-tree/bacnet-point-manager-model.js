@@ -5,13 +5,13 @@ export const BACNET_POINT_MANAGER_COLUMNS = [
   { id: "path", label: "Path", visible: false },
   { id: "name", label: "Name", visible: true },
   { id: "type", label: "Type", visible: false },
-  { id: "out", label: "Value", visible: true },
+  { id: "out", label: "Out", visible: true },
   { id: "enabled", label: "Enabled", visible: false },
   { id: "object_id", label: "Object ID", visible: true },
   { id: "property_id", label: "Property", visible: true },
   { id: "array_index", label: "Index", visible: true },
-  { id: "tuning_policy", label: "Tuning", visible: false },
-  { id: "data_type", label: "ASN Type", visible: false },
+  { id: "tuning_policy", label: "Tuning Policy", visible: false },
+  { id: "data_type", label: "Data Type (ASN)", visible: false },
   { id: "read_status", label: "Read Status", visible: true },
   { id: "write_status", label: "Write Status", visible: true },
   { id: "device_facets", label: "Device Facets", visible: false },
@@ -37,6 +37,17 @@ export function bacnetPointManagerRow(point, sample) {
   const writablePresentValue = point?.access === "read_write"
     && Number(point?.property_id) === 85
     && (point?.array_index === null || point?.array_index === undefined);
+  const objectType = Number(point?.object_type);
+  const priorityArrayManagedOutput = [1, 4, 14].includes(objectType);
+  const priorityArrayCheckedValue = [2, 5, 19].includes(objectType)
+    && point?.priority_array_checked === true;
+  const writeStatus = !writablePresentValue ? "readonly"
+    : priorityArrayManagedOutput ? "Writable · Priority Array managed"
+    : [2, 5, 19].includes(objectType)
+      ? !priorityArrayCheckedValue ? "Writable · Priority Array check required"
+        : point?.priority_array_used === true ? "Disabled · Priority Array in use"
+          : "Writable · Priority Array absent"
+      : "Writable · priority behavior not modeled";
 
   return {
     path: point?.path || "—",
@@ -54,8 +65,7 @@ export function bacnetPointManagerRow(point, sample) {
     data_type: point?.asn_type === undefined || point?.asn_type === null
       ? "Not modeled" : String(point.asn_type),
     read_status: String(quality),
-    write_status: writablePresentValue
-      ? "Writable · Priority Array verified" : "readonly",
+    write_status: writeStatus,
     device_facets: "Not modeled",
     facets: point?.bacnet_facets || point?.facets || "Not modeled",
     conversion: "Not modeled",
