@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <jansson.h>
+#include "bacnet_network_ports.h"
 #include <stdint.h>
 #include <errno.h>
 #include <limits.h>
@@ -121,6 +122,7 @@ typedef struct {
     avic_bacnet_telemetry_publisher *telemetry;
     char host[64];
     unsigned port, local_port, device_instance, timeout_ms;
+    avic_bacnet_network_ports network_ports;
 } worker_t;
 
 static worker_t *active_cov_worker;
@@ -1088,6 +1090,8 @@ static void cov_unconfirmed_notification_handler(
 
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
+    if (avic_bacnet_network_ports_enabled_count(&w->network_ports) == 0u)
+        return 0;
     snprintf(local_port, sizeof(local_port), "%u", w->local_port);
     snprintf(broadcast_port, sizeof(broadcast_port), "%u", w->port);
 #ifdef _WIN32
@@ -6001,10 +6005,23 @@ static int process(worker_t *w,json_t *r) {
                         out=error_payload("INVALID_DATA_PLANE_CONFIGURATION",
                             "Data Plane descriptor and point_bindings must be complete, unique and valid");
                     } else {
-                        strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
-                        out_kind="configured";out=json_pack("{s:b,s:s,s:b}",
-                            "configured",1,"protocol","bacnet-ip",
-                            "telemetry_enabled",telemetry_configured == 1);
+                        avic_bacnet_network_ports_init(&w->network_ports);
+                        avic_bacnet_ports_status port_status =
+                            avic_bacnet_network_ports_add(&w->network_ports,
+                                "ip/default", 0u, AVIC_BACNET_PORT_IP,
+                                (intptr_t)-1, 1u);
+                        if (port_status != AVIC_BACNET_PORTS_OK) {
+                            avic_bacnet_telemetry_publisher_destroy(w->telemetry);
+                            w->telemetry = NULL;
+                            out = error_payload("BACNET_NETWORK_PORT_INVALID",
+                                avic_bacnet_ports_status_string(port_status));
+                        } else {
+                            strcpy(w->host,host);w->port=(unsigned)port;w->local_port=(unsigned)local_port;w->device_instance=(unsigned)dev;w->timeout_ms=(unsigned)to;w->configured=1;
+                            out_kind="configured";out=json_pack("{s:b,s:s,s:b,s:i}",
+                                "configured",1,"protocol","bacnet-ip",
+                                "telemetry_enabled",telemetry_configured == 1,
+                                "network_port_count",(json_int_t)w->network_ports.count);
+                        }
                     }
                 }
             }
