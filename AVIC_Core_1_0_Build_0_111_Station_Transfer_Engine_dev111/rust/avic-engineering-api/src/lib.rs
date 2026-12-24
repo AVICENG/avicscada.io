@@ -3078,11 +3078,24 @@ async fn change_bacnet_device_ids(
                     && document.application_id == application_id
             })
             .ok_or(ApiError::NotFound)?;
+        let (manifest_id, manifest_version) = document
+            .stations
+            .iter()
+            .find(|station| station.id == station_id)
+            .and_then(|station| {
+                station
+                    .networks
+                    .iter()
+                    .flat_map(|network| network.drivers.iter())
+                    .find(|driver| driver.id == driver_id)
+            })
+            .map(|driver| (driver.manifest_id.clone(), driver.manifest_version))
+            .ok_or(ApiError::NotFound)?;
         let driver_manifest = document
             .driver_catalog
             .iter()
             .find(|manifest| {
-                manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
+                manifest.id == manifest_id && manifest.version == manifest_version
             })
             .ok_or(ApiError::Conflict)?;
         if driver_manifest.protocol.0 != "bacnet" {
