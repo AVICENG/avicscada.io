@@ -130,36 +130,46 @@ impl DeviceIdChangeJob {
         if collision {
             item.phase = DeviceIdItemPhase::Collision;
             item.failure_code = Some("remote_device_instance_collision".into());
-            self.phase = DeviceIdJobPhase::Failed;
         } else {
             item.phase = DeviceIdItemPhase::CollisionFree;
-            if self.items.iter().all(|entry| entry.phase == DeviceIdItemPhase::CollisionFree) {
-                self.phase = DeviceIdJobPhase::Writing;
-            }
+        }
+        // Drain every preflight response before permitting the first write.
+        if self.items.iter().all(|entry| entry.phase != DeviceIdItemPhase::Pending) {
+            self.phase = if self.items.iter().any(|entry| entry.phase == DeviceIdItemPhase::Collision) {
+                DeviceIdJobPhase::Failed
+            } else {
+                DeviceIdJobPhase::Writing
+            };
         }
         Ok(())
     }
 
-    /// A BACnet SimpleACK is necessary but not sufficient for local commit.
+    /// Record a per-device WriteProperty result. A failed write does not
+    /// discard other devices' in-flight work; acknowledged devices still
+    /// require readback, but the batch can never become globally committed.
     pub fn write_result(&mut self, index: usize, acknowledged: bool) -> Result<(), DeviceIdJobError> {
         if self.phase != DeviceIdJobPhase::Writing { return Err(DeviceIdJobError::WrongPhase); }
         let item = self.items.get_mut(index).ok_or(DeviceIdJobError::InvalidItemIndex)?;
         if item.phase != DeviceIdItemPhase::CollisionFree { return Err(DeviceIdJobError::ItemNotReady); }
         if acknowledged {
             item.phase = DeviceIdItemPhase::WriteAcknowledged;
-            if self.items.iter().all(|entry| entry.phase == DeviceIdItemPhase::WriteAcknowledged) {
-                self.phase = DeviceIdJobPhase::Readback;
-            }
         } else {
             item.phase = DeviceIdItemPhase::WriteFailed;
             item.failure_code = Some("write_not_acknowledged".into());
-            self.phase = DeviceIdJobPhase::Partial;
+        }
+        if self.items.iter().all(|entry| entry.phase != DeviceIdItemPhase::CollisionFree) {
+            self.phase = if self.items.iter().any(|entry| entry.phase == DeviceIdItemPhase::WriteAcknowledged) {
+                DeviceIdJobPhase::Readback
+            } else {
+                DeviceIdJobPhase::Partial
+            };
         }
         Ok(())
     }
 
     /// Only a matching remote Device Object identifier readback verifies the
-    /// change. The caller must not mutate Station identity before this point.
+    /// change. Station identity remains untouched until the entire batch is
+    /// committed; partial results are exposed for reconciliation only.
     pub fn readback_result(&mut self, index: usize, actual_instance: Option<u32>) -> Result<(), DeviceIdJobError> {
         if self.phase != DeviceIdJobPhase::Readback { return Err(DeviceIdJobError::WrongPhase); }
         let item = self.items.get_mut(index).ok_or(DeviceIdJobError::InvalidItemIndex)?;
@@ -169,18 +179,18 @@ impl DeviceIdChangeJob {
             Some(_) => {
                 item.phase = DeviceIdItemPhase::ReadbackMismatch;
                 item.failure_code = Some("device_instance_readback_mismatch".into());
-                self.phase = DeviceIdJobPhase::Partial;
             }
             None => {
                 item.phase = DeviceIdItemPhase::ReadbackFailed;
                 item.failure_code = Some("device_instance_readback_failed".into());
-                self.phase = DeviceIdJobPhase::Partial;
             }
         }
-        if self.phase == DeviceIdJobPhase::Readback
-            && self.items.iter().all(|entry| entry.phase == DeviceIdItemPhase::Verified)
-        {
-            self.phase = DeviceIdJobPhase::Committed;
+        if self.items.iter().all(|entry| entry.phase != DeviceIdItemPhase::WriteAcknowledged) {
+            self.phase = if self.items.iter().all(|entry| entry.phase == DeviceIdItemPhase::Verified) {
+                DeviceIdJobPhase::Committed
+            } else {
+                DeviceIdJobPhase::Partial
+            };
         }
         Ok(())
     }
@@ -252,6 +262,39 @@ mod tests {
         assert_eq!(failed_readback.phase, DeviceIdJobPhase::Partial);
         assert_eq!(failed_readback.verified_mapping(), vec![(10, 20)]);
         assert!(!failed_readback.station_commit_allowed());
+    }
+
+    #[test]
+    fn collision_check_drains_full_batch_before_failing() {
+        let mut job = job();
+        job.collision_result(0, true).unwrap();
+        assert_eq!(job.phase, DeviceIdJobPhase::CollisionCheck);
+        job.collision_result(1, false).unwrap();
+        assert_eq!(job.phase, DeviceIdJobPhase::Failed);
+        assert!(job.write_result(1, true).is_err());
+    }
+
+    #[test]
+    fn partial_write_batch_still_verifies_acknowledged_devices() {
+        let mut job = job();
+        job.collision_result(0, false).unwrap();
+        job.collision_result(1, false).unwrap();
+        job.write_result(0, true).unwrap();
+        job.write_result(1, false).unwrap();
+        assert_eq!(job.phase, DeviceIdJobPhase::Readback);
+        job.readback_result(0, Some(20)).unwrap();
+        assert_eq!(job.phase, DeviceIdJobPhase::Partial);
+        assert_eq!(job.verified_mapping(), vec![(10, 20)]);
+        assert!(!job.station_commit_allowed());
+    }
+
+    #[test]
+    fn invalid_or_replayed_job_responses_are_rejected() {
+        let mut job = job();
+        assert_eq!(job.collision_result(9, false), Err(DeviceIdJobError::InvalidItemIndex));
+        job.collision_result(0, false).unwrap();
+        assert_eq!(job.collision_result(0, false), Err(DeviceIdJobError::ItemNotReady));
+        assert_eq!(job.write_result(0, true), Err(DeviceIdJobError::WrongPhase));
     }
 
     #[test]
