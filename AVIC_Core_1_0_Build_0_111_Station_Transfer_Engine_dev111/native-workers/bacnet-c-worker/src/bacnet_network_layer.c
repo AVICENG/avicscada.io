@@ -1595,7 +1595,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                     layer, ingress_network, source, &routed_source,
                     destination.net, reject_reason);
             }
-            if (npdu_data.hop_count == 0u)
+            if (npdu_data.hop_count <= 1u)
                 return AVIC_BACNET_NETWORK_HOP_LIMIT;
             if (!queue_pending_npdu(layer, destination.net,
                     npdu, npdu_length, 1, ingress_network, source))
