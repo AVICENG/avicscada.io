@@ -4065,7 +4065,6 @@ mod tests {
     #[test]
     fn calendar_date_list_decodes_date_date_range_and_week_n_day_choices() {
         use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
-        use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode as Node;
 
         let initial = BacnetDecodedCreateObjectInitialValue {
             property_id: 23,
@@ -4137,7 +4136,6 @@ mod tests {
                 },
             }])
         );
-        let _ = Node::Value(Value::Null);
     }
 
     #[test]
