@@ -1,0 +1,80 @@
+#ifndef AVIC_BACNET_NETWORK_LAYER_H
+#define AVIC_BACNET_NETWORK_LAYER_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "bacnet/bacdef.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define AVIC_BACNET_NETWORK_LAYER_MAX_PORTS 32u
+#define AVIC_BACNET_NETWORK_LAYER_MAX_PDU 4096u
+
+typedef int (*avic_bacnet_network_send_fn)(
+    void *context, const BACNET_ADDRESS *link_destination,
+    const uint8_t *npdu, uint16_t npdu_length);
+
+typedef int (*avic_bacnet_network_deliver_fn)(
+    void *context, const BACNET_ADDRESS *source,
+    const uint8_t *npdu, uint16_t npdu_length);
+
+typedef struct avic_bacnet_network_port {
+    uint16_t network_number;
+    avic_bacnet_network_send_fn send;
+    void *context;
+    unsigned enabled;
+} avic_bacnet_network_port;
+
+typedef struct avic_bacnet_network_layer {
+    avic_bacnet_network_port ports[AVIC_BACNET_NETWORK_LAYER_MAX_PORTS];
+    size_t port_count;
+    avic_bacnet_network_deliver_fn deliver;
+    void *deliver_context;
+} avic_bacnet_network_layer;
+
+typedef enum avic_bacnet_network_result {
+    AVIC_BACNET_NETWORK_OK = 0,
+    AVIC_BACNET_NETWORK_INVALID_ARGUMENT,
+    AVIC_BACNET_NETWORK_CAPACITY,
+    AVIC_BACNET_NETWORK_DUPLICATE_NETWORK,
+    AVIC_BACNET_NETWORK_NO_ROUTE,
+    AVIC_BACNET_NETWORK_MALFORMED_NPDU,
+    AVIC_BACNET_NETWORK_HOP_LIMIT,
+    AVIC_BACNET_NETWORK_DELIVERY_FAILED
+} avic_bacnet_network_result;
+
+void avic_bacnet_network_layer_init(
+    avic_bacnet_network_layer *layer,
+    avic_bacnet_network_deliver_fn deliver,
+    void *deliver_context);
+
+avic_bacnet_network_result avic_bacnet_network_layer_add_port(
+    avic_bacnet_network_layer *layer,
+    uint16_t network_number,
+    avic_bacnet_network_send_fn send,
+    void *context);
+
+avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
+    avic_bacnet_network_layer *layer,
+    uint16_t network_number,
+    unsigned enabled);
+
+/* source is the link-layer sender address returned by the ingress driver.
+ * The router preserves SNET/SADR, decrements hop count, and sends through the
+ * selected egress port. Local APDUs are passed intact to deliver(). */
+avic_bacnet_network_result avic_bacnet_network_layer_receive(
+    avic_bacnet_network_layer *layer,
+    uint16_t ingress_network,
+    const BACNET_ADDRESS *source,
+    const uint8_t *npdu,
+    uint16_t npdu_length);
+
+const char *avic_bacnet_network_result_string(
+    avic_bacnet_network_result result);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
