@@ -333,30 +333,30 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
     assert(layer.discovery_count == 0u);
     /* Both original APDUs are replayed when the route is learned. */
     assert(layer.pending_count == 0u);
-    assert(ip.sends == 4u && mstp.sends == 2u);
+    assert(ip.sends == 5u && mstp.sends == 2u);
     assert(ip.destination.mac_len == 1u &&
         ip.destination.mac[0] == router_source.mac[0]);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
-    assert(ip.sends == 5u && mstp.sends == 2u);
+    assert(ip.sends == 6u && mstp.sends == 2u);
 
     /* A separate unanswered DNET is retried, then its lookup state expires. */
     destination.net = 301u;
     avic_bacnet_network_layer_set_time(&layer, 7000u);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
-    assert(ip.sends == 4u && mstp.sends == 3u);
+    assert(ip.sends == 7u && mstp.sends == 3u);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
-    assert(ip.sends == 4u && mstp.sends == 3u);
+    assert(ip.sends == 7u && mstp.sends == 3u);
     avic_bacnet_network_layer_set_time(&layer, 8000u);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
-    assert(ip.sends == 5u && mstp.sends == 4u);
+    assert(ip.sends == 8u && mstp.sends == 4u);
     avic_bacnet_network_layer_set_time(&layer, 68000u);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
-    assert(ip.sends == 6u && mstp.sends == 5u);
+    assert(ip.sends == 9u && mstp.sends == 5u);
     assert(layer.discovery_count == 1u);
     assert(layer.pending_count == 1u);
     (void)avic_bacnet_network_layer_purge_expired(
