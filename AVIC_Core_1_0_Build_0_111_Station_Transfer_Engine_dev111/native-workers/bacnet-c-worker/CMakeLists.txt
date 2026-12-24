@@ -227,7 +227,7 @@ if(BUILD_TESTING)
   target_include_directories(avic-bacnet-segmented-ack-tests PRIVATE
     ${bacnet_stack_SOURCE_DIR}/src)
   target_link_libraries(avic-bacnet-segmented-ack-tests PRIVATE
-    bacnet-stack avic_bacnet_mstp_dlmstp_port)
+    avic_bacnet_mstp_dlmstp_port)
   if(MSVC)
     target_compile_options(avic-bacnet-segmented-ack-tests PRIVATE /W4 /WX)
   else()
