@@ -206,6 +206,7 @@ try {
     host: "127.0.0.1",
     port: 47808,
     local_port: 47809,
+    network_number: 1,
     device_instance: 4194302,
     timeout_ms: 10000
   }, 2);
