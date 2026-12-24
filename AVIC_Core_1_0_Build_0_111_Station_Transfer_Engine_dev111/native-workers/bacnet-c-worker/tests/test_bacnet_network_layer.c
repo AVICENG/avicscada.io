@@ -933,6 +933,8 @@ static void test_busy_transit_route_returns_reject_to_original_source(void)
         &layer, 200u, &router, packet,
         (uint16_t)(header_length + 3u)) == AVIC_BACNET_NETWORK_OK);
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_UNAVAILABLE);
+    npdu_length = make_npdu(
+        packet, sizeof(packet), 400u, 0x22u, 8u, apdu, sizeof(apdu));
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &device_source, packet, npdu_length) ==
         AVIC_BACNET_NETWORK_OK);
