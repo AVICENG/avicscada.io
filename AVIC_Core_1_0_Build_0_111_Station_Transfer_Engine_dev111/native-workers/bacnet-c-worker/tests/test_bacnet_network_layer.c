@@ -357,6 +357,52 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
     assert(layer.discovery_count == 1u);
 }
 
+static void test_transit_unknown_dnet_requests_router_discovery(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ingress, egress;
+    BACNET_ADDRESS source, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA decoded_data;
+    uint8_t packet[64];
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    memset(&ingress, 0, sizeof(ingress));
+    memset(&egress, 0, sizeof(egress));
+    memset(&source, 0, sizeof(source));
+    source.mac_len = 1u;
+    source.mac[0] = 0x04u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ingress) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    avic_bacnet_network_layer_set_time(&layer, 9000u);
+    uint16_t length = make_npdu(
+        packet, sizeof(packet), 300u, 0x09u, 8u, apdu, sizeof(apdu));
+
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &source, packet, length) ==
+        AVIC_BACNET_NETWORK_NO_ROUTE);
+    assert(ingress.sends == 1u && egress.sends == 1u);
+    memset(&decoded_destination, 0, sizeof(decoded_destination));
+    memset(&decoded_source, 0, sizeof(decoded_source));
+    memset(&decoded_data, 0, sizeof(decoded_data));
+    int offset = bacnet_npdu_decode(
+        ingress.npdu, ingress.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_layer_message != 0u);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
+    assert(ingress.npdu[offset] == 0x01u &&
+        ingress.npdu[offset + 1u] == 0x2cu);
+
+    /* A repeated transit packet is throttled by the same per-DNET lookup. */
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &source, packet, length) ==
+        AVIC_BACNET_NETWORK_NO_ROUTE);
+    assert(ingress.sends == 1u && egress.sends == 1u);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -1200,6 +1246,7 @@ int main(void)
     test_station_network_broadcast_uses_only_target_port();
     test_station_broadcast_sends_on_every_enabled_port();
     test_unknown_remote_network_requests_router_with_rate_limit();
+    test_transit_unknown_dnet_requests_router_discovery();
     test_router_route_lifetime_refresh_and_expiry();
     test_disabled_local_network_cannot_be_shadowed_by_route();
     test_global_broadcast_routes_without_local_apdu_consumer();
