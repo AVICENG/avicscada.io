@@ -44,6 +44,8 @@ typedef struct avic_mstp_dlmstp_port {
  * Network Layer dispatch. Multi-port MS/TP adapter support alone is not full
  * Niagara BACnet Network parity. The serial handle remains Supervisor-owned
  * and is never closed here. */
+/* Caller provides a zero-initialized session object that remains at a stable
+ * address until stop. Multiple session objects may be active in one worker. */
 avic_mstp_serial_status avic_mstp_dlmstp_port_start(
     avic_mstp_dlmstp_port *session,
     intptr_t inherited_handle,
