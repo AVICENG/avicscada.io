@@ -17,7 +17,7 @@ use avic_system_runtime::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::net::UdpSocket;
+use std::net::{SocketAddr, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
@@ -1048,7 +1048,6 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
     use avic_system_runtime::worker_uds::{PeerIdentity, WorkerUdsEndpoint};
     use std::fs::OpenOptions;
     use std::io::Write;
-    use std::net::SocketAddr;
     use std::net::UdpSocket;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
