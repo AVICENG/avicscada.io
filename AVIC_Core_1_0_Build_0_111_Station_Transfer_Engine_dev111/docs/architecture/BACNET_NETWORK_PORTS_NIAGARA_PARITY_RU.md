@@ -52,15 +52,17 @@ BACnetManagerId намеренно не получает отдельный MS/T
 
 Проверки покрывают смешанный IP + MS/TP набор, пустой набор, несовпадающий `network_id`, повторный `port_id`, повторный network number и повторный serial path (чтобы два MS/TP порта не претендовали на один физический UART/RS-485 ресурс). Эти тесты добавлены в исходники, но их выполнение на текущем HEAD ещё не подтверждено CI.
 
-## Важный текущий integration gap
+## Текущий integration gap (обновлено по HEAD PR #285)
 
-Новый port contract пока является отдельным валидируемым engineering contract, а не завершённой миграцией Station model. Текущий `station_model::DriverInstance` всё ещё хранит один `TransportBinding`; существующие BACnet/IP API и HTML5 discovery path выбирают драйвер по transport kind. Поэтому нельзя считать, что IP и MS/TP уже представлены как несколько портов одного сохранённого BACnet Network.
+Port contract уже включён в canonical `station_model::DriverInstance.bacnet_ports`; `Device.port_id` и `DiscoveryObservation.port_id` сохраняют транспортную provenance. Валидация проверяет принадлежность портов одному Network, уникальность `port_id`/network number/serial path и существование ссылки на порт. В PR #285 дополнительно введено обязательное указание `port_id` для каждого Device и discovery observation, если у BACnet driver настроен хотя бы один порт; legacy-документы без port set сохраняют прежнюю совместимость.
+
+Это закрывает конфигурационную идентичность портов, но **не доказывает runtime dispatch**. У DriverInstance остаётся legacy `TransportBinding` для обратной совместимости; необходимо подтвердить, что Host/Supervisor выбирает C backend по конкретному `port_id`, а не только по этому общему transport binding. Не найдено достаточного evidence, что HTML tree уже отображает Ports как дочерние элементы BacnetNetwork и что device discovery/write/poll/COV сохраняют port provenance на всём пути.
 
 Следующий обязательный кодовый переход:
-1. Добавить порты в canonical Station Network/driver model с обратной совместимостью сериализации и явным schema migration.
-2. Привязать каждое устройство и discovery observation к конкретному `port_id`, сохранив общий BACnet driver/network identity.
-3. Передавать port binding в Rust Supervisor; IP и MS/TP выбирают разные C transport workers, но один BACnet manager dispatch и общую модель устройств/точек.
-4. Обновить Engineering API, canonical tree API и HTML5 tree так, чтобы Ports были дочерними элементами BacnetNetwork, а менеджеры не размножались.
-5. Только после этого подключать MS/TP C worker lifecycle: RS-485 HAL, exclusive serial lease, RX→FSM→TX, BACnet datalink/APDU, authenticated Data Plane, simulator и hardware acceptance.
+1. Провести `port_id` через API → Host → Supervisor lease/generation → выбранный C transport worker; не принимать transport/port identity от недоверенного Worker.
+2. Привязать ingress, discovery, poll, write/readback и COV response к тому же `port_id`; отклонять неизвестный/отключённый порт.
+3. Обновить Engineering API, canonical tree API и HTML5 tree так, чтобы Ports были дочерними элементами BacnetNetwork, а Device/Point managers оставались общими.
+4. Закрыть MS/TP C worker lifecycle: RS-485 HAL, exclusive serial lease, RX→FSM→TX, BACnet datalink/APDU, authenticated Data Plane, simulator и hardware acceptance.
+5. Отдельно реализовать Router Table / DNET forwarding / pending DNET queue, а затем BBMD BDT и Foreign Device Table; не считать port model реализацией BACnet routing или BBMD.
 
-До завершения этих пунктов данный документ фиксирует целевую структуру и валидационный контракт; он не утверждает, что полная Niagara-подобная multi-port runtime уже подключена.
+До выполнения этих пунктов multi-port модель считается **configuration-modelled, runtime-not-closed**. MS/TP port должен оставаться NOT_OPERATIONAL и fail-closed, пока реальный транспорт и Supervisor admission не подтверждены.
