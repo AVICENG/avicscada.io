@@ -1151,6 +1151,104 @@ static void cov_unconfirmed_notification_handler(
     memset(&active_cov_source, 0, sizeof(active_cov_source));
 }
 
+static int parse_mstp_port_config(
+    json_t *value, size_t index, mstp_runtime_port_t *runtime,
+    uint16_t *network_number)
+{
+    static const char *const allowed[] = {
+        "port_id", "network_number", "serial_port", "baud_rate",
+        "node_role", "station_mac", "max_master", "max_info_frames",
+        "data_bits", "stop_bits", "parity", "direction_control"
+    };
+    json_int_t number;
+    const char *text;
+    avic_mstp_config *config;
+    if (!json_is_object(value) ||
+        !object_has_only_keys(value, allowed, sizeof(allowed) / sizeof(allowed[0])) ||
+        !runtime || !network_number)
+        return 0;
+    memset(runtime, 0, sizeof(*runtime));
+    config = &runtime->session.config;
+    if (!copystr(runtime->port_id, sizeof(runtime->port_id), value, "port_id") ||
+        !intval(value, "network_number", &number) ||
+        number < 1 || number > AVIC_BACNET_MAX_NETWORK_NUMBER)
+        return 0;
+    *network_number = (uint16_t)number;
+    runtime->network_number = *network_number;
+    if (!copystr(config->serial_port, sizeof(config->serial_port), value, "serial_port") ||
+        !intval(value, "baud_rate", &number) || number < 1 || number > UINT32_MAX)
+        return 0;
+    config->baud_rate = (uint32_t)number;
+    text = strval(value, "node_role");
+    if (text == NULL) return 0;
+    if (strcmp(text, "master") == 0) config->node_role = AVIC_MSTP_NODE_MASTER;
+    else if (strcmp(text, "slave") == 0) config->node_role = AVIC_MSTP_NODE_SLAVE;
+    else return 0;
+    if (!intval(value, "station_mac", &number) || number < 0 || number > 127)
+        return 0;
+    config->station_mac = (uint8_t)number;
+    if (!intval(value, "max_master", &number) || number < 1 || number > 127)
+        return 0;
+    config->max_master = (uint8_t)number;
+    if (!intval(value, "max_info_frames", &number) || number < 1 || number > 255)
+        return 0;
+    config->max_info_frames = (uint8_t)number;
+    if (!intval(value, "data_bits", &number) || number != 8)
+        return 0;
+    config->data_bits = (uint8_t)number;
+    if (!intval(value, "stop_bits", &number) || number != 1)
+        return 0;
+    config->stop_bits = (uint8_t)number;
+    text = strval(value, "parity");
+    if (text == NULL || strlen(text) != 1u || text[0] != 'N') return 0;
+    config->parity = text[0];
+    text = strval(value, "direction_control");
+    if (text == NULL) return 0;
+    if (strcmp(text, "none") == 0) config->direction_control = AVIC_MSTP_DIRECTION_NONE;
+    else if (strcmp(text, "rts_active_high") == 0) config->direction_control = AVIC_MSTP_DIRECTION_RTS_ACTIVE_HIGH;
+    else if (strcmp(text, "rts_active_low") == 0) config->direction_control = AVIC_MSTP_DIRECTION_RTS_ACTIVE_LOW;
+    else if (strcmp(text, "kernel_rs485") == 0) config->direction_control = AVIC_MSTP_DIRECTION_KERNEL_RS485;
+    else return 0;
+    if (avic_mstp_config_validate(config) != AVIC_MSTP_CONFIG_OK)
+        return 0;
+    if (avic_mstp_serial_parse_inherited_handle_at(
+            index, &runtime->inherited_handle) != AVIC_MSTP_SERIAL_OK)
+        return 0;
+    return 1;
+}
+
+static int configure_mstp_ports(worker_t *w, json_t *payload)
+{
+    json_t *array = json_object_get(payload, "ports");
+    size_t count = json_is_array(array) ? json_array_size(array) : 0u;
+    if (count > AVIC_BACNET_WORKER_MAX_MSTP_PORTS) return 0;
+    if (count == 0u) {
+        if (array != NULL && !json_is_array(array)) return 0;
+        free(w->mstp_ports);
+        w->mstp_ports = NULL;
+        w->mstp_port_count = 0u;
+        return 1;
+    }
+    mstp_runtime_port_t *ports = calloc(count, sizeof(*ports));
+    if (ports == NULL) return 0;
+    for (size_t i = 0u; i < count; ++i) {
+        uint16_t network_number = 0u;
+        if (!parse_mstp_port_config(
+                json_array_get(array, i), i, &ports[i], &network_number) ||
+            avic_bacnet_network_ports_add(
+                &w->network_ports, ports[i].port_id, network_number,
+                AVIC_BACNET_PORT_MSTP, ports[i].inherited_handle, 1u) !=
+                AVIC_BACNET_PORTS_OK) {
+            free(ports);
+            return 0;
+        }
+    }
+    free(w->mstp_ports);
+    w->mstp_ports = ports;
+    w->mstp_port_count = count;
+    return 1;
+}
+
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
     /* The shared NPDU router is active for the IP ingress path, but this
