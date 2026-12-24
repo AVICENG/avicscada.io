@@ -119,8 +119,11 @@ impl CovRegistry {
         if p.generation != generation || p.epoch != epoch { return Err(CovError::StaleFence); }
         self.pending.remove(&id);
         if let Some(s) = self.subscriptions.get_mut(&p.key) {
-            s.state = CovState::Failed; s.last_error = Some(reason.to_owned());
-            s.failed_operation = Some(p.operation);
+            // An old worker's timeout must not overwrite a newer fenced snapshot.
+            if s.station_generation == p.generation && s.worker_epoch == p.epoch {
+                s.state = CovState::Failed; s.last_error = Some(reason.to_owned());
+                s.failed_operation = Some(p.operation);
+            }
         }
         Ok(())
     }
@@ -149,8 +152,13 @@ impl CovRegistry {
             station_generation: generation, worker_epoch: epoch })
     }
     pub fn tick(&mut self, now: u64, generation: u64, epoch: u64) -> Vec<CovCommand> {
-        let expired: Vec<u8> = self.pending.iter().filter_map(|(id,p)| (p.deadline_ms <= now).then_some(*id)).collect();
-        for id in expired { let _ = self.fail(id, "request_timeout", generation, epoch); }
+        let expired: Vec<(u8, u64, u64)> = self.pending.iter()
+            .filter_map(|(id,p)| (p.deadline_ms <= now).then_some((*id, p.generation, p.epoch))).collect();
+        // Expire against the request's own fence so stale pending IDs are released;
+        // fail() updates a snapshot only if it still carries that same fence.
+        for (id, request_generation, request_epoch) in expired {
+            let _ = self.fail(id, "request_timeout", request_generation, request_epoch);
+        }
         let due: Vec<CovKey> = self.subscriptions.values().filter(|s| s.state == CovState::Active
             && s.station_generation == generation && s.worker_epoch == epoch
             && s.renew_at_ms.is_some_and(|t| t <= now)).map(|s| s.key.clone()).collect();
