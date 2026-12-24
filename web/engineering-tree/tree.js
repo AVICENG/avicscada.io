@@ -2122,6 +2122,90 @@ function addBacnetHistoryArchiveView(managerNode,host,entry) {
     host.append(next);
   }
 }
+async function timeSynchronizeBacnetFromManager(node,mode,scope,note) {
+  const match=(node.parent_id||"").match(
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+  );
+  if(!match || !node.node_id.endsWith("/manager/bacnet-device-manager")) {
+    throw new Error("Не удалось определить BACnetNetwork для Time Synchronization.");
+  }
+  const projectId=state.projectId;
+  const [,appId,stationId,networkId,driverId]=match;
+  const detail=await getJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/networks/"+encodeURIComponent(networkId)
+      +"/drivers/"+encodeURIComponent(driverId)
+  );
+  if(detail.manifest?.protocol!=="bacnet" || detail.driver?.transport?.kind!=="ip") {
+    throw new Error("Time Synchronization доступна только для BACnet/IP Driver.");
+  }
+  if(scope==="global_broadcast" && !window.confirm(
+    "Отправить BACnet time synchronization в GLOBAL BROADCAST?\n"
+      +"Команда может изменить часы нескольких устройств в сети."
+  )) return;
+  const response=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/drivers/"+encodeURIComponent(driverId)+"/device-manager/time-synchronize",
+    {mode,scope}
+  );
+  if(state.projectId!==projectId) return;
+  const result=response.time_synchronization||{};
+  const sent=result.sent??result.sent_count??result.recipients_sent;
+  note.textContent="Time Synchronization отправлена. Режим: "
+    +(mode==="utc"?"UTC":"Local")
+    +"; область: "+(scope==="global_broadcast"?"Global Broadcast":"Local Network Ports")
+    +(sent===undefined?"":"; отправлено: "+String(sent))+".";
+  setStatus("BACnet Time Synchronization · "+mode+" · "+scope,true);
+}
+function addBacnetTimeSyncForm(node,host,note) {
+  const title=document.createElement("h4");
+  title.textContent="Time Synchronization · Niagara Device Manager";
+  host.append(title);
+  const form=document.createElement("form");
+  form.className="manager-command-form";
+  const field=(captionText,values)=>{
+    const label=document.createElement("label");
+    label.className="manager-command-field";
+    const caption=document.createElement("span");
+    caption.textContent=captionText;
+    const select=document.createElement("select");
+    for(const [value,labelText] of values) {
+      const option=document.createElement("option");
+      option.value=value;option.textContent=labelText;select.append(option);
+    }
+    label.append(caption,select);form.append(label);return select;
+  };
+  const mode=field("Time Mode",[["local","Local Time"],["utc","UTC Time"]]);
+  const scope=field("Recipient Scope",[
+    ["local_network_ports","Local Network Ports"],
+    ["global_broadcast","Global Broadcast"]
+  ]);
+  const submit=document.createElement("button");
+  submit.type="submit";submit.className="discovery-action";
+  submit.textContent="Synchronize Time";
+  form.append(submit);
+  const hint=document.createElement("p");
+  hint.className="notice";
+  hint.textContent="Команда требует отдельного права bacnet.time_sync. Global Broadcast всегда запрашивает дополнительное подтверждение.";
+  host.append(form,hint);
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    submit.disabled=true;submit.textContent="Synchronizing…";
+    try {
+      await timeSynchronizeBacnetFromManager(node,mode.value,scope.value,note);
+    } catch(error) {
+      if(!isAbortError(error)) {
+        note.textContent="Time Synchronization не выполнена: "+error.message;
+        setStatus("BACnet Time Synchronization: "+error.message);
+      }
+    } finally {submit.disabled=false;submit.textContent="Synchronize Time";}
+  });
+}
+
 function addBacnetManagerDetails(node,host) {
   const title=document.createElement("h3"); title.className="section-title"; title.textContent="Niagara BACnet Manager"; host.append(title);
   const note=document.createElement("p"); note.className="notice";
@@ -2137,10 +2221,8 @@ function addBacnetManagerDetails(node,host) {
     });
     host.append(note,button);
     addBacnetWhoHasForm(node,host,note);
-    const changeIdGate=document.createElement("p");
-    changeIdGate.className="notice";
-    changeIdGate.textContent="Change Device ID пока недоступен: по Niagara job сначала проверяет I-Am коллизии для всего пакета, затем выполняет удалённый WriteProperty Object_Identifier и readback, и только после подтверждения меняет Station identity. В текущем C Worker этот полный job lifecycle ещё не закрыт; UI не должен предлагать незавершённую команду.";
-    host.append(changeIdGate);
+    addBacnetChangeDeviceIdForm(node,host,note);
+    addBacnetTimeSyncForm(node,host,note);
   } else if(node.node_id.endsWith("/manager/bacnet-point")) {
     note.textContent="Point Manager использует Rust Host Control → BACnet C Worker. Learn показывает Object_List, Object_Name и свойства Niagara; Discover выбранной точки использует RPM ALL с metadata fallback.";
     const button=document.createElement("button"); button.type="button";
