@@ -90,7 +90,7 @@ pub struct CovDesiredSubscription {
     pub confirmed: bool,
     pub lifetime_seconds: u32,
     /// Optional BACnet REAL threshold; absent in old WAL records means default behavior.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cov_increment: Option<CovIncrement>,
     /// True means Station requested cancellation; recovery must unsubscribe.
     pub unsubscribe_requested: bool,
