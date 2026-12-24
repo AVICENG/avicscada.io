@@ -332,13 +332,28 @@ impl BacnetClientCovJournalStore {
                 .map_err(|error| ioerr("create_compaction_temp", error))?;
             temp.write_all(&self.header_record)
                 .map_err(|error| ioerr("write_compaction_header", error))?;
-            if let Some(record) = self.last_record.as_ref() {
-                if record.len() > MAX_RECORD_BYTES + 1 {
+            let compacted_record = if let Some(last_record) = self.last_record.as_ref() {
+                let record_bytes = last_record.strip_suffix(b"\\n")
+                    .ok_or(BacnetClientCovStoreError::Corrupt)?;
+                let mut record: Record = serde_json::from_slice(record_bytes)
+                    .map_err(|_| BacnetClientCovStoreError::Corrupt)?;
+                // Sequence numbers are local to the retained WAL history. Reset
+                // the sole retained snapshot to one so recovery can validate it.
+                record.sequence = 1;
+                let payload = (record.sequence, record.station_id.as_str(), &record.subscriptions);
+                record.checksum = digest(&payload)?;
+                let mut encoded = serde_json::to_vec(&record)
+                    .map_err(|_| BacnetClientCovStoreError::Corrupt)?;
+                encoded.push(b'\\n');
+                if encoded.len() > MAX_RECORD_BYTES + 1 {
                     return Err(BacnetClientCovStoreError::LimitExceeded);
                 }
-                temp.write_all(record)
+                temp.write_all(&encoded)
                     .map_err(|error| ioerr("write_compaction_snapshot", error))?;
-            }
+                Some(encoded)
+            } else {
+                None
+            };
             temp.sync_all().map_err(|error| ioerr("sync_compaction_temp", error))?;
             FileExt::unlock(&self.file).map_err(|error| ioerr("unlock_old_journal", error))?;
             #[cfg(windows)]
@@ -369,7 +384,9 @@ impl BacnetClientCovJournalStore {
             self.file
                 .seek(SeekFrom::End(0))
                 .map_err(|error| ioerr("seek_replaced_journal", error))?;
-            self.record_count = if self.last_record.is_some() { 1 } else { 0 };
+            self.record_count = if compacted_record.is_some() { 1 } else { 0 };
+            self.sequence = if compacted_record.is_some() { 1 } else { 0 };
+            self.last_record = compacted_record;
             sync_parent_directory(&self.path)?;
             Ok(())
         })();
