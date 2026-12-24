@@ -590,13 +590,35 @@ int avic_bacnet_server_peer_endpoint(
         *port = 0u;
         return 1;
     }
+    if (source_network != 0u && source_adr_length == 6u) {
+        uint16_t udp_port = (uint16_t)(((uint16_t)source_adr[4] << 8) | source_adr[5]);
+        if (source_network == 0xffffu || udp_port == 0u
+            || snprintf(endpoint, 97, "bip://%u/%u.%u.%u.%u:%u",
+                (unsigned)source_network, (unsigned)source_adr[0],
+                (unsigned)source_adr[1], (unsigned)source_adr[2],
+                (unsigned)source_adr[3], (unsigned)udp_port) <= 0)
+            return 0;
+        *port = 0u;
+        return 1;
+    }
 
     if (mac_length == 6u) {
+        uint16_t udp_port = (uint16_t)(((uint16_t)mac[4] << 8) | mac[5]);
+        if (source_network != 0u) {
+            if (source_network == 0xffffu || udp_port == 0u
+                || snprintf(endpoint, 97, "bip://%u/%u.%u.%u.%u:%u",
+                    (unsigned)source_network, (unsigned)mac[0],
+                    (unsigned)mac[1], (unsigned)mac[2],
+                    (unsigned)mac[3], (unsigned)udp_port) <= 0)
+                return 0;
+            *port = 0u;
+            return 1;
+        }
         if (snprintf(endpoint, 97, "%u.%u.%u.%u",
                 (unsigned)mac[0], (unsigned)mac[1],
                 (unsigned)mac[2], (unsigned)mac[3]) <= 0)
             return 0;
-        *port = (uint16_t)(((uint16_t)mac[4] << 8) | mac[5]);
+        *port = udp_port;
         return *port != 0u;
     }
     if (mac_length == 1u && mac[0] <= 127u) {
