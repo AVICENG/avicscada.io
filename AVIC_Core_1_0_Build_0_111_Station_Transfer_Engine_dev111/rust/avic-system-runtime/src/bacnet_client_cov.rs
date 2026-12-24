@@ -781,7 +781,7 @@ mod tests {
         let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap();
         r.fail("driver-1", cancel.request_id, "timeout", 7, 3).unwrap();
 
-        let replay = r.worker_restarted(30, 8, 4).unwrap();
+        let replay = r.worker_restarted("driver-1", 30, 8, 4).unwrap();
         assert_eq!(replay.len(), 1);
         assert_eq!(replay[0].operation, CovOperation::Unsubscribe);
         assert_eq!(replay[0].lifetime_seconds, 0);
