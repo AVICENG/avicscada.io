@@ -841,6 +841,62 @@ mod tests {
     }
 
     #[test]
+    fn stream_write_cannot_exceed_station_file_store_capacity() {
+        let (mut device, mut snapshot, object) =
+            fixture(BacnetServerFileAccessMethod::Stream, false);
+        let full_content = vec![0; MAX_STATION_FILE_CONTENT_BYTES];
+        snapshot.stream_data = Some(full_content);
+        device
+            .file_descriptors
+            .objects
+            .get_mut(&object)
+            .unwrap()
+            .file_size = MAX_STATION_FILE_CONTENT_BYTES as u64;
+        let descriptor = file_descriptor(&device, object).unwrap().clone();
+
+        assert_eq!(
+            prepare_write_file(
+                &device,
+                &snapshot,
+                BacnetFileWriteRequest::Stream {
+                    object,
+                    start_position: MAX_STATION_FILE_CONTENT_BYTES as i32,
+                    file_data: vec![1],
+                    expected_content_revision: 3,
+                },
+            ),
+            Err(BacnetFileTransferError::TransferTooLarge)
+        );
+
+        let plan = BacnetFileWritePlan::Stream {
+            binding: snapshot.binding.clone(),
+            start_position: MAX_STATION_FILE_CONTENT_BYTES as u32,
+            file_data: vec![1],
+            expected_content_revision: 3,
+        };
+        assert_eq!(
+            commit_write_file(
+                &descriptor,
+                &snapshot,
+                plan,
+                BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 19,
+                    weekday: 6,
+                },
+                BacnetTime {
+                    hour: 14,
+                    minute: 30,
+                    second: 0,
+                    hundredths: 0,
+                },
+            ),
+            Err(BacnetFileTransferError::TransferTooLarge)
+        );
+    }
+
+    #[test]
     fn read_only_export_never_produces_write_plan() {
         let (device, snapshot, object) = fixture(BacnetServerFileAccessMethod::Stream, true);
         assert_eq!(
