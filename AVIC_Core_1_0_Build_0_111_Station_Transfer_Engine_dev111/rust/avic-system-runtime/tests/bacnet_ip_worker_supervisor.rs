@@ -984,7 +984,9 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
         BacnetServerValue::Real(23.0)
     );
     assert_eq!(controller_write_count.load(Ordering::Acquire), 0);
-    assert!(!durable_journal_path.exists() || fs::metadata(&durable_journal_path).unwrap().len() == 0);
+    assert!(
+        !durable_journal_path.exists() || fs::metadata(&durable_journal_path).unwrap().len() == 0
+    );
 
     supervisor.stop(worker_id).expect("stop actual C Worker");
     stop_endpoint.store(true, Ordering::Release);
