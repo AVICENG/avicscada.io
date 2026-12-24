@@ -278,8 +278,8 @@ impl CovRegistry {
     /// SimpleACK completion; Station request ID and both fencing values must match.
     pub fn acknowledge(
         &mut self,
-        id: u8,
         driver_instance_id: &str,
+        id: u8,
         now: u64,
         generation: u64,
         epoch: u64,
@@ -339,8 +339,8 @@ impl CovRegistry {
     /// Error, Reject, Abort and timeout share one bounded failure path.
     pub fn fail(
         &mut self,
-        id: u8,
         driver_instance_id: &str,
+        id: u8,
         reason: &str,
         generation: u64,
         epoch: u64,
