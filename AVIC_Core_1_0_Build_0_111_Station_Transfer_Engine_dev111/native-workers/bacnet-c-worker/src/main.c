@@ -155,6 +155,11 @@ static worker_t *active_cov_worker;
 static worker_t *active_network_worker;
 static uint16_t active_receive_network;
 
+uint16_t avic_bacnet_worker_active_receive_network(void)
+{
+    return active_receive_network;
+}
+
 static void worker_disable_faulted_mstp_port(
     worker_t *worker, mstp_runtime_port_t *port)
 {
