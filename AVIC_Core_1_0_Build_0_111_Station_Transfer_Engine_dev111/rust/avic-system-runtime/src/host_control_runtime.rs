@@ -58,6 +58,7 @@ enum Command {
 pub enum HostControlSubmitError {
     EmptyFrame,
     FrameTooLarge,
+    InvalidPayload,
     QueueFull,
     ServiceStopped,
 }
@@ -67,6 +68,7 @@ impl std::fmt::Display for HostControlSubmitError {
         match self {
             Self::EmptyFrame => write!(f, "Host Control request frame is empty"),
             Self::FrameTooLarge => write!(f, "Host Control request frame is too large"),
+            Self::InvalidPayload => write!(f, "Host Control request payload is invalid"),
             Self::QueueFull => write!(f, "Host Control command queue is full"),
             Self::ServiceStopped => write!(f, "Host Control dispatcher has stopped"),
         }
@@ -352,6 +354,7 @@ impl HostControlClient {
                     || request.principal_id.trim().is_empty()
                     || request.point_id.trim().is_empty()
                     || request.property_id != 85
+                    || request.array_index != u64::MAX
                     || !(1..=16).contains(&request.priority)
                     || request.timeout_ms == 0
                     || request.timeout_ms > 30_000
