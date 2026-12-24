@@ -140,15 +140,28 @@ impl CovRegistry {
     pub fn fail(&mut self, id: u8, reason: &str, generation: u64, epoch: u64) -> Result<(), CovError> {
         if reason.trim().is_empty() || reason.len() > 160 { return Err(CovError::InvalidErrorText); }
         let p = *self.pending.get(&id).ok_or(CovError::UnknownInvokeId)?;
-        if p.generation != generation || p.epoch != epoch { return Err(CovError::StaleFence); }
-        self.pending.remove(&id);
-        if let Some(s) = self.subscriptions.get_mut(&p.key) {
-            // An old worker's timeout must not overwrite a newer fenced snapshot.
-            if s.station_generation == p.generation && s.worker_epoch == p.epoch {
-                s.state = CovState::Failed; s.last_error = Some(reason.to_owned());
-                s.failed_operation = Some(p.operation);
-            }
+        if p.generation != generation || p.epoch != epoch {
+            return Err(CovError::StaleFence);
         }
+        let snapshot = self.subscriptions.get(&p.key).ok_or(CovError::NotFound)?;
+        if snapshot.station_generation != generation || snapshot.worker_epoch != epoch {
+            return Err(CovError::StaleFence);
+        }
+        let expected_state = match p.operation {
+            CovOperation::Subscribe => CovState::PendingSubscribe,
+            CovOperation::Renew => CovState::PendingRenew,
+            CovOperation::Unsubscribe => CovState::PendingUnsubscribe,
+        };
+        if snapshot.state != expected_state {
+            // A timeout from an older operation must not replace a newer intent.
+            self.pending.remove(&id);
+            return Err(CovError::OperationSuperseded);
+        }
+        self.pending.remove(&id);
+        let s = self.subscriptions.get_mut(&p.key).ok_or(CovError::NotFound)?;
+        s.state = CovState::Failed;
+        s.last_error = Some(reason.to_owned());
+        s.failed_operation = Some(p.operation);
         Ok(())
     }
     /// Retry the exact failed operation. In particular, a failed Unsubscribe is
@@ -288,6 +301,24 @@ mod tests {
         );
         r.acknowledge(cancel.invoke_id, 3, 7, 3).unwrap();
         assert!(r.is_empty());
+    }
+    #[test] fn stale_subscribe_timeout_cannot_override_newer_unsubscribe_intent() {
+        let mut r = CovRegistry::default();
+        let subscribe = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
+        let cancel = r.unsubscribe(&key(), 1, 7, 3).unwrap();
+
+        assert_eq!(
+            r.fail(subscribe.invoke_id, "timeout", 7, 3),
+            Err(CovError::OperationSuperseded)
+        );
+        assert_eq!(
+            r.snapshot(&key()).unwrap().state,
+            CovState::PendingUnsubscribe
+        );
+        let replay = r.worker_restarted(3, 8, 4).unwrap();
+        assert_eq!(replay[0].operation, CovOperation::Unsubscribe);
+        assert_eq!(replay[0].lifetime_seconds, 0);
+        let _ = cancel;
     }
     #[test] fn restart_resubscribes_with_new_fence_and_stale_ack_is_rejected() {
         let mut r = CovRegistry::default(); let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
