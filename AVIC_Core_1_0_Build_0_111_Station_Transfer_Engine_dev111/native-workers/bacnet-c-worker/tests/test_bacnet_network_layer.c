@@ -266,6 +266,55 @@ static void test_local_apdu_is_delivered_with_ingress_network(void)
         delivered.source.mac[0] == 11u);
 }
 
+static void test_unknown_remote_network_requests_router_with_rate_limit(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t ip, mstp;
+    BACNET_ADDRESS destination;
+    BACNET_NPDU_DATA data;
+    uint8_t apdu[] = { 0x10u, 0x20u };
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA decoded_data;
+    memset(&ip, 0, sizeof(ip));
+    memset(&mstp, 0, sizeof(mstp));
+    memset(&destination, 0, sizeof(destination));
+    memset(&data, 0, sizeof(data));
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &ip) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &mstp) == AVIC_BACNET_NETWORK_OK);
+    destination.net = 300u;
+    destination.len = 1u;
+    destination.adr[0] = 9u;
+    avic_bacnet_network_layer_set_time(&layer, 5000u);
+
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+    assert(ip.sends == 1u && mstp.sends == 1u);
+    memset(&decoded_destination, 0, sizeof(decoded_destination));
+    memset(&decoded_source, 0, sizeof(decoded_source));
+    memset(&decoded_data, 0, sizeof(decoded_data));
+    int offset = bacnet_npdu_decode(ip.npdu, ip.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_layer_message != 0u);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
+    assert(ip.npdu[offset] == 0x01u && ip.npdu[offset + 1] == 0x2cu);
+
+    /* Repeated application sends do not flood the link with router queries. */
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+    assert(ip.sends == 1u && mstp.sends == 1u);
+
+    /* The retry window opens again after one second. */
+    avic_bacnet_network_layer_set_time(&layer, 6000u);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+    assert(ip.sends == 2u && mstp.sends == 2u);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -1108,6 +1157,7 @@ int main(void)
     test_station_send_routes_remote_network_via_learned_router();
     test_station_network_broadcast_uses_only_target_port();
     test_station_broadcast_sends_on_every_enabled_port();
+    test_unknown_remote_network_requests_router_with_rate_limit();
     test_router_route_lifetime_refresh_and_expiry();
     test_disabled_local_network_cannot_be_shadowed_by_route();
     test_global_broadcast_routes_without_local_apdu_consumer();
