@@ -5316,7 +5316,7 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
     cov_client_device_instance = (uint32_t)device_value;
     cov_client_timeout_ms = (uint32_t)timeout_value;
     cov_client_started_ms = start_ms;
-    copystr_raw(cov_client_operation, sizeof(cov_client_operation), operation);
+    (void)snprintf(cov_client_operation, sizeof(cov_client_operation), "%s", operation);
 
     *kind = "cov_subscription_pending";
     return json_pack("{s:i,s:i,s:s,s:i,s:s}",
