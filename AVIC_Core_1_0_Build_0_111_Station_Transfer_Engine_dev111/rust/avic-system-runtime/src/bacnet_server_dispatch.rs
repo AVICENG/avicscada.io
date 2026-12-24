@@ -4868,6 +4868,31 @@ mod host_write_readback_tests {
     }
 
     #[test]
+    fn host_readback_rejects_physical_proxy_target_mismatch_without_mutating_candidate() {
+        let mut candidate = test_device();
+        let before = candidate.clone();
+        let mut events = vec![test_event()];
+        let mut host_result = worker_result(
+            "bwp-0123456789abcdef0123456789abcdef",
+            8,
+            serde_json::json!({"value_type": "real", "value": 21.5}),
+            serde_json::json!({"value_type": "real", "value": 10.0}),
+        );
+        host_result["result"]["object_instance"] = serde_json::json!(18);
+
+        assert!(apply_host_bacnet_write_readback(
+            &mut candidate,
+            &mut events,
+            "bwp-0123456789abcdef0123456789abcdef",
+            (1234, 1, 17, 85),
+            8,
+            &host_result,
+        )
+        .is_err());
+        assert_eq!(candidate, before);
+    }
+
+    #[test]
     fn host_readback_rejects_priority_slot_mismatch_without_mutating_candidate() {
         let mut candidate = test_device();
         let before = candidate.clone();
