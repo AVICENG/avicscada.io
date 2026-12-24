@@ -1129,17 +1129,18 @@ pub trait BacnetServerRpcDispatcher: Send {
     ) -> BacnetServerRpcResponse;
 
     /// Dispatch with the Station owner's durable command authority in the same
-    /// owner turn. Implementations may use it for additional fail-closed gates.
+    /// owner turn. This is deliberately required: a default implementation that
+    /// forwards to `dispatch` can silently bypass LEASE/ARB/VALID and the durable
+    /// command journal for WriteProperty. Implementations must reject mutations
+    /// when the authority is absent and must commit/audit before returning ACK.
     fn dispatch_with_command_authority(
         &mut self,
         runtime: &mut StationRuntime,
         request: &BacnetServerRpcRequest,
         binding: &TrustedWorkerIngressBinding,
-        _authority: Option<&crate::command_authority::CommandAuthorityStore>,
-        _now_ns: u64,
-    ) -> BacnetServerRpcResponse {
-        self.dispatch(runtime, request, binding)
-    }
+        authority: Option<&crate::command_authority::CommandAuthorityStore>,
+        now_ns: u64,
+    ) -> BacnetServerRpcResponse;
 
     /// Async-capable entry point. The default preserves existing synchronous
     /// behavior; a Host-bridged dispatcher may return Pending after submitting
