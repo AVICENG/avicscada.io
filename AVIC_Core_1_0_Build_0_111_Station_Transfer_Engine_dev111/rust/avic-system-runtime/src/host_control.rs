@@ -134,6 +134,9 @@ fn merge_signed_mstp_config(
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
         .ok_or("driver_instance_serial_endpoint_missing")?;
+    if serial.get("parity").and_then(Value::as_str) != Some("N") {
+        return Err("driver_instance_serial_parity_invalid");
+    }
     for (worker_key, signed_key) in [
         ("serial_port", "endpoint"),
         ("baud_rate", "baud_rate"),
@@ -15260,7 +15263,7 @@ mod bacnet_mstp_serial_manifest_tests {
                     "endpoint": "/dev/ttyS5", "network_number": 101, "baud_rate": 76800,
                     "node_role": "master", "station_mac": 6,
                     "max_master": 127, "max_info_frames": 2,
-                    "data_bits": 8, "stop_bits": 1, "parity": "E",
+                    "data_bits": 8, "stop_bits": 1, "parity": "N",
                     "direction_control": "none"
                 }
             ]
