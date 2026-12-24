@@ -6469,8 +6469,11 @@ static int supervisor_input_ready(int timeout_ms)
     (void)timeout_ms;
     DWORD available = 0;
     if (PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE), NULL, 0, NULL,
-            &available, NULL))
-        return available > 0;
+            &available, NULL)) {
+        if (available > 0u) return 1;
+        if (timeout_ms > 0) Sleep((DWORD)timeout_ms);
+        return 0;
+    }
     return GetLastError() == ERROR_BROKEN_PIPE ? 1 : -1;
 #else
     struct pollfd descriptor = { STDIN_FILENO, POLLIN, 0 };
