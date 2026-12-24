@@ -1561,6 +1561,120 @@ impl BacnetServerRuntimeDispatcher {
         }));
         self
     }
+    /// Bind AtomicWriteFile authorization to the live peer-registry read lock.
+    ///
+    /// The registry read guard is deliberately held through the durable FileStore
+    /// transaction. A concurrent grant replacement/revocation needs the write
+    /// lock and therefore cannot become visible between authorization and commit.
+    pub fn with_station_file_store_and_peer_registry<Now, Clock>(
+        mut self,
+        store: StationBacnetFileStore,
+        registry: std::sync::Arc<std::sync::RwLock<crate::bacnet_peer_registry::BacnetPeerRegistry>>,
+        now_ms: Now,
+        clock: Clock,
+    ) -> Self
+    where
+        Now: Fn() -> u64 + Send + Sync + 'static,
+        Clock: FnMut() -> (BacnetCalendarDate, BacnetTime) + Send + 'static,
+    {
+        let now = std::sync::Arc::new(now_ms);
+        let preflight_registry = std::sync::Arc::clone(&registry);
+        let preflight_now = std::sync::Arc::clone(&now);
+        self.authorize_file_write = Some(Box::new(move |principal, request, binding, object| {
+            let guard = preflight_registry
+                .read()
+                .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
+            guard
+                .authorize_request_from_binding(
+                    principal,
+                    request,
+                    binding,
+                    Some((object.object_type, object.instance)),
+                    preflight_now(),
+                )
+                .map_err(|error| format!("bacnet_file_peer_authorization:{error:?}"))
+        }));
+
+        let snapshot_store = store.clone();
+        let snapshot_device = self.device.clone();
+        self.file_snapshot = Some(Box::new(move |object| {
+            let descriptor = snapshot_device
+                .file_descriptors
+                .objects
+                .values()
+                .find(|descriptor| descriptor.id == object)
+                .ok_or_else(|| "BACnet File descriptor not found".to_owned())?;
+            snapshot_store
+                .load(&descriptor.file)
+                .map(|committed| committed.snapshot)
+                .map_err(|error| format!("Station FileStore load failed: {:?}", error))
+        }));
+
+        let commit_registry = std::sync::Arc::clone(&registry);
+        let commit_now = std::sync::Arc::clone(&now);
+        let atomic_clock = std::sync::Arc::new(std::sync::Mutex::new(clock));
+        let commit_clock = std::sync::Arc::clone(&atomic_clock);
+        let atomic_store = store.clone();
+        self.file_write_commit = Some(Box::new(
+            move |device, principal, request, ingress, snapshot, plan| {
+                let binding = match &plan {
+                    BacnetFileWritePlan::Stream { binding, .. }
+                    | BacnetFileWritePlan::Record { binding, .. } => binding,
+                };
+                let descriptor = device
+                    .file_descriptors
+                    .objects
+                    .values()
+                    .find(|descriptor| descriptor.file == *binding)
+                    .ok_or_else(|| "Station BACnet File descriptor binding not found".to_owned())?;
+                let object = descriptor.id;
+
+                // Hold this guard until commit_atomic_write returns. Registry
+                // replacement/revocation is serialized behind this transaction.
+                let registry_guard = commit_registry
+                    .read()
+                    .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
+                registry_guard
+                    .authorize_request_from_binding(
+                        principal,
+                        request,
+                        ingress,
+                        Some((object.object_type, object.instance)),
+                        commit_now(),
+                    )
+                    .map_err(|error| format!("bacnet_file_peer_authorization:{error:?}"))?;
+
+                let (date, time) = {
+                    let mut clock = commit_clock
+                        .lock()
+                        .map_err(|_| "Station BACnet clock lock poisoned".to_owned())?;
+                    clock()
+                };
+                let candidate = commit_write_file(descriptor, &snapshot, plan.clone(), date, time)
+                    .map_err(|error| format!("Station BACnet File transition rejected: {:?}", error))?;
+                let committed = atomic_store
+                    .commit_atomic_write(
+                        principal,
+                        object,
+                        snapshot.content_revision,
+                        &plan,
+                        candidate,
+                    )
+                    .map_err(|error| format!("Station BACnet File transaction failed: {:?}", error))?;
+                drop(registry_guard);
+                Ok(committed)
+            },
+        ));
+        let modification_clock = std::sync::Arc::clone(&atomic_clock);
+        self.file_modification_clock = Some(Box::new(move || {
+            modification_clock
+                .lock()
+                .map(|mut clock| (*clock)())
+                .map_err(|_| "Station BACnet clock lock poisoned".to_owned())
+        }));
+        self
+    }
+
     /// Attach the Niagara DeviceHandler state machine. The commit callback must
     /// atomically persist the new state, audit event and any restart/backup
     /// outbox intent before the BACnet ACK is returned. Password verification
