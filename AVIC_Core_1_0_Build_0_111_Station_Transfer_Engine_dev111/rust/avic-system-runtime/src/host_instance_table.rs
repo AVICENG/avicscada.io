@@ -529,12 +529,8 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state == HostInstanceState::Quarantined {
-            return Err(InstanceTableError::InvalidStateTransition);
-        }
-        if record.active_session.is_none() {
-            return Err(InstanceTableError::SessionAlreadyActive);
-        }
+        // Repeated Stop/recovery may arrive after an earlier confirmed cleanup.
+        // Absence is success, not evidence that a new session is active.
         record.active_session = None;
         Ok(())
     }
@@ -564,7 +560,19 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state != HostInstanceState::Prepared || record.active_session.is_some() {
+        // Stop uses this same fenced cleanup after a confirmed OS reap.
+        // Quarantined records are allowed only after the caller has independently
+        // confirmed Runtime revoke and process-tree reap; keep quarantine state
+        // until the durable lifecycle transition is committed.
+        if record.active_session.is_some()
+            || !matches!(
+                record.state,
+                HostInstanceState::Prepared
+                    | HostInstanceState::Active
+                    | HostInstanceState::Quarantined
+                    | HostInstanceState::Stopped
+            )
+        {
             return Err(InstanceTableError::InvalidStateTransition);
         }
         if let Some(config) = record
