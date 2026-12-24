@@ -2,6 +2,7 @@
 
 #include "bacnet/npdu.h"
 
+#include <limits.h>
 #include <string.h>
 
 static avic_bacnet_network_layer_port *find_port(
