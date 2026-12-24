@@ -815,6 +815,10 @@ static const discovery_entry_t *cov_notification_device(
 {
     if (!notification || !active_cov_source_valid) return NULL;
     const uint32_t device_instance = notification->initiatingDeviceIdentifier;
+    if (device_instance > BACNET_MAX_INSTANCE) return NULL;
+    if ((uint32_t)notification->monitoredObjectIdentifier.type >= MAX_BACNET_OBJECT_TYPE
+        || notification->monitoredObjectIdentifier.instance > BACNET_MAX_INSTANCE)
+        return NULL;
     for (unsigned i = 0; i < discovery_count; ++i) {
         const discovery_entry_t *entry = &discovery_entries[i];
         if (entry->device_instance == device_instance
@@ -851,6 +855,7 @@ static void cov_notification_publish(BACNET_COV_DATA *notification)
     for (BACNET_PROPERTY_VALUE *property = notification->listOfValues;
          property; property = property->next) {
         if ((uint32_t)property->propertyIdentifier != 111u) continue;
+        if (property->propertyArrayIndex != BACNET_ARRAY_ALL) return;
         json_t *typed = cov_application_value_json(&property->value);
         if (!typed) return;
         uint32_t status_flags = 0u;
@@ -940,7 +945,6 @@ static int start_stack(worker_t *w) {
         SERVICE_UNCONFIRMED_COV_NOTIFICATION, cov_unconfirmed_notification_handler);
     handler_ccov_notification_add(&confirmed_cov_callback);
     handler_ucov_notification_add(&unconfirmed_cov_callback);
-    active_cov_worker = w;
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_RANGE, error_handler);
@@ -954,6 +958,7 @@ static int start_stack(worker_t *w) {
         datalink_cleanup();
         return 0;
     }
+    active_cov_worker = w;
     return 1;
 }
 static void stop_stack(worker_t *w) {
