@@ -10268,7 +10268,12 @@ impl HostControlRequest {
                                     );
                                     match result {
                                         Ok(value) => {
-                                            audit("completed", "acknowledged")?;
+                                            let state = value
+                                                .get("result")
+                                                .and_then(|payload| payload.get("state"))
+                                                .and_then(Value::as_str)
+                                                .unwrap_or("pending");
+                                            audit("submitted", state)?;
                                             Ok(value)
                                         }
                                         Err(error) => {
@@ -14507,6 +14512,32 @@ mod bacnet_cov_host_control_tests {
                 array_index: Some(value),
                 ..
             } if value == u64::from(u32::MAX)
+        ));
+    }
+
+    #[test]
+    fn parses_cov_subscription_status_request() {
+        let value = serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "cov-status-test",
+            "operation": "bacnet_cov_subscription_status",
+            "payload": {
+                "installation_id": "installation-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-main",
+                "session_token": "a".repeat(64),
+                "request_id": 17
+            }
+        });
+        let parsed = HostControlRequest::parse(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::BacnetCovSubscriptionStatus {
+                request_id: 17,
+                ..
+            }
         ));
     }
 
