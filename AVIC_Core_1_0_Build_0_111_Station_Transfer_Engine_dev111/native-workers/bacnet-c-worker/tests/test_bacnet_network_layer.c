@@ -733,9 +733,10 @@ static void test_initialize_routing_table_learns_routes_and_acks(void)
     avic_bacnet_network_layer layer;
     capture_t ingress_capture;
     BACNET_ADDRESS router;
-    BACNET_NPDU_DATA network_data, decoded_data;
-    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA network_data, decoded_data, send_data;
+    BACNET_ADDRESS decoded_destination, decoded_source, pending_destination;
     uint8_t initialize[24];
+    const uint8_t pending_apdu[] = { 0x10u, 0x20u };
     int header_length, offset;
 
     memset(&ingress_capture, 0, sizeof(ingress_capture));
@@ -745,6 +746,18 @@ static void test_initialize_routing_table_learns_routes_and_acks(void)
     avic_bacnet_network_layer_init(&layer, NULL, NULL);
     assert(avic_bacnet_network_layer_add_port(
         &layer, 100u, capture_send, &ingress_capture) == AVIC_BACNET_NETWORK_OK);
+
+    memset(&pending_destination, 0, sizeof(pending_destination));
+    memset(&send_data, 0, sizeof(send_data));
+    pending_destination.net = 400u;
+    pending_destination.len = 1u;
+    pending_destination.adr[0] = 0x22u;
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &pending_destination, &send_data,
+        pending_apdu, sizeof(pending_apdu)) == 0);
+    assert(layer.pending_count == 1u);
+    assert(ingress_capture.sends == 1u); /* Who-Is-Router */
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_INIT_RT_TABLE, false, MESSAGE_PRIORITY_NORMAL);
@@ -763,7 +776,8 @@ static void test_initialize_routing_table_learns_routes_and_acks(void)
         (uint16_t)(header_length + 6)) == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 1u);
     assert(layer.routes[0].destination_network == 400u);
-    assert(ingress_capture.sends == 1u);
+    assert(layer.pending_count == 0u);
+    assert(ingress_capture.sends == 3u); /* discovery, replay, ACK */
     offset = bacnet_npdu_decode(ingress_capture.npdu,
         ingress_capture.npdu_length, &decoded_destination,
         &decoded_source, &decoded_data);
