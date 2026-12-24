@@ -9812,7 +9812,7 @@ impl HostControlRequest {
                         };
                     }
                     if !matches!(
-                        instance_state,
+                        &instance_state,
                         crate::host_instance_table::HostInstanceState::Active
                             | crate::host_instance_table::HostInstanceState::Quarantined
                     ) {
