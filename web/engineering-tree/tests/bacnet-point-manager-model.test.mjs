@@ -9,8 +9,8 @@ import {
 
 test("Point Manager keeps Niagara's 18-column order and field names", () => {
   assert.deepEqual(BACNET_POINT_MANAGER_COLUMNS.map(column => column.label), [
-    "Path", "Name", "Type", "Value", "Enabled", "Object ID", "Property",
-    "Index", "Tuning", "ASN Type", "Read Status", "Write Status",
+    "Path", "Name", "Type", "Out", "Enabled", "Object ID", "Property",
+    "Index", "Tuning Policy", "Data Type (ASN)", "Read Status", "Write Status",
     "Device Facets", "Facets", "Conversion", "Read Value", "Write Value",
     "Fault Cause",
   ]);
@@ -42,7 +42,7 @@ test("Station projection binds live Runtime value and canonical ProxyExt identit
   assert.equal(row.out, "21.75");
   assert.equal(row.read_value, "21.75");
   assert.equal(row.read_status, "good");
-  assert.match(row.write_status, /Writable/);
+  assert.equal(row.write_status, "Writable · priority behavior not modeled");
   assert.equal(row.facets, "Not modeled");
   assert.equal(row.fault_cause, "Not modeled");
 });
@@ -63,7 +63,7 @@ test("unmodeled Niagara fields remain explicit and are never fabricated", () => 
   assert.equal(row.write_value, "Not modeled");
   assert.equal(row.read_value, "—");
   assert.equal(row.read_status, "no-runtime-sample");
-  assert.equal(row.write_status, "Writable · Priority Array verified");
+  assert.equal(row.write_status, "Writable · priority behavior not modeled");
   assert.equal(row.fault_cause, "Not modeled");
 });
 
@@ -75,7 +75,7 @@ test("only whole Present_Value proxies with verified write access are commandabl
     point_scalar: "f32",
     access: "read_write",
   };
-  assert.match(bacnetPointManagerRow({ ...base, property_id: 85 }, null).write_status, /Writable/);
+  assert.equal(bacnetPointManagerRow({ ...base, property_id: 85 }, null).write_status, "Writable · priority behavior not modeled");
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 77 }, null).write_status, "readonly");
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 85, array_index: 1 }, null).write_status, "readonly");
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 85, access: "read_only" }, null).write_status, "readonly");
@@ -102,4 +102,29 @@ test("Point Manager does not reinterpret AVIC priority, units or quality as Niag
   assert.equal(row.facets, "Not modeled");
   assert.equal(row.fault_cause, "Not modeled");
   assert.equal(row.read_status, "bad");
+});
+
+test("Niagara output objects use Priority_Array directly while value objects require a live check", () => {
+  const base = {
+    point_id: "ahu.ao",
+    property_id: 85,
+    access: "read_write",
+    array_index: null,
+  };
+  assert.equal(
+    bacnetPointManagerRow({ ...base, object_type: 1 }, null).write_status,
+    "Writable · Priority Array managed",
+  );
+  assert.equal(
+    bacnetPointManagerRow({ ...base, object_type: 2 }, null).write_status,
+    "Writable · Priority Array check required",
+  );
+  assert.equal(
+    bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_used: true }, null).write_status,
+    "Disabled · Priority Array in use",
+  );
+  assert.equal(
+    bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_used: false }, null).write_status,
+    "Writable · Priority Array absent",
+  );
 });
