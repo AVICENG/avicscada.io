@@ -157,7 +157,13 @@ test("Niagara output objects use Priority_Array directly while value objects req
   );
   assert.equal(
     bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_supported: true }, null).write_status,
-    "Writable · Priority Array managed",
+    "readonly",
+    "boolean capability without explicit state is insufficient",
+  );
+  assert.equal(
+    bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_supported: true, priority_array_state: "absent" }, null).write_status,
+    "readonly",
+    "state and supported flag must agree",
   );
   assert.equal(
     bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_supported: false }, null).write_status,
@@ -183,8 +189,13 @@ test("Priority_Array probe never treats an unreadable array as absent", () => {
   });
   assert.equal(bacnetPointManagerRow(failed, null).write_status, "readonly");
 
-  const present = bacnetPointManagerWithPriorityArrayProbe(point, {
+  const legacyPresent = bacnetPointManagerWithPriorityArrayProbe(point, {
     object_type: 2, object_instance: 7, supported: true,
+  });
+  assert.equal(legacyPresent.priority_array_state, "unknown");
+  assert.equal(bacnetPointManagerRow(legacyPresent, null).write_status, "readonly");
+  const present = bacnetPointManagerWithPriorityArrayProbe(point, {
+    object_type: 2, object_instance: 7, supported: true, state: "present",
   });
   assert.equal(
     bacnetPointManagerRow(present, null).write_status,
