@@ -2475,8 +2475,8 @@ mod tests {
         let mut lost = DropFirstResponse { writes: 0 };
         assert_eq!(
             write_cached_app_response(&cache, &request, WorkerFrameKind::AppResponse2, &mut lost,)
-            .unwrap_err()
-            .kind(),
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::BrokenPipe
         );
 
