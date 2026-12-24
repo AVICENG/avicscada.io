@@ -147,6 +147,7 @@ static void handle_device_request(
     json_t *payload = NULL;
     json_t *response = NULL;
     if (!source || !service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            source->net, source->adr, source->len,
             avic_bacnet_worker_active_receive_network(), source_ip, &source_port))
         return;
     if (!active_publisher || !service_request || service_length == 0) {
