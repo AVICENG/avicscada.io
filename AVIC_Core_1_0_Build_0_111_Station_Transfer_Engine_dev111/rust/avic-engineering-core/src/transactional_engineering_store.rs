@@ -166,9 +166,7 @@ fn physical_candidate_access_matches_protocol(
                         crate::station_model::ScalarType::F32
                             | crate::station_model::ScalarType::F64
                     ),
-                    4 | 5 => {
-                        candidate.value_type.scalar == crate::station_model::ScalarType::Bool
-                    }
+                    4 | 5 => candidate.value_type.scalar == crate::station_model::ScalarType::Bool,
                     14 | 19 => matches!(
                         candidate.value_type.scalar,
                         crate::station_model::ScalarType::I32
@@ -2588,7 +2586,10 @@ impl TransactionalEngineeringStore {
     pub fn load_current_with_station_generation(
         &self,
         registry: &BlockTypeRegistry,
-    ) -> Result<Option<(String, EngineeringConfigurationSnapshot, String, u64)>, EngineeringSnapshotStoreError> {
+    ) -> Result<
+        Option<(String, EngineeringConfigurationSnapshot, String, u64)>,
+        EngineeringSnapshotStoreError,
+    > {
         let Some(manifest) = self
             .inner
             .load_current()
@@ -2602,9 +2603,7 @@ impl TransactionalEngineeringStore {
             .get("metadata")
             .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
         let metadata: EngineeringSnapshotMetadata = serde_json::from_slice(&resource.bytes)
-            .map_err(|error| {
-                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-            })?;
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION || metadata.actor.trim().is_empty() {
             return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
                 "invalid snapshot metadata".into(),
@@ -4458,44 +4457,69 @@ mod tests {
 
         // Read-only BACnet inputs may reference any supported property/object.
         candidate.bacnet_proxy.as_mut().unwrap().object_type = 0;
-        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        assert!(!physical_candidate_access_matches_protocol(
+            "bacnet", &candidate
+        ));
 
         // Even a structurally valid AO/AV write remains blocked without live probe evidence.
         candidate.bacnet_proxy.as_mut().unwrap().object_type = 1;
         candidate.value_type.scalar = StationScalar::F64;
-        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        assert!(!physical_candidate_access_matches_protocol(
+            "bacnet", &candidate
+        ));
         candidate.bacnet_priority_array_verified = true;
-        assert!(physical_candidate_access_matches_protocol("bacnet", &candidate));
+        assert!(physical_candidate_access_matches_protocol(
+            "bacnet", &candidate
+        ));
 
         // AO/AV Present_Value supports numeric scalar writes.
         candidate.bacnet_proxy.as_mut().unwrap().object_type = 1;
         candidate.value_type.scalar = StationScalar::F64;
-        assert!(physical_candidate_access_matches_protocol("bacnet", &candidate));
+        assert!(physical_candidate_access_matches_protocol(
+            "bacnet", &candidate
+        ));
 
         // Binary objects require Boolean, and multi-state requires an integer state.
         candidate.bacnet_proxy.as_mut().unwrap().object_type = 4;
-        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        assert!(!physical_candidate_access_matches_protocol(
+            "bacnet", &candidate
+        ));
         candidate.value_type.scalar = StationScalar::Bool;
-        assert!(physical_candidate_access_matches_protocol("bacnet", &candidate));
+        assert!(physical_candidate_access_matches_protocol(
+            "bacnet", &candidate
+        ));
         candidate.bacnet_proxy.as_mut().unwrap().object_type = 14;
-        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        assert!(!physical_candidate_access_matches_protocol(
+            "bacnet", &candidate
+        ));
         candidate.value_type.scalar = StationScalar::U32;
-        assert!(physical_candidate_access_matches_protocol("bacnet", &candidate));
+        assert!(physical_candidate_access_matches_protocol(
+            "bacnet", &candidate
+        ));
 
         // No array element, non-Present_Value property, or WriteOnly bypass.
         candidate.bacnet_proxy.as_mut().unwrap().array_index = Some(1);
-        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        assert!(!physical_candidate_access_matches_protocol(
+            "bacnet", &candidate
+        ));
         candidate.bacnet_proxy.as_mut().unwrap().array_index = None;
         candidate.bacnet_proxy.as_mut().unwrap().property_id = 117;
-        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        assert!(!physical_candidate_access_matches_protocol(
+            "bacnet", &candidate
+        ));
         candidate.bacnet_proxy.as_mut().unwrap().property_id = 85;
         candidate.access = PointAccess::WriteOnly;
-        assert!(!physical_candidate_access_matches_protocol("bacnet", &candidate));
+        assert!(!physical_candidate_access_matches_protocol(
+            "bacnet", &candidate
+        ));
 
         // The BACnet ProxyExt cannot be smuggled into another protocol's store path.
         candidate.access = PointAccess::ReadOnly;
         candidate.bacnet_priority_array_verified = false;
-        assert!(!physical_candidate_access_matches_protocol("modbus_tcp", &candidate));
+        assert!(!physical_candidate_access_matches_protocol(
+            "modbus_tcp",
+            &candidate
+        ));
     }
 
     #[test]
@@ -4513,12 +4537,7 @@ mod tests {
         let mut forged = bacnet_acceptance("generation-1");
         forged.points[0].access = PointAccess::ReadWrite;
         assert!(store
-            .accept_physical_input_points(
-                "forged-writable",
-                &forged,
-                "engineer",
-                &registry,
-            )
+            .accept_physical_input_points("forged-writable", &forged, "engineer", &registry,)
             .is_err());
         assert_eq!(
             store.load_current(&registry).unwrap().unwrap().0,
