@@ -148,8 +148,9 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     int apdu_offset;
     uint16_t apdu_length;
 
-    if (layer == NULL || source == NULL || npdu == NULL ||
-        npdu_length < 2u || npdu_length > AVIC_BACNET_NETWORK_LAYER_MAX_PDU)
+    if (layer == NULL || source == NULL || source->mac_len > MAX_MAC_LEN ||
+        npdu == NULL || npdu_length < 2u ||
+        npdu_length > AVIC_BACNET_NETWORK_LAYER_MAX_PDU)
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
     if (find_port(layer, ingress_network) == NULL)
         return AVIC_BACNET_NETWORK_NO_ROUTE;
@@ -176,9 +177,15 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     }
 
     if (destination.net == 0u) {
-        BACNET_ADDRESS local_source = decoded_source;
-        if (local_source.net == 0u) {
-            local_source = *source;
+        BACNET_ADDRESS local_source = *source;
+        if (decoded_source.net != 0u) {
+            /* Keep the previous-hop link MAC for replies while exposing the
+             * original remote SNET/SADR to the Station services. */
+            local_source.net = decoded_source.net;
+            local_source.len = decoded_source.len;
+            memcpy(local_source.adr, decoded_source.adr,
+                decoded_source.len);
+        } else {
             local_source.net = ingress_network;
         }
         if (layer->deliver == NULL)
