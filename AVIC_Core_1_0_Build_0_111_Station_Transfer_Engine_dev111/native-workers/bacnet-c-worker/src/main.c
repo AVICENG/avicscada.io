@@ -88,6 +88,9 @@ extern void datalink_set_send_callback(
 #define MAX_FRAME (1024u * 1024u)
 #define MAX_VALUE_BYTES 4096u
 #define COV_RESULT_RETENTION_MS 60000u
+/* Niagara BBacnetNetworkLayer defaults routerEntryLifetime to one day;
+ * its getter clamps configured values to at least five minutes. */
+#define AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS (24u * 60u * 60u * 1000u)
 static int monotonic_milliseconds(uint64_t *value);
 
 /* Monotonic per-process sequence for independently completed BACnet readbacks.
@@ -245,6 +248,15 @@ static void dispatch_bacnet_network_npdu_on_port(
     avic_bacnet_network_result result;
     if (worker == NULL || source == NULL || npdu == NULL ||
         npdu_length == 0u) return;
+    uint64_t now_ms = 0u;
+    if (!monotonic_milliseconds(&now_ms)) {
+        fprintf(stderr, "BACnet Network Layer cannot age router entries: monotonic clock unavailable\\n");
+        return;
+    }
+    avic_bacnet_network_layer_set_time(&worker->network_layer, now_ms);
+    (void)avic_bacnet_network_layer_purge_expired(
+        &worker->network_layer, now_ms,
+        AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
     result = avic_bacnet_network_layer_receive(
         &worker->network_layer, ingress_network,
         source, npdu, npdu_length);
