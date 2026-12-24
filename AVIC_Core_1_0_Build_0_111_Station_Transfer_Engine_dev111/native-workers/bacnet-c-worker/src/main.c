@@ -153,13 +153,13 @@ static worker_t *active_cov_worker;
 static worker_t *active_network_worker;
 static uint16_t active_receive_network;
 
-static uint16_t worker_worker_datalink_receive(
+static uint16_t datalink_receive(
     BACNET_ADDRESS *source, uint8_t *npdu, uint16_t capacity,
     unsigned timeout_ms)
 {
     worker_t *worker = active_network_worker;
     if (worker == NULL)
-        return worker_datalink_receive(source, npdu, capacity, timeout_ms);
+        return datalink_receive(source, npdu, capacity, timeout_ms);
     for (size_t offset = 0u; offset < worker->mstp_port_count; ++offset) {
         size_t index = (worker->mstp_port_count == 0u) ? 0u :
             (worker->mstp_receive_cursor + offset) % worker->mstp_port_count;
@@ -174,7 +174,7 @@ static uint16_t worker_worker_datalink_receive(
         }
     }
     active_receive_network = (uint16_t)worker->network_number;
-    return worker_datalink_receive(source, npdu, capacity, timeout_ms);
+    return datalink_receive(source, npdu, capacity, timeout_ms);
 }
 
 static int bacnet_station_network_send(
