@@ -84,6 +84,8 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_source_address(
         source_address->len == 0u ||
         source_address->len > MAX_MAC_LEN)
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
+    if (find_port(layer, source_address->net) == NULL)
+        return AVIC_BACNET_NETWORK_NO_ROUTE;
     layer->local_source_address = *source_address;
     layer->local_source_address_set = 1u;
     return AVIC_BACNET_NETWORK_OK;
@@ -1683,6 +1685,9 @@ int avic_bacnet_network_layer_send(
             (destination->mac_len > MAX_MAC_LEN ||
              destination->len > MAX_MAC_LEN)) ||
         apdu_length > sizeof(packet) - 16u)
+        return 0;
+    if (source_address != NULL &&
+        find_port(layer, source_address->net) == NULL)
         return 0;
     memset(&local_destination, 0, sizeof(local_destination));
     memset(&link_destination, 0, sizeof(link_destination));
