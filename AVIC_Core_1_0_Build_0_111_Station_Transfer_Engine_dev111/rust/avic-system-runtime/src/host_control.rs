@@ -10761,7 +10761,7 @@ impl HostControlRequest {
                                                 deps.runtime_client.acknowledge_bacnet_client_cov(
                                                     station_request_id,
                                                     deps.runtime_client.monotonic_now_ms()?,
-                                                    binding.epoch(),
+                                                    binding.generation,
                                                 )
                                             } else {
                                                 let reason = value.get("result")
@@ -10769,7 +10769,7 @@ impl HostControlRequest {
                                                     .and_then(Value::as_str)
                                                     .unwrap_or("worker_cov_failed");
                                                 deps.runtime_client.fail_bacnet_client_cov(
-                                                    station_request_id, reason, binding.epoch(),
+                                                    station_request_id, reason, binding.generation,
                                                 )
                                             };
                                             if let Err(error) = station_transition {
