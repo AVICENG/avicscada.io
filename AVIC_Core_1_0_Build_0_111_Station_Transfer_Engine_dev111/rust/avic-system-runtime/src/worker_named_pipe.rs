@@ -117,6 +117,28 @@ fn build_cached_app_response(
     Ok(reply)
 }
 
+fn write_cached_app_response<W: std::io::Write>(
+    cache: &BTreeMap<u64, (u64, WorkerFrameKind, Vec<u8>)>,
+    header: &WorkerFrameHeader,
+    response_kind: WorkerFrameKind,
+    output: &mut W,
+) -> io::Result<()> {
+    let payload = cache
+        .get(&header.sequence)
+        .filter(|(correlation, kind, _)| {
+            *correlation == header.correlation_id && *kind == response_kind
+        })
+        .map(|(_, _, payload)| payload.as_slice())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "duplicate BACnet RPC has no matching cached response",
+            )
+        })?;
+    let frame = build_cached_app_response(header, response_kind, payload)?;
+    output.write_all(&frame)
+}
+
 impl WorkerNamedPipeEndpoint {
     pub fn bind(config: WorkerNamedPipeConfig) -> io::Result<Self> {
         validate_config(&config)?;
@@ -487,27 +509,18 @@ impl WorkerNamedPipeEndpoint {
                     .lock()
                     .map_err(|_| io::Error::other("BACnet RPC response cache poisoned"))?;
                 if acceptance.duplicate {
-                    let cached = response_cache
-                        .get(&parsed.sequence)
-                        .filter(|(correlation, kind, _)| {
-                            *correlation == parsed.correlation_id
-                                && *kind == WorkerFrameKind::AppResponse2
-                        })
-                        .map(|(_, _, payload)| payload.clone());
-                    let Some(payload) = cached else {
-                        write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "duplicate BACnet COV RPC has no cached response",
-                        ));
-                    };
-                    let reply = build_cached_app_response(
+                    let mut output = PipeDeadlineIo { pipe, deadline };
+                    if let Err(error) = write_cached_app_response(
+                        &response_cache,
                         &parsed,
                         WorkerFrameKind::AppResponse2,
-                        &payload,
-                    )?;
-                    let mut output = PipeDeadlineIo { pipe, deadline };
-                    output.write_all(&reply)?;
+                        &mut output,
+                    ) {
+                        if error.kind() == io::ErrorKind::InvalidData {
+                            write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
+                        }
+                        return Err(error);
+                    }
                     return Ok((actual_pid, parsed, acceptance, 1));
                 }
                 let request: crate::bacnet_server_rpc::BacnetCovDeliveryRequest =
@@ -636,27 +649,18 @@ impl WorkerNamedPipeEndpoint {
                 .lock()
                 .map_err(|_| io::Error::other("BACnet RPC response cache poisoned"))?;
             if acceptance.duplicate {
-                let cached = response_cache
-                    .get(&parsed.sequence)
-                    .filter(|(correlation, kind, _)| {
-                        *correlation == parsed.correlation_id
-                            && *kind == WorkerFrameKind::AppResponse1
-                    })
-                    .map(|(_, _, payload)| payload.clone());
-                let Some(payload) = cached else {
-                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "duplicate BACnet RPC has no cached response",
-                    ));
-                };
-                let reply = build_cached_app_response(
+                let mut output = PipeDeadlineIo { pipe, deadline };
+                if let Err(error) = write_cached_app_response(
+                    &response_cache,
                     &parsed,
                     WorkerFrameKind::AppResponse1,
-                    &payload,
-                )?;
-                let mut output = PipeDeadlineIo { pipe, deadline };
-                output.write_all(&reply)?;
+                    &mut output,
+                ) {
+                    if error.kind() == io::ErrorKind::InvalidData {
+                        write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
+                    }
+                    return Err(error);
+                }
                 return Ok((actual_pid, parsed, acceptance, 1));
             }
             let request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
@@ -2416,6 +2420,84 @@ mod tests {
     use super::*;
     use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
     use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
+
+    #[test]
+    fn cached_bacnet_rpc_response_is_replayed_after_first_write_is_lost() {
+        struct DropFirstResponse {
+            writes: usize,
+        }
+
+        impl std::io::Write for DropFirstResponse {
+            fn write(&mut self, _buffer: &[u8]) -> io::Result<usize> {
+                self.writes += 1;
+                if self.writes == 1 {
+                    Err(io::Error::new(io::ErrorKind::BrokenPipe, "injected lost response"))
+                } else {
+                    Ok(0)
+                }
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let request = WorkerFrameHeader {
+            kind: WorkerFrameKind::AppRequest2,
+            flags: 0,
+            payload_len: 0,
+            worker_id: "bacnet-a".into(),
+            station_generation: 7,
+            sequence: 11,
+            correlation_id: 13,
+        };
+        let response_payload = br#"{"rpc_id":"cov-1","action":"complete"}"#.to_vec();
+        let mut cache = BTreeMap::new();
+        let mut station_commits = 0usize;
+
+        // Model the Station commit and cache publication that happen before
+        // the endpoint attempts to write the response to the Worker.
+        station_commits += 1;
+        cache.insert(
+            request.sequence,
+            (
+                request.correlation_id,
+                WorkerFrameKind::AppResponse2,
+                response_payload.clone(),
+            ),
+        );
+
+        let mut lost = DropFirstResponse { writes: 0 };
+        assert_eq!(
+            write_cached_app_response(
+                &cache,
+                &request,
+                WorkerFrameKind::AppResponse2,
+                &mut lost,
+            )
+            .unwrap_err()
+            .kind(),
+            io::ErrorKind::BrokenPipe
+        );
+
+        let mut retry_response = Vec::new();
+        write_cached_app_response(
+            &cache,
+            &request,
+            WorkerFrameKind::AppResponse2,
+            &mut retry_response,
+        )
+        .unwrap();
+
+        let parsed = validate_worker_frame(&retry_response).unwrap();
+        assert_eq!(parsed.kind, WorkerFrameKind::AppResponse2);
+        assert_eq!(parsed.worker_id, request.worker_id);
+        assert_eq!(parsed.station_generation, request.station_generation);
+        assert_eq!(parsed.sequence, request.sequence);
+        assert_eq!(parsed.correlation_id, request.correlation_id);
+        assert_eq!(&retry_response[WORKER_HEADER_SIZE..], response_payload);
+        assert_eq!(station_commits, 1, "retry must not redispatch Station mutation");
+    }
 
     #[test]
     fn cached_bacnet_rpc_response_preserves_worker_correlation_and_kind() {
