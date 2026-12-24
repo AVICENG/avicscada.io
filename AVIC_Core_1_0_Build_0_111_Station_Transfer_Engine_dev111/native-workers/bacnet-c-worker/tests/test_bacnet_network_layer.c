@@ -527,7 +527,7 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
     assert(layer.pending_count == 1u);
-    assert(port.sends == 1u); /* Who-Is-Router, not the application NPDU */
+    assert(port.sends == 0u); /* Busy is known; do not rediscover it */
 
     npdu_encode_npdu_network(&network_data,
         NETWORK_MESSAGE_ROUTER_AVAILABLE_TO_NETWORK, false,
@@ -540,7 +540,7 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
         (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
     assert(layer.pending_count == 0u);
-    assert(port.sends == 2u); /* queued application NPDU replayed */
+    assert(port.sends == 1u); /* queued application NPDU replayed */
 
     /* A new Busy indication recovers automatically after Niagara's 30 s. */
     npdu_encode_npdu_network(&network_data,
@@ -562,7 +562,7 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
         &layer, 31000u, 24u * 60u * 60u * 1000u);
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
     assert(layer.pending_count == 0u);
-    assert(port.sends == 4u); /* two discoveries and two queued NPDU replays */
+    assert(port.sends == 2u); /* Available and Busy-timeout replays */
 
     /* Reject-No-Route makes the learned next hop unavailable until re-learn. */
     npdu_encode_npdu_network(&network_data,
