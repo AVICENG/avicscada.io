@@ -5,8 +5,8 @@
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
 use crate::bacnet_server_contract::{
-    BacnetExportObjectType as ExportObjectType, BacnetObjectId, BacnetPriority,
-    BacnetServerDevice, BacnetServerValue,
+    BacnetExportObjectType as ExportObjectType, BacnetObjectId, BacnetPriority, BacnetServerDevice,
+    BacnetServerValue,
 };
 use crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleAuditEvent;
 use crate::bacnet_server_resources::BacnetScheduleDataType as ScheduleDataType;
@@ -1866,12 +1866,16 @@ impl TransactionalEngineeringStore {
             .unwrap_or_default();
         let existing_count = records
             .iter()
-            .filter(|record| audit.iter().any(|item| item.request_id == record.request_id))
+            .filter(|record| {
+                audit
+                    .iter()
+                    .any(|item| item.request_id == record.request_id)
+            })
             .count();
         if existing_count > 0 {
-            let records_match = records.iter().all(|record| {
-                audit.iter().any(|existing| existing == record)
-            });
+            let records_match = records
+                .iter()
+                .all(|record| audit.iter().any(|existing| existing == record));
             let targets_match = events.iter().all(|event| {
                 previous
                     .export_table
@@ -1946,8 +1950,7 @@ impl TransactionalEngineeringStore {
                 || outcome.value_revision != event.resulting_revision
             {
                 return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                    "BACnet Server WPM item readback/revision does not match its transition"
-                        .into(),
+                    "BACnet Server WPM item readback/revision does not match its transition".into(),
                 ));
             }
             if !touched_objects.contains(&event.object) {
@@ -5651,10 +5654,7 @@ mod tests {
             )
             .unwrap()
             .expect("WPM first item must be replayable");
-        assert_eq!(
-            wpm_replay.1.resulting_value,
-            BacnetServerValue::Real(23.0)
-        );
+        assert_eq!(wpm_replay.1.resulting_value, BacnetServerValue::Real(23.0));
         let wpm_commit_replay = store
             .commit_bacnet_server_write(
                 "rpc-wpm-0001",
@@ -5766,11 +5766,20 @@ mod tests {
                 std::slice::from_ref(&partial_two_event),
             )
             .unwrap();
-        assert_eq!(partial_two_replay.transaction_id, partial_two_commit.transaction_id);
+        assert_eq!(
+            partial_two_replay.transaction_id,
+            partial_two_commit.transaction_id
+        );
         assert_eq!(store.load_bacnet_server_write_audit("s").unwrap().len(), 5);
         assert_eq!(
-            store.load_bacnet_server_projection("s").unwrap().unwrap()
-                .export_table.get(object).unwrap().present_value,
+            store
+                .load_bacnet_server_projection("s")
+                .unwrap()
+                .unwrap()
+                .export_table
+                .get(object)
+                .unwrap()
+                .present_value,
             BacnetServerValue::Real(26.0)
         );
 
