@@ -41,6 +41,39 @@ static int subscriber_address(json_t *subscriber, BACNET_ADDRESS *address)
     if (!text || !json_u32(subscriber, "port", &port)) return 0;
 
     memset(address, 0, sizeof(*address));
+    if (strncmp(text, "bip://", 6u) == 0) {
+        char *end = NULL;
+        unsigned long network = strtoul(text + 6u, &end, 10);
+        if (end == text + 6u || *end != '/' || network == 0u
+            || network > 65534u || port != 0u)
+            return 0;
+        const char *ip_text = end + 1u;
+        const char *colon = strrchr(ip_text, ':');
+        char ip[16];
+        if (!colon || colon == ip_text
+            || (size_t)(colon - ip_text) >= sizeof(ip))
+            return 0;
+        size_t ip_length = (size_t)(colon - ip_text);
+        memcpy(ip, ip_text, ip_length);
+        ip[ip_length] = '\0';
+        unsigned long udp_port = strtoul(colon + 1u, &end, 10);
+        if (end == colon + 1u || *end != '\0'
+            || udp_port == 0u || udp_port > UINT16_MAX)
+            return 0;
+        address->net = (uint16_t)network;
+        address->len = 0u;
+        address->mac_len = 6u;
+#ifdef _WIN32
+        if (InetPtonA(AF_INET, ip, address->mac) != 1)
+            return 0;
+#else
+        if (inet_pton(AF_INET, ip, address->mac) != 1)
+            return 0;
+#endif
+        address->mac[4] = (uint8_t)(udp_port >> 8);
+        address->mac[5] = (uint8_t)udp_port;
+        return 1;
+    }
     if (strncmp(text, "mstp://", 7u) == 0) {
         char *end = NULL;
         unsigned long network = strtoul(text + 7u, &end, 10);
