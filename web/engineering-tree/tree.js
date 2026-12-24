@@ -73,12 +73,29 @@ function bacnetRuntimePointsPath(context) {
 }
 async function captureBacnetRuntimeBaseline(context, pointId) {
   const key=context.appId+"::"+context.stationId;
-  let snapshot=state.runtimeByStation.get(key);
-  if(!snapshot) snapshot=await getJson(bacnetRuntimePointsPath(context));
+  // Always establish the command baseline from a fresh Station snapshot.
+  // A cached sample could have been superseded before this command starts.
+  const snapshot=await getJson(bacnetRuntimePointsPath(context));
   const baseline=bacnetRuntimeReadbackBaseline(snapshot,pointId);
   if(!baseline) throw new Error("Station Runtime has no sequenced baseline; BACnet command was not sent.");
   state.runtimeByStation.set(key,snapshot);
   return { key, baseline };
+}
+function applyBacnetRuntimeSnapshot(context, snapshot) {
+  const key=context.appId+"::"+context.stationId;
+  state.runtimeByStation.set(key,snapshot);
+  document.querySelectorAll(".tree-row").forEach(row=>{
+    const node=state.nodes.get(row.dataset.nodeId);
+    if(!node) return;
+    const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)/);
+    if(!match || match[1]+"::"+match[2]!==key) return;
+    const live=row.querySelector(".node-live");
+    if(live) updateNodeLive(node,live);
+  });
+  const selected=state.selected;
+  if(selected?.kind==="point" && selected.node_id.startsWith("application/"+context.appId+"/station/"+context.stationId+"/")) {
+    renderNodeDetails(selected);
+  }
 }
 async function waitForBacnetRuntimeReadback(context, pointId, expectedValue, baseline) {
   const deadline=Date.now()+3000;
@@ -1003,9 +1020,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
             const runtimeProof=await waitForBacnetRuntimeReadback(
               context,point.point_id,readback.value,baseline
             );
-            if(runtimeProof.snapshot) {
-              state.runtimeByStation.set(context.appId+"::"+context.stationId,runtimeProof.snapshot);
-            }
+            if(runtimeProof.snapshot) applyBacnetRuntimeSnapshot(context,runtimeProof.snapshot);
             if(runtimeProof.confirmed) {
               setStatus("BACnet WriteProperty ACK · Priority_Array["+priority+"] verified = "+String(prioritySlot.value)
                 +" · Present_Value = "+String(readback.value)+" · "+String(point.name||point.point_id)
@@ -2510,8 +2525,7 @@ async function refreshRuntime() {
   try {
     const snapshot=await getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/applications/${encodeURIComponent(appId)}/stations/${encodeURIComponent(stationId)}/runtime/points`);
     if (!isCurrentView(epoch) || state.projectId!==projectId || state.selected?.node_id!==node.node_id) return;
-    state.runtimeByStation.set(`${appId}::${stationId}`,snapshot);
-    document.querySelectorAll(".tree-row").forEach(row=>{const node=state.nodes.get(row.dataset.nodeId);if(node){const live=row.querySelector(".node-live");if(live)updateNodeLive(node,live);}});
+    applyBacnetRuntimeSnapshot({appId,stationId},snapshot);
     renderNodeDetails(node);setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
   } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
 }
