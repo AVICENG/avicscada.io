@@ -95,6 +95,7 @@ pub struct ProvisionedManifestState {
     pub point_bindings: Value,
     pub point_ids: Vec<String>,
     pub fbd_input_bindings: Vec<crate::host_control::FbdInputBinding>,
+    pub bacnet_port_dispatches: Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>,
     pub serial_config: Option<Value>,
 }
 
@@ -1097,6 +1098,8 @@ impl HostInstanceTable {
                 point_ids: manifest.point_ids.clone(),
                 point_bindings: manifest.point_bindings.clone(),
                 fbd_input_bindings: manifest.fbd_input_bindings.clone(),
+                bacnet_port_dispatches: manifest.bacnet_port_dispatches.clone(),
+                bacnet_port_dispatches: Vec::new(),
                 serial_config: manifest.serial_config.clone(),
             };
             if set.is_none() {
@@ -1439,6 +1442,7 @@ mod tests {
                     point_bindings: point_bindings.clone(),
                     point_ids: vec!["ahu.supply_temp".into()],
                     fbd_input_bindings: Vec::new(),
+                    bacnet_port_dispatches: Vec::new(),
                     serial_config: None,
                 },
             )
@@ -1727,6 +1731,7 @@ mod tests {
                     point_bindings: point_bindings.clone(),
                     point_ids: vec!["ahu.supply_temp".into()],
                     fbd_input_bindings: Vec::new(),
+                    bacnet_port_dispatches: Vec::new(),
                     serial_config: None,
                 },
             )
@@ -1849,6 +1854,7 @@ mod tests {
                         "ahu.schedule_array_length".into(),
                     ],
                     fbd_input_bindings: Vec::new(),
+                    bacnet_port_dispatches: Vec::new(),
                     serial_config: None,
                 },
             )
@@ -2106,6 +2112,7 @@ mod tests {
                             "ahu.invalid_array_index_sentinel".into(),
                         ],
                         fbd_input_bindings: Vec::new(),
+                        bacnet_port_dispatches: Vec::new(),
                         serial_config: None,
                     },
                 )
@@ -2299,6 +2306,7 @@ mod tests {
                         "ahu.invalid_array_index_sentinel".into(),
                     ],
                     fbd_input_bindings: Vec::new(),
+                    bacnet_port_dispatches: Vec::new(),
                     serial_config: None,
                 },
             )
