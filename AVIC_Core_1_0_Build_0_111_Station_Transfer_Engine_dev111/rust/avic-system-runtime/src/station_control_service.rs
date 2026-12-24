@@ -527,6 +527,24 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
             .map_err(|_| "station_runtime_bacnet_client_cov_restart_rejected")
     }
 
+    fn tick_bacnet_client_cov(
+        &self,
+        driver_instance_id: &str,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<Vec<crate::bacnet_client_cov::CovCommand>, &'static str> {
+        let driver_instance_id = driver_instance_id.to_owned();
+        self.client
+            .with_station_runtime(self.timeout, move |runtime| {
+                runtime.bacnet_client_cov_tick(
+                    &driver_instance_id,
+                    now_monotonic_ms,
+                    worker_epoch,
+                )
+            })
+            .map_err(|_| "station_runtime_bacnet_client_cov_tick_failed")?
+    }
+
     fn point_snapshot_page(
         &self,
         point_ids: Vec<String>,
