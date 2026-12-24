@@ -145,7 +145,6 @@ struct Record {
     checksum: String,
 }
 pub struct CommandAuthorityStore {
-    path: PathBuf,
     station: String,
     file: File,
     seq: u64,
@@ -301,7 +300,6 @@ impl CommandAuthorityStore {
                 .map_err(ioerr)?
         }
         let mut s = Self {
-            path,
             station: station.clone(),
             file,
             seq: 0,
