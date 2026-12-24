@@ -4,6 +4,42 @@ import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointM
 export { bacnetPointManagerColumnIds };
 const $ = (id) => document.getElementById(id);
 const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), bacnetCommandLeases: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const BACNET_LEASE_SESSION_KEY = "avic.engineering.bacnet-command-leases.v1";
+function restoreBacnetCommandLeases() {
+  try {
+    const raw = window.sessionStorage?.getItem(BACNET_LEASE_SESSION_KEY);
+    if (!raw) return;
+    const records = JSON.parse(raw);
+    if (!Array.isArray(records)) return;
+    const nowNs = Date.now() * 1_000_000;
+    for (const record of records) {
+      if (!Array.isArray(record) || record.length !== 2) continue;
+      const [key, lease] = record;
+      if (typeof key !== "string" || !lease || typeof lease.lease_id !== "string"
+          || !lease.lease_id || !Number.isInteger(lease.priority)
+          || lease.priority < 1 || lease.priority > 16
+          || !Number.isFinite(lease.expires_at_ns) || lease.expires_at_ns <= nowNs) continue;
+      state.bacnetCommandLeases.set(key, lease);
+    }
+  } catch {
+    // Storage is only a UI recovery hint. Station remains authoritative.
+  }
+}
+function persistBacnetCommandLeases() {
+  try {
+    window.sessionStorage?.setItem(
+      BACNET_LEASE_SESSION_KEY,
+      JSON.stringify([...state.bacnetCommandLeases.entries()])
+    );
+  } catch {
+    // A storage failure must not grant or revoke Station command authority.
+  }
+}
+function forgetBacnetCommandLease(key) {
+  state.bacnetCommandLeases.delete(key);
+  persistBacnetCommandLeases();
+}
+restoreBacnetCommandLeases();
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",bacnet_network:"⌁",bacnet_device_folder:"▤",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",calendar:"▦",notification_class:"♧",event_enrollment:"⚑",trend_log:"▥",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -444,6 +480,7 @@ async function withBacnetCommandLease(context,point,priority,activeLease,writeOp
     ...activeLease,lease_id:leaseId,priority,
     expires_at_ns:renewed.expires_at_ns??activeLease.expires_at_ns
   });
+  persistBacnetCommandLeases();
   return writeOperation();
 }
 function bacnetResultValue(record) {
@@ -1014,6 +1051,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
             const leaseId=result.lease_id||leaseState?.lease_id;
             if(!leaseId) throw new Error("Host did not return a Station lease id");
             state.bacnetCommandLeases.set(leaseKey,{lease_id:leaseId,priority,expires_at_ns:result.expires_at_ns});
+            persistBacnetCommandLeases();
             setStatus(leaseState?"BACnet command lease продлён":"BACnet command lease получен · "+String(point.name||point.point_id),true);
             if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
           } catch(error) {
@@ -1028,7 +1066,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
             event.stopPropagation();release.disabled=true;
             try {
               await postJson(leasePath+"/revoke",{lease_id:leaseState.lease_id,point_id:point.point_id});
-              state.bacnetCommandLeases.delete(leaseKey);
+              forgetBacnetCommandLease(leaseKey);
               setStatus("BACnet command lease отозван · "+String(point.name||point.point_id),true);
               if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
             } catch(error) { setStatus("BACnet lease revoke: "+error.message); }
