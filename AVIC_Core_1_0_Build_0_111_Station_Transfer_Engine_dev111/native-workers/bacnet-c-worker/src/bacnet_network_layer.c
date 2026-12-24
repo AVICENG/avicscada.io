@@ -779,6 +779,7 @@ static avic_bacnet_network_result reply_init_routing_table_ack(
     int header_length;
     avic_bacnet_network_layer_port *ingress;
     size_t entry_count = 0u;
+    size_t table_bytes = 0u;
     if (link_source->mac_len == 0u)
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
     ingress = find_port(layer, ingress_network);
@@ -794,16 +795,24 @@ static avic_bacnet_network_result reply_init_routing_table_ack(
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
 
     if (include_local_table) {
-        for (size_t i = 0u; i < layer->port_count; ++i)
-            if (layer->ports[i].enabled != 0u)
+        for (size_t i = 0u; i < layer->port_count; ++i) {
+            if (layer->ports[i].enabled != 0u) {
                 ++entry_count;
-        for (size_t i = 0u; i < layer->route_count; ++i)
-            if (layer->routes[i].enabled != 0u &&
-                find_port(layer, layer->routes[i].egress_network) != NULL)
+                table_bytes += 4u;
+            }
+        }
+        for (size_t i = 0u; i < layer->route_count; ++i) {
+            const avic_bacnet_network_route *route = &layer->routes[i];
+            if (route->enabled != 0u &&
+                find_port(layer, route->egress_network) != NULL) {
                 ++entry_count;
+                table_bytes += 4u + route->port_info_length;
+            }
+        }
     }
     if (entry_count > UINT8_MAX ||
-        (size_t)header_length + 1u + entry_count * 4u > sizeof(response))
+        table_bytes > sizeof(response) ||
+        (size_t)header_length + 1u + table_bytes > sizeof(response))
         return AVIC_BACNET_NETWORK_CAPACITY;
 
     size_t cursor = (size_t)header_length;
@@ -826,7 +835,12 @@ static avic_bacnet_network_result reply_init_routing_table_ack(
             response[cursor++] = (uint8_t)(route->destination_network >> 8);
             response[cursor++] = (uint8_t)route->destination_network;
             response[cursor++] = egress->port_id;
-            response[cursor++] = 0u;
+            response[cursor++] = route->port_info_length;
+            if (route->port_info_length != 0u) {
+                memcpy(response + cursor, route->port_info,
+                    route->port_info_length);
+                cursor += route->port_info_length;
+            }
         }
     }
     return ingress->send(ingress->context, link_source, response,
