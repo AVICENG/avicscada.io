@@ -701,6 +701,7 @@ impl StationRuntime {
                 || list.entries.iter().any(|entry| {
                     entry.point_id.trim().is_empty()
                         || entry.device_instance != list.device_instance
+                        || entry.network_number != list.network_number
                 })
         }) {
             return Err(StationFbdError::InvalidOutputBinding);
@@ -717,7 +718,9 @@ impl StationRuntime {
         if list.device_instance > 4_194_302
             || list.entries.is_empty()
             || list.entries.iter().any(|entry| {
-                entry.point_id.trim().is_empty() || entry.device_instance != list.device_instance
+                entry.point_id.trim().is_empty()
+                    || entry.device_instance != list.device_instance
+                    || entry.network_number != list.network_number
             })
         {
             return Err(StationFbdError::InvalidOutputBinding);
@@ -4153,6 +4156,24 @@ mod tests {
         );
         assert_eq!(
             runtime.configure_bacnet_poll_bucket(NiagaraPollFrequency::Fast, vec![invalid]),
+            Err(StationFbdError::InvalidOutputBinding)
+        );
+    }
+    
+    #[test]
+    fn station_runtime_rejects_poll_list_entries_from_another_network() {
+        let mut runtime = StationRuntime::new("station-a", 3).unwrap();
+        let mut invalid = bacnet_poll_list(1001, "point-a");
+        invalid.entries[0].network_number = 8;
+
+        assert_eq!(
+            runtime.configure_bacnet_poll_bucket(NiagaraPollFrequency::Fast, vec![invalid.clone()]),
+            Err(StationFbdError::InvalidOutputBinding)
+        );
+
+        runtime.start().unwrap();
+        assert_eq!(
+            runtime.queue_bacnet_poll_now(invalid),
             Err(StationFbdError::InvalidOutputBinding)
         );
     }
