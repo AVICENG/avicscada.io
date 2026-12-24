@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "bacnet/bacdef.h"
+#include "bacnet/npdu.h"
 
 #ifdef __cplusplus
 extern "C" {
