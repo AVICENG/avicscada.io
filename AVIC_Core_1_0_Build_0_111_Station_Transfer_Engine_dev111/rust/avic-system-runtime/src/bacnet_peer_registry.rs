@@ -258,6 +258,7 @@ impl BacnetPeerRegistry {
 
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
         struct SingleObject {
             object: BacnetObjectId,
             property_id: u32,
@@ -268,6 +269,7 @@ impl BacnetPeerRegistry {
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
         struct MonitoredObject {
             monitored_object: BacnetObjectId,
             #[serde(default)]
@@ -281,34 +283,40 @@ impl BacnetPeerRegistry {
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
         struct CreateObject {
             object_type: u16,
             requested_instance: Option<u32>,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
         struct ReadRange {
             object_type: u16,
             object_instance: u32,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
         struct ObjectList {
             specifications: Vec<ReadSpecification>,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
         struct ReadSpecification {
             object: BacnetObjectId,
             properties: Vec<serde_json::Value>,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
         struct WriteList {
             writes: Vec<WriteItem>,
         }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
         struct WriteItem {
             object: BacnetObjectId,
             property_id: u32,
@@ -318,6 +326,7 @@ impl BacnetPeerRegistry {
         }
         #[derive(Deserialize)]
         #[serde(tag = "access", rename_all = "snake_case", deny_unknown_fields)]
+        #[allow(dead_code)]
         enum FileRequest {
             Stream { object: BacnetObjectId },
             Record { object: BacnetObjectId },
