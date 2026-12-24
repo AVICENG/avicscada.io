@@ -29,7 +29,8 @@ pub struct CovCommand {
 pub struct CovSnapshot {
     pub key: CovKey, pub confirmed: bool, pub lifetime_seconds: u32, pub state: CovState,
     pub expires_at_ms: Option<u64>, pub renew_at_ms: Option<u64>,
-    pub last_error: Option<String>, pub station_generation: u64, pub worker_epoch: u64,
+    pub last_error: Option<String>, pub failed_operation: Option<CovOperation>,
+    pub station_generation: u64, pub worker_epoch: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CovError {
@@ -80,7 +81,8 @@ impl CovRegistry {
         let id = self.begin(&key, CovOperation::Subscribe, now, generation, epoch)?;
         self.subscriptions.insert(key.clone(), CovSnapshot { key: key.clone(), confirmed,
             lifetime_seconds: lifetime, state: CovState::PendingSubscribe, expires_at_ms: None,
-            renew_at_ms: None, last_error: None, station_generation: generation, worker_epoch: epoch });
+            renew_at_ms: None, last_error: None, failed_operation: None,
+            station_generation: generation, worker_epoch: epoch });
         Ok(CovCommand { invoke_id: id, operation: CovOperation::Subscribe, key, confirmed,
             lifetime_seconds: lifetime, station_generation: generation, worker_epoch: epoch })
     }
@@ -101,7 +103,7 @@ impl CovRegistry {
         if p.operation == CovOperation::Unsubscribe { self.subscriptions.remove(&p.key); return Ok(()); }
         let s = self.subscriptions.get_mut(&p.key).ok_or(CovError::NotFound)?;
         if s.station_generation != generation || s.worker_epoch != epoch { return Err(CovError::StaleFence); }
-        s.state = CovState::Active; s.last_error = None;
+        s.state = CovState::Active; s.last_error = None; s.failed_operation = None;
         if s.lifetime_seconds == 0 { s.expires_at_ms = None; s.renew_at_ms = None; }
         else {
             let ms = u64::from(s.lifetime_seconds).saturating_mul(1000);
@@ -118,8 +120,33 @@ impl CovRegistry {
         self.pending.remove(&id);
         if let Some(s) = self.subscriptions.get_mut(&p.key) {
             s.state = CovState::Failed; s.last_error = Some(reason.to_owned());
+            s.failed_operation = Some(p.operation);
         }
         Ok(())
+    }
+    /// Retry the exact failed operation. In particular, a failed Unsubscribe is
+    /// retried as Unsubscribe (the remote subscription may still be active),
+    /// while a failed Renew is retried as Renew rather than creating a duplicate.
+    pub fn retry_failed(&mut self, key: &CovKey, now: u64, generation: u64, epoch: u64)
+        -> Result<CovCommand, CovError> {
+        let s = self.subscriptions.get(key).cloned().ok_or(CovError::NotFound)?;
+        if s.state != CovState::Failed { return Err(CovError::AlreadyExists); }
+        let operation = s.failed_operation.ok_or(CovError::NotFound)?;
+        let id = self.begin(key, operation, now, generation, epoch)?;
+        let entry = self.subscriptions.get_mut(key).ok_or(CovError::NotFound)?;
+        entry.state = match operation {
+            CovOperation::Subscribe => CovState::PendingSubscribe,
+            CovOperation::Renew => CovState::PendingRenew,
+            CovOperation::Unsubscribe => CovState::PendingUnsubscribe,
+        };
+        entry.station_generation = generation;
+        entry.worker_epoch = epoch;
+        entry.last_error = None;
+        entry.failed_operation = None;
+        Ok(CovCommand { invoke_id: id, operation, key: key.clone(),
+            confirmed: s.confirmed,
+            lifetime_seconds: if operation == CovOperation::Unsubscribe { 0 } else { s.lifetime_seconds },
+            station_generation: generation, worker_epoch: epoch })
     }
     pub fn tick(&mut self, now: u64, generation: u64, epoch: u64) -> Vec<CovCommand> {
         let expired: Vec<u8> = self.pending.iter().filter_map(|(id,p)| (p.deadline_ms <= now).then_some(*id)).collect();
@@ -150,6 +177,7 @@ impl CovRegistry {
             let entry = self.subscriptions.get_mut(&key).ok_or(CovError::NotFound)?;
             entry.state = CovState::PendingSubscribe; entry.expires_at_ms = None; entry.renew_at_ms = None;
             entry.station_generation = generation; entry.worker_epoch = epoch; entry.last_error = None;
+            entry.failed_operation = None;
             out.push(CovCommand { invoke_id: id, operation: CovOperation::Subscribe, key,
                 confirmed: s.confirmed, lifetime_seconds: s.lifetime_seconds,
                 station_generation: generation, worker_epoch: epoch });
@@ -186,6 +214,36 @@ mod tests {
         assert_eq!(r.acknowledge(c.invoke_id, 1, 8, 3), Err(CovError::StaleFence));
         let replay = r.worker_restarted(2, 8, 4).unwrap(); assert_eq!(replay.len(), 1);
         assert_eq!(replay[0].station_generation, 8); assert_eq!(replay[0].worker_epoch, 4);
+    }
+    #[test] fn failed_subscribe_can_be_retried_with_new_invoke_id() {
+        let mut r = CovRegistry::default();
+        let first = r.subscribe(key(), true, 120, 0, 7, 3).unwrap();
+        r.fail(first.invoke_id, "remote_reject", 7, 3).unwrap();
+        let retry = r.retry_failed(&key(), 20, 7, 3).unwrap();
+        assert_eq!(retry.operation, CovOperation::Subscribe);
+        assert_ne!(retry.invoke_id, first.invoke_id);
+        assert_eq!(r.snapshot(&key()).unwrap().state, CovState::PendingSubscribe);
+    }
+    #[test] fn failed_unsubscribe_retries_unsubscribe_not_subscribe() {
+        let mut r = CovRegistry::default();
+        let first = r.subscribe(key(), false, 300, 0, 7, 3).unwrap();
+        r.acknowledge(first.invoke_id, 10, 7, 3).unwrap();
+        let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap();
+        r.fail(cancel.invoke_id, "timeout", 7, 3).unwrap();
+        let retry = r.retry_failed(&key(), 40, 7, 3).unwrap();
+        assert_eq!(retry.operation, CovOperation::Unsubscribe);
+        assert_eq!(r.snapshot(&key()).unwrap().state, CovState::PendingUnsubscribe);
+        r.acknowledge(retry.invoke_id, 50, 7, 3).unwrap();
+        assert!(r.is_empty());
+    }
+    #[test] fn failed_renew_retries_renew() {
+        let mut r = CovRegistry::default();
+        let first = r.subscribe(key(), true, 100, 0, 7, 3).unwrap();
+        r.acknowledge(first.invoke_id, 1, 7, 3).unwrap();
+        let renew = r.tick(80_001, 7, 3).pop().unwrap();
+        r.fail(renew.invoke_id, "remote_error", 7, 3).unwrap();
+        let retry = r.retry_failed(&key(), 80_010, 7, 3).unwrap();
+        assert_eq!(retry.operation, CovOperation::Renew);
     }
     #[test] fn timeout_becomes_failed_and_property_reference_is_validated() {
         let mut r = CovRegistry::default(); let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
