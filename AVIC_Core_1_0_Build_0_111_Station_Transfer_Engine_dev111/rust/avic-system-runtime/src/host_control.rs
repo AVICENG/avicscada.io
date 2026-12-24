@@ -806,6 +806,27 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_runtime_bacnet_client_cov_not_configured")
     }
 
+    /// Same Station-owned admission path with an optional BACnet REAL
+    /// COV_Increment. The default method preserves compatibility for adapters
+    /// that have not yet implemented configured increments.
+    fn begin_bacnet_client_cov_with_increment(
+        &self,
+        key: crate::bacnet_client_cov::CovKey,
+        operation: crate::bacnet_client_cov::CovOperation,
+        confirmed: bool,
+        lifetime_seconds: u32,
+        cov_increment: Option<crate::bacnet_client_cov::CovIncrement>,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str> {
+        if cov_increment.is_some() {
+            return Err("station_runtime_bacnet_client_cov_increment_not_configured");
+        }
+        self.begin_bacnet_client_cov(
+            key, operation, confirmed, lifetime_seconds, now_monotonic_ms, worker_epoch,
+        )
+    }
+
     fn acknowledge_bacnet_client_cov(
         &self,
         driver_instance_id: &str,
