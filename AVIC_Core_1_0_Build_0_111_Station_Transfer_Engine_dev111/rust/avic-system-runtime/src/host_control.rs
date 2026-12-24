@@ -2288,6 +2288,7 @@ pub enum HostControlOperation {
         project_id: String,
         station_id: String,
         driver_instance_id: String,
+        session_token: String,
         request_id: u64,
         operation: String,
         device_instance: u64,
@@ -7220,10 +7221,10 @@ impl HostControlRequest {
             }
             "bacnet_cov_subscription"
                 if version == HOST_CONTROL_MUTATION_VERSION
-                    && (13..=15).contains(&payload.len())
+                    && (14..=16).contains(&payload.len())
                     && [
                         "installation_id", "project_id", "station_id",
-                        "driver_instance_id", "request_id", "operation",
+                        "driver_instance_id", "session_token", "request_id", "operation",
                         "device_instance", "object_type", "object_instance",
                         "process_identifier", "confirmed", "lifetime_seconds",
                         "timeout_ms",
@@ -7233,7 +7234,7 @@ impl HostControlRequest {
                     && payload.keys().all(|key| matches!(
                         key.as_str(),
                         "installation_id" | "project_id" | "station_id"
-                            | "driver_instance_id" | "request_id" | "operation"
+                            | "driver_instance_id" | "session_token" | "request_id" | "operation"
                             | "device_instance" | "object_type" | "object_instance"
                             | "process_identifier" | "property_id" | "array_index"
                             | "confirmed" | "lifetime_seconds" | "timeout_ms"
@@ -7249,6 +7250,12 @@ impl HostControlRequest {
                 };
                 let number = |key: &str| payload.get(key).and_then(Value::as_u64)
                     .ok_or(HostControlError::InvalidPayload);
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
                 let request_id = number("request_id")?;
                 let operation = payload.get("operation").and_then(Value::as_str)
                     .filter(|value| matches!(*value, "subscribe" | "renew" | "unsubscribe"))
@@ -7284,6 +7291,7 @@ impl HostControlRequest {
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
                     driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
                     request_id, operation, device_instance, object_type,
                     object_instance, process_identifier, property_id, array_index,
                     confirmed, lifetime_seconds, timeout_ms,
@@ -9966,22 +9974,84 @@ impl HostControlRequest {
             }
             HostControlOperation::BacnetCovSubscription {
                 installation_id, project_id, station_id, driver_instance_id,
-                request_id, operation, device_instance, object_type, object_instance,
+                session_token, request_id, operation, device_instance, object_type, object_instance,
                 process_identifier, property_id, array_index, confirmed,
                 lifetime_seconds, timeout_ms,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
-                } else if let Some((table, _)) = instance_state.as_ref() {
-                    let driver = table.get(
-                        &installation_id, &project_id, &station_id, &driver_instance_id,
-                    );
-                    if driver.is_none_or(|record| {
-                        record.prepared.spec.expected_identity.driver_id != "bacnet-ip"
-                    }) {
-                        Err("bacnet_cov_requires_bacnet_ip")
-                    } else {
-                        let mut worker_payload = serde_json::json!({
+                } else if let (Some((table, _)), Some(deps)) =
+                    (instance_state.as_ref(), provisioning_deps)
+                {
+                    let auth_result = (|| -> Result<String, &'static str> {
+                        let now_unix = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_err(|_| "operator_session_clock_unavailable")?
+                            .as_secs();
+                        let principal_id = deps.operator_identity_store
+                            .validate_session_read_only(&session_token, now_unix)
+                            .map_err(|_| "operator_session_validation_failed")?
+                            .ok_or("operator_session_invalid_or_expired")?;
+                        let principal = deps.operator_identity_store
+                            .principal_for_user(&principal_id)
+                            .map_err(|_| "operator_identity_unavailable")?;
+                        principal.require(
+                            "bacnet.cov.manage",
+                            Scope::Station,
+                            Some(&installation_id),
+                            Some(&project_id),
+                            Some(&station_id),
+                        ).map_err(|_| "operator_bacnet_cov_scope_denied")?;
+                        Ok(principal_id)
+                    })();
+                    match auth_result {
+                        Err(error) => Err(error),
+                        Ok(principal_id) => {
+                            let driver = table.get(
+                                &installation_id, &project_id, &station_id, &driver_instance_id,
+                            );
+                            if driver.is_none_or(|record| {
+                                record.prepared.spec.expected_identity.driver_id != "bacnet-ip"
+                            }) {
+                                Err("bacnet_cov_requires_bacnet_ip")
+                            } else {
+                                let audit = |phase: &str, outcome: &str| -> Result<(), &'static str> {
+                                    let seed = format!("{request_id}:bacnet-cov:{phase}:{principal_id}");
+                                    let digest = Sha256::digest(seed.as_bytes());
+                                    let event_id = format!(
+                                        "bacnet-cov-{}",
+                                        digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+                                    );
+                                    let now = SystemTime::now()
+                                        .duration_since(UNIX_EPOCH)
+                                        .map_err(|_| "audit_clock_unavailable")?
+                                        .as_secs();
+                                    deps.audit_chain.append(AuditEvent {
+                                        event_id,
+                                        occurred_at: format!("unix-seconds:{now}"),
+                                        actor_id: principal_id.clone(),
+                                        action: "bacnet.client_cov.subscription".to_owned(),
+                                        resource_type: "bacnet_device_manager".to_owned(),
+                                        resource_id: driver_instance_id.clone(),
+                                        outcome: outcome.to_owned(),
+                                        details: serde_json::json!({
+                                            "installation_id": installation_id,
+                                            "project_id": project_id,
+                                            "station_id": station_id,
+                                            "device_instance": device_instance,
+                                            "object_type": object_type,
+                                            "object_instance": object_instance,
+                                            "process_identifier": process_identifier,
+                                            "operation": operation,
+                                            "request_id": request_id,
+                                            "phase": phase
+                                        }),
+                                    }).map(|_| ()).map_err(|_| "audit_append_failed")
+                                };
+                                if let Err(error) = audit("requested", "requested") {
+                                    Err(error)
+                                } else {
+                                    let mut worker_payload = serde_json::json!({
                             "request_id": request_id,
                             "operation": operation,
                             "device_instance": device_instance,
@@ -9998,12 +10068,25 @@ impl HostControlRequest {
                         if let Some(array_index) = array_index {
                             worker_payload["array_index"] = Value::from(array_index);
                         }
-                        run_bacnet_point_worker_command(
-                            supervisor, table, &installation_id, &project_id,
-                            &station_id, &driver_instance_id, "cov_subscription",
-                            "cov_subscription_ack", worker_payload,
-                            Some((object_type, object_instance)),
-                        )
+                                    let result = run_bacnet_point_worker_command(
+                                        supervisor, table, &installation_id, &project_id,
+                                        &station_id, &driver_instance_id, "cov_subscription",
+                                        "cov_subscription_ack", worker_payload,
+                                        Some((object_type, object_instance)),
+                                    );
+                                    match result {
+                                        Ok(value) => {
+                                            audit("completed", "acknowledged")?;
+                                            Ok(value)
+                                        }
+                                        Err(error) => {
+                                            audit("failed", "failed")?;
+                                            Err(error)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 } else {
                     Err("durable_instance_state_unavailable")
@@ -14101,6 +14184,7 @@ mod bacnet_cov_host_control_tests {
             "project_id": "project-1",
             "station_id": "station-1",
             "driver_instance_id": "bacnet-main",
+            "session_token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             "request_id": 17,
             "operation": "subscribe",
             "device_instance": 123,
@@ -14147,6 +14231,20 @@ mod bacnet_cov_host_control_tests {
 
     #[test]
     fn rejects_invalid_cov_request_ids_operations_and_property_shapes() {
+        let mut missing_session = valid_payload();
+        missing_session.as_object_mut().unwrap().remove("session_token");
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(missing_session)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut malformed_session = valid_payload();
+        malformed_session["session_token"] = Value::String("not-a-session".into());
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(malformed_session)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
         let mut invalid = valid_payload();
         invalid["request_id"] = Value::from(0);
         assert_eq!(
