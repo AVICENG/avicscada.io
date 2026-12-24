@@ -733,10 +733,12 @@ mod tests {
         });
         assert_eq!(
             BacnetPeerRegistry::request_objects(&write).unwrap(),
-            vec![avic_engineering_core::bacnet_server_contract::BacnetObjectId {
-                object_type: 1,
-                instance: 90
-            }]
+            vec![
+                avic_engineering_core::bacnet_server_contract::BacnetObjectId {
+                    object_type: 1,
+                    instance: 90
+                }
+            ]
         );
     }
 
