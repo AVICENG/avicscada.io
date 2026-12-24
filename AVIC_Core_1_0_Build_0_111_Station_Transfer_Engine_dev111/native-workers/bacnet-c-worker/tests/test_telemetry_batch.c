@@ -65,16 +65,18 @@ static void expect_quality(uint32_t flags, const char *expected)
 
 static void test_bacnet_status_flag_quality_policy(void)
 {
-    /* In_Alarm and Overridden do not invalidate the measured value. */
+    /* In_Alarm is independent of quality; overridden values are uncertain. */
     expect_quality(0u, "GOOD");
     expect_quality(1u, "GOOD");
-    expect_quality(4u, "GOOD");
-    expect_quality(5u, "GOOD");
-    /* Fault is BAD; Out_Of_Service is UNCERTAIN unless Fault is also set. */
+    expect_quality(4u, "UNCERTAIN");
+    expect_quality(5u, "UNCERTAIN");
+    /* Fault is BAD; Out_Of_Service and Overridden are UNCERTAIN. */
     expect_quality(2u, "BAD");
     expect_quality(8u, "UNCERTAIN");
     expect_quality(9u, "UNCERTAIN");
     expect_quality(10u, "BAD");
+    expect_quality(12u, "UNCERTAIN");
+    expect_quality(14u, "BAD");
 }
 
 int main(void)
