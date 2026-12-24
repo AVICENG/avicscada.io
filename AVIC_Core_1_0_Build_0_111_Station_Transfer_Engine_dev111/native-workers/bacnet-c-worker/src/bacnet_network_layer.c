@@ -133,6 +133,7 @@ size_t avic_bacnet_network_layer_purge_expired(
                 now_ms >= route->busy_until_ms) {
                 route->router_status = AVIC_BACNET_ROUTER_AVAILABLE;
                 route->busy_until_ms = 0u;
+                forget_route_discovery(layer, route->destination_network);
                 flush_pending_for_route(layer, route->destination_network);
             }
             ++index;
@@ -484,8 +485,10 @@ static avic_bacnet_network_result process_router_busy_or_available(
                 route->router_status = status;
                 route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
                     layer->now_ms + AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS : 0u;
-                if (status == AVIC_BACNET_ROUTER_AVAILABLE)
+                if (status == AVIC_BACNET_ROUTER_AVAILABLE) {
+                    forget_route_discovery(layer, route->destination_network);
                     flush_pending_for_route(layer, route->destination_network);
+                }
             }
         }
         return AVIC_BACNET_NETWORK_OK;
