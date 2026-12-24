@@ -56,6 +56,27 @@ fn digest<T: Serialize>(value: &T) -> Result<[u8; 32], BacnetClientCovStoreError
     let bytes = serde_json::to_vec(value).map_err(|_| BacnetClientCovStoreError::Corrupt)?;
     Ok(Sha256::digest(bytes).into())
 }
+fn encode_record(
+    station_id: &str,
+    sequence: u64,
+    subscriptions: &[CovDesiredSubscription],
+) -> Result<Vec<u8>, BacnetClientCovStoreError> {
+    let payload = (sequence, station_id, subscriptions);
+    let record = Record {
+        sequence,
+        station_id: station_id.to_owned(),
+        subscriptions: subscriptions.to_vec(),
+        checksum: digest(&payload)?,
+    };
+    let mut encoded = serde_json::to_vec(&record)
+        .map_err(|_| BacnetClientCovStoreError::Corrupt)?;
+    if encoded.len() > MAX_RECORD_BYTES {
+        return Err(BacnetClientCovStoreError::LimitExceeded);
+    }
+    encoded.push(b'\n');
+    Ok(encoded)
+}
+
 fn open_secure(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -284,26 +305,26 @@ impl BacnetClientCovJournalStore {
         if subscriptions.len() > 255 {
             return Err(BacnetClientCovStoreError::LimitExceeded);
         }
-        let sequence = self.sequence.checked_add(1).ok_or(BacnetClientCovStoreError::SequenceOverflow)?;
-        let payload = (sequence, self.station_id.as_str(), subscriptions);
-        let record = Record {
-            sequence,
-            station_id: self.station_id.clone(),
-            subscriptions: subscriptions.to_vec(),
-            checksum: digest(&payload)?,
-        };
-        let mut encoded = serde_json::to_vec(&record).map_err(|_| BacnetClientCovStoreError::Corrupt)?;
-        if encoded.len() > MAX_RECORD_BYTES {
-            return Err(BacnetClientCovStoreError::LimitExceeded);
-        }
-        encoded.push(b'\n');
-        let mut current = self.file.metadata().map_err(|error| ioerr("metadata_append", error))?.len();
+
+        let mut sequence = self.sequence.checked_add(1)
+            .ok_or(BacnetClientCovStoreError::SequenceOverflow)?;
+        let mut encoded = encode_record(&self.station_id, sequence, subscriptions)?;
+        let mut current = self.file.metadata()
+            .map_err(|error| ioerr("metadata_append", error))?.len();
+
         if current.saturating_add(encoded.len() as u64) > MAX_FILE_BYTES
             || self.record_count >= MAX_RECORDS
         {
             self.compact()?;
-            current = self.file.metadata().map_err(|error| ioerr("metadata_after_compact", error))?.len();
+            // Compaction renumbers the retained snapshot to sequence 1.
+            // Rebuild the pending record against the new sequence space.
+            sequence = self.sequence.checked_add(1)
+                .ok_or(BacnetClientCovStoreError::SequenceOverflow)?;
+            encoded = encode_record(&self.station_id, sequence, subscriptions)?;
+            current = self.file.metadata()
+                .map_err(|error| ioerr("metadata_after_compact", error))?.len();
         }
+
         if current.saturating_add(encoded.len() as u64) > MAX_FILE_BYTES {
             return Err(BacnetClientCovStoreError::LimitExceeded);
         }
@@ -313,7 +334,8 @@ impl BacnetClientCovJournalStore {
         self.sequence = sequence;
         self.record_count += 1;
         self.last_record = Some(encoded);
-        let committed_len = self.file.metadata().map_err(|error| ioerr("metadata_after_append", error))?.len();
+        let committed_len = self.file.metadata()
+            .map_err(|error| ioerr("metadata_after_append", error))?.len();
         if committed_len >= COMPACT_AT_BYTES || self.record_count >= COMPACT_AT_RECORDS {
             self.compact()?;
         }
@@ -349,7 +371,7 @@ impl BacnetClientCovJournalStore {
                 record.checksum = digest(&payload)?;
                 let mut encoded = serde_json::to_vec(&record)
                     .map_err(|_| BacnetClientCovStoreError::Corrupt)?;
-                encoded.push(b'\\n');
+                encoded.push(b'\n');
                 if encoded.len() > MAX_RECORD_BYTES + 1 {
                     return Err(BacnetClientCovStoreError::LimitExceeded);
                 }
@@ -502,6 +524,36 @@ mod tests {
         expected.lifetime_seconds = 300 + ((COMPACT_AT_RECORDS + 7) % 100) as u32;
         assert_eq!(recovered, vec![expected]);
         assert_eq!(store.record_count, 1);
+        drop(store);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_extension("client-cov.lock"));
+    }
+
+    #[test]
+    fn client_cov_journal_resequences_append_after_pre_append_compaction() {
+        let path = path("pre-append-compact");
+        {
+            let (mut store, recovered) =
+                BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+            assert!(recovered.is_empty());
+            store.persist(&[intent(false)]).unwrap();
+            store.persist(&[intent(true)]).unwrap();
+
+            // Exercise the pre-append safety compaction branch without
+            // writing 65k records; the two persisted records remain valid.
+            store.record_count = MAX_RECORDS;
+            let mut latest = intent(false);
+            latest.lifetime_seconds = 777;
+            store.persist(&[latest]).unwrap();
+        }
+
+        let (store, recovered) =
+            BacnetClientCovJournalStore::open(&path, "station-a").unwrap();
+        let mut expected = intent(false);
+        expected.lifetime_seconds = 777;
+        assert_eq!(recovered, vec![expected]);
+        assert_eq!(store.sequence, 2);
+        assert_eq!(store.record_count, 2);
         drop(store);
         let _ = fs::remove_file(&path);
         let _ = fs::remove_file(path.with_extension("client-cov.lock"));
