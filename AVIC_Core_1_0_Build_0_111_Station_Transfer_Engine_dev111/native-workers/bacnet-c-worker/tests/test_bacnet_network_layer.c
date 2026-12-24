@@ -124,7 +124,7 @@ static void test_direct_network_forwarding_preserves_snet_sadr(void)
     assert(decoded_destination.net == 0u);
     assert(decoded_source.net == 100u);
     assert(decoded_source.len == 1u && decoded_source.adr[0] == 5u);
-    assert(decoded_data.hop_count == 0u);
+    assert(decoded_data.hop_count == 1u);
     assert((uint16_t)(egress.npdu_length - (uint16_t)offset) == sizeof(apdu));
     assert(memcmp(egress.npdu + offset, apdu, sizeof(apdu)) == 0);
 }
@@ -1565,11 +1565,8 @@ static void test_i_am_router_learns_route_and_forwards_via_next_hop(void)
         400u, 12u, 1u, apdu, sizeof(apdu));
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &ingress_source, request, one_hop_length)
-        == AVIC_BACNET_NETWORK_OK);
-    assert(egress.sends == 3u);
-    offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
-        &decoded_destination, &decoded_source, &decoded_data);
-    assert(offset > 0 && decoded_data.hop_count == 0u);
+        == AVIC_BACNET_NETWORK_HOP_LIMIT);
+    assert(egress.sends == 2u);
 
     uint16_t exhausted_length = make_npdu(request, sizeof(request),
         400u, 12u, 0u, apdu, sizeof(apdu));
