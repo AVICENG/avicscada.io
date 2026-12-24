@@ -2538,6 +2538,43 @@ impl TransactionalEngineeringStore {
         Ok(Some((manifest.transaction_id, snapshot, meta.actor)))
     }
 
+    /// Load the canonical snapshot and its fencing generation from one
+    /// manifest read. Callers performing network-side mutations must use this
+    /// tuple so a concurrent commit cannot pair stale configuration with a
+    /// newer generation number.
+    pub fn load_current_with_station_generation(
+        &self,
+        registry: &BlockTypeRegistry,
+    ) -> Result<Option<(String, EngineeringConfigurationSnapshot, String, u64)>, EngineeringSnapshotStoreError> {
+        let Some(manifest) = self
+            .inner
+            .load_current()
+            .map_err(EngineeringSnapshotStoreError::Transaction)?
+        else {
+            return Ok(None);
+        };
+        let snapshot = decode_snapshot(&manifest, registry)?;
+        let resource = manifest
+            .resources
+            .get("metadata")
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource("metadata".into()))?;
+        let metadata: EngineeringSnapshotMetadata = serde_json::from_slice(&resource.bytes)
+            .map_err(|error| {
+                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
+            })?;
+        if metadata.schema_version != SNAPSHOT_SCHEMA_VERSION || metadata.actor.trim().is_empty() {
+            return Err(EngineeringSnapshotStoreError::CorruptSnapshot(
+                "invalid snapshot metadata".into(),
+            ));
+        }
+        Ok(Some((
+            manifest.transaction_id,
+            snapshot,
+            metadata.actor,
+            metadata.station_generation,
+        )))
+    }
+
     /// Return the monotonic Station fencing generation from the same
     /// committed manifest as the engineering snapshot.
     pub fn load_current_station_generation(
