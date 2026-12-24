@@ -177,6 +177,11 @@ pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
             "alarm.read",
             "alarm.acknowledge",
         ],
+        "bacnet_maintenance" => &[
+            "project.read",
+            "station.read",
+            "bacnet.time_sync",
+        ],
         "operator" => &[
             "project.read",
             "station.read",
