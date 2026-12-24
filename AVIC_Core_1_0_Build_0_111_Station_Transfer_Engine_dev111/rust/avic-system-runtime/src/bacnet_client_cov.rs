@@ -73,6 +73,7 @@ pub enum CovError {
     StaleFence,
     OperationSuperseded,
     InvalidErrorText,
+    ConfigurationMismatch,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Pending {
@@ -184,6 +185,49 @@ impl CovRegistry {
             request_id: id,
             operation: CovOperation::Subscribe,
             key,
+            confirmed,
+            lifetime_seconds: lifetime,
+            station_generation: generation,
+            worker_epoch: epoch,
+        })
+    }
+    /// Renew an existing active subscription without creating a second desired entry.
+    /// The confirmed-notification mode is immutable for an explicit renewal request.
+    pub fn renew(
+        &mut self,
+        key: &CovKey,
+        confirmed: bool,
+        lifetime: u32,
+        now: u64,
+        generation: u64,
+        epoch: u64,
+    ) -> Result<CovCommand, CovError> {
+        Self::validate_key(key)?;
+        if lifetime == 0 || lifetime > MAX_LIFETIME_SECONDS {
+            return Err(CovError::InvalidLifetime);
+        }
+        if self.pending.values().any(|pending| &pending.key == key) {
+            return Err(CovError::OperationPending);
+        }
+        let snapshot = self.subscriptions.get(key).cloned().ok_or(CovError::NotFound)?;
+        if snapshot.state != CovState::Active {
+            return Err(CovError::OperationPending);
+        }
+        if snapshot.confirmed != confirmed {
+            return Err(CovError::ConfigurationMismatch);
+        }
+        let id = self.begin(key, CovOperation::Renew, now, generation, epoch)?;
+        let entry = self.subscriptions.get_mut(key).ok_or(CovError::NotFound)?;
+        entry.state = CovState::PendingRenew;
+        entry.lifetime_seconds = lifetime;
+        entry.station_generation = generation;
+        entry.worker_epoch = epoch;
+        entry.last_error = None;
+        entry.failed_operation = None;
+        Ok(CovCommand {
+            request_id: id,
+            operation: CovOperation::Renew,
+            key: key.clone(),
             confirmed,
             lifetime_seconds: lifetime,
             station_generation: generation,
@@ -511,6 +555,27 @@ mod tests {
             array_index: None,
         }
     }
+    #[test]
+    fn explicit_renewal_requires_active_matching_subscription_and_ack() {
+        let mut registry = CovRegistry::default();
+        let subscribe = registry.subscribe(key(), true, 300, 1_000, 7, 3).unwrap();
+        registry.acknowledge(subscribe.request_id, 2_000, 7, 3).unwrap();
+
+        assert_eq!(
+            registry.renew(&key(), false, 600, 3_000, 7, 3),
+            Err(CovError::ConfigurationMismatch)
+        );
+        let renewal = registry.renew(&key(), true, 600, 3_000, 7, 3).unwrap();
+        assert_eq!(renewal.operation, CovOperation::Renew);
+        assert_eq!(renewal.lifetime_seconds, 600);
+        assert_eq!(registry.snapshot(&key()).unwrap().state, CovState::PendingRenew);
+        registry.acknowledge(renewal.request_id, 4_000, 7, 3).unwrap();
+        let active = registry.snapshot(&key()).unwrap();
+        assert_eq!(active.state, CovState::Active);
+        assert_eq!(active.lifetime_seconds, 600);
+        assert_eq!(active.expires_at_ms, Some(604_000));
+    }
+
     #[test]
     fn subscribe_ack_and_renewal() {
         let mut r = CovRegistry::default();
