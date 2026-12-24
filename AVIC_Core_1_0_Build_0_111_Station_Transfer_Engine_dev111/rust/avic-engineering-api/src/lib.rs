@@ -3066,20 +3066,6 @@ async fn change_bacnet_device_ids(
         .saturating_mul(15)
         .saturating_add(30);
     let task = task::spawn_blocking(move || {
-        let batch = current_discovery_batch(
-            &store,
-            &registry,
-            &project_id,
-            &application_id,
-            &station_id,
-            &driver_id,
-        )?;
-        if batch.protocol != "bacnet" {
-            return Err(ApiError::BadRequest(
-                "Change Device ID is available only for BACnet drivers",
-            ));
-        }
-
         let (_, mut snapshot, _, expected_station_generation) = store
             .load_current_with_station_generation(&registry)
             .map_err(|_| ApiError::Unavailable)?
@@ -3092,6 +3078,18 @@ async fn change_bacnet_device_ids(
                     && document.application_id == application_id
             })
             .ok_or(ApiError::NotFound)?;
+        let driver_manifest = document
+            .driver_catalog
+            .iter()
+            .find(|manifest| {
+                manifest.id == driver.manifest_id && manifest.version == driver.manifest_version
+            })
+            .ok_or(ApiError::Conflict)?;
+        if driver_manifest.protocol.0 != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Change Device ID is available only for BACnet drivers",
+            ));
+        }
         let station = document
             .stations
             .iter_mut()
