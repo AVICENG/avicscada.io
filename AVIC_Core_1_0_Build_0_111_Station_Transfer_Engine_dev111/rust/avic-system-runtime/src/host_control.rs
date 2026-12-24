@@ -5985,6 +5985,9 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
             "confirmed": command.confirmed,
             "lifetime_seconds": command.lifetime_seconds
         });
+        if let Some(increment) = command.cov_increment {
+            payload["cov_increment"] = Value::from(f64::from(increment.value()));
+        }
         if let Some(property_id) = command.key.property_identifier {
             payload["property_id"] = Value::from(property_id);
         }
@@ -6169,6 +6172,9 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
             "confirmed": command.confirmed,
             "lifetime_seconds": command.lifetime_seconds
         });
+        if let Some(increment) = command.cov_increment {
+            payload["cov_increment"] = Value::from(f64::from(increment.value()));
+        }
         if let Some(property_id) = command.key.property_identifier {
             payload["property_id"] = Value::from(property_id);
         }
