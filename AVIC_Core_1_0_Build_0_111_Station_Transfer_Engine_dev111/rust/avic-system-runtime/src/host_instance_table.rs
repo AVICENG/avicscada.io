@@ -532,7 +532,10 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state != HostInstanceState::Prepared {
+        if !matches!(
+            record.state,
+            HostInstanceState::Prepared | HostInstanceState::Stopped
+        ) {
             return Err(InstanceTableError::InvalidStateTransition);
         }
         if record.provisioned_manifest.is_none() {
@@ -647,8 +650,8 @@ impl HostInstanceTable {
     }
 
     /// Attach a Station Runtime-issued Data Plane descriptor while the
-    /// instance is still Prepared. This is a Host-owned, single-threaded
-    /// mutation: active or quarantined Workers can never have their endpoint,
+    /// instance is Prepared or durably Stopped. This is a Host-owned,
+    /// single-threaded mutation: active or quarantined Workers can never have their endpoint,
     /// peer identity, or Station Generation rewritten in place.
     pub fn attach_data_plane_provisioning(
         &mut self,
@@ -669,7 +672,10 @@ impl HostInstanceTable {
             .current
             .get_mut(&key)
             .ok_or(InstanceTableError::UnknownInstance)?;
-        if record.state != HostInstanceState::Prepared {
+        if !matches!(
+            record.state,
+            HostInstanceState::Prepared | HostInstanceState::Stopped
+        ) {
             return Err(InstanceTableError::InvalidStateTransition);
         }
         if record.data_plane_provisioned {
