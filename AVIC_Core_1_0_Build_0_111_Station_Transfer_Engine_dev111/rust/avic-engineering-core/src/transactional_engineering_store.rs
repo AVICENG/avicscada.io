@@ -4492,6 +4492,23 @@ mod tests {
             .commit("generation-1", None, &snapshot, "engineer", &registry)
             .unwrap();
 
+        // The store itself must reject a forged Writable access claim;
+        // the API's live Priority_Array probe is not the storage trust boundary.
+        let mut forged = bacnet_acceptance("generation-1");
+        forged.points[0].access = PointAccess::ReadWrite;
+        assert!(store
+            .accept_physical_input_points(
+                "forged-writable",
+                &forged,
+                "engineer",
+                &registry,
+            )
+            .is_err());
+        assert_eq!(
+            store.load_current(&registry).unwrap().unwrap().0,
+            "generation-1"
+        );
+
         let committed = store
             .accept_physical_input_points(
                 "generation-2",
