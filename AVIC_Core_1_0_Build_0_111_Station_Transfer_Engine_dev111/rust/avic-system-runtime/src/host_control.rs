@@ -6577,7 +6577,10 @@ fn run_bacnet_point_worker_command(
                 .and_then(Value::as_array);
             let changed = payload.get("changed").and_then(Value::as_array);
             let valid = payload.as_object().is_some_and(|fields| fields.len() == 2)
-                && payload.get("all_writes_acknowledged").and_then(Value::as_bool) == Some(true)
+                && payload
+                    .get("all_writes_acknowledged")
+                    .and_then(Value::as_bool)
+                    == Some(true)
                 && current.zip(targets).zip(changed).is_some_and(
                     |((current, targets), changed)| {
                         current.len() == targets.len()
