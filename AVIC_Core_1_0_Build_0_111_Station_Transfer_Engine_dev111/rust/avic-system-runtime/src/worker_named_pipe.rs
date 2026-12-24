@@ -768,7 +768,7 @@ impl WorkerNamedPipeEndpoint {
             .map(|(point_id, point)| WorkerPoint { point_id, point })
             .collect();
         let enqueue_result = if let Some((_, binding, _)) = admission.as_ref() {
-            hub.enqueue_trusted_batch(binding, items)
+            hub.enqueue_trusted_batch(binding, items, receive_timestamp_ns)
         } else {
             #[cfg(test)]
             {
