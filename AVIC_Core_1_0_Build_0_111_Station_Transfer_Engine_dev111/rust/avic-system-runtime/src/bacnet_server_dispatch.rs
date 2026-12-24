@@ -666,9 +666,9 @@ fn resolve_wpm_committed_prefix<F>(
     command_id: &str,
     successful_count: usize,
     mut replay_exists: F,
-) -> Result<usize, ()>
+) -> Option<usize>
 where
-    F: FnMut(&str, usize) -> Result<bool, ()>,
+    F: FnMut(&str, usize) -> Option<bool>,
 {
     let mut committed_prefix = 0usize;
     for prefix_count in 1..successful_count {
@@ -677,7 +677,7 @@ where
             committed_prefix = prefix_count;
         }
     }
-    Ok(committed_prefix)
+    Some(committed_prefix)
 }
 
 impl BacnetServerRuntimeDispatcher {
@@ -3297,14 +3297,14 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                                 &pending.principal,
                                 event,
                             )
-                            .map(|replay| replay.is_some())
-                            .map_err(|_| ()),
-                            None => Err(()),
+                            .ok()
+                            .map(|replay| replay.is_some()),
+                            None => None,
                         }
                     },
                 ) {
-                    Ok(prefix) => prefix,
-                    Err(()) => return abort(),
+                    Some(prefix) => prefix,
+                    None => return abort(),
                 };
 
                 // The exact current transaction begins immediately after the
@@ -4470,7 +4470,7 @@ mod wpm_replay_prefix_tests {
         let mut lookups = Vec::new();
         let prefix = resolve_wpm_committed_prefix("cmd", 6, |key, event_index| {
             lookups.push((key.to_owned(), event_index));
-            Ok(matches!(key, "cmd-partial-2" | "cmd-partial-5"))
+            Some(matches!(key, "cmd-partial-2" | "cmd-partial-5"))
         })
         .unwrap();
 
@@ -4490,7 +4490,7 @@ mod wpm_replay_prefix_tests {
     #[test]
     fn wpm_replay_prefix_returns_zero_when_no_prior_partial_exists() {
         let prefix =
-            resolve_wpm_committed_prefix("cmd", 4, |_key, _event_index| Ok(false)).unwrap();
+            resolve_wpm_committed_prefix("cmd", 4, |_key, _event_index| Some(false)).unwrap();
         assert_eq!(prefix, 0);
     }
 
@@ -4498,12 +4498,12 @@ mod wpm_replay_prefix_tests {
     fn wpm_replay_prefix_fails_closed_when_lookup_fails() {
         let result = resolve_wpm_committed_prefix("cmd", 4, |key, _event_index| {
             if key == "cmd-partial-2" {
-                Err(())
+                None
             } else {
-                Ok(false)
+                Some(false)
             }
         });
-        assert_eq!(result, Err(()));
+        assert_eq!(result, None);
     }
 
     #[test]
@@ -4511,7 +4511,7 @@ mod wpm_replay_prefix_tests {
         let mut calls = 0;
         let prefix = resolve_wpm_committed_prefix("cmd", 1, |_key, _event_index| {
             calls += 1;
-            Ok(true)
+            Some(true)
         })
         .unwrap();
         assert_eq!(prefix, 0);
