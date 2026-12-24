@@ -26,6 +26,7 @@ use avic_engineering_core::{
         BacnetSchedulePrimitiveValue,
     },
     durable_project_store::DurableProjectStoreError,
+    station_file_resource::{StationFileResource, StationFileResourceStore},
     engineering_tree_service::{EngineeringTreeReadError, EngineeringTreeReadService},
     station_model::{
         bacnet_device_instance_from_protocol_address, BacnetCalendar, BacnetCalendarOrigin,
@@ -85,6 +86,7 @@ const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
 const HISTORY_CONFIGURE_SCOPE: &str = "engineering.history.configure";
+const STATION_FILE_READ_SCOPE: &str = "engineering.station.files.read";
 const POINT_WRITE_SCOPE: &str = "point.write";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
@@ -825,7 +827,14 @@ struct AcceptDiscoveredDeviceCommand {
 }
 
 #[derive(Clone)]
+struct StationFileApiContext {
+    engineering_store: TransactionalEngineeringStore,
+    resources: StationFileResourceStore,
+}
+
+#[derive(Clone)]
 struct ApiState {
+    station_files: Option<Arc<StationFileApiContext>>,
     tree: Arc<EngineeringTreeReadService>,
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
@@ -1036,6 +1045,18 @@ pub fn router_with_transactional_store_and_supervisor_registry(
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
 ) -> Router {
+    router_with_transactional_store_and_supervisor_registry_and_station_files(
+        store, registry, runtimes, supervisors, None,
+    )
+}
+
+pub fn router_with_transactional_store_and_supervisor_registry_and_station_files(
+    store: TransactionalEngineeringStore,
+    registry: BlockTypeRegistry,
+    runtimes: RuntimeStationRegistry,
+    supervisors: SupervisorWorkerRegistry,
+    station_files: Option<StationFileResourceStore>,
+) -> Router {
     let command = DiscoveryCommandContext {
         store: store.clone(),
         registry: registry.clone(),
@@ -1046,6 +1067,7 @@ pub fn router_with_transactional_store_and_supervisor_registry(
         runtimes,
         supervisors,
         Some(Arc::new(command)),
+        station_files.map(|resources| Arc::new(StationFileApiContext { engineering_store: store, resources })),
     )
 }
 
@@ -1076,7 +1098,7 @@ pub fn router_with_runtime_and_supervisor_registries(
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
 ) -> Router {
-    router_with_runtime_and_supervisor_registries_and_discovery(tree, runtimes, supervisors, None)
+    router_with_runtime_and_supervisor_registries_and_discovery(tree, runtimes, supervisors, None, None)
 }
 
 fn router_with_runtime_and_supervisor_registries_and_discovery(
@@ -1084,8 +1106,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
     runtimes: RuntimeStationRegistry,
     supervisors: SupervisorWorkerRegistry,
     discovery: Option<Arc<DiscoveryCommandContext>>,
+    station_files: Option<Arc<StationFileApiContext>>,
 ) -> Router {
     let state = ApiState {
+        station_files,
         tree: Arc::new(tree),
         runtimes,
         supervisors,
@@ -1118,6 +1142,18 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/supervisor/workers",
             get(supervisor_workers),
         );
+
+    if state.station_files.is_some() {
+        router = router
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/files",
+                get(list_station_files),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/files/:file_id",
+                get(read_station_file),
+            );
+    }
 
     if let Some(command) = discovery {
         router = router
@@ -1211,6 +1247,115 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
     router
         .with_state(state)
         .layer(middleware::from_fn(require_authenticated_principal))
+}
+
+
+#[derive(Serialize)]
+struct StationFileListItem {
+    file_id: String,
+    file_ord: String,
+    name: String,
+    mime_type: String,
+    revision: u64,
+    read_only: bool,
+    size_bytes: usize,
+}
+
+#[derive(Serialize)]
+struct StationFileReadDto {
+    file_id: String,
+    file_ord: String,
+    name: String,
+    mime_type: String,
+    revision: u64,
+    read_only: bool,
+    content: Vec<u8>,
+}
+
+fn current_station_file_generation(
+    context: &StationFileApiContext,
+) -> Result<u64, ApiError> {
+    context
+        .engineering_store
+        .load_current_station_generation()
+        .map_err(|_| ApiError::Unavailable)?
+        .filter(|generation| *generation > 0)
+        .ok_or(ApiError::Unavailable)
+}
+
+async fn list_station_files(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, _application_id, station_id)): Path<(String, String, String)>,
+) -> Result<Json<Vec<StationFileListItem>>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&station_id)?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if !principal.scopes.contains(STATION_FILE_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    let context = state.station_files.clone().ok_or(ApiError::Unavailable)?;
+    let task = task::spawn_blocking(move || {
+        let generation = current_station_file_generation(&context)?;
+        let resources = context.resources.list(&station_id, generation)
+            .map_err(|error| match error {
+                avic_engineering_core::station_file_resource::StationFileResourceStoreError::NotFound => ApiError::NotFound,
+                avic_engineering_core::station_file_resource::StationFileResourceStoreError::StaleGeneration { .. } => ApiError::Conflict,
+                _ => ApiError::Unavailable,
+            })?;
+        Ok::<_, ApiError>(resources.into_iter().map(|resource| StationFileListItem {
+            file_id: resource.file_id,
+            file_ord: resource.file_ord,
+            name: resource.name,
+            mime_type: resource.mime_type,
+            revision: resource.revision,
+            read_only: resource.read_only,
+            size_bytes: resource.content.len(),
+        }).collect())
+    });
+    match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(result)) => result.map(Json),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn read_station_file(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, _application_id, station_id, file_id)): Path<(String, String, String, String)>,
+) -> Result<Json<StationFileReadDto>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&station_id)?;
+    validate_id(&file_id)?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    if !principal.scopes.contains(STATION_FILE_READ_SCOPE) {
+        return Err(ApiError::Forbidden);
+    }
+    let context = state.station_files.clone().ok_or(ApiError::Unavailable)?;
+    let task = task::spawn_blocking(move || {
+        let generation = current_station_file_generation(&context)?;
+        let resource: StationFileResource = context.resources.load(&station_id, &file_id, generation)
+            .map_err(|error| match error {
+                avic_engineering_core::station_file_resource::StationFileResourceStoreError::NotFound => ApiError::NotFound,
+                avic_engineering_core::station_file_resource::StationFileResourceStoreError::StaleGeneration { .. } => ApiError::Conflict,
+                _ => ApiError::Unavailable,
+            })?;
+        Ok::<_, ApiError>(StationFileReadDto {
+            file_id: resource.file_id,
+            file_ord: resource.file_ord,
+            name: resource.name,
+            mime_type: resource.mime_type,
+            revision: resource.revision,
+            read_only: resource.read_only,
+            content: resource.content,
+        })
+    });
+    match time::timeout(READ_TIMEOUT, task).await {
+        Ok(Ok(result)) => result.map(Json),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
 }
 
 async fn record_discovery_inbox(
