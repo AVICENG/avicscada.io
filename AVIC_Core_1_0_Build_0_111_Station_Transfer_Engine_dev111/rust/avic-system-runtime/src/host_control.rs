@@ -5313,28 +5313,40 @@ fn bacnet_poll_failed_point_ids(
     if rows.len() != expected_point_ids.len() {
         return Err("bacnet_poll_worker_batch_failed");
     }
+
+    // Treat the Worker response as a bijection over the Station-owned
+    // PollList. A matching row count alone is insufficient: duplicate or
+    // substituted Point IDs could otherwise leave a different Point stale.
+    let expected = expected_point_ids.iter().collect::<std::collections::BTreeSet<_>>();
+    if expected.len() != expected_point_ids.len() {
+        return Err("bacnet_poll_worker_batch_failed");
+    }
+    let mut seen = std::collections::BTreeSet::new();
     let mut comm_lost = Vec::new();
     let mut bad = Vec::new();
     for row in rows {
+        let point_id = row
+            .get("point_id")
+            .and_then(Value::as_str)
+            .filter(|id| expected.contains(id))
+            .ok_or("bacnet_poll_worker_batch_failed")?;
+        if !seen.insert(point_id) {
+            return Err("bacnet_poll_worker_batch_failed");
+        }
         let status = row
             .get("status")
             .and_then(Value::as_str)
             .ok_or("bacnet_poll_worker_batch_failed")?;
-        let target = match status {
+        match status {
             // No usable BACnet response: Niagara communication fault.
-            "read_error" => &mut comm_lost,
+            "read_error" => comm_lost.push(point_id.to_owned()),
             // A response arrived but the property/error payload is unusable.
-            "property_error" | "decode_error" => &mut bad,
-            _ => continue,
-        };
-        let point_id = row
-            .get("point_id")
-            .and_then(Value::as_str)
-            .filter(|id| expected_point_ids.iter().any(|expected| expected == id))
-            .ok_or("bacnet_poll_worker_batch_failed")?;
-        if !target.iter().any(|existing| existing == point_id) {
-            target.push(point_id.to_owned());
+            "property_error" | "decode_error" => bad.push(point_id.to_owned()),
+            _ => {}
         }
+    }
+    if seen.len() != expected.len() {
+        return Err("bacnet_poll_worker_batch_failed");
     }
     Ok((comm_lost, bad))
 }
@@ -7978,6 +7990,31 @@ mod tests {
         assert!(
             bacnet_poll_failed_point_ids(&telemetry_failure, &["ahu.sat".into()]).unwrap()
                 == (Vec::<String>::new(), Vec::<String>::new())
+        );
+        let one_point = &["ahu.sat".to_owned(), "ahu.rat".to_owned()];
+        let success_row = |point_id| {
+            serde_json::json!({
+                "point_id": point_id,
+                "status": "success",
+                "telemetry_delivery": "ingress_admitted"
+            })
+        };
+        for malformed in [
+            serde_json::json!({"items":[success_row("ahu.sat"), success_row("ahu.sat")]}),
+            serde_json::json!({"items":[success_row("ahu.sat"), success_row("foreign")]}),
+            serde_json::json!({"items":[success_row("ahu.sat")]}),
+        ] {
+            assert_eq!(
+                bacnet_poll_failed_point_ids(&malformed, one_point),
+                Err("bacnet_poll_worker_batch_failed")
+            );
+        }
+        assert_eq!(
+            bacnet_poll_failed_point_ids(
+                &serde_json::json!({"items":[success_row("ahu.sat"), success_row("ahu.rat")]}),
+                one_point
+            ),
+            Ok((Vec::new(), Vec::new()))
         );
         assert_eq!(
             bacnet_poll_failed_point_ids(
