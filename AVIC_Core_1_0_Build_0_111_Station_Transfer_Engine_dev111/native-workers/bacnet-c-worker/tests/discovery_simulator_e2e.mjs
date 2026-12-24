@@ -214,6 +214,43 @@ try {
   response = await request("start", {}, 3);
   if (response.kind !== "status") throw new Error("Worker failed to start BACnet/IP datalink: " + response.kind);
 
+  // Device Manager commands are privileged mutations. Exercise their complete
+  // input allowlists and fail-closed validation before Discovery has populated
+  // any remote device entries; these cases must not emit a BACnet APDU.
+  async function expectWorkerError(kind, payload, expectedCode, label) {
+    const result = await request(kind, payload, nextWorkerSequence);
+    if (!result.kind.endsWith("_error")
+        || result.payload?.code !== expectedCode) {
+      throw new Error("Device Manager accepted invalid " + label + ": "
+        + JSON.stringify(result));
+    }
+  }
+
+  await expectWorkerError("time_synchronize",
+    { mode: "local", scope: "local_network_ports", extra: true },
+    "INVALID_TIME_SYNCHRONIZATION", "TimeSynchronization extra field");
+  await expectWorkerError("time_synchronize",
+    { mode: "device", scope: "local_network_ports" },
+    "INVALID_TIME_SYNCHRONIZATION", "TimeSynchronization mode");
+  await expectWorkerError("time_synchronize",
+    { mode: "utc", scope: "all_networks" },
+    "INVALID_TIME_SYNCHRONIZATION", "TimeSynchronization scope");
+
+  await expectWorkerError("change_device_ids",
+    { current_device_instances: [], new_device_instances: [], timeout_ms: 5000 },
+    "INVALID_CHANGE_DEVICE_ID_BATCH", "empty Change Device ID batch");
+  await expectWorkerError("change_device_ids",
+    { current_device_instances: [123], new_device_instances: [123], timeout_ms: 5000 },
+    "UNCHANGED_DEVICE_INSTANCE", "unchanged Device Instance");
+  await expectWorkerError("change_device_ids",
+    { current_device_instances: [4194303], new_device_instances: [123], timeout_ms: 5000 },
+    "LOCAL_DEVICE_ID_CHANGE_FORBIDDEN", "local Worker Device Instance");
+  await expectWorkerError("change_device_ids",
+    { current_device_instances: [123], new_device_instances: [124], timeout_ms: 4999 },
+    "INVALID_CHANGE_DEVICE_IDS", "non-Niagara Change Device ID timeout");
+  console.log("Niagara Device Manager command validation: PASS "
+    + "(TimeSynchronization allowlist/mode/scope and Change Device ID batch/local-ID/timeout gates)");
+
   response = await request("discover", {
     low_device_instance: 123,
     high_device_instance: 123,
