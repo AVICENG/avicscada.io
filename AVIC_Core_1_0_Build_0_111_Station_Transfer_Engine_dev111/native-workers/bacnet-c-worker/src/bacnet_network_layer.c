@@ -529,6 +529,7 @@ static void set_router_status(
         !router_address_matches(route, router_network, source))
         return;
     route->router_status = status;
+    route->last_update_ms = layer->now_ms;
     route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
         layer->now_ms + AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS : 0u;
     if (status == AVIC_BACNET_ROUTER_AVAILABLE) {
@@ -552,6 +553,7 @@ static avic_bacnet_network_result process_router_busy_or_available(
             if (!router_address_matches(route, router_network, source))
                 continue;
             route->router_status = status;
+            route->last_update_ms = layer->now_ms;
             route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
                 layer->now_ms + AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS : 0u;
             if (status == AVIC_BACNET_ROUTER_AVAILABLE) {
