@@ -2618,6 +2618,42 @@ type ModbusBindingKey = (u64, u64, u64);
 type BacnetBindingKey = (u64, u64, u64, u64, u64);
 type ParsedBinding<K> = (String, Value, K);
 
+fn parse_signed_bacnet_network_ports(
+    value: &Value,
+) -> Result<Vec<avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>, ArtifactResolveError> {
+    use avic_engineering_core::bacnet_port_contract::{
+        dispatch_bacnet_network, BacnetNetworkPort, BacnetPortTransport,
+    };
+    let ports: Vec<BacnetNetworkPort> = serde_json::from_value(value.clone())
+        .map_err(|_| ArtifactResolveError::InvalidPointBindings(
+            "invalid_bacnet_network_ports",
+        ))?;
+    if ports.is_empty() || ports.len() > 255 {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_bacnet_network_port_count",
+        ));
+    }
+    let network = dispatch_bacnet_network(&ports).map_err(|_| {
+        ArtifactResolveError::InvalidPointBindings("invalid_bacnet_network_ports")
+    })?;
+    let ip_count = network
+        .ports
+        .iter()
+        .filter(|port| port.transport == BacnetPortTransport::Ip)
+        .count();
+    let mstp_count = network
+        .ports
+        .iter()
+        .filter(|port| port.transport == BacnetPortTransport::Mstp)
+        .count();
+    if ip_count != 1 || mstp_count + 1 != network.ports.len() || mstp_count > 254 {
+        return Err(ArtifactResolveError::InvalidPointBindings(
+            "invalid_bacnet_network_topology",
+        ));
+    }
+    Ok(network.ports)
+}
+
 fn parse_signed_serial_config(value: &Value) -> Result<Value, ArtifactResolveError> {
     let object = object_with_exact_keys(
         value,
@@ -2802,7 +2838,7 @@ pub fn parse_and_validate_station_manifest_v1(
             "source_id",
             "point_bindings",
         ],
-        &["serial_config", "fbd_input_bindings"],
+        &["serial_config", "fbd_input_bindings", "bacnet_network_ports"],
     )?;
 
     if required_u64(root, "manifest_version")? != STATION_MANIFEST_VERSION {
@@ -2865,6 +2901,18 @@ pub fn parse_and_validate_station_manifest_v1(
             ));
         }
         _ => None,
+    };
+    let bacnet_port_dispatches = match protocol {
+        DriverProtocol::BacnetIp => match root.get("bacnet_network_ports") {
+            Some(ports) => parse_signed_bacnet_network_ports(ports)?,
+            None => Vec::new(),
+        },
+        _ if root.contains_key("bacnet_network_ports") => {
+            return Err(ArtifactResolveError::InvalidPointBindings(
+                "bacnet_network_ports_only_valid_for_bacnet_ip",
+            ));
+        }
+        _ => Vec::new(),
     };
 
     let bindings = root
@@ -2967,6 +3015,7 @@ pub fn parse_and_validate_station_manifest_v1(
         point_ids,
         point_bindings: Value::Array(normalized_bindings),
         fbd_input_bindings,
+        bacnet_port_dispatches,
         serial_config,
     })
 }
