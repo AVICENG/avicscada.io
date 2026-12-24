@@ -331,11 +331,14 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
         (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 1u);
     assert(layer.discovery_count == 0u);
-    assert(avic_bacnet_network_layer_send(
-        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
-    assert(ip.sends == 3u && mstp.sends == 2u);
+    /* Both original APDUs are replayed when the route is learned. */
+    assert(layer.pending_count == 0u);
+    assert(ip.sends == 4u && mstp.sends == 2u);
     assert(ip.destination.mac_len == 1u &&
         ip.destination.mac[0] == router_source.mac[0]);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(ip.sends == 5u && mstp.sends == 2u);
 
     /* A separate unanswered DNET is retried, then its lookup state expires. */
     destination.net = 301u;
