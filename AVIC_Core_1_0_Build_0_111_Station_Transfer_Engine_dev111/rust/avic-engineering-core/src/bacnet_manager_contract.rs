@@ -326,7 +326,8 @@ pub const BACNET_MANAGER_CATALOG: &[BacnetManagerDescriptor] = &[
 ];
 
 /// A manager command routed through one selected BACnet Network port.
-/// Manager identity remains transport-independent; only the C backend changes.
+/// Manager identity and C worker remain shared; the selected port determines
+/// which link-layer profile the worker uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BacnetManagerPortDispatch {
     pub manager: BacnetManagerId,
@@ -347,7 +348,7 @@ pub enum BacnetManagerDispatchError {
 }
 
 /// Resolve a Niagara-registered manager operation against a Network port.
-/// This validates manager ownership first, then resolves the transport worker.
+/// This validates manager ownership first, then resolves the shared BACnet worker.
 pub fn resolve_manager_port_dispatch(
     manager: BacnetManagerId,
     owner: BacnetManagerOwner,
@@ -380,7 +381,7 @@ pub fn manager_descriptors_for(owner: BacnetManagerOwner) -> Vec<&'static Bacnet
         .collect()
 }
 
-/// Existing C BACnet/IP Worker v1 IPC command kind for a supported manager operation.
+/// Existing BACnet C Worker v1 IPC command kind for a supported manager operation.
 /// The Supervisor owns framing and lifecycle; this is only the worker command name.
 pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Option<&'static str> {
     match job_for_operation(operation)? {
@@ -2536,7 +2537,7 @@ mod tests {
         assert_eq!(dispatch.port.port_id, "mstp/level-1");
         assert_eq!(
             dispatch.port.backend,
-            crate::bacnet_port_contract::BacnetPortWorkerBackend::BacnetMstpCWorker
+            crate::bacnet_port_contract::BacnetPortWorkerBackend::BacnetCWorker
         );
         assert_eq!(dispatch.worker_ipc_kind, Some("discover"));
         assert_eq!(dispatch.manager, BacnetManagerId::Device);
