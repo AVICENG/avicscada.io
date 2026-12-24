@@ -1787,7 +1787,11 @@ impl StagedStartDriverInstance {
                                 })
                                 .map(|result| match result {
                                     Ok((dispatched, acknowledged, failed)) => serde_json::json!({
-                                        "state": "reconciled",
+                                        "state": if failed == 0 && dispatched == acknowledged {
+                                            "reconciled"
+                                        } else {
+                                            "degraded"
+                                        },
                                         "dispatched": dispatched,
                                         "acknowledged": acknowledged,
                                         "failed": failed
