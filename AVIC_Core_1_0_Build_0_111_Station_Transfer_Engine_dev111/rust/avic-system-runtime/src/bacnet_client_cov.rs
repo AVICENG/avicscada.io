@@ -635,8 +635,8 @@ mod tests {
         let s = r.snapshot(&key()).unwrap();
         assert_eq!(s.expires_at_ms, Some(602_000));
         assert_eq!(s.renew_at_ms, Some(482_000));
-        assert!(r.tick(481_999, 7, 3).is_empty());
-        assert_eq!(r.tick(482_000, 7, 3)[0].operation, CovOperation::Renew);
+        assert!(r.tick("driver-1", 481_999, 7, 3).is_empty());
+        assert_eq!(r.tick("driver-1", 482_000, 7, 3)[0].operation, CovOperation::Renew);
     }
     #[test]
     fn unsubscribe_waits_for_ack() {
@@ -757,7 +757,7 @@ mod tests {
         let mut r = CovRegistry::default();
         let first = r.subscribe(key(), true, 100, 0, 7, 3).unwrap();
         r.acknowledge(first.request_id, "driver-1", 1, 7, 3).unwrap();
-        let renew = r.tick(80_001, 7, 3).pop().unwrap();
+        let renew = r.tick("driver-1", 80_001, 7, 3).pop().unwrap();
         r.fail(renew.request_id, "driver-1", "remote_error", 7, 3).unwrap();
         let retry = r.retry_failed(&key(), 80_010, 7, 3).unwrap();
         assert_eq!(retry.operation, CovOperation::Renew);
@@ -877,7 +877,7 @@ mod tests {
     fn timeout_becomes_failed_and_property_reference_is_validated() {
         let mut r = CovRegistry::default();
         let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
-        r.tick(REQUEST_TIMEOUT_MS, 7, 3);
+        r.tick("driver-1", REQUEST_TIMEOUT_MS, 7, 3);
         assert_eq!(r.snapshot(&key()).unwrap().state, CovState::Failed);
         let mut bad = key();
         bad.array_index = Some(0);
@@ -913,7 +913,7 @@ mod tests {
         snapshot.station_generation = 8;
         snapshot.worker_epoch = 4;
 
-        r.tick(REQUEST_TIMEOUT_MS, 8, 4);
+        r.tick("driver-1", REQUEST_TIMEOUT_MS, 8, 4);
 
         assert!(!r.pending.contains_key(&command.request_id));
         let snapshot = r.snapshot(&key()).unwrap();
