@@ -93,9 +93,10 @@ pub struct HostControlClientSlot {
 impl HostControlClientSlot {
     /// Install the sole Host Owner client once startup has completed.
     pub fn attach(&self, client: HostControlClient) -> io::Result<()> {
-        let mut slot = self.client.write().map_err(|_| {
-            io::Error::other("Host Control client slot poisoned")
-        })?;
+        let mut slot = self
+            .client
+            .write()
+            .map_err(|_| io::Error::other("Host Control client slot poisoned"))?;
         if slot.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -109,7 +110,6 @@ impl HostControlClientSlot {
     pub(crate) fn client(&self) -> Option<HostControlClient> {
         self.client.read().ok()?.clone()
     }
-
 }
 
 /// One accepted Host request whose result can be awaited by a non-owner thread.
