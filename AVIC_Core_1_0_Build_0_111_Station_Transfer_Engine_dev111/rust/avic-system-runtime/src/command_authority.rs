@@ -145,6 +145,7 @@ struct Record {
     checksum: String,
 }
 pub struct CommandAuthorityStore {
+    #[cfg(unix)]
     path: PathBuf,
     station: String,
     file: File,
@@ -301,6 +302,7 @@ impl CommandAuthorityStore {
                 .map_err(ioerr)?
         }
         let mut s = Self {
+            #[cfg(unix)]
             path,
             station: station.clone(),
             file,
@@ -1777,7 +1779,6 @@ mod tests {
         let d = tempdir().unwrap();
         let p = d.path().join("expired-rollback.wal");
         let mut store = CommandAuthorityStore::open(&p, "s1", 2).unwrap();
-        let epoch = store.fencing_epoch();
         let mut store = CommandAuthorityStore::open(&p, "s1", 2).unwrap();
         let epoch = store.fencing_epoch();
         let previous = PointCommandOwner {
