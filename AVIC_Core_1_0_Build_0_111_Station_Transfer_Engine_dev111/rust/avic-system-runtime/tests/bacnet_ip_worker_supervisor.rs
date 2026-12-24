@@ -1180,58 +1180,6 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
         "Station must enqueue the next COV revision after committing the preflight baseline"
     );
 
-    fn send_confirmed(
-        client: &UdpSocket,
-        target: SocketAddr,
-        invoke_id: u8,
-        service_choice: u8,
-        service_request: &[u8],
-    ) -> Vec<u8> {
-        let apdu_length = 4 + service_request.len();
-        let frame_length = 6 + apdu_length;
-        let mut frame = vec![0u8; frame_length];
-        frame[0] = 0x81;
-        frame[1] = 0x0a;
-        frame[2..4].copy_from_slice(&(frame_length as u16).to_be_bytes());
-        frame[4] = 0x01;
-        frame[5] = 0x04;
-        frame[6] = 0x00;
-        frame[7] = 0x05;
-        frame[8] = invoke_id;
-        frame[9] = service_choice;
-        frame[10..].copy_from_slice(service_request);
-        client.send_to(&frame, target).unwrap();
-        let mut response = [0u8; 2048];
-        let (length, source) = client.recv_from(&mut response).unwrap();
-        assert_eq!(source, target, "response must come from the BACnet Worker");
-        assert_eq!(&response[0..2], &[0x81, 0x0a]);
-        assert_eq!(
-            u16::from_be_bytes([response[2], response[3]]) as usize,
-            length
-        );
-        assert_eq!(response[4], 0x01);
-        response[6..length].to_vec()
-    }
-
-    fn read_present_value(client: &UdpSocket, target: SocketAddr, invoke_id: u8) -> f32 {
-        let object_id = (1u32 << 22) | 90u32; // Analog Output, instance 90.
-        let mut request = vec![0x0c];
-        request.extend_from_slice(&object_id.to_be_bytes());
-        request.extend_from_slice(&[0x19, 85]); // Present_Value.
-        let response = send_confirmed(client, target, invoke_id, 12, &request);
-        assert_eq!(
-            response[0], 0x30,
-            "ReadProperty must return ComplexACK; response APDU={response:02x?}"
-        );
-        assert_eq!(response[1], invoke_id);
-        assert_eq!(response[2], 12);
-        let offset = response
-            .windows(5)
-            .position(|window| window[0] == 0x44)
-            .expect("ReadProperty response must contain application REAL");
-        f32::from_be_bytes(response[offset + 1..offset + 5].try_into().unwrap())
-    }
-
     let mut server_device = BacnetServerDevice {
         device_instance: 1234,
         object_name: "AVIC BACnet Server".into(),
@@ -1649,7 +1597,7 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
     }
 
     let mut packet = [0u8; 2048];
-    let (packet_len, worker_addr) = match receiver.recv_from(&mut packet) {
+    let (packet_len, _worker_addr) = match receiver.recv_from(&mut packet) {
         Ok(value) => value,
         Err(error) => panic!(
             "actual C Worker must send confirmed COV Notification over BACnet/IP UDP; dispatched_cov_rpcs={}; worker_status={:?}; receive_error={error:?}",
@@ -1676,12 +1624,11 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
     assert_eq!(packet[5] & 0x03, 0, "reserved NPDU control bits");
     let apdu_offset = 6;
     assert_eq!(packet[apdu_offset] & 0xf0, 0x00, "Confirmed Request APDU");
-    let invoke_id = packet[apdu_offset + 2];
-    let service_choice = packet[apdu_offset + 3];
     assert_eq!(
-        service_choice, 1,
+        packet[apdu_offset + 3], 1,
         "Confirmed COV Notification service choice"
     );
+    assert_eq!(dispatched.load(Ordering::Acquire), 1, "Worker must have claimed exactly one Station COV lease before UDP send");
 
     // The peer has received the confirmed COV datagram, but no SimpleACK
     // reaches the Worker and no Station settlement RPC can be sent.
