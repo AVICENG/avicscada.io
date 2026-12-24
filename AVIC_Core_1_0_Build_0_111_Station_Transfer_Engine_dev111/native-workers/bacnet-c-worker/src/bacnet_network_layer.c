@@ -464,7 +464,8 @@ static void set_router_status(
     }
     if (route == NULL && learn_if_missing != 0 &&
         (status == AVIC_BACNET_ROUTER_BUSY ||
-         status == AVIC_BACNET_ROUTER_AVAILABLE)) {
+         status == AVIC_BACNET_ROUTER_AVAILABLE ||
+         status == AVIC_BACNET_ROUTER_NOT_CONNECTED)) {
         /* add_route normally flushes queued traffic after learning. A Busy
          * advertisement must first install the route as Busy; Available is
          * flushed below after the status update. */
@@ -1067,6 +1068,20 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                     route_status != AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
                     return route_status;
             }
+            return AVIC_BACNET_NETWORK_OK;
+        }
+        if (npdu_data.network_message_type ==
+                NETWORK_MESSAGE_I_COULD_BE_ROUTER_TO_NETWORK) {
+            if (payload_length != 2u)
+                return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            uint16_t destination_network = (uint16_t)(
+                ((uint16_t)npdu[apdu_offset] << 8) |
+                npdu[apdu_offset + 1u]);
+            if (destination_network == 0u ||
+                destination_network == BACNET_BROADCAST_NETWORK)
+                return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            set_router_status(layer, destination_network, ingress_network,
+                source, AVIC_BACNET_ROUTER_NOT_CONNECTED, 1);
             return AVIC_BACNET_NETWORK_OK;
         }
         if (npdu_data.network_message_type ==
