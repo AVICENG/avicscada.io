@@ -821,10 +821,8 @@ fn run_dispatcher_with_watchdog<F>(
     let mut lease_renewals: BTreeMap<String, (u64, Instant)> = BTreeMap::new();
     // COV TSM requests survive dispatcher cycles but never cross a Station
     // session boundary; a fresh session replays durable desired intent instead.
-    let mut pending_cov: BTreeMap<
-        String,
-        Vec<crate::host_control::PendingBacnetClientCovStatus>,
-    > = BTreeMap::new();
+    let mut pending_cov: BTreeMap<String, Vec<crate::host_control::PendingBacnetClientCovStatus>> =
+        BTreeMap::new();
     let mut cov_initialized_sessions: BTreeSet<String> = BTreeSet::new();
 
     'dispatcher: loop {
@@ -971,10 +969,14 @@ fn run_dispatcher_with_watchdog<F>(
         if let Some(deps) = provisioning_deps.as_ref() {
             let active_sessions = instance_table.active_runtime_sessions();
             pending_cov.retain(|session_id, _| {
-                active_sessions.iter().any(|session| &session.session_id == session_id)
+                active_sessions
+                    .iter()
+                    .any(|session| &session.session_id == session_id)
             });
             cov_initialized_sessions.retain(|session_id| {
-                active_sessions.iter().any(|session| &session.session_id == session_id)
+                active_sessions
+                    .iter()
+                    .any(|session| &session.session_id == session_id)
             });
             for session in active_sessions {
                 let restore_session_intent =
