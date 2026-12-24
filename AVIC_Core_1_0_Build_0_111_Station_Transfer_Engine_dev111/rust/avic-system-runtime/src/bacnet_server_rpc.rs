@@ -209,16 +209,16 @@ impl BacnetServerRpcRequest {
         if !valid_uuid(&self.rpc_id) {
             return Err(BacnetServerRpcError::InvalidRpcId);
         }
-        let valid_source = match self.transport {
-            BacnetServerRpcTransport::BacnetIp => {
-                self.source.len() <= BACNET_SERVER_RPC_MAX_SOURCE_BYTES
-                    && self.source_port != 0
-                    && self.source.parse::<std::net::IpAddr>().is_ok()
-            }
-            BacnetServerRpcTransport::BacnetMstp => {
-                self.source_port == 0 && valid_mstp_source(&self.source)
-            }
-        };
+        let valid_source = self.source.len() <= BACNET_SERVER_RPC_MAX_SOURCE_BYTES
+            && match self.transport {
+                BacnetServerRpcTransport::BacnetIp => {
+                    self.source_port != 0
+                        && self.source.parse::<std::net::IpAddr>().is_ok()
+                }
+                BacnetServerRpcTransport::BacnetMstp => {
+                    self.source_port == 0 && valid_mstp_source(&self.source)
+                }
+            };
         if !valid_source {
             return Err(BacnetServerRpcError::InvalidTransportSource);
         }
