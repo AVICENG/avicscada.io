@@ -9,8 +9,6 @@
 use crate::bacnet_device_handler_store::{
     BacnetDeviceHandlerJournalStore, BacnetDeviceHandlerStoreError,
 };
-#[cfg(test)]
-use crate::bacnet_server_rpc::BacnetServerRpcTransport;
 use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode;
 use avic_engineering_core::bacnet_server_calendar::{
@@ -4178,7 +4176,7 @@ fn stable_bacnet_write_command_id_survives_worker_epoch_change_only_within_retry
         schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
         rpc_id: "rpc-first".to_owned(),
         invoke_id: 7,
-        transport: BacnetServerRpcTransport::BacnetIp,
+        transport: crate::bacnet_server_rpc::BacnetServerRpcTransport::BacnetIp,
         source: "192.0.2.44".to_owned(),
         source_port: 47808,
         station_generation: 9,
@@ -4226,7 +4224,6 @@ fn stable_bacnet_write_command_id_survives_worker_epoch_change_only_within_retry
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bacnet_server_rpc::BacnetServerRpcTransport;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
 
     #[test]
@@ -4777,7 +4774,7 @@ mod tests {
             schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
             rpc_id: "9f3c6b7a-8d21-4a56-b789-1234567890ab".to_owned(),
             invoke_id: 7,
-            transport: BacnetServerRpcTransport::BacnetIp,
+            transport: crate::bacnet_server_rpc::BacnetServerRpcTransport::BacnetIp,
             source: "192.0.2.10".to_owned(),
             source_port: 47_808,
             station_generation: 13,
@@ -5246,7 +5243,6 @@ mod tests {
 #[cfg(test)]
 mod host_write_readback_tests {
     use super::*;
-    use crate::bacnet_server_rpc::BacnetServerRpcTransport;
     use avic_engineering_core::bacnet_server_contract::{
         BacnetExportObject, BacnetExportObjectType, BacnetPointBinding, BacnetPriority,
         BacnetSegmentationSupport, BacnetServerAuxObjectTable, BacnetServerExportFolderTable,
@@ -5454,7 +5450,7 @@ mod host_write_readback_tests {
             schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
             rpc_id: "stale-host-write".to_owned(),
             invoke_id: 7,
-            transport: BacnetServerRpcTransport::BacnetIp,
+            transport: crate::bacnet_server_rpc::BacnetServerRpcTransport::BacnetIp,
             source: "192.0.2.10".to_owned(),
             source_port: 47808,
             station_generation: 9,
