@@ -27,6 +27,7 @@
 #include "bacnet/ihave.h"
 #include "bacnet/whohas.h"
 #include "value_codec.h"
+#include "bacnet_status_flags.h"
 #include "bacnet_rpm_plan.h"
 
 extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
@@ -3573,6 +3574,9 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         json_t *typed = NULL;
         json_t *row = NULL;
         const char *status = "success";
+        const char *status_flags_status = "not_attempted";
+        uint32_t status_flags = 0u;
+        int status_flags_valid = 0;
         int delivery = 0;
         unsigned raw_length = 0u;
 
@@ -3606,10 +3610,25 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
         }
 
         if (typed) {
-            delivery = avic_bacnet_telemetry_publish_read(w->telemetry,
-                (uint32_t)device_value, (uint32_t)type, (uint32_t)instance,
-                (uint32_t)property, (uint32_t)array_index, typed, 0u);
-            if (delivery < 0) status = "telemetry_error";
+            json_t *status_value = read_object_property(poll_entry,
+                (uint32_t)type, (uint32_t)instance, PROP_STATUS_FLAGS,
+                BACNET_ARRAY_ALL, (unsigned)timeout_value);
+            if (status_value) {
+                status_flags_valid =
+                    avic_bacnet_status_flags_decode(status_value, &status_flags);
+                json_decref(status_value);
+            }
+            status_flags_status = status_flags_valid ? "success" : "read_error";
+            if (!status_flags_valid) {
+                /* Do not publish a fresh GOOD sample when the standard
+                 * Status_Flags property could not be established. */
+                status = "status_flags_error";
+            } else {
+                delivery = avic_bacnet_telemetry_publish_read(w->telemetry,
+                    (uint32_t)device_value, (uint32_t)type, (uint32_t)instance,
+                    (uint32_t)property, (uint32_t)array_index, typed, status_flags);
+                if (delivery < 0) status = "telemetry_error";
+            }
         }
 
         row = json_pack("{s:s,s:s,s:i,s:I,s:i,s:I,s:s,s:i}",
@@ -3622,6 +3641,17 @@ static json_t *do_poll_batch(worker_t *w, json_t *payload, const char **kind)
             "telemetry_delivery", delivery == 1 ? "ingress_admitted" :
                 (delivery == 2 ? "disabled" : "unmapped"),
             "application_data_length", (int)raw_length);
+        if (row && json_object_set_new(row, "status_flags_status",
+                json_string(status_flags_status)) != 0) {
+            json_decref(row);
+            row = NULL;
+        }
+        if (row && status_flags_valid &&
+            json_object_set_new(row, "status_flags",
+                json_integer((json_int_t)status_flags)) != 0) {
+            json_decref(row);
+            row = NULL;
+        }
         if (row && typed && json_object_set(row, "typed_value", typed) != 0) {
             json_decref(row);
             row = NULL;
