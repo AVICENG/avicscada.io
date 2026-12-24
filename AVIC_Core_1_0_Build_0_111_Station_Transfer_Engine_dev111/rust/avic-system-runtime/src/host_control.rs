@@ -4932,7 +4932,12 @@ pub(crate) fn dispatch_bacnet_poll_list(
         return Err("bacnet_poll_driver_protocol_mismatch");
     }
     let worker_id = table
-        .get(&installation_id, &project_id, &station_id, &driver_instance_id)
+        .get(
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_instance_id,
+        )
         .map(|record| record.prepared.spec.id.clone())
         .filter(|worker_id| !worker_id.trim().is_empty())
         .ok_or("bacnet_poll_target_not_active")?;
@@ -5145,8 +5150,7 @@ fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'
     }
     if rows.iter().any(|row| {
         row.get("status").and_then(Value::as_str) != Some("success")
-            || row.get("telemetry_delivery").and_then(Value::as_str)
-                != Some("ingress_admitted")
+            || row.get("telemetry_delivery").and_then(Value::as_str) != Some("ingress_admitted")
     }) {
         return Some("bacnet_poll_telemetry_ingress_not_admitted");
     }
@@ -7598,19 +7602,20 @@ mod tests {
             bacnet_poll_failed_point_ids(
                 &point_failures,
                 &["ahu.sat".into(), "ahu.rat".into(), "ahu.dat".into()]
-            ).unwrap(),
-            (
-                vec!["ahu.sat".to_owned()],
-                vec!["ahu.dat".to_owned()]
             )
+            .unwrap(),
+            (vec!["ahu.sat".to_owned()], vec!["ahu.dat".to_owned()])
         );
         let telemetry_failure = serde_json::json!({
             "items": [
                 {"point_id":"ahu.sat","status":"telemetry_error","telemetry_delivery":"disabled"}
             ]
         });
-        assert!(bacnet_poll_failed_point_ids(&telemetry_failure, &["ahu.sat".into()])
-            .unwrap().is_empty());
+        assert!(
+            bacnet_poll_failed_point_ids(&telemetry_failure, &["ahu.sat".into()])
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             bacnet_poll_failed_point_ids(
                 &serde_json::json!({"items":[{"point_id":"foreign","status":"read_error"}]}),
