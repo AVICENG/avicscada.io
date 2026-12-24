@@ -129,6 +129,30 @@ static void test_direct_network_forwarding_preserves_snet_sadr(void)
     assert(memcmp(egress.npdu + offset, apdu, sizeof(apdu)) == 0);
 }
 
+static void test_direct_network_packet_is_not_reflected_to_ingress(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t capture;
+    BACNET_ADDRESS source;
+    uint8_t packet[32];
+    const uint8_t apdu[] = { 0x10u };
+    memset(&capture, 0, sizeof(capture));
+    memset(&source, 0, sizeof(source));
+    source.mac_len = 1u;
+    source.mac[0] = 5u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    uint16_t length = make_npdu(packet, sizeof(packet),
+        100u, 9u, 4u, apdu, sizeof(apdu));
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &source, packet, length)
+        == AVIC_BACNET_NETWORK_NO_ROUTE);
+    assert(capture.sends == 0u);
+}
+
 static void test_global_broadcast_fans_out_and_decrements_hop_count(void)
 {
     avic_bacnet_network_layer layer;
@@ -818,6 +842,7 @@ static void test_routed_local_delivery_keeps_previous_hop_mac(void)
 int main(void)
 {
     test_direct_network_forwarding_preserves_snet_sadr();
+    test_direct_network_packet_is_not_reflected_to_ingress();
     test_global_broadcast_fans_out_and_decrements_hop_count();
     test_global_broadcast_hop_one_is_forwarded_with_zero();
     test_local_apdu_is_delivered_with_ingress_network();
