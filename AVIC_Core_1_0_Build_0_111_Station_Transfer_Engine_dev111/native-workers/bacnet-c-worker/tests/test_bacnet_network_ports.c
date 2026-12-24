@@ -1,0 +1,92 @@
+#include "bacnet_network_ports.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+static void test_one_shared_network_keeps_ip_and_mstp_ports_separate(void)
+{
+    avic_bacnet_network_ports ports;
+    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/uplink", 100,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/floor-1", 200,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(ports.count == 2u);
+    assert(avic_bacnet_network_ports_enabled_count(&ports) == 2u);
+    assert(avic_bacnet_network_ports_by_network(&ports, 100)->transport ==
+        AVIC_BACNET_PORT_IP);
+    assert(avic_bacnet_network_ports_by_id(&ports, "mstp/floor-1")->serial_handle ==
+        (intptr_t)198);
+}
+
+static void test_duplicate_network_id_and_serial_are_rejected(void)
+{
+    avic_bacnet_network_ports ports;
+    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/a", 10,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/a", 11,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)199, 1u) ==
+        AVIC_BACNET_PORTS_DUPLICATE_ID);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/b", 10,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)199, 1u) ==
+        AVIC_BACNET_PORTS_DUPLICATE_NETWORK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/c", 12,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) ==
+        AVIC_BACNET_PORTS_DUPLICATE_SERIAL_HANDLE);
+}
+
+static void test_transport_handle_contract_is_fail_closed(void)
+{
+    avic_bacnet_network_ports ports;
+    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/no-fd", 1,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)-1, 1u) ==
+        AVIC_BACNET_PORTS_MISSING_SERIAL_HANDLE);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/with-fd", 2,
+        AVIC_BACNET_PORT_IP, (intptr_t)198, 1u) ==
+        AVIC_BACNET_PORTS_UNEXPECTED_SERIAL_HANDLE);
+    assert(avic_bacnet_network_ports_add(&ports, "bad id", 3,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) ==
+        AVIC_BACNET_PORTS_INVALID_ARGUMENT);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/reserved", 65535,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) ==
+        AVIC_BACNET_PORTS_INVALID_NETWORK_NUMBER);
+}
+
+static void test_disabled_port_is_retained_but_not_scheduled(void)
+{
+    avic_bacnet_network_ports ports;
+    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/disabled", 10,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 0u) == AVIC_BACNET_PORTS_OK);
+    assert(ports.count == 1u);
+    assert(avic_bacnet_network_ports_enabled_count(&ports) == 0u);
+    assert(avic_bacnet_network_ports_at(&ports, 1u) == NULL);
+}
+
+static void test_capacity_is_bounded(void)
+{
+    avic_bacnet_network_ports ports;
+    char id[32];
+    avic_bacnet_network_ports_init(&ports);
+    for (unsigned i = 0u; i < AVIC_BACNET_MAX_NETWORK_PORTS; ++i) {
+        (void)snprintf(id, sizeof(id), "ip/port-%u", i);
+        assert(avic_bacnet_network_ports_add(&ports, id, (uint16_t)i,
+            AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
+    }
+    assert(avic_bacnet_network_ports_add(&ports, "ip/overflow", 1000,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_CAPACITY);
+}
+
+int main(void)
+{
+    test_one_shared_network_keeps_ip_and_mstp_ports_separate();
+    test_duplicate_network_id_and_serial_are_rejected();
+    test_transport_handle_contract_is_fail_closed();
+    test_disabled_port_is_retained_but_not_scheduled();
+    test_capacity_is_bounded();
+    puts("BACnet Network port registry tests passed");
+    return 0;
+}
