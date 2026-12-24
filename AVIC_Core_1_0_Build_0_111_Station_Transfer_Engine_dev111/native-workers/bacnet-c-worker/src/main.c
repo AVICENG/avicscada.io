@@ -5724,6 +5724,17 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
             array_json ? (BACNET_ARRAY_INDEX)array_value : BACNET_ARRAY_ALL;
     }
 
+    /*
+     * Establish the monotonic deadline before sending the APDU. If the clock
+     * is unavailable, do not create a remote subscription that cannot be
+     * timed out or retained for a retryable status lookup.
+     */
+    if (!monotonic_milliseconds(&start_ms)) {
+        *kind = "cov_subscription_error";
+        return error_payload("COV_CLOCK_UNAVAILABLE",
+            "Monotonic clock is unavailable; COV request was not sent");
+    }
+
     transaction = cov_client_allocate();
     if (!transaction) {
         *kind = "cov_subscription_error";
@@ -5735,6 +5746,7 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
     transaction->device_instance = (uint32_t)device_value;
     transaction->timeout_ms = (uint32_t)timeout_value;
     (void)snprintf(transaction->operation, sizeof(transaction->operation), "%s", operation);
+    transaction->started_ms = start_ms;
     invoke_id = Send_COV_Subscribe_Address(
         &target,
         (uint16_t)(entry->max_apdu ? entry->max_apdu : MAX_APDU),
@@ -5745,11 +5757,7 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
         return error_payload("COV_TSM_UNAVAILABLE",
             "BACnet Stack could not allocate or send a COV transaction");
     }
-    if (!monotonic_milliseconds(&start_ms)) {
-        transaction->state = -6;
-    }
     transaction->invoke_id = invoke_id;
-    transaction->started_ms = start_ms;
 
     *kind = "cov_subscription_pending";
     return json_pack("{s:i,s:i,s:s,s:i,s:s}",
