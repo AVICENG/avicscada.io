@@ -3302,9 +3302,25 @@ async fn change_bacnet_device_ids(
             // The remote devices have already changed. If the Station CAS lost
             // to a concurrent engineering edit, attempt a fenced reverse change
             // so the network and the still-current Station model do not diverge.
+            let rollback_current = changed
+                .iter()
+                .filter_map(|change| {
+                    change
+                        .get("new_device_instance")
+                        .and_then(serde_json::Value::as_u64)
+                })
+                .collect::<Vec<_>>();
+            let rollback_targets = changed
+                .iter()
+                .filter_map(|change| {
+                    change
+                        .get("old_device_instance")
+                        .and_then(serde_json::Value::as_u64)
+                })
+                .collect::<Vec<_>>();
             let rollback_probe = serde_json::json!({
-                "current_device_instances": request.new_device_instances,
-                "new_device_instances": request.current_device_instances,
+                "current_device_instances": rollback_current,
+                "new_device_instances": rollback_targets,
                 "timeout_ms": 5_000
             });
             let rollback = request_supervisor_bacnet_point_command_with_timeout(
