@@ -7037,4 +7037,167 @@ mod bacnet_cov_poll_transition_tests {
         assert_eq!(filtered.entries.len(), 2);
         assert_eq!(filtered.estimated_data_size, 32);
     }
+
+    fn station_with_cov_point(duplicate_point: bool) -> Station {
+        use avic_engineering_core::station_model::{
+            Device, DeviceOrigin, DriverInstance, Network, NetworkKind, Point, PointAccess,
+            PointDirection, PointValueType, QualitySemantics, ScalarType, TransportBinding,
+            UnitDimension,
+        };
+        let device = Device {
+            id: "ahu-1".into(),
+            name: "AHU".into(),
+            revision: 1,
+            protocol_address: "device:1001".into(),
+            port_id: None,
+            origin: DeviceOrigin::Unknown,
+            verified_identity: None,
+        };
+        let driver = DriverInstance {
+            id: "bacnet-driver".into(),
+            name: "BACnet".into(),
+            revision: 1,
+            manifest_id: "bacnet".into(),
+            manifest_version: 1,
+            transport: TransportBinding::Ip {
+                host: "127.0.0.1".into(),
+                port: 47808,
+            },
+            protocol_configuration: None,
+            bacnet_ports: vec![],
+            devices: vec![device],
+        };
+        let mut station = Station {
+            id: "station-cov-poll".into(),
+            name: "Station".into(),
+            revision: 1,
+            networks: vec![Network {
+                id: "network-1".into(),
+                name: "BACnet".into(),
+                revision: 1,
+                kind: NetworkKind::Bacnet,
+                configuration: None,
+                drivers: vec![driver],
+            }],
+            points: vec![],
+            interlocks: vec![],
+            bacnet_schedules: vec![],
+            bacnet_calendars: vec![],
+            bacnet_notification_classes: vec![],
+            bacnet_event_enrollments: vec![],
+            bacnet_trend_logs: vec![],
+        };
+        let point = Point {
+            id: "ahu.supply_temp".into(),
+            name: "Supply Temperature".into(),
+            revision: 1,
+            value_type: PointValueType {
+                scalar: ScalarType::F64,
+                dimension: UnitDimension::Temperature,
+                unit_code: "degC".into(),
+            },
+            direction: PointDirection::Input,
+            access: PointAccess::ReadOnly,
+            owner: PointOwner::Physical {
+                network_id: "network-1".into(),
+                driver_id: "bacnet-driver".into(),
+                device_id: "ahu-1".into(),
+                source_binding: "analog-input:1/present-value".into(),
+            },
+            quality_semantics: QualitySemantics::ReportedBySource,
+            bacnet_proxy: Some(BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 0,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            }),
+        };
+        station.points.push(point.clone());
+        if duplicate_point {
+            let mut duplicate = point;
+            duplicate.id = "ahu.supply_temp_alias".into();
+            duplicate.name = "Supply Temperature Alias".into();
+            station.points.push(duplicate);
+        }
+        station
+    }
+
+    fn cov_key() -> CovKey {
+        CovKey {
+            driver_instance_id: "bacnet-driver".into(),
+            device_instance: 1001,
+            object_type: 0,
+            object_instance: 1,
+            process_identifier: 77,
+            property_identifier: Some(85),
+            array_index: None,
+        }
+    }
+
+    #[test]
+    fn only_simpleack_for_unique_signed_proxy_ext_suppresses_cyclic_polling() {
+        let mut runtime = StationRuntime::new("station-cov-poll", 3).unwrap();
+        runtime.station_model = Some(station_with_cov_point(false));
+        let key = cov_key();
+        let subscribe = runtime
+            .begin_bacnet_client_cov(
+                key.clone(),
+                CovOperation::Subscribe,
+                true,
+                300,
+                10,
+                4,
+            )
+            .unwrap();
+        assert!(runtime.bacnet_cov_poll_suppressed_points.is_empty());
+
+        runtime
+            .acknowledge_bacnet_client_cov("bacnet-driver", subscribe.request_id, 20, 4)
+            .unwrap();
+        assert_eq!(
+            runtime
+                .bacnet_cov_poll_suppressed_points
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec!["ahu.supply_temp".to_owned()]
+        );
+
+        let renew = runtime
+            .begin_bacnet_client_cov(
+                key,
+                CovOperation::Renew,
+                true,
+                300,
+                30,
+                4,
+            )
+            .unwrap();
+        runtime
+            .fail_bacnet_client_cov("bacnet-driver", renew.request_id, "timeout", 4)
+            .unwrap();
+        assert!(runtime.bacnet_cov_poll_suppressed_points.is_empty());
+    }
+
+    #[test]
+    fn ambiguous_station_proxy_aliases_keep_polling_enabled() {
+        let mut runtime = StationRuntime::new("station-cov-poll", 3).unwrap();
+        runtime.station_model = Some(station_with_cov_point(true));
+        let subscribe = runtime
+            .begin_bacnet_client_cov(
+                cov_key(),
+                CovOperation::Subscribe,
+                true,
+                300,
+                10,
+                4,
+            )
+            .unwrap();
+        runtime
+            .acknowledge_bacnet_client_cov("bacnet-driver", subscribe.request_id, 20, 4)
+            .unwrap();
+        assert!(runtime.bacnet_cov_poll_suppressed_points.is_empty());
+    }
 }
