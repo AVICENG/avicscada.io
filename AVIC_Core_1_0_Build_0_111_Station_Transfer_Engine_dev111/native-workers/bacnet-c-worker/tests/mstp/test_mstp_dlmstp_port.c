@@ -159,7 +159,8 @@ int main(void)
                         &npdu_data, npdu, 1u) != 1 ||
                     session.port.This_Station != config.station_mac ||
                     second_session.port.This_Station != second_config.station_mac) {
-                (void)fprintf(stderr, "MS/TP context switching mixed per-port state\n");
+                    (void)fprintf(stderr,
+                        "MS/TP context switching mixed per-port state\n");
                     avic_mstp_dlmstp_port_stop(&second_session, 51u);
                     avic_mstp_dlmstp_port_stop(&session, 41u);
                     (void)close(second_slave);
