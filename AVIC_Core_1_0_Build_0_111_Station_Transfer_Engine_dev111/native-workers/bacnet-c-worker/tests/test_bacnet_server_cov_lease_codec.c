@@ -57,6 +57,40 @@ static void test_station_lease_to_confirmed_cov_notification(void)
     json_decref(lease);
 }
 
+static void test_station_lease_to_routed_bacnet_ip_cov_notification(void)
+{
+    json_t *lease = parse(
+        "{\"delivery_id\":45,\"candidate\":{"
+        "\"subscriber\":{\"address\":\"bip://2001/192.0.2.42:47808\",\"port\":0,\"process_id\":79},"
+        "\"monitored_object\":{\"object_type\":0,\"instance\":14},"
+        "\"monitored_property\":{\"property_id\":85,\"array_index\":null},"
+        "\"confirmed_notifications\":true,"
+        "\"time_remaining_seconds\":30,"
+        "\"source_revision\":11,"
+        "\"value\":{\"Real\":23.5}}}");
+    BACNET_ADDRESS destination;
+    BACNET_COV_DATA notification;
+    BACNET_PROPERTY_VALUE property_value;
+    int confirmed = 0;
+    uint64_t delivery_id = 0;
+
+    assert(avic_bacnet_cov_decode_lease(
+        lease, 1234u, &destination, &notification, &property_value,
+        &confirmed, &delivery_id) == 1);
+    assert(delivery_id == 45u);
+    assert(confirmed == 1);
+    assert(destination.net == 2001u);
+    assert(destination.len == 0u);
+    assert(destination.mac_len == 6u);
+    assert(destination.mac[0] == 192u && destination.mac[1] == 0u
+        && destination.mac[2] == 2u && destination.mac[3] == 42u);
+    assert(destination.mac[4] == 0xbau && destination.mac[5] == 0xc0u);
+    assert(notification.subscriberProcessIdentifier == 79u);
+    assert(notification.monitoredObjectIdentifier.instance == 14u);
+    assert(property_value.value.tag == BACNET_APPLICATION_TAG_REAL);
+    json_decref(lease);
+}
+
 static void test_station_lease_to_mstp_cov_notification(void)
 {
     json_t *lease = parse(
@@ -161,6 +195,7 @@ int main(void)
 {
     test_station_lease_to_confirmed_cov_notification();
     test_station_lease_to_mstp_cov_notification();
+    test_station_lease_to_routed_bacnet_ip_cov_notification();
     test_malformed_lease_preserves_delivery_id_for_failure();
     test_all_canonical_rust_tagged_value_kinds();
     test_reject_invalid_subscriber_endpoint();
