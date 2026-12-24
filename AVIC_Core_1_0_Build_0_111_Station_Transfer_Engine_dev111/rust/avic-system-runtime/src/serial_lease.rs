@@ -7,10 +7,33 @@
 //! handed to the child through an explicit FD/HANDLE allowlist. Host Control
 //! keeps the lease fenced through restart, stop, reap, and quarantine.
 
+use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io;
+use std::sync::{Mutex, OnceLock};
 #[cfg(unix)]
 use std::path::Path;
+
+static ACTIVE_SERIAL_ENDPOINTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn reserve_endpoint(endpoint_key: &str) -> io::Result<()> {
+    let registry = ACTIVE_SERIAL_ENDPOINTS.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut active = registry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !active.insert(endpoint_key.to_owned()) {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "serial endpoint is already leased by another Worker",
+        ));
+    }
+    Ok(())
+}
+
+fn release_endpoint(endpoint_key: &str) {
+    if let Some(registry) = ACTIVE_SERIAL_ENDPOINTS.get() {
+        let mut active = registry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        active.remove(endpoint_key);
+    }
+}
 
 #[derive(Debug)]
 pub struct SerialLease {
@@ -33,6 +56,13 @@ impl SerialLease {
             ));
         }
         let (endpoint_key, handle) = open_exclusive(endpoint)?;
+        // OS exclusivity is the cross-process boundary. This registry also
+        // rejects duplicate claims inside one Supervisor process, including
+        // privileged Linux processes whose CAP_SYS_ADMIN can bypass TIOCEXCL.
+        if let Err(error) = reserve_endpoint(&endpoint_key) {
+            drop(handle);
+            return Err(error);
+        }
         Ok(Self {
             owner_id: owner_id.to_owned(),
             endpoint_key,
@@ -59,9 +89,12 @@ impl Drop for SerialLease {
     fn drop(&mut self) {
         use std::os::fd::AsRawFd;
 
+        // Release the process-wide claim only with the owning lease. The
+        // retained descriptor continues to fence the endpoint until this
+        // destructor runs after Worker reap.
+        release_endpoint(&self.endpoint_key);
         // TIOCEXCL is not reliably cleared by closing the final descriptor on
-        // all supported tty drivers. Release the kernel exclusivity explicitly
-        // when the Supervisor lease owner drops the retained handle.
+        // all supported tty drivers. Release the kernel exclusivity explicitly.
         unsafe {
             libc::ioctl(self._handle.as_raw_fd(), libc::TIOCNXCL);
         }
@@ -204,6 +237,13 @@ mod tests {
         let lease = SerialLease::acquire("supervisor-test-worker", endpoint)
             .expect("Supervisor must acquire PTY lease");
         assert!(!lease.endpoint_key().is_empty());
+        assert_eq!(
+            SerialLease::acquire("second-protocol-worker", endpoint)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists,
+            "one physical RS-485 endpoint must never be leased to two Workers"
+        );
 
         let second_open = OpenOptions::new().read(true).write(true).open(endpoint);
         if unsafe { libc::geteuid() } == 0 {
