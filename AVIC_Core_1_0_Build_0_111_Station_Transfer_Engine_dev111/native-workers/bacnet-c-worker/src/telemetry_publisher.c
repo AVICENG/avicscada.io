@@ -740,7 +740,8 @@ int avic_bacnet_server_rpc_call(
         "schema_version", 1,
         "rpc_id", rpc_id,
         "invoke_id", (int)invoke_id,
-        "transport", source_port == 0u && strncmp(source, "mstp://", 7u) == 0\n            ? "bacnet_mstp" : "bacnet_ip",
+        "transport", source_port == 0u && strncmp(source, "mstp://", 7u) == 0
+            ? "bacnet_mstp" : "bacnet_ip",
         "source", source,
         "source_port", (int)source_port,
         "station_generation", (json_int_t)publisher->generation,
