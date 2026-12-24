@@ -57,6 +57,38 @@ static void test_station_lease_to_confirmed_cov_notification(void)
     json_decref(lease);
 }
 
+static void test_station_lease_to_mstp_cov_notification(void)
+{
+    json_t *lease = parse(
+        "{\"delivery_id\":44,\"candidate\":{"
+        "\"subscriber\":{\"address\":\"mstp://2001/42\",\"port\":0,\"process_id\":78},"
+        "\"monitored_object\":{\"object_type\":0,\"instance\":13},"
+        "\"monitored_property\":{\"property_id\":85,\"array_index\":null},"
+        "\"confirmed_notifications\":true,"
+        "\"time_remaining_seconds\":30,"
+        "\"source_revision\":10,"
+        "\"value\":{\"Real\":22.5}}}");
+    BACNET_ADDRESS destination;
+    BACNET_COV_DATA notification;
+    BACNET_PROPERTY_VALUE property_value;
+    int confirmed = 0;
+    uint64_t delivery_id = 0;
+
+    assert(avic_bacnet_cov_decode_lease(
+        lease, 1234u, &destination, &notification, &property_value,
+        &confirmed, &delivery_id) == 1);
+    assert(delivery_id == 44u);
+    assert(confirmed == 1);
+    assert(destination.net == 2001u);
+    assert(destination.len == 0u);
+    assert(destination.mac_len == 1u);
+    assert(destination.mac[0] == 42u);
+    assert(notification.subscriberProcessIdentifier == 78u);
+    assert(notification.monitoredObjectIdentifier.instance == 13u);
+    assert(property_value.value.tag == BACNET_APPLICATION_TAG_REAL);
+    json_decref(lease);
+}
+
 static void test_malformed_lease_preserves_delivery_id_for_failure(void)
 {
     json_t *lease = parse(
@@ -128,6 +160,7 @@ static void test_reject_invalid_subscriber_endpoint(void)
 int main(void)
 {
     test_station_lease_to_confirmed_cov_notification();
+    test_station_lease_to_mstp_cov_notification();
     test_malformed_lease_preserves_delivery_id_for_failure();
     test_all_canonical_rust_tagged_value_kinds();
     test_reject_invalid_subscriber_endpoint();
