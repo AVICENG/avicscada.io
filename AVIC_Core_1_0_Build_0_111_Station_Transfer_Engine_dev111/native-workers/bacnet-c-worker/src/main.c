@@ -3,6 +3,9 @@
 #include "bacnet_network_ports.h"
 #include "bacnet_network_layer.h"
 #include "bacnet_network_link.h"
+#include "mstp/mstp_config.h"
+#include "mstp/mstp_dlmstp_port.h"
+#include "mstp/mstp_serial_hal.h"
 #include <stdint.h>
 #include <errno.h>
 #include <limits.h>
@@ -117,6 +120,17 @@ static int monotonic_milliseconds(uint64_t *value) {
 }
 
 typedef struct {
+    char port_id[AVIC_BACNET_MAX_PORT_ID_BYTES + 1u];
+    uint16_t network_number;
+    intptr_t inherited_handle;
+    avic_mstp_dlmstp_port session;
+    avic_bacnet_network_link link;
+    int started;
+} mstp_runtime_port_t;
+
+#define AVIC_BACNET_WORKER_MAX_MSTP_PORTS AVIC_BACNET_MAX_NETWORK_PORTS
+
+typedef struct {
     char installation_id[129], project_id[129], station_id[129];
     char driver_instance_id[129], worker_id[37];
     uint64_t generation, incoming_sequence, outgoing_sequence;
@@ -127,6 +141,8 @@ typedef struct {
     avic_bacnet_network_ports network_ports;
     avic_bacnet_network_layer network_layer;
     avic_bacnet_network_link ip_network_link;
+    mstp_runtime_port_t *mstp_ports;
+    size_t mstp_port_count;
 } worker_t;
 
 static worker_t *active_cov_worker;
@@ -560,7 +576,7 @@ static int object_has_only_keys(json_t *object,
 static int valid_bacnet_ip_config_keys(json_t *payload) {
     static const char *const allowed[] = {
         "protocol", "host", "port", "local_port", "network_number", "device_instance", "timeout_ms",
-        "data_plane", "point_bindings"
+        "data_plane", "point_bindings", "ports"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
