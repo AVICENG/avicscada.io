@@ -917,14 +917,14 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
 /// an ACK outcome. A Worker packet never supplies the principal or lease.
 /// A continuation is polled only by the Station owner. It must not block;
 /// None means the Host-side operation is still in flight, not success.
-pub(crate) trait BacnetServerRpcContinuation: Send {
+pub trait BacnetServerRpcContinuation: Send {
     fn poll(
         &mut self,
         runtime: &mut StationRuntime,
     ) -> Option<Result<BacnetServerRpcResponse, StationDataPlaneError>>;
 }
 
-pub(crate) enum BacnetServerRpcDispatch {
+pub enum BacnetServerRpcDispatch {
     Complete(BacnetServerRpcResponse),
     Pending(Box<dyn BacnetServerRpcContinuation>),
 }
