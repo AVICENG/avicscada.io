@@ -778,12 +778,20 @@ pub fn delete_managed_object(
     policy: BacnetObjectLifecyclePolicy,
     id: BacnetObjectId,
 ) -> Result<(), BacnetObjectLifecycleError> {
-    let deletor = resolve_deletor(policy, id)?;
+    // Niagara checks deleteEnabled and protects the Device object first,
+    // then verifies Object_List membership before looking up a type Deletor.
+    if !policy.delete_enabled {
+        return Err(BacnetObjectLifecycleError::DeleteDisabled);
+    }
+    if id.object_type == 8 {
+        return Err(BacnetObjectLifecycleError::DeviceObjectNotDeletable);
+    }
     if !device.object_list().contains(&id) {
         return Err(BacnetObjectLifecycleError::Model(
             BacnetServerError::UnknownObject,
         ));
     }
+    let deletor = resolve_deletor(policy, id)?;
 
     let mut candidate = device.clone();
     match deletor {
