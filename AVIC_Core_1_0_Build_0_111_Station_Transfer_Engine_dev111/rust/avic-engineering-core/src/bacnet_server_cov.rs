@@ -85,7 +85,7 @@ fn subscription_key(
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BacnetCovSubscriber {
-    /// Canonical BACnet peer identity: IP address or `mstp://<network>/<mac>`.
+    /// Canonical BACnet peer identity: IP endpoint, `bip://<network>/<ip>:<port>`, or `mstp://<network>/<mac>`.
     pub address: String,
     /// UDP port for BACnet/IP; zero for MS/TP, which has no UDP port.
     pub port: u16,
