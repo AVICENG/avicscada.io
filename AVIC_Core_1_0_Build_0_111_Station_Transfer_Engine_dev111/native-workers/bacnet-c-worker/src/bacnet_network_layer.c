@@ -44,6 +44,8 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_port(
     }
     avic_bacnet_network_layer_port *port = &layer->ports[layer->port_count++];
     port->network_number = network_number;
+    port->port_id = (uint8_t)(layer->port_count);
+    if (port->port_id == 0u) return AVIC_BACNET_NETWORK_CAPACITY;
     port->send = send;
     port->context = context;
     port->enabled = 1u;
@@ -167,10 +169,13 @@ static avic_bacnet_network_result learn_router_table(
     uint16_t offset = 1u;
     uint8_t count;
     if (payload == NULL || payload_length < 1u ||
-        router == NULL || router->mac_len == 0u)
+        router == NULL || router->mac_len == 0u ||
+        router->mac_len > MAX_MAC_LEN)
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
     count = payload[0];
-    /* Validate the entire table before mutating the live routing table. */
+
+    /* Niagara's BBacnetRouterEntry wire shape is DNET(2), portId(1),
+     * portInfoLength(1), portInfo(n). A zero portId removes the DNET. */
     for (uint16_t i = 0u; i < count; ++i) {
         uint8_t info_length;
         if ((uint16_t)(payload_length - offset) < 4u)
@@ -183,16 +188,26 @@ static avic_bacnet_network_result learn_router_table(
     if (offset != payload_length)
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
 
-    /* Build the learned table on a private snapshot. Capacity or topology
-     * errors must not leave a partially replaced router table visible. */
+    /* Apply all updates on a private snapshot: malformed/capacity errors
+     * cannot expose a partially changed router table. */
     avic_bacnet_network_layer candidate = *layer;
     offset = 1u;
     for (uint16_t i = 0u; i < count; ++i) {
         uint16_t network_number = (uint16_t)(
             ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
+        uint8_t remote_port_id = payload[offset + 2u];
         uint8_t info_length = payload[offset + 3u];
-        if (network_number != 0u &&
-            network_number != BACNET_BROADCAST_NETWORK) {
+        if (network_number == 0u ||
+            network_number == BACNET_BROADCAST_NETWORK)
+            return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+        if (remote_port_id == 0u) {
+            avic_bacnet_network_result status =
+                avic_bacnet_network_layer_remove_route(
+                    &candidate, network_number);
+            if (status != AVIC_BACNET_NETWORK_OK &&
+                status != AVIC_BACNET_NETWORK_NO_ROUTE)
+                return status;
+        } else {
             avic_bacnet_network_result status =
                 avic_bacnet_network_layer_add_route(
                     &candidate, network_number, ingress_network, router);
@@ -210,16 +225,19 @@ static avic_bacnet_network_result learn_router_table(
 static avic_bacnet_network_result reply_init_routing_table_ack(
     avic_bacnet_network_layer *layer,
     uint16_t ingress_network,
-    const BACNET_ADDRESS *link_source)
+    const BACNET_ADDRESS *link_source,
+    int include_local_table)
 {
-    uint8_t response[8];
+    uint8_t response[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
     BACNET_NPDU_DATA response_data;
     int header_length;
     avic_bacnet_network_layer_port *ingress;
+    size_t entry_count = 0u;
     if (link_source->mac_len == 0u)
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
     ingress = find_port(layer, ingress_network);
     if (ingress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+
     npdu_encode_npdu_network(&response_data,
         NETWORK_MESSAGE_INIT_RT_TABLE_ACK, false,
         MESSAGE_PRIORITY_NORMAL);
@@ -228,9 +246,45 @@ static avic_bacnet_network_result reply_init_routing_table_ack(
     if (header_length <= 0 ||
         (size_t)header_length + 1u > sizeof(response))
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
-    response[header_length] = 0u;
+
+    if (include_local_table) {
+        for (size_t i = 0u; i < layer->port_count; ++i)
+            if (layer->ports[i].enabled != 0u)
+                ++entry_count;
+        for (size_t i = 0u; i < layer->route_count; ++i)
+            if (layer->routes[i].enabled != 0u &&
+                find_port(layer, layer->routes[i].egress_network) != NULL)
+                ++entry_count;
+    }
+    if (entry_count > UINT8_MAX ||
+        (size_t)header_length + 1u + entry_count * 4u > sizeof(response))
+        return AVIC_BACNET_NETWORK_CAPACITY;
+
+    size_t cursor = (size_t)header_length;
+    response[cursor++] = (uint8_t)entry_count;
+    if (include_local_table) {
+        for (size_t i = 0u; i < layer->port_count; ++i) {
+            const avic_bacnet_network_layer_port *port = &layer->ports[i];
+            if (port->enabled == 0u) continue;
+            response[cursor++] = (uint8_t)(port->network_number >> 8);
+            response[cursor++] = (uint8_t)port->network_number;
+            response[cursor++] = port->port_id;
+            response[cursor++] = 0u; /* no proprietary portInfo bytes */
+        }
+        for (size_t i = 0u; i < layer->route_count; ++i) {
+            const avic_bacnet_network_route *route = &layer->routes[i];
+            avic_bacnet_network_layer_port *egress;
+            if (route->enabled == 0u) continue;
+            egress = find_port(layer, route->egress_network);
+            if (egress == NULL) continue;
+            response[cursor++] = (uint8_t)(route->destination_network >> 8);
+            response[cursor++] = (uint8_t)route->destination_network;
+            response[cursor++] = egress->port_id;
+            response[cursor++] = 0u;
+        }
+    }
     return ingress->send(ingress->context, link_source, response,
-        (uint16_t)(header_length + 1))
+        (uint16_t)cursor)
         ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
 }
 
@@ -450,17 +504,23 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
             return AVIC_BACNET_NETWORK_OK;
         }
         if (npdu_data.network_message_type ==
-                NETWORK_MESSAGE_INIT_RT_TABLE ||
-            npdu_data.network_message_type ==
-                NETWORK_MESSAGE_INIT_RT_TABLE_ACK) {
-            avic_bacnet_network_result status = learn_router_table(
-                layer, ingress_network, source,
-                npdu + apdu_offset, payload_length);
-            if (status != AVIC_BACNET_NETWORK_OK) return status;
-            if (npdu_data.network_message_type ==
-                    NETWORK_MESSAGE_INIT_RT_TABLE)
+                NETWORK_MESSAGE_INIT_RT_TABLE) {
+            const uint8_t *table = npdu + apdu_offset;
+            if (payload_length < 1u)
+                return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            if (payload_length == 1u && table[0] == 0u)
                 return reply_init_routing_table_ack(
-                    layer, ingress_network, source);
+                    layer, ingress_network, source, 1);
+            avic_bacnet_network_result status = learn_router_table(
+                layer, ingress_network, source, table, payload_length);
+            if (status != AVIC_BACNET_NETWORK_OK) return status;
+            return reply_init_routing_table_ack(
+                layer, ingress_network, source, 0);
+        }
+        if (npdu_data.network_message_type ==
+                NETWORK_MESSAGE_INIT_RT_TABLE_ACK) {
+            /* Niagara logs this acknowledgement but does not learn routes
+             * from it; only Initialize-Routing-Table updates the table. */
             return AVIC_BACNET_NETWORK_OK;
         }
         if (npdu_data.network_message_type ==
