@@ -855,13 +855,22 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
             "expected_server_uid": uid,
             "expected_server_gid": gid
         },
-        "point_bindings": [{
-            "device_instance": 1234,
-            "object_type": 2,
-            "object_instance": 90,
-            "property_id": 85,
-            "point_id": "cov.e2e.present_value"
-        }]
+        "point_bindings": [
+            {
+                "device_instance": 1234,
+                "object_type": 2,
+                "object_instance": 90,
+                "property_id": 85,
+                "point_id": "cov.e2e.present_value"
+            },
+            {
+                "device_instance": 1234,
+                "object_type": 1,
+                "object_instance": 90,
+                "property_id": 85,
+                "point_id": "ahu.ao90"
+            }
+        ]
     });
     supervisor
         .inject_config_before_configure(worker_id, config)
