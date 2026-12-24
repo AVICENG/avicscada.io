@@ -23,6 +23,7 @@ typedef int (*avic_bacnet_network_deliver_fn)(
 
 typedef struct avic_bacnet_network_layer_port {
     uint16_t network_number;
+    uint8_t port_id;
     avic_bacnet_network_send_fn send;
     void *context;
     unsigned enabled;
