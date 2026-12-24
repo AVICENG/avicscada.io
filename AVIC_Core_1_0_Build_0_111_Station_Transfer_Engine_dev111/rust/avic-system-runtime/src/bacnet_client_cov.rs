@@ -571,11 +571,7 @@ impl CovRegistry {
                 key,
                 confirmed: s.confirmed,
                 lifetime_seconds: s.lifetime_seconds,
-                cov_increment: if operation == CovOperation::Unsubscribe {
-                    None
-                } else {
-                    s.cov_increment
-                },
+                cov_increment: s.cov_increment,
                 station_generation: generation,
                 worker_epoch: epoch,
             });
