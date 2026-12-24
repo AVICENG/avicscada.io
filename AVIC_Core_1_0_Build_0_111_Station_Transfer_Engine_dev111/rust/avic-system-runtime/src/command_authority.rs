@@ -1,7 +1,5 @@
 #![allow(clippy::too_many_arguments)]
 
-#![allow(clippy::too_many_arguments)]
-
 //! Station-owned command lease and point-owner journal. Restart advances fencing and drops active grants.
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
