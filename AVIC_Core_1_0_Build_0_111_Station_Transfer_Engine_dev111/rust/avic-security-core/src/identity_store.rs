@@ -1965,7 +1965,9 @@ mod tests {
         assign_role(&store, target.clone()).unwrap();
 
         // Revoke the actor's authority after its principal snapshot was issued.
-        store.revoke_role("administrator-grant").unwrap();
+        store
+            .revoke_role_authorized(&stale_actor, "administrator-grant")
+            .unwrap();
 
         let mut attempted = target.clone();
         attempted.assignment_id = "stale-actor-new-grant".into();
