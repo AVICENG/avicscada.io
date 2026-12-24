@@ -98,6 +98,36 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
     return AVIC_BACNET_NETWORK_NO_ROUTE;
 }
 
+void avic_bacnet_network_layer_set_time(
+    avic_bacnet_network_layer *layer, uint64_t now_ms)
+{
+    if (layer != NULL) layer->now_ms = now_ms;
+}
+
+size_t avic_bacnet_network_layer_purge_expired(
+    avic_bacnet_network_layer *layer, uint64_t now_ms,
+    uint64_t lifetime_ms)
+{
+    size_t removed = 0u;
+    if (layer == NULL || lifetime_ms == 0u) return 0u;
+    layer->now_ms = now_ms;
+    size_t index = 0u;
+    while (index < layer->route_count) {
+        avic_bacnet_network_route *route = &layer->routes[index];
+        if (now_ms >= route->last_update_ms &&
+            now_ms - route->last_update_ms >= lifetime_ms) {
+            layer->routes[index] = layer->routes[layer->route_count - 1u];
+            memset(&layer->routes[layer->route_count - 1u], 0,
+                sizeof(layer->routes[layer->route_count - 1u]));
+            --layer->route_count;
+            ++removed;
+        } else {
+            ++index;
+        }
+    }
+    return removed;
+}
+
 avic_bacnet_network_result avic_bacnet_network_layer_add_route(
     avic_bacnet_network_layer *layer,
     uint16_t destination_network,
@@ -121,6 +151,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_route(
             route->egress_network = egress_network;
             route->next_hop = *next_hop;
             route->enabled = 1u;
+            route->last_update_ms = layer->now_ms;
             return AVIC_BACNET_NETWORK_OK;
         }
     }
@@ -132,6 +163,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_route(
     route->egress_network = egress_network;
     route->next_hop = *next_hop;
     route->enabled = 1u;
+    route->last_update_ms = layer->now_ms;
     return AVIC_BACNET_NETWORK_OK;
 }
 
