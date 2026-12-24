@@ -221,6 +221,9 @@ impl CovRegistry {
         if lifetime > MAX_LIFETIME_SECONDS {
             return Err(CovError::InvalidLifetime);
         }
+        if cov_increment.is_some() && key.property_identifier.is_none() {
+            return Err(CovError::InvalidCovIncrement);
+        }
         if self.subscriptions.contains_key(&key) {
             return Err(CovError::AlreadyExists);
         }
@@ -778,6 +781,17 @@ mod tests {
         let legacy = br#"[{"key":{"driver_instance_id":"driver-1","device_instance":123,"object_type":0,"object_instance":9,"process_identifier":1,"property_identifier":null,"array_index":null},"confirmed":true,"lifetime_seconds":300,"unsubscribe_requested":false}]"#;
         let legacy: Vec<CovDesiredSubscription> = serde_json::from_slice(legacy).unwrap();
         assert_eq!(legacy[0].cov_increment, None);
+    }
+
+
+    #[test]
+    fn cov_increment_requires_a_monitored_property() {
+        let mut registry = CovRegistry::default();
+        let increment = CovIncrement::new(0.5).unwrap();
+        assert_eq!(
+            registry.subscribe_with_increment(key(), true, 300, Some(increment), 0, 7, 3),
+            Err(CovError::InvalidCovIncrement)
+        );
     }
 
     #[test]
