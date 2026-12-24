@@ -3084,10 +3084,16 @@ fn reconcile_bacnet_priority_before_write(
             },
             || {
                 release_confirmed_bacnet_point_owner(BacnetOwnerReleaseRequest {
-                    deps, request_id: &relinquish_request_id, principal_id, station_id, point_id,
+                    deps,
+                    request_id: &relinquish_request_id,
+                    principal_id,
+                    station_id,
+                    point_id,
                     expected_priority: transition.requested_priority,
-                    generation: record.prepared.artifact_generation, fencing_epoch: active.epoch,
-                    expected_worker_id: active.worker_id(), readback_command_id: &relinquish_request_id,
+                    generation: record.prepared.artifact_generation,
+                    fencing_epoch: active.epoch,
+                    expected_worker_id: active.worker_id(),
+                    readback_command_id: &relinquish_request_id,
                     worker_result: &recovery_worker_result,
                 })
                 .map_err(|_| ())
@@ -3642,10 +3648,17 @@ pub(crate) fn run_bacnet_point_write_command_for_principal(
             },
             || {
                 release_confirmed_bacnet_point_owner(BacnetOwnerReleaseRequest {
-                    deps, request_id: &relinquish_request_id, principal_id: &principal_id, station_id, point_id,
-                    expected_priority: transition.requested_priority, generation: write_generation,
-                    fencing_epoch: write_epoch, expected_worker_id: write_worker_id.as_str(),
-                    readback_command_id: &relinquish_request_id, worker_result: &relinquish_result,
+                    deps,
+                    request_id: &relinquish_request_id,
+                    principal_id: &principal_id,
+                    station_id,
+                    point_id,
+                    expected_priority: transition.requested_priority,
+                    generation: write_generation,
+                    fencing_epoch: write_epoch,
+                    expected_worker_id: write_worker_id.as_str(),
+                    readback_command_id: &relinquish_request_id,
+                    worker_result: &relinquish_result,
                 })
                 .map_err(|_| ())
             },
@@ -3664,10 +3677,17 @@ pub(crate) fn run_bacnet_point_write_command_for_principal(
         return Err("station_runtime_bacnet_priority_transition_incomplete");
     } else if transition.operation == crate::bacnet_priority::PriorityOperation::Relinquish {
         release_confirmed_bacnet_point_owner(BacnetOwnerReleaseRequest {
-            deps, request_id, principal_id: &principal_id, station_id, point_id,
-            expected_priority: transition.requested_priority, generation: write_generation,
-            fencing_epoch: write_epoch, expected_worker_id: write_worker_id.as_str(),
-            readback_command_id: request_id, worker_result: &result,
+            deps,
+            request_id,
+            principal_id: &principal_id,
+            station_id,
+            point_id,
+            expected_priority: transition.requested_priority,
+            generation: write_generation,
+            fencing_epoch: write_epoch,
+            expected_worker_id: write_worker_id.as_str(),
+            readback_command_id: request_id,
+            worker_result: &result,
         })?;
     }
 
