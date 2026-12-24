@@ -13,12 +13,12 @@ use crate::bacnet_server_contract::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 fn default_file_read_only() -> bool {
     true
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BacnetFileExportMetadata {
     /// Stable Station file identity and generation; prevents stale row joins.
     pub binding: BacnetServerFileBinding,
