@@ -37,7 +37,7 @@ single BACnet C worker; AVIC must not implement a second APDU encoder.
   command. The acknowledged-subscription allowlist is updated only after the
   matching successful ACK; inbound COV telemetry is admitted against that
   allowlist and exact source/object/process/property identity.
-- **PollList/RPM is dispatched independently by the Station scheduler** and
+- PollList/RPM remains the fallback acquisition path. After a matching SubscribeCOV SimpleACK is admitted and persisted, Station Runtime resolves the COV object/property back to exactly one signed Station Point + BacnetProxyExt and omits that Point from cyclic Fast/Normal/Slow PollLists. DIBS `pollNow()` remains an explicit forced poll. Renewal-pending retains suppression; failure, expiry or Worker restart restores polling. Ambiguous duplicate device/proxy identities remain polled (fail-safe).
   remains available during pending, failed, expired or unavailable COV.
   Current implementation deliberately keeps polling active; it does not yet
   remove individual active-COV points from PollLists. This is safe fallback
