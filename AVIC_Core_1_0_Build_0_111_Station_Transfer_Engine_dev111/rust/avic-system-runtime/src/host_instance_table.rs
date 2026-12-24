@@ -1471,8 +1471,18 @@ mod tests {
                 HostInstanceState::Stopped,
             )
             .unwrap();
-        assert!(!table.data_plane_provisioned("install-a", "project-a", "station-a", "instance-a"));
-        assert!(!table.endpoint_descriptor_attached("install-a", "project-a", "station-a", "instance-a"));
+        assert!(!table.data_plane_provisioned(
+            "install-a",
+            "project-a",
+            "station-a",
+            "instance-a"
+        ));
+        assert!(!table.endpoint_descriptor_attached(
+            "install-a",
+            "project-a",
+            "station-a",
+            "instance-a"
+        ));
 
         table
             .attach_data_plane_provisioning_for_manifest(
@@ -1485,8 +1495,7 @@ mod tests {
                 point_bindings,
             )
             .unwrap();
-        let mut next_session =
-            test_active_runtime_session("worker-7", 7, "session-second");
+        let mut next_session = test_active_runtime_session("worker-7", 7, "session-second");
         next_session.runtime_generation = 2;
         next_session.epoch = 2;
         next_session.data_plane_descriptor =
@@ -1510,7 +1519,10 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            table.get("install-a", "project-a", "station-a", "instance-a").unwrap().state,
+            table
+                .get("install-a", "project-a", "station-a", "instance-a")
+                .unwrap()
+                .state,
             HostInstanceState::Active
         );
     }
