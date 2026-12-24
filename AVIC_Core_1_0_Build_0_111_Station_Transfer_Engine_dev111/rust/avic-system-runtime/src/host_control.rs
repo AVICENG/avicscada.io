@@ -1951,7 +1951,7 @@ impl StagedStartDriverInstance {
             || binding.artifact_id() != self.manifest.verified_identity.artifact_id
             || binding.session_id() != session_id
             || binding.generation() != self.prepared.artifact_generation
-            || binding.generation() != self.runtime_epoch
+            || binding.epoch() != self.runtime_epoch
             || binding.process_identity() != &process_identity
         {
             return Err("driver_instance_active_runtime_binding_changed");
