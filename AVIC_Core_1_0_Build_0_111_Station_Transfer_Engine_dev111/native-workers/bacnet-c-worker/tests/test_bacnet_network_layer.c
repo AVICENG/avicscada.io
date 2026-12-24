@@ -340,6 +340,62 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
     assert(ip.sends == 5u && mstp.sends == 1u);
 }
 
+static void test_newly_available_router_learns_route_and_flushes_pending(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t port;
+    BACNET_ADDRESS destination, router_source;
+    BACNET_NPDU_DATA send_data, network_data;
+    uint8_t packet[16];
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    int header_length;
+
+    memset(&port, 0, sizeof(port));
+    memset(&destination, 0, sizeof(destination));
+    memset(&router_source, 0, sizeof(router_source));
+    memset(&send_data, 0, sizeof(send_data));
+    router_source.mac_len = 1u;
+    router_source.mac[0] = 0x0bu;
+    destination.net = 300u;
+    destination.len = 1u;
+    destination.adr[0] = 0x22u;
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &port) == AVIC_BACNET_NETWORK_OK);
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
+
+    /* Unknown DNET is queued while Who-Is-Router discovery is issued. */
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
+    assert(layer.route_count == 0u);
+    assert(layer.pending_count == 1u);
+    assert(port.sends == 1u);
+
+    /* Niagara routers may announce a newly available DNET without a prior
+     * I-Am-Router-To-Network entry. Learn that next hop and flush the queue. */
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_ROUTER_AVAILABLE_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x01u;
+    packet[header_length + 1u] = 0x2cu;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router_source, packet,
+        (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+
+    assert(layer.route_count == 1u);
+    assert(layer.routes[0].destination_network == 300u);
+    assert(layer.routes[0].egress_network == 100u);
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
+    assert(layer.discovery_count == 0u);
+    assert(layer.pending_count == 0u);
+    assert(port.sends == 2u); /* discovery + queued application NPDU */
+    assert(port.destination.mac_len == 1u);
+    assert(port.destination.mac[0] == router_source.mac[0]);
+}
+
 static void test_pending_npdu_retries_router_discovery_then_expires(void)
 {
     avic_bacnet_network_layer layer;
@@ -1441,6 +1497,7 @@ int main(void)
     test_station_network_broadcast_uses_only_target_port();
     test_station_broadcast_sends_on_every_enabled_port();
     test_unknown_remote_network_requests_router_with_rate_limit();
+    test_newly_available_router_learns_route_and_flushes_pending();
     test_router_busy_available_reject_and_busy_timeout();
     test_router_status_list_validation_is_atomic();
     test_pending_npdu_retries_router_discovery_then_expires();
