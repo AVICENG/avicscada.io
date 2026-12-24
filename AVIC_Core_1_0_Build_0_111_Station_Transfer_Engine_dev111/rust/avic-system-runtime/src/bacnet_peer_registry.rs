@@ -674,6 +674,21 @@ mod tests {
     }
 
     #[test]
+    fn rejects_peer_principal_substitution_before_station_command_authority() {
+        let registry = BacnetPeerRegistry::from_grants(vec![grant()]).unwrap();
+        let mut substituted = registry
+            .resolve_principal(&request(), "station-a", 7, 3, 100)
+            .unwrap();
+        // The source IP selects a configured peer grant; it is not permission
+        // to replace the grant's principal with an engineer or another peer.
+        substituted.principal_id = "integration-admin".to_owned();
+        assert_eq!(
+            registry.authorize_request(&substituted, &request(), Some((0, 1)), 100),
+            Err(BacnetPeerRegistryError::StationMismatch)
+        );
+    }
+
+    #[test]
     fn extracts_every_object_from_rpm_and_wpm_payloads() {
         let mut rpm = request();
         rpm.service = BacnetServerRpcService::ReadPropertyMultiple;
