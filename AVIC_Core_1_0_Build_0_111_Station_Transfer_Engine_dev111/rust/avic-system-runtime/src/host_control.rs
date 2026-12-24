@@ -4725,7 +4725,7 @@ fn run_bacnet_point_write_command_once(
             &trusted_binding,
             reservation_sequence,
             dispatch_now_ns,
-                serde_json::json!({
+            serde_json::json!({
                 "command_id": request_id,
                 "reservation_sequence": reservation_sequence,
                 "device_instance": device_instance,
