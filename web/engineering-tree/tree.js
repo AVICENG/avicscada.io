@@ -1938,6 +1938,35 @@ function addBacnetManagerDetails(node,host) {
     host.append(note);
   }
 }
+async function stopBacnetDriverFromTree(node) {
+  const match=(node.node_id||"").match(
+    /^application\/([^/]+)\/station\/([^/]+)\/networks\/network\/([^/]+)\/driver\/([^/]+)$/
+  );
+  if(!match) throw new Error("Не удалось определить Station и BACnet Driver.");
+  const projectId=state.projectId;
+  const [,appId,stationId,networkId,driverId]=match;
+  const detail=await getJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/networks/"+encodeURIComponent(networkId)
+      +"/drivers/"+encodeURIComponent(driverId)
+  );
+  if(detail.manifest?.protocol!=="bacnet") {
+    throw new Error("Stop доступен только для BACnet Driver.");
+  }
+  if(!window.confirm("Остановить BACnet Driver «"+node.display_name+"»? Опрос и COV будут прекращены.")) return;
+  const result=await postJson(
+    "/api/v1/projects/"+encodeURIComponent(projectId)
+      +"/applications/"+encodeURIComponent(appId)
+      +"/stations/"+encodeURIComponent(stationId)
+      +"/drivers/"+encodeURIComponent(driverId)+"/stop",
+    {}
+  );
+  if(result?.state!=="stopped") throw new Error("Supervisor не подтвердил остановку BACnet worker.");
+  setStatus("BACnet Driver остановлен · worker "+String(result.worker_id||"")+" · процесс завершён",true);
+  if(state.projectId===projectId && state.selected?.kind==="station") await refreshRuntime();
+}
 function showContextMenu(node,row,x,y) {
   const menu=$("tree-context-menu"); menu.replaceChildren();
   const addAction=(label,run)=>{
@@ -1958,6 +1987,9 @@ function showContextMenu(node,row,x,y) {
   }
   if(node.kind==="bacnet_manager" && node.node_id.endsWith("/manager/bacnet-point")) {
     addAction("Learn BACnet points",()=>learnBacnetPointsFromManager(node).catch(error=>setStatus("BACnet Point Learn: "+error.message)));
+  }
+  if(node.kind==="driver_instance") {
+    addAction("Остановить BACnet Driver",()=>stopBacnetDriverFromTree(node).catch(error=>setStatus("BACnet Stop: "+error.message)));
   }
   const separator=document.createElement("div"); separator.className="menu-separator"; menu.append(separator);
   addAction("Копировать Node ID",()=>copyText(node.node_id));
