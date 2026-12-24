@@ -62,7 +62,6 @@ static int subscriber_address(json_t *subscriber, BACNET_ADDRESS *address)
             return 0;
         address->net = (uint16_t)network;
         address->len = 6u;
-        memcpy(address->adr, address->mac, 6u);
         address->mac_len = 6u;
 #ifdef _WIN32
         if (InetPtonA(AF_INET, ip, address->mac) != 1)
@@ -73,6 +72,7 @@ static int subscriber_address(json_t *subscriber, BACNET_ADDRESS *address)
 #endif
         address->mac[4] = (uint8_t)(udp_port >> 8);
         address->mac[5] = (uint8_t)udp_port;
+        memcpy(address->adr, address->mac, 6u);
         return 1;
     }
     if (strncmp(text, "mstp://", 7u) == 0) {
