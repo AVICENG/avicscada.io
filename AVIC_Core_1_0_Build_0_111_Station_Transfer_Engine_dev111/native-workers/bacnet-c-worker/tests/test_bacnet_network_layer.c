@@ -747,6 +747,55 @@ static void test_i_could_be_router_marks_not_connected_until_i_am(void)
     assert(port.sends == 2u); /* queued APDU replayed */
 }
 
+static void test_i_could_be_router_rejects_malformed_networks_atomically(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t port;
+    BACNET_ADDRESS router;
+    BACNET_NPDU_DATA network_data;
+    uint8_t packet[16];
+    int header_length;
+
+    memset(&port, 0, sizeof(port));
+    memset(&router, 0, sizeof(router));
+    router.mac_len = 1u;
+    router.mac[0] = 0x08u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &port) == AVIC_BACNET_NETWORK_OK);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_I_COULD_BE_ROUTER_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+
+    /* The message must carry exactly one valid DNET and must never create
+     * a route from a truncated or reserved network number. */
+    packet[header_length] = 0x01u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, packet,
+        (uint16_t)(header_length + 1u))
+        == AVIC_BACNET_NETWORK_MALFORMED_NPDU);
+    assert(layer.route_count == 0u);
+
+    packet[header_length] = 0x00u;
+    packet[header_length + 1u] = 0x00u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, packet,
+        (uint16_t)(header_length + 2u))
+        == AVIC_BACNET_NETWORK_MALFORMED_NPDU);
+    assert(layer.route_count == 0u);
+
+    packet[header_length] = 0xffu;
+    packet[header_length + 1u] = 0xffu;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, packet,
+        (uint16_t)(header_length + 2u))
+        == AVIC_BACNET_NETWORK_MALFORMED_NPDU);
+    assert(layer.route_count == 0u);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -1654,6 +1703,7 @@ int main(void)
     test_router_busy_available_reject_and_busy_timeout();
     test_router_busy_available_propagates_to_peer_ports();
     test_i_could_be_router_marks_not_connected_until_i_am();
+    test_i_could_be_router_rejects_malformed_networks_atomically();
     test_router_status_list_validation_is_atomic();
     test_pending_npdu_retries_router_discovery_then_expires();
     test_transit_unknown_dnet_requests_router_discovery();
