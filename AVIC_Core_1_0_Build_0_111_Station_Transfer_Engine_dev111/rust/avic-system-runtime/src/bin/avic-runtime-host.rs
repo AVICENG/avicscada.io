@@ -565,6 +565,16 @@ fn build_linux_station_provisioning(
                     format!("BACnet Station FileStore recovery failed: {error:?}"),
                 )
             })?;
+        let station_file_resources =
+            avic_engineering_core::station_file_resource::StationFileResourceStore::open(
+                state_dir.join("station-files"),
+            )
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Station File Resource recovery failed: {error:?}"),
+                )
+            })?;
         Some(Box::new(
             avic_system_runtime::bacnet_server_dispatch::BacnetServerRuntimeDispatcher::new_read_only_with_owned_station_peer_registry_store(
                 device,
@@ -573,6 +583,7 @@ fn build_linux_station_provisioning(
             )
             .with_station_file_store_and_peer_registry(
                 file_store,
+                station_file_resources,
                 file_peer_registry,
                 move || file_authorization_clock.now_ms(),
                 station_bacnet_file_modification_clock,
