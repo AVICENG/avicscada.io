@@ -23,21 +23,27 @@ static void test_peer_endpoint_normalizes_ip_and_mstp(void)
     const uint8_t invalid_mac[1] = {128u};
 
     assert(avic_bacnet_server_peer_endpoint(
-        ip_mac, 6u, 0u, endpoint, &port) == 1);
+        ip_mac, 6u, 0u, NULL, 0u, 0u, endpoint, &port) == 1);
     assert(strcmp(endpoint, "192.0.2.10") == 0);
     assert(port == 47808u);
 
     assert(avic_bacnet_server_peer_endpoint(
-        mstp_mac, 1u, 2001u, endpoint, &port) == 1);
+        mstp_mac, 1u, 2001u, NULL, 0u, 2001u, endpoint, &port) == 1);
     assert(strcmp(endpoint, "mstp://2001/42") == 0);
     assert(port == 0u);
 
     assert(avic_bacnet_server_peer_endpoint(
-        mstp_mac, 1u, 0u, endpoint, &port) == 0);
+        mstp_mac, 1u, 0u, NULL, 0u, 0u, endpoint, &port) == 0);
     assert(avic_bacnet_server_peer_endpoint(
-        mstp_mac, 1u, 0xffffu, endpoint, &port) == 0);
+        mstp_mac, 1u, 0u, NULL, 0u, 0xffffu, endpoint, &port) == 0);
     assert(avic_bacnet_server_peer_endpoint(
-        invalid_mac, 1u, 2001u, endpoint, &port) == 0);
+        invalid_mac, 1u, 2001u, NULL, 0u, 2001u, endpoint, &port) == 0);
+    const uint8_t routed_mstp_mac[1] = {99u};
+    assert(avic_bacnet_server_peer_endpoint(
+        mstp_mac, 1u, 3001u, routed_mstp_mac, 1u,
+        2001u, endpoint, &port) == 1);
+    assert(strcmp(endpoint, "mstp://3001/99") == 0);
+    assert(port == 0u);
 }
 
 static void test_configure_and_unmapped_read(void)
