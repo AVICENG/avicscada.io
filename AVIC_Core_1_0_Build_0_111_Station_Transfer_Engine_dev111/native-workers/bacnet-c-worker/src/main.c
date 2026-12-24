@@ -5149,7 +5149,7 @@ static int valid_cov_subscription_keys(json_t *payload)
     static const char *const allowed[] = {
         "request_id", "operation", "device_instance", "object_type",
         "object_instance", "process_identifier", "property_id",
-        "array_index", "confirmed", "lifetime_seconds"
+        "array_index", "confirmed", "lifetime_seconds", "timeout_ms"
     };
     return object_has_only_keys(payload, allowed,
         sizeof(allowed) / sizeof(allowed[0]));
@@ -5168,7 +5168,8 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
                                    const char **kind)
 {
     json_int_t request_id, device_value, object_type_value, object_value;
-    json_int_t process_value, lifetime_value, property_value = -1;
+    json_int_t process_value, lifetime_value, timeout_value;
+    json_int_t property_value = -1;
     json_int_t array_value = -1;
     const char *operation = strval(payload, "operation");
     json_t *confirmed_json = json_object_get(payload, "confirmed");
@@ -5198,6 +5199,9 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
         !json_is_boolean(confirmed_json) ||
         !intval(payload, "lifetime_seconds", &lifetime_value) ||
         lifetime_value < 0 || lifetime_value > 86400 ||
+        !intval(payload, "timeout_ms", &timeout_value) ||
+        timeout_value < 100 || timeout_value > 30000 ||
+        (unsigned)timeout_value != w->timeout_ms ||
         (is_unsubscribe && lifetime_value != 0) ||
         (!is_unsubscribe && lifetime_value == 0 &&
             strcmp(operation, "subscribe") != 0)) {
