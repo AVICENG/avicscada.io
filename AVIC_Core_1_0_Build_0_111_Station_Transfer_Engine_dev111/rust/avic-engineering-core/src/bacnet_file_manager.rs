@@ -253,6 +253,29 @@ mod tests {
     }
 
     #[test]
+    fn projects_station_file_resource_to_niagara_file_export_metadata() {
+        let resource = crate::station_file_resource::StationFileResource {
+            schema_version: crate::station_file_resource::STATION_FILE_RESOURCE_SCHEMA_VERSION,
+            station_id: "station-1".into(),
+            station_generation: 7,
+            file_id: "backup-a".into(),
+            file_ord: "station:files/backup-a".into(),
+            name: "backup-2025.bin".into(),
+            mime_type: "application/octet-stream".into(),
+            revision: 3,
+            read_only: true,
+            content: b"backup".to_vec(),
+        };
+        let metadata = BacnetFileExportMetadata::from_station_resource(&resource).unwrap();
+        assert_eq!(metadata.binding.file_id, "backup-a");
+        assert_eq!(metadata.binding.generation, 7);
+        assert_eq!(metadata.file_ord, "station:files/backup-a");
+        assert_eq!(metadata.file_name, "backup-2025.bin");
+        assert_eq!(metadata.file_type, "application/octet-stream");
+        assert_eq!(metadata.last_modified_unix_ms, None);
+    }
+
+    #[test]
     fn projects_niagara_learn_columns_and_keeps_station_file_identity_separate() {
         let rows = file_export_rows(
             &device(),
