@@ -686,7 +686,7 @@ impl StationRuntime {
     }
 
     /// Replace one Niagara BACnet polling bucket while the Station is prepared.
-    /// PollList identity is already device-scoped and validated by the compiler.
+    /// PollList identity is scoped to one BACnet network and Device Instance.
     pub fn configure_bacnet_poll_bucket(
         &mut self,
         frequency: NiagaraPollFrequency,
@@ -4167,7 +4167,10 @@ mod tests {
         invalid.entries[0].network_number = 8;
 
         assert_eq!(
-            runtime.configure_bacnet_poll_bucket(NiagaraPollFrequency::Fast, vec![invalid.clone()]),
+            runtime.configure_bacnet_poll_bucket(
+                NiagaraPollFrequency::Fast,
+                vec![invalid.clone()],
+            ),
             Err(StationFbdError::InvalidOutputBinding)
         );
 
