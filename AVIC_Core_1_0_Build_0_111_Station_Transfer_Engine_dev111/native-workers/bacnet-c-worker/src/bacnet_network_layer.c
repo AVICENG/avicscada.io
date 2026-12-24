@@ -1101,10 +1101,13 @@ int avic_bacnet_network_layer_send(
         if (apdu_length != 0u)
             memcpy(packet + header_length, apdu, apdu_length);
         encoded_length = (uint16_t)((unsigned)header_length + apdu_length);
-        (void)queue_pending_npdu(
-            layer, destination->net, packet, encoded_length);
+        if (!queue_pending_npdu(
+                layer, destination->net, packet, encoded_length))
+            return 0;
         (void)request_router_for_network(layer, destination->net);
-        return 0;
+        /* Positive means accepted by the bounded pending queue, not yet
+         * physically transmitted. This preserves datalink_send semantics. */
+        return (int)encoded_length;
     }
     if (link_destination.mac_len == 0u)
         link_destination = local_destination;
