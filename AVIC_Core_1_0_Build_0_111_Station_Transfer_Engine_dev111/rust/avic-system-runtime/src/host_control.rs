@@ -5886,6 +5886,7 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
     runtime_client: &dyn StationRuntimeControlClient,
     session: &crate::host_instance_table::ActiveRuntimeSession,
     pending: &mut Vec<PendingBacnetClientCovStatus>,
+    restore_session_intent: bool,
 ) -> Result<(usize, usize), &'static str> {
     let Some((installation_id, project_id, station_id, driver_instance_id)) =
         table.active_instance_scope(&session.worker_id)
@@ -5911,9 +5912,11 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
     }
 
     let now = runtime_client.monotonic_now_ms()?;
-    let commands = runtime_client.tick_bacnet_client_cov(
-        &driver_instance_id, now, session.epoch,
-    )?;
+    let commands = if restore_session_intent {
+        runtime_client.restart_bacnet_client_cov(&driver_instance_id, now, session.epoch)?
+    } else {
+        runtime_client.tick_bacnet_client_cov(&driver_instance_id, now, session.epoch)?
+    };
     let deadline = std::time::Instant::now()
         + std::time::Duration::from_millis(crate::bacnet_client_cov::REQUEST_TIMEOUT_MS);
     let mut dispatched = 0usize;
