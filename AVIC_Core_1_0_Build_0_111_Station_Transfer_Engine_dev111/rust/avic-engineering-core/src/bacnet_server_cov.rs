@@ -87,7 +87,7 @@ fn subscription_key(
 pub struct BacnetCovSubscriber {
     /// Canonical BACnet peer identity: IP endpoint, `bip://<network>/<ip>:<port>`, or `mstp://<network>/<mac>`.
     pub address: String,
-    /// UDP port for BACnet/IP; zero for MS/TP, which has no UDP port.
+    /// UDP port for direct BACnet/IP; zero when network/port are embedded in a routed peer key or for MS/TP.
     pub port: u16,
     pub process_id: u32,
 }
