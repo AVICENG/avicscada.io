@@ -959,6 +959,11 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     let worker_address = SocketAddr::new(local_ip, local_port);
     assert!((read_present_value(&bacnet_client, worker_address, 41) - 23.0).abs() < 0.001);
 
+    // This fixture intentionally has no Station CommandAuthorityStore or
+    // HostControl client. The owner must reject physical writes rather than
+    // falling back to the legacy in-dispatch callback or ACKing a model-only
+    // mutation. A separate authorized Host/Station E2E must cover successful
+    // WriteProperty and independent controller readback.
     let object_id = (1u32 << 22) | 90u32;
     let mut write_request = vec![0x0c];
     write_request.extend_from_slice(&object_id.to_be_bytes());
@@ -968,46 +973,18 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     let write_response = send_confirmed(&bacnet_client, worker_address, 42, 15, &write_request);
     assert_eq!(
         &write_response[..3],
-        &[0x20, 42, 15],
-        "WriteProperty must return SimpleACK only after Station dispatcher acceptance"
+        &[0x71, 42, 0],
+        "WriteProperty without Station command authority must fail closed"
     );
-    assert!((read_present_value(&bacnet_client, worker_address, 43) - 42.5).abs() < 0.001);
-    let committed = committed_model.lock().unwrap().clone().unwrap();
-    let committed_object = committed
-        .export_table
-        .get(BacnetObjectId {
-            object_type: 1,
-            instance: 90,
-        })
-        .unwrap();
-    assert_eq!(
-        committed_object.present_value,
-        BacnetServerValue::Real(42.5)
-    );
-    assert_eq!(committed_object.active_priority().unwrap().0, 16);
-    assert_eq!(committed_object.value_revision, 2);
-    let audit = committed_audit.lock().unwrap();
-    assert_eq!(audit.len(), 1);
-    assert_eq!(audit[0].principal_id, "integration-admin");
-    assert_eq!(audit[0].requested_value, BacnetServerValue::Real(42.5));
-    drop(audit);
+    assert!((read_present_value(&bacnet_client, worker_address, 43) - 23.0).abs() < 0.001);
+    assert!(committed_model.lock().unwrap().is_none());
+    assert!(committed_audit.lock().unwrap().is_empty());
     assert_eq!(
         *simulated_controller_value.lock().unwrap(),
-        BacnetServerValue::Real(42.5)
+        BacnetServerValue::Real(23.0)
     );
-    assert_eq!(controller_write_count.load(Ordering::Acquire), 1);
-    let durable_line = fs::read_to_string(&durable_journal_path).unwrap();
-    let durable_record: Value = serde_json::from_str(durable_line.trim()).unwrap();
-    assert_eq!(durable_record["audit"].as_array().unwrap().len(), 1);
-    assert_eq!(
-        durable_record["model"]["export_table"]["objects"]
-            .as_object()
-            .unwrap()
-            .values()
-            .next()
-            .unwrap()["present_value"]["value"],
-        42.5
-    );
+    assert_eq!(controller_write_count.load(Ordering::Acquire), 0);
+    assert!(!durable_journal_path.exists() || fs::metadata(&durable_journal_path).unwrap().len() == 0);
 
     supervisor.stop(worker_id).expect("stop actual C Worker");
     stop_endpoint.store(true, Ordering::Release);
