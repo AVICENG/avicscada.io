@@ -1900,6 +1900,27 @@ impl WorkerSupervisor {
         }
     }
 
+    /// Production Host Control launch gate for a signed BACnet Network
+    /// containing several Niagara-style MS/TP ports under one C Worker.
+    pub fn start_deferred_for_verified_artifact_with_serial_endpoints(
+        &mut self,
+        identity: &crate::host_control::VerifiedStationArtifactIdentity,
+        expected_artifact_id: &str,
+        expected_generation: u64,
+        spec: WorkerSpec,
+        serial_endpoints: &[String],
+    ) -> Result<WorkerStatus, SupervisorError> {
+        validate_verified_artifact_worker_admission(
+            identity,
+            expected_artifact_id,
+            expected_generation,
+            &spec,
+        )
+        .map_err(SupervisorError::DeploymentAdmissionRejected)?;
+        let leases = acquire_serial_leases(&spec.id, serial_endpoints)?;
+        self.start_with_lease(spec, leases, true)
+    }
+
     /// Spawn a Worker behind the READY barrier while retaining an exclusive
     /// Supervisor-owned serial lease for its entire process lifetime.
     pub fn start_deferred_with_serial_endpoint(
