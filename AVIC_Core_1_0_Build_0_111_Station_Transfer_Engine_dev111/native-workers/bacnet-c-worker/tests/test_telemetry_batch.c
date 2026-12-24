@@ -70,13 +70,18 @@ static void test_bacnet_status_flag_quality_policy(void)
     expect_quality(1u, "GOOD");
     expect_quality(4u, "UNCERTAIN");
     expect_quality(5u, "UNCERTAIN");
+    expect_quality(6u, "BAD");
+    expect_quality(7u, "BAD");
     /* Fault is BAD; Out_Of_Service and Overridden are UNCERTAIN. */
     expect_quality(2u, "BAD");
     expect_quality(8u, "UNCERTAIN");
     expect_quality(9u, "UNCERTAIN");
     expect_quality(10u, "BAD");
+    expect_quality(11u, "BAD");
     expect_quality(12u, "UNCERTAIN");
+    expect_quality(13u, "UNCERTAIN");
     expect_quality(14u, "BAD");
+    expect_quality(15u, "BAD");
 }
 
 int main(void)
