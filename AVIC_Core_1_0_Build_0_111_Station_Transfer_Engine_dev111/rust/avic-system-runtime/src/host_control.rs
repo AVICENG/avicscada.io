@@ -9964,6 +9964,51 @@ impl HostControlRequest {
                     Err("durable_instance_state_unavailable")
                 }
             }
+            HostControlOperation::BacnetCovSubscription {
+                installation_id, project_id, station_id, driver_instance_id,
+                request_id, operation, device_instance, object_type, object_instance,
+                process_identifier, property_id, array_index, confirmed,
+                lifetime_seconds, timeout_ms,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let Some((table, _)) = instance_state.as_ref() {
+                    let driver = table.get(
+                        &installation_id, &project_id, &station_id, &driver_instance_id,
+                    );
+                    if driver.is_none_or(|record| {
+                        record.prepared.spec.expected_identity.driver_id != "bacnet-ip"
+                    }) {
+                        Err("bacnet_cov_requires_bacnet_ip")
+                    } else {
+                        let mut worker_payload = serde_json::json!({
+                            "request_id": request_id,
+                            "operation": operation,
+                            "device_instance": device_instance,
+                            "object_type": object_type,
+                            "object_instance": object_instance,
+                            "process_identifier": process_identifier,
+                            "confirmed": confirmed,
+                            "lifetime_seconds": lifetime_seconds,
+                            "timeout_ms": timeout_ms
+                        });
+                        if let Some(property_id) = property_id {
+                            worker_payload["property_id"] = Value::from(property_id);
+                        }
+                        if let Some(array_index) = array_index {
+                            worker_payload["array_index"] = Value::from(array_index);
+                        }
+                        run_bacnet_point_worker_command(
+                            supervisor, table, &installation_id, &project_id,
+                            &station_id, &driver_instance_id, "cov_subscription",
+                            "cov_subscription_ack", worker_payload,
+                            Some((object_type, object_instance)),
+                        )
+                    }
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
             HostControlOperation::ReadBacnetPoint {
                 installation_id, project_id, station_id, driver_instance_id,
                 device_instance, object_type, object_instance, property_id,
