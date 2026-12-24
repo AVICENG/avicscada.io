@@ -5296,7 +5296,13 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
                 break;
             }
             uint64_t elapsed = now_ms - start_ms;
-            if (elapsed >= (uint64_t)w->timeout_ms) break;
+            if (elapsed >= (uint64_t)w->timeout_ms) {
+                /* The command deadline is authoritative even if the stack's
+                 * TSM failure timer has not fired yet. Report timeout, not an
+                 * undifferentiated transaction failure. */
+                cov_client_state = -5;
+                break;
+            }
             uint64_t remaining = (uint64_t)w->timeout_ms - elapsed;
             uint16_t receive_timeout =
                 (uint16_t)(remaining < 100u ? remaining : 100u);
