@@ -896,7 +896,7 @@ mod tests {
             .subscribe(subscription_key.clone(), true, 60, 0, 7, 3)
             .unwrap();
 
-        registry.tick(REQUEST_TIMEOUT_MS, "driver-b", 7, 3);
+        registry.tick("driver-b", REQUEST_TIMEOUT_MS, 7, 3);
 
         assert!(!registry.pending.contains_key(&command.request_id));
         assert_eq!(
