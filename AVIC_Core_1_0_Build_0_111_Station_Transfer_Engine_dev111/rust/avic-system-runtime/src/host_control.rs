@@ -4095,13 +4095,15 @@ fn run_bacnet_point_write_command_once(
     // valid exported Server Point to another controller object.
     if station_owned_point.station_id != station_id
         || station_owned_point.point_id != point_id
+        || station_owned_point.driver_id != driver_instance_id
         || station_owned_point.generation != record.prepared.artifact_generation
-        || !station_owned_point.proxy.is_valid()
-        || station_owned_point.proxy.device_instance != device_instance
-        || u64::from(station_owned_point.proxy.object_type) != object_type
-        || u64::from(station_owned_point.proxy.object_instance) != object_instance
-        || u64::from(station_owned_point.proxy.property_id) != property_id
-        || station_owned_point.proxy.array_index.is_some()
+        || !station_owned_point.matches_bacnet_target(
+            device_instance,
+            object_type,
+            object_instance,
+            property_id,
+            priority,
+        )
     {
         return Err("bacnet_write_station_proxy_manifest_mismatch");
     }
