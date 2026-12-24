@@ -757,6 +757,37 @@ mod tests {
             array_index: None,
         }
     }
+
+    #[test]
+    fn cov_increment_round_trips_through_desired_state_and_legacy_wal_defaults_to_none() {
+        let increment = CovIncrement::new(0.25).unwrap();
+        let mut registry = CovRegistry::default();
+        let command = registry
+            .subscribe_with_increment(key(), true, 300, Some(increment), 0, 7, 3)
+            .unwrap();
+        assert_eq!(command.cov_increment, Some(increment));
+        let desired = registry.desired_subscriptions();
+        assert_eq!(desired[0].cov_increment, Some(increment));
+        let encoded = serde_json::to_vec(&desired).unwrap();
+        let decoded: Vec<CovDesiredSubscription> = serde_json::from_slice(&encoded).unwrap();
+        let mut restored = CovRegistry::default();
+        restored.restore_desired(decoded).unwrap();
+        let replay = restored.worker_restarted("driver-1", 10, 8, 4).unwrap();
+        assert_eq!(replay[0].cov_increment, Some(increment));
+
+        let legacy = br#"[{"key":{"driver_instance_id":"driver-1","device_instance":123,"object_type":0,"object_instance":9,"process_identifier":1,"property_identifier":null,"array_index":null},"confirmed":true,"lifetime_seconds":300,"unsubscribe_requested":false}]"#;
+        let legacy: Vec<CovDesiredSubscription> = serde_json::from_slice(legacy).unwrap();
+        assert_eq!(legacy[0].cov_increment, None);
+    }
+
+    #[test]
+    fn cov_increment_rejects_negative_nan_and_infinity() {
+        assert!(CovIncrement::new(-0.1).is_err());
+        assert!(CovIncrement::new(f32::NAN).is_err());
+        assert!(CovIncrement::new(f32::INFINITY).is_err());
+        assert!(CovIncrement::new(0.0).is_ok());
+    }
+
     #[test]
     fn durable_intent_restore_replays_with_fresh_fence_and_preserves_unsubscribe() {
         let mut source = CovRegistry::default();
