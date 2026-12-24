@@ -354,7 +354,7 @@ impl HostControlClient {
                     || request.principal_id.trim().is_empty()
                     || request.point_id.trim().is_empty()
                     || request.property_id != 85
-                    || request.array_index != u64::MAX
+                    || request.array_index != u64::from(u32::MAX)
                     || !(1..=16).contains(&request.priority)
                     || request.timeout_ms == 0
                     || request.timeout_ms > 30_000
@@ -1691,7 +1691,7 @@ mod tests {
         };
         assert!(matches!(
             client.submit_bacnet_point_write_batch_for_principal(vec![
-                make_request("duplicate", u64::MAX),
+                make_request("duplicate", u64::from(u32::MAX)),
                 make_request("duplicate", u64::MAX),
             ]),
             Err(HostControlSubmitError::InvalidPayload)
