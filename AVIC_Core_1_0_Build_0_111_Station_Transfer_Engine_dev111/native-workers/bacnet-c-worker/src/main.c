@@ -5511,6 +5511,12 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
                 "failure_code", "DEVICE_INSTANCE_READBACK_MISMATCH");
         }
         uint32_t old_instance = entries[i]->device_instance;
+        address_remove_device(old_instance);
+        entries[i]->device_instance = target_ids[i];
+        address_add(target_ids[i],
+            entries[i]->max_apdu ? entries[i]->max_apdu : MAX_APDU,
+            &entries[i]->source);
+        address_set_device_TTL(target_ids[i], 0u, true);
         if (w && w->telemetry &&
             avic_bacnet_telemetry_remap_device_instance(
                 w->telemetry, old_instance, target_ids[i]) < 0) {
@@ -5522,12 +5528,6 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
                 "reconciliation_required", 1,
                 "failure_code", "TELEMETRY_BINDING_REMAP_CONFLICT");
         }
-        address_remove_device(old_instance);
-        entries[i]->device_instance = target_ids[i];
-        address_add(target_ids[i],
-            entries[i]->max_apdu ? entries[i]->max_apdu : MAX_APDU,
-            &entries[i]->source);
-        address_set_device_TTL(target_ids[i], 0u, true);
         json_array_append_new(changed, json_pack("{s:i,s:i}",
             "old_device_instance", (int)old_instance,
             "new_device_instance", (int)target_ids[i]));
