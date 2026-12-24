@@ -50,7 +50,7 @@ static void handle_cov_subscribe(
     const char *service_name,
     uint8_t service_choice)
 {
-    char source_ip[16];
+    char source_ip[97];
     uint16_t source_port = 0;
     avic_bacnet_cov_subscribe_request_t decoded;
     avic_bacnet_cov_apdu_status_t decode_status;
@@ -62,7 +62,7 @@ static void handle_cov_subscribe(
     int response_length = 0;
     int rpc_status;
 
-    if (!service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+    if (!source || !service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
             avic_bacnet_worker_active_receive_network(), source_ip, &source_port))
         return;
     if (!active_publisher || !service_request || service_length == 0
