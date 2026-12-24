@@ -342,7 +342,7 @@ static void handler_create_object_rust(
     BACNET_ADDRESS *source,
     BACNET_CONFIRMED_SERVICE_DATA *service_data)
 {
-    char source_ip[16];
+    char source_ip[97];
     uint16_t source_port = 0;
     BACNET_CREATE_OBJECT_DATA decoded = { 0 };
     uint8_t response_apdu[128];
