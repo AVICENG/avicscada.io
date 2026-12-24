@@ -971,7 +971,7 @@ mod station_backed_admission_tests {
             &self,
             prepared: &crate::worker_registry::PreparedWorkerInstance,
             protocol: &DriverProtocol,
-        ) -> Result<crate::host_control::DriverAdmissionApproval, &'static str> {
+        ) -> Result<super::DriverAdmissionApproval, &'static str> {
             DriverAdmissionGate::evaluate(
                 prepared.spec.id.clone(),
                 protocol.clone(),
@@ -982,7 +982,59 @@ mod station_backed_admission_tests {
     }
 
     struct UnconfiguredStation;
-    impl StationRuntimeControlClient for UnconfiguredStation {}
+    impl StationRuntimeControlClient for UnconfiguredStation {
+        fn register_worker_lane(
+            &self,
+            _approval: super::DriverAdmissionApproval,
+            _source_id: &str,
+            _allowed_point_ids: Vec<String>,
+        ) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn unregister_worker_lane(&self, _worker_id: &str) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn prepare_binding(
+            &self,
+            _descriptor: crate::control_sync::BindingDescriptor,
+            _verified_session: crate::session_auth::VerifiedSession,
+        ) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn worker_ready(
+            &self,
+            _session_id: &str,
+            _process_identity: crate::control_sync::ProcessIdentity,
+        ) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn activate_binding(
+            &self,
+            _session_id: &str,
+        ) -> Result<crate::worker_ingress::TrustedWorkerIngressBinding, &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn revoke_binding(&self, _session_id: &str) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn monotonic_now_ms(&self) -> Result<u64, &'static str> {
+            Err("station_runtime_not_configured")
+        }
+
+        fn confirm_process_reaped(
+            &self,
+            _session_id: &str,
+            _process_identity: crate::control_sync::ProcessIdentity,
+        ) -> Result<(), &'static str> {
+            Err("station_runtime_not_configured")
+        }
+    }
 
     #[test]
     fn station_snapshot_failure_is_audited_and_denied() {
