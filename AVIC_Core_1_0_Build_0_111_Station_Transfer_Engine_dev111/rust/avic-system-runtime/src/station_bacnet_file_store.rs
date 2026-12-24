@@ -43,7 +43,8 @@ pub struct StationBacnetFileAuditEntry {
     pub payload_length: usize,
     pub payload_sha256: String,
     pub previous_entry_sha256: String,
-    pub entry_sha256: String,}
+    pub entry_sha256: String,
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1542,5 +1543,4 @@ mod tests {
         assert_eq!(store.audit_history(&descriptor.file).unwrap().len(), 1);
         fs::remove_dir_all(root).unwrap();
     }
-
 }

@@ -7245,33 +7245,63 @@ impl HostControlRequest {
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && (14..=16).contains(&payload.len())
                     && [
-                        "installation_id", "project_id", "station_id",
-                        "driver_instance_id", "session_token", "request_id", "operation",
-                        "device_instance", "object_type", "object_instance",
-                        "process_identifier", "confirmed", "lifetime_seconds",
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "session_token",
+                        "request_id",
+                        "operation",
+                        "device_instance",
+                        "object_type",
+                        "object_instance",
+                        "process_identifier",
+                        "confirmed",
+                        "lifetime_seconds",
                         "timeout_ms",
                     ]
                     .iter()
                     .all(|key| payload.contains_key(*key))
-                    && payload.keys().all(|key| matches!(
-                        key.as_str(),
-                        "installation_id" | "project_id" | "station_id"
-                            | "driver_instance_id" | "session_token" | "request_id" | "operation"
-                            | "device_instance" | "object_type" | "object_instance"
-                            | "process_identifier" | "property_id" | "array_index"
-                            | "confirmed" | "lifetime_seconds" | "timeout_ms"
-                    )) =>
+                    && payload.keys().all(|key| {
+                        matches!(
+                            key.as_str(),
+                            "installation_id"
+                                | "project_id"
+                                | "station_id"
+                                | "driver_instance_id"
+                                | "session_token"
+                                | "request_id"
+                                | "operation"
+                                | "device_instance"
+                                | "object_type"
+                                | "object_instance"
+                                | "process_identifier"
+                                | "property_id"
+                                | "array_index"
+                                | "confirmed"
+                                | "lifetime_seconds"
+                                | "timeout_ms"
+                        )
+                    }) =>
             {
                 let identifier = |key: &str| {
-                    payload.get(key).and_then(Value::as_str)
-                        .filter(|value| !value.trim().is_empty()
-                            && value.len() <= 128
-                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
-                let number = |key: &str| payload.get(key).and_then(Value::as_u64)
-                    .ok_or(HostControlError::InvalidPayload);
+                let number = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
                 let session_token = identifier("session_token")?;
                 if session_token.len() != 64
                     || !session_token.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -7279,9 +7309,12 @@ impl HostControlRequest {
                     return Err(HostControlError::InvalidPayload);
                 }
                 let request_id = number("request_id")?;
-                let operation = payload.get("operation").and_then(Value::as_str)
+                let operation = payload
+                    .get("operation")
+                    .and_then(Value::as_str)
                     .filter(|value| matches!(*value, "subscribe" | "renew" | "unsubscribe"))
-                    .map(str::to_owned).ok_or(HostControlError::InvalidPayload)?;
+                    .map(str::to_owned)
+                    .ok_or(HostControlError::InvalidPayload)?;
                 let device_instance = number("device_instance")?;
                 let object_type = number("object_type")?;
                 let object_instance = number("object_instance")?;
@@ -7326,9 +7359,17 @@ impl HostControlRequest {
                     station_id: identifier("station_id")?,
                     driver_instance_id: identifier("driver_instance_id")?,
                     session_token,
-                    request_id, operation, device_instance, object_type,
-                    object_instance, process_identifier, property_id, array_index,
-                    confirmed, lifetime_seconds, timeout_ms,
+                    request_id,
+                    operation,
+                    device_instance,
+                    object_type,
+                    object_instance,
+                    process_identifier,
+                    property_id,
+                    array_index,
+                    confirmed,
+                    lifetime_seconds,
+                    timeout_ms,
                 }
             }
             "read_bacnet_point"
@@ -14295,7 +14336,10 @@ mod bacnet_cov_host_control_tests {
     #[test]
     fn rejects_invalid_cov_request_ids_operations_and_property_shapes() {
         let mut missing_session = valid_payload();
-        missing_session.as_object_mut().unwrap().remove("session_token");
+        missing_session
+            .as_object_mut()
+            .unwrap()
+            .remove("session_token");
         assert_eq!(
             HostControlRequest::parse(&serde_json::to_vec(&request(missing_session)).unwrap()),
             Err(HostControlError::InvalidPayload)
