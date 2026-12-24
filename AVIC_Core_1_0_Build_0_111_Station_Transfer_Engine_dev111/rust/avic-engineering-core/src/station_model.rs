@@ -842,6 +842,20 @@ pub fn validate_station_document(
                     ));
                 }
             }
+            // BACnet link ports are aggregated at the Network boundary. A
+            // Device may select a port contributed by another BACnet driver
+            // on this same Network; transport choice never creates a second
+            // Device/Point manager hierarchy.
+            let network_bacnet_ports: Vec<_> = network.drivers.iter()
+                .flat_map(|driver| driver.bacnet_ports.iter().cloned())
+                .collect();
+            if !network_bacnet_ports.is_empty()
+                && (validate_bacnet_port_set(&network_bacnet_ports).is_err()
+                    || network_bacnet_ports.iter().any(|port| port.identity.network_id != network.id))
+            {
+                return Err(StationModelError::InvalidBacnetPortSet(network.id.clone()));
+            }
+
             let mut driver_ids = BTreeSet::new();
             for driver in &network.drivers {
                 validate_identity(&mut ids, &driver.id, &driver.name, driver.revision)?;
@@ -884,14 +898,7 @@ pub fn validate_station_document(
                             driver.id, error
                         ))
                     })?;
-                if !driver.bacnet_ports.is_empty()
-                    && (manifest.protocol.0 != "bacnet"
-                        || driver
-                            .bacnet_ports
-                            .iter()
-                            .any(|port| port.identity.network_id != network.id)
-                        || validate_bacnet_port_set(&driver.bacnet_ports).is_err())
-                {
+                if !driver.bacnet_ports.is_empty() && manifest.protocol.0 != "bacnet" {
                     return Err(StationModelError::InvalidBacnetPortSet(driver.id.clone()));
                 }
                 let mut addresses = BTreeSet::new();
@@ -900,14 +907,15 @@ pub fn validate_station_document(
                     if !valid_name(&device.protocol_address) {
                         return Err(StationModelError::InvalidDeviceAddress(device.id.clone()));
                     }
-                    if !driver.bacnet_ports.is_empty() && device.port_id.is_none() {
+                    if manifest.protocol.0 == "bacnet"
+                        && !network_bacnet_ports.is_empty()
+                        && device.port_id.is_none()
+                    {
                         return Err(StationModelError::MissingBacnetPort(device.id.clone()));
                     }
                     if let Some(port_id) = device.port_id.as_deref() {
-                        if !driver
-                            .bacnet_ports
-                            .iter()
-                            .any(|port| port.identity.port_id == port_id)
+                        if manifest.protocol.0 != "bacnet"
+                            || !network_bacnet_ports.iter().any(|port| port.identity.port_id == port_id)
                         {
                             return Err(StationModelError::UnknownBacnetPort {
                                 entity_id: device.id.clone(),
