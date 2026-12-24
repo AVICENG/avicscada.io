@@ -59,10 +59,10 @@ pub mod point_dependency_index;
 pub mod project_model;
 pub mod project_store;
 pub mod station_artifact_draft;
-/// Generation-scoped authoritative Station History identity catalog for TrendLog bindings.
-pub mod station_history_manager;
 /// Canonical Station-owned file resources projected by protocol File Managers.
 pub mod station_file_resource;
+/// Generation-scoped authoritative Station History identity catalog for TrendLog bindings.
+pub mod station_history_manager;
 pub mod station_model;
 mod station_tree_api;
 pub mod transaction_manifest;
