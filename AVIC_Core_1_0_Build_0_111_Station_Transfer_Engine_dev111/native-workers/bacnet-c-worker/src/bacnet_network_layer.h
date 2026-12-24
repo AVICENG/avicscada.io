@@ -11,6 +11,7 @@ extern "C" {
 
 #define AVIC_BACNET_NETWORK_LAYER_MAX_PORTS 32u
 #define AVIC_BACNET_NETWORK_LAYER_MAX_PDU 4096u
+#define AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES 128u
 
 typedef int (*avic_bacnet_network_send_fn)(
     void *context, const BACNET_ADDRESS *link_destination,
@@ -27,9 +28,18 @@ typedef struct avic_bacnet_network_port {
     unsigned enabled;
 } avic_bacnet_network_port;
 
+typedef struct avic_bacnet_network_route {
+    uint16_t destination_network;
+    uint16_t egress_network;
+    BACNET_ADDRESS next_hop;
+    unsigned enabled;
+} avic_bacnet_network_route;
+
 typedef struct avic_bacnet_network_layer {
     avic_bacnet_network_port ports[AVIC_BACNET_NETWORK_LAYER_MAX_PORTS];
     size_t port_count;
+    avic_bacnet_network_route routes[AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES];
+    size_t route_count;
     avic_bacnet_network_deliver_fn deliver;
     void *deliver_context;
 } avic_bacnet_network_layer;
@@ -60,6 +70,16 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
     avic_bacnet_network_layer *layer,
     uint16_t network_number,
     unsigned enabled);
+
+avic_bacnet_network_result avic_bacnet_network_layer_add_route(
+    avic_bacnet_network_layer *layer,
+    uint16_t destination_network,
+    uint16_t egress_network,
+    const BACNET_ADDRESS *next_hop);
+
+avic_bacnet_network_result avic_bacnet_network_layer_remove_route(
+    avic_bacnet_network_layer *layer,
+    uint16_t destination_network);
 
 /* source is the link-layer sender address returned by the ingress driver.
  * The router preserves SNET/SADR, decrements hop count, and sends through the
