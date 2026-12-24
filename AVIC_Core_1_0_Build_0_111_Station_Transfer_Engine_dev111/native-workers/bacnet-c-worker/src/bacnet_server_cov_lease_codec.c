@@ -1,6 +1,7 @@
 #include "bacnet_server_cov_lease_codec.h"
 
 #include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -34,20 +35,39 @@ static int json_u64(json_t *object, const char *key, uint64_t *out)
 
 static int subscriber_address(json_t *subscriber, BACNET_ADDRESS *address)
 {
-    json_t *ip_value = json_object_get(subscriber, "address");
+    json_t *address_value = json_object_get(subscriber, "address");
     uint32_t port = 0;
-    if (!json_is_string(ip_value) || !json_u32(subscriber, "port", &port)
-        || port == 0u || port > UINT16_MAX) return 0;
+    const char *text = json_string_value(address_value);
+    if (!text || !json_u32(subscriber, "port", &port)) return 0;
 
     memset(address, 0, sizeof(*address));
+    if (strncmp(text, "mstp://", 7u) == 0) {
+        char *end = NULL;
+        unsigned long network = strtoul(text + 7u, &end, 10);
+        if (end == text + 7u || *end != '/' || network == 0u
+            || network > 65534u || port != 0u)
+            return 0;
+        const char *mac_text = end + 1u;
+        if (!*mac_text) return 0;
+        unsigned long mac = strtoul(mac_text, &end, 10);
+        if (end == mac_text || *end != '\0' || mac > 127u)
+            return 0;
+        address->net = (uint16_t)network;
+        address->len = 0u;
+        address->mac_len = 1u;
+        address->mac[0] = (uint8_t)mac;
+        return 1;
+    }
+
+    if (port == 0u || port > UINT16_MAX) return 0;
     address->net = 0u;
     address->len = 0u;
     address->mac_len = 6u;
 #ifdef _WIN32
-    if (InetPtonA(AF_INET, json_string_value(ip_value), address->mac) != 1)
+    if (InetPtonA(AF_INET, text, address->mac) != 1)
         return 0;
 #else
-    if (inet_pton(AF_INET, json_string_value(ip_value), address->mac) != 1)
+    if (inet_pton(AF_INET, text, address->mac) != 1)
         return 0;
 #endif
     address->mac[4] = (uint8_t)(port >> 8);
