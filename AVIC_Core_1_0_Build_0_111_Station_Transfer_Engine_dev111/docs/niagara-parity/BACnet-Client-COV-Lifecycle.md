@@ -118,11 +118,17 @@ Not verified until those checks complete.
 
 ## Inbound COV notification admission
 
-The C Worker now maintains a bounded 255-entry notification allowlist that is
-separate from the transient TSM transaction table. A Subscribe/renew entry is
-installed only after the matching remote SimpleACK; an unsubscribe entry is
-removed only after its SimpleACK. Worker stop clears the volatile allowlist,
-and Station restart reconciliation repopulates it by replaying durable intent.
+The C Worker maintains a bounded 255-entry notification allowlist that is
+separate from the transient TSM transaction table. The matching SimpleACK
+callback correlates the remote source address and BACnet invoke ID, then
+installs/removes the allowlist entry synchronously before returning to the
+receive loop. This ordering matters: a notification can arrive immediately
+after the SimpleACK and before Host's next status poll. Delaying allowlist
+activation until that poll would incorrectly drop the first notification.
+A capacity failure is retained as a terminal transaction result rather than
+reported as an acknowledged subscription. Worker stop clears the volatile
+allowlist, and Station restart reconciliation repopulates it by replaying
+durable intent.
 
 Before publishing COV values to Station telemetry, the Worker requires the
 source BACnet address, initiating device instance, subscriber process ID,
@@ -132,11 +138,14 @@ property subscriptions admit the exact monitored property/index plus
 Status_Flags. Unsolicited, stale, wrong-process, wrong-object, wrong-property
 and wrong-source notifications are dropped before quality or value updates.
 
-A dedicated C test covers source/process/object/property/index mismatch,
+Dedicated C tests cover source/process/object/property/index mismatch,
 Status_Flags handling, object subscriptions, unsubscribe removal, capacity,
-and reset behavior. The test is part of the BACnet C Worker CTest suite.
-Linux and Windows execution is still required before claiming this gate
-verified.
+and reset behavior. The registry regression test also verifies that a
+non-ACK result cannot open notification admission and that a confirmed ACK
+can. The receive-loop callback ordering is covered by code inspection; a
+full stack-level test that injects a notification immediately after SimpleACK
+is still outstanding. Linux and Windows execution is required before
+claiming this gate verified.
 
 ## Client desired-state WAL — implemented, awaiting verification
 
@@ -186,7 +195,11 @@ compaction as implemented but not fully verified.
   exhaustion, lifetime zero, finite lifetime, renewal races and cancellation
   racing with notification delivery.
 
-Until these conditions are implemented and tested, the AVIC client-COV row in
-the Niagara compliance matrix must remain **Not implemented / not verified**.
-The existing server-COV implementation must not be counted as client-COV
-parity.
+Current status: **Implemented in the Station/Host/C Worker code path; not yet
+verified as full Niagara client-COV parity.** The remaining acceptance gaps
+are stack-level ACK-to-notification ordering, confirmed/unconfirmed notification
+delivery on a live BACnet/IP device or simulator, PollList baseline/fallback
+integration, renewal and cancellation races, and crash-injected WAL compaction
+on Linux and Windows. Keep the Niagara compliance row at **Implemented /
+verification pending** until those tests pass. Server-side COV remains a
+separate feature and must not be counted as client-COV evidence.
