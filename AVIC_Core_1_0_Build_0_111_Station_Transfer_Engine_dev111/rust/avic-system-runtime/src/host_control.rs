@@ -9035,26 +9035,43 @@ mod tests {
     }
 
     #[test]
-    fn cov_ack_requires_matching_operation_and_device_identity() {
+    fn cov_ack_requires_matching_full_monitored_object_identity() {
+        let key = crate::bacnet_client_cov::CovKey {
+            driver_instance_id: "driver-1".into(),
+            device_instance: 4001,
+            object_type: 0,
+            object_instance: 7,
+            process_identifier: 3,
+            property_identifier: Some(85),
+            array_index: Some(2),
+        };
         let result = serde_json::json!({
             "request_id": 17,
             "state": "acknowledged",
             "operation": "subscribe",
-            "device_instance": 4001
+            "device_instance": 4001,
+            "object_type": 0,
+            "object_instance": 7,
+            "process_identifier": 3,
+            "property_subscription": true,
+            "property_identifier": 85,
+            "array_index": 2
         });
-        assert!(bacnet_cov_ack_identity_matches(Some(&result), "subscribe", 4001));
-        assert!(!bacnet_cov_ack_identity_matches(Some(&result), "renew", 4001));
-        assert!(!bacnet_cov_ack_identity_matches(Some(&result), "subscribe", 4002));
-        assert!(!bacnet_cov_ack_identity_matches(
-            Some(&serde_json::json!({
-                "request_id": 17,
-                "state": "pending",
-                "operation": "subscribe",
-                "device_instance": 4001
-            })),
-            "subscribe",
-            4001,
-        ));
+        assert!(bacnet_cov_ack_identity_matches(Some(&result), "subscribe", &key));
+        assert!(!bacnet_cov_ack_identity_matches(Some(&result), "renew", &key));
+        let mut wrong_object = result.clone();
+        wrong_object["object_instance"] = serde_json::json!(8);
+        assert!(!bacnet_cov_ack_identity_matches(Some(&wrong_object), "subscribe", &key));
+        let mut wrong_process = result.clone();
+        wrong_process["process_identifier"] = serde_json::json!(4);
+        assert!(!bacnet_cov_ack_identity_matches(Some(&wrong_process), "subscribe", &key));
+        let mut wrong_property = result.clone();
+        wrong_property["property_identifier"] = serde_json::json!(111);
+        assert!(!bacnet_cov_ack_identity_matches(Some(&wrong_property), "subscribe", &key));
+        let mut wrong_index = result.clone();
+        wrong_index["array_index"] = serde_json::json!(3);
+        assert!(!bacnet_cov_ack_identity_matches(Some(&wrong_index), "subscribe", &key));
+        assert!(!bacnet_cov_ack_identity_matches(None, "subscribe", &key));
     }
 
     #[test]
@@ -15530,17 +15547,33 @@ mod bacnet_cov_host_control_tests {
     }
 
     #[test]
-    fn cov_ack_requires_matching_operation_and_device() {
+    fn cov_ack_identity_rejects_object_level_vs_property_level_mismatch() {
+        let key = crate::bacnet_client_cov::CovKey {
+            driver_instance_id: "driver-1".into(),
+            device_instance: 123,
+            object_type: 0,
+            object_instance: 9,
+            process_identifier: 1,
+            property_identifier: None,
+            array_index: None,
+        };
         let status_value = serde_json::json!({
             "state": "acknowledged",
             "operation": "subscribe",
-            "device_instance": 123
+            "device_instance": 123,
+            "object_type": 0,
+            "object_instance": 9,
+            "process_identifier": 1,
+            "property_subscription": false
         });
         let status = Some(&status_value);
-        assert!(bacnet_cov_ack_identity_matches(status, "subscribe", 123));
-        assert!(!bacnet_cov_ack_identity_matches(status, "renew", 123));
-        assert!(!bacnet_cov_ack_identity_matches(status, "subscribe", 124));
-        assert!(!bacnet_cov_ack_identity_matches(None, "subscribe", 123));
+        assert!(bacnet_cov_ack_identity_matches(status, "subscribe", &key));
+        assert!(!bacnet_cov_ack_identity_matches(status, "renew", &key));
+        let mut property_subscription = status_value.clone();
+        property_subscription["property_subscription"] = serde_json::json!(true);
+        property_subscription["property_identifier"] = serde_json::json!(85);
+        assert!(!bacnet_cov_ack_identity_matches(Some(&property_subscription), "subscribe", &key));
+        assert!(!bacnet_cov_ack_identity_matches(None, "subscribe", &key));
     }
 
     #[test]
