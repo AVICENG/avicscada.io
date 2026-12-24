@@ -7223,6 +7223,61 @@ async fn runtime_points(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FakeStopDriverHostClient;
+
+    impl HostControlRequestClient for FakeStopDriverHostClient {
+        fn request(&self, body: Vec<u8>, _timeout: Duration) -> io::Result<Vec<u8>> {
+            let request: serde_json::Value = serde_json::from_slice(&body)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            if request.get("operation").and_then(serde_json::Value::as_str)
+                != Some("stop_driver_instance")
+                || request.pointer("/payload/driver_instance_id")
+                    .and_then(serde_json::Value::as_str) != Some("driver-bacnet")
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "unexpected Supervisor Stop request",
+                ));
+            }
+            let request_id = request
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing request_id"))?;
+            serde_json::to_vec(&serde_json::json!({
+                "contract": HOST_CONTROL_CONTRACT,
+                "version": HOST_CONTROL_MUTATION_VERSION,
+                "request_id": request_id,
+                "ok": true,
+                "result": {
+                    "state": "stopped",
+                    "worker_id": "worker-bacnet"
+                }
+            }))
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        }
+    }
+
+    #[test]
+    fn bacnet_stop_request_is_fenced_through_supervisor_and_requires_stopped_ack() {
+        let result = request_supervisor_stop_driver_instance(
+            Arc::new(FakeStopDriverHostClient),
+            "install-a",
+            "project-a",
+            "station-a",
+            "driver-bacnet",
+            "request-stop-1",
+        )
+        .expect("Supervisor must confirm BACnet Worker Stop");
+
+        assert_eq!(result.get("state").and_then(serde_json::Value::as_str), Some("stopped"));
+        assert_eq!(
+            result.get("worker_id").and_then(serde_json::Value::as_str),
+            Some("worker-bacnet")
+        );
+    }
+
+
     use avic_engineering_core::{
         engineering_tree_service::EngineeringTreeReadService,
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
