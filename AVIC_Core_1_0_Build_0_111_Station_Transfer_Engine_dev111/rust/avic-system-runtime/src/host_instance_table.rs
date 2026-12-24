@@ -1479,12 +1479,7 @@ mod tests {
                 HostInstanceState::Stopped,
             )
             .unwrap();
-        assert!(!table.data_plane_provisioned(
-            "install-a",
-            "project-a",
-            "station-a",
-            "instance-a"
-        ));
+        assert!(!table.data_plane_provisioned("install-a", "project-a", "station-a", "instance-a"));
         assert!(!table.endpoint_descriptor_attached(
             "install-a",
             "project-a",
@@ -1559,8 +1554,7 @@ mod tests {
                 point_bindings.clone(),
             )
             .unwrap();
-        let mut final_session =
-            test_active_runtime_session("worker-7", 7, "session-third");
+        let mut final_session = test_active_runtime_session("worker-7", 7, "session-third");
         final_session.runtime_generation = 3;
         final_session.epoch = 3;
         final_session.data_plane_descriptor =
