@@ -127,20 +127,22 @@ size_t avic_bacnet_network_ports_enabled_count(
 avic_bacnet_ports_status avic_bacnet_network_ports_validate_ip_runtime(
     const avic_bacnet_network_ports *ports)
 {
-    size_t enabled = 0u;
+    size_t enabled_ip = 0u;
     if (ports == NULL) return AVIC_BACNET_PORTS_INVALID_ARGUMENT;
     for (size_t i = 0u; i < ports->count; ++i) {
         const avic_bacnet_network_port *port = &ports->items[i];
         if (port->enabled == 0u) continue;
-        ++enabled;
-        /* dlenv_init() starts one BACnet/IP datalink only. Niagara requires
-         * a positive, unique network number for every enabled BNetworkPort. */
-        if (port->transport != AVIC_BACNET_PORT_IP ||
-            port->network_number == 0u) {
+        if (port->network_number == 0u ||
+            (port->transport != AVIC_BACNET_PORT_IP &&
+             port->transport != AVIC_BACNET_PORT_MSTP)) {
             return AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY;
         }
+        if (port->transport == AVIC_BACNET_PORT_IP) ++enabled_ip;
     }
-    if (enabled != 1u) return AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY;
+    /* The current C BACnet Worker has one IP datalink and a set of MS/TP
+     * sessions attached to the same Network Layer. Multiple IP uplinks are
+     * not yet a supported single-worker topology. */
+    if (enabled_ip != 1u) return AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY;
     return AVIC_BACNET_PORTS_OK;
 }
 
