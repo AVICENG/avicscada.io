@@ -4464,9 +4464,9 @@ async fn create_station_history(
     match time::timeout(Duration::from_secs(10), task).await {
         Ok(Ok(Ok((generation, descriptor)))) => {
             let key = RuntimeStationKey {
-                    project_id: project_id.clone(),
+                project_id: project_id.clone(),
                 application_id: application_id.clone(),
-                    station_id: station_id.clone(),
+                station_id: station_id.clone(),
             };
             let archive_path = station_history_archive_path(
                 collector_store.root_dir(),
@@ -6848,9 +6848,9 @@ mod tests {
             let mut writer = StationHistorySampleWriter::open(&path, identity.clone()).unwrap();
             assert_eq!(writer.last_publication_event_id(), 0);
             let record = StationHistorySampleRecord {
-                    project_id: "project".into(),
+                project_id: "project".into(),
                 application_id: "application".into(),
-                    station_id: "station".into(),
+                station_id: "station".into(),
                 history_id: "history".into(),
                 point_id: "point".into(),
                 station_generation: 1,
@@ -6867,9 +6867,9 @@ mod tests {
             };
             assert!(writer.append(record).unwrap());
             let repeated_sequence = StationHistorySampleRecord {
-                    project_id: "project".into(),
+                project_id: "project".into(),
                 application_id: "application".into(),
-                    station_id: "station".into(),
+                station_id: "station".into(),
                 history_id: "history".into(),
                 point_id: "point".into(),
                 station_generation: 1,
@@ -8406,9 +8406,9 @@ mod tests {
         let (worker_id, generation, observations) =
             request_supervisor_discovery(SupervisorDiscoveryRequest {
                 client: Arc::new(FakeBacnetDiscoveryHostClient),
-                    installation_id: "install-a".into(),
-                    project_id: "site-a".into(),
-                    station_id: "station-a".into(),
+                installation_id: "install-a".into(),
+                project_id: "site-a".into(),
+                station_id: "station-a".into(),
                 driver_instance_id: "driver-bacnet".into(),
                 probe: serde_json::json!({
                     "low_device_instance": 0,
@@ -9467,9 +9467,9 @@ mod tests {
             Vec::<String>::new(),
             [avic_security_core::rbac::Grant {
                 permission_id: "point.read".to_owned(),
-                    installation_id: None,
-                    project_id: Some("site-a".to_owned()),
-                    station_id: Some("station-a".to_owned()),
+                installation_id: None,
+                project_id: Some("site-a".to_owned()),
+                station_id: Some("station-a".to_owned()),
             }],
         )
         .unwrap();
@@ -9571,9 +9571,9 @@ mod tests {
             Vec::<String>::new(),
             [avic_security_core::rbac::Grant {
                 permission_id: "point.write".to_owned(),
-                    installation_id: None,
-                    project_id: Some("site-a".to_owned()),
-                    station_id: Some("station-a".to_owned()),
+                installation_id: None,
+                project_id: Some("site-a".to_owned()),
+                station_id: Some("station-a".to_owned()),
             }],
         )
         .unwrap();
