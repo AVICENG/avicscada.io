@@ -495,49 +495,37 @@ static int router_address_matches(
 
 static void set_router_status(
     avic_bacnet_network_layer *layer, uint16_t destination_network,
-    uint16_t router_network, const BACNET_ADDRESS *source,
-    avic_bacnet_router_status status, int learn_if_missing,
-    int match_source)
+    avic_bacnet_router_status status)
 {
-    avic_bacnet_network_route *route = NULL;
     for (size_t i = 0u; i < layer->route_count; ++i) {
-        if (layer->routes[i].destination_network == destination_network) {
-            route = &layer->routes[i];
-            break;
+        avic_bacnet_network_route *route = &layer->routes[i];
+        if (route->destination_network != destination_network)
+            continue;
+        route->router_status = status;
+        route->last_update_ms = layer->now_ms;
+        route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
+            layer->now_ms + AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS : 0u;
+        if (status == AVIC_BACNET_ROUTER_AVAILABLE) {
+            forget_route_discovery(layer, destination_network);
+            flush_pending_for_route(layer, destination_network);
         }
-    }
-    if (route == NULL && learn_if_missing != 0 &&
-        (status == AVIC_BACNET_ROUTER_BUSY ||
-         status == AVIC_BACNET_ROUTER_AVAILABLE ||
-         status == AVIC_BACNET_ROUTER_NOT_CONNECTED)) {
-        size_t pending_count = layer->pending_count;
-        layer->pending_count = 0u;
-        avic_bacnet_network_result add_status =
-            avic_bacnet_network_layer_add_route(
-                layer, destination_network, router_network, source);
-        layer->pending_count = pending_count;
-        if (add_status == AVIC_BACNET_NETWORK_OK) {
-            for (size_t i = 0u; i < layer->route_count; ++i) {
-                if (layer->routes[i].destination_network ==
-                    destination_network) {
-                    route = &layer->routes[i];
-                    break;
-                }
-            }
-        }
-    }
-    if (route == NULL ||
-        (match_source != 0 &&
-         !router_address_matches(route, router_network, source)))
         return;
-    route->router_status = status;
-    route->last_update_ms = layer->now_ms;
-    route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
-        layer->now_ms + AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS : 0u;
-    if (status == AVIC_BACNET_ROUTER_AVAILABLE) {
-        forget_route_discovery(layer, destination_network);
-        flush_pending_for_route(layer, destination_network);
     }
+}
+
+static void update_router_address(
+    avic_bacnet_network_layer *layer, uint16_t destination_network,
+    uint16_t router_network, const BACNET_ADDRESS *router_address)
+{
+    size_t pending_count = layer->pending_count;
+    layer->pending_count = 0u;
+    avic_bacnet_network_result status =
+        avic_bacnet_network_layer_add_route(
+            layer, destination_network, router_network, router_address);
+    layer->pending_count = pending_count;
+    if (status != AVIC_BACNET_NETWORK_OK) return;
+    set_router_status(layer, destination_network,
+        AVIC_BACNET_ROUTER_NOT_CONNECTED);
 }
 
 static avic_bacnet_network_result process_router_busy_or_available(
@@ -576,7 +564,7 @@ static avic_bacnet_network_result process_router_busy_or_available(
     for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
         uint16_t dnet = (uint16_t)(
             ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
-        set_router_status(layer, dnet, router_network, source, status, 0, 0);
+        set_router_status(layer, dnet, status);
     }
     return AVIC_BACNET_NETWORK_OK;
 }
@@ -593,11 +581,9 @@ static avic_bacnet_network_result process_router_reject(
     if (dnet == 0u || dnet == BACNET_BROADCAST_NETWORK)
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
     if (payload[0] == NETWORK_REJECT_NO_ROUTE) {
-        set_router_status(layer, dnet, router_network, source,
-            AVIC_BACNET_ROUTER_UNAVAILABLE, 0, 0);
+        set_router_status(layer, dnet, AVIC_BACNET_ROUTER_UNAVAILABLE);
     } else if (payload[0] == NETWORK_REJECT_ROUTER_BUSY) {
-        set_router_status(layer, dnet, router_network, source,
-            AVIC_BACNET_ROUTER_BUSY, 0, 0);
+        set_router_status(layer, dnet, AVIC_BACNET_ROUTER_BUSY);
     }
     return AVIC_BACNET_NETWORK_OK;
 }
@@ -1317,8 +1303,8 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                 destination_network == BACNET_BROADCAST_NETWORK)
                 return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
             if (router_source_valid != 0)
-                set_router_status(layer, destination_network, router_network,
-                    &router_address, AVIC_BACNET_ROUTER_NOT_CONNECTED, 1, 1);
+                update_router_address(layer, destination_network,
+                    router_network, &router_address);
             return AVIC_BACNET_NETWORK_OK;
         }
         if (npdu_data.network_message_type ==
