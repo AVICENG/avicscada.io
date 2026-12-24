@@ -433,7 +433,7 @@ async function withBacnetCommandLease(context,point,priority,activeLease,writeOp
   const renewed=await postJson(base+"/renew",{
     lease_id:activeLease.lease_id,
     point_id:point.point_id,
-    duration_ms:30000
+    duration_ms:60000
   });
   const leaseId=renewed.lease_id||activeLease.lease_id;
   if(leaseId!==activeLease.lease_id) {
