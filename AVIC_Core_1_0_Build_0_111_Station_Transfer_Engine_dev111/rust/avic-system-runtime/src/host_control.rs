@@ -13583,7 +13583,6 @@ mod bacnet_owner_release_order_tests {
     }
 }
 
-
 #[cfg(test)]
 mod stop_retry_tests {
     use super::*;
