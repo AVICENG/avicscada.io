@@ -209,12 +209,77 @@ static void test_hop_limit_and_duplicate_network_are_rejected(void)
     assert(egress.sends == 0u);
 }
 
+
+static void test_i_am_router_learns_route_and_forwards_via_next_hop(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t egress;
+    delivery_capture_t delivered;
+    BACNET_ADDRESS router_source, ingress_source;
+    uint8_t advertisement[16], request[32];
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    BACNET_NPDU_DATA network_data, decoded_data;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    int header_length, offset;
+
+    memset(&egress, 0, sizeof(egress));
+    memset(&delivered, 0, sizeof(delivered));
+    memset(&router_source, 0, sizeof(router_source));
+    memset(&ingress_source, 0, sizeof(ingress_source));
+    router_source.mac_len = 1u;
+    router_source.mac[0] = 6u;
+    ingress_source.mac_len = 1u;
+    ingress_source.mac[0] = 5u;
+    avic_bacnet_network_layer_init(&layer, capture_delivery, &delivered);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(NULL, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    assert(npdu_encode_pdu(advertisement, NULL, NULL, &network_data)
+        == header_length);
+    advertisement[header_length] = 0x01u;
+    advertisement[header_length + 1] = 0x90u; /* network 400 */
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 200u, &router_source, advertisement,
+        (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.route_count == 1u);
+    assert(layer.routes[0].destination_network == 400u);
+
+    uint16_t request_length = make_npdu(request, sizeof(request),
+        400u, 12u, 5u, apdu, sizeof(apdu));
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &ingress_source, request, request_length)
+        == AVIC_BACNET_NETWORK_OK);
+    assert(egress.sends == 1u);
+    assert(egress.destination.mac_len == 1u);
+    assert(egress.destination.mac[0] == 6u);
+    offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == 400u);
+    assert(decoded_destination.len == 1u &&
+        decoded_destination.adr[0] == 12u);
+    assert(decoded_source.net == 100u);
+    assert(decoded_source.len == 1u && decoded_source.adr[0] == 5u);
+    assert(decoded_data.hop_count == 4u);
+    assert(avic_bacnet_network_layer_remove_route(&layer, 400u)
+        == AVIC_BACNET_NETWORK_OK);
+    assert(layer.route_count == 0u);
+}
+
 int main(void)
 {
     test_direct_network_forwarding_preserves_snet_sadr();
     test_global_broadcast_fans_out_and_decrements_hop_count();
     test_local_apdu_is_delivered_with_ingress_network();
     test_hop_limit_and_duplicate_network_are_rejected();
+    test_i_am_router_learns_route_and_forwards_via_next_hop();
     puts("BACnet shared Network Layer tests passed");
     return 0;
 }
