@@ -142,8 +142,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
                         /* A stopped egress invalidates its learned routes.
                          * Preserve accepted application NPDUs and restart
                          * discovery through the remaining live ports. */
-                        forget_route_discovery(layer, destination_network,
-                                    layer->pending[pending_index].source_network);
+                        forget_route_discovery(layer, destination_network);
                         for (size_t pending_index = 0u;
                              pending_index < layer->pending_count;
                              ++pending_index) {
@@ -296,7 +295,9 @@ avic_bacnet_network_result avic_bacnet_network_layer_remove_route(
                 if (layer->pending[pending_index].used != 0u &&
                     layer->pending[pending_index].destination_network ==
                         destination_network) {
-                    (void)request_router_for_network(layer, destination_network);
+                    (void)request_router_for_network(
+                        layer, destination_network,
+                        layer->pending[pending_index].source_network);
                     break;
                 }
             }
@@ -356,7 +357,8 @@ static void purge_expired_pending(
                     if (known_route == NULL ||
                         known_route->router_status != AVIC_BACNET_ROUTER_BUSY)
                         (void)request_router_for_network(
-                            layer, pending->destination_network);
+                            layer, pending->destination_network,
+                            pending->source_network);
                 }
                 ++index;
             } else {
