@@ -71,6 +71,7 @@ extern void datalink_set_send_callback(
 #include "bacnet/basic/service/s_whohas.h"
 #include "bacnet/basic/service/h_whois.h"
 #include "bacnet/basic/service/s_whois.h"
+#include "bacnet/whois.h"
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/service/s_rp.h"
 #include "bacnet/basic/service/s_wp.h"
@@ -2791,6 +2792,25 @@ static json_t *do_who_has(json_t *payload, const char **kind)
     return result;
 }
 
+static int worker_send_whois_all_ports(
+    worker_t *worker, uint32_t low_limit, uint32_t high_limit)
+{
+    uint8_t apdu[MAX_APDU];
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    int apdu_length;
+    if (worker == NULL || low_limit > high_limit ||
+        high_limit > BACNET_MAX_INSTANCE)
+        return 0;
+    apdu_length = whois_encode_apdu(
+        apdu, (int32_t)low_limit, (int32_t)high_limit);
+    if (apdu_length <= 0 || (size_t)apdu_length > sizeof(apdu))
+        return 0;
+    npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
+    return avic_bacnet_network_layer_send_local_broadcast_all_ports(
+        &worker->network_layer, &npdu_data, apdu,
+        (unsigned)apdu_length) > 0;
+}
+
 static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
     json_int_t low, high, timeout, maximum;
     if (!valid_bacnet_discover_keys(p) ||
@@ -2812,7 +2832,11 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
     discovery_low = (uint32_t)low;
     discovery_high = (uint32_t)high;
     discovery_overflow = 0;
-    Send_WhoIs((int32_t)low, (int32_t)high);
+    if (!worker_send_whois_all_ports(w, (uint32_t)low, (uint32_t)high)) {
+        *kind = "discover_error";
+        return error_payload("DISCOVERY_SEND_FAILED",
+            "Who-Is could not be sent on the configured BACnet Network Layer ports");
+    }
 
     uint64_t start_ms = 0, previous_ms = 0, now_ms = 0;
     uint64_t maintenance_ms = 0;
@@ -5701,7 +5725,8 @@ static int send_device_time_synchronization(
     return sent > 0;
 }
 
-static int change_device_id_probe(uint32_t target_instance, unsigned timeout_ms)
+static int change_device_id_probe(
+    worker_t *worker, uint32_t target_instance, unsigned timeout_ms)
 {
     discovery_entry_t saved_entries[BACNET_DISCOVERY_MAX];
     unsigned saved_count = discovery_count;
@@ -5718,7 +5743,16 @@ static int change_device_id_probe(uint32_t target_instance, unsigned timeout_ms)
     discovery_low = target_instance;
     discovery_high = target_instance;
     discovery_overflow = 0;
-    Send_WhoIs((int32_t)target_instance, (int32_t)target_instance);
+    if (!worker_send_whois_all_ports(
+            worker, target_instance, target_instance)) {
+        memcpy(discovery_entries, saved_entries, sizeof(saved_entries));
+        discovery_count = saved_count;
+        discovery_limit = saved_limit;
+        discovery_low = saved_low;
+        discovery_high = saved_high;
+        discovery_overflow = saved_overflow;
+        return 0;
+    }
 
     int clock_ok = monotonic_milliseconds(&start_ms);
     previous_ms = start_ms;
@@ -5953,7 +5987,7 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
      * five seconds before sending any WriteProperty. Do the complete preflight
      * first so a collision never leaves a partially renamed batch. */
     for (size_t i = 0; i < count; ++i) {
-        if (!change_device_id_probe(target_ids[i], 5000u)) {
+        if (!change_device_id_probe(w, target_ids[i], 5000u)) {
             *kind = "change_device_ids_error";
             return error_payload("TARGET_DEVICE_INSTANCE_ALREADY_IN_USE",
                 "Global Who-Is found the target Device Instance or the collision probe could not complete");
