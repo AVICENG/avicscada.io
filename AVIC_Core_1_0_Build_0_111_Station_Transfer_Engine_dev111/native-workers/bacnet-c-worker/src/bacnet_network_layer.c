@@ -496,6 +496,24 @@ static void set_router_status(
     }
 }
 
+static avic_bacnet_network_result forward_router_status_message(
+    avic_bacnet_network_layer *layer, uint16_t ingress_network,
+    const uint8_t *npdu, uint16_t npdu_length)
+{
+    BACNET_ADDRESS broadcast;
+    int failed = 0;
+    memset(&broadcast, 0, sizeof(broadcast));
+    for (size_t i = 0u; i < layer->port_count; ++i) {
+        avic_bacnet_network_layer_port *port = &layer->ports[i];
+        if (port->enabled != 0u &&
+            port->network_number != ingress_network &&
+            !port->send(port->context, &broadcast, npdu, npdu_length))
+            failed = 1;
+    }
+    return failed ? AVIC_BACNET_NETWORK_DELIVERY_FAILED :
+        AVIC_BACNET_NETWORK_OK;
+}
+
 static avic_bacnet_network_result process_router_busy_or_available(
     avic_bacnet_network_layer *layer, uint16_t ingress_network,
     const BACNET_ADDRESS *source, const uint8_t *payload,
@@ -1053,15 +1071,27 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
         }
         if (npdu_data.network_message_type ==
                 NETWORK_MESSAGE_ROUTER_BUSY_TO_NETWORK) {
-            return process_router_busy_or_available(
-                layer, ingress_network, source, npdu + apdu_offset,
-                payload_length, AVIC_BACNET_ROUTER_BUSY);
+            {
+                avic_bacnet_network_result status =
+                    process_router_busy_or_available(
+                        layer, ingress_network, source, npdu + apdu_offset,
+                        payload_length, AVIC_BACNET_ROUTER_BUSY);
+                if (status != AVIC_BACNET_NETWORK_OK) return status;
+                return forward_router_status_message(
+                    layer, ingress_network, npdu, npdu_length);
+            }
         }
         if (npdu_data.network_message_type ==
                 NETWORK_MESSAGE_ROUTER_AVAILABLE_TO_NETWORK) {
-            return process_router_busy_or_available(
-                layer, ingress_network, source, npdu + apdu_offset,
-                payload_length, AVIC_BACNET_ROUTER_AVAILABLE);
+            {
+                avic_bacnet_network_result status =
+                    process_router_busy_or_available(
+                        layer, ingress_network, source, npdu + apdu_offset,
+                        payload_length, AVIC_BACNET_ROUTER_AVAILABLE);
+                if (status != AVIC_BACNET_NETWORK_OK) return status;
+                return forward_router_status_message(
+                    layer, ingress_network, npdu, npdu_length);
+            }
         }
         if (npdu_data.network_message_type ==
                 NETWORK_MESSAGE_REJECT_MESSAGE_TO_NETWORK) {
