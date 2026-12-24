@@ -463,6 +463,7 @@ mod tests {
             },
             confirmed: true,
             lifetime_seconds: 300,
+            cov_increment: None,
             unsubscribe_requested,
         }
     }
