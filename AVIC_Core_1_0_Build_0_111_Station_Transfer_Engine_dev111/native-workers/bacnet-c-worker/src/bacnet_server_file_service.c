@@ -907,11 +907,13 @@ static void handler_write_property_rust(
         goto wp_cleanup;
     }
     value = NULL;
-    /* Normalize the BACnet default priority so an omitted priority and
-     * an explicit priority 16 have the same APDU replay identity. */
+    /* Preserve omission as JSON null. Rust applies the linked ProxyExt
+     * write priority for physical commands while retaining BACnet's default
+     * priority-16 semantics in the Station Priority_Array. */
     if (json_object_set_new(decoded, "priority",
-            json_integer(request.priority == BACNET_NO_PRIORITY
-                ? 16 : (json_int_t)request.priority)) != 0) {
+            request.priority == BACNET_NO_PRIORITY
+                ? json_null()
+                : json_integer((json_int_t)request.priority)) != 0) {
         response_length = abort_encode_apdu(response_apdu, service_data->invoke_id,
             ABORT_REASON_OTHER, true);
         goto wp_cleanup;
@@ -1054,8 +1056,12 @@ static int append_wpm_write(json_t *writes, const BACNET_WRITE_PROPERTY_DATA *re
         goto done;
     }
     value = NULL;
+    /* WPM priority is optional just like WriteProperty. Do not turn
+     * BACNET_NO_PRIORITY (zero) into an invalid explicit priority. */
     if (json_object_set_new(write, "priority",
-            json_integer((json_int_t)request->priority)) != 0)
+            request->priority == BACNET_NO_PRIORITY
+                ? json_null()
+                : json_integer((json_int_t)request->priority)) != 0)
         goto done;
     status = json_array_append_new(writes, write) == 0;
     write = NULL;
