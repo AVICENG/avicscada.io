@@ -1426,13 +1426,23 @@ mod tests {
         }
     }
 
-    fn store() -> (tempfile::TempDir, IdentityStore) {
+    fn new_store() -> (tempfile::TempDir, IdentityStore) {
         let directory = tempdir().unwrap();
         let store = IdentityStore::open(directory.path().join("identity.json")).unwrap();
         (directory, store)
     }
 
     fn create_user(store: &IdentityStore) {
+        store
+            .bootstrap_first_system_administrator(
+                "admin-1",
+                "admin.one",
+                "Admin One",
+                "IndustrialAVIC2026",
+                "installation-1",
+                "2026-12-11T00:00:00Z",
+            )
+            .unwrap();
         store
             .create_user(
                 "user-1",
@@ -1444,9 +1454,23 @@ mod tests {
             .unwrap();
     }
 
+    /// Seed roles through the same scoped authorization path used in
+    /// production. Flush the fixture grant's audit event so each test can
+    /// assert only the audit effects of the operation under test.
+    fn assign_role(
+        store: &IdentityStore,
+        assignment: RoleAssignment,
+    ) -> Result<(), IdentityStoreError> {
+        let actor = store.principal_for_user("admin-1")?;
+        store.assign_role_authorized(&actor, assignment)?;
+        let audit = AuditChain::open(store.path.parent().unwrap().join("audit.jsonl"))?;
+        store.flush_audit_outbox(&audit)?;
+        Ok(())
+    }
+
     #[test]
     fn creates_user_and_verifies_password_without_exposing_hash() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         let summary = store
             .create_user(
                 "user-1",
@@ -1467,11 +1491,9 @@ mod tests {
 
     #[test]
     fn persists_role_assignment_and_builds_project_scoped_principal() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
-        store
-            .assign_role(assignment(RoleAssignmentScope::Project))
-            .unwrap();
+        assign_role(&store, assignment(RoleAssignmentScope::Project)).unwrap();
         let principal = store.principal_for_user("user-1").unwrap();
         assert!(principal
             .require(
@@ -1495,11 +1517,9 @@ mod tests {
 
     #[test]
     fn station_role_does_not_grant_another_station_or_project() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
-        store
-            .assign_role(assignment(RoleAssignmentScope::Station))
-            .unwrap();
+        assign_role(&store, assignment(RoleAssignmentScope::Station)).unwrap();
         let principal = store.principal_for_user("user-1").unwrap();
         assert!(principal
             .require(
@@ -1532,15 +1552,15 @@ mod tests {
 
     #[test]
     fn station_role_permission_cannot_be_promoted_by_separate_project_assignment() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
         let mut project_viewer = assignment(RoleAssignmentScope::Project);
         project_viewer.assignment_id = "project-viewer".into();
         project_viewer.role_id = "viewer".into();
-        store.assign_role(project_viewer).unwrap();
+        assign_role(&store, project_viewer).unwrap();
         let mut station_engineer = assignment(RoleAssignmentScope::Station);
         station_engineer.assignment_id = "station-engineer".into();
-        store.assign_role(station_engineer).unwrap();
+        assign_role(&store, station_engineer).unwrap();
         let principal = store.principal_for_user("user-1").unwrap();
         // viewer has point.read at Project scope, but logic.edit comes only
         // from the Station engineer assignment and must remain Station-scoped.
@@ -1575,7 +1595,7 @@ mod tests {
 
     #[test]
     fn read_only_session_validation_never_refreshes_idle_expiry() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
         let issued = store.create_session("user-1", 1_000, 300, 3_600).unwrap();
         let revision = store.revision().unwrap();
@@ -1600,7 +1620,7 @@ mod tests {
 
     #[test]
     fn session_token_survives_reopen_but_only_digest_is_persisted() {
-        let (directory, store) = store();
+        let (directory, store) = new_store();
         create_user(&store);
         let issued = store.create_session("user-1", 1_000, 300, 3_600).unwrap();
         assert_eq!(
@@ -1625,7 +1645,7 @@ mod tests {
 
     #[test]
     fn session_validation_throttles_durable_idle_refreshes() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
         let issued = store.create_session("user-1", 1_000, 300, 3_600).unwrap();
         let issued_revision = store.revision().unwrap();
@@ -1660,7 +1680,7 @@ mod tests {
 
     #[test]
     fn session_idle_and_absolute_expiry_are_enforced() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
         let issued = store.create_session("user-1", 1_000, 100, 200).unwrap();
         assert!(store
@@ -1680,7 +1700,7 @@ mod tests {
 
     #[test]
     fn session_revoke_and_user_disable_invalidate_existing_tokens() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
         let first = store.create_session("user-1", 1_000, 300, 3_600).unwrap();
         assert!(store.revoke_session(&first.token, 1_001).unwrap());
@@ -1700,12 +1720,12 @@ mod tests {
 
     #[test]
     fn bacnet_lease_authority_requires_both_permissions_at_exact_station_scope() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
 
         let mut engineer = assignment(RoleAssignmentScope::Station);
         engineer.role_id = "engineer".to_owned();
-        store.assign_role(engineer).unwrap();
+        assign_role(&store, engineer).unwrap();
         let engineer_principal = store.principal_for_user("user-1").unwrap();
         assert_eq!(
             engineer_principal.require_bacnet_lease_authority(
@@ -1716,11 +1736,11 @@ mod tests {
             Err(ScopedAccessDenied::MissingPermission)
         );
 
-        let (_directory, security_store) = store();
+        let (_directory, security_store) = new_store();
         create_user(&security_store);
         let mut security_admin = assignment(RoleAssignmentScope::Station);
         security_admin.role_id = "avic_security_admin".to_owned();
-        security_store.assign_role(security_admin).unwrap();
+        assign_role(&security_store, security_admin).unwrap();
         let principal = security_store.principal_for_user("user-1").unwrap();
         assert!(principal
             .require_bacnet_lease_authority("install-A", "project-A", "station-A")
@@ -1741,10 +1761,10 @@ mod tests {
 
     #[test]
     fn role_assignment_authorization_is_required_at_target_scope() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
         let engineer = assignment(RoleAssignmentScope::Station);
-        store.assign_role(engineer.clone()).unwrap();
+        assign_role(&store, engineer.clone()).unwrap();
         let engineer_actor = store.principal_for_user("user-1").unwrap();
         store
             .create_user(
@@ -1770,12 +1790,12 @@ mod tests {
 
     #[test]
     fn role_grant_is_not_effective_until_its_audit_event_is_durable() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
         let mut administrator = assignment(RoleAssignmentScope::Installation);
         administrator.assignment_id = "administrator-grant".into();
         administrator.role_id = "system_administrator".into();
-        store.assign_role(administrator).unwrap();
+        assign_role(&store, administrator).unwrap();
         let actor = store.principal_for_user("user-1").unwrap();
 
         store
@@ -1812,12 +1832,12 @@ mod tests {
 
     #[test]
     fn pending_role_audit_outbox_survives_identity_store_restart() {
-        let (directory, store) = store();
+        let (directory, store) = new_store();
         create_user(&store);
         let mut administrator = assignment(RoleAssignmentScope::Installation);
         administrator.assignment_id = "administrator-grant".into();
         administrator.role_id = "system_administrator".into();
-        store.assign_role(administrator).unwrap();
+        assign_role(&store, administrator).unwrap();
         let actor = store.principal_for_user("user-1").unwrap();
         store
             .create_user(
@@ -1856,17 +1876,17 @@ mod tests {
 
     #[test]
     fn role_revocation_takes_effect_immediately_and_is_audited() {
-        let (directory, store) = store();
+        let (directory, store) = new_store();
         create_user(&store);
         let mut administrator = assignment(RoleAssignmentScope::Installation);
         administrator.assignment_id = "administrator-grant".into();
         administrator.role_id = "system_administrator".into();
-        store.assign_role(administrator).unwrap();
+        assign_role(&store, administrator).unwrap();
         let actor = store.principal_for_user("user-1").unwrap();
 
         let mut target = assignment(RoleAssignmentScope::Station);
         target.assignment_id = "revoked-station-grant".into();
-        store.assign_role(target.clone()).unwrap();
+        assign_role(&store, target.clone()).unwrap();
         store
             .revoke_role_authorized(&actor, "revoked-station-grant")
             .unwrap();
@@ -1889,12 +1909,12 @@ mod tests {
 
     #[test]
     fn audit_outbox_retry_is_idempotent_after_append_before_acknowledgement() {
-        let (directory, store) = store();
+        let (directory, store) = new_store();
         create_user(&store);
         let mut administrator = assignment(RoleAssignmentScope::Installation);
         administrator.assignment_id = "administrator-grant".into();
         administrator.role_id = "system_administrator".into();
-        store.assign_role(administrator).unwrap();
+        assign_role(&store, administrator).unwrap();
         let actor = store.principal_for_user("user-1").unwrap();
         store
             .create_user(
@@ -1929,7 +1949,7 @@ mod tests {
 
     #[test]
     fn stale_role_assignment_principal_cannot_mutate_roles_after_authority_revocation() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
         store
             .create_user(
@@ -1944,13 +1964,13 @@ mod tests {
         let mut administrator = assignment(RoleAssignmentScope::Installation);
         administrator.assignment_id = "administrator-grant".into();
         administrator.role_id = "system_administrator".into();
-        store.assign_role(administrator).unwrap();
+        assign_role(&store, administrator).unwrap();
         let stale_actor = store.principal_for_user("user-1").unwrap();
 
         let mut target = assignment(RoleAssignmentScope::Station);
         target.assignment_id = "target-station-grant".into();
         target.user_id = "user-2".into();
-        store.assign_role(target.clone()).unwrap();
+        assign_role(&store, target.clone()).unwrap();
 
         // Revoke the actor's authority after its principal snapshot was issued.
         store.revoke_role("administrator-grant").unwrap();
@@ -1973,7 +1993,7 @@ mod tests {
 
     #[test]
     fn first_system_administrator_bootstrap_is_atomic_and_one_time() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         let user = store
             .bootstrap_first_system_administrator(
                 "first-admin",
@@ -2017,7 +2037,7 @@ mod tests {
 
     #[test]
     fn disabled_user_cannot_build_a_principal_or_verify_password() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
         store
             .set_user_enabled("user-1", false, "2026-12-11T00:01:00Z")
@@ -2034,7 +2054,7 @@ mod tests {
 
     #[test]
     fn duplicate_usernames_are_case_insensitive_and_unknown_roles_fail_closed() {
-        let (_directory, store) = store();
+        let (_directory, store) = new_store();
         create_user(&store);
         assert!(matches!(
             store.create_user(
@@ -2049,18 +2069,16 @@ mod tests {
         let mut unknown = assignment(RoleAssignmentScope::Project);
         unknown.role_id = "browser_admin".into();
         assert!(matches!(
-            store.assign_role(unknown),
+            assign_role(&store, unknown),
             Err(IdentityStoreError::UnknownRole)
         ));
     }
 
     #[test]
     fn store_reopens_with_accounts_and_role_assignments_intact() {
-        let (directory, store) = store();
+        let (directory, store) = new_store();
         create_user(&store);
-        store
-            .assign_role(assignment(RoleAssignmentScope::Project))
-            .unwrap();
+        assign_role(&store, assignment(RoleAssignmentScope::Project)).unwrap();
         drop(store);
         let reopened = IdentityStore::open(directory.path().join("identity.json")).unwrap();
         assert_eq!(
