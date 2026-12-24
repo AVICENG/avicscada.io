@@ -1209,7 +1209,8 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                 network_number == BACNET_BROADCAST_NETWORK)
                 return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
             return reply_network_reject(layer, ingress_network, source,
-                &decoded_source, network_number);
+                &decoded_source, network_number,
+                NETWORK_REJECT_UNKNOWN_ERROR);
         }
         if (npdu_data.network_message_type ==
                 NETWORK_MESSAGE_NETWORK_NUMBER_IS) {
