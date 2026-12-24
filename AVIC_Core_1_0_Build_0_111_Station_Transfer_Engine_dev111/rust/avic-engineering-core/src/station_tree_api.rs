@@ -1124,13 +1124,22 @@ mod tests {
                                 transport: crate::station_model::TransportKind::Ip,
                             },
                         ),
-                        bacnet_ports: vec![],
+                        bacnet_ports: vec![crate::bacnet_port_contract::BacnetNetworkPort {
+                            identity: crate::bacnet_port_contract::BacnetPortIdentity {
+                                network_id: "network-a".into(),
+                                port_id: "ip/uplink".into(),
+                                network_number: 100,
+                            },
+                            transport: crate::bacnet_port_contract::BacnetPortTransport::Ip,
+                            enabled: true,
+                            mstp: None,
+                        }],
                         devices: vec![Device {
                             id: "device-a".into(),
                             name: "AHU Controller".into(),
                             revision: 1,
                             protocol_address: "device:1001".into(),
-                            port_id: None,
+                            port_id: Some("ip/uplink".into()),
                             origin: crate::station_model::DeviceOrigin::Unknown,
                             verified_identity: None,
                         }],
@@ -1204,7 +1213,7 @@ mod tests {
                 source_driver_id: "driver-a".into(),
                 protocol: ProtocolId("bacnet".into()),
                 protocol_address: "device:2002".into(),
-                port_id: None,
+                port_id: Some("ip/uplink".into()),
                 origin: crate::station_model::DeviceOrigin::Unknown,
                 observed_at_unix_ms: 1_800_000_000_000,
                 confidence_basis_points: 8_000,
@@ -1274,6 +1283,36 @@ mod tests {
             },
         )
         .unwrap();
+        let ports_folder = network_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::BacnetPortsFolder)
+            .expect("Niagara BACnetNetwork must expose its link Ports folder");
+        assert_eq!(ports_folder.display_name, "Ports");
+        assert_eq!(ports_folder.parent_id.as_deref(), Some(expected_driver_id.as_str()));
+        let port_children = children_with_station_resources(
+            &project,
+            std::slice::from_ref(&station),
+            &TreeQuery {
+                parent_id: ports_folder.node_id.clone(),
+                offset: 0,
+                limit: 20,
+            },
+        )
+        .unwrap();
+        let port = port_children
+            .nodes
+            .iter()
+            .find(|node| node.kind == TreeNodeKind::BacnetPort)
+            .expect("Ports folder must expose configured BACnet/IP port");
+        assert_eq!(port.bacnet_port_id.as_deref(), Some("ip/uplink"));
+        assert_eq!(
+            port.bacnet_port_transport,
+            Some(crate::bacnet_port_contract::BacnetPortTransport::Ip)
+        );
+        assert_eq!(port.bacnet_port_enabled, Some(true));
+        assert!(port.display_name.contains("BACnet/IP"));
+
         let manager = network_children
             .nodes
             .iter()
