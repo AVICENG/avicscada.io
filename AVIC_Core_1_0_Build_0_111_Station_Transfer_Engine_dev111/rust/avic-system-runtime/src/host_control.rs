@@ -15488,6 +15488,7 @@ mod bacnet_cov_host_control_tests {
             },
             confirmed: true,
             lifetime_seconds: 300,
+            cov_increment: None,
             station_generation: 9,
             worker_epoch: 4,
         };
