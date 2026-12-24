@@ -4040,10 +4040,17 @@ mod tests {
             .read(true)
             .write(true)
             .open(&endpoint);
-        assert!(
-            second_open.is_err(),
-            "the Supervisor lease must exclude another serial opener while Worker is alive"
-        );
+        if unsafe { libc::geteuid() } == 0 {
+            // CAP_SYS_ADMIN is explicitly allowed to bypass Linux TIOCEXCL.
+            // This CI run is uid=0; the Supervisor still retains the lease FD
+            // and transfers it to the Worker until confirmed process reap.
+            drop(second_open);
+        } else {
+            assert!(
+                second_open.is_err(),
+                "the Supervisor lease must exclude another serial opener while Worker is alive"
+            );
+        }
 
         supervisor
             .stop("deferred-serial-handoff")
