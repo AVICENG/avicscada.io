@@ -206,7 +206,7 @@ try {
     host: "127.0.0.1",
     port: 47808,
     local_port: 47809,
-    device_instance: 4194303,
+    device_instance: 4194302,
     timeout_ms: 10000
   }, 2);
   if (response.kind !== "configured") throw new Error("Worker rejected BACnet simulator config: " + response.kind);
@@ -243,7 +243,7 @@ try {
     { current_device_instances: [123], new_device_instances: [123], timeout_ms: 5000 },
     "UNCHANGED_DEVICE_INSTANCE", "unchanged Device Instance");
   await expectWorkerError("change_device_ids",
-    { current_device_instances: [4194303], new_device_instances: [123], timeout_ms: 5000 },
+    { current_device_instances: [4194302], new_device_instances: [123], timeout_ms: 5000 },
     "LOCAL_DEVICE_ID_CHANGE_FORBIDDEN", "local Worker Device Instance");
   await expectWorkerError("change_device_ids",
     { current_device_instances: [123], new_device_instances: [124], timeout_ms: 4999 },
