@@ -81,10 +81,15 @@ stored in `CovDesiredSubscription` with a serde default, so pre-existing
 version-1 WAL records without the field recover with no increment configured.
 Subscribe, renew, retry and Worker-restart replay retain the same value.
 
-The Host IPC builder emits `cov_increment` only when configured. The C Worker
-allowlist accepts it only on SubscribeCOVProperty, rejects negative,
-non-finite, object-level and cancellation values, and assigns the decoded
-value to the pinned stack's `covIncrementPresent` / `covIncrement` fields.
+The Host control request parser accepts an optional finite, non-negative
+BACnet REAL only for property subscriptions; it rejects object-level and
+cancellation use, and audits the configured threshold. The direct engineer
+command path calls the increment-aware Station API and sends the effective
+Station value (including a persisted value on renew) to the Worker. The
+automatic replay IPC builder uses the same model value. The C Worker allowlist
+accepts it only on SubscribeCOVProperty, rejects negative, non-finite,
+object-level and cancellation values, and assigns the decoded value to the
+pinned stack's `covIncrementPresent` / `covIncrement` fields.
 The pinned stack encoder emits the optional REAL context field; omission
 continues to use the remote object's default behavior rather than zero.
 
