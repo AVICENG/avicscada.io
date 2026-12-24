@@ -134,6 +134,80 @@ static avic_bacnet_network_route *find_route(
     return NULL;
 }
 
+static int network_is_reachable(
+    avic_bacnet_network_layer *layer, uint16_t network_number)
+{
+    return find_port(layer, network_number) != NULL ||
+        find_route(layer, network_number) != NULL;
+}
+
+static avic_bacnet_network_result reply_who_is_router(
+    avic_bacnet_network_layer *layer,
+    uint16_t ingress_network,
+    const BACNET_ADDRESS *link_source,
+    const uint8_t *payload,
+    uint16_t payload_length)
+{
+    uint16_t requested_network = 0u;
+    uint16_t advertised[AVIC_BACNET_NETWORK_LAYER_MAX_PORTS +
+        AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES];
+    size_t advertised_count = 0u;
+    uint8_t response[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
+    BACNET_NPDU_DATA response_data;
+    int header_length;
+
+    if (link_source->mac_len == 0u ||
+        (payload_length != 0u && payload_length != 2u))
+        return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+    if (payload_length == 2u) {
+        requested_network = (uint16_t)(
+            ((uint16_t)payload[0] << 8) | payload[1]);
+        if (requested_network == 0u ||
+            requested_network == BACNET_BROADCAST_NETWORK ||
+            !network_is_reachable(layer, requested_network))
+            return AVIC_BACNET_NETWORK_NO_ROUTE;
+        advertised[advertised_count++] = requested_network;
+    } else {
+        for (size_t i = 0u; i < layer->port_count; ++i) {
+            const avic_bacnet_network_port *port = &layer->ports[i];
+            if (port->enabled == 0u || port->network_number == 0u ||
+                port->network_number == ingress_network)
+                continue;
+            advertised[advertised_count++] = port->network_number;
+        }
+        for (size_t i = 0u; i < layer->route_count; ++i) {
+            const avic_bacnet_network_route *route = &layer->routes[i];
+            if (route->enabled == 0u ||
+                route->egress_network == ingress_network ||
+                find_port(layer, route->egress_network) == NULL)
+                continue;
+            advertised[advertised_count++] = route->destination_network;
+        }
+        if (advertised_count == 0u)
+            return AVIC_BACNET_NETWORK_NO_ROUTE;
+    }
+
+    npdu_encode_npdu_network(&response_data,
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(
+        response, NULL, NULL, &response_data);
+    if (header_length <= 0 ||
+        (size_t)header_length + advertised_count * 2u > sizeof(response))
+        return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+    for (size_t i = 0u; i < advertised_count; ++i) {
+        response[header_length + i * 2u] =
+            (uint8_t)(advertised[i] >> 8);
+        response[header_length + i * 2u + 1u] =
+            (uint8_t)advertised[i];
+    }
+    avic_bacnet_network_port *ingress = find_port(layer, ingress_network);
+    if (ingress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+    return ingress->send(ingress->context, link_source, response,
+        (uint16_t)((size_t)header_length + advertised_count * 2u))
+        ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
+}
+
 static void build_source_address(
     BACNET_ADDRESS *routed_source,
     uint16_t ingress_network,
@@ -232,10 +306,10 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     /* Network-layer messages are consumed by the Station/router control
      * path. Never misdeliver them to an APDU service handler. */
     if (npdu_data.network_layer_message) {
+        uint16_t payload_length =
+            (uint16_t)(npdu_length - (uint16_t)apdu_offset);
         if (npdu_data.network_message_type ==
                 NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK) {
-            uint16_t payload_length =
-                (uint16_t)(npdu_length - (uint16_t)apdu_offset);
             if ((payload_length & 1u) != 0u || source->mac_len == 0u)
                 return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
             for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
@@ -252,6 +326,12 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                     route_status != AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
                     return route_status;
             }
+            return AVIC_BACNET_NETWORK_OK;
+        }
+        if (npdu_data.network_message_type ==
+                NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK) {
+            return reply_who_is_router(layer, ingress_network, source,
+                npdu + apdu_offset, payload_length);
         }
         if (layer->deliver == NULL)
             return AVIC_BACNET_NETWORK_NO_ROUTE;
