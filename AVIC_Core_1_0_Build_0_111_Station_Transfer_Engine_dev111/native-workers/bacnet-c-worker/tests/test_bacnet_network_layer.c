@@ -1,0 +1,220 @@
+#include "bacnet_network_layer.h"
+
+#include "bacnet/npdu.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+    unsigned sends;
+    BACNET_ADDRESS destination;
+    uint8_t npdu[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
+    uint16_t npdu_length;
+} capture_t;
+
+typedef struct {
+    unsigned deliveries;
+    BACNET_ADDRESS source;
+} delivery_capture_t;
+
+static int capture_send(
+    void *context, const BACNET_ADDRESS *destination,
+    const uint8_t *npdu, uint16_t npdu_length)
+{
+    capture_t *capture = (capture_t *)context;
+    assert(capture != NULL);
+    assert(destination != NULL);
+    assert(npdu != NULL);
+    assert(npdu_length <= sizeof(capture->npdu));
+    capture->sends++;
+    capture->destination = *destination;
+    memcpy(capture->npdu, npdu, npdu_length);
+    capture->npdu_length = npdu_length;
+    return 1;
+}
+
+static int capture_delivery(
+    void *context, const BACNET_ADDRESS *source,
+    const uint8_t *npdu, uint16_t npdu_length)
+{
+    delivery_capture_t *capture = (delivery_capture_t *)context;
+    assert(capture != NULL);
+    assert(source != NULL);
+    assert(npdu != NULL);
+    assert(npdu_length >= 2u);
+    capture->deliveries++;
+    capture->source = *source;
+    return 1;
+}
+
+static uint16_t make_npdu(
+    uint8_t *buffer, uint16_t capacity,
+    uint16_t destination_network, uint8_t destination_mac,
+    uint8_t hop_count, const uint8_t *apdu, uint16_t apdu_length)
+{
+    BACNET_ADDRESS destination;
+    BACNET_NPDU_DATA data;
+    int header_length;
+    memset(&destination, 0, sizeof(destination));
+    if (destination_network != 0u) {
+        destination.net = destination_network;
+        destination.len = destination_mac == 0xffu ? 0u : 1u;
+        if (destination.len != 0u)
+            destination.adr[0] = destination_mac;
+    }
+    npdu_encode_npdu_data(&data, false, MESSAGE_PRIORITY_NORMAL);
+    data.hop_count = hop_count;
+    header_length = npdu_encode_pdu(
+        NULL, destination_network == 0u ? NULL : &destination,
+        NULL, &data);
+    assert(header_length > 0);
+    assert((uint32_t)header_length + apdu_length <= capacity);
+    assert(npdu_encode_pdu(
+        buffer, destination_network == 0u ? NULL : &destination,
+        NULL, &data) == header_length);
+    memcpy(buffer + header_length, apdu, apdu_length);
+    return (uint16_t)(header_length + apdu_length);
+}
+
+static void test_direct_network_forwarding_preserves_snet_sadr(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t egress;
+    BACNET_ADDRESS ingress_source;
+    uint8_t packet[32];
+    const uint8_t apdu[] = { 0x10u, 0x20u, 0x30u };
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA decoded_data;
+    int offset;
+
+    memset(&egress, 0, sizeof(egress));
+    memset(&ingress_source, 0, sizeof(ingress_source));
+    ingress_source.mac_len = 1u;
+    ingress_source.mac[0] = 5u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, NULL) == AVIC_BACNET_NETWORK_OK);
+    layer.ports[0].context = &egress;
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    uint16_t length = make_npdu(packet, sizeof(packet), 200u, 9u, 8u,
+        apdu, sizeof(apdu));
+
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &ingress_source, packet, length)
+        == AVIC_BACNET_NETWORK_OK);
+    assert(egress.sends == 1u);
+    assert(egress.destination.mac_len == 1u);
+    assert(egress.destination.mac[0] == 9u);
+    offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset == 2);
+    assert(decoded_destination.net == 0u);
+    assert(decoded_source.net == 100u);
+    assert(decoded_source.len == 1u && decoded_source.adr[0] == 5u);
+    assert((uint16_t)(egress.npdu_length - (uint16_t)offset) == sizeof(apdu));
+    assert(memcmp(egress.npdu + offset, apdu, sizeof(apdu)) == 0);
+}
+
+static void test_global_broadcast_fans_out_and_decrements_hop_count(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t first, second;
+    BACNET_ADDRESS ingress_source;
+    uint8_t packet[32];
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA decoded_data;
+    int offset;
+
+    memset(&first, 0, sizeof(first));
+    memset(&second, 0, sizeof(second));
+    memset(&ingress_source, 0, sizeof(ingress_source));
+    ingress_source.mac_len = 1u;
+    ingress_source.mac[0] = 7u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &first) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &first) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 300u, capture_send, &second) == AVIC_BACNET_NETWORK_OK);
+    uint16_t length = make_npdu(packet, sizeof(packet),
+        BACNET_BROADCAST_NETWORK, 0xffu, 3u, apdu, sizeof(apdu));
+
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &ingress_source, packet, length)
+        == AVIC_BACNET_NETWORK_OK);
+    assert(first.sends == 1u);
+    assert(second.sends == 1u);
+    offset = bacnet_npdu_decode(first.npdu, first.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_destination.net == BACNET_BROADCAST_NETWORK);
+    assert(decoded_data.hop_count == 2u);
+    assert(decoded_source.net == 100u);
+}
+
+static void test_local_apdu_is_delivered_with_ingress_network(void)
+{
+    avic_bacnet_network_layer layer;
+    delivery_capture_t delivered;
+    BACNET_ADDRESS ingress_source;
+    uint8_t packet[32];
+    const uint8_t apdu[] = { 0x10u };
+    memset(&delivered, 0, sizeof(delivered));
+    memset(&ingress_source, 0, sizeof(ingress_source));
+    ingress_source.mac_len = 1u;
+    ingress_source.mac[0] = 11u;
+    avic_bacnet_network_layer_init(&layer, capture_delivery, &delivered);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, NULL) == AVIC_BACNET_NETWORK_OK);
+    uint16_t length = make_npdu(packet, sizeof(packet), 0u, 0u, 255u,
+        apdu, sizeof(apdu));
+
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &ingress_source, packet, length)
+        == AVIC_BACNET_NETWORK_OK);
+    assert(delivered.deliveries == 1u);
+    assert(delivered.source.net == 100u);
+    assert(delivered.source.mac_len == 1u &&
+        delivered.source.mac[0] == 11u);
+}
+
+static void test_hop_limit_and_duplicate_network_are_rejected(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t egress;
+    BACNET_ADDRESS ingress_source;
+    uint8_t packet[32];
+    const uint8_t apdu[] = { 0x10u };
+    memset(&egress, 0, sizeof(egress));
+    memset(&ingress_source, 0, sizeof(ingress_source));
+    ingress_source.mac_len = 1u;
+    ingress_source.mac[0] = 1u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &egress)
+        == AVIC_BACNET_NETWORK_DUPLICATE_NETWORK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    uint16_t length = make_npdu(packet, sizeof(packet), 200u, 2u, 1u,
+        apdu, sizeof(apdu));
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &ingress_source, packet, length)
+        == AVIC_BACNET_NETWORK_HOP_LIMIT);
+    assert(egress.sends == 0u);
+}
+
+int main(void)
+{
+    test_direct_network_forwarding_preserves_snet_sadr();
+    test_global_broadcast_fans_out_and_decrements_hop_count();
+    test_local_apdu_is_delivered_with_ingress_network();
+    test_hop_limit_and_duplicate_network_are_rejected();
+    puts("BACnet shared Network Layer tests passed");
+    return 0;
+}
