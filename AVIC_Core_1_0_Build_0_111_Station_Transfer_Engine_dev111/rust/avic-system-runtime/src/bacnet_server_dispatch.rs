@@ -10,7 +10,10 @@ use crate::bacnet_device_handler_store::{
     BacnetDeviceHandlerJournalStore, BacnetDeviceHandlerStoreError,
 };
 use crate::station_runtime::StationHistoryError;
-use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
+use avic_engineering_core::bacnet_server_calendar::{
+    BacnetCalendarDate, BacnetCalendarEntry, BacnetTime,
+};
+use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode;
 use avic_engineering_core::bacnet_server_contract::{
     BacnetObjectId, BacnetServerDevice, BacnetServerValue,
 };
@@ -402,6 +405,101 @@ fn decode_notification_class_ack_required(
     Ok(u8::from(bytes[0] & 0x80 != 0)
         | (u8::from(bytes[0] & 0x40 != 0) << 1)
         | (u8::from(bytes[0] & 0x20 != 0) << 2))
+}
+
+fn decode_calendar_date(
+    value: &avic_engineering_core::bacnet_application_value::BacnetApplicationValue,
+) -> Option<BacnetCalendarDate> {
+    let avic_engineering_core::bacnet_application_value::BacnetApplicationValue::Date(
+        [year, month, day, weekday],
+    ) = value
+    else {
+        return None;
+    };
+    Some(BacnetCalendarDate {
+        year: *year,
+        month: *month,
+        day: *day,
+        weekday: *weekday,
+    })
+}
+
+fn decode_calendar_entry(
+    node: &BacnetCreatorNode,
+) -> Option<BacnetCalendarEntry> {
+    use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+    let entry = match node {
+        BacnetCreatorNode::Value(Value::ContextPrimitive {
+            tag_number: 0,
+            bytes,
+        }) if bytes.len() == 4 => BacnetCalendarEntry::Date {
+            date: BacnetCalendarDate {
+                year: bytes[0],
+                month: bytes[1],
+                day: bytes[2],
+                weekday: bytes[3],
+            },
+        },
+        BacnetCreatorNode::Constructed {
+            tag_number: 1,
+            children,
+        } if children.len() == 2 => {
+            let start = match &children[0] {
+                BacnetCreatorNode::Value(value) => decode_calendar_date(value)?,
+                _ => return None,
+            };
+            let end = match &children[1] {
+                BacnetCreatorNode::Value(value) => decode_calendar_date(value)?,
+                _ => return None,
+            };
+            BacnetCalendarEntry::DateRange { start, end }
+        }
+        BacnetCreatorNode::Value(Value::ContextPrimitive {
+            tag_number: 2,
+            bytes,
+        }) if bytes.len() == 3 => BacnetCalendarEntry::WeekNDay {
+            month: bytes[0],
+            week: bytes[1],
+            weekday: bytes[2],
+        },
+        _ => return None,
+    };
+    entry.validate().ok()?;
+    Some(entry)
+}
+
+/// Decode BACnet Calendar.Date_List using the three CalendarEntry CHOICE
+/// alternatives from the BACnet ASN.1 model. The outer synthetic node is
+/// emitted only when the property contains multiple list elements.
+fn decode_calendar_date_list(
+    value: &BacnetDecodedCreateObjectInitialValue,
+    element_number: u32,
+) -> Result<Vec<BacnetCalendarEntry>, BacnetObjectCreateFailure> {
+    let invalid = || BacnetObjectCreateFailure {
+        error: BacnetObjectLifecycleError::CalendarInvalidDescriptor,
+        first_failed_element_number: element_number,
+    };
+    if value.array_index.is_some() || value.priority.is_some() {
+        return Err(invalid());
+    }
+    let root = avic_engineering_core::bacnet_creator_decode::decode_creator_values(&value.values)
+        .map_err(|_| invalid())?;
+    let nodes = match &root {
+        BacnetCreatorNode::Constructed {
+            tag_number: u32::MAX,
+            children,
+        } => children.as_slice(),
+        _ => std::slice::from_ref(&root),
+    };
+    if nodes.is_empty() || nodes.len() > 4096 {
+        return Err(invalid());
+    }
+    let mut entries = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        entries.push(decode_calendar_entry(node).ok_or_else(invalid)?);
+    }
+    Ok(entries)
 }
 
 fn decode_create_initial_values(
@@ -1156,6 +1254,7 @@ impl BacnetServerRuntimeDispatcher {
                 let mut description = String::new();
                 let mut notification_priorities = [1, 2, 3];
                 let mut ack_required_mask = 0u8;
+                let mut calendar_date_list = Vec::new();
                 for (index, value) in decoded.iter().enumerate() {
                     let element_number = u32::try_from(index + 1).unwrap_or(u32::MAX);
                     if value.array_index.is_some() || value.priority.is_some() {
@@ -1214,6 +1313,10 @@ impl BacnetServerRuntimeDispatcher {
                                 description = decoded_text;
                             }
                         }
+                        23 if request.object_type == 6 => {
+                            calendar_date_list =
+                                decode_calendar_date_list(value, element_number)?;
+                        }
                         86 if request.object_type == 15 => {
                             notification_priorities =
                                 decode_notification_class_priorities(value, element_number)?;
@@ -1247,7 +1350,7 @@ impl BacnetServerRuntimeDispatcher {
                             object_name,
                             description,
                             component,
-                            date_list: Vec::new(),
+                            date_list: calendar_date_list,
                             folder_id: None,
                         },
                     )),
@@ -3957,6 +4060,111 @@ mod tests {
                 )
             ]
         );
+    }
+
+    #[test]
+    fn calendar_date_list_decodes_date_date_range_and_week_n_day_choices() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+        use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode as Node;
+
+        let initial = BacnetDecodedCreateObjectInitialValue {
+            property_id: 23,
+            array_index: None,
+            priority: None,
+            values: vec![
+                Value::ContextPrimitive {
+                    tag_number: 0,
+                    bytes: vec![126, 12, 25, 255],
+                },
+                Value::OpeningTag(1),
+                Value::Date([126, 1, 1, 255]),
+                Value::Date([126, 12, 31, 255]),
+                Value::ClosingTag(1),
+                Value::ContextPrimitive {
+                    tag_number: 2,
+                    bytes: vec![255, 6, 1],
+                },
+            ],
+        };
+        assert_eq!(
+            decode_calendar_date_list(&initial, 1),
+            Ok(vec![
+                BacnetCalendarEntry::Date {
+                    date: BacnetCalendarDate {
+                        year: 126,
+                        month: 12,
+                        day: 25,
+                        weekday: 255,
+                    },
+                },
+                BacnetCalendarEntry::DateRange {
+                    start: BacnetCalendarDate {
+                        year: 126,
+                        month: 1,
+                        day: 1,
+                        weekday: 255,
+                    },
+                    end: BacnetCalendarDate {
+                        year: 126,
+                        month: 12,
+                        day: 31,
+                        weekday: 255,
+                    },
+                },
+                BacnetCalendarEntry::WeekNDay {
+                    month: 255,
+                    week: 6,
+                    weekday: 1,
+                },
+            ])
+        );
+
+        let single = BacnetDecodedCreateObjectInitialValue {
+            values: vec![Value::ContextPrimitive {
+                tag_number: 0,
+                bytes: vec![126, 12, 25, 255],
+            }],
+            ..initial.clone()
+        };
+        assert_eq!(
+            decode_calendar_date_list(&single, 2),
+            Ok(vec![BacnetCalendarEntry::Date {
+                date: BacnetCalendarDate {
+                    year: 126,
+                    month: 12,
+                    day: 25,
+                    weekday: 255,
+                },
+            }])
+        );
+        let _ = Node::Value(Value::Null);
+    }
+
+    #[test]
+    fn calendar_date_list_rejects_malformed_entries_and_array_targets() {
+        use avic_engineering_core::bacnet_application_value::BacnetApplicationValue as Value;
+
+        let malformed = BacnetDecodedCreateObjectInitialValue {
+            property_id: 23,
+            array_index: None,
+            priority: None,
+            values: vec![Value::ContextPrimitive {
+                tag_number: 0,
+                bytes: vec![126, 13, 25, 255],
+            }],
+        };
+        assert_eq!(
+            decode_calendar_date_list(&malformed, 3),
+            Err(BacnetObjectCreateFailure {
+                error: BacnetObjectLifecycleError::CalendarInvalidDescriptor,
+                first_failed_element_number: 3,
+            })
+        );
+        let indexed = BacnetDecodedCreateObjectInitialValue {
+            array_index: Some(0),
+            ..malformed
+        };
+        assert!(decode_calendar_date_list(&indexed, 4).is_err());
     }
 
     #[test]
