@@ -1013,11 +1013,7 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     recovered.start().unwrap();
     thread::sleep(Duration::from_millis(40));
     assert!(
-        recovered.claim_next_bacnet_cov_delivery(
-            &subscriber,
-            recovery_clock.now_ms(),
-            50,
-        ).unwrap().is_none(),
+        recovered.claim_next_bacnet_cov_delivery(&subscriber, recovery_clock.now_ms(), 50).unwrap().is_none(),
         "a recovered Station must have no queued or in-flight COV delivery after durable SimpleACK settlement"
     );
 
@@ -1026,7 +1022,6 @@ fn real_bacnet_c_worker_cov_udp_ack_is_committed_by_station_journal() {
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     fs::remove_dir_all(&root).unwrap();
 }
-
 
 #[cfg(target_os = "linux")]
 #[test]
@@ -1625,11 +1620,13 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
     let apdu_offset = 6;
     assert_eq!(packet[apdu_offset] & 0xf0, 0x00, "Confirmed Request APDU");
     assert_ne!(
-        packet[apdu_offset + 2], 0,
+        packet[apdu_offset + 2],
+        0,
         "Confirmed COV Notification must carry a nonzero Invoke-ID"
     );
     assert_eq!(
-        packet[apdu_offset + 3], 1,
+        packet[apdu_offset + 3],
+        1,
         "Confirmed COV Notification service choice"
     );
     assert_eq!(
@@ -1640,7 +1637,10 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
 
     // The peer has received the confirmed COV datagram, but no SimpleACK
     // reaches the Worker and no Station settlement RPC can be sent.
-    let first_pid = supervisor.status(worker_id).unwrap().pid
+    let first_pid = supervisor
+        .status(worker_id)
+        .unwrap()
+        .pid
         .expect("running BACnet Worker must expose its process id");
     kill_worker_process(first_pid);
     let crash_deadline = Instant::now() + Duration::from_secs(8);
@@ -1700,7 +1700,10 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
         )
         .unwrap()
         .expect("unsettled COV delivery must be requeued after Station restart");
-    assert_eq!(retry.attempt, 2, "recovery must increment the delivery attempt");
+    assert_eq!(
+        retry.attempt, 2,
+        "recovery must increment the delivery attempt"
+    );
     assert_eq!(retry.candidate.source_revision, 2);
     assert_eq!(retry.candidate.value, BacnetServerValue::Real(24.0));
     recovered
@@ -1717,11 +1720,10 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
     settled.start().unwrap();
     thread::sleep(Duration::from_millis(40));
     assert!(
-        settled.claim_next_bacnet_cov_delivery(
-            &subscriber,
-            settled_clock.now_ms(),
-            50,
-        ).unwrap().is_none(),
+        settled
+            .claim_next_bacnet_cov_delivery(&subscriber, settled_clock.now_ms(), 50,)
+            .unwrap()
+            .is_none(),
         "recovered retry must remain settled after a second WAL reopen"
     );
     drop(settled);
