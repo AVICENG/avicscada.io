@@ -67,7 +67,6 @@ use zeroize::Zeroize;
 
 use crate::bacnet_peer_registry::BacnetPeerRegistry;
 use crate::bacnet_peer_registry_store::BacnetPeerRegistryStore;
-use crate::bacnet_server_rpc::BacnetServerRpcTransport;
 use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
     BacnetServerRpcService, BACNET_SERVER_RPC_SCHEMA_VERSION,
@@ -1620,17 +1619,24 @@ impl BacnetServerRuntimeDispatcher {
                 Err(StationBacnetFileStoreError::NotFound) => {
                     snapshot_store
                         .provision_from_station_resource(&snapshot_resources, descriptor.clone())
-                        .map_err(|error| format!("Station File projection provision failed: {error:?}"))?;
+                        .map_err(|error| {
+                            format!("Station File projection provision failed: {error:?}")
+                        })?;
                     snapshot_store
                         .load(&descriptor.file)
-                        .map_err(|error| format!("Station File projection load failed: {error:?}"))?
+                        .map_err(|error| {
+                            format!("Station File projection load failed: {error:?}")
+                        })?
                 }
                 Err(error) => return Err(format!("Station FileStore load failed: {error:?}")),
             };
             if projected.snapshot.content_revision != resource.revision
                 || projected.snapshot.stream_data.as_ref() != Some(&resource.content)
             {
-                return Err("Station File projection is stale relative to canonical Station resource".to_owned());
+                return Err(
+                    "Station File projection is stale relative to canonical Station resource"
+                        .to_owned(),
+                );
             }
             Ok(projected.snapshot)
         }));
