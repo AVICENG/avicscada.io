@@ -69,6 +69,26 @@ static void test_disabled_port_is_retained_but_not_scheduled(void)
     assert(avic_bacnet_network_ports_at(&ports, 1u) == NULL);
 }
 
+static void test_runtime_port_failure_updates_registry_without_removing_identity(void)
+{
+    avic_bacnet_network_ports ports;
+    avic_bacnet_network_ports_init(&ports);
+    assert(avic_bacnet_network_ports_add(&ports, "ip/uplink", 100,
+        AVIC_BACNET_PORT_IP, (intptr_t)-1, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/floor-1", 200,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_enabled_count(&ports) == 2u);
+    assert(avic_bacnet_network_ports_set_enabled(&ports, 200u, 0u) ==
+        AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_enabled_count(&ports) == 1u);
+    assert(avic_bacnet_network_ports_by_id(&ports, "mstp/floor-1") != NULL);
+    assert(avic_bacnet_network_ports_by_network(&ports, 200u)->enabled == 0u);
+    assert(avic_bacnet_network_ports_set_enabled(&ports, 999u, 0u) ==
+        AVIC_BACNET_PORTS_NOT_FOUND);
+    assert(avic_bacnet_network_ports_set_enabled(&ports, 100u, 2u) ==
+        AVIC_BACNET_PORTS_INVALID_ARGUMENT);
+}
+
 static void test_runtime_gate_rejects_registry_only_multiport_claims(void)
 {
     avic_bacnet_network_ports ports;
@@ -136,6 +156,7 @@ int main(void)
     test_disabled_port_is_retained_but_not_scheduled();
     test_capacity_is_bounded();
     test_two_rj45_and_two_rs485_ports_fit_one_network_registry();
+    test_runtime_port_failure_updates_registry_without_removing_identity();
     test_runtime_gate_rejects_registry_only_multiport_claims();
     puts("BACnet Network port registry tests passed");
     return 0;
