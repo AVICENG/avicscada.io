@@ -6627,9 +6627,24 @@ fn run_bacnet_point_worker_command(
                 })
                 && payload.get("reconciliation_required").and_then(Value::as_bool)
                     == Some(true)
-                && payload.get("failure_code").and_then(Value::as_str).is_some()
+                && payload
+                    .get("failure_code")
+                    .and_then(Value::as_str)
+                    .is_some_and(|code| !code.is_empty())
                 && payload.get("failed_index").and_then(Value::as_u64)
-                    == changed.map(|rows| rows.len() as u64);
+                    == changed.map(|rows| rows.len() as u64)
+                && current.zip(changed).is_some_and(|(current, changed)| {
+                    changed.len() < current.len()
+                        && payload
+                            .get("failed_index")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|index| index < current.len() as u64)
+                })
+                && ["error_class", "error_code", "abort_or_reject_reason"]
+                    .iter()
+                    .all(|key| {
+                        payload.get(*key).is_none_or(Value::is_u64)
+                    });
             if !rows_match || !(complete || partial) {
                 return Err("bacnet_change_device_ids_result_invalid");
             }
