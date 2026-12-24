@@ -94,7 +94,7 @@ impl HostControlClientSlot {
     /// Install the sole Host Owner client once startup has completed.
     pub fn attach(&self, client: HostControlClient) -> io::Result<()> {
         let mut slot = self.client.write().map_err(|_| {
-            io::Error::new(io::ErrorKind::Other, "Host Control client slot poisoned")
+            io::Error::other("Host Control client slot poisoned")
         })?;
         if slot.is_some() {
             return Err(io::Error::new(
