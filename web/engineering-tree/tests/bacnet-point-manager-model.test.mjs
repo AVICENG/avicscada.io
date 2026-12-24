@@ -156,12 +156,12 @@ test("Niagara output objects use Priority_Array directly while value objects req
     "readonly",
   );
   assert.equal(
-    bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_used: true }, null).write_status,
-    "Disabled · Priority Array in use",
+    bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_supported: true }, null).write_status,
+    "Writable · Priority Array managed",
   );
   assert.equal(
-    bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_used: false }, null).write_status,
-    "Writable · Priority Array absent",
+    bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_supported: false }, null).write_status,
+    "readonly",
   );
 });
 
@@ -188,7 +188,7 @@ test("Priority_Array probe never treats an unreadable array as absent", () => {
   });
   assert.equal(
     bacnetPointManagerRow(present, null).write_status,
-    "Disabled · Priority Array in use",
+    "Writable · Priority Array managed",
   );
   assert.equal(
     bacnetPointManagerWithPriorityArrayProbe(point, {
