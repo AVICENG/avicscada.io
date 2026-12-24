@@ -496,7 +496,8 @@ static int router_address_matches(
 static void set_router_status(
     avic_bacnet_network_layer *layer, uint16_t destination_network,
     uint16_t router_network, const BACNET_ADDRESS *source,
-    avic_bacnet_router_status status, int learn_if_missing)
+    avic_bacnet_router_status status, int learn_if_missing,
+    int match_source)
 {
     avic_bacnet_network_route *route = NULL;
     for (size_t i = 0u; i < layer->route_count; ++i) {
@@ -526,7 +527,8 @@ static void set_router_status(
         }
     }
     if (route == NULL ||
-        !router_address_matches(route, router_network, source))
+        (match_source != 0 &&
+         !router_address_matches(route, router_network, source)))
         return;
     route->router_status = status;
     route->last_update_ms = layer->now_ms;
@@ -574,7 +576,7 @@ static avic_bacnet_network_result process_router_busy_or_available(
     for (uint16_t offset = 0u; offset < payload_length; offset += 2u) {
         uint16_t dnet = (uint16_t)(
             ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
-        set_router_status(layer, dnet, router_network, source, status, 1);
+        set_router_status(layer, dnet, router_network, source, status, 0, 0);
     }
     return AVIC_BACNET_NETWORK_OK;
 }
@@ -592,10 +594,10 @@ static avic_bacnet_network_result process_router_reject(
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
     if (payload[0] == NETWORK_REJECT_NO_ROUTE) {
         set_router_status(layer, dnet, router_network, source,
-            AVIC_BACNET_ROUTER_UNAVAILABLE, 0);
+            AVIC_BACNET_ROUTER_UNAVAILABLE, 0, 0);
     } else if (payload[0] == NETWORK_REJECT_ROUTER_BUSY) {
         set_router_status(layer, dnet, router_network, source,
-            AVIC_BACNET_ROUTER_BUSY, 0);
+            AVIC_BACNET_ROUTER_BUSY, 0, 0);
     }
     return AVIC_BACNET_NETWORK_OK;
 }
@@ -1316,7 +1318,7 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                 return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
             if (router_source_valid != 0)
                 set_router_status(layer, destination_network, router_network,
-                    &router_address, AVIC_BACNET_ROUTER_NOT_CONNECTED, 1);
+                    &router_address, AVIC_BACNET_ROUTER_NOT_CONNECTED, 1, 1);
             return AVIC_BACNET_NETWORK_OK;
         }
         if (npdu_data.network_message_type ==
