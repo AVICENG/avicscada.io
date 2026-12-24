@@ -3368,7 +3368,6 @@ fn run_owner(
                                 &source_id,
                                 &point_ids,
                                 quality,
-                                quality,
                                 now_unix_ns,
                                 clock.now_ns(),
                             )
