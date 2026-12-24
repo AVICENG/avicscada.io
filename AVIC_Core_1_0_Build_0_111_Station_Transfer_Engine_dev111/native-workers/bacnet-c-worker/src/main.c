@@ -5841,7 +5841,8 @@ static json_t *do_cov_subscription_status(json_t *payload, const char **kind)
             "state", "pending");
     }
     if (state == 1) {
-        if (!avic_bacnet_cov_client_apply(
+        if (!avic_bacnet_cov_client_settle(
+                state == 1,
                 &transaction->target,
                 transaction->device_instance,
                 transaction->process_identifier,
