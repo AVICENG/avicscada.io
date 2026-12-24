@@ -4,6 +4,12 @@
     clippy::too_many_arguments
 )]
 
+#![allow(
+    clippy::enum_variant_names,
+    clippy::type_complexity,
+    clippy::too_many_arguments
+)]
+
 //! Bounded in-process owner queue for the Station Runtime Control Plane.
 //!
 //! This service is intentionally separate from HostControlRuntime. It is the
@@ -3362,6 +3368,7 @@ fn run_owner(
                                 &source_id,
                                 &point_ids,
                                 quality,
+                                quality,
                                 now_unix_ns,
                                 clock.now_ns(),
                             )
@@ -4418,8 +4425,8 @@ mod tests {
             || Ok(1_000),
         )
         .unwrap()
-        // Every APDU requires binding-aware peer authorization, including
-        // DeviceCommunicationControl on the Station owner.
+        // Every APDU requires the binding-aware peer authorization stage,
+        // including DeviceCommunicationControl on the Station owner.
         .with_binding_peer_authorizer(|_, _, _, _| Ok(()));
 
         let mut runtime =
