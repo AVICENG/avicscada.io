@@ -1291,6 +1291,10 @@ static int configure_mstp_ports(worker_t *w, json_t *payload)
     mstp_runtime_port_t *ports = calloc(count, sizeof(*ports));
     if (ports == NULL) return 0;
     json_t *first_port = json_array_get(array, 0u);
+    if (!json_is_object(first_port)) {
+        free(ports);
+        return 0;
+    }
     for (size_t key_index = 0u;
          key_index < sizeof(legacy_keys) / sizeof(legacy_keys[0]);
          ++key_index) {
