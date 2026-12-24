@@ -91,6 +91,22 @@ static void test_runtime_gate_rejects_registry_only_multiport_claims(void)
         AVIC_BACNET_PORTS_UNSUPPORTED_RUNTIME_TOPOLOGY);
 }
 
+static void test_forty_five_bacnet_ports_fit_one_network_registry(void)
+{
+    avic_bacnet_network_ports ports;
+    char id[32];
+    avic_bacnet_network_ports_init(&ports);
+    for (unsigned i = 0u; i < 45u; ++i) {
+        (void)snprintf(id, sizeof(id), "mstp/line-%u", i);
+        assert(avic_bacnet_network_ports_add(&ports, id,
+            (uint16_t)(i + 1u), AVIC_BACNET_PORT_MSTP,
+            (intptr_t)(1000u + i), 1u) == AVIC_BACNET_PORTS_OK);
+    }
+    assert(ports.count == 45u);
+    assert(avic_bacnet_network_ports_enabled_count(&ports) == 45u);
+    assert(avic_bacnet_network_ports_by_network(&ports, 45u) != NULL);
+}
+
 static void test_capacity_is_bounded(void)
 {
     avic_bacnet_network_ports ports;
@@ -112,6 +128,7 @@ int main(void)
     test_transport_handle_contract_is_fail_closed();
     test_disabled_port_is_retained_but_not_scheduled();
     test_capacity_is_bounded();
+    test_forty_five_bacnet_ports_fit_one_network_registry();
     test_runtime_gate_rejects_registry_only_multiport_claims();
     puts("BACnet Network port registry tests passed");
     return 0;
