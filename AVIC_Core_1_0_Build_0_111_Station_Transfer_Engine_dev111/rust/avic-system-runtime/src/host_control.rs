@@ -5867,7 +5867,7 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
     )?;
     let mut dispatched = 0usize;
     let mut failed = 0usize;
-    let mut pending = Vec::new();
+    let mut pending: Vec<(u8, String, u64)> = Vec::new();
     for command in commands {
         if command.station_generation != session.runtime_generation
             || command.worker_epoch != session.epoch
@@ -5917,7 +5917,7 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
         ) {
             Ok(_) => {
                 dispatched += 1;
-                pending.push(command.request_id);
+                pending.push((command.request_id, operation.to_owned(), u64::from(command.key.device_instance)));
             }
             Err(error) => {
                 failed += 1;
@@ -5939,9 +5939,9 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
     let mut acknowledged = 0usize;
     while !pending.is_empty() && std::time::Instant::now() < deadline {
         let mut still_pending = Vec::new();
-        for request_id in pending.drain(..) {
+        for (request_id, expected_operation, expected_device) in pending.drain(..) {
             if std::time::Instant::now() >= deadline {
-                still_pending.push(request_id);
+                still_pending.push((request_id, expected_operation, expected_device));
                 continue;
             }
             let status = run_bacnet_point_worker_command(
@@ -5959,12 +5959,46 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
             match status {
                 Ok(response) => {
                     let result = response.get("result");
+                    let correlated = result
+                        .and_then(|value| value.get("request_id"))
+                        .and_then(Value::as_u64)
+                        == Some(u64::from(request_id));
+                    if !correlated {
+                        failed += 1;
+                        let _ = runtime_client.fail_bacnet_client_cov(
+                            &driver_instance_id,
+                            request_id,
+                            "bacnet_cov_status_correlation_mismatch",
+                            session.epoch,
+                        );
+                        continue;
+                    }
                     match result
                         .and_then(|value| value.get("state"))
                         .and_then(Value::as_str)
                     {
-                        Some("pending") => still_pending.push(request_id),
+                        Some("pending") => {
+                            still_pending.push((request_id, expected_operation, expected_device));
+                        }
                         Some("acknowledged") => {
+                            let operation_matches = result
+                                .and_then(|value| value.get("operation"))
+                                .and_then(Value::as_str)
+                                == Some(expected_operation.as_str());
+                            let device_matches = result
+                                .and_then(|value| value.get("device_instance"))
+                                .and_then(Value::as_u64)
+                                == Some(expected_device);
+                            if !operation_matches || !device_matches {
+                                failed += 1;
+                                let _ = runtime_client.fail_bacnet_client_cov(
+                                    &driver_instance_id,
+                                    request_id,
+                                    "bacnet_cov_ack_identity_mismatch",
+                                    session.epoch,
+                                );
+                                continue;
+                            }
                             match runtime_client.monotonic_now_ms().and_then(|now| {
                                 runtime_client.acknowledge_bacnet_client_cov(
                                     &driver_instance_id,
@@ -6016,7 +6050,7 @@ pub(crate) fn replay_bacnet_client_cov_for_session(
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
     }
-    for request_id in pending {
+    for (request_id, _expected_operation, _expected_device) in pending {
         failed += 1;
         let _ = runtime_client.fail_bacnet_client_cov(
             &driver_instance_id,
