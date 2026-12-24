@@ -757,6 +757,31 @@ mod tests {
     }
 
     #[test]
+    fn stopped_instance_can_restart_same_generation_and_replay_active_state() {
+        let path = temp_path("restart-same-generation");
+        {
+            let mut ledger = HostGenerationLedger::open(&path).unwrap();
+            assert!(ledger.register(key(), 4, digest()).unwrap());
+            ledger
+                .transition(&key(), LedgerInstanceState::Active)
+                .unwrap();
+            ledger
+                .transition(&key(), LedgerInstanceState::Stopped)
+                .unwrap();
+            ledger
+                .transition(&key(), LedgerInstanceState::Active)
+                .unwrap();
+            assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Active));
+        }
+        {
+            let ledger = HostGenerationLedger::open(&path).unwrap();
+            assert_eq!(ledger.high_water_generation(&key()), Some(4));
+            assert_eq!(ledger.state(&key()), Some(LedgerInstanceState::Active));
+        }
+        super::remove_test_ledger(&path);
+    }
+
+    #[test]
     fn higher_generation_requires_stopped_and_unregister_keeps_tombstone() {
         let path = temp_path("transition");
         let mut ledger = HostGenerationLedger::open(&path).unwrap();
