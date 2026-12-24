@@ -10700,7 +10700,7 @@ impl HostControlRequest {
                                 u32::try_from(lifetime_seconds)
                                     .map_err(|_| "bacnet_cov_lifetime_invalid")?,
                                 deps.runtime_client.monotonic_now_ms()?,
-                                binding.epoch,
+                                binding.generation,
                             )?;
                             let station_request_id = u64::from(station_request.request_id);
                             let mut worker_payload = serde_json::json!({
@@ -10747,7 +10747,7 @@ impl HostControlRequest {
                                         &driver_instance_id,
                                         station_request.request_id,
                                         error,
-                                        binding.epoch,
+                                        binding.generation,
                                     );
                                     let audit_failure = audit("failed", "failed");
                                     match (station_failure, audit_failure) {
@@ -10846,7 +10846,7 @@ impl HostControlRequest {
                                     &driver_instance_id,
                                     station_request_id,
                                     deps.runtime_client.monotonic_now_ms()?,
-                                    binding.epoch,
+                                    binding.generation,
                                 )
                             } else {
                                 let reason = result
@@ -10858,7 +10858,7 @@ impl HostControlRequest {
                                     &driver_instance_id,
                                     station_request_id,
                                     reason,
-                                    binding.epoch,
+                                    binding.generation,
                                 )
                             };
                             station_transition?;
