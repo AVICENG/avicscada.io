@@ -2417,6 +2417,34 @@ mod tests {
     use crate::driver_admission::{test_complete_evidence, DriverAdmissionGate, DriverProtocol};
     use crate::worker_ingress::{WorkerIngressLimits, WorkerLaneLimits};
 
+    #[test]
+    fn cached_bacnet_rpc_response_preserves_worker_correlation_and_kind() {
+        let request = WorkerFrameHeader {
+            kind: WorkerFrameKind::AppRequest1,
+            flags: 0,
+            payload_len: 0,
+            worker_id: "bacnet-a".into(),
+            station_generation: 7,
+            sequence: 11,
+            correlation_id: 13,
+        };
+        let payload = br#"{"schema_version":1}"#;
+
+        for response_kind in [
+            WorkerFrameKind::AppResponse1,
+            WorkerFrameKind::AppResponse2,
+        ] {
+            let frame = build_cached_app_response(&request, response_kind, payload).unwrap();
+            let parsed = validate_worker_frame(&frame).unwrap();
+            assert_eq!(parsed.kind, response_kind);
+            assert_eq!(parsed.worker_id, request.worker_id);
+            assert_eq!(parsed.station_generation, request.station_generation);
+            assert_eq!(parsed.sequence, request.sequence);
+            assert_eq!(parsed.correlation_id, request.correlation_id);
+            assert_eq!(&frame[WORKER_HEADER_SIZE..], payload);
+        }
+    }
+
     fn test_hub() -> WorkerIngressHub {
         WorkerIngressHub::new(WorkerIngressLimits {
             max_workers: 2,
