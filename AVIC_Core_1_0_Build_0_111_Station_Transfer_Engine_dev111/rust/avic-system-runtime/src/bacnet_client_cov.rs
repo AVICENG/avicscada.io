@@ -121,6 +121,10 @@ impl CovRegistry {
         }
         self.pending.remove(&id);
         if p.operation == CovOperation::Unsubscribe {
+            // The cancellation is the terminal operation for this key. Drop any
+            // older in-flight invoke IDs so a late ACK cannot resurrect the entry
+            // or leave an orphaned pending transaction behind.
+            self.pending.retain(|_, pending| pending.key != p.key);
             self.subscriptions.remove(&p.key);
             return Ok(());
         }
@@ -386,6 +390,19 @@ mod tests {
         assert_eq!(replay[0].operation, CovOperation::Unsubscribe);
         assert_eq!(replay[0].lifetime_seconds, 0);
         assert_eq!(r.snapshot(&key()).unwrap().state, CovState::PendingUnsubscribe);
+    }
+    #[test] fn unsubscribe_ack_discards_older_inflight_subscription_response() {
+        let mut r = CovRegistry::default();
+        let subscribe = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
+        let cancel = r.unsubscribe(&key(), 1, 7, 3).unwrap();
+
+        r.acknowledge(cancel.invoke_id, 2, 7, 3).unwrap();
+        assert!(r.is_empty());
+        assert_eq!(
+            r.acknowledge(subscribe.invoke_id, 3, 7, 3),
+            Err(CovError::UnknownInvokeId)
+        );
+        assert!(r.pending.is_empty());
     }
     #[test] fn restart_retries_failed_unsubscribe_without_resubscribing() {
         let mut r = CovRegistry::default();
