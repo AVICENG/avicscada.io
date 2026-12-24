@@ -388,6 +388,45 @@ static void test_initialize_routing_table_learns_routes_and_acks(void)
     assert(layer.route_count == 1u);
 }
 
+
+static void test_routed_local_delivery_keeps_previous_hop_mac(void)
+{
+    avic_bacnet_network_layer layer;
+    delivery_capture_t delivered;
+    BACNET_ADDRESS link_source, routed_source;
+    BACNET_NPDU_DATA data;
+    uint8_t packet[32];
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+    int header_length;
+
+    memset(&delivered, 0, sizeof(delivered));
+    memset(&link_source, 0, sizeof(link_source));
+    memset(&routed_source, 0, sizeof(routed_source));
+    link_source.mac_len = 1u;
+    link_source.mac[0] = 5u; /* immediate router/link address */
+    routed_source.net = 400u;
+    routed_source.len = 1u;
+    routed_source.adr[0] = 44u; /* original remote device address */
+    npdu_encode_npdu_data(&data, false, MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(NULL, NULL, &routed_source, &data);
+    assert(header_length > 0);
+    assert(npdu_encode_pdu(packet, NULL, &routed_source, &data)
+        == header_length);
+    memcpy(packet + header_length, apdu, sizeof(apdu));
+    avic_bacnet_network_layer_init(&layer, capture_delivery, &delivered);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, NULL) == AVIC_BACNET_NETWORK_OK);
+
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &link_source, packet,
+        (uint16_t)(header_length + sizeof(apdu)))
+        == AVIC_BACNET_NETWORK_OK);
+    assert(delivered.deliveries == 1u);
+    assert(delivered.source.net == 400u);
+    assert(delivered.source.len == 1u && delivered.source.adr[0] == 44u);
+    assert(delivered.source.mac_len == 1u && delivered.source.mac[0] == 5u);
+}
+
 int main(void)
 {
     test_direct_network_forwarding_preserves_snet_sadr();
@@ -397,6 +436,7 @@ int main(void)
     test_i_am_router_learns_route_and_forwards_via_next_hop();
     test_who_is_router_replies_with_known_network();
     test_initialize_routing_table_learns_routes_and_acks();
+    test_routed_local_delivery_keeps_previous_hop_mac();
     puts("BACnet shared Network Layer tests passed");
     return 0;
 }
