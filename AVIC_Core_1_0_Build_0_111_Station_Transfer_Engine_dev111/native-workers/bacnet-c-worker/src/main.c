@@ -257,12 +257,17 @@ static cov_client_transaction_t *cov_client_find_request(uint8_t request_id)
     return NULL;
 }
 
-static int cov_client_has_pending_request(uint8_t request_id)
+/*
+ * A Station request ID is not reusable while its terminal result is retained.
+ * The status RPC is keyed only by request_id, so allowing a second transaction
+ * to coexist would make a later status read ambiguous (and could return the
+ * older transaction's ACK/error after both transactions become terminal).
+ */
+static int cov_client_has_request(uint8_t request_id)
 {
     for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i) {
         const cov_client_transaction_t *transaction = &cov_client_transactions[i];
-        if (transaction->active && transaction->state == 0 &&
-            transaction->request_id == request_id)
+        if (transaction->active && transaction->request_id == request_id)
             return 1;
     }
     return 0;
@@ -5630,7 +5635,6 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
     if (!valid_cov_subscription_keys(payload) ||
         !intval(payload, "request_id", &request_id) ||
         request_id < 1 || request_id > UINT8_MAX ||
-        cov_client_has_pending_request((uint8_t)request_id) ||
         !operation ||
         (strcmp(operation, "subscribe") != 0 &&
          strcmp(operation, "renew") != 0 &&
@@ -5655,6 +5659,12 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
         *kind = "cov_subscription_error";
         return error_payload("INVALID_COV_SUBSCRIPTION",
             "Invalid COV request, operation, identity, lifetime or correlation token");
+    }
+
+    if (cov_client_has_request((uint8_t)request_id)) {
+        *kind = "cov_subscription_error";
+        return error_payload("COV_REQUEST_ID_IN_USE",
+            "Station request ID is still retained by an active or terminal COV transaction");
     }
 
     json_t *property_json = json_object_get(payload, "property_id");
