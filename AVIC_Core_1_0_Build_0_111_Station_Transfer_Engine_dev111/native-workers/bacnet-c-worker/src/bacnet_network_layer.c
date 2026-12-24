@@ -716,10 +716,22 @@ static avic_bacnet_network_result learn_router_table(
             ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
         uint8_t remote_port_id = payload[offset + 2u];
         uint8_t info_length = payload[offset + 3u];
-        forget_route_discovery(layer, network_number);
         if (remote_port_id != 0u) {
-            flush_pending_for_route(layer, network_number);
+            /* Niagara's Initialize-Routing-Table entries start UNKNOWN.
+             * They are not used for forwarding until I-Am-Router or
+             * Router-Available confirms the path. */
+            for (size_t route_index = 0u;
+                 route_index < layer->route_count; ++route_index) {
+                avic_bacnet_network_route *route =
+                    &layer->routes[route_index];
+                if (route->destination_network == network_number) {
+                    route->router_status = AVIC_BACNET_ROUTER_UNKNOWN;
+                    route->busy_until_ms = 0u;
+                    break;
+                }
+            }
         } else {
+            forget_route_discovery(layer, network_number);
             /* A zero Port ID withdraws this route. Keep any already queued
              * application NPDUs and immediately restart discovery; otherwise
              * the queue can sit until its retry timer despite the router
