@@ -5859,6 +5859,194 @@ fn bacnet_cov_ack_identity_matches(
     })
 }
 
+pub(crate) struct PendingBacnetClientCovStatus {
+    request_id: u8,
+    operation: String,
+    device_instance: u64,
+    deadline: std::time::Instant,
+}
+
+/// Dispatch one bounded slice of Station-owned client COV work. Pending TSM
+/// transactions are polled once per Host cycle; no per-subscription sleep or
+/// long wait can stall the Supervisor owner loop.
+pub(crate) fn pump_bacnet_client_cov_for_session(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    runtime_client: &dyn StationRuntimeControlClient,
+    session: &crate::host_instance_table::ActiveRuntimeSession,
+    pending: &mut Vec<PendingBacnetClientCovStatus>,
+) -> Result<(usize, usize), &'static str> {
+    let Some((installation_id, project_id, station_id, driver_instance_id)) =
+        table.active_instance_scope(&session.worker_id)
+    else {
+        return Err("bacnet_cov_pump_active_scope_missing");
+    };
+    if station_id != session.station_id
+        || driver_instance_id != session.driver_instance_id
+        || table.get(&installation_id, &project_id, &station_id, &driver_instance_id)
+            .and_then(|record| record.active_session.as_ref())
+            .is_none_or(|active| active.session_id != session.session_id
+                || active.epoch != session.epoch
+                || active.runtime_generation != session.runtime_generation)
+    {
+        return Err("bacnet_cov_pump_session_mismatch");
+    }
+    let binding = supervisor.runtime_binding(&session.worker_id)
+        .map_err(|_| "bacnet_cov_pump_binding_unavailable")?;
+    if binding.generation != session.runtime_generation
+        || binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+    {
+        return Err("bacnet_cov_pump_binding_mismatch");
+    }
+
+    let now = runtime_client.monotonic_now_ms()?;
+    let commands = runtime_client.tick_bacnet_client_cov(
+        &driver_instance_id, now, session.epoch,
+    )?;
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_millis(crate::bacnet_client_cov::REQUEST_TIMEOUT_MS);
+    let mut dispatched = 0usize;
+    let mut failed = 0usize;
+    for command in commands {
+        if command.station_generation != session.runtime_generation
+            || command.worker_epoch != session.epoch
+            || command.key.driver_instance_id != driver_instance_id
+        {
+            let _ = runtime_client.fail_bacnet_client_cov(
+                &driver_instance_id, command.request_id,
+                "bacnet_cov_pump_command_fence_mismatch", session.epoch,
+            );
+            failed += 1;
+            continue;
+        }
+        let operation = match command.operation {
+            crate::bacnet_client_cov::CovOperation::Subscribe => "subscribe",
+            crate::bacnet_client_cov::CovOperation::Renew => "renew",
+            crate::bacnet_client_cov::CovOperation::Unsubscribe => "unsubscribe",
+        };
+        let mut payload = serde_json::json!({
+            "request_id": command.request_id,
+            "operation": operation,
+            "device_instance": command.key.device_instance,
+            "object_type": command.key.object_type,
+            "object_instance": command.key.object_instance,
+            "process_identifier": command.key.process_identifier,
+            "confirmed": command.confirmed,
+            "lifetime_seconds": command.lifetime_seconds
+        });
+        if let Some(property_id) = command.key.property_identifier {
+            payload["property_id"] = Value::from(property_id);
+        }
+        if let Some(array_index) = command.key.array_index {
+            payload["array_index"] = Value::from(array_index);
+        }
+        match run_bacnet_point_worker_command(
+            supervisor, table, &installation_id, &project_id, &station_id,
+            &driver_instance_id, "cov_subscription", "cov_subscription_pending",
+            payload,
+            Some((u64::from(command.key.object_type), u64::from(command.key.object_instance))),
+        ) {
+            Ok(_) => {
+                dispatched += 1;
+                pending.push(PendingBacnetClientCovStatus {
+                    request_id: command.request_id,
+                    operation: operation.to_owned(),
+                    device_instance: u64::from(command.key.device_instance),
+                    deadline,
+                });
+            }
+            Err(error) => {
+                failed += 1;
+                let _ = runtime_client.fail_bacnet_client_cov(
+                    &driver_instance_id, command.request_id, error, session.epoch,
+                );
+            }
+        }
+    }
+
+    let mut remaining = Vec::with_capacity(pending.len());
+    for transaction in pending.drain(..) {
+        if transaction.deadline <= std::time::Instant::now() {
+            failed += 1;
+            let _ = runtime_client.fail_bacnet_client_cov(
+                &driver_instance_id, transaction.request_id,
+                "bacnet_cov_transaction_timeout", session.epoch,
+            );
+            continue;
+        }
+        match run_bacnet_point_worker_command(
+            supervisor, table, &installation_id, &project_id, &station_id,
+            &driver_instance_id, "cov_subscription_status",
+            "cov_subscription_status_result",
+            serde_json::json!({"request_id": u64::from(transaction.request_id)}),
+            None,
+        ) {
+            Ok(response) => {
+                let result = response.get("result");
+                let correlated = result
+                    .and_then(|value| value.get("request_id"))
+                    .and_then(Value::as_u64) == Some(u64::from(transaction.request_id));
+                if !correlated {
+                    failed += 1;
+                    let _ = runtime_client.fail_bacnet_client_cov(
+                        &driver_instance_id, transaction.request_id,
+                        "bacnet_cov_status_correlation_mismatch", session.epoch,
+                    );
+                    continue;
+                }
+                match result.and_then(|value| value.get("state")).and_then(Value::as_str) {
+                    Some("pending") => remaining.push(transaction),
+                    Some("acknowledged") => {
+                        let operation_matches = result
+                            .and_then(|value| value.get("operation"))
+                            .and_then(Value::as_str) == Some(transaction.operation.as_str());
+                        let device_matches = result
+                            .and_then(|value| value.get("device_instance"))
+                            .and_then(Value::as_u64) == Some(transaction.device_instance);
+                        if operation_matches && device_matches {
+                            if runtime_client.monotonic_now_ms().and_then(|now| {
+                                runtime_client.acknowledge_bacnet_client_cov(
+                                    &driver_instance_id, transaction.request_id, now, session.epoch,
+                                )
+                            }).is_err() {
+                                failed += 1;
+                                let _ = runtime_client.fail_bacnet_client_cov(
+                                    &driver_instance_id, transaction.request_id,
+                                    "bacnet_cov_ack_commit_failed", session.epoch,
+                                );
+                            }
+                        } else {
+                            failed += 1;
+                            let _ = runtime_client.fail_bacnet_client_cov(
+                                &driver_instance_id, transaction.request_id,
+                                "bacnet_cov_ack_identity_mismatch", session.epoch,
+                            );
+                        }
+                    }
+                    _ => {
+                        failed += 1;
+                        let reason = result
+                            .and_then(|value| value.get("code"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("bacnet_cov_worker_failed");
+                        let _ = runtime_client.fail_bacnet_client_cov(
+                            &driver_instance_id, transaction.request_id, reason, session.epoch,
+                        );
+                    }
+                }
+            }
+            Err(error) => {
+                failed += 1;
+                let _ = runtime_client.fail_bacnet_client_cov(
+                    &driver_instance_id, transaction.request_id, error, session.epoch,
+                );
+            }
+        }
+    }
+    *pending = remaining;
+    Ok((dispatched, failed))
+}
+
 pub(crate) fn replay_bacnet_client_cov_for_session(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
