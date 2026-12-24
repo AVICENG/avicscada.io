@@ -10830,6 +10830,34 @@ mod real_http_e2e {
             "fixture must exercise adaptive Learn page backoff"
         );
 
+        // Isolate the Worker path before exercising the HTTP wrapper. This
+        // keeps a BACnet APDU failure distinguishable from API/Host envelope
+        // or Station registry failures in the end-to-end assertion.
+        let direct_who_has_frame = client
+            .supervisor
+            .lock()
+            .unwrap()
+            .request_worker_command(
+                &worker_id,
+                "who_has",
+                json!({
+                    "object_identifier": { "object_type": 0, "object_instance": 1000 },
+                    "object_name": null,
+                    "low_device_instance": DEVICE_INSTANCE,
+                    "high_device_instance": DEVICE_INSTANCE,
+                    "response_window_ms": 1500
+                }),
+                Duration::from_secs(20),
+            )
+            .expect("direct BACnet Who-Has after HTTP Learn");
+        let direct_who_has = IpcEnvelope::parse(&direct_who_has_frame).unwrap();
+        assert_eq!(
+            direct_who_has.kind,
+            "who_has_result",
+            "C Worker Who-Has after Learn: {:?}",
+            direct_who_has.payload
+        );
+
         let who_has_response = app
             .clone()
             .layer(Extension(EngineeringPrincipal::new_scoped(
