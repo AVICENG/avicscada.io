@@ -425,7 +425,7 @@ async function withBacnetCommandLease(context,point,priority,writeOperation) {
   const grant=await postJson(base,{
     point_ids:[point.point_id],
     allowed_priorities:[priority],
-    duration_ms:15000
+    duration_ms:30000
   });
   const leaseId=grant.lease_id;
   if(typeof leaseId!=="string"||!leaseId) {
@@ -444,7 +444,7 @@ async function withBacnetCommandLease(context,point,priority,writeOperation) {
       if(!operationError) {
         throw new Error("BACnet command completed but Station lease revocation failed: "+revokeError.message);
       }
-      setStatus("BACnet lease revocation failed; lease remains bounded by its 15-second expiry: "+revokeError.message);
+      setStatus("BACnet lease revocation failed; lease remains bounded by its 30-second expiry: "+revokeError.message);
     }
   }
 }
