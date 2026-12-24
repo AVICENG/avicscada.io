@@ -5696,6 +5696,84 @@ mod tests {
         );
         assert_eq!(store.load_bacnet_server_write_audit("s").unwrap().len(), 3);
 
+        // Model a retry that committed item 1 earlier and now commits only
+        // item 2 under the next monotonic partial-prefix key.
+        let mut partial_one_candidate = store
+            .load_bacnet_server_projection("s")
+            .unwrap()
+            .expect("committed BACnet Server projection");
+        let partial_one_target = partial_one_candidate.export_table.get_mut(object).unwrap();
+        let partial_one_previous = partial_one_target.present_value.clone();
+        let partial_one_value = BacnetServerValue::Real(25.0);
+        let partial_one_outcome = partial_one_target
+            .write_present_value(partial_one_value.clone(), BacnetPriority(4))
+            .unwrap();
+        let mut partial_one_event = wpm_events[0].clone();
+        partial_one_event.priority = BacnetPriority(4);
+        partial_one_event.previous_value = partial_one_previous;
+        partial_one_event.requested_value = partial_one_value;
+        partial_one_event.resulting_value = partial_one_outcome.present_value;
+        partial_one_event.resulting_revision = partial_one_outcome.value_revision;
+        store
+            .commit_bacnet_server_write(
+                "rpc-wpm-partial-1",
+                2,
+                "s",
+                "engineer",
+                7,
+                "192.0.2.1:47808",
+                &partial_one_candidate,
+                std::slice::from_ref(&partial_one_event),
+            )
+            .unwrap();
+
+        let mut partial_two_candidate = store
+            .load_bacnet_server_projection("s")
+            .unwrap()
+            .expect("committed partial WPM prefix");
+        let partial_two_target = partial_two_candidate.export_table.get_mut(object).unwrap();
+        let partial_two_previous = partial_two_target.present_value.clone();
+        let partial_two_value = BacnetServerValue::Real(26.0);
+        let partial_two_outcome = partial_two_target
+            .write_present_value(partial_two_value.clone(), BacnetPriority(4))
+            .unwrap();
+        let mut partial_two_event = partial_one_event.clone();
+        partial_two_event.previous_value = partial_two_previous;
+        partial_two_event.requested_value = partial_two_value;
+        partial_two_event.resulting_value = partial_two_outcome.present_value;
+        partial_two_event.resulting_revision = partial_two_outcome.value_revision;
+        let partial_two_commit = store
+            .commit_bacnet_server_write(
+                "rpc-wpm-partial-2",
+                2,
+                "s",
+                "engineer",
+                7,
+                "192.0.2.1:47808",
+                &partial_two_candidate,
+                std::slice::from_ref(&partial_two_event),
+            )
+            .unwrap();
+        let partial_two_replay = store
+            .commit_bacnet_server_write(
+                "rpc-wpm-partial-2",
+                2,
+                "s",
+                "engineer",
+                7,
+                "192.0.2.1:47808",
+                &partial_two_candidate,
+                std::slice::from_ref(&partial_two_event),
+            )
+            .unwrap();
+        assert_eq!(partial_two_replay.transaction_id, partial_two_commit.transaction_id);
+        assert_eq!(store.load_bacnet_server_write_audit("s").unwrap().len(), 5);
+        assert_eq!(
+            store.load_bacnet_server_projection("s").unwrap().unwrap()
+                .export_table.get(object).unwrap().present_value,
+            BacnetServerValue::Real(26.0)
+        );
+
         let mut tampered = candidate.clone();
         tampered.object_name = "Unrelated mutation".into();
         assert!(store
