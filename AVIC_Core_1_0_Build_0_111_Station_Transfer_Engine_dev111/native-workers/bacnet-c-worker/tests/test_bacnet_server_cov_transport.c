@@ -119,6 +119,43 @@ static void test_routed_bacnet_ip_ack_matches_original_sadr_not_router_mac(void)
     assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
 }
 
+static void test_routed_ack_rejects_direct_mac_alias(void)
+{
+    BACNET_ADDRESS destination = { 0 };
+    BACNET_ADDRESS direct_alias = { 0 };
+    BACNET_ADDRESS routed_source = { 0 };
+    avic_bacnet_cov_transport_event_t event;
+
+    destination.net = 2001u;
+    destination.len = 1u;
+    destination.adr[0] = 42u;
+    destination.mac_len = 1u;
+    destination.mac[0] = 42u;
+
+    /* Same octet value is not enough: a direct MAC is not routed SADR. */
+    direct_alias.net = 2001u;
+    direct_alias.mac_len = 1u;
+    direct_alias.mac[0] = 42u;
+
+    routed_source.net = 2001u;
+    routed_source.len = 1u;
+    routed_source.adr[0] = 42u;
+    routed_source.mac_len = 1u;
+    routed_source.mac[0] = 9u; /* Previous-hop router. */
+
+    avic_bacnet_cov_transport_reset();
+    assert(avic_bacnet_cov_transport_test_track(&destination, 22u, 7006u));
+    avic_bacnet_cov_transport_simple_ack(&direct_alias, 22u);
+    assert(!avic_bacnet_cov_transport_take_event(&event));
+    assert(avic_bacnet_cov_transport_test_pending_count() == 1u);
+
+    avic_bacnet_cov_transport_simple_ack(&routed_source, 22u);
+    assert(avic_bacnet_cov_transport_take_event(&event));
+    assert(event.delivery_id == 7006u);
+    assert(event.result == AVIC_BACNET_COV_TRANSPORT_COMPLETE);
+    assert(avic_bacnet_cov_transport_test_pending_count() == 0u);
+}
+
 static void test_direct_peer_ack_matches_network_address_and_link_mac(void)
 {
     BACNET_ADDRESS mstp_destination = { 0 };
