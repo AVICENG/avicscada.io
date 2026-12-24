@@ -1496,6 +1496,7 @@ static void stop_stack(worker_t *w) {
     datalink_set_send_callback(NULL);
     active_cov_worker = NULL;
     active_network_worker = NULL;
+    active_receive_network = 0u;
     active_cov_source_valid = 0;
     for (unsigned i = 0; i < MAX_COV_CLIENT_TRANSACTIONS; ++i)
         cov_client_release(&cov_client_transactions[i]);
