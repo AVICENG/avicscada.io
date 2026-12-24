@@ -204,6 +204,9 @@ static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) 
         memcmp(a->mac, b->mac, a->mac_len) == 0;
 }
 
+static void who_has_i_have_handler(
+    uint8_t *service_request, uint16_t service_len, BACNET_ADDRESS *src);
+
 static void discovery_i_am_handler(uint8_t *service_request, uint16_t service_len,
                                    BACNET_ADDRESS *src) {
     uint32_t device_instance = 0;
