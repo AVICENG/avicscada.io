@@ -351,6 +351,7 @@ int main(void)
     test_ack_requires_exact_source_and_invoke_id();
     test_routed_mstp_ack_matches_original_sadr_not_router_mac();
     test_routed_bacnet_ip_ack_matches_original_sadr_not_router_mac();
+    test_routed_ack_rejects_direct_mac_alias();
     test_direct_peer_ack_matches_network_address_and_link_mac();
     test_failure_requires_exact_source_and_preserves_reason();
     test_error_reject_abort_and_timeout_reasons_are_preserved();
