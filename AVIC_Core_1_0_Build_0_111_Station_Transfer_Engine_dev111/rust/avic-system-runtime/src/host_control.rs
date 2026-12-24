@@ -10222,7 +10222,7 @@ impl HostControlRequest {
                                     );
                                     deps.audit_chain.append(AuditEvent {
                                         event_id,
-                                        occurred_at: format!("unix-seconds:{now}"),
+                                        occurred_at: format!("unix-seconds:{}", now.as_secs()),
                                         actor_id: principal_id.clone(),
                                         action: "bacnet.client_cov.subscription".to_owned(),
                                         resource_type: "bacnet_device_manager".to_owned(),
