@@ -512,9 +512,8 @@ static avic_bacnet_network_result forward_one(
     size_t total_length;
 
     if (decrement_hop_count != 0) {
-        /* Niagara decrements routed traffic and drops it when the resulting
-         * hop count reaches zero. Directly connected forwarding is not routed
-         * through another router and therefore preserves the hop count. */
+        /* A received zero hop count is exhausted. A value of one is
+         * forwarded as zero; the next router will then discard it. */
         if (received_npdu_data->hop_count == 0u)
             return AVIC_BACNET_NETWORK_HOP_LIMIT;
         outgoing_data.hop_count =
@@ -636,6 +635,11 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                 NETWORK_MESSAGE_WHAT_IS_NETWORK_NUMBER) {
             if (payload_length != 0u)
                 return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            /* These number-management messages are link-local and shall
+             * never carry routed SNET/SADR or DNET/DADR fields. */
+            if (destination.net != 0u || destination.len != 0u ||
+                decoded_source.net != 0u || decoded_source.len != 0u)
+                return AVIC_BACNET_NETWORK_OK;
             return reply_network_number_is(layer, ingress_network, source);
         }
         if (npdu_data.network_message_type ==
@@ -647,6 +651,9 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                     npdu[apdu_offset + 1u]) == BACNET_BROADCAST_NETWORK ||
                 npdu[apdu_offset + 2u] > 1u)
                 return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            if (destination.net != 0u || destination.len != 0u ||
+                decoded_source.net != 0u || decoded_source.len != 0u)
+                return AVIC_BACNET_NETWORK_OK;
             /* Niagara records a warning when the advertised network number
              * differs from the ingress port; it does not learn from this msg. */
             return AVIC_BACNET_NETWORK_OK;
