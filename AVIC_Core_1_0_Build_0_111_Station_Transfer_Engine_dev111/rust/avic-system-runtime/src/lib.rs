@@ -4517,6 +4517,55 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn supervisor_retains_and_releases_all_serial_leases_as_one_worker_set() {
+        use std::os::fd::FromRawFd;
+
+        fn pty_endpoint() -> (File, String) {
+            let fd = unsafe {
+                libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC)
+            };
+            assert!(fd >= 0, "posix_openpt failed: {}", io::Error::last_os_error());
+            let master = unsafe { File::from_raw_fd(fd) };
+            assert_eq!(unsafe { libc::grantpt(fd) }, 0);
+            assert_eq!(unsafe { libc::unlockpt(fd) }, 0);
+            let name = unsafe { libc::ptsname(fd) };
+            assert!(!name.is_null());
+            let endpoint = unsafe { std::ffi::CStr::from_ptr(name) }
+                .to_str().unwrap().to_owned();
+            (master, endpoint)
+        }
+
+        let (_master_a, endpoint_a) = pty_endpoint();
+        let (_master_b, endpoint_b) = pty_endpoint();
+        let endpoints = vec![endpoint_a.clone(), endpoint_b.clone()];
+        let mut supervisor = WorkerSupervisor::new();
+        let spec = fixture_spec("multi-port-lease-owner", true);
+        supervisor.start_with_serial_endpoints(spec, &endpoints).unwrap();
+        assert_eq!(
+            supervisor.workers["multi-port-lease-owner"].serial_leases.len(),
+            2,
+            "both port leases must remain owned by the same ManagedWorker"
+        );
+        supervisor.stop("multi-port-lease-owner").unwrap();
+        assert!(
+            supervisor.workers["multi-port-lease-owner"].serial_leases.is_empty(),
+            "leases may be released only after process reap and I/O cleanup"
+        );
+
+        let mut duplicate_supervisor = WorkerSupervisor::new();
+        let duplicate_spec = fixture_spec("duplicate-multi-port-lease", true);
+        assert!(matches!(
+            duplicate_supervisor.start_with_serial_endpoints(
+                duplicate_spec,
+                &[endpoint_a.clone(), endpoint_a]
+            ),
+            Err(SupervisorError::Ipc(_))
+        ));
+        assert_eq!(duplicate_supervisor.worker_count(), 0);
+    }
+
     #[test]
     fn rejects_duplicate_and_unsafe_worker_specs() {
         let mut supervisor = WorkerSupervisor::new();
