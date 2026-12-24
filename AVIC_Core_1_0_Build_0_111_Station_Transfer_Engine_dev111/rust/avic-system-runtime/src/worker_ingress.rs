@@ -1381,8 +1381,8 @@ mod tests {
         // The queue waited until 101 ms, but the accepted sample was received
         // at 100 ms. Publication must preserve the original receive time.
         assert_eq!(
-            runtime.point_receive_monotonic_ns.get("ahu.supply_temp"),
-            Some(&100_000_000)
+            runtime.point_receive_monotonic_ns("ahu.supply_temp"),
+            Some(100_000_000)
         );
 
         let wrong_generation = vec![WorkerPoint {
