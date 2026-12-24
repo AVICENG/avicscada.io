@@ -4368,7 +4368,7 @@ fn run_bacnet_point_write_command_once(
             let expected_previous = previous.clone();
             deps.runtime_client
                 .transfer_command_owner(
-                    expected_new,
+                    expected_new.clone(),
                     previous,
                     now_ns,
                     Box::new(move |old, restored| {
