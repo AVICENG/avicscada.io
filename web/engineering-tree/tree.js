@@ -2137,7 +2137,10 @@ function addBacnetManagerDetails(node,host) {
     });
     host.append(note,button);
     addBacnetWhoHasForm(node,host,note);
-    addBacnetChangeDeviceIdForm(node,host,note);
+    const changeIdGate=document.createElement("p");
+    changeIdGate.className="notice";
+    changeIdGate.textContent="Change Device ID пока недоступен: по Niagara job сначала проверяет I-Am коллизии для всего пакета, затем выполняет удалённый WriteProperty Object_Identifier и readback, и только после подтверждения меняет Station identity. В текущем C Worker этот полный job lifecycle ещё не закрыт; UI не должен предлагать незавершённую команду.";
+    host.append(changeIdGate);
   } else if(node.node_id.endsWith("/manager/bacnet-point")) {
     note.textContent="Point Manager использует Rust Host Control → BACnet C Worker. Learn показывает Object_List, Object_Name и свойства Niagara; Discover выбранной точки использует RPM ALL с metadata fallback.";
     const button=document.createElement("button"); button.type="button";
