@@ -312,6 +312,7 @@ impl HostInstanceTable {
                 | (HostInstanceState::Prepared, HostInstanceState::Stopped)
                 | (HostInstanceState::Active, HostInstanceState::Stopped)
                 | (HostInstanceState::Stopped, HostInstanceState::Active)
+                | (HostInstanceState::Stopped, HostInstanceState::Active)
                 | (HostInstanceState::Prepared, HostInstanceState::Quarantined)
                 | (HostInstanceState::Active, HostInstanceState::Quarantined)
                 | (HostInstanceState::Quarantined, HostInstanceState::Stopped)
