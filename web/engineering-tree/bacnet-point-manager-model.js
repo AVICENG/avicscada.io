@@ -53,10 +53,6 @@ export function bacnetPointManagerWithPriorityArrayProbe(point, probe) {
     return { ...point, priority_array_checked: true,
       priority_array_supported: false, priority_array_state: "absent" };
   }
-  if (probe.supported === true) {
-    return { ...point, priority_array_checked: true,
-      priority_array_supported: true, priority_array_state: "present" };
-  }
   return { ...point, priority_array_checked: false,
     priority_array_supported: false, priority_array_state: "unknown" };
 }
@@ -84,9 +80,10 @@ export function bacnetPointManagerRow(point, sample) {
   const priorityArrayManagedOutput = [1, 4, 14].includes(objectType);
   const priorityArrayCheckedValue = [2, 5, 19].includes(objectType)
     && point?.priority_array_checked === true
-    && (point?.priority_array_state === "present"
-      || point?.priority_array_state === "absent"
-      || point?.priority_array_supported === true);
+    && ((point?.priority_array_state === "present"
+        && point?.priority_array_supported === true)
+      || (point?.priority_array_state === "absent"
+        && point?.priority_array_supported === false));
   // Keep the command surface fail-closed: only BACnet output objects with
   // intrinsic Priority_Array semantics, or value objects with a completed
   // live Priority_Array check, may be presented as writable.
