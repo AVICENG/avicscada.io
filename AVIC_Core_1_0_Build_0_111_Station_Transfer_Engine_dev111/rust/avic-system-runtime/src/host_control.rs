@@ -2215,6 +2215,7 @@ pub enum HostControlOperation {
         project_id: String,
         station_id: String,
         driver_instance_id: String,
+        session_token: String,
         probe: Value,
     },
     LearnBacnetPoints {
@@ -3314,6 +3315,100 @@ fn bacnet_lease_revoke_audit_callback(
             details: serde_json::json!({"station_id":station_id,"point_id":point_id,"lease_id":revoked_id}),
         }).map(|_| ()).map_err(|_| ())
     })
+}
+
+fn run_bacnet_time_synchronize(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    session_token: &str,
+    probe: Value,
+) -> Result<Value, &'static str> {
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "operator_session_clock_unavailable")?
+        .as_secs();
+    let principal_id = deps
+        .operator_identity_store
+        .validate_session_read_only(session_token, now_unix)
+        .map_err(|_| "operator_session_validation_failed")?
+        .ok_or("operator_session_invalid_or_expired")?;
+    let principal = deps
+        .operator_identity_store
+        .principal_for_user(&principal_id)
+        .map_err(|_| "operator_identity_unavailable")?;
+    principal
+        .require(
+            "bacnet.time_sync",
+            Scope::Station,
+            Some(installation_id),
+            Some(project_id),
+            Some(station_id),
+        )
+        .map_err(|_| "operator_bacnet_time_sync_scope_denied")?;
+
+    let mode = probe.get("mode").and_then(Value::as_str)
+        .ok_or("bacnet_time_sync_mode_missing")?;
+    let scope = probe.get("scope").and_then(Value::as_str)
+        .ok_or("bacnet_time_sync_scope_missing")?;
+    let audit_event = |phase: &str, outcome: &str| -> Result<(), &'static str> {
+        let seed = format!("{request_id}:bacnet-time-sync:{phase}:{principal_id}");
+        let digest = Sha256::digest(seed.as_bytes());
+        let event_id = format!(
+            "bacnet-time-sync-{}",
+            digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+        );
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "audit_clock_unavailable")?
+            .as_secs();
+        deps.audit_chain.append(AuditEvent {
+            event_id,
+            occurred_at: format!("unix-seconds:{now}"),
+            actor_id: principal_id.clone(),
+            action: "bacnet.device.time_synchronize".to_owned(),
+            resource_type: "bacnet_device_manager".to_owned(),
+            resource_id: driver_instance_id.to_owned(),
+            outcome: outcome.to_owned(),
+            details: serde_json::json!({
+                "station_id": station_id,
+                "driver_instance_id": driver_instance_id,
+                "mode": mode,
+                "scope": scope,
+                "phase": phase,
+                "request_id": request_id,
+            }),
+        }).map(|_| ()).map_err(|_| "audit_append_failed")
+    };
+
+    audit_event("requested", "requested")?;
+    let result = run_bacnet_point_worker_command(
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        "time_synchronize",
+        "time_synchronized",
+        probe,
+        None,
+    );
+    match result {
+        Ok(value) => {
+            audit_event("completed", "sent")?;
+            Ok(value)
+        }
+        Err(error) => {
+            audit_event("failed", error)?;
+            Err(error)
+        }
+    }
 }
 
 fn authenticate_bacnet_lease_operator(
@@ -6655,12 +6750,13 @@ impl HostControlRequest {
 
             "time_synchronize_bacnet_device"
                 if version == HOST_CONTROL_MUTATION_VERSION
-                    && payload.len() == 5
+                    && payload.len() == 6
                     && [
                         "installation_id",
                         "project_id",
                         "station_id",
                         "driver_instance_id",
+                        "session_token",
                         "probe",
                     ]
                     .iter()
@@ -6678,6 +6774,12 @@ impl HostControlRequest {
                         .map(str::to_owned)
                         .ok_or(HostControlError::InvalidPayload)
                 };
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
                 let probe = payload
                     .get("probe")
                     .filter(|value| value.is_object())
@@ -6689,6 +6791,7 @@ impl HostControlRequest {
                     project_id: identifier("project_id")?,
                     station_id: identifier("station_id")?,
                     driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
                     probe,
                 }
             }
@@ -9050,6 +9153,7 @@ mod tests {
                 "project_id": "project-1",
                 "station_id": "station-1",
                 "driver_instance_id": "bacnet-main",
+                "session_token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
                 "probe": { "mode": "utc", "scope": "global_broadcast" }
             }
         });
@@ -9408,15 +9512,18 @@ impl HostControlRequest {
                 }
             }
             HostControlOperation::TimeSynchronizeBacnetDevice {
-                installation_id, project_id, station_id, driver_instance_id, probe,
+                installation_id, project_id, station_id, driver_instance_id,
+                session_token, probe,
             } => {
                 if version != HOST_CONTROL_MUTATION_VERSION {
                     Err("unsupported_version")
-                } else if let Some((table, _)) = instance_state.as_ref() {
-                    run_bacnet_point_worker_command(
-                        supervisor, table, &installation_id, &project_id,
-                        &station_id, &driver_instance_id, "time_synchronize",
-                        "time_synchronized", probe, None,
+                } else if let (Some((table, _)), Some(deps)) =
+                    (instance_state.as_ref(), provisioning_deps)
+                {
+                    run_bacnet_time_synchronize(
+                        supervisor, table, deps, &request_id, &installation_id,
+                        &project_id, &station_id, &driver_instance_id,
+                        &session_token, probe,
                     )
                 } else {
                     Err("durable_instance_state_unavailable")
