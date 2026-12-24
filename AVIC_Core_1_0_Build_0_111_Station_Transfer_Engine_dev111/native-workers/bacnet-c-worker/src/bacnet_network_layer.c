@@ -764,13 +764,18 @@ int avic_bacnet_network_layer_send(
     unsigned sent = 0u;
     if (layer == NULL || npdu_data == NULL ||
         (apdu_length != 0u && apdu == NULL) ||
+        (destination != NULL &&
+            (destination->mac_len > MAX_MAC_LEN ||
+             destination->len > MAX_MAC_LEN)) ||
         apdu_length > sizeof(packet) - 16u)
         return 0;
     memset(&local_destination, 0, sizeof(local_destination));
     memset(&link_destination, 0, sizeof(link_destination));
 
     if (destination == NULL ||
-        (destination->net == 0u && destination->mac_len == 0u)) {
+        (destination->net == 0u && destination->mac_len == 0u) ||
+        (destination->net == BACNET_BROADCAST_NETWORK &&
+            destination->len == 0u)) {
         header_length = npdu_encode_pdu(packet, NULL, NULL, npdu_data);
         if (header_length <= 0 ||
             (unsigned)header_length + apdu_length > sizeof(packet))
