@@ -225,12 +225,27 @@ static void purge_expired_pending(
         if (layer->now_ms >= pending->queued_at_ms &&
             layer->now_ms - pending->queued_at_ms >=
                 AVIC_BACNET_NETWORK_LAYER_PENDING_LIFETIME_MS) {
+            avic_bacnet_network_route *route =
+                find_route(layer, pending->destination_network);
+            avic_bacnet_network_layer_port *egress = route != NULL ?
+                find_port(layer, route->egress_network) : NULL;
+            if (egress != NULL &&
+                egress->send(egress->context, &route->next_hop,
+                    pending->npdu, pending->npdu_length)) {
+                layer->pending[index] =
+                    layer->pending[layer->pending_count - 1u];
+                memset(&layer->pending[layer->pending_count - 1u], 0,
+                    sizeof(layer->pending[layer->pending_count - 1u]));
+                --layer->pending_count;
+                continue;
+            }
             if (pending->retry_count <
                 AVIC_BACNET_NETWORK_LAYER_MAX_PENDING_RETRIES) {
                 ++pending->retry_count;
                 pending->queued_at_ms = layer->now_ms;
-                (void)request_router_for_network(
-                    layer, pending->destination_network);
+                if (route == NULL)
+                    (void)request_router_for_network(
+                        layer, pending->destination_network);
                 ++index;
             } else {
                 layer->pending[index] =
