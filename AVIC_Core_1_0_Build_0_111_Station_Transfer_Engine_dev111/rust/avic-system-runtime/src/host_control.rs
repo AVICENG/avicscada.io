@@ -13253,7 +13253,7 @@ pub(crate) mod provisioning_fault_injection_tests {
     #[test]
     fn signed_rtu_serial_settings_override_only_absent_worker_fields() {
         let serial = serde_json::json!({
-            "endpoint": "/dev/ttyUSB0", "baud_rate": 9600, "parity": "E",
+            "endpoint": "/dev/ttyUSB0", "baud_rate": 9600, "parity": "N",
             "data_bits": 8, "stop_bits": 1, "rts_mode": "none", "timeout": 2.0
         });
         let mut worker = serde_json::json!({"protocol":"modbus-rtu"})
@@ -15250,14 +15250,14 @@ mod bacnet_mstp_serial_manifest_tests {
         let serial = serde_json::json!({
             "ports": [
                 {
-                    "endpoint": "/dev/ttyS4", "baud_rate": 38400,
+                    "endpoint": "/dev/ttyS4", "network_number": 100, "baud_rate": 38400,
                     "node_role": "master", "station_mac": 5,
                     "max_master": 127, "max_info_frames": 1,
                     "data_bits": 8, "stop_bits": 1, "parity": "N",
                     "direction_control": "kernel_rs485"
                 },
                 {
-                    "endpoint": "/dev/ttyS5", "baud_rate": 76800,
+                    "endpoint": "/dev/ttyS5", "network_number": 101, "baud_rate": 76800,
                     "node_role": "master", "station_mac": 6,
                     "max_master": 127, "max_info_frames": 2,
                     "data_bits": 8, "stop_bits": 1, "parity": "E",
@@ -15282,7 +15282,7 @@ mod bacnet_mstp_serial_manifest_tests {
     #[test]
     fn signed_niagara_mstp_port_array_rejects_duplicate_or_excessive_endpoints() {
         let port = serde_json::json!({
-            "endpoint": "/dev/ttyS4", "baud_rate": 38400,
+            "endpoint": "/dev/ttyS4", "network_number": 100, "baud_rate": 38400,
             "node_role": "master", "station_mac": 5,
             "max_master": 127, "max_info_frames": 1,
             "data_bits": 8, "stop_bits": 1, "parity": "N",
@@ -15307,6 +15307,7 @@ mod bacnet_mstp_serial_manifest_tests {
             .map(|index| {
                 serde_json::json!({
                     "endpoint": format!("/dev/ttyS{index}"),
+                    "network_number": 100 + index,
                     "baud_rate": 38400,
                     "node_role": "master",
                     "station_mac": index,
