@@ -268,6 +268,10 @@ int avic_bacnet_cov_transport_test_track_owned(
     }
     uint8_t allocated = tsm_next_free_invokeID();
     if (allocated == 0u) return 0;
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    const uint8_t test_apdu[] = { 0x00u, 0x00u };
+    tsm_set_confirmed_unsegmented_transaction(
+        allocated, destination, &npdu_data, test_apdu, sizeof(test_apdu));
     for (size_t i = 0; i < COV_TRANSPORT_MAX_TRACKED; ++i) {
         if (!pending[i].active) {
             pending[i].active = 1;
