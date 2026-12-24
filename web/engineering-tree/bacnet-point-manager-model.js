@@ -38,12 +38,24 @@ export function bacnetPointManagerWithPriorityArrayProbe(point, probe) {
       || typeof probe.supported !== "boolean") {
     return point;
   }
-  // The current Worker contract reports only a successful-read boolean.
-  // A positive probe proves the array exists; a negative probe may be an
-  // access/transport failure and must never be treated as proof of absence.
-  return probe.supported
-    ? { ...point, priority_array_checked: true, priority_array_supported: true }
-    : { ...point, priority_array_checked: false, priority_array_supported: false };
+  // Worker state is authoritative only for a successful read (present) or
+  // BACnet PROPERTY/UNKNOWN_PROPERTY Error (absent). Legacy false-only
+  // responses and all unknown/error outcomes remain non-commandable.
+  const state = probe.state;
+  if (state === "present") {
+    return { ...point, priority_array_checked: true,
+      priority_array_supported: true, priority_array_state: "present" };
+  }
+  if (state === "absent") {
+    return { ...point, priority_array_checked: true,
+      priority_array_supported: false, priority_array_state: "absent" };
+  }
+  if (probe.supported === true) {
+    return { ...point, priority_array_checked: true,
+      priority_array_supported: true, priority_array_state: "present" };
+  }
+  return { ...point, priority_array_checked: false,
+    priority_array_supported: false, priority_array_state: "unknown" };
 }
 
 function displayValue(value) {
@@ -69,7 +81,9 @@ export function bacnetPointManagerRow(point, sample) {
   const priorityArrayManagedOutput = [1, 4, 14].includes(objectType);
   const priorityArrayCheckedValue = [2, 5, 19].includes(objectType)
     && point?.priority_array_checked === true
-    && point?.priority_array_supported === true;
+    && (point?.priority_array_state === "present"
+      || point?.priority_array_state === "absent"
+      || point?.priority_array_supported === true);
   // Keep the command surface fail-closed: only BACnet output objects with
   // intrinsic Priority_Array semantics, or value objects with a completed
   // live Priority_Array check, may be presented as writable.
@@ -77,7 +91,9 @@ export function bacnetPointManagerRow(point, sample) {
     : priorityArrayManagedOutput ? "Writable · Priority Array managed"
     : [2, 5, 19].includes(objectType)
       ? !priorityArrayCheckedValue ? "readonly"
-        : "Writable · Priority Array managed"
+        : point?.priority_array_state === "absent"
+          ? "Writable · Priority Array absent"
+          : "Writable · Priority Array managed"
       : "readonly";
 
   return {
