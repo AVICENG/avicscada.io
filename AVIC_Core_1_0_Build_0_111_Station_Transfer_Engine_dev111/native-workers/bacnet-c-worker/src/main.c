@@ -5455,31 +5455,20 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
         unsigned abort_reason = 0u, reject_reason = 0u;
         if (!change_device_id_write(entries[i], target_ids[i], 5000u,
                 &error_class, &error_code, &abort_reason, &reject_reason)) {
-            json_decref(changed);
-            *kind = "change_device_ids_error";
-            if (error_class || error_code)
-                return json_pack("{s:s,s:s,s:i,s:i,s:I}",
-                    "code", "BACNET_ERROR",
-                    "message", "Remote device rejected Object_Identifier WriteProperty",
-                    "error_class", (int)error_class,
-                    "error_code", (int)error_code,
-                    "completed_count", (json_int_t)i);
-            if (abort_reason)
-                return json_pack("{s:s,s:s,s:i,s:I}",
-                    "code", "BACNET_ABORT",
-                    "message", "Remote device aborted Object_Identifier WriteProperty",
-                    "abort_reason", (int)abort_reason,
-                    "completed_count", (json_int_t)i);
-            if (reject_reason)
-                return json_pack("{s:s,s:s,s:i,s:I}",
-                    "code", "BACNET_REJECT",
-                    "message", "Remote device rejected Object_Identifier WriteProperty APDU",
-                    "reject_reason", (int)reject_reason,
-                    "completed_count", (json_int_t)i);
-            return json_pack("{s:s,s:s,s:I}",
-                "code", "CHANGE_DEVICE_ID_WRITE_FAILED",
-                "message", "Object_Identifier WriteProperty did not receive a valid SimpleACK",
-                "completed_count", (json_int_t)i);
+            *kind = "change_device_ids_result";
+            const char *failure_code = error_class || error_code ? "BACNET_ERROR" :
+                abort_reason ? "BACNET_ABORT" :
+                reject_reason ? "BACNET_REJECT" : "CHANGE_DEVICE_ID_WRITE_FAILED";
+            return json_pack("{s:o,s:b,s:I,s:b,s:s,s:i,s:i,s:i}",
+                "changed", changed,
+                "all_writes_acknowledged", 0,
+                "failed_index", (json_int_t)i,
+                "reconciliation_required", 1,
+                "failure_code", failure_code,
+                "error_class", (int)error_class,
+                "error_code", (int)error_code,
+                "abort_or_reject_reason",
+                    (int)(abort_reason ? abort_reason : reject_reason));
         }
         json_t *identifier = read_object_property(
             entries[i], OBJECT_DEVICE, target_ids[i],
@@ -5500,23 +5489,25 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
             (uint32_t)json_integer_value(identifier_instance) == target_ids[i];
         if (identifier) json_decref(identifier);
         if (!readback_matches) {
-            json_decref(changed);
-            *kind = "change_device_ids_error";
-            return json_pack("{s:s,s:s,s:I}",
-                "code", "DEVICE_INSTANCE_READBACK_MISMATCH",
-                "message", "WriteProperty was acknowledged but the remote Device Object_Identifier did not verify",
-                "completed_count", (json_int_t)i);
+            *kind = "change_device_ids_result";
+            return json_pack("{s:o,s:b,s:I,s:b,s:s}",
+                "changed", changed,
+                "all_writes_acknowledged", 0,
+                "failed_index", (json_int_t)i,
+                "reconciliation_required", 1,
+                "failure_code", "DEVICE_INSTANCE_READBACK_MISMATCH");
         }
         uint32_t old_instance = entries[i]->device_instance;
         if (w && w->telemetry &&
             avic_bacnet_telemetry_remap_device_instance(
                 w->telemetry, old_instance, target_ids[i]) < 0) {
-            json_decref(changed);
-            *kind = "change_device_ids_error";
-            return json_pack("{s:s,s:s,s:I}",
-                "code", "TELEMETRY_BINDING_REMAP_CONFLICT",
-                "message", "Remote Device ID changed but the signed telemetry binding could not be remapped safely",
-                "completed_count", (json_int_t)i);
+            *kind = "change_device_ids_result";
+            return json_pack("{s:o,s:b,s:I,s:b,s:s}",
+                "changed", changed,
+                "all_writes_acknowledged", 0,
+                "failed_index", (json_int_t)i,
+                "reconciliation_required", 1,
+                "failure_code", "TELEMETRY_BINDING_REMAP_CONFLICT");
         }
         address_remove_device(old_instance);
         entries[i]->device_instance = target_ids[i];
