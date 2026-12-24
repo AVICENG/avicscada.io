@@ -126,6 +126,16 @@ static void test_object_subscription_accepts_present_value_and_status_flags_only
 static void test_registry_capacity_and_worker_reset(void)
 {
     const BACNET_ADDRESS source = test_address(0x05u);
+    assert(avic_bacnet_cov_client_apply(
+        &source, 4194303u, 1u, OBJECT_ANALOG_INPUT, 4u,
+        0, 0u, BACNET_ARRAY_ALL, 0) == 0);
+    BACNET_PROPERTY_VALUE value;
+    memset(&value, 0, sizeof(value));
+    value.propertyIdentifier = PROP_PRESENT_VALUE;
+    value.propertyArrayIndex = BACNET_ARRAY_ALL;
+    BACNET_COV_DATA reserved_device = test_notification(&value, 1u);
+    reserved_device.initiatingDeviceIdentifier = 4194303u;
+    assert(avic_bacnet_cov_client_notification_matches(&source, &reserved_device) == 0);
     for (uint32_t i = 0; i < AVIC_BACNET_COV_CLIENT_CAPACITY; ++i) {
         assert(avic_bacnet_cov_client_apply(
             &source, 1001u, i, OBJECT_ANALOG_INPUT, 4u,
