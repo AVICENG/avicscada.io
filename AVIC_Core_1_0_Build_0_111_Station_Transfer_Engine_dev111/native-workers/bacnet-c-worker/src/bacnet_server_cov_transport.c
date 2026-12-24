@@ -42,14 +42,10 @@ static int same_address(const BACNET_ADDRESS *left, const BACNET_ADDRESS *right)
         return left->len == right->len
             && memcmp(left->adr, right->adr, left->len) == 0;
     }
-    if (left->len != 0u) {
-        return left->len == right->mac_len
-            && memcmp(left->adr, right->mac, left->len) == 0;
-    }
-    if (right->len != 0u) {
-        return right->len == left->mac_len
-            && memcmp(right->adr, left->mac, right->len) == 0;
-    }
+    /* Never equate a routed network address with a direct link-layer MAC.
+     * If only one side carries SNET/SADR, the peer identity is ambiguous and
+     * the ACK must not settle this delivery. */
+    if ((left->len == 0u) != (right->len == 0u)) return 0;
     return left->mac_len == right->mac_len
         && memcmp(left->mac, right->mac, left->mac_len) == 0;
 }
