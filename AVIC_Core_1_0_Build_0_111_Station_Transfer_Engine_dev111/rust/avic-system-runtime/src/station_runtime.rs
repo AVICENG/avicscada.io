@@ -31,6 +31,7 @@ use self::bacnet_priority_store::BacnetPriorityJournalStore;
 use self::point_publication_store::{PointPublicationJournalStore, PointPublicationWalPayload};
 use crate::bacnet_client_cov::{
     CovCommand, CovDesiredSubscription, CovError, CovKey, CovOperation, CovRegistry, CovSnapshot,
+    CovState,
 };
 use crate::bacnet_priority::{
     BacnetPriorityOwnership, BacnetPriorityWriteValue, PrioritySlotObservation, PriorityTransition,
@@ -80,7 +81,7 @@ use avic_engineering_core::bacnet_server_history::{
 use avic_engineering_core::bacnet_server_resources::{
     BacnetHistoryExportTable, BacnetTrendLogKind,
 };
-use avic_engineering_core::station_model::{BacnetProxyExt, DriverManifest, Station};
+use avic_engineering_core::station_model::{BacnetProxyExt, DriverManifest, PointOwner, Station};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -411,6 +412,26 @@ fn build_bacnet_network_port_dispatch_index(
     Ok(index)
 }
 
+
+/// Remove only points whose canonical Station BACnet ProxyExt has one unique,
+/// ACK-confirmed client COV binding. This operates on the scheduler's returned
+/// copy, so a later COV failure can resume the original PollList without rebuild.
+fn filter_acknowledged_cov_points(
+    mut list: NiagaraPollList,
+    active_cov_point_ids: &std::collections::BTreeSet<String>,
+) -> Option<NiagaraPollList> {
+    list.entries
+        .retain(|entry| !active_cov_point_ids.contains(&entry.point_id));
+    if list.entries.is_empty() {
+        return None;
+    }
+    list.estimated_data_size = list
+        .entries
+        .iter()
+        .fold(0_u32, |size, entry| size.saturating_add(entry.estimated_data_size));
+    Some(list)
+}
+
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
 /// Mutation requires &mut self; readers obtain consistent cloned snapshots.
 #[derive(Debug)]
@@ -457,6 +478,9 @@ pub struct StationRuntime {
     fbd_scheduler: Option<FbdScanScheduler>,
     /// Niagara-compatible BACnet PollList queues; the Station Runtime is the single owner.
     bacnet_poll_scheduler: NiagaraPollScheduler,
+    /// Points with an ACK-confirmed client COV subscription are omitted from cyclic PollLists.
+    /// DIBS pollNow remains an explicit forced poll. Any COV failure/restart restores polling.
+    bacnet_cov_poll_suppressed_points: std::collections::BTreeSet<String>,
     /// Per-device RPM negotiation state; Reject 9/1 is isolated to that BACnet Device.
     bacnet_rpm_capabilities: BTreeMap<(u16, u32), NiagaraRpmCapability>,
     /// Station-owned execution gate mirrored from the durable Niagara DeviceHandler state.
@@ -549,6 +573,7 @@ impl StationRuntime {
             fbd_engine: None,
             fbd_scheduler: None,
             bacnet_poll_scheduler: NiagaraPollScheduler::default(),
+            bacnet_cov_poll_suppressed_points: std::collections::BTreeSet::new(),
             bacnet_rpm_capabilities: BTreeMap::new(),
             bacnet_device_communication: BacnetDeviceCommunicationState::Enabled,
             bacnet_history: BacnetHistoryRuntimeTable::default(),
@@ -802,6 +827,47 @@ impl StationRuntime {
             .map(|result| Some((decision.skipped_periods, result)))
     }
 
+
+    /// Rebuild polling suppression from canonical Station Points and
+    /// ACK-confirmed COV snapshots. Matching is deliberately one-to-one:
+    /// ambiguous duplicate ProxyExts remain polled rather than losing fallback.
+    fn refresh_bacnet_cov_poll_suppression(&mut self) {
+        self.bacnet_cov_poll_suppressed_points.clear();
+        let Some(station) = self.station_model.as_ref() else {
+            return;
+        };
+        let active: Vec<_> = self
+            .bacnet_client_cov
+            .snapshots()
+            .into_iter()
+            .filter(|snapshot| {
+                matches!(snapshot.state, CovState::Active | CovState::PendingRenew)
+                    && snapshot.key.property_identifier.is_some()
+            })
+            .collect();
+        for snapshot in active {
+            let mut matches = station.points.iter().filter(|point| {
+                let PointOwner::Physical { driver_id, .. } = &point.owner else {
+                    return false;
+                };
+                let Some(proxy) = point.bacnet_proxy.as_ref() else {
+                    return false;
+                };
+                driver_id == &snapshot.key.driver_instance_id
+                    && proxy.device_instance == snapshot.key.device_instance
+                    && proxy.object_type == u32::from(snapshot.key.object_type)
+                    && proxy.object_instance == snapshot.key.object_instance
+                    && Some(proxy.property_id) == snapshot.key.property_identifier
+                    && proxy.array_index == snapshot.key.array_index
+            });
+            if let Some(point) = matches.next() {
+                if matches.next().is_none() {
+                    self.bacnet_cov_poll_suppressed_points.insert(point.id.clone());
+                }
+            }
+        }
+    }
+
     /// Apply the durable DeviceHandler communication state to Station acquisition.
     /// The DeviceHandler dispatcher calls this only after its state + audit commit.
     pub fn set_bacnet_device_communication_state(&mut self, state: BacnetDeviceCommunicationState) {
@@ -870,18 +936,24 @@ impl StationRuntime {
         }
         let mut due = Vec::new();
         // Niagara BBacnetMultiPoll defaults maxDibsPolls to five per pass.
+        // DIBS is an explicit pollNow request and is never suppressed by COV.
         for _ in 0..5 {
             let Some(list) = self.bacnet_poll_scheduler.pop_dibs() else {
                 break;
             };
             due.push((None, list));
         }
-        due.extend(
-            self.bacnet_poll_scheduler
-                .poll_due(now_monotonic_ms)
-                .into_iter()
-                .map(|(frequency, list)| (Some(frequency), list)),
-        );
+        // Periodic PollLists exclude only uniquely-bound points whose initial
+        // SubscribeCOV SimpleACK has been admitted by the Station owner.
+        // Empty lists are discarded; a failed/expired/restarted COV immediately
+        // returns its point to the ordinary Fast/Normal/Slow scheduler.
+        for (frequency, list) in self.bacnet_poll_scheduler.poll_due(now_monotonic_ms) {
+            if let Some(filtered) =
+                filter_acknowledged_cov_points(list, &self.bacnet_cov_poll_suppressed_points)
+            {
+                due.push((Some(frequency), filtered));
+            }
+        }
         Ok(due)
     }
 
@@ -1593,6 +1665,7 @@ impl StationRuntime {
             self.bacnet_client_cov = previous;
             return Err(error);
         }
+        self.refresh_bacnet_cov_poll_suppression();
         Ok(())
     }
 
@@ -1612,6 +1685,7 @@ impl StationRuntime {
             self.bacnet_client_cov = previous;
             return Err(error);
         }
+        self.refresh_bacnet_cov_poll_suppression();
         Ok(())
     }
 
@@ -1631,6 +1705,7 @@ impl StationRuntime {
             self.bacnet_client_cov = previous;
             return Err(error);
         }
+        self.refresh_bacnet_cov_poll_suppression();
         Ok(commands)
     }
 
@@ -1657,6 +1732,7 @@ impl StationRuntime {
             self.bacnet_client_cov = previous;
             return Vec::new();
         }
+        self.refresh_bacnet_cov_poll_suppression();
         commands
     }
 
@@ -6878,5 +6954,58 @@ mod bacnet_network_port_runtime_tests {
         assert!(index.contains_key(&(a.into(), "ip/uplink".into())));
         assert!(index.contains_key(&(b.into(), "ip/uplink".into())));
         assert_eq!(index.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod bacnet_cov_poll_transition_tests {
+    use super::*;
+    use avic_engineering_core::bacnet_manager_contract::NiagaraPollEntry;
+
+    fn poll_list() -> NiagaraPollList {
+        NiagaraPollList {
+            device_instance: 1001,
+            network_number: 7,
+            entries: vec![
+                NiagaraPollEntry {
+                    point_id: "cov-point".into(),
+                    device_instance: 1001,
+                    network_number: 7,
+                    estimated_data_size: 12,
+                },
+                NiagaraPollEntry {
+                    point_id: "polled-point".into(),
+                    device_instance: 1001,
+                    network_number: 7,
+                    estimated_data_size: 20,
+                },
+            ],
+            estimated_data_size: 32,
+        }
+    }
+
+    #[test]
+    fn only_acknowledged_cov_points_leave_periodic_poll_lists() {
+        let active = ["cov-point".to_owned()].into_iter().collect();
+        let filtered = filter_acknowledged_cov_points(poll_list(), &active).unwrap();
+        assert_eq!(filtered.entries.len(), 1);
+        assert_eq!(filtered.entries[0].point_id, "polled-point");
+        assert_eq!(filtered.estimated_data_size, 20);
+    }
+
+    #[test]
+    fn a_poll_list_with_only_active_cov_points_is_not_dispatched() {
+        let active = ["cov-point".to_owned(), "polled-point".to_owned()]
+            .into_iter()
+            .collect();
+        assert!(filter_acknowledged_cov_points(poll_list(), &active).is_none());
+    }
+
+    #[test]
+    fn failed_or_unacknowledged_points_remain_in_poll_lists() {
+        let active = std::collections::BTreeSet::new();
+        let filtered = filter_acknowledged_cov_points(poll_list(), &active).unwrap();
+        assert_eq!(filtered.entries.len(), 2);
+        assert_eq!(filtered.estimated_data_size, 32);
     }
 }
