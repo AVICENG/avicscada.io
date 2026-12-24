@@ -117,6 +117,15 @@ impl HostControlClientSlot {
             .submit_bacnet_point_write_for_principal(request)
     }
 
+    pub(crate) fn submit_bacnet_point_write_batch(
+        &self,
+        requests: Vec<HostBacnetPointWriteRequest>,
+    ) -> Result<HostControlPendingRequest, HostControlSubmitError> {
+        self.client()
+            .ok_or(HostControlSubmitError::ServiceStopped)?
+            .submit_bacnet_point_write_batch_for_principal(requests)
+    }
+
     pub(crate) fn client(&self) -> Option<HostControlClient> {
         self.client.read().ok()?.clone()
     }
@@ -163,6 +172,45 @@ impl HostControlPendingRequest {
                 "Host Control dispatcher stopped",
             )),
         }
+    }
+
+    pub(crate) fn try_wait_bacnet_point_write_batch(
+        &self,
+    ) -> io::Result<Option<Vec<Result<serde_json::Value, String>>>> {
+        let Some(bytes) = self.try_wait()? else {
+            return Ok(None);
+        };
+        let envelope: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+            io::Error::new(io::ErrorKind::InvalidData, "invalid Host BACnet batch result")
+        })?;
+        let results = envelope
+            .get("results")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "BACnet batch results missing"))?;
+        let mut decoded = Vec::with_capacity(results.len());
+        for result in results {
+            let object = result.as_object().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "BACnet batch item must be an object")
+            })?;
+            match (object.get("ok"), object.get("error")) {
+                (Some(value), None) if value != &serde_json::Value::Bool(false) && !value.is_null() => {
+                    decoded.push(Ok(value.clone()));
+                }
+                (Some(serde_json::Value::Bool(false)), None) => {
+                    decoded.push(Err("host_rejected_bacnet_point_write".to_owned()));
+                    break;
+                }
+                (None, Some(serde_json::Value::String(reason))) if !reason.is_empty() => {
+                    decoded.push(Err(reason.clone()));
+                    break;
+                }
+                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid BACnet batch item outcome")),
+            }
+        }
+        if decoded.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "empty BACnet batch result"));
+        }
+        Ok(Some(decoded))
     }
 
     /// Poll a typed BACnet point-write completion. None remains pending;
@@ -284,6 +332,73 @@ impl HostControlClient {
                 Err(reason) => serde_json::json!({"error": reason}),
             };
             serde_json::to_vec(&envelope).map_err(|_| HostControlError::InvalidPayload)
+        })
+    }
+
+    pub(crate) fn submit_bacnet_point_write_batch_for_principal(
+        &self,
+        requests: Vec<HostBacnetPointWriteRequest>,
+    ) -> Result<HostControlPendingRequest, HostControlSubmitError> {
+        const MAX_BATCH_WRITES: usize = 64;
+        if requests.is_empty()
+            || requests.len() > MAX_BATCH_WRITES
+            || requests.iter().any(|request| {
+                request.request_id.trim().is_empty()
+                    || request.request_id.len() > 60
+                    || request.installation_id.trim().is_empty()
+                    || request.project_id.trim().is_empty()
+                    || request.station_id.trim().is_empty()
+                    || request.driver_instance_id.trim().is_empty()
+                    || request.principal_id.trim().is_empty()
+                    || request.point_id.trim().is_empty()
+                    || request.property_id != 85
+                    || !(1..=16).contains(&request.priority)
+                    || request.timeout_ms == 0
+                    || request.timeout_ms > 30_000
+            })
+        {
+            return Err(HostControlSubmitError::InvalidPayload);
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        if requests.iter().any(|request| !ids.insert(request.request_id.clone())) {
+            return Err(HostControlSubmitError::InvalidPayload);
+        }
+        self.submit_internal(move |supervisor, table, deps| {
+            let Some(deps) = deps else {
+                return Err(HostControlError::InvalidPayload);
+            };
+            let mut results = Vec::with_capacity(requests.len());
+            for request in requests {
+                let result = crate::host_control::run_bacnet_point_write_command_for_principal(
+                    supervisor,
+                    table,
+                    deps,
+                    &request.request_id,
+                    &request.installation_id,
+                    &request.project_id,
+                    &request.station_id,
+                    &request.driver_instance_id,
+                    &request.principal_id,
+                    &request.point_id,
+                    request.device_instance,
+                    request.object_type,
+                    request.object_instance,
+                    request.property_id,
+                    request.array_index,
+                    request.priority,
+                    request.value,
+                    request.timeout_ms,
+                );
+                match result {
+                    Ok(value) => results.push(serde_json::json!({"ok": value})),
+                    Err(reason) => {
+                        results.push(serde_json::json!({"error": reason}));
+                        break;
+                    }
+                }
+            }
+            serde_json::to_vec(&serde_json::json!({"results": results}))
+                .map_err(|_| HostControlError::InvalidPayload)
         })
     }
 
