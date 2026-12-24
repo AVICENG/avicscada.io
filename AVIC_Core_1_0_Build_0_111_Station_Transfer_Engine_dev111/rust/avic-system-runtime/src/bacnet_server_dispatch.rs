@@ -3259,7 +3259,10 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             };
             let mut replayed_device = None;
             let mut committed_prefix = 0usize;
-            if failed.is_some() {
+            if is_wpm {
+                // Resolve both partial retries and the final successful retry
+                // against prior WPM commits. A final ACK may follow one or
+                // more partial commits, so it must not recommit their prefix.
                 // A partial-N transaction may begin at any suffix index,
                 // depending on how much of the WPM prefix was committed by an
                 // earlier attempt. Find its exact replay record by matching
