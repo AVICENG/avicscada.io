@@ -21,32 +21,6 @@ void avic_bacnet_server_object_service_set_publisher(
     active_publisher = publisher;
 }
 
-static int object_source_endpoint(
-    const BACNET_ADDRESS *source, char address[97], uint16_t *port)
-{
-    if (!source || !address || !port)
-        return 0;
-    if (source->mac_len == 6u) {
-        if (snprintf(address, 97, "%u.%u.%u.%u",
-                (unsigned)source->mac[0], (unsigned)source->mac[1],
-                (unsigned)source->mac[2], (unsigned)source->mac[3]) <= 0)
-            return 0;
-        *port = (uint16_t)(((uint16_t)source->mac[4] << 8) | source->mac[5]);
-        return *port != 0;
-    }
-    if (source->mac_len == 1u && source->mac[0] <= 127u) {
-        uint16_t network = avic_bacnet_worker_active_receive_network();
-        if (network == 0u || network == 0xffffu)
-            return 0;
-        if (snprintf(address, 97, "mstp://%u/%u",
-                (unsigned)network, (unsigned)source->mac[0]) <= 0)
-            return 0;
-        *port = 0u; /* MS/TP peer identity has no UDP port. */
-        return 1;
-    }
-    return 0;
-}
-
 static int object_send_response(
     BACNET_ADDRESS *destination,
     BACNET_CONFIRMED_SERVICE_DATA *service_data,
@@ -129,7 +103,8 @@ static void handler_delete_object_rust(
     json_t *payload = NULL;
     json_t *response = NULL;
 
-    if (!service_data || !object_source_endpoint(source, source_ip, &source_port))
+    if (!service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            avic_bacnet_worker_active_receive_network(), source_ip, &source_port))
         return;
     if (!active_publisher || !service_request || service_length == 0) {
         response_length = reject_encode_apdu(response_apdu, service_data->invoke_id,
