@@ -188,7 +188,9 @@ impl BacnetNetworkPort {
         if !valid_identity(&self.identity.port_id) {
             return Err(BacnetPortConfigError::InvalidPortId);
         }
-        if self.identity.network_number > BACNET_MAX_NETWORK_NUMBER {
+        if self.identity.network_number == 0
+            || self.identity.network_number > BACNET_MAX_NETWORK_NUMBER
+        {
             return Err(BacnetPortConfigError::InvalidNetworkNumber);
         }
         match (self.transport, self.mstp.as_ref()) {
@@ -342,6 +344,16 @@ mod tests {
         assert_eq!(
             base(BacnetPortTransport::Mstp, Some(config)).validate(),
             Err(BacnetPortConfigError::StationMacAboveMaxMaster)
+        );
+    }
+
+    #[test]
+    fn zero_network_number_is_rejected_like_niagara_bnetworkport() {
+        let mut port = base(BacnetPortTransport::Ip, None);
+        port.identity.network_number = 0;
+        assert_eq!(
+            port.validate(),
+            Err(BacnetPortConfigError::InvalidNetworkNumber)
         );
     }
 
