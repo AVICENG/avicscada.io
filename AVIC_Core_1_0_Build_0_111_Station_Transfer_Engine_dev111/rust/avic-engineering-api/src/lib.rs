@@ -6039,12 +6039,7 @@ fn request_supervisor_bacnet_lease_operation(
     {
         return Err(ApiError::Unavailable);
     }
-    response.get("result").cloned().map(JsonValueIntoApi).ok_or(ApiError::Unavailable)
-}
-
-struct JsonValueIntoApi(serde_json::Value);
-impl From<JsonValueIntoApi> for serde_json::Value {
-    fn from(value: JsonValueIntoApi) -> Self { value.0 }
+    response.get("result").cloned().ok_or(ApiError::Unavailable)
 }
 
 async fn grant_bacnet_command_lease(
