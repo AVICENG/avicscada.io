@@ -11,6 +11,24 @@ pub const MAX_SUBSCRIPTIONS: usize = 255;
 pub const MAX_LIFETIME_SECONDS: u32 = 86_400;
 pub const REQUEST_TIMEOUT_MS: u64 = 10_000;
 
+/// BACnet REAL COV threshold stored as IEEE-754 bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CovIncrement(u32);
+
+impl CovIncrement {
+    pub fn new(value: f32) -> Result<Self, CovError> {
+        if !value.is_finite() || value < 0.0 {
+            return Err(CovError::InvalidCovIncrement);
+        }
+        Ok(Self(value.to_bits()))
+    }
+
+    pub fn value(self) -> f32 {
+        f32::from_bits(self.0)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CovKey {
     /// Exact Host DriverInstance owning this remote BACnet device.
@@ -44,6 +62,7 @@ pub struct CovCommand {
     pub key: CovKey,
     pub confirmed: bool,
     pub lifetime_seconds: u32,
+    pub cov_increment: Option<CovIncrement>,
     pub station_generation: u64,
     pub worker_epoch: u64,
 }
@@ -52,6 +71,7 @@ pub struct CovSnapshot {
     pub key: CovKey,
     pub confirmed: bool,
     pub lifetime_seconds: u32,
+    pub cov_increment: Option<CovIncrement>,
     pub state: CovState,
     pub expires_at_ms: Option<u64>,
     pub renew_at_ms: Option<u64>,
@@ -67,6 +87,9 @@ pub struct CovDesiredSubscription {
     pub key: CovKey,
     pub confirmed: bool,
     pub lifetime_seconds: u32,
+    /// Optional BACnet REAL threshold; absent in old WAL records means default behavior.
+    #[serde(default)]
+    pub cov_increment: Option<CovIncrement>,
     /// True means Station requested cancellation; recovery must unsubscribe.
     pub unsubscribe_requested: bool,
 }
@@ -80,6 +103,7 @@ pub enum CovError {
     InvalidProcess,
     InvalidPropertyReference,
     InvalidLifetime,
+    InvalidCovIncrement,
     InvalidFence,
     Capacity,
     AlreadyExists,
@@ -180,6 +204,19 @@ impl CovRegistry {
         generation: u64,
         epoch: u64,
     ) -> Result<CovCommand, CovError> {
+        self.subscribe_with_increment(key, confirmed, lifetime, None, now, generation, epoch)
+    }
+
+    pub fn subscribe_with_increment(
+        &mut self,
+        key: CovKey,
+        confirmed: bool,
+        lifetime: u32,
+        cov_increment: Option<CovIncrement>,
+        now: u64,
+        generation: u64,
+        epoch: u64,
+    ) -> Result<CovCommand, CovError> {
         Self::validate_key(&key)?;
         if lifetime > MAX_LIFETIME_SECONDS {
             return Err(CovError::InvalidLifetime);
@@ -197,6 +234,7 @@ impl CovRegistry {
                 key: key.clone(),
                 confirmed,
                 lifetime_seconds: lifetime,
+                cov_increment,
                 state: CovState::PendingSubscribe,
                 expires_at_ms: None,
                 renew_at_ms: None,
@@ -212,6 +250,7 @@ impl CovRegistry {
             key,
             confirmed,
             lifetime_seconds: lifetime,
+            cov_increment,
             station_generation: generation,
             worker_epoch: epoch,
         })
@@ -260,6 +299,7 @@ impl CovRegistry {
             key: key.clone(),
             confirmed,
             lifetime_seconds: lifetime,
+            cov_increment: snapshot.cov_increment,
             station_generation: generation,
             worker_epoch: epoch,
         })
@@ -290,6 +330,7 @@ impl CovRegistry {
             key: key.clone(),
             confirmed: s.confirmed,
             lifetime_seconds: 0,
+            cov_increment: s.cov_increment,
             station_generation: generation,
             worker_epoch: epoch,
         })
@@ -452,6 +493,7 @@ impl CovRegistry {
             } else {
                 s.lifetime_seconds
             },
+            cov_increment: s.cov_increment,
             station_generation: generation,
             worker_epoch: epoch,
         })
@@ -516,6 +558,7 @@ impl CovRegistry {
                 key,
                 confirmed: s.confirmed,
                 lifetime_seconds: s.lifetime_seconds,
+                cov_increment: s.cov_increment,
                 station_generation: generation,
                 worker_epoch: epoch,
             });
@@ -612,6 +655,7 @@ impl CovRegistry {
                 } else {
                     s.lifetime_seconds
                 },
+                cov_increment: s.cov_increment,
                 station_generation: generation,
                 worker_epoch: epoch,
             });
@@ -625,6 +669,7 @@ impl CovRegistry {
             key: snapshot.key.clone(),
             confirmed: snapshot.confirmed,
             lifetime_seconds: snapshot.lifetime_seconds,
+            cov_increment: snapshot.cov_increment,
             unsubscribe_requested: snapshot.state == CovState::PendingUnsubscribe
                 || (snapshot.state == CovState::Failed
                     && snapshot.failed_operation == Some(CovOperation::Unsubscribe)),
@@ -649,6 +694,11 @@ impl CovRegistry {
             if item.lifetime_seconds > MAX_LIFETIME_SECONDS {
                 return Err(CovError::InvalidLifetime);
             }
+            if item.cov_increment.is_some_and(|value| {
+                !value.value().is_finite() || value.value() < 0.0
+            }) {
+                return Err(CovError::InvalidCovIncrement);
+            }
         }
         let mut restored = BTreeMap::new();
         for item in desired {
@@ -661,6 +711,7 @@ impl CovRegistry {
                 key: item.key.clone(),
                 confirmed: item.confirmed,
                 lifetime_seconds: item.lifetime_seconds,
+                cov_increment: item.cov_increment,
                 state: CovState::Failed,
                 expires_at_ms: None,
                 renew_at_ms: None,
