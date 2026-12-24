@@ -881,7 +881,10 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
             memcpy(link_destination.mac, destination.adr, destination.len);
     } else {
         route = find_route(layer, destination.net);
-        if (route == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+        if (route == NULL) {
+            (void)request_router_for_network(layer, destination.net);
+            return AVIC_BACNET_NETWORK_NO_ROUTE;
+        }
         egress = find_port(layer, route->egress_network);
         if (egress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
         link_destination = route->next_hop;
