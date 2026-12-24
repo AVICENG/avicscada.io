@@ -1463,7 +1463,7 @@ mod tests {
     ) -> Result<(), IdentityStoreError> {
         let actor = store.principal_for_user("admin-1")?;
         store.assign_role_authorized(&actor, assignment)?;
-        let audit = AuditChain::open(store.path.parent().unwrap().join("audit.jsonl"))?;
+        let audit = AuditChain::open(store.path.parent().unwrap().join("fixture-audit.jsonl"))?;
         store.flush_audit_outbox(&audit)?;
         Ok(())
     }
