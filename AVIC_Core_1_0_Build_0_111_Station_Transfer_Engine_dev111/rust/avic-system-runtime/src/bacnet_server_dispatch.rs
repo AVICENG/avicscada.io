@@ -3323,11 +3323,11 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
 fn stable_bacnet_server_lifecycle_transaction_id(
     event: &BacnetObjectLifecycleAuditEvent,
 ) -> String {
-    // Lifecycle retries retain the same RPC ID in the audit reason. A later
-    // create after DeleteObject may legitimately reuse the same object instance,
+    // Replays of the same Station RPC retain the RPC ID in the audit reason.
+    // A new APDU may legitimately reuse an object instance after DeleteObject,
     // so object/generation/epoch alone are not a sufficient idempotency key.
     let fingerprint = Sha256::digest(event.reason.as_bytes());
-    let fingerprint_hex = fingerprint[..8]
+    let fingerprint_hex = fingerprint[..16]
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
