@@ -1521,6 +1521,53 @@ mod tests {
         );
     }
     #[test]
+    fn bacnet_point_owner_requires_the_exact_peer_lease_principal() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("authority.wal");
+        let mut store = CommandAuthorityStore::open(&path, "s1", 2).unwrap();
+        let epoch = store.fencing_epoch();
+        store.grant(lease(epoch), 1, |_| Ok(())).unwrap();
+
+        let owner = PointCommandOwner {
+            point_id: "pt1".into(),
+            command_id: "bacnet-write-1".into(),
+            lease_id: "l1".into(),
+            principal_id: "peer:ahu-east".into(),
+            priority: 8,
+            command_priority: CommandPriority::Operator,
+            generation: 2,
+            fencing_epoch: epoch,
+            operation: "write".into(),
+        };
+        let mut audit_called = false;
+        assert_eq!(
+            store.acquire_owner(owner.clone(), 2, |_| {
+                audit_called = true;
+                Ok(())
+            }),
+            Err(AuthorityError::Fenced),
+            "a BACnet peer principal must not borrow another operator's Station lease"
+        );
+        assert!(
+            !audit_called,
+            "a principal mismatch must be rejected before the audit/WAL transition"
+        );
+        assert_eq!(store.owner("pt1"), None);
+
+        let authorized = PointCommandOwner {
+            principal_id: "p1".into(),
+            ..owner
+        };
+        store
+            .acquire_owner(authorized.clone(), 2, |record| {
+                assert_eq!(record, &authorized);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(store.owner("pt1"), Some(&authorized));
+    }
+
+    #[test]
     fn restart_invalidates_old_lease() {
         let d = tempdir().unwrap();
         let p = d.path().join("a.wal");
