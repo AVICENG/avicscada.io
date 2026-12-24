@@ -3,7 +3,7 @@ import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches } from "./b
 import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerWithPriorityArrayProbe, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
 export { bacnetPointManagerColumnIds };
 const $ = (id) => document.getElementById(id);
-const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), bacnetCommandLeases: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), bacnetCommandLeases: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map(), runtimeRefreshTimer: null, runtimeRefreshInFlight: false };
 const BACNET_LEASE_SESSION_KEY = "avic.engineering.bacnet-command-leases.v1";
 function restoreBacnetCommandLeases() {
   try {
@@ -50,7 +50,26 @@ function setStatus(message, connected = null) {
   }
 }
 function apiUrl(path) { return path; }
+function stopRuntimeAutoRefresh() {
+  if (state.runtimeRefreshTimer !== null) {
+    window.clearInterval(state.runtimeRefreshTimer);
+    state.runtimeRefreshTimer = null;
+  }
+}
+function startRuntimeAutoRefresh() {
+  stopRuntimeAutoRefresh();
+  if (!state.selected || state.selected.kind !== "station") return;
+  void refreshRuntime();
+  state.runtimeRefreshTimer = window.setInterval(() => {
+    if (!state.selected || state.selected.kind !== "station") {
+      stopRuntimeAutoRefresh();
+      return;
+    }
+    void refreshRuntime();
+  }, 3000);
+}
 function beginViewTransition() {
+  stopRuntimeAutoRefresh();
   state.activeController?.abort();
   state.activeController = new AbortController();
   state.viewEpoch += 1;
@@ -65,6 +84,7 @@ function authorizationHeaders(extra = {}) {
   return headers;
 }
 function requireLogin(message = "Требуется повторный вход.") {
+  stopRuntimeAutoRefresh();
   state.accessToken = null;
   $("login-form").hidden = false;
   $("project-form").hidden = true;
@@ -2311,7 +2331,8 @@ function selectNode(node,row) {
   $("refresh-runtime").disabled=node.kind!=="station";
   renderNodeDetails(node);
   renderInspector(node);
-  if (node.kind === "station") void refreshRuntime();
+  if (node.kind === "station") startRuntimeAutoRefresh();
+  else stopRuntimeAutoRefresh();
   getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{ if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id) $("current-path").textContent=path.map(item=>item.display_name).join(" / "); }).catch(()=>{});
 }
 function addMeta(container, entries) {
@@ -2761,7 +2782,8 @@ function renderRuntime(host,snapshot) {
   table.append(tbody);host.append(table);
 }
 async function refreshRuntime() {
-  const node=state.selected;if(!node||node.kind!=="station")return;
+  const node=state.selected;if(!node||node.kind!=="station"||state.runtimeRefreshInFlight)return;
+  state.runtimeRefreshInFlight=true;
   const epoch = state.viewEpoch;
   const projectId = state.projectId;
   const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)$/);
@@ -2774,6 +2796,7 @@ async function refreshRuntime() {
     applyBacnetRuntimeSnapshot({appId,stationId},snapshot);
     renderNodeDetails(node);setStatus(`Runtime snapshot получен · Generation ${snapshot.generation ?? "—"}`,true);
   } catch(error) { if (!isAbortError(error) && isCurrentView(epoch)) showError(error); }
+  finally { state.runtimeRefreshInFlight=false; }
 }
 function showError(error) {
   const status=error.status? `HTTP ${error.status}`: "ошибка соединения";
@@ -2892,6 +2915,7 @@ document.querySelectorAll(".dock-tab").forEach(tab=>tab.addEventListener("click"
   $("palette-dock-content").hidden=!palette;
 }));
 $("close-view").addEventListener("click",()=>{
+  stopRuntimeAutoRefresh();
   state.selected=null;
   state.selectionEpoch += 1;
   document.querySelectorAll(".tree-row.selected").forEach(el=>el.classList.remove("selected"));
