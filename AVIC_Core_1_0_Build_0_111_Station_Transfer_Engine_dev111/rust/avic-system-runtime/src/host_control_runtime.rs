@@ -1606,6 +1606,106 @@ mod tests {
     }
 
     #[test]
+    fn bacnet_batch_write_completion_preserves_ordered_results() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let pending = HostControlPendingRequest { receiver };
+        sender
+            .send(Ok(
+                br#"{"results":[{"ok":{"command_id":"one"}},{"ok":{"command_id":"two"}}]}"#
+                    .to_vec(),
+            ))
+            .unwrap();
+        let results = pending.try_wait_bacnet_point_write_batch().unwrap().unwrap();
+        assert_eq!(
+            results,
+            vec![
+                Ok(serde_json::json!({"command_id":"one"})),
+                Ok(serde_json::json!({"command_id":"two"}))
+            ]
+        );
+    }
+
+    #[test]
+    fn bacnet_batch_write_completion_stops_at_first_host_failure() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let pending = HostControlPendingRequest { receiver };
+        sender
+            .send(Ok(
+                br#"{"results":[{"ok":{"command_id":"one"}},{"error":"worker_timeout"}]}"#
+                    .to_vec(),
+            ))
+            .unwrap();
+        let results = pending.try_wait_bacnet_point_write_batch().unwrap().unwrap();
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0], Ok(serde_json::json!({"command_id":"one"})));
+        assert_eq!(results[1], Err("worker_timeout".to_owned()));
+    }
+
+    #[test]
+    fn bacnet_batch_write_completion_rejects_empty_or_malformed_results() {
+        for bytes in [
+            br#"{"results":[]}"#.to_vec(),
+            br#"{"results":[{"ok":null}]}"#.to_vec(),
+            br#"{"results":[{"ok":true,"error":"ambiguous"}]}"#.to_vec(),
+            br#"{"results":[{"error":""}]}"#.to_vec(),
+            br#"{"results":"not-an-array"}"#.to_vec(),
+        ] {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            let pending = HostControlPendingRequest { receiver };
+            sender.send(Ok(bytes)).unwrap();
+            assert_eq!(
+                pending
+                    .try_wait_bacnet_point_write_batch()
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+    }
+
+    #[test]
+    fn bacnet_batch_write_submission_rejects_empty_duplicate_and_non_present_value_targets() {
+        let runtime = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
+        let client = runtime.client();
+        assert!(matches!(
+            client.submit_bacnet_point_write_batch_for_principal(Vec::new()),
+            Err(HostControlSubmitError::InvalidPayload)
+        ));
+
+        let make_request = |request_id: &str, array_index: u64| HostBacnetPointWriteRequest {
+            request_id: request_id.to_owned(),
+            installation_id: "installation".to_owned(),
+            project_id: "project".to_owned(),
+            station_id: "station".to_owned(),
+            driver_instance_id: "driver".to_owned(),
+            principal_id: "principal".to_owned(),
+            point_id: format!("point-{request_id}"),
+            device_instance: 1,
+            object_type: 0,
+            object_instance: 1,
+            property_id: 85,
+            array_index,
+            priority: 8,
+            value: serde_json::json!({"kind":"real","value":42.0}),
+            timeout_ms: 1_000,
+        };
+        assert!(matches!(
+            client.submit_bacnet_point_write_batch_for_principal(vec![
+                make_request("duplicate", u64::MAX),
+                make_request("duplicate", u64::MAX),
+            ]),
+            Err(HostControlSubmitError::InvalidPayload)
+        ));
+        assert!(matches!(
+            client.submit_bacnet_point_write_batch_for_principal(vec![
+                make_request("array-target", 0),
+            ]),
+            Err(HostControlSubmitError::InvalidPayload)
+        ));
+        runtime.shutdown().unwrap();
+    }
+
+    #[test]
     fn bacnet_write_completion_treats_host_ok_false_as_rejection() {
         let (sender, receiver) = mpsc::sync_channel(1);
         let pending = HostControlPendingRequest { receiver };
