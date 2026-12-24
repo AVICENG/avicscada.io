@@ -2291,25 +2291,6 @@ mod tests {
 
     #[test]
     fn bacnet_uds_cached_response_replays_after_lost_socket_write() {
-        struct DropFirstResponse {
-            writes: usize,
-        }
-
-        impl Write for DropFirstResponse {
-            fn write(&mut self, _buffer: &[u8]) -> io::Result<usize> {
-                self.writes += 1;
-                if self.writes == 1 {
-                    Err(io::Error::new(io::ErrorKind::BrokenPipe, "injected lost response"))
-                } else {
-                    Ok(0)
-                }
-            }
-
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-
         let request = WorkerFrameHeader {
             kind: WorkerFrameKind::AppRequest2,
             flags: 0,
@@ -2323,8 +2304,8 @@ mod tests {
         let mut cache = BTreeMap::new();
         let mut station_commits = 0usize;
 
-        // The Station action and session sequence are committed before the
-        // endpoint writes its reply. A failed socket write must not redispatch.
+        // Station has durably accepted the action before the endpoint writes
+        // its response. Closing the first socket simulates a lost reply.
         station_commits += 1;
         cache.insert(
             request.sequence,
@@ -2335,34 +2316,39 @@ mod tests {
             ),
         );
 
-        let mut dropped = DropFirstResponse { writes: 0 };
+        let (mut lost_sender, lost_receiver) = UnixStream::pair().unwrap();
+        drop(lost_receiver);
         assert_eq!(
             write_cached_app_response(
                 &cache,
                 &request,
                 WorkerFrameKind::AppResponse2,
-                &mut dropped,
+                &mut lost_sender,
             )
             .unwrap_err()
             .kind(),
             io::ErrorKind::BrokenPipe
         );
 
-        let mut retry = Vec::new();
+        // Worker retries the exact frame on a new UDS connection. The cached
+        // response is replayed; Station dispatch is not invoked a second time.
+        let (mut retry_sender, mut retry_receiver) = UnixStream::pair().unwrap();
         assert!(write_cached_app_response(
             &cache,
             &request,
             WorkerFrameKind::AppResponse2,
-            &mut retry,
+            &mut retry_sender,
         )
         .unwrap());
-        let parsed = validate_worker_frame(&retry).unwrap();
+        let mut retry_frame = vec![0u8; WORKER_HEADER_SIZE + response_payload.len()];
+        retry_receiver.read_exact(&mut retry_frame).unwrap();
+        let parsed = validate_worker_frame(&retry_frame).unwrap();
         assert_eq!(parsed.kind, WorkerFrameKind::AppResponse2);
         assert_eq!(parsed.worker_id, request.worker_id);
         assert_eq!(parsed.station_generation, request.station_generation);
         assert_eq!(parsed.sequence, request.sequence);
         assert_eq!(parsed.correlation_id, request.correlation_id);
-        assert_eq!(&retry[WORKER_HEADER_SIZE..], response_payload);
+        assert_eq!(&retry_frame[WORKER_HEADER_SIZE..], response_payload);
         assert_eq!(station_commits, 1);
     }
 
