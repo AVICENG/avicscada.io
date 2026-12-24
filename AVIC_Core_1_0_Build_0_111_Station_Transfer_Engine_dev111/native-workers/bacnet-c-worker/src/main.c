@@ -148,7 +148,7 @@ typedef struct {
     avic_bacnet_network_link ip_network_link;
     mstp_runtime_port_t *mstp_ports;
     size_t mstp_port_count;
-    size_t mstp_receive_cursor;
+    size_t receive_cursor;
 } worker_t;
 
 static worker_t *active_cov_worker;
@@ -176,21 +176,33 @@ static uint16_t worker_datalink_receive(
     worker_t *worker = active_network_worker;
     if (worker == NULL)
         return datalink_receive(source, npdu, capacity, timeout_ms);
-    for (size_t offset = 0u; offset < worker->mstp_port_count; ++offset) {
-        size_t index = (worker->mstp_port_count == 0u) ? 0u :
-            (worker->mstp_receive_cursor + offset) % worker->mstp_port_count;
-        mstp_runtime_port_t *port = &worker->mstp_ports[index];
+    const size_t link_count = worker->mstp_port_count + 1u;
+    for (size_t offset = 0u; offset < link_count; ++offset) {
+        size_t index = (worker->receive_cursor + offset) % link_count;
+        uint16_t received = 0u;
+        if (index == 0u) {
+            received = avic_bacnet_network_link_receive(
+                &worker->ip_network_link, source, npdu, capacity);
+            if (received > 0u) {
+                active_receive_network = (uint16_t)worker->network_number;
+                worker->receive_cursor = (index + 1u) % link_count;
+                return received;
+            }
+            continue;
+        }
+        mstp_runtime_port_t *port = &worker->mstp_ports[index - 1u];
         if (!port->started) continue;
-        uint16_t received = avic_bacnet_network_link_receive(
+        received = avic_bacnet_network_link_receive(
             &port->link, source, npdu, capacity);
         worker_disable_faulted_mstp_port(worker, port);
         if (received > 0u) {
             active_receive_network = port->network_number;
-            worker->mstp_receive_cursor = (index + 1u) % worker->mstp_port_count;
+            worker->receive_cursor = (index + 1u) % link_count;
             return received;
         }
     }
     active_receive_network = (uint16_t)worker->network_number;
+    worker->receive_cursor = (worker->receive_cursor + 1u) % link_count;
     return datalink_receive(source, npdu, capacity,
         timeout_ms > 1u ? 1u : timeout_ms);
 }
