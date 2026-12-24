@@ -580,6 +580,26 @@ mod tests {
         }
     }
     #[test]
+    fn request_cannot_be_completed_by_a_different_driver_instance() {
+        let mut r = CovRegistry::default();
+        let command = r.subscribe(key(), false, 60, 1, 7, 3).unwrap();
+        assert_eq!(
+            r.acknowledge(command.request_id, "driver-2", 2, 7, 3),
+            Err(CovError::DriverMismatch)
+        );
+        r.acknowledge(command.request_id, "driver-1", 2, 7, 3).unwrap();
+
+        let mut other = key();
+        other.driver_instance_id = "driver-2".to_owned();
+        let second = r.subscribe(other, false, 60, 3, 7, 9).unwrap();
+        assert_eq!(
+            r.acknowledge(second.request_id, "driver-1", 4, 7, 9),
+            Err(CovError::DriverMismatch)
+        );
+        r.acknowledge(second.request_id, "driver-2", 4, 7, 9).unwrap();
+    }
+
+    #[test]
     fn explicit_renewal_requires_active_matching_subscription_and_ack() {
         let mut registry = CovRegistry::default();
         let subscribe = registry.subscribe(key(), true, 300, 1_000, 7, 3).unwrap();
