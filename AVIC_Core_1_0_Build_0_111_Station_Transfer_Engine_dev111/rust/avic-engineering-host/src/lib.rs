@@ -10,7 +10,7 @@
 //! after their authenticated deployment/activation sequence has completed.
 
 use avic_engineering_api::{
-    router_with_transactional_store_and_supervisor_registry, EngineeringPrincipal,
+    router_with_transactional_store_and_supervisor_registry_and_station_files, EngineeringPrincipal,
     RuntimeStationRegistry, SupervisorWorkerRegistry,
 };
 use avic_engineering_core::{
@@ -535,11 +535,12 @@ impl EngineeringHost {
     pub fn router(&self) -> Router {
         let login_authenticator = self.authenticator.clone();
         let login_audit = self.audit.clone();
-        router_with_transactional_store_and_supervisor_registry(
+        router_with_transactional_store_and_supervisor_registry_and_station_files(
             self.store.clone(),
             self.registry.clone(),
             self.runtimes.clone(),
             self.supervisors.clone(),
+            Some(self.station_file_resources.clone()),
         )
         .route(
             "/api/v1/auth/login",
