@@ -5377,6 +5377,9 @@ static int change_device_id_write(
     return acknowledged;
 }
 
+/* Execute Niagara's preflight-before-write sequence. The response contains
+ * only readback-confirmed changes; a failed item is marked for reconciliation
+ * because a lost BACnet ACK cannot prove that the remote device stayed put. */
 static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **kind)
 {
     json_t *current = json_object_get(payload, "current_device_instances");
