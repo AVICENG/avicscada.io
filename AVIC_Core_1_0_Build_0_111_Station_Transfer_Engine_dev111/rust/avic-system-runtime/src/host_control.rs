@@ -3083,19 +3083,13 @@ fn reconcile_bacnet_priority_before_write(
                     .mark_bacnet_priority_uncertain(release.token);
             },
             || {
-                release_confirmed_bacnet_point_owner(
-                    deps,
-                    &relinquish_request_id,
-                    principal_id,
-                    station_id,
-                    point_id,
-                    transition.requested_priority,
-                    record.prepared.artifact_generation,
-                    active.epoch,
-                    active.worker_id(),
-                    &relinquish_request_id,
-                    &recovery_worker_result,
-                )
+                release_confirmed_bacnet_point_owner(BacnetOwnerReleaseRequest {
+                    deps, request_id: &relinquish_request_id, principal_id, station_id, point_id,
+                    expected_priority: transition.requested_priority,
+                    generation: record.prepared.artifact_generation, fencing_epoch: active.epoch,
+                    expected_worker_id: active.worker_id(), readback_command_id: &relinquish_request_id,
+                    worker_result: &recovery_worker_result,
+                })
                 .map_err(|_| ())
             },
         )?;
@@ -3647,19 +3641,12 @@ pub(crate) fn run_bacnet_point_write_command_for_principal(
                     .mark_bacnet_priority_uncertain(transition.token);
             },
             || {
-                release_confirmed_bacnet_point_owner(
-                    deps,
-                    &relinquish_request_id,
-                    &principal_id,
-                    station_id,
-                    point_id,
-                    transition.requested_priority,
-                    write_generation,
-                    write_epoch,
-                    write_worker_id.as_str(),
-                    &relinquish_request_id,
-                    &relinquish_result,
-                )
+                release_confirmed_bacnet_point_owner(BacnetOwnerReleaseRequest {
+                    deps, request_id: &relinquish_request_id, principal_id: &principal_id, station_id, point_id,
+                    expected_priority: transition.requested_priority, generation: write_generation,
+                    fencing_epoch: write_epoch, expected_worker_id: write_worker_id.as_str(),
+                    readback_command_id: &relinquish_request_id, worker_result: &relinquish_result,
+                })
                 .map_err(|_| ())
             },
         )?;
@@ -3676,19 +3663,12 @@ pub(crate) fn run_bacnet_point_write_command_for_principal(
             .mark_bacnet_priority_uncertain(transition.token);
         return Err("station_runtime_bacnet_priority_transition_incomplete");
     } else if transition.operation == crate::bacnet_priority::PriorityOperation::Relinquish {
-        release_confirmed_bacnet_point_owner(
-            deps,
-            request_id,
-            &principal_id,
-            station_id,
-            point_id,
-            transition.requested_priority,
-            write_generation,
-            write_epoch,
-            write_worker_id.as_str(),
-            request_id,
-            &result,
-        )?;
+        release_confirmed_bacnet_point_owner(BacnetOwnerReleaseRequest {
+            deps, request_id, principal_id: &principal_id, station_id, point_id,
+            expected_priority: transition.requested_priority, generation: write_generation,
+            fencing_epoch: write_epoch, expected_worker_id: write_worker_id.as_str(),
+            readback_command_id: request_id, worker_result: &result,
+        })?;
     }
 
     Ok(result)
@@ -3757,19 +3737,29 @@ fn validate_bacnet_owner_release_snapshot(
 
 /// Retire the durable point owner only after the Station has confirmed that
 /// the previous BACnet Priority_Array slot was relinquished and read back.
-fn release_confirmed_bacnet_point_owner(
-    deps: &HostControlProvisioningDeps,
-    request_id: &str,
-    principal_id: &str,
-    station_id: &str,
-    point_id: &str,
+struct BacnetOwnerReleaseRequest<'a> {
+    deps: &'a HostControlProvisioningDeps,
+    request_id: &'a str,
+    principal_id: &'a str,
+    station_id: &'a str,
+    point_id: &'a str,
     expected_priority: u8,
     generation: u64,
     fencing_epoch: u64,
-    expected_worker_id: &str,
-    readback_command_id: &str,
-    worker_result: &Value,
+    expected_worker_id: &'a str,
+    readback_command_id: &'a str,
+    worker_result: &'a Value,
+}
+
+/// Retire the durable point owner only after the Station has confirmed that
+/// the previous BACnet Priority_Array slot was relinquished and read back.
+fn release_confirmed_bacnet_point_owner(
+    request: BacnetOwnerReleaseRequest<'_>,
 ) -> Result<(), &'static str> {
+    let BacnetOwnerReleaseRequest {
+        deps, request_id, principal_id, station_id, point_id, expected_priority,
+        generation, fencing_epoch, expected_worker_id, readback_command_id, worker_result,
+    } = request;
     let now_ns = deps
         .runtime_client
         .monotonic_now_ms()
