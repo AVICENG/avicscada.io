@@ -463,8 +463,10 @@ static void set_router_status(
     route->router_status = status;
     route->busy_until_ms = status == AVIC_BACNET_ROUTER_BUSY ?
         layer->now_ms + AVIC_BACNET_ROUTER_BUSY_TIMEOUT_MS : 0u;
-    if (status == AVIC_BACNET_ROUTER_AVAILABLE)
+    if (status == AVIC_BACNET_ROUTER_AVAILABLE) {
+        forget_route_discovery(layer, destination_network);
         flush_pending_for_route(layer, destination_network);
+    }
 }
 
 static avic_bacnet_network_result process_router_busy_or_available(
