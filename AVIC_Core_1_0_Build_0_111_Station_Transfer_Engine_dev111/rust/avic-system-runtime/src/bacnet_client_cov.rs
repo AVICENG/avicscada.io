@@ -597,9 +597,7 @@ impl CovRegistry {
         }
         for item in &desired {
             Self::validate_key(&item.key)?;
-            if item.lifetime_seconds > MAX_LIFETIME_SECONDS
-                || (!item.unsubscribe_requested && item.lifetime_seconds == 0)
-            {
+            if item.lifetime_seconds > MAX_LIFETIME_SECONDS {
                 return Err(CovError::InvalidLifetime);
             }
         }
