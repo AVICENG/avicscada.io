@@ -32,6 +32,8 @@ pub enum TreeNodeKind {
     NetworksFolder,
     Network,
     BacnetNetwork,
+    BacnetPortsFolder,
+    BacnetPort,
     BacnetDeviceFolder,
     BacnetManager,
     DriverInstance,
@@ -87,6 +89,13 @@ pub struct TreeNode {
     /// Protocol-native address from the canonical Station Device record or discovery observation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_address: Option<String>,
+    /// Canonical BACnet link-port identity and transport; populated only for port tree nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bacnet_port_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bacnet_port_transport: Option<crate::bacnet_port_contract::BacnetPortTransport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bacnet_port_enabled: Option<bool>,
     /// Read-only discovery evidence; never implies that device identity is verified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovery_protocol: Option<String>,
@@ -356,6 +365,9 @@ fn node(
         niagara_extensions: Vec::new(),
         device_origin: None,
         protocol_address: None,
+        bacnet_port_id: None,
+        bacnet_port_transport: None,
+        bacnet_port_enabled: None,
         discovery_protocol: None,
         discovery_observed_at_unix_ms: None,
         discovery_confidence_basis_points: None,
