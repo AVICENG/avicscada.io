@@ -1423,12 +1423,29 @@ static void test_disabled_local_network_cannot_be_shadowed_by_route(void)
         == AVIC_BACNET_NETWORK_DUPLICATE_NETWORK);
     assert(layer.route_count == 0u);
 
+    BACNET_ADDRESS destination;
+    BACNET_NPDU_DATA data;
+    const uint8_t apdu[] = { 0x10u };
+    memset(&destination, 0, sizeof(destination));
+    memset(&data, 0, sizeof(data));
+    destination.net = 200u;
+    destination.mac_len = 1u;
+    destination.mac[0] = 0x07u;
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+    assert(layer.pending_count == 0u);
+    assert(egress.sends == 0u);
+
     assert(avic_bacnet_network_layer_set_port_enabled(
         &layer, 200u, 1u) == AVIC_BACNET_NETWORK_OK);
     assert(avic_bacnet_network_layer_add_route(
         &layer, 200u, 100u, &next_hop)
         == AVIC_BACNET_NETWORK_DUPLICATE_NETWORK);
     assert(layer.route_count == 0u);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(egress.sends == 1u);
 }
 
 static void test_global_broadcast_routes_without_local_apdu_consumer(void)
