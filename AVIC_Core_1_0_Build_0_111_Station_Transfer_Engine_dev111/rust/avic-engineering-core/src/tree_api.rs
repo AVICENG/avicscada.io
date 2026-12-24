@@ -369,6 +369,7 @@ fn node(
         device_origin: None,
         protocol_address: None,
         bacnet_port_id: None,
+        bacnet_port_network_number: None,
         bacnet_port_transport: None,
         bacnet_port_enabled: None,
         discovery_protocol: None,
