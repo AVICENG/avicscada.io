@@ -386,6 +386,16 @@ mod tests {
     use crate::bacnet_peer_registry::{BacnetPeerGrant, BacnetPeerObjectScope};
     use crate::bacnet_server_rpc::BacnetServerRpcService;
 
+    fn private_tempdir() -> tempfile::TempDir {
+        let directory = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        directory
+    }
+
     fn grant() -> BacnetPeerGrant {
         BacnetPeerGrant {
             peer_id: "peer-a".into(),
@@ -406,7 +416,7 @@ mod tests {
 
     #[test]
     fn persists_and_recovers_grants_and_durable_revocation() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("peers.json");
         {
             let mut store = BacnetPeerRegistryStore::open(&path, "station-a", 4).unwrap();
@@ -420,7 +430,7 @@ mod tests {
 
     #[test]
     fn shared_registry_tracks_only_durable_replacements_and_revocations() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("peers.json");
         let mut store = BacnetPeerRegistryStore::open(&path, "station-a", 4).unwrap();
         let shared = store.shared_registry();
@@ -433,7 +443,7 @@ mod tests {
 
     #[test]
     fn refuses_wrong_station_generation_and_corrupt_snapshot() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = private_tempdir();
         let path = dir.path().join("peers.json");
         let mut store = BacnetPeerRegistryStore::open(&path, "station-a", 4).unwrap();
         store.replace_grants(vec![grant()]).unwrap();
