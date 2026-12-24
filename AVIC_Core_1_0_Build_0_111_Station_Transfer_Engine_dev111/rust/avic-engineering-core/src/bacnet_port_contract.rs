@@ -83,10 +83,10 @@ pub fn dispatch_for_port(
     if !port.enabled {
         return Ok(None);
     }
-    let backend = match port.transport {
-        BacnetPortTransport::Ip => BacnetPortWorkerBackend::BacnetIpCWorker,
-        BacnetPortTransport::Mstp => BacnetPortWorkerBackend::BacnetMstpCWorker,
-    };
+    // Transport is a link-layer property of the port, not a worker identity.
+    // The Supervisor launches one BACnet C worker and configures its selected
+    // link layer from this port's transport/profile.
+    let backend = BacnetPortWorkerBackend::BacnetCWorker;
     Ok(Some(BacnetPortDispatch {
         network_id: port.identity.network_id.clone(),
         port_id: port.identity.port_id.clone(),
@@ -384,11 +384,9 @@ mod tests {
         let mstp_route = dispatch_for_port(&mstp).unwrap().unwrap();
         assert_eq!(ip_route.network_id, mstp_route.network_id);
         assert_ne!(ip_route.port_id, mstp_route.port_id);
-        assert_eq!(ip_route.backend, BacnetPortWorkerBackend::BacnetIpCWorker);
-        assert_eq!(
-            mstp_route.backend,
-            BacnetPortWorkerBackend::BacnetMstpCWorker
-        );
+        assert_eq!(ip_route.backend, BacnetPortWorkerBackend::BacnetCWorker);
+        assert_eq!(mstp_route.backend, BacnetPortWorkerBackend::BacnetCWorker);
+        assert_eq!(ip_route.backend, mstp_route.backend);
     }
 
     #[test]
