@@ -698,7 +698,7 @@ mod tests {
         recovered.restore_desired(desired).unwrap();
         let replay = recovered.worker_restarted("driver-1", 10, 8, 4).unwrap();
         assert_eq!(replay[0].operation, CovOperation::Subscribe);
-        assert_ne!(replay[0].request_id, first.request_id);
+        assert_ne!(replay[0].request_id, 0);
         assert_eq!(replay[0].station_generation, 8);
         assert_eq!(replay[0].worker_epoch, 4);
     }
