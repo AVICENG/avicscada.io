@@ -16,23 +16,20 @@ use std::path::Path;
 
 static ACTIVE_SERIAL_ENDPOINTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
-fn reserve_endpoint(endpoint_key: &str) -> io::Result<()> {
+fn open_and_reserve_endpoint(endpoint: &str) -> io::Result<(String, File)> {
+    // Serialize OS open + registry insertion. This closes the privileged
+    // Linux race where CAP_SYS_ADMIN permits two concurrent TIOCEXCL opens.
     let registry = ACTIVE_SERIAL_ENDPOINTS.get_or_init(|| Mutex::new(HashSet::new()));
     let mut active = registry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !active.insert(endpoint_key.to_owned()) {
+    let (endpoint_key, handle) = open_exclusive(endpoint)?;
+    if !active.insert(endpoint_key.clone()) {
+        drop(handle);
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "serial endpoint is already leased by another Worker",
         ));
     }
-    Ok(())
-}
-
-fn release_endpoint(endpoint_key: &str) {
-    if let Some(registry) = ACTIVE_SERIAL_ENDPOINTS.get() {
-        let mut active = registry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        active.remove(endpoint_key);
-    }
+    Ok((endpoint_key, handle))
 }
 
 #[derive(Debug)]
@@ -55,14 +52,9 @@ impl SerialLease {
                 "invalid serial lease owner",
             ));
         }
-        let (endpoint_key, handle) = open_exclusive(endpoint)?;
-        // OS exclusivity is the cross-process boundary. This registry also
-        // rejects duplicate claims inside one Supervisor process, including
-        // privileged Linux processes whose CAP_SYS_ADMIN can bypass TIOCEXCL.
-        if let Err(error) = reserve_endpoint(&endpoint_key) {
-            drop(handle);
-            return Err(error);
-        }
+        // OS exclusivity is the cross-process boundary. The serialized
+        // process registry also rejects duplicate claims inside Supervisor.
+        let (endpoint_key, handle) = open_and_reserve_endpoint(endpoint)?;
         Ok(Self {
             owner_id: owner_id.to_owned(),
             endpoint_key,
@@ -86,20 +78,18 @@ impl SerialLease {
 
 impl Drop for SerialLease {
     fn drop(&mut self) {
-        // Release the process-wide claim only with the owning lease. The
-        // retained descriptor continues to fence the endpoint until this
-        // destructor runs after Worker reap.
-        release_endpoint(&self.endpoint_key);
-
+        // Serialize kernel unlock with a subsequent open/reservation. Keep
+        // the registry entry until TIOCNXCL has completed.
+        let registry = ACTIVE_SERIAL_ENDPOINTS.get_or_init(|| Mutex::new(HashSet::new()));
+        let mut active = registry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         #[cfg(unix)]
         {
             use std::os::fd::AsRawFd;
-            // TIOCEXCL is not reliably cleared by closing the final descriptor
-            // on all supported tty drivers. Release kernel exclusivity explicitly.
             unsafe {
                 libc::ioctl(self._handle.as_raw_fd(), libc::TIOCNXCL);
             }
         }
+        active.remove(&self.endpoint_key);
     }
 }
 
