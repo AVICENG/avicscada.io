@@ -844,7 +844,7 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
 /// read/write the canonical Station BACnet model, authorize with trusted
 /// Station security context, and durably commit write + audit before returning
 /// an ACK outcome. A Worker packet never supplies the principal or lease.
-pub /// A continuation is polled only by the Station owner. It must not block;
+/// A continuation is polled only by the Station owner. It must not block;
 /// None means the Host-side operation is still in flight, not success.
 pub(crate) trait BacnetServerRpcContinuation: Send {
     fn poll(
