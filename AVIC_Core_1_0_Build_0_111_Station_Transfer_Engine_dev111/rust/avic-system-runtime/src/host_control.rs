@@ -15287,18 +15287,20 @@ mod bacnet_mstp_serial_manifest_tests {
     #[test]
     fn signed_niagara_mstp_port_array_accepts_multiple_independent_serial_lines() {
         let ports = (0..3)
-            .map(|index| serde_json::json!({
-                "endpoint": format!("/dev/ttyS{index}"),
-                "baud_rate": 38400,
-                "node_role": "master",
-                "station_mac": index,
-                "max_master": 127,
-                "max_info_frames": 1,
-                "data_bits": 8,
-                "stop_bits": 1,
-                "parity": "N",
-                "direction_control": "none"
-            }))
+            .map(|index| {
+                serde_json::json!({
+                    "endpoint": format!("/dev/ttyS{index}"),
+                    "baud_rate": 38400,
+                    "node_role": "master",
+                    "station_mac": index,
+                    "max_master": 127,
+                    "max_info_frames": 1,
+                    "data_bits": 8,
+                    "stop_bits": 1,
+                    "parity": "N",
+                    "direction_control": "none"
+                })
+            })
             .collect::<Vec<_>>();
         let serial = serde_json::json!({"ports": ports});
         let mut config = serde_json::Map::new();
