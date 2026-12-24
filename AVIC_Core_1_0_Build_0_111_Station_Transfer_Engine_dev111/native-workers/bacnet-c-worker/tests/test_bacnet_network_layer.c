@@ -417,36 +417,25 @@ static void test_pending_npdu_retries_router_discovery_then_expires(void)
     destination.adr[0] = 7u;
     avic_bacnet_network_layer_set_time(&layer, 1000u);
     assert(avic_bacnet_network_layer_send(
-        &layer, &destination, &data, apdu, sizeof(apdu))  > 0);
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
     assert(ip.sends == 1u && mstp.sends == 1u);
     assert(layer.pending_count == 1u);
 
-    avic_bacnet_network_layer_set_time(&layer, 6000u);
-    (void)avic_bacnet_network_layer_purge_expired(
-        &layer, 6000u, 24u * 60u * 60u * 1000u);
-    assert(layer.pending_count == 1u);
-    assert(layer.pending[0].retry_count == 1u);
-    assert(ip.sends == 2u && mstp.sends == 2u);
+    for (uint64_t now_ms = 6000u; now_ms <= 31000u; now_ms += 5000u) {
+        avic_bacnet_network_layer_set_time(&layer, now_ms);
+        (void)avic_bacnet_network_layer_purge_expired(
+            &layer, now_ms, 24u * 60u * 60u * 1000u);
+        assert(layer.pending_count == 1u);
+        assert(layer.pending[0].retry_count ==
+            (uint8_t)((now_ms - 1000u) / 5000u));
+    }
+    assert(ip.sends == 7u && mstp.sends == 7u);
 
-    avic_bacnet_network_layer_set_time(&layer, 11000u);
+    avic_bacnet_network_layer_set_time(&layer, 36000u);
     (void)avic_bacnet_network_layer_purge_expired(
-        &layer, 11000u, 24u * 60u * 60u * 1000u);
-    assert(layer.pending_count == 1u);
-    assert(layer.pending[0].retry_count == 2u);
-    assert(ip.sends == 3u && mstp.sends == 3u);
-
-    avic_bacnet_network_layer_set_time(&layer, 16000u);
-    (void)avic_bacnet_network_layer_purge_expired(
-        &layer, 16000u, 24u * 60u * 60u * 1000u);
-    assert(layer.pending_count == 1u);
-    assert(layer.pending[0].retry_count == 3u);
-    assert(ip.sends == 4u && mstp.sends == 4u);
-
-    avic_bacnet_network_layer_set_time(&layer, 21000u);
-    (void)avic_bacnet_network_layer_purge_expired(
-        &layer, 21000u, 24u * 60u * 60u * 1000u);
+        &layer, 36000u, 24u * 60u * 60u * 1000u);
     assert(layer.pending_count == 0u);
-    assert(ip.sends == 4u && mstp.sends == 4u);
+    assert(ip.sends == 7u && mstp.sends == 7u);
 }
 
 static void test_transit_unknown_dnet_requests_router_discovery(void)
