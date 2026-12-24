@@ -1495,44 +1495,48 @@ impl BacnetServerRuntimeDispatcher {
         let atomic_clock = modification_clock.clone();
         let atomic_store = store.clone();
         let authorization_for_commit = std::sync::Arc::clone(&authorization);
-        self.file_write_commit = Some(Box::new(move |device, principal, request, ingress, snapshot, plan| {
-            let binding = match &plan {
-                BacnetFileWritePlan::Stream { binding, .. }
-                | BacnetFileWritePlan::Record { binding, .. } => binding,
-            };
-            let descriptor = device
-                .file_descriptors
-                .objects
-                .values()
-                .find(|descriptor| descriptor.file == *binding)
-                .ok_or_else(|| "Station BACnet File descriptor binding not found".to_owned())?;
-            let object = descriptor.id;
-            // Revalidate the exact authenticated peer/worker ingress and live
-            // Station lease immediately before computing and persisting bytes.
-            {
-                let mut authorize = authorization_for_commit
-                    .lock()
-                    .map_err(|_| "Station BACnet file authorization lock poisoned".to_owned())?;
-                authorize(principal, request, ingress, object)?;
-            }
-            let (date, time) = {
-                let mut clock = atomic_clock
-                    .lock()
-                    .map_err(|_| "Station BACnet clock lock poisoned".to_owned())?;
-                clock()
-            };
-            let candidate = commit_write_file(descriptor, &snapshot, plan.clone(), date, time)
-                .map_err(|error| format!("Station BACnet File transition rejected: {:?}", error))?;
-            atomic_store
-                .commit_atomic_write(
-                    principal,
-                    object,
-                    snapshot.content_revision,
-                    &plan,
-                    candidate,
-                )
-                .map_err(|error| format!("Station BACnet File transaction failed: {:?}", error))
-        }));
+        self.file_write_commit = Some(Box::new(
+            move |device, principal, request, ingress, snapshot, plan| {
+                let binding = match &plan {
+                    BacnetFileWritePlan::Stream { binding, .. }
+                    | BacnetFileWritePlan::Record { binding, .. } => binding,
+                };
+                let descriptor = device
+                    .file_descriptors
+                    .objects
+                    .values()
+                    .find(|descriptor| descriptor.file == *binding)
+                    .ok_or_else(|| "Station BACnet File descriptor binding not found".to_owned())?;
+                let object = descriptor.id;
+                // Revalidate the exact authenticated peer/worker ingress and live
+                // Station lease immediately before computing and persisting bytes.
+                {
+                    let mut authorize = authorization_for_commit.lock().map_err(|_| {
+                        "Station BACnet file authorization lock poisoned".to_owned()
+                    })?;
+                    authorize(principal, request, ingress, object)?;
+                }
+                let (date, time) = {
+                    let mut clock = atomic_clock
+                        .lock()
+                        .map_err(|_| "Station BACnet clock lock poisoned".to_owned())?;
+                    clock()
+                };
+                let candidate = commit_write_file(descriptor, &snapshot, plan.clone(), date, time)
+                    .map_err(|error| {
+                        format!("Station BACnet File transition rejected: {:?}", error)
+                    })?;
+                atomic_store
+                    .commit_atomic_write(
+                        principal,
+                        object,
+                        snapshot.content_revision,
+                        &plan,
+                        candidate,
+                    )
+                    .map_err(|error| format!("Station BACnet File transaction failed: {:?}", error))
+            },
+        ));
         let descriptor_store = store.clone();
         self.file_descriptor_write_commit = Some(Box::new(
             move |principal, expected_revision, candidate, event| {
@@ -2635,17 +2639,11 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 let Some(commit_file) = self.file_write_commit.as_mut() else {
                     return response(BacnetServerRpcOutcome::Abort { reason: 0 });
                 };
-                let committed = match commit_file(
-                    &self.device,
-                    &principal,
-                    request,
-                    binding,
-                    snapshot,
-                    plan,
-                ) {
-                    Ok(committed) => committed,
-                    Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
-                };
+                let committed =
+                    match commit_file(&self.device, &principal, request, binding, snapshot, plan) {
+                        Ok(committed) => committed,
+                        Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
+                    };
                 if committed.snapshot.binding.station_id != runtime.station_id()
                     || committed.snapshot.binding.generation != runtime.generation()
                     || committed.descriptor.file != committed.snapshot.binding
@@ -4508,10 +4506,26 @@ mod tests {
             stream_data: Some(b"old-generation".to_vec()),
             records: None,
         };
-        assert!(bacnet_file_snapshot_matches_station(&snapshot, "station-a", 12));
-        assert!(!bacnet_file_snapshot_matches_station(&snapshot, "station-a", 13));
-        assert!(!bacnet_file_snapshot_matches_station(&snapshot, "station-b", 12));
-        assert!(!bacnet_file_snapshot_matches_station(&snapshot, "station-a", 0));
+        assert!(bacnet_file_snapshot_matches_station(
+            &snapshot,
+            "station-a",
+            12
+        ));
+        assert!(!bacnet_file_snapshot_matches_station(
+            &snapshot,
+            "station-a",
+            13
+        ));
+        assert!(!bacnet_file_snapshot_matches_station(
+            &snapshot,
+            "station-b",
+            12
+        ));
+        assert!(!bacnet_file_snapshot_matches_station(
+            &snapshot,
+            "station-a",
+            0
+        ));
     }
 
     #[test]
@@ -5262,8 +5276,7 @@ mod host_write_readback_tests {
         );
         // A transport ACK without a new independent readback is not proof
         // that the previous physical Priority_Array slot became NULL.
-        host_result["relinquish_result"]["result"]["readback_sequence"] =
-            serde_json::json!(0);
+        host_result["relinquish_result"]["result"]["readback_sequence"] = serde_json::json!(0);
 
         assert!(apply_host_bacnet_write_readback(
             &mut candidate,
@@ -5355,7 +5368,9 @@ mod host_write_readback_tests {
             BacnetServerRpcOutcome::Abort { .. }
         ));
         assert_eq!(commits.load(Ordering::SeqCst), 0);
-        assert!(!dispatcher.pending_point_writes.contains_key(&request.rpc_id));
+        assert!(!dispatcher
+            .pending_point_writes
+            .contains_key(&request.rpc_id));
     }
 
     #[test]
