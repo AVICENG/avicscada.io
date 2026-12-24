@@ -3902,7 +3902,9 @@ impl StationHistorySampleWriter {
             use std::os::windows::fs::OpenOptionsExt;
             options.custom_flags(0x0020_0000);
         }
-        let mut file = options.open(path)?;
+        let mut file = options.open(path).map_err(|error| {
+            io::Error::new(error.kind(), format!("Station History archive open failed: {error}"))
+        })?;
         let opened_metadata = file.metadata()?;
         if !opened_metadata.is_file() || opened_metadata.file_type().is_symlink() {
             return Err(io::Error::new(
@@ -3924,7 +3926,9 @@ impl StationHistorySampleWriter {
                 file.set_permissions(fs::Permissions::from_mode(0o600))?;
             }
         }
-        file.lock_exclusive()?;
+        file.lock_exclusive().map_err(|error| {
+            io::Error::new(error.kind(), format!("Station History archive lock failed: {error}"))
+        })?;
         let mut file_bytes = file.metadata()?.len();
         if file_bytes > STATION_HISTORY_MAX_FILE_BYTES {
             let _ = FileExt::unlock(&file);
