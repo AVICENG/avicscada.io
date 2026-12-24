@@ -5538,7 +5538,7 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
             const char *failure_code = error_class || error_code ? "BACNET_ERROR" :
                 abort_reason ? "BACNET_ABORT" :
                 reject_reason ? "BACNET_REJECT" : "CHANGE_DEVICE_ID_WRITE_FAILED";
-            return json_pack("{s:o,s:b,s:I,s:b,s:s,s:i,s:i,s:i}",
+            return json_pack("{s:o,s:b,s:b,s:I,s:b,s:s,s:i,s:i,s:i}",
                 "changed", changed,
                 "all_writes_acknowledged", 0,
                 "all_readbacks_verified", 0,
@@ -5570,9 +5570,10 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
         if (identifier) json_decref(identifier);
         if (!readback_matches) {
             *kind = "change_device_ids_result";
-            return json_pack("{s:o,s:b,s:I,s:b,s:s}",
+            return json_pack("{s:o,s:b,s:b,s:I,s:b,s:s}",
                 "changed", changed,
                 "all_writes_acknowledged", 0,
+                "all_readbacks_verified", 0,
                 "failed_index", (json_int_t)i,
                 "reconciliation_required", 1,
                 "failure_code", "DEVICE_INSTANCE_READBACK_MISMATCH");
@@ -5588,9 +5589,10 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
             avic_bacnet_telemetry_remap_device_instance(
                 w->telemetry, old_instance, target_ids[i]) < 0) {
             *kind = "change_device_ids_result";
-            return json_pack("{s:o,s:b,s:I,s:b,s:s}",
+            return json_pack("{s:o,s:b,s:b,s:I,s:b,s:s}",
                 "changed", changed,
                 "all_writes_acknowledged", 0,
+                "all_readbacks_verified", 0,
                 "failed_index", (json_int_t)i,
                 "reconciliation_required", 1,
                 "failure_code", "TELEMETRY_BINDING_REMAP_CONFLICT");
