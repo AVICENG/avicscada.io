@@ -21,6 +21,9 @@ typedef enum avic_mstp_serial_status {
 /* Parse a decimal inherited FD/HANDLE and verify it is an open serial character device. */
 avic_mstp_serial_status avic_mstp_serial_parse_inherited_handle(
     const char *text, intptr_t *native_handle);
+/* Resolve AVIC_WORKER_SERIAL_FD_n / AVIC_WORKER_SERIAL_HANDLE_n. */
+avic_mstp_serial_status avic_mstp_serial_parse_inherited_handle_at(
+    size_t port_index, intptr_t *native_handle);
 
 /* The handle must be inherited from the Rust Supervisor lease. This API never opens a device. */
 avic_mstp_serial_status avic_mstp_serial_configure_inherited(
