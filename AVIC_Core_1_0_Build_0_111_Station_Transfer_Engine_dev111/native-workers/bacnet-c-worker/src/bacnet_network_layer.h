@@ -67,7 +67,10 @@ typedef struct avic_bacnet_pending_npdu {
     uint16_t npdu_length;
     uint64_t queued_at_ms;
     uint8_t retry_count;
+    uint8_t transit;
+    uint16_t ingress_network;
     unsigned used;
+    BACNET_ADDRESS link_source;
     uint8_t npdu[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
 } avic_bacnet_pending_npdu;
 
