@@ -365,6 +365,34 @@ impl From<CommandLedgerError> for RuntimeCommandLedgerError {
     }
 }
 
+/// Immutable, generation-scoped lookup from the canonical Station BACnet Network
+/// and port identity to the selected C transport backend. Device/Point managers
+/// remain shared by the Network; this index is transport routing only.
+type BacnetNetworkPortDispatchIndex = BTreeMap<(String, String), avic_engineering_core::bacnet_port_contract::BacnetPortDispatch>;
+
+fn build_bacnet_network_port_dispatch_index(
+    networks: impl IntoIterator<Item = (String, Vec<avic_engineering_core::bacnet_port_contract::BacnetNetworkPort>)>,
+) -> Result<BacnetNetworkPortDispatchIndex, RuntimeTransitionError> {
+    use avic_engineering_core::bacnet_port_contract::{dispatch_for_port, validate_bacnet_port_set};
+    let mut index = BacnetNetworkPortDispatchIndex::new();
+    for (network_id, ports) in networks {
+        if ports.is_empty() { continue; }
+        if ports.iter().any(|port| port.identity.network_id != network_id)
+            || validate_bacnet_port_set(&ports).is_err() {
+            return Err(RuntimeTransitionError::StationModelMismatch);
+        }
+        for port in &ports {
+            if let Some(dispatch) = dispatch_for_port(port).map_err(|_| RuntimeTransitionError::StationModelMismatch)? {
+                let key = (dispatch.network_id.clone(), dispatch.port_id.clone());
+                if index.insert(key, dispatch).is_some() {
+                    return Err(RuntimeTransitionError::StationModelMismatch);
+                }
+            }
+        }
+    }
+    Ok(index)
+}
+
 /// Single-writer Point/Signal state owned by one Station Runtime instance.
 /// Mutation requires &mut self; readers obtain consistent cloned snapshots.
 #[derive(Debug)]
@@ -391,6 +419,8 @@ pub struct StationRuntime {
     station_model: Option<Station>,
     /// Driver protocol catalog captured with the same signed Station Artifact.
     driver_catalog: Option<Vec<DriverManifest>>,
+    /// Verified Niagara-style BACnet Network → Port → C backend routing index.
+    bacnet_port_dispatches: BacnetNetworkPortDispatchIndex,
     state: StationRuntimeState,
     points: BTreeMap<String, PointValue>,
     /// Ephemeral monotonic receive time for each live point sample. Deliberately
@@ -489,6 +519,7 @@ impl StationRuntime {
             deployment_identity: None,
             station_model: None,
             driver_catalog: None,
+            bacnet_port_dispatches: BacnetNetworkPortDispatchIndex::new(),
             state: StationRuntimeState::Prepared,
             points: BTreeMap::new(),
             point_receive_monotonic_ns: BTreeMap::new(),
@@ -595,14 +626,31 @@ impl StationRuntime {
         {
             return Err(RuntimeTransitionError::StationModelMismatch);
         }
+        let bacnet_port_dispatches = build_bacnet_network_port_dispatch_index(
+            station.networks.iter().map(|network| (
+                network.id.clone(),
+                network.drivers.iter().flat_map(|driver| driver.bacnet_ports.iter().cloned()).collect(),
+            )),
+        )?;
         self.station_model = Some(station);
         self.driver_catalog = Some(driver_catalog);
+        self.bacnet_port_dispatches = bacnet_port_dispatches;
         Ok(())
     }
 
     /// Read-only canonical Station model sealed into the active deployment.
     pub fn station_model(&self) -> Option<&Station> {
         self.station_model.as_ref()
+    }
+
+    /// Resolve one configured port under its canonical BACnet Network. Disabled ports are absent.
+    pub fn bacnet_port_dispatch(&self, network_id: &str, port_id: &str) -> Option<&avic_engineering_core::bacnet_port_contract::BacnetPortDispatch> {
+        self.bacnet_port_dispatches.get(&(network_id.to_owned(), port_id.to_owned()))
+    }
+
+    /// Enumerate enabled transport ports belonging to one shared Network.
+    pub fn bacnet_network_port_dispatches(&self, network_id: &str) -> impl Iterator<Item = &avic_engineering_core::bacnet_port_contract::BacnetPortDispatch> {
+        self.bacnet_port_dispatches.iter().filter(move |((id, _), _)| id == network_id).map(|(_, dispatch)| dispatch)
     }
 
     /// Read-only driver protocol catalog sealed into the same deployment.
@@ -6655,5 +6703,46 @@ mod bacnet_client_cov_station_wal_tests {
         assert_eq!(commands[0].station_generation, 8);
         assert_eq!(commands[0].worker_epoch, 11);
         cleanup(&path);
+    }
+}
+
+
+#[cfg(test)]
+mod bacnet_network_port_runtime_tests {
+    use super::*;
+    use avic_engineering_core::bacnet_port_contract::{BacnetNetworkPort, BacnetPortIdentity, BacnetPortTransport, MstpNodeRole, MstpPortConfig, Rs485DirectionControl, BacnetPortWorkerBackend};
+    fn ip_port(network_id: &str, port_id: &str, network_number: u16) -> BacnetNetworkPort {
+        BacnetNetworkPort { identity: BacnetPortIdentity { network_id: network_id.into(), port_id: port_id.into(), network_number }, transport: BacnetPortTransport::Ip, enabled: true, mstp: None }
+    }
+    fn mstp_port(network_id: &str, port_id: &str, network_number: u16) -> BacnetNetworkPort {
+        BacnetNetworkPort { identity: BacnetPortIdentity { network_id: network_id.into(), port_id: port_id.into(), network_number }, transport: BacnetPortTransport::Mstp, enabled: true, mstp: Some(MstpPortConfig { serial_port: "/dev/ttyUSB0".into(), baud_rate: 38_400, node_role: MstpNodeRole::Master, station_mac: 10, max_master: 127, max_info_frames: 1, direction_control: Rs485DirectionControl::KernelManaged }) }
+    }
+    #[test]
+    fn one_station_network_indexes_ip_and_mstp_as_distinct_transport_ports() {
+        let id = "site-a/bacnet";
+        let index = build_bacnet_network_port_dispatch_index([(id.into(), vec![ip_port(id, "ip/uplink", 100), mstp_port(id, "mstp/floor-1", 200)])]).unwrap();
+        assert_eq!(index.len(), 2);
+        assert_eq!(index.get(&(id.into(), "ip/uplink".into())).unwrap().backend, BacnetPortWorkerBackend::BacnetIpCWorker);
+        assert_eq!(index.get(&(id.into(), "mstp/floor-1".into())).unwrap().backend, BacnetPortWorkerBackend::BacnetMstpCWorker);
+        assert!(index.values().all(|entry| entry.network_id == id));
+    }
+    #[test]
+    fn disabled_port_is_not_exposed_to_manager_dispatch() {
+        let id = "site-a/bacnet"; let mut port = ip_port(id, "ip/standby", 101); port.enabled = false;
+        assert!(build_bacnet_network_port_dispatch_index([(id.into(), vec![port])]).unwrap().is_empty());
+    }
+    #[test]
+    fn duplicate_port_identity_across_network_contributions_fails_closed() {
+        let id = "site-a/bacnet";
+        let result = build_bacnet_network_port_dispatch_index([(id.into(), vec![ip_port(id, "ip/uplink", 100)]), (id.into(), vec![ip_port(id, "ip/uplink", 101)])]);
+        assert!(matches!(result, Err(RuntimeTransitionError::StationModelMismatch)));
+    }
+    #[test]
+    fn identical_port_ids_in_different_networks_do_not_cross_route() {
+        let a = "site-a/bacnet"; let b = "site-b/bacnet";
+        let index = build_bacnet_network_port_dispatch_index([(a.into(), vec![ip_port(a, "ip/uplink", 100)]), (b.into(), vec![ip_port(b, "ip/uplink", 200)])]).unwrap();
+        assert!(index.contains_key(&(a.into(), "ip/uplink".into())));
+        assert!(index.contains_key(&(b.into(), "ip/uplink".into())));
+        assert_eq!(index.len(), 2);
     }
 }
