@@ -345,7 +345,9 @@ impl BacnetClientCovJournalStore {
             {
                 // Windows cannot replace a destination while its journal handle
                 // remains open. The stable sidecar lock stays held throughout.
-                let placeholder = self._lock_file.try_clone()
+                let placeholder = self
+                    ._lock_file
+                    .try_clone()
                     .map_err(|error| ioerr("clone_lock_placeholder", error))?;
                 let old_journal = std::mem::replace(&mut self.file, placeholder);
                 drop(old_journal);
@@ -364,9 +366,10 @@ impl BacnetClientCovJournalStore {
             FileExt::try_lock_exclusive(&replacement)
                 .map_err(|_| BacnetClientCovStoreError::LockUnavailable)?;
             self.file = replacement;
-            self.file.seek(SeekFrom::End(0))
+            self.file
+                .seek(SeekFrom::End(0))
                 .map_err(|error| ioerr("seek_replaced_journal", error))?;
-            self.record_count = u64::from(self.last_record.is_some());
+            self.record_count = if self.last_record.is_some() { 1 } else { 0 };
             sync_parent_directory(&self.path)?;
             Ok(())
         })();
