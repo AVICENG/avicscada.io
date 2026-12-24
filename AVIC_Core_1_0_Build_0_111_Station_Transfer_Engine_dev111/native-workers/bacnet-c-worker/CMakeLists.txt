@@ -44,9 +44,12 @@ if(TARGET bacnet-stack)
     "${bacnet_stack_SOURCE_DIR}/src/bacnet/datalink/dlmstp.c")
 endif()
 
-# Niagara's BacnetNetwork selects its active link layer per NetworkPort.
-# Compile IP and MS/TP into this one stack and let dlenv_init() select the
-# configured link via BACNET_DATALINK; do not build a second BACnet worker.
+# Build the IP and MS/TP protocol components into the single BACnet worker.
+# IMPORTANT: BACDL_MULTIPLE only enables stack datalink selection support; it
+# does NOT create Niagara-style concurrent NetworkPort contexts. main.c still
+# uses the global dlenv_init() path and the MS/TP adapter is not yet wired into
+# its RX/TX loop. Do not mark MS/TP or multi-port BACnet as operational until
+# each port has an independent link context and shared NPDU/router dispatch.
 if(TARGET bacnet-stack)
   target_compile_definitions(bacnet-stack PUBLIC BACDL_MULTIPLE=1)
 endif()
