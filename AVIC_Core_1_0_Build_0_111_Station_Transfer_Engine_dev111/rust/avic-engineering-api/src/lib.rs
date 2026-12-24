@@ -86,6 +86,7 @@ const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
 const HISTORY_CONFIGURE_SCOPE: &str = "engineering.history.configure";
+const STATION_FILE_READ_SCOPE: &str = "station.file.read";
 const POINT_WRITE_SCOPE: &str = "point.write";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
@@ -282,6 +283,11 @@ impl EngineeringPrincipal {
             || principal.permissions.contains("*")
         {
             scopes.insert(HISTORY_CONFIGURE_SCOPE.to_owned());
+        }
+        if principal.permissions.contains(STATION_FILE_READ_SCOPE)
+            || principal.permissions.contains("*")
+        {
+            scopes.insert(STATION_FILE_READ_SCOPE.to_owned());
         }
         Self::new_scoped(
             subject,
