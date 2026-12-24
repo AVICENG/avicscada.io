@@ -439,7 +439,7 @@ static int router_address_matches(
 static void set_router_status(
     avic_bacnet_network_layer *layer, uint16_t destination_network,
     uint16_t ingress_network, const BACNET_ADDRESS *source,
-    avic_bacnet_router_status status)
+    avic_bacnet_router_status status, int learn_if_missing)
 {
     avic_bacnet_network_route *route = NULL;
     for (size_t i = 0u; i < layer->route_count; ++i) {
