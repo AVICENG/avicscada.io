@@ -246,7 +246,10 @@ int avic_mstp_dlmstp_port_send(
         return 0;
     }
     select_session(session);
-    if (destination == NULL) {
+    /* The shared Network Layer represents fan-out broadcasts with an
+     * empty link address. Convert that sentinel to the real MS/TP broadcast
+     * MAC; dlmstp_send_pdu() must never see an empty destination here. */
+    if (destination == NULL || destination->mac_len == 0u) {
         dlmstp_get_broadcast_address(&target);
     } else {
         target = *destination;
