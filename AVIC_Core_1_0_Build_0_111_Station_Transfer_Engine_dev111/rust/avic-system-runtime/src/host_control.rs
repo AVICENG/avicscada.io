@@ -9733,7 +9733,8 @@ impl HostControlRequest {
                         .into_bytes();
                     }
                     let worker_id = record.prepared.spec.id.clone();
-                    if record.state == crate::host_instance_table::HostInstanceState::Stopped {
+                    let instance_state = record.state.clone();
+                    if instance_state == crate::host_instance_table::HostInstanceState::Stopped {
                         // Stop is idempotent after the durable transition: that
                         // transition is written only after Supervisor reaps the
                         // process and Runtime confirms the exact ProcessIdentity.
@@ -9754,7 +9755,7 @@ impl HostControlRequest {
                         };
                     }
                     if !matches!(
-                        record.state,
+                        instance_state,
                         crate::host_instance_table::HostInstanceState::Active
                             | crate::host_instance_table::HostInstanceState::Quarantined
                     ) {
@@ -9773,14 +9774,23 @@ impl HostControlRequest {
                         .active_runtime_sessions()
                         .into_iter()
                         .find(|session| session.worker_id == worker_id);
+                    if instance_state == crate::host_instance_table::HostInstanceState::Active
+                        && runtime_session.is_none()
+                    {
+                        return host_control_error_response(
+                            &request_id,
+                            version,
+                            "driver_instance_runtime_session_unavailable",
+                        )
+                        .to_string()
+                        .into_bytes();
+                    }
+                    // A Quarantined record may be retried after an earlier Stop
+                    // confirmed the exact process reap and cleared its session,
+                    // but failed before clearing the remaining descriptor state.
                     let fence_result = provisioning_deps
                         .ok_or("driver_instance_endpoint_fence_unavailable")
-                        .and_then(|deps| {
-                            runtime_session
-                                .as_ref()
-                                .ok_or("driver_instance_runtime_session_unavailable")?;
-                            fence_worker_data_plane(deps, &worker_id)
-                        });
+                        .and_then(|deps| fence_worker_data_plane(deps, &worker_id));
                     if fence_result.is_err() {
                         let _ = table.transition_durable(
                             &installation_id,
@@ -9803,15 +9813,18 @@ impl HostControlRequest {
                             let finalize_result = (|| -> Result<(), &'static str> {
                                 let deps = provisioning_deps
                                     .ok_or("driver_instance_endpoint_fence_unavailable")?;
-                                let session = runtime_session
-                                    .as_ref()
-                                    .ok_or("driver_instance_runtime_session_unavailable")?;
-                                deps.runtime_client
-                                    .confirm_process_reaped(
-                                        &session.session_id,
-                                        session.process_identity.clone(),
-                                    )
-                                    .map_err(|_| "driver_instance_runtime_reap_unconfirmed")?;
+                                if let Some(session) = runtime_session.as_ref() {
+                                    deps.runtime_client
+                                        .confirm_process_reaped(
+                                            &session.session_id,
+                                            session.process_identity.clone(),
+                                        )
+                                        .map_err(|_| "driver_instance_runtime_reap_unconfirmed")?;
+                                } else if instance_state
+                                    != crate::host_instance_table::HostInstanceState::Quarantined
+                                {
+                                    return Err("driver_instance_runtime_session_unavailable");
+                                }
                                 table
                                     .clear_active_runtime_session(
                                         &installation_id,
