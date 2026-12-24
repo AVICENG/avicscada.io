@@ -312,6 +312,7 @@ impl HostInstanceTable {
                 | (HostInstanceState::Prepared, HostInstanceState::Stopped)
                 | (HostInstanceState::Active, HostInstanceState::Stopped)
                 | (HostInstanceState::Stopped, HostInstanceState::Active)
+                | (HostInstanceState::Stopped, HostInstanceState::Quarantined)
                 | (HostInstanceState::Prepared, HostInstanceState::Quarantined)
                 | (HostInstanceState::Active, HostInstanceState::Quarantined)
                 | (HostInstanceState::Quarantined, HostInstanceState::Stopped)
@@ -591,7 +592,10 @@ impl HostInstanceTable {
             .ok_or(InstanceTableError::UnknownInstance)?;
         if !matches!(
             record.state,
-            HostInstanceState::Active | HostInstanceState::Quarantined
+            HostInstanceState::Prepared
+                | HostInstanceState::Stopped
+                | HostInstanceState::Active
+                | HostInstanceState::Quarantined
         ) {
             return Err(InstanceTableError::InvalidStateTransition);
         }
@@ -629,7 +633,10 @@ impl HostInstanceTable {
             .ok_or(InstanceTableError::UnknownInstance)?;
         if !matches!(
             record.state,
-            HostInstanceState::Prepared | HostInstanceState::Active | HostInstanceState::Quarantined
+            HostInstanceState::Prepared
+                | HostInstanceState::Stopped
+                | HostInstanceState::Active
+                | HostInstanceState::Quarantined
         ) || record.active_session.is_some()
         {
             return Err(InstanceTableError::InvalidStateTransition);
@@ -1177,6 +1184,7 @@ impl HostInstanceTable {
                 | (HostInstanceState::Prepared, HostInstanceState::Stopped)
                 | (HostInstanceState::Active, HostInstanceState::Stopped)
                 | (HostInstanceState::Stopped, HostInstanceState::Active)
+                | (HostInstanceState::Stopped, HostInstanceState::Quarantined)
                 | (HostInstanceState::Prepared, HostInstanceState::Quarantined)
                 | (HostInstanceState::Active, HostInstanceState::Quarantined)
                 | (HostInstanceState::Quarantined, HostInstanceState::Stopped)
