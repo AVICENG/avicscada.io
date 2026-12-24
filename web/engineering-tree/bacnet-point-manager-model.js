@@ -32,12 +32,20 @@ function displayValue(value) {
 }
 
 export function bacnetPointManagerRow(point, sample) {
+  // The Station artifact stores the protocol address in BacnetProxyExt.
+  // Accept the canonical nested shape first; the flat fallback is retained
+  // only for older already-projected tree payloads.
+  const proxy = point?.bacnet_proxy || point || {};
+  const objectTypeValue = proxy.object_type ?? point?.object_type;
+  const objectInstanceValue = proxy.object_instance ?? point?.object_instance;
+  const propertyIdValue = proxy.property_id ?? point?.property_id;
+  const arrayIndexValue = proxy.array_index ?? point?.array_index;
   const value = sample?.value ?? sample ?? null;
   const quality = sample?.quality || (sample ? "unknown" : "no-runtime-sample");
   const writablePresentValue = point?.access === "read_write"
-    && Number(point?.property_id) === 85
-    && (point?.array_index === null || point?.array_index === undefined);
-  const objectType = Number(point?.object_type);
+    && Number(propertyIdValue) === 85
+    && (arrayIndexValue === null || arrayIndexValue === undefined);
+  const objectType = Number(objectTypeValue);
   const priorityArrayManagedOutput = [1, 4, 14].includes(objectType);
   const priorityArrayCheckedValue = [2, 5, 19].includes(objectType)
     && point?.priority_array_checked === true;
@@ -59,10 +67,11 @@ export function bacnetPointManagerRow(point, sample) {
     type: point?.niagara_type || "Not modeled",
     out: displayValue(value),
     enabled: point?.enabled === undefined || point?.enabled === null ? "Not modeled" : String(point.enabled),
-    object_id: String(point?.object_type) + ":" + String(point?.object_instance),
-    property_id: String(point?.property_id ?? "—"),
-    array_index: point?.array_index === null || point?.array_index === undefined
-      ? "—" : String(point.array_index),
+    object_id: objectTypeValue === undefined || objectInstanceValue === undefined
+      ? "—" : String(objectTypeValue) + ":" + String(objectInstanceValue),
+    property_id: String(propertyIdValue ?? "—"),
+    array_index: arrayIndexValue === null || arrayIndexValue === undefined
+      ? "—" : String(arrayIndexValue),
     tuning_policy: point?.tuning_policy || "Not modeled",
     // Niagara Data Type is BACnet ASN metadata; AVIC PointValueType.scalar
     // is not an ASN type and must not be presented as one.
