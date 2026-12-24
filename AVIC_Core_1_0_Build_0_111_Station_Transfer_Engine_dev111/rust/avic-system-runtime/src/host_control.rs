@@ -14547,9 +14547,10 @@ mod bacnet_cov_host_control_tests {
     fn accepts_maximum_bacnet_object_instance_but_rejects_reserved_device_instance() {
         let mut maximum_object = valid_payload();
         maximum_object["object_instance"] = Value::from(4_194_303u64);
-        assert!(HostControlRequest::parse(
-            &serde_json::to_vec(&request(maximum_object)).unwrap()
-        ).is_ok());
+        assert!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(maximum_object)).unwrap())
+                .is_ok()
+        );
 
         let mut invalid_device = valid_payload();
         invalid_device["device_instance"] = Value::from(4_194_303u64);
