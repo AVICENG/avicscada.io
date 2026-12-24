@@ -416,6 +416,7 @@ mod tests {
         )
         .unwrap();
         assert!(!engineer.permissions.contains("bacnet.time_sync"));
+        assert!(!engineer.permissions.contains("bacnet.cov.manage"));
     }
 
     #[test]
