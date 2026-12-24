@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 // BACnet Stack's Send_COV_Subscribe_Address returns invoke ID 0 when it
 // cannot allocate/send a transaction. Reserve zero as the failure sentinel.
 pub const MAX_SUBSCRIPTIONS: usize = 255;
+pub const MIN_LIFETIME_SECONDS: u32 = 300;
 pub const MAX_LIFETIME_SECONDS: u32 = 86_400;
 pub const REQUEST_TIMEOUT_MS: u64 = 10_000;
 
@@ -222,6 +223,9 @@ impl CovRegistry {
         if lifetime > MAX_LIFETIME_SECONDS {
             return Err(CovError::InvalidLifetime);
         }
+        // Niagara BBacnetDevice.subscribeCov clamps requested lifetimes to
+        // at least 300 seconds. Keep Station deadlines and wire lifetime aligned.
+        let lifetime = lifetime.max(MIN_LIFETIME_SECONDS);
         if cov_increment.is_some() && key.property_identifier.is_none() {
             return Err(CovError::InvalidCovIncrement);
         }
@@ -271,9 +275,10 @@ impl CovRegistry {
         epoch: u64,
     ) -> Result<CovCommand, CovError> {
         Self::validate_key(key)?;
-        if lifetime == 0 || lifetime > MAX_LIFETIME_SECONDS {
+        if lifetime > MAX_LIFETIME_SECONDS {
             return Err(CovError::InvalidLifetime);
         }
+        let lifetime = lifetime.max(MIN_LIFETIME_SECONDS);
         if self.pending.values().any(|pending| &pending.key == key) {
             return Err(CovError::OperationPending);
         }
@@ -722,7 +727,11 @@ impl CovRegistry {
             let snapshot = CovSnapshot {
                 key: item.key.clone(),
                 confirmed: item.confirmed,
-                lifetime_seconds: item.lifetime_seconds,
+                lifetime_seconds: if item.unsubscribe_requested {
+                    item.lifetime_seconds
+                } else {
+                    item.lifetime_seconds.max(MIN_LIFETIME_SECONDS)
+                },
                 cov_increment: item.cov_increment,
                 state: CovState::Failed,
                 expires_at_ms: None,
@@ -847,7 +856,7 @@ mod tests {
     #[test]
     fn request_cannot_be_completed_by_a_different_driver_instance() {
         let mut r = CovRegistry::default();
-        let command = r.subscribe(key(), false, 60, 1, 7, 3).unwrap();
+        let command = r.subscribe(key(), false, 300, 1, 7, 3).unwrap();
         assert_eq!(
             r.acknowledge("driver-2", command.request_id, 2, 7, 3),
             Err(CovError::DriverMismatch)
@@ -856,7 +865,7 @@ mod tests {
 
         let mut other = key();
         other.driver_instance_id = "driver-2".to_owned();
-        let second = r.subscribe(other, false, 60, 3, 7, 9).unwrap();
+        let second = r.subscribe(other, false, 300, 3, 7, 9).unwrap();
         assert_eq!(
             r.acknowledge("driver-1", second.request_id, 4, 7, 9),
             Err(CovError::DriverMismatch)
@@ -871,8 +880,8 @@ mod tests {
         let mut second_key = key();
         second_key.driver_instance_id = "driver-2".to_owned();
 
-        let first = registry.subscribe(first_key.clone(), true, 60, 0, 7, 3).unwrap();
-        let second = registry.subscribe(second_key.clone(), true, 60, 0, 7, 9).unwrap();
+        let first = registry.subscribe(first_key.clone(), true, 300, 0, 7, 3).unwrap();
+        let second = registry.subscribe(second_key.clone(), true, 300, 0, 7, 9).unwrap();
         registry.acknowledge("driver-1", first.request_id, 1, 7, 3).unwrap();
         registry.acknowledge("driver-2", second.request_id, 1, 7, 9).unwrap();
 
@@ -975,7 +984,7 @@ mod tests {
     #[test]
     fn repeated_restart_notification_for_same_worker_epoch_is_idempotent() {
         let mut registry = CovRegistry::default();
-        let first = registry.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+        let first = registry.subscribe(key(), true, 300, 0, 7, 3).unwrap();
 
         assert!(registry.worker_restarted("driver-1", 1, 7, 3).unwrap().is_empty());
         assert_eq!(
@@ -991,7 +1000,7 @@ mod tests {
     #[test]
     fn repeated_restart_notification_retries_failed_command_on_same_worker_epoch() {
         let mut registry = CovRegistry::default();
-        let first = registry.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+        let first = registry.subscribe(key(), true, 300, 0, 7, 3).unwrap();
         registry.fail("driver-1", first.request_id, "worker_dispatch_failed", 7, 3).unwrap();
 
         let retry = registry.worker_restarted("driver-1", 2, 7, 3).unwrap();
@@ -1009,7 +1018,7 @@ mod tests {
     #[test]
     fn restart_resubscribes_with_new_fence_and_stale_ack_is_rejected() {
         let mut r = CovRegistry::default();
-        let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+        let c = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
         assert_eq!(
             r.acknowledge("driver-1", c.request_id, 1, 8, 3),
             Err(CovError::StaleFence)
@@ -1198,13 +1207,13 @@ mod tests {
     #[test]
     fn timeout_becomes_failed_and_property_reference_is_validated() {
         let mut r = CovRegistry::default();
-        let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+        let c = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
         r.tick("driver-1", REQUEST_TIMEOUT_MS, 7, 3);
         assert_eq!(r.snapshot(&key()).unwrap().state, CovState::Failed);
         let mut bad = key();
         bad.array_index = Some(0);
         assert_eq!(
-            r.subscribe(bad, true, 60, 0, 7, 3),
+            r.subscribe(bad, true, 300, 0, 7, 3),
             Err(CovError::InvalidPropertyReference)
         );
         assert_eq!(c.operation, CovOperation::Subscribe);
@@ -1212,7 +1221,7 @@ mod tests {
     #[test]
     fn failed_cov_operation_retries_after_bounded_backoff_with_same_operation() {
         let mut registry = CovRegistry::default();
-        let command = registry.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+        let command = registry.subscribe(key(), true, 300, 0, 7, 3).unwrap();
 
         registry.tick("driver-1", REQUEST_TIMEOUT_MS, 7, 3);
         assert_eq!(registry.snapshot(&key()).unwrap().state, CovState::Failed);
@@ -1246,7 +1255,7 @@ mod tests {
         let mut subscription_key = key();
         subscription_key.driver_instance_id = "driver-b".to_owned();
         let command = registry
-            .subscribe(subscription_key.clone(), true, 60, 0, 7, 3)
+            .subscribe(subscription_key.clone(), true, 300, 0, 7, 3)
             .unwrap();
 
         registry.tick("driver-b", REQUEST_TIMEOUT_MS, 7, 3);
@@ -1261,7 +1270,7 @@ mod tests {
     #[test]
     fn expired_old_fence_retires_request_id_without_mutating_new_snapshot() {
         let mut r = CovRegistry::default();
-        let command = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+        let command = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
         let snapshot = r.subscriptions.get_mut(&key()).unwrap();
         snapshot.station_generation = 8;
         snapshot.worker_epoch = 4;
