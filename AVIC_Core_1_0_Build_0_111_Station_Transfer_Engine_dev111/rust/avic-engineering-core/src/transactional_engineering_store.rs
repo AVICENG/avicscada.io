@@ -5,7 +5,7 @@
 //! Legacy DurableProjectStore files remain readable during staged migration;
 //! they are not silently mixed with this store's committed generation.
 use crate::bacnet_server_contract::{
-    BacnetExportObjectType as ExportObjectType, BacnetObjectId, BacnetPriority, BacnetServerDevice,
+    BacnetExportObjectType as ExportObjectType, BacnetObjectId, BacnetServerDevice,
     BacnetServerValue,
 };
 use crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleAuditEvent;
@@ -1949,9 +1949,8 @@ impl TransactionalEngineeringStore {
         let mut committed_device = previous.clone();
         let committed_target = committed_device
             .export_table
-            .objects
-            .get_mut(&event.object)
-            .ok_or_else(|| {
+            .get_mut(event.object)
+            .map_err(|_| {
                 EngineeringSnapshotStoreError::InvalidSnapshot(
                     "BACnet Server write target disappeared during merge".into(),
                 )
