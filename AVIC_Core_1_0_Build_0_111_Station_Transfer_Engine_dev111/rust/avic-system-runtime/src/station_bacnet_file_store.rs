@@ -169,6 +169,133 @@ impl StationBacnetFileStore {
         Ok(envelope)
     }
 
+    /// Materialize a BACnet stream-file projection from the canonical Station
+    /// resource. The resource store remains the Station identity/content authority;
+    /// the BACnet envelope adds protocol descriptor state and its audit chain.
+    pub fn provision_from_station_resource(
+        &self,
+        resources: &avic_engineering_core::station_file_resource::StationFileResourceStore,
+        descriptor: BacnetServerFileDescriptor,
+    ) -> Result<(), StationBacnetFileStoreError> {
+        if descriptor.access_method != BacnetServerFileAccessMethod::Stream
+            || descriptor.file.station_id.trim().is_empty()
+            || descriptor.file.file_id.trim().is_empty()
+        {
+            return Err(StationBacnetFileStoreError::InvalidCommit);
+        }
+        let resource = resources
+            .load(
+                &descriptor.file.station_id,
+                &descriptor.file.file_id,
+                descriptor.file.generation,
+            )
+            .map_err(|error| {
+                StationBacnetFileStoreError::CorruptStore(format!(
+                    "canonical Station file load failed: {error:?}"
+                ))
+            })?;
+        if resource.read_only != descriptor.read_only
+            || resource.revision != descriptor.content_revision
+            || resource.content.len() as u64 != descriptor.file_size
+            || resource.name != descriptor.object_name
+        {
+            return Err(StationBacnetFileStoreError::InvalidCommit);
+        }
+        let snapshot = BacnetFileContentSnapshot {
+            binding: descriptor.file.clone(),
+            content_revision: resource.revision,
+            stream_data: Some(resource.content),
+            records: None,
+        };
+        self.create(descriptor, snapshot)
+    }
+
+    /// Commit the protocol envelope/audit first, then advance the canonical
+    /// Station resource. If the process stops between those durable commits,
+    /// replay is idempotent: the already-committed envelope is checked against
+    /// the intended bytes and the Station resource is brought forward before
+    /// success is returned to the BACnet dispatcher.
+    pub fn commit_atomic_write_with_station_resource(
+        &self,
+        resources: &avic_engineering_core::station_file_resource::StationFileResourceStore,
+        principal: &BacnetWritePrincipal,
+        object: BacnetObjectId,
+        expected_content_revision: u64,
+        plan: &BacnetFileWritePlan,
+        candidate: BacnetFileWriteCommit,
+    ) -> Result<BacnetFileWriteCommit, StationBacnetFileStoreError> {
+        let binding = match plan {
+            BacnetFileWritePlan::Stream { binding, .. }
+            | BacnetFileWritePlan::Record { binding, .. } => binding,
+        };
+        if !matches!(plan, BacnetFileWritePlan::Stream { .. })
+            || candidate.snapshot.stream_data.is_none()
+            || candidate.snapshot.records.is_some()
+            || candidate.snapshot.content_revision != expected_content_revision.saturating_add(1)
+        {
+            return Err(StationBacnetFileStoreError::InvalidCommit);
+        }
+
+        let canonical = resources
+            .load(&binding.station_id, &binding.file_id, binding.generation)
+            .map_err(|error| {
+                StationBacnetFileStoreError::CorruptStore(format!(
+                    "canonical Station file load failed: {error:?}"
+                ))
+            })?;
+        if canonical.revision == expected_content_revision {
+            // Normal path: FileStore commits bytes + descriptor + audit, then
+            // the canonical resource is advanced using its own revision CAS.
+        } else if canonical.revision == candidate.snapshot.content_revision
+            && candidate.snapshot.stream_data.as_ref() == Some(&canonical.content)
+        {
+            // Recovery after a crash following the Station resource commit.
+            let projected = self.load(binding)?;
+            if projected.snapshot.content_revision == candidate.snapshot.content_revision
+                && projected.snapshot.stream_data == candidate.snapshot.stream_data
+                && projected.descriptor == candidate.descriptor
+            {
+                return Ok(projected);
+            }
+            return Err(StationBacnetFileStoreError::StaleContentRevision {
+                expected: expected_content_revision,
+                actual: projected.snapshot.content_revision,
+            });
+        } else {
+            return Err(StationBacnetFileStoreError::StaleContentRevision {
+                expected: expected_content_revision,
+                actual: canonical.revision,
+            });
+        }
+
+        let committed = self.commit_atomic_write(
+            principal,
+            object,
+            expected_content_revision,
+            plan,
+            candidate,
+        )?;
+        let bytes = committed
+            .snapshot
+            .stream_data
+            .clone()
+            .ok_or(StationBacnetFileStoreError::InvalidCommit)?;
+        resources
+            .replace_content(
+                &binding.station_id,
+                &binding.file_id,
+                binding.generation,
+                expected_content_revision,
+                bytes,
+            )
+            .map_err(|error| {
+                StationBacnetFileStoreError::CorruptStore(format!(
+                    "canonical Station file commit failed after audited BACnet commit; retry will reconcile: {error:?}"
+                ))
+            })?;
+        Ok(committed)
+    }
+
     /// Provision a file's initial Station-owned bytes and descriptor exactly once.
     pub fn create(
         &self,
