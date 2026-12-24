@@ -56,12 +56,24 @@ function stopRuntimeAutoRefresh() {
     state.runtimeRefreshTimer = null;
   }
 }
+function selectedRuntimeIdentity(node) {
+  if (!node) return null;
+  if (node.kind === "station") {
+    const match = node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)$/);
+    return match ? { appId: match[1], stationId: match[2] } : null;
+  }
+  if (node.kind === "point") {
+    const match = node.node_id.match(/^point\/([^/]+)\/([^/]+)\/(.+)$/);
+    return match ? { appId: match[1], stationId: match[2] } : null;
+  }
+  return null;
+}
 function startRuntimeAutoRefresh() {
   stopRuntimeAutoRefresh();
-  if (!state.selected || state.selected.kind !== "station") return;
+  if (!selectedRuntimeIdentity(state.selected)) return;
   void refreshRuntime(true);
   state.runtimeRefreshTimer = window.setInterval(() => {
-    if (!state.selected || state.selected.kind !== "station") {
+    if (!selectedRuntimeIdentity(state.selected)) {
       stopRuntimeAutoRefresh();
       return;
     }
@@ -2331,7 +2343,7 @@ function selectNode(node,row) {
   $("refresh-runtime").disabled=node.kind!=="station";
   renderNodeDetails(node);
   renderInspector(node);
-  if (node.kind === "station") startRuntimeAutoRefresh();
+  if (selectedRuntimeIdentity(node)) startRuntimeAutoRefresh();
   else stopRuntimeAutoRefresh();
   getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/tree/breadcrumbs?node_id=${encodeURIComponent(node.node_id)}`).then(path=>{ if(state.projectId===projectId && state.selectionEpoch===selectionEpoch && state.selected?.node_id===node.node_id) $("current-path").textContent=path.map(item=>item.display_name).join(" / "); }).catch(()=>{});
 }
@@ -2782,13 +2794,13 @@ function renderRuntime(host,snapshot) {
   table.append(tbody);host.append(table);
 }
 async function refreshRuntime(silent = false) {
-  const node=state.selected;if(!node||node.kind!=="station"||state.runtimeRefreshInFlight)return;
-  const match=node.node_id.match(/^application\/([^/]+)\/station\/([^/]+)$/);
-  if(!match){if(!silent)setStatus("Не удалось определить Station identity");return;}
+  const node=state.selected;
+  const identity=selectedRuntimeIdentity(node);
+  if(!identity||state.runtimeRefreshInFlight)return;
   state.runtimeRefreshInFlight=true;
   const epoch = state.viewEpoch;
   const projectId = state.projectId;
-  const [,appId,stationId]=match;
+  const {appId,stationId}=identity;
   if(!silent)setStatus("Чтение Runtime snapshot…");
   try {
     const snapshot=await getJson(`/api/v1/projects/${encodeURIComponent(projectId)}/applications/${encodeURIComponent(appId)}/stations/${encodeURIComponent(stationId)}/runtime/points`);
