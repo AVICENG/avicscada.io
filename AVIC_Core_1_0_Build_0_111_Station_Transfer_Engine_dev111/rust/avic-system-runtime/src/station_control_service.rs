@@ -1998,7 +1998,7 @@ impl StationRuntimeControlClient {
         source: crate::station_command_ownership::StationCommandSource,
         source_id: String,
         previous: crate::command_authority::PointCommandOwner,
-        mut owner: crate::command_authority::PointCommandOwner,
+        owner: crate::command_authority::PointCommandOwner,
         now_ns: u64,
         timeout: Duration,
         audit: F,
