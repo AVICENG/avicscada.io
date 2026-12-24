@@ -504,7 +504,7 @@ fn build_linux_station_provisioning(
                 .map_err(|error| {
                     io::Error::new(
                         io::ErrorKind::InvalidData,
-                        format!("BACnet Server write store rejected: {error}"),
+                        format!("BACnet Server write store rejected: {error:?}"),
                     )
                 })?,
             ))
