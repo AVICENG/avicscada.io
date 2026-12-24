@@ -3217,20 +3217,53 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         // BACnet WPM error for the first uncommitted item. Never ACK the batch.
         pending.events.truncate(successful_count);
         if successful_count > 0 {
-            let Some(commit) = self.durable_point_write_commit.as_mut() else {
-                return abort();
+            // A partial WPM result is journaled under a distinct deterministic
+            // key. A retry can then replay Host item command IDs and continue at
+            // the failed element instead of mistaking a partial prefix for a
+            // completed WPM transaction.
+            let commit_id = if failed.is_some() {
+                format!("{}-partial-{successful_count}", pending.command_id)
+            } else {
+                pending.command_id.clone()
             };
-            let committed_device = match commit(
-                &pending.command_id,
-                &pending.request,
-                &pending.principal,
-                &pending.candidate,
-                &pending.events,
-            ) {
-                Ok(device) => device,
-                Err(_) => return abort(),
+            let replayed = if failed.is_some() {
+                let Some(first_event) = pending.events.first() else {
+                    return abort();
+                };
+                match self.durable_point_write_replay_lookup.as_mut() {
+                    Some(lookup) => match lookup(
+                        &commit_id,
+                        &pending.request,
+                        &pending.principal,
+                        first_event,
+                    ) {
+                        Ok(Some((device, _record))) => Some(device),
+                        Ok(None) => None,
+                        Err(_) => return abort(),
+                    },
+                    None => return abort(),
+                }
+            } else {
+                None
             };
-            self.device = committed_device;
+            if let Some(device) = replayed {
+                self.device = device;
+            } else {
+                let Some(commit) = self.durable_point_write_commit.as_mut() else {
+                    return abort();
+                };
+                let committed_device = match commit(
+                    &commit_id,
+                    &pending.request,
+                    &pending.principal,
+                    &pending.candidate,
+                    &pending.events,
+                ) {
+                    Ok(device) => device,
+                    Err(_) => return abort(),
+                };
+                self.device = committed_device;
+            }
         }
 
         if let Some((failed_index, _reason)) = failed {
