@@ -120,7 +120,6 @@ impl HostControlClientSlot {
     pub(crate) fn client(&self) -> Option<HostControlClient> {
         self.client.read().ok()?.clone()
     }
-
 }
 
 /// One accepted Host request whose result can be awaited by a non-owner thread.
