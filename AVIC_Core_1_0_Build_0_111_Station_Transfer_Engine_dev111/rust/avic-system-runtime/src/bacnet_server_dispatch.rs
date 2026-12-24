@@ -1207,15 +1207,17 @@ impl BacnetServerRuntimeDispatcher {
         .with_contextual_object_lifecycle_commit(commit)
     }
 
-    /// Compose the Calendar and NotificationClass Creators with the canonical
-    /// Station manifest store. No plan-resolver callback is accepted. Component
-    /// identity is derived from the allocated Object Identifier and trusted
-    /// ingress Station generation.
+    /// Compose the Niagara Calendar and NotificationClass Creators with the
+    /// canonical Station manifest store. No plan-resolver callback is accepted.
+    /// Component identity is derived from the allocated Object Identifier and
+    /// trusted ingress Station generation.
     ///
-    /// The built-in adapter accepts Object_Name and Description. Calendar
-    /// Date_List and NotificationClass priority/recipient initial values remain
-    /// fail-closed until their constructed-value decoders are wired; no
-    /// incomplete descriptor is exported and no false ComplexACK is returned.
+    /// Supported initial values are Object_Name and Description for both
+    /// Creators, Calendar Date_List (typed BACnet date/range/week-and-day
+    /// entries), and NotificationClass Priority and Ack_Required. Recipient
+    /// List, EventEnrollment, Schedule and TrendLog remain fail-closed until
+    /// their Station manager bindings and typed persistence paths are composed.
+    /// No incomplete descriptor is exported and no false ComplexACK is returned.
     pub fn with_transactional_station_store(
         self,
         policy: BacnetObjectLifecyclePolicy,
