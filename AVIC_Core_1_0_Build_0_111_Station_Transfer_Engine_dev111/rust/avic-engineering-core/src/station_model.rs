@@ -851,7 +851,9 @@ pub fn validate_station_document(
                 .collect();
             if !network_bacnet_ports.is_empty()
                 && (validate_bacnet_port_set(&network_bacnet_ports).is_err()
-                    || network_bacnet_ports.iter().any(|port| port.identity.network_id != network.id))
+                    || network_bacnet_ports
+                        .iter()
+                        .any(|port| port.identity.network_id != network.id))
             {
                 return Err(StationModelError::InvalidBacnetPortSet(network.id.clone()));
             }
@@ -915,7 +917,9 @@ pub fn validate_station_document(
                     }
                     if let Some(port_id) = device.port_id.as_deref() {
                         if manifest.protocol.0 != "bacnet"
-                            || !network_bacnet_ports.iter().any(|port| port.identity.port_id == port_id)
+                            || !network_bacnet_ports
+                                .iter()
+                                .any(|port| port.identity.port_id == port_id)
                         {
                             return Err(StationModelError::UnknownBacnetPort {
                                 entity_id: device.id.clone(),
@@ -1512,14 +1516,25 @@ pub fn validate_station_document(
             .stations
             .iter()
             .flat_map(|station| station.networks.iter())
-            .find(|network| network.drivers.iter().any(|driver| driver.id == observation.source_driver_id))
+            .find(|network| {
+                network
+                    .drivers
+                    .iter()
+                    .any(|driver| driver.id == observation.source_driver_id)
+            })
             .ok_or_else(|| {
                 StationModelError::UnknownDiscoveryDriver(observation.source_driver_id.clone())
             })?;
-        let source_driver = source_network.drivers.iter()
+        let source_driver = source_network
+            .drivers
+            .iter()
             .find(|driver| driver.id == observation.source_driver_id)
-            .ok_or_else(|| StationModelError::UnknownDiscoveryDriver(observation.source_driver_id.clone()))?;
-        let network_bacnet_ports: Vec<_> = source_network.drivers.iter()
+            .ok_or_else(|| {
+                StationModelError::UnknownDiscoveryDriver(observation.source_driver_id.clone())
+            })?;
+        let network_bacnet_ports: Vec<_> = source_network
+            .drivers
+            .iter()
             .flat_map(|driver| driver.bacnet_ports.iter())
             .collect();
         let source_manifest = manifests
