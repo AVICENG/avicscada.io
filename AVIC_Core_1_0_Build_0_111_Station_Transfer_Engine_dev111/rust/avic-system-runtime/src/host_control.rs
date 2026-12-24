@@ -2512,8 +2512,13 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
 fn validate_bacnet_time_sync_probe(probe: &Value) -> Result<(), HostControlError> {
     let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
     if object.len() != 2
-        || object.keys().any(|key| !matches!(key.as_str(), "mode" | "scope"))
-        || !matches!(object.get("mode").and_then(Value::as_str), Some("local" | "utc"))
+        || object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "mode" | "scope"))
+        || !matches!(
+            object.get("mode").and_then(Value::as_str),
+            Some("local" | "utc")
+        )
         || !matches!(
             object.get("scope").and_then(Value::as_str),
             Some("local_network_ports" | "global_broadcast")
@@ -3371,38 +3376,48 @@ fn run_bacnet_time_synchronize(
         )
         .map_err(|_| "operator_bacnet_time_sync_scope_denied")?;
 
-    let mode = probe.get("mode").and_then(Value::as_str)
+    let mode = probe
+        .get("mode")
+        .and_then(Value::as_str)
         .ok_or("bacnet_time_sync_mode_missing")?;
-    let scope = probe.get("scope").and_then(Value::as_str)
+    let scope = probe
+        .get("scope")
+        .and_then(Value::as_str)
         .ok_or("bacnet_time_sync_scope_missing")?;
     let audit_event = |phase: &str, outcome: &str| -> Result<(), &'static str> {
         let seed = format!("{request_id}:bacnet-time-sync:{phase}:{principal_id}");
         let digest = Sha256::digest(seed.as_bytes());
         let event_id = format!(
             "bacnet-time-sync-{}",
-            digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+            digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
         );
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| "audit_clock_unavailable")?
             .as_secs();
-        deps.audit_chain.append(AuditEvent {
-            event_id,
-            occurred_at: format!("unix-seconds:{now}"),
-            actor_id: principal_id.clone(),
-            action: "bacnet.device.time_synchronize".to_owned(),
-            resource_type: "bacnet_device_manager".to_owned(),
-            resource_id: driver_instance_id.to_owned(),
-            outcome: outcome.to_owned(),
-            details: serde_json::json!({
-                "station_id": station_id,
-                "driver_instance_id": driver_instance_id,
-                "mode": mode,
-                "scope": scope,
-                "phase": phase,
-                "request_id": request_id,
-            }),
-        }).map(|_| ()).map_err(|_| "audit_append_failed")
+        deps.audit_chain
+            .append(AuditEvent {
+                event_id,
+                occurred_at: format!("unix-seconds:{now}"),
+                actor_id: principal_id.clone(),
+                action: "bacnet.device.time_synchronize".to_owned(),
+                resource_type: "bacnet_device_manager".to_owned(),
+                resource_id: driver_instance_id.to_owned(),
+                outcome: outcome.to_owned(),
+                details: serde_json::json!({
+                    "station_id": station_id,
+                    "driver_instance_id": driver_instance_id,
+                    "mode": mode,
+                    "scope": scope,
+                    "phase": phase,
+                    "request_id": request_id,
+                }),
+            })
+            .map(|_| ())
+            .map_err(|_| "audit_append_failed")
     };
 
     audit_event("requested", "requested")?;
@@ -5520,8 +5535,7 @@ fn bacnet_priority_array_state_is_valid(
             supported == Some(false) && error_class == Some(2) && error_code == Some(32)
         }
         Some("unknown") => {
-            supported == Some(false)
-                && !(error_class == Some(2) && error_code == Some(32))
+            supported == Some(false) && !(error_class == Some(2) && error_code == Some(32))
         }
         _ => false,
     }
@@ -5628,12 +5642,19 @@ fn run_bacnet_point_worker_command(
     };
     let expected_cov_subscription = if expected_kind == "cov_subscription_ack" {
         Some((
-            worker_payload.get("request_id").and_then(Value::as_u64)
+            worker_payload
+                .get("request_id")
+                .and_then(Value::as_u64)
                 .filter(|request_id| (1..=u64::from(u8::MAX)).contains(request_id))
                 .ok_or("bacnet_cov_request_id_missing")?,
-            worker_payload.get("operation").and_then(Value::as_str)
-                .ok_or("bacnet_cov_operation_missing")?.to_owned(),
-            worker_payload.get("device_instance").and_then(Value::as_u64)
+            worker_payload
+                .get("operation")
+                .and_then(Value::as_str)
+                .ok_or("bacnet_cov_operation_missing")?
+                .to_owned(),
+            worker_payload
+                .get("device_instance")
+                .and_then(Value::as_u64)
                 .ok_or("bacnet_cov_device_missing")?,
         ))
     } else {
@@ -5784,7 +5805,9 @@ fn run_bacnet_point_worker_command(
                 || payload.get("request_id").and_then(Value::as_u64) != Some(request_id)
                 || payload.get("operation").and_then(Value::as_str) != Some(operation.as_str())
                 || payload.get("device_instance").and_then(Value::as_u64) != Some(device_instance)
-                || payload.get("bacnet_invoke_id").and_then(Value::as_u64)
+                || payload
+                    .get("bacnet_invoke_id")
+                    .and_then(Value::as_u64)
                     .is_none_or(|invoke_id| !(1..=u64::from(u8::MAX)).contains(&invoke_id))
             {
                 return Err("bacnet_cov_subscription_result_invalid");
@@ -5941,9 +5964,8 @@ fn run_bacnet_point_worker_command(
             let state = payload.get("state").and_then(Value::as_str);
             let error_class = payload.get("error_class").and_then(Value::as_u64);
             let error_code = payload.get("error_code").and_then(Value::as_u64);
-            let state_consistent = bacnet_priority_array_state_is_valid(
-                state, supported, error_class, error_code,
-            );
+            let state_consistent =
+                bacnet_priority_array_state_is_valid(state, supported, error_class, error_code);
             if payload.get("object_type").and_then(Value::as_u64) != Some(object_type)
                 || payload.get("object_instance").and_then(Value::as_u64) != Some(object_instance)
                 || payload.get("property_id").and_then(Value::as_u64) != Some(87)
@@ -7264,16 +7286,28 @@ impl HostControlRequest {
                 let object_type = number("object_type")?;
                 let object_instance = number("object_instance")?;
                 let process_identifier = number("process_identifier")?;
-                let confirmed = payload.get("confirmed").and_then(Value::as_bool)
+                let confirmed = payload
+                    .get("confirmed")
+                    .and_then(Value::as_bool)
                     .ok_or(HostControlError::InvalidPayload)?;
                 let lifetime_seconds = number("lifetime_seconds")?;
                 let timeout_ms = number("timeout_ms")?;
-                let property_id = payload.get("property_id").map(|_| number("property_id"))
+                let property_id = payload
+                    .get("property_id")
+                    .map(|_| number("property_id"))
                     .transpose()?;
-                let array_index = payload.get("array_index").map(|_| number("array_index"))
+                let array_index = payload
+                    .get("array_index")
+                    .map(|_| number("array_index"))
                     .transpose()?;
-                validate_bacnet_point_probe(device_instance, timeout_ms, Some(object_type), Some(object_instance))?;
-                if request_id == 0 || request_id > u64::from(u8::MAX)
+                validate_bacnet_point_probe(
+                    device_instance,
+                    timeout_ms,
+                    Some(object_type),
+                    Some(object_instance),
+                )?;
+                if request_id == 0
+                    || request_id > u64::from(u8::MAX)
                     || device_instance > 4_194_302
                     || object_instance > 4_194_302
                     || process_identifier > u64::from(u32::MAX)
@@ -8093,31 +8127,58 @@ mod tests {
     #[test]
     fn bacnet_priority_array_absence_requires_exact_unknown_property_error() {
         assert!(bacnet_priority_array_state_is_valid(
-            Some("present"), Some(true), Some(0), Some(0),
+            Some("present"),
+            Some(true),
+            Some(0),
+            Some(0),
         ));
         assert!(bacnet_priority_array_state_is_valid(
-            Some("absent"), Some(false), Some(2), Some(32),
+            Some("absent"),
+            Some(false),
+            Some(2),
+            Some(32),
         ));
         assert!(bacnet_priority_array_state_is_valid(
-            Some("unknown"), Some(false), Some(2), Some(31),
+            Some("unknown"),
+            Some(false),
+            Some(2),
+            Some(31),
         ));
         assert!(bacnet_priority_array_state_is_valid(
-            Some("unknown"), Some(false), Some(0), Some(0),
+            Some("unknown"),
+            Some(false),
+            Some(0),
+            Some(0),
         ));
         assert!(!bacnet_priority_array_state_is_valid(
-            Some("absent"), Some(false), Some(2), Some(31),
+            Some("absent"),
+            Some(false),
+            Some(2),
+            Some(31),
         ));
         assert!(!bacnet_priority_array_state_is_valid(
-            Some("absent"), Some(false), Some(1), Some(32),
+            Some("absent"),
+            Some(false),
+            Some(1),
+            Some(32),
         ));
         assert!(!bacnet_priority_array_state_is_valid(
-            Some("absent"), Some(false), None, None,
+            Some("absent"),
+            Some(false),
+            None,
+            None,
         ));
         assert!(!bacnet_priority_array_state_is_valid(
-            Some("unknown"), Some(false), Some(2), Some(32),
+            Some("unknown"),
+            Some(false),
+            Some(2),
+            Some(32),
         ));
         assert!(!bacnet_priority_array_state_is_valid(
-            Some("present"), Some(false), Some(0), Some(0),
+            Some("present"),
+            Some(false),
+            Some(0),
+            Some(0),
         ));
     }
 
@@ -9291,7 +9352,10 @@ mod tests {
         ));
 
         let mut missing_session = valid.clone();
-        missing_session["payload"].as_object_mut().unwrap().remove("session_token");
+        missing_session["payload"]
+            .as_object_mut()
+            .unwrap()
+            .remove("session_token");
         assert_eq!(
             HostControlRequest::parse(&serde_json::to_vec(&missing_session).unwrap()),
             Err(HostControlError::InvalidPayload)
@@ -14199,9 +14263,9 @@ mod bacnet_cov_host_control_tests {
 
     #[test]
     fn parses_object_level_and_property_level_cov_subscriptions() {
-        let parsed = HostControlRequest::parse(
-            &serde_json::to_vec(&request(valid_payload())).unwrap()
-        ).unwrap();
+        let parsed =
+            HostControlRequest::parse(&serde_json::to_vec(&request(valid_payload())).unwrap())
+                .unwrap();
         assert!(matches!(
             parsed.operation,
             HostControlOperation::BacnetCovSubscription {
@@ -14216,9 +14280,8 @@ mod bacnet_cov_host_control_tests {
         let mut property = valid_payload();
         property["property_id"] = Value::from(85);
         property["array_index"] = Value::from(u32::MAX);
-        let parsed = HostControlRequest::parse(
-            &serde_json::to_vec(&request(property)).unwrap()
-        ).unwrap();
+        let parsed =
+            HostControlRequest::parse(&serde_json::to_vec(&request(property)).unwrap()).unwrap();
         assert!(matches!(
             parsed.operation,
             HostControlOperation::BacnetCovSubscription {

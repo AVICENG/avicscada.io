@@ -12,6 +12,8 @@ pub mod command_channel;
 pub mod command_ledger;
 // Physical BACnet writes enter only through Host Control after durable Station
 // reservation; WorkerSupervisor keeps ordinary protocol commands read-only.
+/// Bounded Station-owned outbound BACnet client COV subscription lifecycle.
+pub mod bacnet_client_cov;
 pub mod bacnet_device_handler_store;
 /// Station-scoped BACnet/IP peer grants and service/object authorization.
 pub mod bacnet_peer_registry;
@@ -21,8 +23,6 @@ pub mod bacnet_priority;
 pub mod bacnet_server_dispatch;
 /// Typed BACnet server APDU request/response RPC envelope and fencing.
 pub mod bacnet_server_rpc;
-/// Bounded Station-owned outbound BACnet client COV subscription lifecycle.
-pub mod bacnet_client_cov;
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
 pub mod command_uds;

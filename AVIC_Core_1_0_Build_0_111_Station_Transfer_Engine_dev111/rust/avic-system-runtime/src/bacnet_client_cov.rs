@@ -18,32 +18,69 @@ pub struct CovKey {
     pub array_index: Option<u32>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CovOperation { Subscribe, Renew, Unsubscribe }
+pub enum CovOperation {
+    Subscribe,
+    Renew,
+    Unsubscribe,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CovState { PendingSubscribe, Active, PendingRenew, PendingUnsubscribe, Failed }
+pub enum CovState {
+    PendingSubscribe,
+    Active,
+    PendingRenew,
+    PendingUnsubscribe,
+    Failed,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 /// Station-local correlation token. The C Worker allocates a separate, nonzero BACnet TSM invoke ID.
 pub struct CovCommand {
-    pub request_id: u8, pub operation: CovOperation, pub key: CovKey,
-    pub confirmed: bool, pub lifetime_seconds: u32,
-    pub station_generation: u64, pub worker_epoch: u64,
+    pub request_id: u8,
+    pub operation: CovOperation,
+    pub key: CovKey,
+    pub confirmed: bool,
+    pub lifetime_seconds: u32,
+    pub station_generation: u64,
+    pub worker_epoch: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CovSnapshot {
-    pub key: CovKey, pub confirmed: bool, pub lifetime_seconds: u32, pub state: CovState,
-    pub expires_at_ms: Option<u64>, pub renew_at_ms: Option<u64>,
-    pub last_error: Option<String>, pub failed_operation: Option<CovOperation>,
-    pub station_generation: u64, pub worker_epoch: u64,
+    pub key: CovKey,
+    pub confirmed: bool,
+    pub lifetime_seconds: u32,
+    pub state: CovState,
+    pub expires_at_ms: Option<u64>,
+    pub renew_at_ms: Option<u64>,
+    pub last_error: Option<String>,
+    pub failed_operation: Option<CovOperation>,
+    pub station_generation: u64,
+    pub worker_epoch: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CovError {
-    InvalidDevice, InvalidObjectType, InvalidObjectInstance, InvalidProcess,
-    InvalidPropertyReference, InvalidLifetime, InvalidFence, Capacity,
-    AlreadyExists, OperationPending, NotFound, NoRequestIds, UnknownRequestId, StaleFence, OperationSuperseded, InvalidErrorText,
+    InvalidDevice,
+    InvalidObjectType,
+    InvalidObjectInstance,
+    InvalidProcess,
+    InvalidPropertyReference,
+    InvalidLifetime,
+    InvalidFence,
+    Capacity,
+    AlreadyExists,
+    OperationPending,
+    NotFound,
+    NoRequestIds,
+    UnknownRequestId,
+    StaleFence,
+    OperationSuperseded,
+    InvalidErrorText,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Pending {
-    key: CovKey, operation: CovOperation, generation: u64, epoch: u64, deadline_ms: u64,
+    key: CovKey,
+    operation: CovOperation,
+    generation: u64,
+    epoch: u64,
+    deadline_ms: u64,
 }
 #[derive(Clone, Debug)]
 pub struct CovRegistry {
@@ -52,64 +89,145 @@ pub struct CovRegistry {
     next_request_id: u8,
 }
 impl Default for CovRegistry {
-    fn default() -> Self { Self { subscriptions: BTreeMap::new(), pending: BTreeMap::new(), next_request_id: 1 } }
+    fn default() -> Self {
+        Self {
+            subscriptions: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            next_request_id: 1,
+        }
+    }
 }
 impl CovRegistry {
     fn validate_key(k: &CovKey) -> Result<(), CovError> {
-        if k.device_instance > 4_194_303 { return Err(CovError::InvalidDevice); }
-        if k.object_type > 1023 { return Err(CovError::InvalidObjectType); }
-        if k.object_instance > 4_194_303 { return Err(CovError::InvalidObjectInstance); }
-        if k.array_index.is_some() && k.property_identifier.is_none() { return Err(CovError::InvalidPropertyReference); }
+        if k.device_instance > 4_194_303 {
+            return Err(CovError::InvalidDevice);
+        }
+        if k.object_type > 1023 {
+            return Err(CovError::InvalidObjectType);
+        }
+        if k.object_instance > 4_194_303 {
+            return Err(CovError::InvalidObjectInstance);
+        }
+        if k.array_index.is_some() && k.property_identifier.is_none() {
+            return Err(CovError::InvalidPropertyReference);
+        }
         Ok(())
     }
-    fn begin(&mut self, key: &CovKey, op: CovOperation, now: u64, generation: u64, epoch: u64) -> Result<u8, CovError> {
-        if generation == 0 || epoch == 0 { return Err(CovError::InvalidFence); }
+    fn begin(
+        &mut self,
+        key: &CovKey,
+        op: CovOperation,
+        now: u64,
+        generation: u64,
+        epoch: u64,
+    ) -> Result<u8, CovError> {
+        if generation == 0 || epoch == 0 {
+            return Err(CovError::InvalidFence);
+        }
         // Invoke ID zero is reserved by the pinned C stack API as its
         // "not sent / no TSM slot" return value. Never allocate it in Rust.
         for _ in 0..u8::MAX {
             let id = self.next_request_id;
             self.next_request_id = if id == u8::MAX { 1 } else { id + 1 };
             if id != 0 && !self.pending.contains_key(&id) {
-                self.pending.insert(id, Pending {
-                    key: key.clone(),
-                    operation: op,
-                    generation,
-                    epoch,
-                    deadline_ms: now.saturating_add(REQUEST_TIMEOUT_MS),
-                });
+                self.pending.insert(
+                    id,
+                    Pending {
+                        key: key.clone(),
+                        operation: op,
+                        generation,
+                        epoch,
+                        deadline_ms: now.saturating_add(REQUEST_TIMEOUT_MS),
+                    },
+                );
                 return Ok(id);
             }
         }
         Err(CovError::NoRequestIds)
     }
-    pub fn subscribe(&mut self, key: CovKey, confirmed: bool, lifetime: u32, now: u64,
-        generation: u64, epoch: u64) -> Result<CovCommand, CovError> {
+    pub fn subscribe(
+        &mut self,
+        key: CovKey,
+        confirmed: bool,
+        lifetime: u32,
+        now: u64,
+        generation: u64,
+        epoch: u64,
+    ) -> Result<CovCommand, CovError> {
         Self::validate_key(&key)?;
-        if lifetime > MAX_LIFETIME_SECONDS { return Err(CovError::InvalidLifetime); }
-        if self.subscriptions.contains_key(&key) { return Err(CovError::AlreadyExists); }
-        if self.subscriptions.len() >= MAX_SUBSCRIPTIONS { return Err(CovError::Capacity); }
+        if lifetime > MAX_LIFETIME_SECONDS {
+            return Err(CovError::InvalidLifetime);
+        }
+        if self.subscriptions.contains_key(&key) {
+            return Err(CovError::AlreadyExists);
+        }
+        if self.subscriptions.len() >= MAX_SUBSCRIPTIONS {
+            return Err(CovError::Capacity);
+        }
         let id = self.begin(&key, CovOperation::Subscribe, now, generation, epoch)?;
-        self.subscriptions.insert(key.clone(), CovSnapshot { key: key.clone(), confirmed,
-            lifetime_seconds: lifetime, state: CovState::PendingSubscribe, expires_at_ms: None,
-            renew_at_ms: None, last_error: None, failed_operation: None,
-            station_generation: generation, worker_epoch: epoch });
-        Ok(CovCommand { request_id: id, operation: CovOperation::Subscribe, key, confirmed,
-            lifetime_seconds: lifetime, station_generation: generation, worker_epoch: epoch })
+        self.subscriptions.insert(
+            key.clone(),
+            CovSnapshot {
+                key: key.clone(),
+                confirmed,
+                lifetime_seconds: lifetime,
+                state: CovState::PendingSubscribe,
+                expires_at_ms: None,
+                renew_at_ms: None,
+                last_error: None,
+                failed_operation: None,
+                station_generation: generation,
+                worker_epoch: epoch,
+            },
+        );
+        Ok(CovCommand {
+            request_id: id,
+            operation: CovOperation::Subscribe,
+            key,
+            confirmed,
+            lifetime_seconds: lifetime,
+            station_generation: generation,
+            worker_epoch: epoch,
+        })
     }
-    pub fn unsubscribe(&mut self, key: &CovKey, now: u64, generation: u64, epoch: u64)
-        -> Result<CovCommand, CovError> {
+    pub fn unsubscribe(
+        &mut self,
+        key: &CovKey,
+        now: u64,
+        generation: u64,
+        epoch: u64,
+    ) -> Result<CovCommand, CovError> {
         if self.pending.values().any(|pending| &pending.key == key) {
             return Err(CovError::OperationPending);
         }
-        let s = self.subscriptions.get(key).cloned().ok_or(CovError::NotFound)?;
+        let s = self
+            .subscriptions
+            .get(key)
+            .cloned()
+            .ok_or(CovError::NotFound)?;
         let id = self.begin(key, CovOperation::Unsubscribe, now, generation, epoch)?;
         let entry = self.subscriptions.get_mut(key).ok_or(CovError::NotFound)?;
-        entry.state = CovState::PendingUnsubscribe; entry.station_generation = generation; entry.worker_epoch = epoch;
-        Ok(CovCommand { request_id: id, operation: CovOperation::Unsubscribe, key: key.clone(),
-            confirmed: s.confirmed, lifetime_seconds: 0, station_generation: generation, worker_epoch: epoch })
+        entry.state = CovState::PendingUnsubscribe;
+        entry.station_generation = generation;
+        entry.worker_epoch = epoch;
+        Ok(CovCommand {
+            request_id: id,
+            operation: CovOperation::Unsubscribe,
+            key: key.clone(),
+            confirmed: s.confirmed,
+            lifetime_seconds: 0,
+            station_generation: generation,
+            worker_epoch: epoch,
+        })
     }
     /// SimpleACK completion; Station request ID and both fencing values must match.
-    pub fn acknowledge(&mut self, id: u8, now: u64, generation: u64, epoch: u64) -> Result<(), CovError> {
+    pub fn acknowledge(
+        &mut self,
+        id: u8,
+        now: u64,
+        generation: u64,
+        epoch: u64,
+    ) -> Result<(), CovError> {
         let p = *self.pending.get(&id).ok_or(CovError::UnknownRequestId)?;
         if p.generation != generation || p.epoch != epoch {
             return Err(CovError::StaleFence);
@@ -138,12 +256,17 @@ impl CovRegistry {
             self.subscriptions.remove(&p.key);
             return Ok(());
         }
-        let s = self.subscriptions.get_mut(&p.key).ok_or(CovError::NotFound)?;
+        let s = self
+            .subscriptions
+            .get_mut(&p.key)
+            .ok_or(CovError::NotFound)?;
         s.state = CovState::Active;
         s.last_error = None;
         s.failed_operation = None;
-        if s.lifetime_seconds == 0 { s.expires_at_ms = None; s.renew_at_ms = None; }
-        else {
+        if s.lifetime_seconds == 0 {
+            s.expires_at_ms = None;
+            s.renew_at_ms = None;
+        } else {
             let ms = u64::from(s.lifetime_seconds).saturating_mul(1000);
             s.expires_at_ms = Some(now.saturating_add(ms));
             s.renew_at_ms = Some(now.saturating_add(ms.saturating_mul(4) / 5));
@@ -151,8 +274,16 @@ impl CovRegistry {
         Ok(())
     }
     /// Error, Reject, Abort and timeout share one bounded failure path.
-    pub fn fail(&mut self, id: u8, reason: &str, generation: u64, epoch: u64) -> Result<(), CovError> {
-        if reason.trim().is_empty() || reason.len() > 160 { return Err(CovError::InvalidErrorText); }
+    pub fn fail(
+        &mut self,
+        id: u8,
+        reason: &str,
+        generation: u64,
+        epoch: u64,
+    ) -> Result<(), CovError> {
+        if reason.trim().is_empty() || reason.len() > 160 {
+            return Err(CovError::InvalidErrorText);
+        }
         let p = *self.pending.get(&id).ok_or(CovError::UnknownRequestId)?;
         if p.generation != generation || p.epoch != epoch {
             return Err(CovError::StaleFence);
@@ -172,7 +303,10 @@ impl CovRegistry {
             return Err(CovError::OperationSuperseded);
         }
         self.pending.remove(&id);
-        let s = self.subscriptions.get_mut(&p.key).ok_or(CovError::NotFound)?;
+        let s = self
+            .subscriptions
+            .get_mut(&p.key)
+            .ok_or(CovError::NotFound)?;
         s.state = CovState::Failed;
         s.last_error = Some(reason.to_owned());
         s.failed_operation = Some(p.operation);
@@ -181,13 +315,24 @@ impl CovRegistry {
     /// Retry the exact failed operation. In particular, a failed Unsubscribe is
     /// retried as Unsubscribe (the remote subscription may still be active),
     /// while a failed Renew is retried as Renew rather than creating a duplicate.
-    pub fn retry_failed(&mut self, key: &CovKey, now: u64, generation: u64, epoch: u64)
-        -> Result<CovCommand, CovError> {
+    pub fn retry_failed(
+        &mut self,
+        key: &CovKey,
+        now: u64,
+        generation: u64,
+        epoch: u64,
+    ) -> Result<CovCommand, CovError> {
         if self.pending.values().any(|pending| &pending.key == key) {
             return Err(CovError::OperationPending);
         }
-        let s = self.subscriptions.get(key).cloned().ok_or(CovError::NotFound)?;
-        if s.state != CovState::Failed { return Err(CovError::AlreadyExists); }
+        let s = self
+            .subscriptions
+            .get(key)
+            .cloned()
+            .ok_or(CovError::NotFound)?;
+        if s.state != CovState::Failed {
+            return Err(CovError::AlreadyExists);
+        }
         let operation = s.failed_operation.ok_or(CovError::NotFound)?;
         let id = self.begin(key, operation, now, generation, epoch)?;
         let entry = self.subscriptions.get_mut(key).ok_or(CovError::NotFound)?;
@@ -200,24 +345,38 @@ impl CovRegistry {
         entry.worker_epoch = epoch;
         entry.last_error = None;
         entry.failed_operation = None;
-        Ok(CovCommand { request_id: id, operation, key: key.clone(),
+        Ok(CovCommand {
+            request_id: id,
+            operation,
+            key: key.clone(),
             confirmed: s.confirmed,
-            lifetime_seconds: if operation == CovOperation::Unsubscribe { 0 } else { s.lifetime_seconds },
-            station_generation: generation, worker_epoch: epoch })
+            lifetime_seconds: if operation == CovOperation::Unsubscribe {
+                0
+            } else {
+                s.lifetime_seconds
+            },
+            station_generation: generation,
+            worker_epoch: epoch,
+        })
     }
     pub fn tick(&mut self, now: u64, generation: u64, epoch: u64) -> Vec<CovCommand> {
-        let expired: Vec<(u8, u64, u64)> = self.pending.iter()
-            .filter_map(|(id,p)| (p.deadline_ms <= now).then_some((*id, p.generation, p.epoch))).collect();
+        let expired: Vec<(u8, u64, u64)> = self
+            .pending
+            .iter()
+            .filter_map(|(id, p)| (p.deadline_ms <= now).then_some((*id, p.generation, p.epoch)))
+            .collect();
         // Expire against the request's own fence so stale pending IDs are released;
         // fail() updates a snapshot only if it still carries that same fence.
         for (id, request_generation, request_epoch) in expired {
             // A request from an older Station/worker fence can no longer complete.
             // Retire its invoke ID at timeout, but do not mutate the newer snapshot.
             let snapshot_is_current = self.pending.get(&id).is_some_and(|pending| {
-                self.subscriptions.get(&pending.key).is_some_and(|snapshot| {
-                    snapshot.station_generation == request_generation
-                        && snapshot.worker_epoch == request_epoch
-                })
+                self.subscriptions
+                    .get(&pending.key)
+                    .is_some_and(|snapshot| {
+                        snapshot.station_generation == request_generation
+                            && snapshot.worker_epoch == request_epoch
+                    })
             });
             if !snapshot_is_current {
                 self.pending.remove(&id);
@@ -225,28 +384,59 @@ impl CovRegistry {
             }
             let _ = self.fail(id, "request_timeout", request_generation, request_epoch);
         }
-        let due: Vec<CovKey> = self.subscriptions.values().filter(|s| s.state == CovState::Active
-            && s.station_generation == generation && s.worker_epoch == epoch
-            && s.renew_at_ms.is_some_and(|t| t <= now)).map(|s| s.key.clone()).collect();
+        let due: Vec<CovKey> = self
+            .subscriptions
+            .values()
+            .filter(|s| {
+                s.state == CovState::Active
+                    && s.station_generation == generation
+                    && s.worker_epoch == epoch
+                    && s.renew_at_ms.is_some_and(|t| t <= now)
+            })
+            .map(|s| s.key.clone())
+            .collect();
         let mut out = Vec::with_capacity(due.len());
         for key in due {
-            let Some(s) = self.subscriptions.get(&key).cloned() else { continue; };
-            let Ok(id) = self.begin(&key, CovOperation::Renew, now, generation, epoch) else { continue; };
-            if let Some(entry) = self.subscriptions.get_mut(&key) { entry.state = CovState::PendingRenew; }
-            out.push(CovCommand { request_id: id, operation: CovOperation::Renew, key,
-                confirmed: s.confirmed, lifetime_seconds: s.lifetime_seconds,
-                station_generation: generation, worker_epoch: epoch });
+            let Some(s) = self.subscriptions.get(&key).cloned() else {
+                continue;
+            };
+            let Ok(id) = self.begin(&key, CovOperation::Renew, now, generation, epoch) else {
+                continue;
+            };
+            if let Some(entry) = self.subscriptions.get_mut(&key) {
+                entry.state = CovState::PendingRenew;
+            }
+            out.push(CovCommand {
+                request_id: id,
+                operation: CovOperation::Renew,
+                key,
+                confirmed: s.confirmed,
+                lifetime_seconds: s.lifetime_seconds,
+                station_generation: generation,
+                worker_epoch: epoch,
+            });
         }
         out
     }
     /// Re-subscribe desired entries after restart; old pending invoke IDs are discarded.
-    pub fn worker_restarted(&mut self, now: u64, generation: u64, epoch: u64) -> Result<Vec<CovCommand>, CovError> {
-        if generation == 0 || epoch == 0 { return Err(CovError::InvalidFence); }
+    pub fn worker_restarted(
+        &mut self,
+        now: u64,
+        generation: u64,
+        epoch: u64,
+    ) -> Result<Vec<CovCommand>, CovError> {
+        if generation == 0 || epoch == 0 {
+            return Err(CovError::InvalidFence);
+        }
         self.pending.clear();
         let keys: Vec<CovKey> = self.subscriptions.keys().cloned().collect();
         let mut out = Vec::with_capacity(keys.len());
         for key in keys {
-            let s = self.subscriptions.get(&key).cloned().ok_or(CovError::NotFound)?;
+            let s = self
+                .subscriptions
+                .get(&key)
+                .cloned()
+                .ok_or(CovError::NotFound)?;
             // A pending/failed cancellation is durable desired state too: after a
             // worker restart, retry the network cancellation instead of resurrecting
             // a subscription the Station has already asked to remove.
@@ -287,32 +477,55 @@ impl CovRegistry {
         }
         Ok(out)
     }
-    pub fn snapshot(&self, key: &CovKey) -> Option<CovSnapshot> { self.subscriptions.get(key).cloned() }
-    pub fn snapshots(&self) -> Vec<CovSnapshot> { self.subscriptions.values().cloned().collect() }
-    pub fn len(&self) -> usize { self.subscriptions.len() }
-    pub fn is_empty(&self) -> bool { self.subscriptions.is_empty() }
+    pub fn snapshot(&self, key: &CovKey) -> Option<CovSnapshot> {
+        self.subscriptions.get(key).cloned()
+    }
+    pub fn snapshots(&self) -> Vec<CovSnapshot> {
+        self.subscriptions.values().cloned().collect()
+    }
+    pub fn len(&self) -> usize {
+        self.subscriptions.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.subscriptions.is_empty()
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn key() -> CovKey { CovKey { device_instance: 123, object_type: 0, object_instance: 9,
-        process_identifier: 1, property_identifier: None, array_index: None } }
-    #[test] fn subscribe_ack_and_renewal() {
+    fn key() -> CovKey {
+        CovKey {
+            device_instance: 123,
+            object_type: 0,
+            object_instance: 9,
+            process_identifier: 1,
+            property_identifier: None,
+            array_index: None,
+        }
+    }
+    #[test]
+    fn subscribe_ack_and_renewal() {
         let mut r = CovRegistry::default();
         let c = r.subscribe(key(), true, 600, 1_000, 7, 3).unwrap();
         r.acknowledge(c.request_id, 2_000, 7, 3).unwrap();
         let s = r.snapshot(&key()).unwrap();
-        assert_eq!(s.expires_at_ms, Some(602_000)); assert_eq!(s.renew_at_ms, Some(482_000));
+        assert_eq!(s.expires_at_ms, Some(602_000));
+        assert_eq!(s.renew_at_ms, Some(482_000));
         assert!(r.tick(481_999, 7, 3).is_empty());
         assert_eq!(r.tick(482_000, 7, 3)[0].operation, CovOperation::Renew);
     }
-    #[test] fn unsubscribe_waits_for_ack() {
-        let mut r = CovRegistry::default(); let c = r.subscribe(key(), false, 300, 0, 7, 3).unwrap();
+    #[test]
+    fn unsubscribe_waits_for_ack() {
+        let mut r = CovRegistry::default();
+        let c = r.subscribe(key(), false, 300, 0, 7, 3).unwrap();
         r.acknowledge(c.request_id, 10, 7, 3).unwrap();
-        let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap(); assert_eq!(r.len(), 1);
-        r.acknowledge(cancel.request_id, 30, 7, 3).unwrap(); assert!(r.is_empty());
+        let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap();
+        assert_eq!(r.len(), 1);
+        r.acknowledge(cancel.request_id, 30, 7, 3).unwrap();
+        assert!(r.is_empty());
     }
-    #[test] fn stale_subscribe_ack_cannot_override_newer_unsubscribe_intent() {
+    #[test]
+    fn stale_subscribe_ack_cannot_override_newer_unsubscribe_intent() {
         let mut r = CovRegistry::default();
         let subscribe = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
         let cancel = r.unsubscribe(&key(), 1, 7, 3).unwrap();
@@ -328,7 +541,8 @@ mod tests {
         r.acknowledge(cancel.request_id, 3, 7, 3).unwrap();
         assert!(r.is_empty());
     }
-    #[test] fn stale_subscribe_timeout_cannot_override_newer_unsubscribe_intent() {
+    #[test]
+    fn stale_subscribe_timeout_cannot_override_newer_unsubscribe_intent() {
         let mut r = CovRegistry::default();
         let subscribe = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
         let cancel = r.unsubscribe(&key(), 1, 7, 3).unwrap();
@@ -346,40 +560,60 @@ mod tests {
         assert_eq!(replay[0].lifetime_seconds, 0);
         let _ = cancel;
     }
-    #[test] fn restart_resubscribes_with_new_fence_and_stale_ack_is_rejected() {
-        let mut r = CovRegistry::default(); let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
-        assert_eq!(r.acknowledge(c.request_id, 1, 8, 3), Err(CovError::StaleFence));
-        let replay = r.worker_restarted(2, 8, 4).unwrap(); assert_eq!(replay.len(), 1);
-        assert_eq!(replay[0].station_generation, 8); assert_eq!(replay[0].worker_epoch, 4);
+    #[test]
+    fn restart_resubscribes_with_new_fence_and_stale_ack_is_rejected() {
+        let mut r = CovRegistry::default();
+        let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+        assert_eq!(
+            r.acknowledge(c.request_id, 1, 8, 3),
+            Err(CovError::StaleFence)
+        );
+        let replay = r.worker_restarted(2, 8, 4).unwrap();
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay[0].station_generation, 8);
+        assert_eq!(replay[0].worker_epoch, 4);
     }
-    #[test] fn unsubscribe_cannot_race_pending_subscribe() {
+    #[test]
+    fn unsubscribe_cannot_race_pending_subscribe() {
         let mut r = CovRegistry::default();
         let subscribe = r.subscribe(key(), true, 120, 0, 7, 3).unwrap();
-        assert_eq!(r.unsubscribe(&key(), 1, 7, 3), Err(CovError::OperationPending));
+        assert_eq!(
+            r.unsubscribe(&key(), 1, 7, 3),
+            Err(CovError::OperationPending)
+        );
         assert_eq!(r.len(), 1);
         r.acknowledge(subscribe.request_id, 2, 7, 3).unwrap();
         assert!(r.unsubscribe(&key(), 3, 7, 3).is_ok());
     }
-    #[test] fn duplicate_unsubscribe_is_rejected_while_ack_is_pending() {
+    #[test]
+    fn duplicate_unsubscribe_is_rejected_while_ack_is_pending() {
         let mut r = CovRegistry::default();
         let subscribe = r.subscribe(key(), false, 300, 0, 7, 3).unwrap();
         r.acknowledge(subscribe.request_id, 1, 7, 3).unwrap();
         let cancel = r.unsubscribe(&key(), 2, 7, 3).unwrap();
-        assert_eq!(r.unsubscribe(&key(), 3, 7, 3), Err(CovError::OperationPending));
+        assert_eq!(
+            r.unsubscribe(&key(), 3, 7, 3),
+            Err(CovError::OperationPending)
+        );
         assert_eq!(r.len(), 1);
         r.acknowledge(cancel.request_id, 4, 7, 3).unwrap();
         assert!(r.is_empty());
     }
-    #[test] fn failed_subscribe_can_be_retried_with_new_request_id() {
+    #[test]
+    fn failed_subscribe_can_be_retried_with_new_request_id() {
         let mut r = CovRegistry::default();
         let first = r.subscribe(key(), true, 120, 0, 7, 3).unwrap();
         r.fail(first.request_id, "remote_reject", 7, 3).unwrap();
         let retry = r.retry_failed(&key(), 20, 7, 3).unwrap();
         assert_eq!(retry.operation, CovOperation::Subscribe);
         assert_ne!(retry.request_id, first.request_id);
-        assert_eq!(r.snapshot(&key()).unwrap().state, CovState::PendingSubscribe);
+        assert_eq!(
+            r.snapshot(&key()).unwrap().state,
+            CovState::PendingSubscribe
+        );
     }
-    #[test] fn failed_unsubscribe_retries_unsubscribe_not_subscribe() {
+    #[test]
+    fn failed_unsubscribe_retries_unsubscribe_not_subscribe() {
         let mut r = CovRegistry::default();
         let first = r.subscribe(key(), false, 300, 0, 7, 3).unwrap();
         r.acknowledge(first.request_id, 10, 7, 3).unwrap();
@@ -387,11 +621,15 @@ mod tests {
         r.fail(cancel.request_id, "timeout", 7, 3).unwrap();
         let retry = r.retry_failed(&key(), 40, 7, 3).unwrap();
         assert_eq!(retry.operation, CovOperation::Unsubscribe);
-        assert_eq!(r.snapshot(&key()).unwrap().state, CovState::PendingUnsubscribe);
+        assert_eq!(
+            r.snapshot(&key()).unwrap().state,
+            CovState::PendingUnsubscribe
+        );
         r.acknowledge(retry.request_id, 50, 7, 3).unwrap();
         assert!(r.is_empty());
     }
-    #[test] fn failed_renew_retries_renew() {
+    #[test]
+    fn failed_renew_retries_renew() {
         let mut r = CovRegistry::default();
         let first = r.subscribe(key(), true, 100, 0, 7, 3).unwrap();
         r.acknowledge(first.request_id, 1, 7, 3).unwrap();
@@ -400,7 +638,8 @@ mod tests {
         let retry = r.retry_failed(&key(), 80_010, 7, 3).unwrap();
         assert_eq!(retry.operation, CovOperation::Renew);
     }
-    #[test] fn restart_retries_pending_unsubscribe_without_resubscribing() {
+    #[test]
+    fn restart_retries_pending_unsubscribe_without_resubscribing() {
         let mut r = CovRegistry::default();
         let first = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
         r.acknowledge(first.request_id, 10, 7, 3).unwrap();
@@ -411,9 +650,13 @@ mod tests {
         assert_eq!(replay.len(), 1);
         assert_eq!(replay[0].operation, CovOperation::Unsubscribe);
         assert_eq!(replay[0].lifetime_seconds, 0);
-        assert_eq!(r.snapshot(&key()).unwrap().state, CovState::PendingUnsubscribe);
+        assert_eq!(
+            r.snapshot(&key()).unwrap().state,
+            CovState::PendingUnsubscribe
+        );
     }
-    #[test] fn unsubscribe_ack_discards_older_inflight_subscription_response() {
+    #[test]
+    fn unsubscribe_ack_discards_older_inflight_subscription_response() {
         let mut r = CovRegistry::default();
         let subscribe = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
         let cancel = r.unsubscribe(&key(), 1, 7, 3).unwrap();
@@ -426,7 +669,8 @@ mod tests {
         );
         assert!(r.pending.is_empty());
     }
-    #[test] fn restart_retries_failed_unsubscribe_without_resubscribing() {
+    #[test]
+    fn restart_retries_failed_unsubscribe_without_resubscribing() {
         let mut r = CovRegistry::default();
         let first = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
         r.acknowledge(first.request_id, 10, 7, 3).unwrap();
@@ -450,8 +694,14 @@ mod tests {
             let command = registry
                 .subscribe(subscription_key, true, 300, 0, 7, 3)
                 .unwrap();
-            assert_ne!(command.request_id, 0, "zero is the C stack failure sentinel");
-            assert!(ids.insert(command.request_id), "invoke ID reused while pending");
+            assert_ne!(
+                command.request_id, 0,
+                "zero is the C stack failure sentinel"
+            );
+            assert!(
+                ids.insert(command.request_id),
+                "invoke ID reused while pending"
+            );
             commands.push(command);
         }
 
@@ -494,19 +744,23 @@ mod tests {
         registry.subscriptions.remove(&first_key);
         let mut next_key = key();
         next_key.process_identifier = 999;
-        let next = registry
-            .subscribe(next_key, true, 300, 0, 7, 3)
-            .unwrap();
+        let next = registry.subscribe(next_key, true, 300, 0, 7, 3).unwrap();
         assert_eq!(next.request_id, 1);
         assert_ne!(next.request_id, 0);
     }
 
-    #[test] fn timeout_becomes_failed_and_property_reference_is_validated() {
-        let mut r = CovRegistry::default(); let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+    #[test]
+    fn timeout_becomes_failed_and_property_reference_is_validated() {
+        let mut r = CovRegistry::default();
+        let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
         r.tick(REQUEST_TIMEOUT_MS, 7, 3);
         assert_eq!(r.snapshot(&key()).unwrap().state, CovState::Failed);
-        let mut bad = key(); bad.array_index = Some(0);
-        assert_eq!(r.subscribe(bad, true, 60, 0, 7, 3), Err(CovError::InvalidPropertyReference));
+        let mut bad = key();
+        bad.array_index = Some(0);
+        assert_eq!(
+            r.subscribe(bad, true, 60, 0, 7, 3),
+            Err(CovError::InvalidPropertyReference)
+        );
         assert_eq!(c.operation, CovOperation::Subscribe);
     }
     #[test]

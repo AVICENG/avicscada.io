@@ -42,8 +42,7 @@ pub struct StationBacnetFileAuditEntry {
     pub payload_length: usize,
     pub payload_sha256: String,
     pub previous_entry_sha256: String,
-    pub entry_sha256: String,
-}
+    pub entry_sha256: String,}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1479,28 +1478,24 @@ mod tests {
         store
             .commit_atomic_write(&principal, object, 1, &plan, candidate.clone())
             .unwrap();
-        let canonical_before_retry =
-            resources.load("station-atomic", "backup/main", 9).unwrap();
+        let canonical_before_retry = resources.load("station-atomic", "backup/main", 9).unwrap();
         assert_eq!(canonical_before_retry.revision, 1);
         assert_eq!(canonical_before_retry.content, b"abcdef");
 
         let recovered = store
             .commit_atomic_write_with_station_resource(
-                &resources,
-                &principal,
-                object,
-                1,
-                &plan,
-                candidate,
+                &resources, &principal, object, 1, &plan, candidate,
             )
             .unwrap();
 
-        let canonical_after_retry =
-            resources.load("station-atomic", "backup/main", 9).unwrap();
+        let canonical_after_retry = resources.load("station-atomic", "backup/main", 9).unwrap();
         assert_eq!(canonical_after_retry.revision, 2);
         assert_eq!(canonical_after_retry.content, b"abXYZf");
         assert_eq!(recovered.snapshot.content_revision, 2);
-        assert_eq!(recovered.snapshot.stream_data.as_deref(), Some(&b"abXYZf"[..]));
+        assert_eq!(
+            recovered.snapshot.stream_data.as_deref(),
+            Some(&b"abXYZf"[..])
+        );
         assert_eq!(store.audit_history(&descriptor.file).unwrap().len(), 1);
         fs::remove_dir_all(root).unwrap();
     }

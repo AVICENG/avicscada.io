@@ -3013,7 +3013,10 @@ async fn time_synchronize_bacnet_device(
     ) {
         return Err(ApiError::Forbidden);
     }
-    let session_token = principal.session_token.clone().ok_or(ApiError::Unauthorized)?;
+    let session_token = principal
+        .session_token
+        .clone()
+        .ok_or(ApiError::Unauthorized)?;
     let client = supervisor_entry.client;
     let installation_id = supervisor_entry.installation_id;
     let request_id = next_supervisor_request_id();
@@ -3021,7 +3024,12 @@ async fn time_synchronize_bacnet_device(
     let registry = command.registry.clone();
     let task = task::spawn_blocking(move || {
         let batch = current_discovery_batch(
-            &store, &registry, &project_id, &application_id, &station_id, &driver_id,
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
         )?;
         if batch.protocol != "bacnet" {
             return Err(ApiError::BadRequest(
