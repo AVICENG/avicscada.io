@@ -88,20 +88,26 @@ for client subscription intent. It uses checksummed full-state records and
 holds both a stable sidecar lock and the journal inode lock. Its current
 limits are 32 MiB, 128 KiB per record and 65,536 records.
 
-The current implementation rejects a persist when the byte or record limit
-is reached. It does not compact the journal to the latest committed desired
-subscription snapshot. This is distinct from the server-side COV delivery
-journal, whose compaction implementation must not be counted as client-WAL
-compaction.
+The client journal now compacts to the latest checksummed desired-state
+snapshot when it reaches 8 MiB or 4,096 records, and before an append would
+exceed the 32 MiB / 65,536-record limits. Compaction writes a same-directory
+temporary file, fsyncs it, atomically replaces the journal, reopens the
+replacement, and syncs the parent directory on Unix. The snapshot sequence is
+renumbered to one during compaction so recovery continues to validate the
+retained record. A regression test drives the record threshold, verifies the
+journal remains bounded, checks that the Station single-writer lock survives,
+and reopens the latest desired state.
 
-Do not work around this with truncate-in-place: a crash during rewrite could
-destroy the last committed desired state. Closure requires same-directory
-temporary snapshot creation, checksum and fsync, atomic replacement while
-preserving the stable single-writer lock and compatibility inode lock,
-reopening the replacement handle, and parent-directory sync where supported.
-Add crash-boundary recovery tests and Linux + Windows lock/replacement tests.
-Until then, a long-running Station can eventually hit `LimitExceeded` while
-persisting a subscription change; client-COV durability is not release-ready.
+On Unix, the replacement inode lock is held across rename. On Windows, the
+journal handles must be closed for replacement; the stable sidecar lock remains
+held while the compatibility inode lock is released and reacquired. The
+server-side COV delivery journal remains a separate implementation and is not
+used as evidence for this client-WAL behavior.
+
+The code and regression test are committed, but Linux and Windows CI results
+for this exact revision are still required. Crash injection at each replacement
+boundary is also outstanding. Until those checks pass, treat client-COV WAL
+compaction as implemented but not fully verified.
 
 ## Acceptance tests before claiming Niagara client-COV parity
 
