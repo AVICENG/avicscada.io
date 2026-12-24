@@ -81,6 +81,32 @@ test("only whole Present_Value proxies with verified write access are commandabl
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 85, access: "read_only" }, null).write_status, "readonly");
 });
 
+test("Point Manager reads BACnet identity from the canonical nested Station ProxyExt", () => {
+  const row = bacnetPointManagerRow({
+    id: "ahu.supply-temp",
+    name: "Supply Temperature",
+    revision: 3,
+    access: "read_write",
+    bacnet_proxy: {
+      device_instance: 12001,
+      object_type: 2,
+      object_instance: 7,
+      property_id: 85,
+      array_index: null,
+      write_priority: 8,
+    },
+  }, { value: 18.5, quality: "good" });
+
+  assert.equal(row.name, "Supply Temperature");
+  assert.equal(row.object_id, "2:7");
+  assert.equal(row.property_id, "85");
+  assert.equal(row.array_index, "—");
+  assert.equal(row.out, "18.5");
+  // No live Priority_Array evidence is supplied: canonical access alone
+  // must never enable a BACnet command.
+  assert.equal(row.write_status, "readonly");
+});
+
 test("PointValueType scalar is not mislabeled as Niagara BACnet ASN metadata", () => {
   const row = bacnetPointManagerRow({
     point_id: "zone.temp",
