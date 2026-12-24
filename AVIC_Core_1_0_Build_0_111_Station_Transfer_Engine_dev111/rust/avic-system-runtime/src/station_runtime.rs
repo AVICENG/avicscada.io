@@ -1416,10 +1416,25 @@ impl StationRuntime {
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Result<CovCommand, CovError> {
+        self.begin_bacnet_client_cov_with_increment(
+            key, operation, confirmed, lifetime_seconds, None, now_monotonic_ms, worker_epoch,
+        )
+    }
+
+    pub fn begin_bacnet_client_cov_with_increment(
+        &mut self,
+        key: CovKey,
+        operation: CovOperation,
+        confirmed: bool,
+        lifetime_seconds: u32,
+        cov_increment: Option<crate::bacnet_client_cov::CovIncrement>,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<CovCommand, CovError> {
         let previous = self.bacnet_client_cov.clone();
         let command = match operation {
-            CovOperation::Subscribe => self.bacnet_client_cov.subscribe(
-                key, confirmed, lifetime_seconds, now_monotonic_ms, self.generation, worker_epoch,
+            CovOperation::Subscribe => self.bacnet_client_cov.subscribe_with_increment(
+                key, confirmed, lifetime_seconds, cov_increment, now_monotonic_ms, self.generation, worker_epoch,
             ),
             CovOperation::Unsubscribe => self.bacnet_client_cov.unsubscribe(
                 &key, now_monotonic_ms, self.generation, worker_epoch,
