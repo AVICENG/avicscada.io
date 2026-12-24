@@ -4096,6 +4096,7 @@ mod tests {
                 revision: 1,
                 networks: vec![],
                 points: vec![point, derived],
+                interlocks: vec![],
                 bacnet_schedules: vec![],
                 bacnet_calendars: vec![],
                 bacnet_notification_classes: vec![],
