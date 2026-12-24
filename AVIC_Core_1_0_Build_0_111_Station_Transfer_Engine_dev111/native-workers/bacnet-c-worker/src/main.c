@@ -22,6 +22,7 @@
 
 #include "bacnet/bacdef.h"
 #include "bacnet/bacapp.h"
+#include "bacnet/bacdcode.h"
 #include "bacnet/cov.h"
 #include "bacnet/basic/service/h_ccov.h"
 #include "bacnet/basic/service/h_ucov.h"
