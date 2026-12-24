@@ -534,6 +534,7 @@ pub(crate) mod signature_tests {
                 bacnet_notification_classes: vec![],
                 bacnet_event_enrollments: vec![],
                 bacnet_trend_logs: vec![],
+                interlocks: vec![],
             },
             driver_catalog: vec![],
             bindings: vec![FbdPointBinding {
