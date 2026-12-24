@@ -1611,7 +1611,7 @@ mod tests {
             1
         );
         assert_eq!(
-            runtime.point_receive_monotonic_ns.get("ahu.supply_temp"),
+            runtime.point_receive_monotonic_ns("ahu.supply_temp"),
             Some(&100_000_000)
         );
     }
