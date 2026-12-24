@@ -1715,7 +1715,10 @@ fn bacnet_scalar_matches_niagara_proposal(
         "BNumericPoint" | "BNumericWritable" => LearnTargetType::NumericPoint,
         "BBooleanPoint" | "BBooleanWritable" => LearnTargetType::BooleanPoint,
         "BEnumPoint" | "BEnumWritable" => LearnTargetType::EnumPoint,
-        "BStringPoint" | "BStringWritable" => LearnTargetType::StringPoint,
+        "BStringPoint" => LearnTargetType::StringPoint,
+        // CharacterStringValue command writes are not implemented by the current
+        // BACnet command channel/C worker. Never import a WritablePoint that
+        // Station Runtime cannot safely dispatch end-to-end.
         _ => return false,
     };
     let candidate = PointLearnCandidate {
@@ -8453,6 +8456,22 @@ mod tests {
         candidate.property_id = 85;
         candidate.array_index = Some(1);
         assert!(!bacnet_import_write_type_is_verified(&candidate, &writable));
+    }
+
+    #[test]
+    fn bacnet_string_writable_is_rejected_until_character_string_write_path_exists() {
+        // BStringPoint remains a valid read-only engineering type. BStringWritable
+        // must not be accepted as ReadWrite while CommandValue, command-channel
+        // validation and the C worker only support numeric/boolean/enumerated writes.
+        assert!(!bacnet_scalar_matches_niagara_proposal(
+            ScalarType::String,
+            40,
+            85,
+            7,
+            Some("CharacterString"),
+            "BStringWritable",
+            None,
+        ));
     }
 
     #[test]
