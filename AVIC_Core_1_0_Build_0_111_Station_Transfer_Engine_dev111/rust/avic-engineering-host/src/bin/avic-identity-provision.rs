@@ -40,7 +40,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let identity_path = PathBuf::from(&args[0]);
     let parent = identity_path.parent().ok_or_else(|| {
-        io::Error::new(ErrorKind::InvalidInput, "identity store path must have a parent directory")
+        io::Error::new(
+            ErrorKind::InvalidInput,
+            "identity store path must have a parent directory",
+        )
     })?;
     let metadata = std::fs::metadata(parent)?;
     if !metadata.is_dir() {
@@ -64,12 +67,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let store = IdentityStore::open(identity_path)?;
     let provisioned = store.bootstrap_first_system_administrator(
-        &args[2],
-        &args[3],
-        &args[4],
-        &password,
-        &args[1],
-        &args[5],
+        &args[2], &args[3], &args[4], &password, &args[1], &args[5],
     );
     // SAFETY: zero bytes are valid UTF-8, so the String invariant remains valid.
     unsafe {

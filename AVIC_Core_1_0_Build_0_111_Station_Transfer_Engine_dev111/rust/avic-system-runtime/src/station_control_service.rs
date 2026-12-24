@@ -13,8 +13,8 @@ use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
     BACNET_SERVER_RPC_SCHEMA_VERSION,
 };
-use crate::command_channel::{CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding};
 use crate::command_authority::{AuthorityError, CommandAuthorityStore};
+use crate::command_channel::{CommandDispatchFrame, ProtocolWrite, TrustedCommandBinding};
 use crate::control_protocol::{
     read_control_stream_frame, write_control_stream_frame, ControlEnvelope,
     CONTROL_PROTOCOL_VERSION, MAX_CONTROL_FRAME_BYTES,
@@ -163,14 +163,22 @@ impl Default for StationMonotonicClock {
 }
 
 enum Command {
-    CommandAuthority { operation: Box<dyn FnOnce(&mut CommandAuthorityStore) + Send> },
-    StationCommandAuthority { operation: Box<dyn FnOnce(&mut StationRuntime, Option<&mut CommandAuthorityStore>) + Send> },
-    StationCommandOwnership { operation: Box<dyn FnOnce(&mut StationRuntime) + Send> },
+    CommandAuthority {
+        operation: Box<dyn FnOnce(&mut CommandAuthorityStore) + Send>,
+    },
+    StationCommandAuthority {
+        operation: Box<dyn FnOnce(&mut StationRuntime, Option<&mut CommandAuthorityStore>) + Send>,
+    },
+    StationCommandOwnership {
+        operation: Box<dyn FnOnce(&mut StationRuntime) + Send>,
+    },
     StationCommandArbitrationSnapshot {
         point_id: String,
         operation: String,
         now_ns: u64,
-        response: SyncSender<Result<crate::command_admission::ArbitrationSnapshot, StationDataPlaneError>>,
+        response: SyncSender<
+            Result<crate::command_admission::ArbitrationSnapshot, StationDataPlaneError>,
+        >,
     },
     RegisterWorkerLane {
         approval: DriverAdmissionApproval,
@@ -445,12 +453,7 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         max_age_ns: u64,
     ) -> Result<Option<crate::station_runtime::StationPointCommandSnapshot>, &'static str> {
         self.client
-            .bacnet_point_command_snapshot(
-                point_id.to_owned(),
-                now_ns,
-                max_age_ns,
-                self.timeout,
-            )
+            .bacnet_point_command_snapshot(point_id.to_owned(), now_ns, max_age_ns, self.timeout)
             .map_err(|_| "station_runtime_bacnet_command_snapshot_failed")
     }
 
@@ -461,57 +464,91 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         now_ns: u64,
     ) -> Result<crate::command_admission::ArbitrationSnapshot, &'static str> {
         self.client
-            .station_command_arbitration_snapshot(point_id.to_owned(), operation.to_owned(), now_ns, self.timeout)
+            .station_command_arbitration_snapshot(
+                point_id.to_owned(),
+                operation.to_owned(),
+                now_ns,
+                self.timeout,
+            )
             .map_err(|_| "station_runtime_command_arbitration_snapshot_failed")
     }
 
     fn command_authority_snapshot(
-        &self, lease_id: &str, point_id: &str, now_ns: u64,
+        &self,
+        lease_id: &str,
+        point_id: &str,
+        now_ns: u64,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
-        self.client.command_authority_snapshot(
-            lease_id.to_owned(), point_id.to_owned(), now_ns, self.timeout,
-        ).map_err(|_| "station_runtime_command_authority_snapshot_failed")
+        self.client
+            .command_authority_snapshot(
+                lease_id.to_owned(),
+                point_id.to_owned(),
+                now_ns,
+                self.timeout,
+            )
+            .map_err(|_| "station_runtime_command_authority_snapshot_failed")
     }
 
     /// Administrative lookup preserves expired records for authorized revoke.
     /// It is not used by command admission and never returns fenced records.
     fn station_admin_lease(
-        &self, lease_id: &str, point_id: &str,
+        &self,
+        lease_id: &str,
+        point_id: &str,
     ) -> Result<Option<crate::command_authority::CommandLease>, &'static str> {
-        self.client.station_admin_lease(
-            lease_id.to_owned(), point_id.to_owned(), self.timeout,
-        ).map_err(|_| "station_runtime_station_admin_lease_lookup_failed")
+        self.client
+            .station_admin_lease(lease_id.to_owned(), point_id.to_owned(), self.timeout)
+            .map_err(|_| "station_runtime_station_admin_lease_lookup_failed")
     }
 
     fn command_authority_snapshot_for_principal(
-        &self, principal_id: &str, point_id: &str, operation: &str, now_ns: u64,
+        &self,
+        principal_id: &str,
+        point_id: &str,
+        operation: &str,
+        now_ns: u64,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
-        self.client.command_authority_snapshot_for_principal(
-            principal_id.to_owned(), point_id.to_owned(), operation.to_owned(), now_ns, self.timeout,
-        ).map_err(|_| "station_runtime_principal_command_authority_snapshot_failed")
+        self.client
+            .command_authority_snapshot_for_principal(
+                principal_id.to_owned(),
+                point_id.to_owned(),
+                operation.to_owned(),
+                now_ns,
+                self.timeout,
+            )
+            .map_err(|_| "station_runtime_principal_command_authority_snapshot_failed")
     }
 
     fn grant_command_lease(
-        &self, lease: crate::command_authority::CommandLease, now_ns: u64,
+        &self,
+        lease: crate::command_authority::CommandLease,
+        now_ns: u64,
         audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
     ) -> Result<(), &'static str> {
-        self.client.grant_command_lease(lease, now_ns, self.timeout, audit)
+        self.client
+            .grant_command_lease(lease, now_ns, self.timeout, audit)
             .map_err(|_| "station_runtime_command_lease_grant_failed")
     }
 
     fn renew_command_lease(
-        &self, lease_id: String, expires_at_ns: u64, now_ns: u64,
+        &self,
+        lease_id: String,
+        expires_at_ns: u64,
+        now_ns: u64,
         audit: Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send>,
     ) -> Result<(), &'static str> {
-        self.client.renew_command_lease(lease_id, expires_at_ns, now_ns, self.timeout, audit)
+        self.client
+            .renew_command_lease(lease_id, expires_at_ns, now_ns, self.timeout, audit)
             .map_err(|_| "station_runtime_command_lease_renew_failed")
     }
 
     fn revoke_command_lease(
-        &self, lease_id: String,
+        &self,
+        lease_id: String,
         audit: Box<dyn FnOnce(&str) -> Result<(), ()> + Send>,
     ) -> Result<(), &'static str> {
-        self.client.revoke_command_lease(lease_id, self.timeout, audit)
+        self.client
+            .revoke_command_lease(lease_id, self.timeout, audit)
             .map_err(|_| "station_runtime_command_lease_revoke_failed")
     }
 
@@ -519,9 +556,12 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         &self,
         owner: crate::command_authority::PointCommandOwner,
         now_ns: u64,
-        audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+        audit: Box<
+            dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send,
+        >,
     ) -> Result<(), &'static str> {
-        self.client.acquire_command_owner(owner, now_ns, self.timeout, audit)
+        self.client
+            .acquire_command_owner(owner, now_ns, self.timeout, audit)
             .map_err(|_| "station_runtime_command_owner_acquire_failed")
     }
 
@@ -529,28 +569,42 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         &self,
         point_id: String,
         command_id: String,
-        audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+        audit: Box<
+            dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send,
+        >,
     ) -> Result<(), &'static str> {
-        self.client.release_command_owner(point_id, command_id, self.timeout, audit)
+        self.client
+            .release_command_owner(point_id, command_id, self.timeout, audit)
             .map_err(|_| "station_runtime_command_owner_release_failed")
     }
     fn release_command_owner_after_readback(
         &self,
         proof: crate::command_authority::BacnetOwnerReadbackProof,
-        audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::BacnetOwnerReadbackProof) -> Result<(), ()> + Send>,
+        audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::BacnetOwnerReadbackProof,
+                ) -> Result<(), ()>
+                + Send,
+        >,
     ) -> Result<(), &'static str> {
-        self.client.release_command_owner_after_readback(proof, self.timeout, audit)
+        self.client
+            .release_command_owner_after_readback(proof, self.timeout, audit)
             .map_err(|_| "station_runtime_command_owner_readback_release_failed")
     }
     fn release_command_owner_before_dispatch(
         &self,
         proof: crate::command_authority::PreDispatchOwnerReleaseProof,
-        audit: Box<dyn FnOnce(
-            &crate::command_authority::PointCommandOwner,
-            &crate::command_authority::PreDispatchOwnerReleaseProof,
-        ) -> Result<(), ()> + Send>,
+        audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::PreDispatchOwnerReleaseProof,
+                ) -> Result<(), ()>
+                + Send,
+        >,
     ) -> Result<(), &'static str> {
-        self.client.release_command_owner_before_dispatch(proof, self.timeout, audit)
+        self.client
+            .release_command_owner_before_dispatch(proof, self.timeout, audit)
             .map_err(|_| "station_runtime_command_owner_predispatch_release_failed")
     }
     fn transfer_command_owner(
@@ -558,9 +612,16 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         previous: crate::command_authority::PointCommandOwner,
         owner: crate::command_authority::PointCommandOwner,
         now_ns: u64,
-        audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+        audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::PointCommandOwner,
+                ) -> Result<(), ()>
+                + Send,
+        >,
     ) -> Result<(), &'static str> {
-        self.client.transfer_command_owner(previous, owner, now_ns, self.timeout, audit)
+        self.client
+            .transfer_command_owner(previous, owner, now_ns, self.timeout, audit)
             .map_err(|_| "station_runtime_command_owner_transfer_failed")
     }
 
@@ -628,12 +689,7 @@ impl crate::host_control::StationRuntimeControlClient for HostStationRuntimeCont
         reject: NiagaraRpmReject,
     ) -> Result<NiagaraRpmRecovery, &'static str> {
         self.client
-            .record_bacnet_rpm_reject(
-                network_number,
-                device_instance,
-                reject,
-                self.timeout,
-            )
+            .record_bacnet_rpm_reject(network_number, device_instance, reject, self.timeout)
             .map_err(|_| "station_runtime_bacnet_rpm_reject_failed")
     }
 
@@ -896,9 +952,10 @@ fn cache_completed_bacnet_server_rpc(
     request: BacnetServerRpcRequest,
     result: Result<BacnetServerRpcResponse, StationDataPlaneError>,
 ) {
-    if let Some(existing) = completed.iter_mut().find(|entry| {
-        entry.request.rpc_id == request.rpc_id
-    }) {
+    if let Some(existing) = completed
+        .iter_mut()
+        .find(|entry| entry.request.rpc_id == request.rpc_id)
+    {
         existing.request = request;
         existing.result = result;
         return;
@@ -944,9 +1001,9 @@ pub(crate) trait BacnetServerRpcDispatcher: Send {
         authority: Option<&crate::command_authority::CommandAuthorityStore>,
         now_ns: u64,
     ) -> BacnetServerRpcDispatch {
-        BacnetServerRpcDispatch::Complete(self.dispatch_with_command_authority(
-            runtime, request, binding, authority, now_ns,
-        ))
+        BacnetServerRpcDispatch::Complete(
+            self.dispatch_with_command_authority(runtime, request, binding, authority, now_ns),
+        )
     }
 
     /// Finalize dispatcher-owned model state after an asynchronous operation
@@ -1026,7 +1083,8 @@ impl StationBacnetServerRpcPending {
     /// treated as an ACK or permission to retry the physical operation.
     pub fn try_wait(
         &self,
-    ) -> Result<Option<Result<BacnetServerRpcResponse, StationDataPlaneError>>, StationDataPlaneError> {
+    ) -> Result<Option<Result<BacnetServerRpcResponse, StationDataPlaneError>>, StationDataPlaneError>
+    {
         match self.receiver.try_recv() {
             Ok(result) => Ok(Some(result)),
             Err(mpsc::TryRecvError::Empty) => Ok(None),
@@ -1038,7 +1096,9 @@ impl StationBacnetServerRpcPending {
         if timeout.is_zero() {
             return Err(StationDataPlaneError::InvalidRequest);
         }
-        self.receiver.recv_timeout(timeout).map_err(map_owner_timeout)?
+        self.receiver
+            .recv_timeout(timeout)
+            .map_err(map_owner_timeout)?
     }
 }
 
@@ -1062,7 +1122,9 @@ impl StationRuntimeControlClient {
             binding,
             response: response_tx,
         })?;
-        Ok(StationBacnetServerRpcPending { receiver: response_rx })
+        Ok(StationBacnetServerRpcPending {
+            receiver: response_rx,
+        })
     }
 
     /// Submit one authenticated BACnet server APDU to the single Station owner.
@@ -1073,7 +1135,8 @@ impl StationRuntimeControlClient {
         binding: TrustedWorkerIngressBinding,
         timeout: Duration,
     ) -> Result<BacnetServerRpcResponse, StationDataPlaneError> {
-        self.submit_bacnet_server_rpc(request, binding)?.wait(timeout)
+        self.submit_bacnet_server_rpc(request, binding)?
+            .wait(timeout)
     }
 
     /// Serialize a BACnet priority ownership transition on the Station owner.
@@ -1341,7 +1404,10 @@ impl StationRuntimeControlClient {
         }
         let (tx, rx) = mpsc::sync_channel(1);
         self.enqueue_command(Command::UpdateBacnetRpmRemoteMaxApdu {
-            network_number, device_instance, remote_max_apdu, response: tx,
+            network_number,
+            device_instance,
+            remote_max_apdu,
+            response: tx,
         })?;
         rx.recv_timeout(timeout).map_err(map_owner_timeout)?
     }
@@ -1737,15 +1803,38 @@ impl StationRuntimeControlClient {
     /// Resolve the signed BACnet ProxyExt and live command contract in the
     /// same Station Runtime owner turn. The caller must supply trusted time,
     /// freshness policy and an interlock decision; no policy is inferred here.
-    pub(crate) fn with_command_authority<T, F>(&self, timeout: Duration, operation: F) -> Result<T, AuthorityError>
-    where T: Send + 'static, F: FnOnce(&mut CommandAuthorityStore) -> T + Send + 'static {
-        if timeout.is_zero() { return Err(AuthorityError::InvalidConfiguration); }
+    pub(crate) fn with_command_authority<T, F>(
+        &self,
+        timeout: Duration,
+        operation: F,
+    ) -> Result<T, AuthorityError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut CommandAuthorityStore) -> T + Send + 'static,
+    {
+        if timeout.is_zero() {
+            return Err(AuthorityError::InvalidConfiguration);
+        }
         let (tx, rx) = mpsc::sync_channel(1);
-        let command = Command::CommandAuthority { operation: Box::new(move |store| { let _ = tx.send(operation(store)); }) };
-        { let accepting = self.accepting.lock().map_err(|_| AuthorityError::Poisoned)?;
-          if !*accepting { return Err(AuthorityError::Poisoned); }
-          self.sender.try_send(command).map_err(|_| AuthorityError::Poisoned)?; }
-        rx.recv_timeout(timeout).map_err(|_| AuthorityError::Poisoned)
+        let command = Command::CommandAuthority {
+            operation: Box::new(move |store| {
+                let _ = tx.send(operation(store));
+            }),
+        };
+        {
+            let accepting = self
+                .accepting
+                .lock()
+                .map_err(|_| AuthorityError::Poisoned)?;
+            if !*accepting {
+                return Err(AuthorityError::Poisoned);
+            }
+            self.sender
+                .try_send(command)
+                .map_err(|_| AuthorityError::Poisoned)?;
+        }
+        rx.recv_timeout(timeout)
+            .map_err(|_| AuthorityError::Poisoned)
     }
 
     /// Execute generic Station command ownership work on the sole mutable Runtime owner.
@@ -1769,7 +1858,10 @@ impl StationRuntimeControlClient {
             }),
         };
         {
-            let accepting = self.accepting.lock().map_err(|_| StationDataPlaneError::Stopped)?;
+            let accepting = self
+                .accepting
+                .lock()
+                .map_err(|_| StationDataPlaneError::Stopped)?;
             if !*accepting {
                 return Err(StationDataPlaneError::Stopped);
             }
@@ -1793,7 +1885,8 @@ impl StationRuntimeControlClient {
         timeout: Duration,
     ) -> Result<(), StationDataPlaneError> {
         self.with_station_command_ownership(timeout, move |runtime| {
-            runtime.register_station_command_source(source, source_id)
+            runtime
+                .register_station_command_source(source, source_id)
                 .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
         })
     }
@@ -1805,9 +1898,12 @@ impl StationRuntimeControlClient {
         now_ns: u64,
         timeout: Duration,
     ) -> Result<crate::command_admission::ArbitrationSnapshot, StationDataPlaneError> {
-        if point_id.trim().is_empty() || point_id.len() > 256
+        if point_id.trim().is_empty()
+            || point_id.len() > 256
             || !matches!(operation.as_str(), "write" | "relinquish")
-            || now_ns == 0 || timeout.is_zero() {
+            || now_ns == 0
+            || timeout.is_zero()
+        {
             return Err(StationDataPlaneError::InvalidRequest);
         }
         let (response, receive) = mpsc::sync_channel(1);
@@ -1829,7 +1925,12 @@ impl StationRuntimeControlClient {
     ) -> Result<T, StationDataPlaneError>
     where
         T: Send + 'static,
-        F: FnOnce(&mut StationRuntime, &mut CommandAuthorityStore) -> Result<T, StationDataPlaneError> + Send + 'static,
+        F: FnOnce(
+                &mut StationRuntime,
+                &mut CommandAuthorityStore,
+            ) -> Result<T, StationDataPlaneError>
+            + Send
+            + 'static,
     {
         if timeout.is_zero() {
             return Err(StationDataPlaneError::InvalidRequest);
@@ -1839,7 +1940,9 @@ impl StationRuntimeControlClient {
             operation: Box::new(move |runtime, store| {
                 let result = match store {
                     Some(store) => operation(runtime, store),
-                    None => Err(StationDataPlaneError::CommandOwnership("station_command_authority_not_configured".into())),
+                    None => Err(StationDataPlaneError::CommandOwnership(
+                        "station_command_authority_not_configured".into(),
+                    )),
                 };
                 let _ = tx.send(result);
             }),
@@ -1864,20 +1967,30 @@ impl StationRuntimeControlClient {
     {
         self.with_station_command_authority(timeout, move |runtime, store| {
             if !runtime.station_command_sources_ready_for_operation(
-                &owner.operation, store.generation(), store.fencing_epoch()
+                &owner.operation,
+                store.generation(),
+                store.fencing_epoch(),
             ) {
-                return Err(StationDataPlaneError::CommandOwnership("station_command_sources_not_ready_or_fenced".into()));
+                return Err(StationDataPlaneError::CommandOwnership(
+                    "station_command_sources_not_ready_or_fenced".into(),
+                ));
             }
-            let priority = runtime.station_command_source_priority(source, &source_id)
+            let priority = runtime
+                .station_command_source_priority(source, &source_id)
                 .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))?;
             if owner.command_priority != priority
                 || (source != crate::station_command_ownership::StationCommandSource::Operator
                     && owner.principal_id != source_id)
             {
-                return Err(StationDataPlaneError::CommandOwnership("command_source_identity_or_priority_mismatch".into()));
+                return Err(StationDataPlaneError::CommandOwnership(
+                    "command_source_identity_or_priority_mismatch".into(),
+                ));
             }
-            audit(&owner).map_err(|_| StationDataPlaneError::CommandOwnership("audit rejected acquire".into()))?;
-            store.acquire_owner(owner, now_ns, |_| Ok(()))
+            audit(&owner).map_err(|_| {
+                StationDataPlaneError::CommandOwnership("audit rejected acquire".into())
+            })?;
+            store
+                .acquire_owner(owner, now_ns, |_| Ok(()))
                 .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
         })
     }
@@ -1893,42 +2006,91 @@ impl StationRuntimeControlClient {
         audit: F,
     ) -> Result<(), StationDataPlaneError>
     where
-        F: FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static,
+        F: FnOnce(
+                &crate::command_authority::PointCommandOwner,
+                &crate::command_authority::PointCommandOwner,
+            ) -> Result<(), ()>
+            + Send
+            + 'static,
     {
         self.with_station_command_authority(timeout, move |runtime, store| {
             if !runtime.station_command_sources_ready_for_operation(
-                &owner.operation, store.generation(), store.fencing_epoch()
+                &owner.operation,
+                store.generation(),
+                store.fencing_epoch(),
             ) {
-                return Err(StationDataPlaneError::CommandOwnership("station_command_sources_not_ready_or_fenced".into()));
+                return Err(StationDataPlaneError::CommandOwnership(
+                    "station_command_sources_not_ready_or_fenced".into(),
+                ));
             }
-            let priority = runtime.station_command_source_priority(source, &source_id)
+            let priority = runtime
+                .station_command_source_priority(source, &source_id)
                 .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))?;
             if owner.command_priority != priority
                 || (source != crate::station_command_ownership::StationCommandSource::Operator
                     && owner.principal_id != source_id)
             {
-                return Err(StationDataPlaneError::CommandOwnership("command_source_identity_or_priority_mismatch".into()));
+                return Err(StationDataPlaneError::CommandOwnership(
+                    "command_source_identity_or_priority_mismatch".into(),
+                ));
             }
-            audit(&previous, &owner).map_err(|_| StationDataPlaneError::CommandOwnership("audit rejected transfer".into()))?;
-            store.transfer_owner(&previous, owner, now_ns, |_, _| Ok(()))
+            audit(&previous, &owner).map_err(|_| {
+                StationDataPlaneError::CommandOwnership("audit rejected transfer".into())
+            })?;
+            store
+                .transfer_owner(&previous, owner, now_ns, |_, _| Ok(()))
                 .map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
         })
     }
 
-    pub fn grant_command_lease<F>(&self, lease: crate::command_authority::CommandLease, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
-    where F: FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send + 'static {
+    pub fn grant_command_lease<F>(
+        &self,
+        lease: crate::command_authority::CommandLease,
+        now_ns: u64,
+        timeout: Duration,
+        audit: F,
+    ) -> Result<(), AuthorityError>
+    where
+        F: FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send + 'static,
+    {
         self.with_command_authority(timeout, move |store| store.grant(lease, now_ns, audit))?
     }
-    pub fn renew_command_lease<F>(&self, lease_id: String, expires_at_ns: u64, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
-    where F: FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send + 'static {
-        self.with_command_authority(timeout, move |store| store.renew(&lease_id, expires_at_ns, now_ns, audit))?
+    pub fn renew_command_lease<F>(
+        &self,
+        lease_id: String,
+        expires_at_ns: u64,
+        now_ns: u64,
+        timeout: Duration,
+        audit: F,
+    ) -> Result<(), AuthorityError>
+    where
+        F: FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send + 'static,
+    {
+        self.with_command_authority(timeout, move |store| {
+            store.renew(&lease_id, expires_at_ns, now_ns, audit)
+        })?
     }
-    pub fn revoke_command_lease<F>(&self, lease_id: String, timeout: Duration, audit: F) -> Result<(), AuthorityError>
-    where F: FnOnce(&str) -> Result<(), ()> + Send + 'static {
+    pub fn revoke_command_lease<F>(
+        &self,
+        lease_id: String,
+        timeout: Duration,
+        audit: F,
+    ) -> Result<(), AuthorityError>
+    where
+        F: FnOnce(&str) -> Result<(), ()> + Send + 'static,
+    {
         self.with_command_authority(timeout, move |store| store.revoke(&lease_id, audit))?
     }
-    pub fn acquire_command_owner<F>(&self, owner: crate::command_authority::PointCommandOwner, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
-    where F: FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
+    pub fn acquire_command_owner<F>(
+        &self,
+        owner: crate::command_authority::PointCommandOwner,
+        now_ns: u64,
+        timeout: Duration,
+        audit: F,
+    ) -> Result<(), AuthorityError>
+    where
+        F: FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static,
+    {
         let source_id = owner.principal_id.clone();
         self.acquire_source_command_owner(
             crate::station_command_ownership::StationCommandSource::Operator,
@@ -1937,11 +2099,22 @@ impl StationRuntimeControlClient {
             now_ns,
             timeout,
             audit,
-        ).map_err(|_| AuthorityError::Fenced)
+        )
+        .map_err(|_| AuthorityError::Fenced)
     }
-    pub fn release_command_owner<F>(&self, point_id: String, command_id: String, timeout: Duration, audit: F) -> Result<(), AuthorityError>
-    where F: FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
-        self.with_command_authority(timeout, move |store| store.release_owner(&point_id, &command_id, audit))?
+    pub fn release_command_owner<F>(
+        &self,
+        point_id: String,
+        command_id: String,
+        timeout: Duration,
+        audit: F,
+    ) -> Result<(), AuthorityError>
+    where
+        F: FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static,
+    {
+        self.with_command_authority(timeout, move |store| {
+            store.release_owner(&point_id, &command_id, audit)
+        })?
     }
     pub fn release_command_owner_after_readback<F>(
         &self,
@@ -1949,10 +2122,14 @@ impl StationRuntimeControlClient {
         timeout: Duration,
         audit: F,
     ) -> Result<(), AuthorityError>
-    where F: FnOnce(
-        &crate::command_authority::PointCommandOwner,
-        &crate::command_authority::BacnetOwnerReadbackProof,
-    ) -> Result<(), ()> + Send + 'static {
+    where
+        F: FnOnce(
+                &crate::command_authority::PointCommandOwner,
+                &crate::command_authority::BacnetOwnerReadbackProof,
+            ) -> Result<(), ()>
+            + Send
+            + 'static,
+    {
         self.with_command_authority(timeout, move |store| {
             store.release_owner_after_readback(proof, audit)
         })?
@@ -1963,16 +2140,34 @@ impl StationRuntimeControlClient {
         timeout: Duration,
         audit: F,
     ) -> Result<(), AuthorityError>
-    where F: FnOnce(
-        &crate::command_authority::PointCommandOwner,
-        &crate::command_authority::PreDispatchOwnerReleaseProof,
-    ) -> Result<(), ()> + Send + 'static {
+    where
+        F: FnOnce(
+                &crate::command_authority::PointCommandOwner,
+                &crate::command_authority::PreDispatchOwnerReleaseProof,
+            ) -> Result<(), ()>
+            + Send
+            + 'static,
+    {
         self.with_command_authority(timeout, move |store| {
             store.release_owner_before_dispatch(proof, audit)
         })?
     }
-    pub fn transfer_command_owner<F>(&self, previous: crate::command_authority::PointCommandOwner, owner: crate::command_authority::PointCommandOwner, now_ns: u64, timeout: Duration, audit: F) -> Result<(), AuthorityError>
-    where F: FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send + 'static {
+    pub fn transfer_command_owner<F>(
+        &self,
+        previous: crate::command_authority::PointCommandOwner,
+        owner: crate::command_authority::PointCommandOwner,
+        now_ns: u64,
+        timeout: Duration,
+        audit: F,
+    ) -> Result<(), AuthorityError>
+    where
+        F: FnOnce(
+                &crate::command_authority::PointCommandOwner,
+                &crate::command_authority::PointCommandOwner,
+            ) -> Result<(), ()>
+            + Send
+            + 'static,
+    {
         let source_id = owner.principal_id.clone();
         self.transfer_source_command_owner(
             crate::station_command_ownership::StationCommandSource::Operator,
@@ -1982,22 +2177,36 @@ impl StationRuntimeControlClient {
             now_ns,
             timeout,
             audit,
-        ).map_err(|_| AuthorityError::Fenced)
+        )
+        .map_err(|_| AuthorityError::Fenced)
     }
 
     pub fn command_authority_snapshot(
-        &self, lease_id: String, point_id: String, now_ns: u64, timeout: Duration,
+        &self,
+        lease_id: String,
+        point_id: String,
+        now_ns: u64,
+        timeout: Duration,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, AuthorityError> {
-        if lease_id.trim().is_empty() || point_id.trim().is_empty() || now_ns == 0 || timeout.is_zero() {
+        if lease_id.trim().is_empty()
+            || point_id.trim().is_empty()
+            || now_ns == 0
+            || timeout.is_zero()
+        {
             return Err(AuthorityError::InvalidConfiguration);
         }
-        self.with_command_authority(timeout, move |store| store.admission_snapshot(&lease_id, &point_id, now_ns))
+        self.with_command_authority(timeout, move |store| {
+            store.admission_snapshot(&lease_id, &point_id, now_ns)
+        })
     }
 
     /// Resolve a current-generation lease record for Station administration,
     /// regardless of expiry. The caller must enforce Station-scoped RBAC.
     pub fn station_admin_lease(
-        &self, lease_id: String, point_id: String, timeout: Duration,
+        &self,
+        lease_id: String,
+        point_id: String,
+        timeout: Duration,
     ) -> Result<Option<crate::command_authority::CommandLease>, AuthorityError> {
         if lease_id.trim().is_empty() || point_id.trim().is_empty() || timeout.is_zero() {
             return Err(AuthorityError::InvalidConfiguration);
@@ -2010,11 +2219,18 @@ impl StationRuntimeControlClient {
     /// Resolve exactly one active write lease for an authenticated principal and point.
     /// Ambiguous grants return a snapshot without a lease and therefore deny admission.
     pub fn command_authority_snapshot_for_principal(
-        &self, principal_id: String, point_id: String, operation: String, now_ns: u64, timeout: Duration,
+        &self,
+        principal_id: String,
+        point_id: String,
+        operation: String,
+        now_ns: u64,
+        timeout: Duration,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, AuthorityError> {
-        if principal_id.trim().is_empty() || point_id.trim().is_empty()
+        if principal_id.trim().is_empty()
+            || point_id.trim().is_empty()
             || !matches!(operation.as_str(), "write" | "relinquish")
-            || now_ns == 0 || timeout.is_zero()
+            || now_ns == 0
+            || timeout.is_zero()
         {
             return Err(AuthorityError::InvalidConfiguration);
         }
@@ -2460,7 +2676,11 @@ impl StationRuntimeControlService {
     }
 
     /// Start with a durable command authority journal owned by the Station queue.
-    pub fn start_with_command_authority(runtime: StationRuntime, clock: StationMonotonicClock, store: CommandAuthorityStore) -> io::Result<Self> {
+    pub fn start_with_command_authority(
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        store: CommandAuthorityStore,
+    ) -> io::Result<Self> {
         Self::start_inner(runtime, clock, None, None, Some(store))
     }
 
@@ -2472,7 +2692,13 @@ impl StationRuntimeControlService {
         dispatcher: Box<dyn BacnetServerRpcDispatcher>,
         admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
     ) -> io::Result<Self> {
-        Self::start_inner(runtime, clock, Some(dispatcher), Some(admission_authority), None)
+        Self::start_inner(
+            runtime,
+            clock,
+            Some(dispatcher),
+            Some(admission_authority),
+            None,
+        )
     }
 
     /// Production composition with BACnet server, signed driver catalog and
@@ -2484,7 +2710,13 @@ impl StationRuntimeControlService {
         admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
         command_authority: CommandAuthorityStore,
     ) -> io::Result<Self> {
-        Self::start_inner(runtime, clock, Some(dispatcher), Some(admission_authority), Some(command_authority))
+        Self::start_inner(
+            runtime,
+            clock,
+            Some(dispatcher),
+            Some(admission_authority),
+            Some(command_authority),
+        )
     }
 
     fn start_inner(
@@ -2514,10 +2746,12 @@ impl StationRuntimeControlService {
             }
             runtime
                 .install_station_command_ownership(authority.fencing_epoch())
-                .map_err(|error| io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("Station command-source registry initialization failed: {error:?}"),
-                ))?;
+                .map_err(|error| {
+                    io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!("Station command-source registry initialization failed: {error:?}"),
+                    )
+                })?;
             if runtime
                 .station_command_source_priority(
                     crate::station_command_ownership::StationCommandSource::Operator,
@@ -2530,10 +2764,12 @@ impl StationRuntimeControlService {
                         crate::station_command_ownership::StationCommandSource::Operator,
                         "*".to_owned(),
                     )
-                    .map_err(|error| io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        format!("Station Operator source registration failed: {error:?}"),
-                    ))?;
+                    .map_err(|error| {
+                        io::Error::new(
+                            io::ErrorKind::PermissionDenied,
+                            format!("Station Operator source registration failed: {error:?}"),
+                        )
+                    })?;
             }
         }
         let ingress = WorkerIngressHub::new(DEFAULT_WORKER_INGRESS_LIMITS).map_err(|error| {
@@ -2688,11 +2924,7 @@ fn poll_pending_bacnet_server_rpcs(
                         for response_tx in entry.responses.drain(..) {
                             let _ = response_tx.send(result.clone());
                         }
-                        cache_completed_bacnet_server_rpc(
-                            completed,
-                            entry.request.clone(),
-                            result,
-                        );
+                        cache_completed_bacnet_server_rpc(completed, entry.request.clone(), result);
                     }
                     return false;
                 }
@@ -2791,13 +3023,23 @@ fn run_owner(
             Command::StationCommandAuthority { operation } => {
                 operation(&mut runtime, command_authority.as_mut());
             }
-            Command::StationCommandArbitrationSnapshot { point_id, operation, now_ns, response } => {
+            Command::StationCommandArbitrationSnapshot {
+                point_id,
+                operation,
+                now_ns,
+                response,
+            } => {
                 let result = match command_authority.as_ref() {
-                    Some(store) if runtime.station_command_sources_ready_for_operation(
-                        &operation, store.generation(), store.fencing_epoch()
-                    ) => {
-                        store.arbitration_owner(&point_id, &operation, now_ns).map(|owner| {
-                            crate::command_admission::ArbitrationSnapshot {
+                    Some(store)
+                        if runtime.station_command_sources_ready_for_operation(
+                            &operation,
+                            store.generation(),
+                            store.fencing_epoch(),
+                        ) =>
+                    {
+                        store
+                            .arbitration_owner(&point_id, &operation, now_ns)
+                            .map(|owner| crate::command_admission::ArbitrationSnapshot {
                                 active_generation: store.generation(),
                                 active_fencing_epoch: store.fencing_epoch(),
                                 owner: owner.map(|owner| crate::command_admission::CommandOwner {
@@ -2805,16 +3047,24 @@ fn run_owner(
                                     principal_id: owner.principal_id,
                                     priority: owner.command_priority,
                                 }),
-                            }
-                        }).map_err(|error| StationDataPlaneError::CommandOwnership(format!("{error:?}")))
+                            })
+                            .map_err(|error| {
+                                StationDataPlaneError::CommandOwnership(format!("{error:?}"))
+                            })
                     }
-                    Some(_) => Err(StationDataPlaneError::CommandOwnership("station_command_sources_not_ready_or_fenced".into())),
-                    None => Err(StationDataPlaneError::CommandOwnership("station_command_authority_not_configured".into())),
+                    Some(_) => Err(StationDataPlaneError::CommandOwnership(
+                        "station_command_sources_not_ready_or_fenced".into(),
+                    )),
+                    None => Err(StationDataPlaneError::CommandOwnership(
+                        "station_command_authority_not_configured".into(),
+                    )),
                 };
                 let _ = response.send(result);
             }
             Command::CommandAuthority { operation } => {
-                if let Some(store) = command_authority.as_mut() { operation(store); }
+                if let Some(store) = command_authority.as_mut() {
+                    operation(store);
+                }
             }
             Command::RegisterWorkerLane {
                 approval,
@@ -2922,15 +3172,13 @@ fn run_owner(
                 // Worker-owned points here too; otherwise this path could
                 // revoke the lease while leaving stale Good values in Station.
                 let quality_result = match snapshot.as_ref() {
-                    Some(snapshot) => match ingress.worker_point_ownership(
-                        &snapshot.descriptor.worker_id,
-                    ) {
+                    Some(snapshot) => match ingress
+                        .worker_point_ownership(&snapshot.descriptor.worker_id)
+                    {
                         Some((source_id, point_ids)) if !point_ids.is_empty() => {
                             let now_unix_ns = SystemTime::now()
                                 .duration_since(UNIX_EPOCH)
-                                .map(|duration| {
-                                    duration.as_nanos().min(u64::MAX as u128) as u64
-                                })
+                                .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
                                 .unwrap_or(0);
                             runtime
                                 .mark_worker_points_comm_lost(
@@ -3018,18 +3266,21 @@ fn run_owner(
                             .duration_since(UNIX_EPOCH)
                             .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
                             .unwrap_or(0);
-                        runtime.mark_worker_points_comm_lost(
-                            &source_id,
-                            &point_ids,
-                            now_unix_ns,
-                            clock.now_ns(),
-                        ).map(|_| ())
-                        .map_err(|_| StationDataPlaneError::PointPublicationFailed)
+                        runtime
+                            .mark_worker_points_comm_lost(
+                                &source_id,
+                                &point_ids,
+                                now_unix_ns,
+                                clock.now_ns(),
+                            )
+                            .map(|_| ())
+                            .map_err(|_| StationDataPlaneError::PointPublicationFailed)
                     }
                     _ => Ok(()),
                 };
                 let result = quality_result.and_then(|_| match binding {
-                    Some(binding) => runtime.control_bindings_mut()
+                    Some(binding) => runtime
+                        .control_bindings_mut()
                         .revoke(binding.session_id())
                         .map(|_| true)
                         .map_err(|_| StationDataPlaneError::BindingRevokeFailed),
@@ -3080,11 +3331,7 @@ fn run_owner(
                 max_age_ns,
                 response,
             } => {
-                let snapshot = runtime.bacnet_point_command_snapshot(
-                    &point_id,
-                    now_ns,
-                    max_age_ns,
-                );
+                let snapshot = runtime.bacnet_point_command_snapshot(&point_id, now_ns, max_age_ns);
                 let _ = response.send(snapshot);
             }
             Command::QueueBacnetPollNow { list, response } => {
@@ -3255,12 +3502,7 @@ fn run_owner(
                     Err(StationDataPlaneError::InvalidRequest)
                 } else if let Some(active) = active.as_ref() {
                     runtime
-                        .reserve_command_from_active_worker(
-                            &frame,
-                            active,
-                            clock.now_ms(),
-                            now_ns,
-                        )
+                        .reserve_command_from_active_worker(&frame, active, clock.now_ms(), now_ns)
                         .map_err(|error| StationDataPlaneError::CommandLedger(format!("{error:?}")))
                 } else {
                     Err(StationDataPlaneError::NoActiveBinding)
@@ -3331,12 +3573,10 @@ fn run_owner(
                     .find(|entry| entry.request.rpc_id == request.rpc_id)
                 {
                     if in_flight.apdu_detached {
-                        let _ = response.send(Err(
-                            in_flight
-                                .terminal_error
-                                .clone()
-                                .unwrap_or(StationDataPlaneError::Timeout),
-                        ));
+                        let _ = response.send(Err(in_flight
+                            .terminal_error
+                            .clone()
+                            .unwrap_or(StationDataPlaneError::Timeout)));
                     } else if same_bacnet_server_rpc_operation(&in_flight.request, &request)
                         && in_flight.binding == binding
                     {
@@ -3980,7 +4220,9 @@ mod tests {
             );
         }
         assert_eq!(completed.len(), MAX_COMPLETED_BACNET_SERVER_RPCS);
-        assert!(completed.iter().all(|entry| entry.request.rpc_id != "rpc-cache-0"));
+        assert!(completed
+            .iter()
+            .all(|entry| entry.request.rpc_id != "rpc-cache-0"));
     }
 
     use crate::control_protocol::{
@@ -5494,9 +5736,8 @@ mod tests {
     fn station_owner_returns_expired_lease_only_for_admin_lookup() {
         let directory = tempfile::tempdir().unwrap();
         let authority_path = directory.path().join("command-authority.wal");
-        let mut authority = CommandAuthorityStore::open(
-            &authority_path, "station-service-test", 5,
-        ).unwrap();
+        let mut authority =
+            CommandAuthorityStore::open(&authority_path, "station-service-test", 5).unwrap();
         let lease = crate::command_authority::CommandLease {
             lease_id: "expired-admin-lease".into(),
             principal_id: "operator-1".into(),
@@ -5513,39 +5754,71 @@ mod tests {
         let mut runtime = StationRuntime::new("station-service-test", 5).unwrap();
         runtime.start().unwrap();
         let service = StationRuntimeControlService::start_with_command_authority(
-            runtime, StationMonotonicClock::new(), authority,
-        ).unwrap();
+            runtime,
+            StationMonotonicClock::new(),
+            authority,
+        )
+        .unwrap();
         let client = service.client();
 
         assert_eq!(
-            client.station_admin_lease(
-                "expired-admin-lease".into(), "point-1".into(), Duration::from_secs(2),
-            ).unwrap(),
+            client
+                .station_admin_lease(
+                    "expired-admin-lease".into(),
+                    "point-1".into(),
+                    Duration::from_secs(2),
+                )
+                .unwrap(),
             Some(lease),
         );
-        assert!(client.command_authority_snapshot(
-            "expired-admin-lease".into(), "point-1".into(), 10, Duration::from_secs(2),
-        ).unwrap().lease.is_none());
-        assert!(client.station_admin_lease(
-            "expired-admin-lease".into(), "other-point".into(), Duration::from_secs(2),
-        ).unwrap().is_none());
+        assert!(client
+            .command_authority_snapshot(
+                "expired-admin-lease".into(),
+                "point-1".into(),
+                10,
+                Duration::from_secs(2),
+            )
+            .unwrap()
+            .lease
+            .is_none());
+        assert!(client
+            .station_admin_lease(
+                "expired-admin-lease".into(),
+                "other-point".into(),
+                Duration::from_secs(2),
+            )
+            .unwrap()
+            .is_none());
 
         // Failed audit must preserve the expired record; successful audited
         // revoke must remove it even though it is no longer active for writes.
-        assert!(client.revoke_command_lease(
-            "expired-admin-lease".into(), Duration::from_secs(2), |_| Err(()),
-        ).is_err());
-        assert!(client.station_admin_lease(
-            "expired-admin-lease".into(), "point-1".into(), Duration::from_secs(2),
-        ).unwrap().is_some());
-        client.revoke_command_lease(
-            "expired-admin-lease".into(), Duration::from_secs(2), |_| Ok(()),
-        ).unwrap();
-        assert!(client.station_admin_lease(
-            "expired-admin-lease".into(), "point-1".into(), Duration::from_secs(2),
-        ).unwrap().is_none());
+        assert!(client
+            .revoke_command_lease("expired-admin-lease".into(), Duration::from_secs(2), |_| {
+                Err(())
+            },)
+            .is_err());
+        assert!(client
+            .station_admin_lease(
+                "expired-admin-lease".into(),
+                "point-1".into(),
+                Duration::from_secs(2),
+            )
+            .unwrap()
+            .is_some());
+        client
+            .revoke_command_lease("expired-admin-lease".into(), Duration::from_secs(2), |_| {
+                Ok(())
+            })
+            .unwrap();
+        assert!(client
+            .station_admin_lease(
+                "expired-admin-lease".into(),
+                "point-1".into(),
+                Duration::from_secs(2),
+            )
+            .unwrap()
+            .is_none());
 
         service.shutdown().unwrap();
     }
-
 }

@@ -534,8 +534,7 @@ mod tests {
         let mut unsupported = point;
         unsupported.value_type.scalar = ScalarType::String;
         assert!(
-            point_contract_from_station(&unsupported, true, 9, 90_000, 100_000, 20_000)
-                .is_none()
+            point_contract_from_station(&unsupported, true, 9, 90_000, 100_000, 20_000).is_none()
         );
     }
 
@@ -646,7 +645,8 @@ mod tests {
             &point,
             CommandPriority::Operator,
             10,
-        ).is_ok());
+        )
+        .is_ok());
 
         arbitration.owner = Some(CommandOwner {
             command_id: "safety-command".into(),
@@ -661,7 +661,9 @@ mod tests {
                 &point,
                 CommandPriority::Operator,
                 10,
-            ).unwrap_err().reason,
+            )
+            .unwrap_err()
+            .reason,
             AdmissionDenial::PriorityNotPermitted,
         );
     }
@@ -675,13 +677,24 @@ mod tests {
             priority: CommandPriority::Operator,
         });
         assert!(admit_command(
-            &request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10,
-        ).is_ok());
+            &request,
+            Some(&lease),
+            &arbitration,
+            &point,
+            CommandPriority::Operator,
+            10,
+        )
+        .is_ok());
 
         arbitration.owner.as_mut().unwrap().principal_id = "another-operator".into();
         assert_eq!(
             admit_command(
-                &request, Some(&lease), &arbitration, &point, CommandPriority::Operator, 10,
+                &request,
+                Some(&lease),
+                &arbitration,
+                &point,
+                CommandPriority::Operator,
+                10,
             ),
             Err(AdmissionFailure {
                 stage: AdmissionStage::Arbitration,

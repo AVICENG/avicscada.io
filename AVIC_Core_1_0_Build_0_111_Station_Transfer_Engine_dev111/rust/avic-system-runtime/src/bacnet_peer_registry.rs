@@ -68,7 +68,9 @@ pub struct BacnetPeerRegistry {
 }
 
 impl BacnetPeerRegistry {
-    pub fn grants(&self) -> Vec<BacnetPeerGrant> { self.peers.values().cloned().collect() }
+    pub fn grants(&self) -> Vec<BacnetPeerGrant> {
+        self.peers.values().cloned().collect()
+    }
 
     pub fn from_grants(grants: Vec<BacnetPeerGrant>) -> Result<Self, BacnetPeerRegistryError> {
         let mut peers = BTreeMap::new();
@@ -125,7 +127,13 @@ impl BacnetPeerRegistry {
             .peers
             .get(&source_ip)
             .ok_or(BacnetPeerRegistryError::UnknownPeer)?;
-        self.validate_grant(grant, station_id, station_generation, trusted_worker_epoch, now_ms)?;
+        self.validate_grant(
+            grant,
+            station_id,
+            station_generation,
+            trusted_worker_epoch,
+            now_ms,
+        )?;
         Ok(BacnetWritePrincipal {
             principal_id: grant.principal_id.clone(),
             station_id: grant.station_id.clone(),
@@ -170,8 +178,7 @@ impl BacnetPeerRegistry {
             .peers
             .get(&source_ip)
             .ok_or(BacnetPeerRegistryError::UnknownPeer)?;
-        if grant.principal_id != principal.principal_id
-            || grant.station_id != principal.station_id
+        if grant.principal_id != principal.principal_id || grant.station_id != principal.station_id
         {
             return Err(BacnetPeerRegistryError::StationMismatch);
         }
@@ -196,7 +203,10 @@ impl BacnetPeerRegistry {
             Some((object_type, instance))
                 if grant.allowed_objects.iter().any(|scope| {
                     scope.object_type == object_type && scope.instance == instance
-                }) => Ok(()),
+                }) =>
+            {
+                Ok(())
+            }
             _ => Err(BacnetPeerRegistryError::ObjectScopeDenied),
         }
     }
@@ -237,34 +247,55 @@ impl BacnetPeerRegistry {
     /// payload. Unknown or malformed object-bearing payloads fail closed.
     pub fn request_objects(
         request: &BacnetServerRpcRequest,
-    ) -> Result<Vec<avic_engineering_core::bacnet_server_contract::BacnetObjectId>, BacnetPeerRegistryError> {
+    ) -> Result<
+        Vec<avic_engineering_core::bacnet_server_contract::BacnetObjectId>,
+        BacnetPeerRegistryError,
+    > {
         use avic_engineering_core::bacnet_server_contract::BacnetObjectId;
         use serde::Deserialize;
 
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct SingleObject { object: BacnetObjectId }
+        struct SingleObject {
+            object: BacnetObjectId,
+        }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct MonitoredObject { monitored_object: BacnetObjectId }
+        struct MonitoredObject {
+            monitored_object: BacnetObjectId,
+        }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct CreateObject { object_type: u16, requested_instance: Option<u32> }
+        struct CreateObject {
+            object_type: u16,
+            requested_instance: Option<u32>,
+        }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct ReadRange { object_type: u16, object_instance: u32 }
+        struct ReadRange {
+            object_type: u16,
+            object_instance: u32,
+        }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct ObjectList { specifications: Vec<ReadSpecification> }
+        struct ObjectList {
+            specifications: Vec<ReadSpecification>,
+        }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct ReadSpecification { object: BacnetObjectId }
+        struct ReadSpecification {
+            object: BacnetObjectId,
+        }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct WriteList { writes: Vec<WriteItem> }
+        struct WriteList {
+            writes: Vec<WriteItem>,
+        }
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct WriteItem { object: BacnetObjectId }
+        struct WriteItem {
+            object: BacnetObjectId,
+        }
         #[derive(Deserialize)]
         #[serde(tag = "access", rename_all = "snake_case", deny_unknown_fields)]
         enum FileRequest {
@@ -273,10 +304,14 @@ impl BacnetPeerRegistry {
         }
 
         let payload = request.decoded_request.clone();
-        let one = |value: Result<SingleObject, _>| value.map(|v| vec![v.object])
-            .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload);
+        let one = |value: Result<SingleObject, _>| {
+            value
+                .map(|v| vec![v.object])
+                .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)
+        };
         match request.service {
-            BacnetServerRpcService::ReadProperty | BacnetServerRpcService::WriteProperty
+            BacnetServerRpcService::ReadProperty
+            | BacnetServerRpcService::WriteProperty
             | BacnetServerRpcService::DeleteObject => one(serde_json::from_value(payload)),
             BacnetServerRpcService::SubscribeCov | BacnetServerRpcService::SubscribeCovProperty => {
                 serde_json::from_value::<MonitoredObject>(payload)
@@ -301,15 +336,26 @@ impl BacnetPeerRegistry {
             }
             BacnetServerRpcService::AtomicReadFile | BacnetServerRpcService::AtomicWriteFile => {
                 serde_json::from_value::<FileRequest>(payload)
-                    .map(|v| match v { FileRequest::Stream { object, .. } | FileRequest::Record { object, .. } => vec![object] })
+                    .map(|v| match v {
+                        FileRequest::Stream { object, .. } | FileRequest::Record { object, .. } => {
+                            vec![object]
+                        }
+                    })
                     .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)
             }
             BacnetServerRpcService::CreateObject => {
                 let value: CreateObject = serde_json::from_value(payload)
                     .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
-                let instance = value.requested_instance.ok_or(BacnetPeerRegistryError::UnresolvedObjectTarget)?;
-                let object = BacnetObjectId { object_type: value.object_type, instance };
-                object.validate().map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
+                let instance = value
+                    .requested_instance
+                    .ok_or(BacnetPeerRegistryError::UnresolvedObjectTarget)?;
+                let object = BacnetObjectId {
+                    object_type: value.object_type,
+                    instance,
+                };
+                object
+                    .validate()
+                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
                 Ok(vec![object])
             }
             // ReadRange payload is the history-buffer identity, and device
@@ -318,8 +364,13 @@ impl BacnetPeerRegistry {
             BacnetServerRpcService::ReadRange => {
                 let value: ReadRange = serde_json::from_value(payload)
                     .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
-                let object = BacnetObjectId { object_type: value.object_type, instance: value.object_instance };
-                object.validate().map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
+                let object = BacnetObjectId {
+                    object_type: value.object_type,
+                    instance: value.object_instance,
+                };
+                object
+                    .validate()
+                    .map_err(|_| BacnetPeerRegistryError::InvalidObjectPayload)?;
                 Ok(vec![object])
             }
             BacnetServerRpcService::DeviceCommunicationControl
@@ -362,8 +413,7 @@ impl BacnetPeerRegistry {
             .peers
             .get(&source_ip)
             .ok_or(BacnetPeerRegistryError::UnknownPeer)?;
-        if grant.principal_id != principal.principal_id
-            || grant.station_id != principal.station_id
+        if grant.principal_id != principal.principal_id || grant.station_id != principal.station_id
         {
             return Err(BacnetPeerRegistryError::StationMismatch);
         }
@@ -491,7 +541,10 @@ mod tests {
             lease_epoch: 3,
             expires_at_ms: 10_000,
             allowed_services: vec![BacnetServerRpcService::ReadProperty],
-            allowed_objects: vec![BacnetPeerObjectScope { object_type: 0, instance: 1 }],
+            allowed_objects: vec![BacnetPeerObjectScope {
+                object_type: 0,
+                instance: 1,
+            }],
             revoked: false,
         }
     }
@@ -527,11 +580,15 @@ mod tests {
     #[test]
     fn resolves_configured_peer_without_treating_udp_port_as_identity() {
         let registry = BacnetPeerRegistry::from_grants(vec![grant()]).unwrap();
-        let principal = registry.resolve_principal(&request(), "station-a", 7, 3, 100).unwrap();
+        let principal = registry
+            .resolve_principal(&request(), "station-a", 7, 3, 100)
+            .unwrap();
         assert_eq!(principal.principal_id, "peer:ahu-east");
         let mut second = request();
         second.source_port = 60_000;
-        assert!(registry.resolve_principal(&second, "station-a", 7, 3, 100).is_ok());
+        assert!(registry
+            .resolve_principal(&second, "station-a", 7, 3, 100)
+            .is_ok());
     }
 
     #[test]
@@ -567,8 +624,12 @@ mod tests {
     #[test]
     fn enforces_service_and_exact_object_scope() {
         let registry = BacnetPeerRegistry::from_grants(vec![grant()]).unwrap();
-        let principal = registry.resolve_principal(&request(), "station-a", 7, 3, 100).unwrap();
-        assert!(registry.authorize_request(&principal, &request(), Some((0, 1)), 100).is_ok());
+        let principal = registry
+            .resolve_principal(&request(), "station-a", 7, 3, 100)
+            .unwrap();
+        assert!(registry
+            .authorize_request(&principal, &request(), Some((0, 1)), 100)
+            .is_ok());
         assert_eq!(
             registry.authorize_request(&principal, &request(), Some((0, 2)), 100),
             Err(BacnetPeerRegistryError::ObjectScopeDenied)
@@ -669,7 +730,9 @@ mod tests {
                 {"object": {"object_type": 0, "instance": 2}, "properties": [{"property_id": 85, "array_index": null}]}
             ]
         });
-        let principal = registry.resolve_principal(&rpm, "station-a", 7, 3, 100).unwrap();
+        let principal = registry
+            .resolve_principal(&rpm, "station-a", 7, 3, 100)
+            .unwrap();
         let objects = BacnetPeerRegistry::request_objects(&rpm).unwrap();
         assert_eq!(objects.len(), 2);
         assert_eq!(

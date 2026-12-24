@@ -103,7 +103,15 @@ impl LinuxStationRuntimeOwner {
         runtime.start().map_err(|error| {
             io::Error::other(format!("Station Runtime activation failed: {error:?}"))
         })?;
-        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), None, None)
+        Self::start_inner(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            Some(dispatcher),
+            None,
+            None,
+        )
     }
 
     /// Production BACnet Server owner entrypoint. Both durable journals are
@@ -190,10 +198,22 @@ impl LinuxStationRuntimeOwner {
         journal_path: impl AsRef<std::path::Path>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
         attach_command_ledger(&mut runtime, &journal_path)?;
-        let authority_path = journal_path.as_ref().with_file_name("command-authority.wal");
-        let store = CommandAuthorityStore::open(&authority_path, runtime.station_id(), runtime.generation())
-            .map_err(|error| io::Error::other(format!("Station command authority WAL initialization failed: {error}")))?;
-        runtime.start().map_err(|error| io::Error::other(format!("Station Runtime activation failed: {error:?}")))?;
+        let authority_path = journal_path
+            .as_ref()
+            .with_file_name("command-authority.wal");
+        let store = CommandAuthorityStore::open(
+            &authority_path,
+            runtime.station_id(),
+            runtime.generation(),
+        )
+        .map_err(|error| {
+            io::Error::other(format!(
+                "Station command authority WAL initialization failed: {error}"
+            ))
+        })?;
+        runtime.start().map_err(|error| {
+            io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+        })?;
         Self::start_inner(runtime, clock, config, shutdown, None, None, Some(store))
     }
 
@@ -209,32 +229,72 @@ impl LinuxStationRuntimeOwner {
         journal_path: impl AsRef<std::path::Path>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
         attach_command_ledger(&mut runtime, &journal_path)?;
-        let authority_path = journal_path.as_ref().with_file_name("command-authority.wal");
-        let store = CommandAuthorityStore::open(&authority_path, runtime.station_id(), runtime.generation())
-            .map_err(|error| io::Error::other(format!("Station command authority WAL initialization failed: {error}")))?;
-        runtime.start().map_err(|error| io::Error::other(format!("Station Runtime activation failed: {error:?}")))?;
-        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), Some(admission_authority), Some(store))
+        let authority_path = journal_path
+            .as_ref()
+            .with_file_name("command-authority.wal");
+        let store = CommandAuthorityStore::open(
+            &authority_path,
+            runtime.station_id(),
+            runtime.generation(),
+        )
+        .map_err(|error| {
+            io::Error::other(format!(
+                "Station command authority WAL initialization failed: {error}"
+            ))
+        })?;
+        runtime.start().map_err(|error| {
+            io::Error::other(format!("Station Runtime activation failed: {error:?}"))
+        })?;
+        Self::start_inner(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            Some(dispatcher),
+            Some(admission_authority),
+            Some(store),
+        )
     }
 
     /// Attach an already recovered command-authority store to the running Station owner.
     pub fn start_with_admission_and_command_authority(
-        runtime: StationRuntime, clock: StationMonotonicClock, config: StationControlUdsConfig,
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
         shutdown: Arc<AtomicBool>,
         admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
         command_authority: CommandAuthorityStore,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
-        Self::start_inner(runtime, clock, config, shutdown, None, Some(admission_authority), Some(command_authority))
+        Self::start_inner(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            None,
+            Some(admission_authority),
+            Some(command_authority),
+        )
     }
 
     /// BACnet Server and command authority share the same Station owner thread.
     pub fn start_with_bacnet_server_admission_and_command_authority(
-        runtime: StationRuntime, clock: StationMonotonicClock, config: StationControlUdsConfig,
+        runtime: StationRuntime,
+        clock: StationMonotonicClock,
+        config: StationControlUdsConfig,
         shutdown: Arc<AtomicBool>,
         dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
         admission_authority: crate::driver_admission::SignedDriverAdmissionAuthority,
         command_authority: CommandAuthorityStore,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
-        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), Some(admission_authority), Some(command_authority))
+        Self::start_inner(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            Some(dispatcher),
+            Some(admission_authority),
+            Some(command_authority),
+        )
     }
 
     /// Start the single Station owner with its BACnet Server dispatcher attached.
@@ -245,7 +305,15 @@ impl LinuxStationRuntimeOwner {
         shutdown: Arc<AtomicBool>,
         dispatcher: Box<dyn crate::station_control_service::BacnetServerRpcDispatcher>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
-        Self::start_inner(runtime, clock, config, shutdown, Some(dispatcher), None, None)
+        Self::start_inner(
+            runtime,
+            clock,
+            config,
+            shutdown,
+            Some(dispatcher),
+            None,
+            None,
+        )
     }
 
     /// Start the single Station owner with a trusted signed admission catalog.
@@ -340,15 +408,23 @@ impl LinuxStationRuntimeOwner {
         command_authority: Option<CommandAuthorityStore>,
     ) -> io::Result<(Self, HostStationRuntimeControlAdapter)> {
         if let Some(store) = command_authority.as_ref() {
-            runtime.install_station_command_ownership(store.fencing_epoch()).map_err(|error| {
-                io::Error::other(format!("Station command-source registry initialization failed: {error:?}"))
-            })?;
-            runtime.register_station_command_source(
-                crate::station_command_ownership::StationCommandSource::Operator,
-                "*".to_owned(),
-            ).map_err(|error| {
-                io::Error::other(format!("Station operator command-source registration failed: {error:?}"))
-            })?;
+            runtime
+                .install_station_command_ownership(store.fencing_epoch())
+                .map_err(|error| {
+                    io::Error::other(format!(
+                        "Station command-source registry initialization failed: {error:?}"
+                    ))
+                })?;
+            runtime
+                .register_station_command_source(
+                    crate::station_command_ownership::StationCommandSource::Operator,
+                    "*".to_owned(),
+                )
+                .map_err(|error| {
+                    io::Error::other(format!(
+                        "Station operator command-source registration failed: {error:?}"
+                    ))
+                })?;
         }
         let request_timeout = config.request_timeout;
         let server = StationControlUdsServer::bind(config)?;

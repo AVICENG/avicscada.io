@@ -177,7 +177,10 @@ impl HostControlPendingRequest {
             return Ok(None);
         };
         let envelope: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, "invalid Host BACnet write result")
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid Host BACnet write result",
+            )
         })?;
         let Some(object) = envelope.as_object() else {
             return Err(io::Error::new(
@@ -186,9 +189,7 @@ impl HostControlPendingRequest {
             ));
         };
         match (object.get("ok"), object.get("error")) {
-            (Some(value), None) if value != &serde_json::Value::Bool(false)
-                && !value.is_null() =>
-            {
+            (Some(value), None) if value != &serde_json::Value::Bool(false) && !value.is_null() => {
                 Ok(Some(Ok(value.clone())))
             }
             (Some(serde_json::Value::Bool(false)), None) => {
@@ -323,7 +324,9 @@ impl HostControlClient {
             response: response_tx,
         };
         match self.sender.try_send(command) {
-            Ok(()) => Ok(HostControlPendingRequest { receiver: response_rx }),
+            Ok(()) => Ok(HostControlPendingRequest {
+                receiver: response_rx,
+            }),
             Err(TrySendError::Full(_)) => Err(HostControlSubmitError::QueueFull),
             Err(TrySendError::Disconnected(_)) => Err(HostControlSubmitError::ServiceStopped),
         }
@@ -718,9 +721,11 @@ fn run_dispatcher_with_watchdog<F>(
                 if pending_starts.contains_key(&event.worker_id) {
                     continue;
                 }
-                if let Err(error) =
-                    crate::host_control::fence_watchdog_worker_data_plane(deps, instance_table, event)
-                {
+                if let Err(error) = crate::host_control::fence_watchdog_worker_data_plane(
+                    deps,
+                    instance_table,
+                    event,
+                ) {
                     endpoint_fence_failure = Some((event.worker_id.clone(), error));
                     break;
                 }
@@ -890,15 +895,14 @@ fn run_dispatcher_with_watchdog<F>(
         }
 
         match receiver.recv_timeout(SUPERVISOR_WATCHDOG_INTERVAL) {
-            Ok(Command::Internal { operation, response }) => {
+            Ok(Command::Internal {
+                operation,
+                response,
+            }) => {
                 // Internal callbacks run only on the Host owner thread. Missing
                 // production dependencies are passed as None so each operation
                 // must explicitly fail closed rather than invent authority.
-                let result = operation(
-                    &mut supervisor,
-                    instance_table,
-                    provisioning_deps.as_ref(),
-                );
+                let result = operation(&mut supervisor, instance_table, provisioning_deps.as_ref());
                 let _ = response.send(result);
             }
             Ok(Command::Request { body, response }) => {
@@ -1394,7 +1398,8 @@ mod tests {
     #[test]
     fn pending_submission_returns_before_host_response_and_can_be_awaited() {
         let runtime = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
-        let pending = runtime.client()
+        let pending = runtime
+            .client()
             .submit_pending(request("ping", json!({})))
             .unwrap();
         let bytes = pending.wait(Duration::from_secs(2)).unwrap();
@@ -1406,13 +1411,19 @@ mod tests {
     #[test]
     fn internal_submission_runs_only_on_host_owner_and_returns_pending_result() {
         let runtime = HostControlRuntime::start(|| Ok(WorkerSupervisor::new())).unwrap();
-        let pending = runtime.client().submit_internal(|_supervisor, _table, deps| {
-            if deps.is_some() {
-                return Err(HostControlError::InvalidPayload);
-            }
-            Ok(b"host-owner-internal-result".to_vec())
-        }).unwrap();
-        assert_eq!(pending.wait(Duration::from_secs(2)).unwrap(), b"host-owner-internal-result".to_vec());
+        let pending = runtime
+            .client()
+            .submit_internal(|_supervisor, _table, deps| {
+                if deps.is_some() {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                Ok(b"host-owner-internal-result".to_vec())
+            })
+            .unwrap();
+        assert_eq!(
+            pending.wait(Duration::from_secs(2)).unwrap(),
+            b"host-owner-internal-result".to_vec()
+        );
         runtime.shutdown().unwrap();
     }
 

@@ -388,8 +388,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         // These Niagara jobs have validated Rust contracts but are deliberately
         // not exposed as Worker IPC until their C transport implementation and
         // end-to-end response correlation are present.
-        BacnetDiscoveryJob::ChangeDeviceIds
-        | BacnetDiscoveryJob::TimeSynchronize => None,
+        BacnetDiscoveryJob::ChangeDeviceIds | BacnetDiscoveryJob::TimeSynchronize => None,
         BacnetDiscoveryJob::WhoHas => Some("who_has"),
         BacnetDiscoveryJob::PointLearn => Some("enumerate_point_objects"),
         BacnetDiscoveryJob::PointDiscover => Some("discover_point_properties"),
@@ -5603,7 +5602,6 @@ mod niagara_schedule_reference_catalog_tests {
     }
 }
 
-
 /// Niagara Device Manager time synchronization target. Time synchronization is
 /// never implicit: callers must choose local-network or global broadcast scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -5845,13 +5843,19 @@ mod niagara_device_manager_job_contract_tests {
         .unwrap();
         assert_eq!(request.mode, BacnetTimeSyncMode::Utc);
         assert_eq!(request.scope, BacnetTimeSyncScope::LocalNetworkPorts);
-        assert!(serde_json::from_value::<BacnetTimeSyncRequest>(serde_json::json!({
-            "mode": "utc"
-        })).is_err());
-        assert!(serde_json::from_value::<BacnetTimeSyncRequest>(serde_json::json!({
-            "mode": "utc",
-            "scope": "global_broadcast",
-            "force": true
-        })).is_err());
+        assert!(
+            serde_json::from_value::<BacnetTimeSyncRequest>(serde_json::json!({
+                "mode": "utc"
+            }))
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<BacnetTimeSyncRequest>(serde_json::json!({
+                "mode": "utc",
+                "scope": "global_broadcast",
+                "force": true
+            }))
+            .is_err()
+        );
     }
 }

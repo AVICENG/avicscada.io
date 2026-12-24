@@ -179,7 +179,9 @@ impl fmt::Display for IdentityStoreError {
             }
             Self::RevisionExhausted => formatter.write_str("identity database revision exhausted"),
             Self::PasswordHash => formatter.write_str("stored password hash is invalid"),
-            Self::Audit(error) => write!(formatter, "identity audit outbox delivery failed: {error}"),
+            Self::Audit(error) => {
+                write!(formatter, "identity audit outbox delivery failed: {error}")
+            }
         }
     }
 }
@@ -262,7 +264,6 @@ impl ScopedPrincipal {
                 .iter()
                 .any(|grant| grant.permission_id == permission_id || grant.permission_id == "*")
     }
-
 
     /// Require both explicit BACnet priority delegation and lease-management
     /// authority at the exact Station being modified. Point-write permission
@@ -1139,7 +1140,11 @@ fn role_assignment_audit_event(actor_id: &str, assignment: &RoleAssignment) -> A
     let mut nonce = [0u8; 16];
     OsRng.fill_bytes(&mut nonce);
     AuditEvent {
-        event_id: format!("role-assigned:{}:{}", assignment.assignment_id, hex_encode(&nonce)),
+        event_id: format!(
+            "role-assigned:{}:{}",
+            assignment.assignment_id,
+            hex_encode(&nonce)
+        ),
         occurred_at: assignment.assigned_at.clone(),
         actor_id: actor_id.to_owned(),
         action: "role.assign".to_owned(),
@@ -1166,7 +1171,11 @@ fn role_revocation_audit_event(actor_id: &str, assignment: &RoleAssignment) -> A
     let mut nonce = [0u8; 16];
     OsRng.fill_bytes(&mut nonce);
     AuditEvent {
-        event_id: format!("role-revoked:{}:{}", assignment.assignment_id, hex_encode(&nonce)),
+        event_id: format!(
+            "role-revoked:{}:{}",
+            assignment.assignment_id,
+            hex_encode(&nonce)
+        ),
         occurred_at,
         actor_id: actor_id.to_owned(),
         action: "role.revoke".to_owned(),
@@ -1197,16 +1206,12 @@ fn principal_from_database(
     }
 
     let mut grants = Vec::new();
-    for assignment in database
-        .role_assignments
-        .values()
-        .filter(|item| {
-            item.user_id == user_id
-                && !database.audit_outbox.values().any(|event| {
-                    event.action == "role.assign" && event.resource_id == item.assignment_id
-                })
-        })
-    {
+    for assignment in database.role_assignments.values().filter(|item| {
+        item.user_id == user_id
+            && !database.audit_outbox.values().any(|event| {
+                event.action == "role.assign" && event.resource_id == item.assignment_id
+            })
+    }) {
         for permission_id in role_permissions(&assignment.role_id) {
             grants.push(ScopedPermissionGrant {
                 permission_id: (*permission_id).to_owned(),
@@ -1693,7 +1698,6 @@ mod tests {
             .is_none());
     }
 
-
     #[test]
     fn bacnet_lease_authority_requires_both_permissions_at_exact_station_scope() {
         let (_directory, store) = store();
@@ -1704,7 +1708,11 @@ mod tests {
         store.assign_role(engineer).unwrap();
         let engineer_principal = store.principal_for_user("user-1").unwrap();
         assert_eq!(
-            engineer_principal.require_bacnet_lease_authority("install-A", "project-A", "station-A"),
+            engineer_principal.require_bacnet_lease_authority(
+                "install-A",
+                "project-A",
+                "station-A"
+            ),
             Err(ScopedAccessDenied::MissingPermission)
         );
 
@@ -1738,14 +1746,26 @@ mod tests {
         let engineer = assignment(RoleAssignmentScope::Station);
         store.assign_role(engineer.clone()).unwrap();
         let engineer_actor = store.principal_for_user("user-1").unwrap();
-        store.create_user("user-2", "operator.two", "Operator Two",
-            "IndustrialAVIC2026", "2026-12-23T00:02:00Z").unwrap();
+        store
+            .create_user(
+                "user-2",
+                "operator.two",
+                "Operator Two",
+                "IndustrialAVIC2026",
+                "2026-12-23T00:02:00Z",
+            )
+            .unwrap();
         let mut unauthorized = engineer;
         unauthorized.assignment_id = "unauthorized-second-grant".into();
         unauthorized.user_id = "user-2".into();
-        assert!(matches!(store.assign_role_authorized(&engineer_actor, unauthorized),
-            Err(IdentityStoreError::AccessDenied)));
-        assert!(store.role_assignments_for_user("user-2").unwrap().is_empty());
+        assert!(matches!(
+            store.assign_role_authorized(&engineer_actor, unauthorized),
+            Err(IdentityStoreError::AccessDenied)
+        ));
+        assert!(store
+            .role_assignments_for_user("user-2")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]
@@ -1758,26 +1778,36 @@ mod tests {
         store.assign_role(administrator).unwrap();
         let actor = store.principal_for_user("user-1").unwrap();
 
-        store.create_user(
-            "user-2",
-            "operator.two",
-            "Operator Two",
-            "IndustrialAVIC2026",
-            "2026-12-23T00:02:00Z",
-        ).unwrap();
+        store
+            .create_user(
+                "user-2",
+                "operator.two",
+                "Operator Two",
+                "IndustrialAVIC2026",
+                "2026-12-23T00:02:00Z",
+            )
+            .unwrap();
         let mut grant = assignment(RoleAssignmentScope::Station);
         grant.assignment_id = "pending-station-grant".into();
         grant.user_id = "user-2".into();
         store.assign_role_authorized(&actor, grant).unwrap();
 
         assert_eq!(store.pending_audit_outbox_len().unwrap(), 1);
-        assert!(store.principal_for_user("user-2").unwrap().grants.is_empty());
+        assert!(store
+            .principal_for_user("user-2")
+            .unwrap()
+            .grants
+            .is_empty());
 
         let audit = AuditChain::open(_directory.path().join("audit.jsonl")).unwrap();
         assert_eq!(store.flush_audit_outbox(&audit).unwrap(), 1);
         assert_eq!(store.pending_audit_outbox_len().unwrap(), 0);
         assert_eq!(audit.verify().unwrap().records, 1);
-        assert!(!store.principal_for_user("user-2").unwrap().grants.is_empty());
+        assert!(!store
+            .principal_for_user("user-2")
+            .unwrap()
+            .grants
+            .is_empty());
     }
 
     #[test]
@@ -1789,13 +1819,15 @@ mod tests {
         administrator.role_id = "system_administrator".into();
         store.assign_role(administrator).unwrap();
         let actor = store.principal_for_user("user-1").unwrap();
-        store.create_user(
-            "user-2",
-            "operator.two",
-            "Operator Two",
-            "IndustrialAVIC2026",
-            "2026-12-23T00:02:00Z",
-        ).unwrap();
+        store
+            .create_user(
+                "user-2",
+                "operator.two",
+                "Operator Two",
+                "IndustrialAVIC2026",
+                "2026-12-23T00:02:00Z",
+            )
+            .unwrap();
 
         let mut grant = assignment(RoleAssignmentScope::Station);
         grant.assignment_id = "restart-pending-grant".into();
@@ -1806,11 +1838,19 @@ mod tests {
 
         let reopened = IdentityStore::open(directory.path().join("identity.json")).unwrap();
         assert_eq!(reopened.pending_audit_outbox_len().unwrap(), 1);
-        assert!(reopened.principal_for_user("user-2").unwrap().grants.is_empty());
+        assert!(reopened
+            .principal_for_user("user-2")
+            .unwrap()
+            .grants
+            .is_empty());
 
         let audit = AuditChain::open(directory.path().join("audit.jsonl")).unwrap();
         assert_eq!(reopened.flush_audit_outbox(&audit).unwrap(), 1);
-        assert!(!reopened.principal_for_user("user-2").unwrap().grants.is_empty());
+        assert!(!reopened
+            .principal_for_user("user-2")
+            .unwrap()
+            .grants
+            .is_empty());
         assert_eq!(audit.verify().unwrap().records, 1);
     }
 
@@ -1827,9 +1867,17 @@ mod tests {
         let mut target = assignment(RoleAssignmentScope::Station);
         target.assignment_id = "revoked-station-grant".into();
         store.assign_role(target.clone()).unwrap();
-        store.revoke_role_authorized(&actor, "revoked-station-grant").unwrap();
-        assert!(store.principal_for_user("user-1").unwrap().has_permission("role.assign"));
-        assert!(store.role_assignments_for_user("user-1").unwrap().iter()
+        store
+            .revoke_role_authorized(&actor, "revoked-station-grant")
+            .unwrap();
+        assert!(store
+            .principal_for_user("user-1")
+            .unwrap()
+            .has_permission("role.assign"));
+        assert!(store
+            .role_assignments_for_user("user-1")
+            .unwrap()
+            .iter()
             .all(|item| item.assignment_id != "revoked-station-grant"));
         assert_eq!(store.pending_audit_outbox_len().unwrap(), 1);
 
@@ -1848,13 +1896,15 @@ mod tests {
         administrator.role_id = "system_administrator".into();
         store.assign_role(administrator).unwrap();
         let actor = store.principal_for_user("user-1").unwrap();
-        store.create_user(
-            "user-2",
-            "operator.two",
-            "Operator Two",
-            "IndustrialAVIC2026",
-            "2026-12-23T00:02:00Z",
-        ).unwrap();
+        store
+            .create_user(
+                "user-2",
+                "operator.two",
+                "Operator Two",
+                "IndustrialAVIC2026",
+                "2026-12-23T00:02:00Z",
+            )
+            .unwrap();
         let mut grant = assignment(RoleAssignmentScope::Station);
         grant.assignment_id = "pending-station-grant".into();
         grant.user_id = "user-2".into();
@@ -1863,7 +1913,14 @@ mod tests {
         let audit = AuditChain::open(directory.path().join("audit.jsonl")).unwrap();
         let pending = {
             let _lock = StoreLock::acquire(&store.path).unwrap();
-            store.load_unlocked().unwrap().audit_outbox.values().next().unwrap().clone()
+            store
+                .load_unlocked()
+                .unwrap()
+                .audit_outbox
+                .values()
+                .next()
+                .unwrap()
+                .clone()
         };
         audit.append(pending).unwrap(); // Simulate crash before outbox acknowledgement.
         assert_eq!(store.flush_audit_outbox(&audit).unwrap(), 1);
@@ -1874,13 +1931,15 @@ mod tests {
     fn stale_role_assignment_principal_cannot_mutate_roles_after_authority_revocation() {
         let (_directory, store) = store();
         create_user(&store);
-        store.create_user(
-            "user-2",
-            "operator.two",
-            "Operator Two",
-            "IndustrialAVIC2026",
-            "2026-12-23T00:02:00Z",
-        ).unwrap();
+        store
+            .create_user(
+                "user-2",
+                "operator.two",
+                "Operator Two",
+                "IndustrialAVIC2026",
+                "2026-12-23T00:02:00Z",
+            )
+            .unwrap();
 
         let mut administrator = assignment(RoleAssignmentScope::Installation);
         administrator.assignment_id = "administrator-grant".into();
@@ -1933,7 +1992,13 @@ mod tests {
                 .as_deref(),
             Some("first-admin")
         );
-        assert_eq!(store.role_assignments_for_user("first-admin").unwrap().len(), 1);
+        assert_eq!(
+            store
+                .role_assignments_for_user("first-admin")
+                .unwrap()
+                .len(),
+            1
+        );
         let principal = store.principal_for_user("first-admin").unwrap();
         assert!(principal.has_permission("point.write"));
 

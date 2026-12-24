@@ -17,8 +17,7 @@ use avic_engineering_core::{
         niagara_point_manager_parity::{
             html5_to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
         },
-        BacnetScheduleValueKind as InferredBacnetScheduleValueKind,
-        BacnetWhoHasRequest,
+        BacnetScheduleValueKind as InferredBacnetScheduleValueKind, BacnetWhoHasRequest,
     },
     bacnet_schedule_import::{
         normalize_schedule_primitive_value, schedule_value_matches_component,
@@ -2354,7 +2353,6 @@ async fn learn_bacnet_points(
     }
 }
 
-
 async fn who_has_bacnet_objects(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
@@ -2375,9 +2373,9 @@ async fn who_has_bacnet_objects(
         return Err(ApiError::Forbidden);
     }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
-    request.validate().map_err(|_| {
-        ApiError::BadRequest("Invalid Niagara BACnet Who-Has request")
-    })?;
+    request
+        .validate()
+        .map_err(|_| ApiError::BadRequest("Invalid Niagara BACnet Who-Has request"))?;
 
     let key = SupervisorStationKey {
         project_id: project_id.clone(),
@@ -6278,10 +6276,13 @@ fn request_supervisor_station_point_snapshot(
             .map_err(|_| ApiError::Unavailable)?;
         let response: serde_json::Value =
             serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
-        if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
+        if response.get("contract").and_then(serde_json::Value::as_str)
+            != Some(HOST_CONTROL_CONTRACT)
             || response.get("version").and_then(serde_json::Value::as_u64)
                 != Some(HOST_CONTROL_MUTATION_VERSION)
-            || response.get("request_id").and_then(serde_json::Value::as_str)
+            || response
+                .get("request_id")
+                .and_then(serde_json::Value::as_str)
                 != Some(request_id.as_str())
             || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
         {
@@ -6294,11 +6295,25 @@ fn request_supervisor_station_point_snapshot(
         if result.get("station_id").and_then(serde_json::Value::as_str) != Some(station_id) {
             return Err(ApiError::Unavailable);
         }
-        if let Some(identity) = result.get("deployment_identity").filter(|value| !value.is_null()) {
-            if identity.get("installation_id").and_then(serde_json::Value::as_str) != Some(installation_id)
-                || identity.get("project_id").and_then(serde_json::Value::as_str) != Some(project_id)
-                || identity.get("station_id").and_then(serde_json::Value::as_str) != Some(station_id)
-                || identity.get("generation").and_then(serde_json::Value::as_u64)
+        if let Some(identity) = result
+            .get("deployment_identity")
+            .filter(|value| !value.is_null())
+        {
+            if identity
+                .get("installation_id")
+                .and_then(serde_json::Value::as_str)
+                != Some(installation_id)
+                || identity
+                    .get("project_id")
+                    .and_then(serde_json::Value::as_str)
+                    != Some(project_id)
+                || identity
+                    .get("station_id")
+                    .and_then(serde_json::Value::as_str)
+                    != Some(station_id)
+                || identity
+                    .get("generation")
+                    .and_then(serde_json::Value::as_u64)
                     != result.get("generation").and_then(serde_json::Value::as_u64)
             {
                 return Err(ApiError::Unavailable);
@@ -6344,10 +6359,13 @@ fn request_supervisor_station_point_snapshot(
                         _ => return Err(ApiError::Unavailable),
                     };
                     let read_u64 = |key: &str| {
-                        value.get(key).and_then(serde_json::Value::as_u64)
+                        value
+                            .get(key)
+                            .and_then(serde_json::Value::as_u64)
                             .ok_or(ApiError::Unavailable)
                     };
-                    let source_id = value.get("source_id")
+                    let source_id = value
+                        .get("source_id")
                         .and_then(serde_json::Value::as_str)
                         .ok_or(ApiError::Unavailable)?;
                     let point_generation = read_u64("generation")?;
@@ -6359,9 +6377,9 @@ fn request_supervisor_station_point_snapshot(
                         quality,
                         source_timestamp_ns: match value.get("source_timestamp_ns") {
                             None | Some(serde_json::Value::Null) => None,
-                            Some(timestamp) => Some(
-                                timestamp.as_u64().ok_or(ApiError::Unavailable)?
-                            ),
+                            Some(timestamp) => {
+                                Some(timestamp.as_u64().ok_or(ApiError::Unavailable)?)
+                            }
                         },
                         receive_timestamp_ns: read_u64("receive_timestamp_ns")?,
                         server_timestamp_ns: read_u64("server_timestamp_ns")?,
@@ -6619,12 +6637,14 @@ async fn runtime_points(
                     .and_then(|catalog| {
                         catalog.ok_or_else(|| {
                             EngineeringTreeReadError::Projection(TreeError::UnknownNode(format!(
-                                "station/{}/{}", application_id, station_id
+                                "station/{}/{}",
+                                application_id, station_id
                             )))
                         })
                     })
             }
-        }).await?;
+        })
+        .await?;
         if current_catalog.application_revision != application_revision
             || current_catalog.station_revision != station_revision
         {
@@ -10238,23 +10258,16 @@ mod real_http_e2e {
                     }),
                     Duration::from_secs(17),
                 ),
-                "who_has_bacnet_objects" => (
-                    "who_has",
-                    payload["probe"].clone(),
-                    Duration::from_secs(20),
-                ),
+                "who_has_bacnet_objects" => {
+                    ("who_has", payload["probe"].clone(), Duration::from_secs(20))
+                }
                 _ => return Err(io::Error::other("unexpected Host Control operation")),
             };
             let frame = self
                 .supervisor
                 .lock()
                 .unwrap()
-                .request_worker_command(
-                    &self.worker_id,
-                    command_kind,
-                    worker_payload,
-                    timeout,
-                )
+                .request_worker_command(&self.worker_id, command_kind, worker_payload, timeout)
                 .map_err(|error| io::Error::other(format!("{error:?}")))?;
             let envelope = IpcEnvelope::parse(&frame)
                 .map_err(|error| io::Error::other(format!("{error:?}")))?;
@@ -10571,7 +10584,9 @@ mod real_http_e2e {
                 item["device_instance"].as_u64() == Some(DEVICE_INSTANCE)
                     && item["object_type"].as_u64() == Some(0)
                     && item["object_instance"].as_u64() == Some(1000)
-                    && item["source_address"].as_str().is_some_and(|value| !value.is_empty())
+                    && item["source_address"]
+                        .as_str()
+                        .is_some_and(|value| !value.is_empty())
             }),
             "HTTP Device Manager Who-Has must return the correlated I-Have object and source"
         );

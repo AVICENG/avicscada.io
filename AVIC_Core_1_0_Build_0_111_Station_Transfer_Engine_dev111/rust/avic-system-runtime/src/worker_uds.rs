@@ -510,20 +510,15 @@ impl WorkerUdsEndpoint {
                 return Err(WorkerUdsError::DuplicateApplicationRequest);
             };
             let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
-            reply[0..4]
-                .copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
-            reply[4..6].copy_from_slice(
-                &crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes(),
-            );
-            reply[6..8].copy_from_slice(
-                &crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes(),
-            );
+            reply[0..4].copy_from_slice(&crate::worker_contract::WORKER_FRAME_MAGIC.to_be_bytes());
+            reply[4..6]
+                .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
+            reply[6..8]
+                .copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
             reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-            reply[10..12]
-                .copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
+            reply[10..12].copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
             reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
-            reply[20..20 + header.worker_id.len()]
-                .copy_from_slice(header.worker_id.as_bytes());
+            reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
             reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
             reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
             reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
@@ -561,11 +556,9 @@ impl WorkerUdsEndpoint {
         reply[4..6].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MAJOR.to_be_bytes());
         reply[6..8].copy_from_slice(&crate::worker_contract::WORKER_PROTOCOL_MINOR.to_be_bytes());
         reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
-        reply[10..12]
-            .copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
+        reply[10..12].copy_from_slice(&(WorkerFrameKind::AppResponse1 as u16).to_be_bytes());
         reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
-        reply[20..20 + header.worker_id.len()]
-            .copy_from_slice(header.worker_id.as_bytes());
+        reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
         reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
         reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
         reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
@@ -574,7 +567,11 @@ impl WorkerUdsEndpoint {
         self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
         response_cache.insert(
             header.sequence,
-            (header.correlation_id, WorkerFrameKind::AppResponse1, payload.clone()),
+            (
+                header.correlation_id,
+                WorkerFrameKind::AppResponse1,
+                payload.clone(),
+            ),
         );
         while response_cache.len() > MAX_CACHED_APP_RESPONSES {
             if let Some(oldest_sequence) = response_cache.keys().next().copied() {
@@ -793,7 +790,11 @@ impl WorkerUdsEndpoint {
                 self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
                 response_cache.insert(
                     header.sequence,
-                    (header.correlation_id, WorkerFrameKind::AppResponse2, payload.clone()),
+                    (
+                        header.correlation_id,
+                        WorkerFrameKind::AppResponse2,
+                        payload.clone(),
+                    ),
                 );
                 while response_cache.len() > MAX_CACHED_APP_RESPONSES {
                     if let Some(oldest_sequence) = response_cache.keys().next().copied() {
@@ -911,7 +912,11 @@ impl WorkerUdsEndpoint {
                 self.commit_sequence(&header, &frame[WORKER_HEADER_SIZE..])?;
                 response_cache.insert(
                     header.sequence,
-                    (header.correlation_id, WorkerFrameKind::AppResponse1, payload.clone()),
+                    (
+                        header.correlation_id,
+                        WorkerFrameKind::AppResponse1,
+                        payload.clone(),
+                    ),
                 );
                 while response_cache.len() > MAX_CACHED_APP_RESPONSES {
                     if let Some(oldest_sequence) = response_cache.keys().next().copied() {

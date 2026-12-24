@@ -769,7 +769,10 @@ pub fn validate_station_document(
                     + s.bacnet_event_enrollments.len()
                     + s.bacnet_trend_logs.len()
                     + s.interlocks.len()
-                    + s.interlocks.iter().map(|rule| rule.conditions.len()).sum::<usize>()
+                    + s.interlocks
+                        .iter()
+                        .map(|rule| rule.conditions.len())
+                        .sum::<usize>()
                     + s.networks
                         .iter()
                         .map(|n| {
@@ -1439,7 +1442,10 @@ pub fn validate_station_document(
             {
                 return Err(StationModelError::InvalidInterlock(rule.id.clone()));
             }
-            let target = station.points.iter().find(|point| point.id == rule.target_point_id)
+            let target = station
+                .points
+                .iter()
+                .find(|point| point.id == rule.target_point_id)
                 .ok_or_else(|| StationModelError::InvalidInterlock(rule.id.clone()))?;
             if target.bacnet_proxy.is_none()
                 || target.access == PointAccess::ReadOnly
@@ -1456,7 +1462,10 @@ pub fn validate_station_document(
                 {
                     return Err(StationModelError::InvalidInterlock(rule.id.clone()));
                 }
-                let input = station.points.iter().find(|point| point.id == condition.point_id)
+                let input = station
+                    .points
+                    .iter()
+                    .find(|point| point.id == condition.point_id)
                     .ok_or_else(|| StationModelError::InvalidInterlock(rule.id.clone()))?;
                 let trusted_interlock_source = matches!(
                     (&input.owner, input.direction),

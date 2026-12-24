@@ -11,7 +11,9 @@ use crate::bacnet_device_handler_store::{
 };
 use crate::station_runtime::StationHistoryError;
 use avic_engineering_core::bacnet_server_calendar::{BacnetCalendarDate, BacnetTime};
-use avic_engineering_core::bacnet_server_contract::{BacnetObjectId, BacnetServerDevice, BacnetServerValue};
+use avic_engineering_core::bacnet_server_contract::{
+    BacnetObjectId, BacnetServerDevice, BacnetServerValue,
+};
 use avic_engineering_core::bacnet_server_cov::{
     BacnetCovPropertyReference, BacnetCovSubscribeRequest, BacnetCovSubscriber,
 };
@@ -53,23 +55,27 @@ use avic_engineering_core::transactional_engineering_store::{
 };
 use avic_engineering_core::BlockTypeRegistry;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use zeroize::Zeroize;
 
-use crate::command_authority::CommandAuthorityStore;
 use crate::bacnet_peer_registry::BacnetPeerRegistry;
 use crate::bacnet_peer_registry_store::BacnetPeerRegistryStore;
 use crate::bacnet_server_rpc::{
     BacnetServerRpcOutcome, BacnetServerRpcRequest, BacnetServerRpcResponse,
     BacnetServerRpcService, BacnetServerRpcTransport, BACNET_SERVER_RPC_SCHEMA_VERSION,
 };
+use crate::command_authority::CommandAuthorityStore;
+use crate::host_control_runtime::{
+    HostBacnetPointWriteRequest, HostControlClientSlot, HostControlPendingRequest,
+};
 use crate::station_bacnet_file_store::StationBacnetFileStore;
-use crate::host_control_runtime::{HostBacnetPointWriteRequest, HostControlClientSlot, HostControlPendingRequest};
-use crate::station_control_service::{BacnetServerRpcContinuation, BacnetServerRpcDispatch, BacnetServerRpcDispatcher};
+use crate::station_control_service::{
+    BacnetServerRpcContinuation, BacnetServerRpcDispatch, BacnetServerRpcDispatcher,
+};
 use crate::station_runtime::StationRuntime;
 use crate::worker_ingress::TrustedWorkerIngressBinding;
 
@@ -136,7 +142,9 @@ impl BacnetServerRpcContinuation for HostBacnetServerWriteContinuation {
     fn poll(
         &mut self,
         _runtime: &mut StationRuntime,
-    ) -> Option<Result<BacnetServerRpcResponse, crate::station_control_service::StationDataPlaneError>> {
+    ) -> Option<
+        Result<BacnetServerRpcResponse, crate::station_control_service::StationDataPlaneError>,
+    > {
         match self.pending.try_wait_bacnet_point_write() {
             Ok(None) => None,
             Ok(Some(Ok(verified_host_result))) => {
@@ -627,26 +635,28 @@ impl BacnetServerRuntimeDispatcher {
         store: Arc<TransactionalEngineeringStore>,
     ) -> Self {
         let replay_store = Arc::clone(&store);
-        self.durable_point_write_commit = Some(Box::new(move |command_id, request, principal, candidate, events| {
-            store
-                .commit_bacnet_server_write(
-                    command_id,
-                    request.station_generation,
-                    &principal.station_id,
-                    &principal.principal_id,
-                    principal.lease_epoch,
-                    &format!("{}:{}", request.source, request.source_port),
-                    candidate,
-                    events,
-                )
-                .map_err(|error| format!("bacnet_server_write_commit:{error:?}"))?;
-            store
-                .load_bacnet_server_projection(&principal.station_id)
-                .map_err(|error| format!("bacnet_server_projection_refresh:{error:?}"))?
-                .ok_or_else(|| "bacnet_server_projection_missing_after_write_commit".to_owned())
-        }));
-        self.durable_point_write_replay_lookup = Some(Box::new(
-            move |command_id, request, principal, event| {
+        self.durable_point_write_commit = Some(Box::new(
+            move |command_id, request, principal, candidate, events| {
+                store
+                    .commit_bacnet_server_write(
+                        command_id,
+                        request.station_generation,
+                        &principal.station_id,
+                        &principal.principal_id,
+                        principal.lease_epoch,
+                        &format!("{}:{}", request.source, request.source_port),
+                        candidate,
+                        events,
+                    )
+                    .map_err(|error| format!("bacnet_server_write_commit:{error:?}"))?;
+                store
+                    .load_bacnet_server_projection(&principal.station_id)
+                    .map_err(|error| format!("bacnet_server_projection_refresh:{error:?}"))?
+                    .ok_or_else(|| "bacnet_server_projection_missing_after_write_commit".to_owned())
+            },
+        ));
+        self.durable_point_write_replay_lookup =
+            Some(Box::new(move |command_id, request, principal, event| {
                 replay_store
                     .lookup_bacnet_server_write_replay(
                         command_id,
@@ -661,8 +671,7 @@ impl BacnetServerRuntimeDispatcher {
                         &event.requested_value,
                     )
                     .map_err(|error| format!("bacnet_server_write_replay:{error:?}"))
-            },
-        ));
+            }));
         self
     }
 
@@ -726,15 +735,16 @@ impl BacnetServerRuntimeDispatcher {
                 .map_err(|error| format!("bacnet_peer_resolve:{error:?}"))
         });
 
-        self.authorize_peer_with_binding = Some(Box::new(move |principal, request, binding, objects| {
-            let now = clock();
-            let guard = registry
-                .read()
-                .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
-            guard
-                .authorize_objects_from_binding(principal, request, binding, objects, now)
-                .map_err(|error| format!("bacnet_peer_authorize:{error:?}"))
-        }));
+        self.authorize_peer_with_binding =
+            Some(Box::new(move |principal, request, binding, objects| {
+                let now = clock();
+                let guard = registry
+                    .read()
+                    .map_err(|_| "bacnet_peer_registry_lock_poisoned".to_owned())?;
+                guard
+                    .authorize_objects_from_binding(principal, request, binding, objects, now)
+                    .map_err(|error| format!("bacnet_peer_authorize:{error:?}"))
+            }));
         self
     }
 
@@ -747,15 +757,14 @@ impl BacnetServerRuntimeDispatcher {
         expected_generation: u64,
     ) -> Self {
         let Some(mut peer_authorizer) = self.authorize_peer_with_binding.take() else {
-            self.authorize_peer_with_binding = Some(Box::new(
-                |_principal, _request, _binding, _objects| {
+            self.authorize_peer_with_binding =
+                Some(Box::new(|_principal, _request, _binding, _objects| {
                     Err("bacnet_station_generation_guard_requires_peer_authorizer".to_owned())
-                },
-            ));
+                }));
             return self;
         };
-        self.authorize_peer_with_binding = Some(Box::new(
-            move |principal, request, binding, objects| {
+        self.authorize_peer_with_binding =
+            Some(Box::new(move |principal, request, binding, objects| {
                 let current_generation = store
                     .load_current_station_generation()
                     .map_err(|error| format!("bacnet_engineering_generation_read:{error:?}"))?;
@@ -763,8 +772,7 @@ impl BacnetServerRuntimeDispatcher {
                     return Err("bacnet_engineering_station_generation_changed".to_owned());
                 }
                 peer_authorizer(principal, request, binding, objects)
-            },
-        ));
+            }));
         self
     }
 
@@ -1517,8 +1525,7 @@ impl BacnetServerRuntimeDispatcher {
         let Some(event) = events.first() else {
             return BacnetServerRpcDispatch::Complete(abort());
         };
-        let Some(command_id) =
-            stable_bacnet_server_write_command_id(request, &principal, now_ns)
+        let Some(command_id) = stable_bacnet_server_write_command_id(request, &principal, now_ns)
         else {
             return BacnetServerRpcDispatch::Complete(abort());
         };
@@ -1626,40 +1633,54 @@ impl BacnetServerRuntimeDispatcher {
             return Err("bacnet_command_authority_invalid_write_payload".to_owned());
         };
         fields.insert("service".to_owned(), Value::String(service_name.to_owned()));
-        let service_request: BacnetServerServiceRequest =
-            serde_json::from_value(decoded)
-                .map_err(|_| "bacnet_command_authority_invalid_write_payload".to_owned())?;
+        let service_request: BacnetServerServiceRequest = serde_json::from_value(decoded)
+            .map_err(|_| "bacnet_command_authority_invalid_write_payload".to_owned())?;
         service_request
             .validate_bounds()
             .map_err(|_| "bacnet_command_authority_write_bounds_rejected".to_owned())?;
 
-        let writes: Vec<(BacnetObjectId, u32, Option<u32>, avic_engineering_core::bacnet_server_contract::BacnetServerValue, u8)> =
-            match service_request {
-                BacnetServerServiceRequest::WriteProperty {
-                    object,
-                    property_id,
-                    array_index,
-                    value,
-                    priority,
-                } => vec![(object, property_id, array_index, value, priority.unwrap_or(16))],
-                BacnetServerServiceRequest::WritePropertyMultiple { writes } => writes
-                    .into_iter()
-                    .map(|write| (
+        let writes: Vec<(
+            BacnetObjectId,
+            u32,
+            Option<u32>,
+            avic_engineering_core::bacnet_server_contract::BacnetServerValue,
+            u8,
+        )> = match service_request {
+            BacnetServerServiceRequest::WriteProperty {
+                object,
+                property_id,
+                array_index,
+                value,
+                priority,
+            } => vec![(
+                object,
+                property_id,
+                array_index,
+                value,
+                priority.unwrap_or(16),
+            )],
+            BacnetServerServiceRequest::WritePropertyMultiple { writes } => writes
+                .into_iter()
+                .map(|write| {
+                    (
                         write.object,
                         write.property_id,
                         write.array_index,
                         write.value,
                         write.priority.unwrap_or(16),
-                    ))
-                    .collect(),
-                _ => return Err("bacnet_command_authority_service_mismatch".to_owned()),
-            };
+                    )
+                })
+                .collect(),
+            _ => return Err("bacnet_command_authority_service_mismatch".to_owned()),
+        };
 
         for (object_id, property_id, array_index, value, priority) in writes {
             if !(1..=16).contains(&priority) || array_index.is_some() {
                 return Err("bacnet_command_authority_priority_or_array_denied".to_owned());
             }
-            let exported = self.device.export_table
+            let exported = self
+                .device
+                .export_table
                 .get(object_id)
                 .map_err(|_| "bacnet_command_authority_export_object_missing".to_owned())?;
             if exported.point.station_id != runtime.station_id()
@@ -1669,11 +1690,7 @@ impl BacnetServerRuntimeDispatcher {
                 return Err("bacnet_command_authority_point_binding_mismatch".to_owned());
             }
             let point = runtime
-                .bacnet_point_command_snapshot(
-                    &exported.point.point_id,
-                    now_ns,
-                    5_000_000_000,
-                )
+                .bacnet_point_command_snapshot(&exported.point.point_id, now_ns, 5_000_000_000)
                 .ok_or_else(|| "bacnet_command_authority_point_snapshot_unavailable".to_owned())?;
             // Niagara keeps the exported Server Object identity separate from
             // the linked Station Point's BacnetProxyExt target. The incoming
@@ -1709,10 +1726,9 @@ impl BacnetServerRuntimeDispatcher {
                 "write"
             };
             let value_matches_contract = match (&value, point.contract.data_type) {
-                (
-                    avic_engineering_core::bacnet_server_contract::BacnetServerValue::Null,
-                    _,
-                ) => operation == "relinquish",
+                (avic_engineering_core::bacnet_server_contract::BacnetServerValue::Null, _) => {
+                    operation == "relinquish"
+                }
                 (
                     avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(value),
                     crate::command_admission::PointDataType::Number,
@@ -1732,16 +1748,28 @@ impl BacnetServerRuntimeDispatcher {
                 _ => false,
             };
             let numeric_value = match value {
-                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(value) => Some(value),
-                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Signed(value) => Some(f64::from(value)),
-                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Unsigned(value) => Some(f64::from(value)),
+                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Real(value) => {
+                    Some(value)
+                }
+                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Signed(value) => {
+                    Some(f64::from(value))
+                }
+                avic_engineering_core::bacnet_server_contract::BacnetServerValue::Unsigned(
+                    value,
+                ) => Some(f64::from(value)),
                 _ => None,
             };
             if !value_matches_contract
                 || numeric_value.is_some_and(|value| {
                     !value.is_finite()
-                        || point.contract.minimum.is_some_and(|minimum| value < minimum)
-                        || point.contract.maximum.is_some_and(|maximum| value > maximum)
+                        || point
+                            .contract
+                            .minimum
+                            .is_some_and(|minimum| value < minimum)
+                        || point
+                            .contract
+                            .maximum
+                            .is_some_and(|maximum| value > maximum)
                 })
                 || !point.contract.interlocks_permissive
             {
@@ -1753,9 +1781,9 @@ impl BacnetServerRuntimeDispatcher {
                 operation,
                 now_ns,
             );
-            let lease = snapshot.lease.ok_or_else(|| {
-                "bacnet_command_authority_lease_missing_or_expired".to_owned()
-            })?;
+            let lease = snapshot
+                .lease
+                .ok_or_else(|| "bacnet_command_authority_lease_missing_or_expired".to_owned())?;
             if snapshot.generation != runtime.generation()
                 || snapshot.fencing_epoch != binding.epoch()
                 || lease.principal_id != principal.principal_id
@@ -1907,15 +1935,16 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         // payload before invoking the binding-aware peer authorizer. A
         // malformed or unresolved object target must never degrade into
         // a service-only authorization decision.
-        let objects = match crate::bacnet_peer_registry::BacnetPeerRegistry::request_objects(request) {
-            Ok(objects) => objects,
-            Err(_) => {
-                return response(BacnetServerRpcOutcome::Error {
-                    error_class: 2,
-                    error_code: 40,
-                });
-            }
-        };
+        let objects =
+            match crate::bacnet_peer_registry::BacnetPeerRegistry::request_objects(request) {
+                Ok(objects) => objects,
+                Err(_) => {
+                    return response(BacnetServerRpcOutcome::Error {
+                        error_class: 2,
+                        error_code: 40,
+                    });
+                }
+            };
         if authorize(&principal, request, binding, &objects).is_err() {
             return response(BacnetServerRpcOutcome::Error {
                 error_class: 2,
@@ -2635,16 +2664,12 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
             }
             return self.begin_host_point_write(runtime, request, binding, now_ns);
         }
-        BacnetServerRpcDispatch::Complete(self.dispatch_with_command_authority(
-            runtime, request, binding, authority, now_ns,
-        ))
+        BacnetServerRpcDispatch::Complete(
+            self.dispatch_with_command_authority(runtime, request, binding, authority, now_ns),
+        )
     }
 
-    fn abandon_pending(
-        &mut self,
-        _runtime: &mut StationRuntime,
-        request: &BacnetServerRpcRequest,
-    ) {
+    fn abandon_pending(&mut self, _runtime: &mut StationRuntime, request: &BacnetServerRpcRequest) {
         self.pending_point_writes.remove(&request.rpc_id);
     }
 
@@ -2712,22 +2737,24 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 .get_mut("outcome")
                 .and_then(Value::as_object_mut)
             {
-                if let Ok(present_value) = serde_json::to_value(
-                    &pending.events[0].resulting_value,
-                ) {
+                if let Ok(present_value) = serde_json::to_value(&pending.events[0].resulting_value)
+                {
                     outcome.insert("present_value".to_owned(), present_value);
                 }
                 outcome.insert(
                     "value_revision".to_owned(),
                     Value::from(pending.events[0].resulting_revision),
                 );
-                let active_priority = pending.candidate.export_table
+                let active_priority = pending
+                    .candidate
+                    .export_table
                     .get(pending.events[0].object)
                     .ok()
                     .and_then(|object| {
-                        object.priority_array.iter().position(|slot| {
-                            !matches!(slot, BacnetServerValue::Null)
-                        })
+                        object
+                            .priority_array
+                            .iter()
+                            .position(|slot| !matches!(slot, BacnetServerValue::Null))
                     })
                     .map(|index| Value::from((index + 1) as u64))
                     .unwrap_or(Value::Null);
@@ -2750,8 +2777,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
     ) -> BacnetServerRpcResponse {
         if matches!(
             &request.service,
-            BacnetServerRpcService::WriteProperty
-                | BacnetServerRpcService::WritePropertyMultiple
+            BacnetServerRpcService::WriteProperty | BacnetServerRpcService::WritePropertyMultiple
         ) {
             let Some(authority) = authority else {
                 return BacnetServerRpcResponse {
@@ -2765,13 +2791,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 };
             };
             if self
-                .preflight_station_command_authority(
-                    runtime,
-                    request,
-                    binding,
-                    authority,
-                    now_ns,
-                )
+                .preflight_station_command_authority(runtime, request, binding, authority, now_ns)
                 .is_err()
             {
                 return BacnetServerRpcResponse {
@@ -2877,10 +2897,8 @@ fn validate_host_write_payload(
             != Some(u64::from(event.object.object_type))
         || payload.get("object_instance").and_then(Value::as_u64)
             != Some(u64::from(event.object.instance))
-        || payload.get("property_id").and_then(Value::as_u64)
-            != Some(u64::from(event.property_id))
-        || payload.get("priority").and_then(Value::as_u64)
-            != Some(u64::from(expected_priority))
+        || payload.get("property_id").and_then(Value::as_u64) != Some(u64::from(event.property_id))
+        || payload.get("priority").and_then(Value::as_u64) != Some(u64::from(expected_priority))
         || payload
             .get("readback_sequence")
             .and_then(Value::as_u64)
@@ -2918,33 +2936,32 @@ fn apply_host_bacnet_write_readback(
         return Err("host_bacnet_priority_slot_does_not_match_request".to_owned());
     }
 
-    let (final_payload, relinquished_priority) =
-        if let Some(previous_priority) = host_result
-            .get("relinquished_priority")
-            .and_then(Value::as_u64)
-        {
-            let previous_priority = u8::try_from(previous_priority)
-                .ok()
-                .filter(|priority| (1..=16).contains(priority))
-                .filter(|priority| *priority != event.priority.0)
-                .ok_or_else(|| "host_bacnet_previous_priority_invalid".to_owned())?;
-            let relinquish_wrapper = host_result
-                .get("relinquish_result")
-                .ok_or_else(|| "host_bacnet_relinquish_result_missing".to_owned())?;
-            let relinquish_payload = host_write_payload(relinquish_wrapper)?;
-            validate_host_write_payload(relinquish_payload, event, previous_priority)?;
-            let relinquished_slot = parse_host_bacnet_server_value(
-                relinquish_payload
-                    .get("priority_slot")
-                    .ok_or_else(|| "host_bacnet_relinquish_slot_missing".to_owned())?,
-            )?;
-            if relinquished_slot != BacnetServerValue::Null {
-                return Err("host_bacnet_previous_priority_not_relinquished".to_owned());
-            }
-            (relinquish_payload, Some(previous_priority))
-        } else {
-            (write_payload, None)
-        };
+    let (final_payload, relinquished_priority) = if let Some(previous_priority) = host_result
+        .get("relinquished_priority")
+        .and_then(Value::as_u64)
+    {
+        let previous_priority = u8::try_from(previous_priority)
+            .ok()
+            .filter(|priority| (1..=16).contains(priority))
+            .filter(|priority| *priority != event.priority.0)
+            .ok_or_else(|| "host_bacnet_previous_priority_invalid".to_owned())?;
+        let relinquish_wrapper = host_result
+            .get("relinquish_result")
+            .ok_or_else(|| "host_bacnet_relinquish_result_missing".to_owned())?;
+        let relinquish_payload = host_write_payload(relinquish_wrapper)?;
+        validate_host_write_payload(relinquish_payload, event, previous_priority)?;
+        let relinquished_slot = parse_host_bacnet_server_value(
+            relinquish_payload
+                .get("priority_slot")
+                .ok_or_else(|| "host_bacnet_relinquish_slot_missing".to_owned())?,
+        )?;
+        if relinquished_slot != BacnetServerValue::Null {
+            return Err("host_bacnet_previous_priority_not_relinquished".to_owned());
+        }
+        (relinquish_payload, Some(previous_priority))
+    } else {
+        (write_payload, None)
+    };
 
     let readback = parse_host_bacnet_server_value(
         final_payload
@@ -3028,10 +3045,9 @@ fn host_bacnet_point_write_request(
     {
         return None;
     }
-    let decoded_object = serde_json::from_value::<BacnetObjectId>(
-        request.decoded_request.get("object")?.clone(),
-    )
-    .ok()?;
+    let decoded_object =
+        serde_json::from_value::<BacnetObjectId>(request.decoded_request.get("object")?.clone())
+            .ok()?;
     if decoded_object != event.object
         || request.decoded_request.get("property_id")?.as_u64() != Some(85)
         || request
@@ -3703,62 +3719,56 @@ fn map_service_error(error: BacnetServerServiceError) -> BacnetServerRpcOutcome 
     }
 }
 
-    #[test]
-    fn stable_bacnet_write_command_id_survives_worker_epoch_change_only_within_retry_window() {
-        let request = BacnetServerRpcRequest {
-            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
-            rpc_id: "rpc-first".to_owned(),
-            invoke_id: 7,
-            transport: BacnetServerRpcTransport::BacnetIp,
-            source: "192.0.2.44".to_owned(),
-            source_port: 47808,
-            station_generation: 9,
-            worker_epoch: 3,
-            deadline_budget_ms: 4_500,
-            service: BacnetServerRpcService::WriteProperty,
-            decoded_request: serde_json::json!({
-                "object": {"object_type": 2, "instance": 17},
-                "property_id": 85,
-                "priority": 8,
-                "value": {"kind": "real", "value": 21.5}
-            }),
-        };
-        let principal = BacnetWritePrincipal {
-            principal_id: "engineer".to_owned(),
-            station_id: "station-1".to_owned(),
-            expected_station_generation: 9,
-            lease_epoch: 3,
-        };
-        let first = stable_bacnet_server_write_command_id(&request, &principal, 1_000_000_000)
-            .expect("stable command ID");
+#[test]
+fn stable_bacnet_write_command_id_survives_worker_epoch_change_only_within_retry_window() {
+    let request = BacnetServerRpcRequest {
+        schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+        rpc_id: "rpc-first".to_owned(),
+        invoke_id: 7,
+        transport: BacnetServerRpcTransport::BacnetIp,
+        source: "192.0.2.44".to_owned(),
+        source_port: 47808,
+        station_generation: 9,
+        worker_epoch: 3,
+        deadline_budget_ms: 4_500,
+        service: BacnetServerRpcService::WriteProperty,
+        decoded_request: serde_json::json!({
+            "object": {"object_type": 2, "instance": 17},
+            "property_id": 85,
+            "priority": 8,
+            "value": {"kind": "real", "value": 21.5}
+        }),
+    };
+    let principal = BacnetWritePrincipal {
+        principal_id: "engineer".to_owned(),
+        station_id: "station-1".to_owned(),
+        expected_station_generation: 9,
+        lease_epoch: 3,
+    };
+    let first = stable_bacnet_server_write_command_id(&request, &principal, 1_000_000_000)
+        .expect("stable command ID");
 
-        let mut restarted_worker_retry = request.clone();
-        restarted_worker_retry.rpc_id = "rpc-after-restart".to_owned();
-        restarted_worker_retry.worker_epoch = 4;
-        restarted_worker_retry.deadline_budget_ms = 3_500;
-        let retry = stable_bacnet_server_write_command_id(
-            &restarted_worker_retry,
-            &principal,
-            2_000_000_000,
-        )
-        .expect("stable retry ID");
-        assert_eq!(first, retry);
+    let mut restarted_worker_retry = request.clone();
+    restarted_worker_retry.rpc_id = "rpc-after-restart".to_owned();
+    restarted_worker_retry.worker_epoch = 4;
+    restarted_worker_retry.deadline_budget_ms = 3_500;
+    let retry =
+        stable_bacnet_server_write_command_id(&restarted_worker_retry, &principal, 2_000_000_000)
+            .expect("stable retry ID");
+    assert_eq!(first, retry);
 
-        let after_retry_window =
-            stable_bacnet_server_write_command_id(&request, &principal, 31_000_000_000)
-                .expect("new transaction ID");
-        assert_ne!(first, after_retry_window);
+    let after_retry_window =
+        stable_bacnet_server_write_command_id(&request, &principal, 31_000_000_000)
+            .expect("new transaction ID");
+    assert_ne!(first, after_retry_window);
 
-        let mut different_value = request;
-        different_value.decoded_request["value"]["value"] = serde_json::json!(22.0);
-        let different = stable_bacnet_server_write_command_id(
-            &different_value,
-            &principal,
-            2_000_000_000,
-        )
-        .expect("different command ID");
-        assert_ne!(first, different);
-    }
+    let mut different_value = request;
+    different_value.decoded_request["value"]["value"] = serde_json::json!(22.0);
+    let different =
+        stable_bacnet_server_write_command_id(&different_value, &principal, 2_000_000_000)
+            .expect("different command ID");
+    assert_ne!(first, different);
+}
 
 #[cfg(test)]
 mod tests {
@@ -4533,14 +4543,13 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod host_write_readback_tests {
     use super::*;
     use avic_engineering_core::bacnet_server_contract::{
         BacnetExportObject, BacnetExportObjectType, BacnetPointBinding, BacnetPriority,
-        BacnetServerAuxObjectTable, BacnetServerExportFolderTable,
-        BacnetServerFileDescriptorTable, BacnetSegmentationSupport,
+        BacnetSegmentationSupport, BacnetServerAuxObjectTable, BacnetServerExportFolderTable,
+        BacnetServerFileDescriptorTable,
     };
 
     fn test_device() -> BacnetServerDevice {
@@ -4563,8 +4572,8 @@ mod host_write_readback_tests {
                 avic_engineering_core::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments:
                 avic_engineering_core::bacnet_server_events::BacnetEventEnrollmentTable::default(),
-            calendars:
-                avic_engineering_core::bacnet_server_calendar::BacnetCalendarTable::default(),
+            calendars: avic_engineering_core::bacnet_server_calendar::BacnetCalendarTable::default(
+            ),
             schedule_exports:
                 avic_engineering_core::bacnet_server_resources::BacnetScheduleExportTable::default(),
             history_exports:

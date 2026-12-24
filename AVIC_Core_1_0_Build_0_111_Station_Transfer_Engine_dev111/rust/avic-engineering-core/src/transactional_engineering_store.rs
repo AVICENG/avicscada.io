@@ -8,10 +8,10 @@ use crate::bacnet_server_contract::{
     BacnetExportObjectType as ExportObjectType, BacnetObjectId, BacnetPriority, BacnetServerDevice,
     BacnetServerValue,
 };
-use crate::bacnet_server_write::BacnetWriteAuditEvent;
 use crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleAuditEvent;
 use crate::bacnet_server_resources::BacnetScheduleDataType as ScheduleDataType;
 use crate::bacnet_server_schedule::ScheduleExceptionDate as ExceptionDate;
+use crate::bacnet_server_write::BacnetWriteAuditEvent;
 use crate::point_binding_store::{FbdPointBinding, StationBindingDocument};
 use crate::point_dependency_index::{
     compile_station_application, PointDependencyIndex, PointDependencyIndexError,
@@ -1770,10 +1770,13 @@ impl TransactionalEngineeringStore {
             if !resource_id.starts_with("station.") {
                 continue;
             }
-            let document = decode_station_document(&resource.bytes).map_err(|error| {
-                EngineeringSnapshotStoreError::Station(format!("{error:?}"))
-            })?;
-            if let Some(station) = document.stations.iter().find(|station| station.id == station_id) {
+            let document = decode_station_document(&resource.bytes)
+                .map_err(|error| EngineeringSnapshotStoreError::Station(format!("{error:?}")))?;
+            if let Some(station) = document
+                .stations
+                .iter()
+                .find(|station| station.id == station_id)
+            {
                 if canonical_station.is_some() {
                     return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                         "BACnet Server write Station identity is ambiguous".into(),
@@ -1787,20 +1790,23 @@ impl TransactionalEngineeringStore {
                 "BACnet Server write Station does not exist".into(),
             )
         })?;
-        if !canonical_station.points.iter().any(|point| point.id == event.point_id) {
+        if !canonical_station
+            .points
+            .iter()
+            .any(|point| point.id == event.point_id)
+        {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "BACnet Server write Point binding is not in the canonical Station".into(),
             ));
         }
 
         let projection_id = format!("bacnet-server.{}", hex_id(station_id));
-        let previous_resource = current.resources.get(&projection_id).ok_or_else(|| {
-            EngineeringSnapshotStoreError::MissingResource(projection_id.clone())
-        })?;
-        let previous: BacnetServerDevice =
-            serde_json::from_slice(&previous_resource.bytes).map_err(|error| {
-                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-            })?;
+        let previous_resource = current
+            .resources
+            .get(&projection_id)
+            .ok_or_else(|| EngineeringSnapshotStoreError::MissingResource(projection_id.clone()))?;
+        let previous: BacnetServerDevice = serde_json::from_slice(&previous_resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         previous.validate().map_err(|error| {
             EngineeringSnapshotStoreError::CorruptSnapshot(format!(
                 "invalid committed BACnet Server projection: {error:?}"
@@ -1858,7 +1864,8 @@ impl TransactionalEngineeringStore {
                     .map_err(EngineeringSnapshotStoreError::Transaction);
             }
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server WriteProperty request ID was already used for another operation".into(),
+                "BACnet Server WriteProperty request ID was already used for another operation"
+                    .into(),
             ));
         }
         if audit.len() >= 100_000 {
@@ -1895,19 +1902,21 @@ impl TransactionalEngineeringStore {
                 != event.requested_value
         {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server WriteProperty does not match the committed export/Point transition".into(),
+                "BACnet Server WriteProperty does not match the committed export/Point transition"
+                    .into(),
             ));
         }
-        let expected_revision = if previous_object.present_value != candidate_object.present_value {
-            previous_object.value_revision.checked_add(1)
-        } else {
-            Some(previous_object.value_revision)
-        }
-        .ok_or_else(|| {
-            EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server value revision exhausted".into(),
-            )
-        })?;
+        let expected_revision =
+            if previous_object.present_value != candidate_object.present_value {
+                previous_object.value_revision.checked_add(1)
+            } else {
+                Some(previous_object.value_revision)
+            }
+            .ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server value revision exhausted".into(),
+                )
+            })?;
         if candidate_object.value_revision != expected_revision {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "BACnet Server value revision is not the expected single-step transition".into(),
@@ -1956,11 +1965,12 @@ impl TransactionalEngineeringStore {
 
         audit.push(record);
 
-        let next_projection_revision = previous_resource.revision.checked_add(1).ok_or_else(|| {
-            EngineeringSnapshotStoreError::InvalidSnapshot(
-                "BACnet Server projection revision exhausted".into(),
-            )
-        })?;
+        let next_projection_revision =
+            previous_resource.revision.checked_add(1).ok_or_else(|| {
+                EngineeringSnapshotStoreError::InvalidSnapshot(
+                    "BACnet Server projection revision exhausted".into(),
+                )
+            })?;
         let previous_audit_revision = current
             .resources
             .get(&audit_id)
@@ -2008,11 +2018,10 @@ impl TransactionalEngineeringStore {
         }
 
         let transaction_id = format!("bws-{}", hex_id(request_id));
-        match self.inner.commit(
-            &transaction_id,
-            Some(&current.transaction_id),
-            resources,
-        ) {
+        match self
+            .inner
+            .commit(&transaction_id, Some(&current.transaction_id), resources)
+        {
             Ok(_) => {}
             Err(TransactionStoreError::Conflict { .. }) if retry_attempt < 3 => {
                 // A concurrent schedule/history/lifecycle transaction advanced
@@ -2119,10 +2128,8 @@ impl TransactionalEngineeringStore {
         let Some(resource) = manifest.resources.get(&resource_id) else {
             return Ok(Vec::new());
         };
-        let records: Vec<BacnetServerWriteAuditRecord> =
-            serde_json::from_slice(&resource.bytes).map_err(|error| {
-                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-            })?;
+        let records: Vec<BacnetServerWriteAuditRecord> = serde_json::from_slice(&resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         if records.iter().any(|record| {
             record.station_id != station_id
                 || record.outcome != "committed"
@@ -2152,7 +2159,10 @@ impl TransactionalEngineeringStore {
         property_id: u32,
         priority: u8,
         requested_value: &BacnetServerValue,
-    ) -> Result<Option<(BacnetServerDevice, BacnetServerWriteAuditRecord)>, EngineeringSnapshotStoreError> {
+    ) -> Result<
+        Option<(BacnetServerDevice, BacnetServerWriteAuditRecord)>,
+        EngineeringSnapshotStoreError,
+    > {
         if request_id.trim().is_empty()
             || station_id.trim().is_empty()
             || principal_id.trim().is_empty()
@@ -2208,10 +2218,8 @@ impl TransactionalEngineeringStore {
                 "BACnet WriteProperty replay has no committed server projection".into(),
             )
         })?;
-        let device: BacnetServerDevice =
-            serde_json::from_slice(&projection_resource.bytes).map_err(|error| {
-                EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string())
-            })?;
+        let device: BacnetServerDevice = serde_json::from_slice(&projection_resource.bytes)
+            .map_err(|error| EngineeringSnapshotStoreError::CorruptSnapshot(error.to_string()))?;
         device.validate().map_err(|error| {
             EngineeringSnapshotStoreError::CorruptSnapshot(format!(
                 "BACnet WriteProperty replay projection is invalid: {error:?}"
@@ -5364,9 +5372,14 @@ mod tests {
         let (mut snapshot, registry) = fixture();
         add_bacnet_device(&mut snapshot);
         let store = TransactionalEngineeringStore::open(&root).unwrap();
-        store.commit("generation-1", None, &snapshot, "engineer", &registry).unwrap();
+        store
+            .commit("generation-1", None, &snapshot, "engineer", &registry)
+            .unwrap();
 
-        let object = BacnetObjectId { object_type: 2, instance: 2 };
+        let object = BacnetObjectId {
+            object_type: 2,
+            instance: 2,
+        };
         let mut device = BacnetServerDevice {
             device_instance: 1001,
             object_name: "AVIC-Station".into(),
@@ -5381,44 +5394,75 @@ mod tests {
             export_table: crate::bacnet_server_contract::BacnetExportTable::default(),
             auxiliary_objects: crate::bacnet_server_contract::BacnetServerAuxObjectTable::default(),
             export_folders: crate::bacnet_server_contract::BacnetServerExportFolderTable::default(),
-            file_descriptors: crate::bacnet_server_contract::BacnetServerFileDescriptorTable::default(),
-            notification_classes: crate::bacnet_server_events::BacnetNotificationClassTable::default(),
+            file_descriptors:
+                crate::bacnet_server_contract::BacnetServerFileDescriptorTable::default(),
+            notification_classes:
+                crate::bacnet_server_events::BacnetNotificationClassTable::default(),
             event_enrollments: crate::bacnet_server_events::BacnetEventEnrollmentTable::default(),
             calendars: crate::bacnet_server_calendar::BacnetCalendarTable::default(),
             schedule_exports: crate::bacnet_server_resources::BacnetScheduleExportTable::default(),
             history_exports: crate::bacnet_server_resources::BacnetHistoryExportTable::default(),
         };
-        device.export_table.insert(
-            crate::bacnet_server_contract::BacnetExportObject::new(
-                object,
-                ExportObjectType::AnalogValue,
-                "SpaceTemperature".into(),
-                crate::bacnet_server_contract::BacnetPointBinding {
-                    station_id: "s".into(), point_id: "space.temp".into(), generation: 1,
-                },
-                BacnetServerValue::Real(21.5),
-            ).unwrap(),
-        ).unwrap();
+        device
+            .export_table
+            .insert(
+                crate::bacnet_server_contract::BacnetExportObject::new(
+                    object,
+                    ExportObjectType::AnalogValue,
+                    "SpaceTemperature".into(),
+                    crate::bacnet_server_contract::BacnetPointBinding {
+                        station_id: "s".into(),
+                        point_id: "space.temp".into(),
+                        generation: 1,
+                    },
+                    BacnetServerValue::Real(21.5),
+                )
+                .unwrap(),
+            )
+            .unwrap();
         let create_event = BacnetObjectLifecycleAuditEvent {
-            principal_id: "engineer".into(), station_id: "s".into(),
-            station_generation: 1, lease_epoch: 7, peer_id: "192.0.2.1:47808".into(),
-            operation: crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
-            object, outcome: "accepted".into(),
+            principal_id: "engineer".into(),
+            station_id: "s".into(),
+            station_generation: 1,
+            lease_epoch: 7,
+            peer_id: "192.0.2.1:47808".into(),
+            operation:
+                crate::bacnet_server_object_lifecycle::BacnetObjectLifecycleOperation::Create,
+            object,
+            outcome: "accepted".into(),
             reason: "Niagara Point Manager export binding".into(),
         };
-        store.commit_bacnet_server_lifecycle(
-            "bacnet-server-write-create", 1, "s", &device, &create_event, "engineer", &registry,
-        ).unwrap();
+        store
+            .commit_bacnet_server_lifecycle(
+                "bacnet-server-write-create",
+                1,
+                "s",
+                &device,
+                &create_event,
+                "engineer",
+                &registry,
+            )
+            .unwrap();
         assert_eq!(store.load_current_station_generation().unwrap(), Some(2));
 
         let mut candidate = store.load_bacnet_server_projection("s").unwrap().unwrap();
-        let outcome = candidate.export_table.objects.values_mut()
-            .find(|exported| exported.id == object).unwrap()
-            .write_present_value(BacnetServerValue::Real(22.0), BacnetPriority(8)).unwrap();
+        let outcome = candidate
+            .export_table
+            .objects
+            .values_mut()
+            .find(|exported| exported.id == object)
+            .unwrap()
+            .write_present_value(BacnetServerValue::Real(22.0), BacnetPriority(8))
+            .unwrap();
         let event = BacnetWriteAuditEvent {
-            principal_id: "engineer".into(), station_id: "s".into(),
-            station_generation: 2, lease_epoch: 7, object, point_id: "space.temp".into(),
-            property_id: 85, priority: BacnetPriority(8),
+            principal_id: "engineer".into(),
+            station_id: "s".into(),
+            station_generation: 2,
+            lease_epoch: 7,
+            object,
+            point_id: "space.temp".into(),
+            property_id: 85,
+            priority: BacnetPriority(8),
             requested_value: BacnetServerValue::Real(22.0),
             previous_value: BacnetServerValue::Real(21.5),
             resulting_value: outcome.present_value.clone(),
@@ -5430,33 +5474,50 @@ mod tests {
         concurrent_device.object_name = "AVIC-Station-Renamed".into();
         let current = store.inner.load_current().unwrap();
         let projection_id = format!("bacnet-server.{}", hex_id("s"));
-        let mut resources = current.resources.iter().map(|(resource_id, resource)| {
-            ResourceSnapshot {
+        let mut resources = current
+            .resources
+            .iter()
+            .map(|(resource_id, resource)| ResourceSnapshot {
                 resource_id: resource_id.clone(),
                 revision: resource.revision,
                 bytes: resource.bytes.clone(),
-            }
-        }).collect::<Vec<_>>();
-        let projection = resources.iter_mut()
+            })
+            .collect::<Vec<_>>();
+        let projection = resources
+            .iter_mut()
             .find(|resource| resource.resource_id == projection_id)
             .unwrap();
         projection.revision += 1;
         projection.bytes = serde_json::to_vec(&concurrent_device).unwrap();
-        store.inner.commit(
-            "concurrent-device-metadata-0001",
-            Some(&current.transaction_id),
-            resources,
-        ).unwrap();
+        store
+            .inner
+            .commit(
+                "concurrent-device-metadata-0001",
+                Some(&current.transaction_id),
+                resources,
+            )
+            .unwrap();
 
-        let committed = store.commit_bacnet_server_write(
-            "rpc-write-0001", 2, "s", "engineer", 7, "192.0.2.1:47808",
-            &candidate, std::slice::from_ref(&event),
-        ).unwrap();
+        let committed = store
+            .commit_bacnet_server_write(
+                "rpc-write-0001",
+                2,
+                "s",
+                "engineer",
+                7,
+                "192.0.2.1:47808",
+                &candidate,
+                std::slice::from_ref(&event),
+            )
+            .unwrap();
         assert_eq!(committed.transaction_id, "bws-7270632d77726974652d30303031");
         assert_eq!(store.load_current_station_generation().unwrap(), Some(2));
         let projection = store.load_bacnet_server_projection("s").unwrap().unwrap();
         assert_eq!(projection.object_name, "AVIC-Station-Renamed");
-        assert_eq!(projection.export_table.get(object).unwrap().present_value, BacnetServerValue::Real(22.0));
+        assert_eq!(
+            projection.export_table.get(object).unwrap().present_value,
+            BacnetServerValue::Real(22.0)
+        );
         let audit = store.load_bacnet_server_write_audit("s").unwrap();
         assert_eq!(audit.len(), 1);
         assert_eq!(audit[0].request_id, "rpc-write-0001");
@@ -5480,7 +5541,10 @@ mod tests {
             .unwrap()
             .expect("committed BACnet WriteProperty must be replayable");
         assert_eq!(replayed_device.object_name, "AVIC-Station-Renamed");
-        assert_eq!(replayed_audit.resulting_value, BacnetServerValue::Real(22.0));
+        assert_eq!(
+            replayed_audit.resulting_value,
+            BacnetServerValue::Real(22.0)
+        );
         assert!(store
             .lookup_bacnet_server_write_replay(
                 "rpc-write-0001",
@@ -5515,10 +5579,18 @@ mod tests {
 
         let mut tampered = candidate.clone();
         tampered.object_name = "Unrelated mutation".into();
-        assert!(store.commit_bacnet_server_write(
-            "rpc-write-0002", 2, "s", "engineer", 7, "192.0.2.1:47808",
-            &tampered, std::slice::from_ref(&event),
-        ).is_err());
+        assert!(store
+            .commit_bacnet_server_write(
+                "rpc-write-0002",
+                2,
+                "s",
+                "engineer",
+                7,
+                "192.0.2.1:47808",
+                &tampered,
+                std::slice::from_ref(&event),
+            )
+            .is_err());
         assert_eq!(store.load_current_station_generation().unwrap(), Some(2));
         fs::remove_dir_all(root).unwrap();
     }

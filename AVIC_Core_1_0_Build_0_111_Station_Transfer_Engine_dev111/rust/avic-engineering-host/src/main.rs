@@ -42,7 +42,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let runtime_socket = required_path("AVIC_RUNTIME_HOST_SOCKET")?;
         let runtime_uid = required_number::<u32>("AVIC_RUNTIME_HOST_UID")?;
         let runtime_gid = required_number::<u32>("AVIC_RUNTIME_HOST_GID")?;
-        (runtime_socket, UdsPeerCredentials { uid: runtime_uid, gid: runtime_gid })
+        (
+            runtime_socket,
+            UdsPeerCredentials {
+                uid: runtime_uid,
+                gid: runtime_gid,
+            },
+        )
     };
     #[cfg(windows)]
     let runtime_registration = (

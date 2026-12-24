@@ -207,12 +207,7 @@ impl EngineeringAuthenticator for PersistentBearerAuthenticator {
         let absolute_ttl_secs = self.idle_ttl_secs.max(8 * 60 * 60);
         let issued = self
             .identity
-            .create_session(
-                &user_id,
-                now_unix,
-                self.idle_ttl_secs,
-                absolute_ttl_secs,
-            )
+            .create_session(&user_id, now_unix, self.idle_ttl_secs, absolute_ttl_secs)
             .map_err(|_| AuthenticationFailure::Unavailable)?;
         Ok(IssuedBearerSession {
             access_token: issued.token,
@@ -262,7 +257,8 @@ impl EngineeringAuthenticator for PersistentBearerAuthenticator {
         } else if self
             .identity
             .pending_audit_outbox_len()
-            .map_err(|_| AuthenticationFailure::Unavailable)? > 0
+            .map_err(|_| AuthenticationFailure::Unavailable)?
+            > 0
         {
             // Without the host-owned journal, pending role grants cannot become
             // effective. This preserves fail-closed behavior in standalone use.
@@ -279,17 +275,27 @@ impl EngineeringAuthenticator for PersistentBearerAuthenticator {
     fn logout(&self, headers: &HeaderMap) -> Result<(), AuthenticationFailure> {
         let mut values = headers.get_all(axum::http::header::AUTHORIZATION).iter();
         let value = values.next().ok_or(AuthenticationFailure::Unauthorized)?;
-        if values.next().is_some() { return Err(AuthenticationFailure::Unauthorized); }
-        let value = value.to_str().map_err(|_| AuthenticationFailure::Unauthorized)?;
-        let token = value.strip_prefix("Bearer ").ok_or(AuthenticationFailure::Unauthorized)?;
+        if values.next().is_some() {
+            return Err(AuthenticationFailure::Unauthorized);
+        }
+        let value = value
+            .to_str()
+            .map_err(|_| AuthenticationFailure::Unauthorized)?;
+        let token = value
+            .strip_prefix("Bearer ")
+            .ok_or(AuthenticationFailure::Unauthorized)?;
         if token.is_empty() || token.bytes().any(|byte| byte.is_ascii_whitespace()) {
             return Err(AuthenticationFailure::Unauthorized);
         }
-        let now_unix = SystemTime::now().duration_since(UNIX_EPOCH)
-            .map_err(|_| AuthenticationFailure::Unavailable)?.as_secs();
-        self.identity.revoke_session(token, now_unix)
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .map_err(|_| AuthenticationFailure::Unavailable)?
-            .then_some(()).ok_or(AuthenticationFailure::Unauthorized)
+            .as_secs();
+        self.identity
+            .revoke_session(token, now_unix)
+            .map_err(|_| AuthenticationFailure::Unavailable)?
+            .then_some(())
+            .ok_or(AuthenticationFailure::Unauthorized)
     }
 }
 
@@ -632,9 +638,7 @@ async fn login(
     .is_err()
     {
         if let Ok(session) = &outcome {
-            if let Ok(token) =
-                HeaderValue::from_str(&format!("Bearer {}", session.access_token))
-            {
+            if let Ok(token) = HeaderValue::from_str(&format!("Bearer {}", session.access_token)) {
                 let mut headers = HeaderMap::new();
                 headers.insert(axum::http::header::AUTHORIZATION, token);
                 let _ = authenticator.logout(&headers);
@@ -657,9 +661,7 @@ async fn login(
             response
         }
         Err(AuthenticationFailure::Unauthorized) => secured_error(StatusCode::UNAUTHORIZED),
-        Err(AuthenticationFailure::Unavailable) => {
-            secured_error(StatusCode::SERVICE_UNAVAILABLE)
-        }
+        Err(AuthenticationFailure::Unavailable) => secured_error(StatusCode::SERVICE_UNAVAILABLE),
     }
 }
 
@@ -704,8 +706,7 @@ async fn inject_authenticated_principal(
 ) -> Response {
     let method = request.method().to_string();
     let path = request.uri().path().to_owned();
-    let public_asset = method == "GET"
-        && matches!(path.as_str(), "/" | "/tree.css" | "/tree.js");
+    let public_asset = method == "GET" && matches!(path.as_str(), "/" | "/tree.css" | "/tree.js");
     let login_request = method == "POST" && path == "/api/v1/auth/login";
     if public_asset || login_request {
         return next.run(request).await;
@@ -882,8 +883,12 @@ mod tests {
         let identity = authenticator.identity_store();
         identity
             .bootstrap_first_system_administrator(
-                "admin-1", "admin.one", "Admin One", "CorrectHorseBattery9",
-                "install-A", "2026-12-23T00:00:00Z",
+                "admin-1",
+                "admin.one",
+                "Admin One",
+                "CorrectHorseBattery9",
+                "install-A",
+                "2026-12-23T00:00:00Z",
             )
             .unwrap();
         identity
@@ -897,17 +902,20 @@ mod tests {
             .unwrap();
         let administrator = identity.principal_for_user("admin-1").unwrap();
         identity
-            .assign_role_authorized(&administrator, RoleAssignment {
-                assignment_id: "station-engineer".into(),
-                user_id: "engineer-1".into(),
-                role_id: "engineer".into(),
-                scope: RoleAssignmentScope::Station,
-                installation_id: Some("install-A".into()),
-                project_id: Some("project-A".into()),
-                station_id: Some("station-A".into()),
-                assigned_by: "admin-1".into(),
-                assigned_at: "2026-12-23T00:00:00Z".into(),
-            })
+            .assign_role_authorized(
+                &administrator,
+                RoleAssignment {
+                    assignment_id: "station-engineer".into(),
+                    user_id: "engineer-1".into(),
+                    role_id: "engineer".into(),
+                    scope: RoleAssignmentScope::Station,
+                    installation_id: Some("install-A".into()),
+                    project_id: Some("project-A".into()),
+                    station_id: Some("station-A".into()),
+                    assigned_by: "admin-1".into(),
+                    assigned_at: "2026-12-23T00:00:00Z".into(),
+                },
+            )
             .unwrap();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -943,15 +951,22 @@ mod tests {
         let database = directory.path().join("identity.json");
         let authenticator = PersistentBearerAuthenticator::open(&database, 300).unwrap();
         let identity = authenticator.identity_store();
-        identity.create_user(
-            "logout-user",
-            "logout.user",
-            "Logout User",
-            "CorrectHorseBattery9",
-            "2026-12-23T00:00:00Z",
-        ).unwrap();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-        let issued = identity.create_session("logout-user", now, 300, 3_600).unwrap();
+        identity
+            .create_user(
+                "logout-user",
+                "logout.user",
+                "Logout User",
+                "CorrectHorseBattery9",
+                "2026-12-23T00:00:00Z",
+            )
+            .unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let issued = identity
+            .create_session("logout-user", now, 300, 3_600)
+            .unwrap();
         let mut headers = HeaderMap::new();
         headers.insert(
             axum::http::header::AUTHORIZATION,
@@ -998,8 +1013,7 @@ mod tests {
         let principal = authenticator.authenticate(&headers).unwrap();
         assert_eq!(principal.subject, "login-user");
 
-        let throttled =
-            PersistentBearerAuthenticator::open(&database, 300).unwrap();
+        let throttled = PersistentBearerAuthenticator::open(&database, 300).unwrap();
         for _ in 0..5 {
             assert!(matches!(
                 throttled.login("login.engineer", "incorrect"),

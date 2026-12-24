@@ -26,14 +26,19 @@ use crate::worker_ingress::{EndpointBindingIdentity, TrustedWorkerIngressBinding
 use crate::worker_registry::{PreparedWorkerInstance, WorkerRegistry};
 use avic_engineering_core::bacnet_manager_contract::{
     bacnet_schedule_reference_property_asn_types, infer_bacnet_schedule_value_kind_with_references,
-    BacnetScheduleTypeEvidence, BacnetScheduleValueKind, NiagaraPollFrequency, NiagaraPollList,
-    NiagaraRpmCapability, NiagaraRpmRecovery, NiagaraRpmReject, niagara_split_failed_poll_list,
+    niagara_split_failed_poll_list, BacnetScheduleTypeEvidence, BacnetScheduleValueKind,
+    NiagaraPollFrequency, NiagaraPollList, NiagaraRpmCapability, NiagaraRpmRecovery,
+    NiagaraRpmReject,
 };
 use avic_engineering_core::bacnet_schedule_import::{
     BacnetCalendarEntry, BacnetSpecialEvent, BacnetWeeklySchedule,
 };
 use avic_engineering_core::station_model::DeviceOrigin;
-use avic_security_core::{audit::{AuditChain, AuditEvent}, identity_store::IdentityStore, rbac::Scope};
+use avic_security_core::{
+    audit::{AuditChain, AuditEvent},
+    identity_store::IdentityStore,
+    rbac::Scope,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -623,7 +628,10 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// Read the durable LEASE/ARB journal from the same Station owner turn.
     /// Implementations without a configured journal fail closed.
     fn command_authority_snapshot(
-        &self, _lease_id: &str, _point_id: &str, _now_ns: u64,
+        &self,
+        _lease_id: &str,
+        _point_id: &str,
+        _now_ns: u64,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
         Err("station_command_authority_snapshot_not_configured")
     }
@@ -632,7 +640,9 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// expired leases, but excludes records from a fenced generation/epoch.
     /// Callers must complete Station-scoped authorization before using it.
     fn station_admin_lease(
-        &self, _lease_id: &str, _point_id: &str,
+        &self,
+        _lease_id: &str,
+        _point_id: &str,
     ) -> Result<Option<crate::command_authority::CommandLease>, &'static str> {
         Err("station_admin_lease_lookup_not_configured")
     }
@@ -640,7 +650,11 @@ pub trait StationRuntimeControlClient: Send + Sync {
     /// Resolve a unique active write lease using the authenticated principal
     /// already bound to this Host Control request. Default implementations deny.
     fn command_authority_snapshot_for_principal(
-        &self, _principal_id: &str, _point_id: &str, _operation: &str, _now_ns: u64,
+        &self,
+        _principal_id: &str,
+        _point_id: &str,
+        _operation: &str,
+        _now_ns: u64,
     ) -> Result<crate::command_authority::CommandAuthoritySnapshot, &'static str> {
         Err("station_principal_command_authority_snapshot_not_configured")
     }
@@ -680,7 +694,9 @@ pub trait StationRuntimeControlClient: Send + Sync {
         &self,
         _owner: crate::command_authority::PointCommandOwner,
         _now_ns: u64,
-        _audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+        _audit: Box<
+            dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send,
+        >,
     ) -> Result<(), &'static str> {
         Err("station_command_owner_acquire_not_configured")
     }
@@ -691,7 +707,9 @@ pub trait StationRuntimeControlClient: Send + Sync {
         &self,
         _point_id: String,
         _command_id: String,
-        _audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+        _audit: Box<
+            dyn FnOnce(&crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send,
+        >,
     ) -> Result<(), &'static str> {
         Err("station_command_owner_readback_proof_required")
     }
@@ -699,7 +717,13 @@ pub trait StationRuntimeControlClient: Send + Sync {
     fn release_command_owner_after_readback(
         &self,
         _proof: crate::command_authority::BacnetOwnerReadbackProof,
-        _audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::BacnetOwnerReadbackProof) -> Result<(), ()> + Send>,
+        _audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::BacnetOwnerReadbackProof,
+                ) -> Result<(), ()>
+                + Send,
+        >,
     ) -> Result<(), &'static str> {
         Err("station_command_owner_readback_release_not_configured")
     }
@@ -707,10 +731,13 @@ pub trait StationRuntimeControlClient: Send + Sync {
     fn release_command_owner_before_dispatch(
         &self,
         _proof: crate::command_authority::PreDispatchOwnerReleaseProof,
-        _audit: Box<dyn FnOnce(
-            &crate::command_authority::PointCommandOwner,
-            &crate::command_authority::PreDispatchOwnerReleaseProof,
-        ) -> Result<(), ()> + Send>,
+        _audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::PreDispatchOwnerReleaseProof,
+                ) -> Result<(), ()>
+                + Send,
+        >,
     ) -> Result<(), &'static str> {
         Err("station_command_owner_predispatch_release_not_configured")
     }
@@ -720,7 +747,13 @@ pub trait StationRuntimeControlClient: Send + Sync {
         _previous: crate::command_authority::PointCommandOwner,
         _owner: crate::command_authority::PointCommandOwner,
         _now_ns: u64,
-        _audit: Box<dyn FnOnce(&crate::command_authority::PointCommandOwner, &crate::command_authority::PointCommandOwner) -> Result<(), ()> + Send>,
+        _audit: Box<
+            dyn FnOnce(
+                    &crate::command_authority::PointCommandOwner,
+                    &crate::command_authority::PointCommandOwner,
+                ) -> Result<(), ()>
+                + Send,
+        >,
     ) -> Result<(), &'static str> {
         Err("station_command_owner_transfer_not_configured")
     }
@@ -2409,13 +2442,21 @@ fn validate_discovery_probe(probe: &Value) -> Result<(), HostControlError> {
 
 fn validate_bacnet_who_has_probe(probe: &Value) -> Result<(), HostControlError> {
     let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
-    if object.keys().any(|key| !matches!(key.as_str(),
-        "object_identifier" | "object_name" | "low_device_instance"
-            | "high_device_instance" | "response_window_ms"))
-    {
+    if object.keys().any(|key| {
+        !matches!(
+            key.as_str(),
+            "object_identifier"
+                | "object_name"
+                | "low_device_instance"
+                | "high_device_instance"
+                | "response_window_ms"
+        )
+    }) {
         return Err(HostControlError::InvalidPayload);
     }
-    let has_identifier = object.get("object_identifier").is_some_and(Value::is_object);
+    let has_identifier = object
+        .get("object_identifier")
+        .is_some_and(Value::is_object);
     let has_name = object.get("object_name").is_some_and(Value::is_string);
     if has_identifier == has_name {
         return Err(HostControlError::InvalidPayload);
@@ -2427,9 +2468,17 @@ fn validate_bacnet_who_has_probe(probe: &Value) -> Result<(), HostControlError> 
     }
     if let Some(identity) = object.get("object_identifier").and_then(Value::as_object) {
         if identity.len() != 2
-            || identity.keys().any(|key| !matches!(key.as_str(), "object_type" | "object_instance"))
-            || identity.get("object_type").and_then(Value::as_u64).is_none_or(|v| v > 1023)
-            || identity.get("object_instance").and_then(Value::as_u64).is_none_or(|v| v > 4_194_302)
+            || identity
+                .keys()
+                .any(|key| !matches!(key.as_str(), "object_type" | "object_instance"))
+            || identity
+                .get("object_type")
+                .and_then(Value::as_u64)
+                .is_none_or(|v| v > 1023)
+            || identity
+                .get("object_instance")
+                .and_then(Value::as_u64)
+                .is_none_or(|v| v > 4_194_302)
         {
             return Err(HostControlError::InvalidPayload);
         }
@@ -2437,12 +2486,17 @@ fn validate_bacnet_who_has_probe(probe: &Value) -> Result<(), HostControlError> 
     let low = object.get("low_device_instance").and_then(Value::as_u64);
     let high = object.get("high_device_instance").and_then(Value::as_u64);
     match (low, high) {
-        (None, None) if object.get("low_device_instance").is_none_or(Value::is_null)
-            && object.get("high_device_instance").is_none_or(Value::is_null) => {}
+        (None, None)
+            if object.get("low_device_instance").is_none_or(Value::is_null)
+                && object
+                    .get("high_device_instance")
+                    .is_none_or(Value::is_null) => {}
         (Some(low), Some(high)) if low <= high && high <= 4_194_302 => {}
         _ => return Err(HostControlError::InvalidPayload),
     }
-    if object.get("response_window_ms").and_then(Value::as_u64)
+    if object
+        .get("response_window_ms")
+        .and_then(Value::as_u64)
         .is_none_or(|v| !(100..=30_000).contains(&v))
     {
         return Err(HostControlError::InvalidPayload);
@@ -2666,17 +2720,27 @@ fn read_bacnet_priority_slot(
         .and_then(Value::as_u64)
         .filter(|generation| *generation > 0)
         .ok_or("bacnet_priority_read_generation_missing")?;
-    let worker_id = response.get("worker_id").and_then(Value::as_str)
+    let worker_id = response
+        .get("worker_id")
+        .and_then(Value::as_str)
         .filter(|id| !id.trim().is_empty())
         .ok_or("bacnet_priority_read_worker_missing")?
         .to_owned();
-    let result = response.get("result").ok_or("bacnet_priority_read_result_missing")?;
-    let typed_value = result.get("typed_value").cloned()
+    let result = response
+        .get("result")
+        .ok_or("bacnet_priority_read_result_missing")?;
+    let typed_value = result
+        .get("typed_value")
+        .cloned()
         .ok_or("bacnet_priority_read_value_missing")?;
-    let sequence = result.get("readback_sequence").and_then(Value::as_u64)
+    let sequence = result
+        .get("readback_sequence")
+        .and_then(Value::as_u64)
         .filter(|sequence| *sequence > 0)
         .ok_or("bacnet_priority_read_sequence_missing")?;
-    let observed_at_ns = result.get("readback_observed_at_ns").and_then(Value::as_u64)
+    let observed_at_ns = result
+        .get("readback_observed_at_ns")
+        .and_then(Value::as_u64)
         .filter(|observed| *observed > 0)
         .ok_or("bacnet_priority_read_timestamp_missing")?;
     Ok(BacnetPriorityReadback {
@@ -2773,8 +2837,16 @@ fn reconcile_bacnet_priority_before_write(
         timeout_ms,
     )?;
     let generation = array_length.generation;
-    if array_length.typed_value.get("value_type").and_then(Value::as_str) != Some("unsigned")
-        || array_length.typed_value.get("value").and_then(Value::as_u64) != Some(16)
+    if array_length
+        .typed_value
+        .get("value_type")
+        .and_then(Value::as_str)
+        != Some("unsigned")
+        || array_length
+            .typed_value
+            .get("value")
+            .and_then(Value::as_u64)
+            != Some(16)
     {
         return Err("bacnet_priority_array_length_invalid");
     }
@@ -2832,8 +2904,15 @@ fn reconcile_bacnet_priority_before_write(
     // readback must itself prove the currently-owned slot is NULL before the
     // stale owner can be retired.
     if release.is_none() {
-        let slot_is_null = requested_readback.typed_value.get("value_type").and_then(Value::as_str) == Some("null")
-            && requested_readback.typed_value.get("value").is_some_and(Value::is_null);
+        let slot_is_null = requested_readback
+            .typed_value
+            .get("value_type")
+            .and_then(Value::as_str)
+            == Some("null")
+            && requested_readback
+                .typed_value
+                .get("value")
+                .is_some_and(Value::is_null);
         if !slot_is_null {
             return Err("bacnet_priority_recovery_owner_slot_not_null");
         }
@@ -2842,11 +2921,19 @@ fn reconcile_bacnet_priority_before_write(
         {
             return Err("bacnet_priority_recovery_readback_worker_mismatch");
         }
-        let authority_now_ns = deps.runtime_client.monotonic_now_ms()
+        let authority_now_ns = deps
+            .runtime_client
+            .monotonic_now_ms()
             .map_err(|_| "station_runtime_clock_unavailable")?
             .saturating_mul(1_000_000);
-        let authority = deps.runtime_client
-            .command_authority_snapshot_for_principal(principal_id, point_id, "write", authority_now_ns)
+        let authority = deps
+            .runtime_client
+            .command_authority_snapshot_for_principal(
+                principal_id,
+                point_id,
+                "write",
+                authority_now_ns,
+            )
             .map_err(|_| "station_runtime_command_authority_unavailable")?;
         if let Some(owner) = authority.owner.as_ref().cloned() {
             validate_bacnet_owner_release_snapshot(
@@ -2861,21 +2948,22 @@ fn reconcile_bacnet_priority_before_write(
             )?;
             let readback_command_id = format!(
                 "priority-array-readback-{}-{}",
-                requested_readback.worker_id,
-                requested_readback.sequence,
+                requested_readback.worker_id, requested_readback.sequence,
             );
-            let proof = crate::command_authority::BacnetOwnerReadbackProof::from_verified_worker_readback(
-                point_id.to_owned(),
-                owner.command_id.clone(),
-                readback_command_id.clone(),
-                requested_readback.worker_id.clone(),
-                record.prepared.artifact_generation,
-                active.epoch,
-                transition.requested_priority,
-                true,
-                requested_readback.sequence,
-                requested_readback.observed_at_ns,
-            ).map_err(|_| "bacnet_priority_recovery_readback_proof_invalid")?;
+            let proof =
+                crate::command_authority::BacnetOwnerReadbackProof::from_verified_worker_readback(
+                    point_id.to_owned(),
+                    owner.command_id.clone(),
+                    readback_command_id.clone(),
+                    requested_readback.worker_id.clone(),
+                    record.prepared.artifact_generation,
+                    active.epoch,
+                    transition.requested_priority,
+                    true,
+                    requested_readback.sequence,
+                    requested_readback.observed_at_ns,
+                )
+                .map_err(|_| "bacnet_priority_recovery_readback_proof_invalid")?;
             let expected_owner = owner.clone();
             let expected_proof = proof.clone();
             let audit = deps.audit_chain.clone();
@@ -2972,13 +3060,32 @@ fn reconcile_bacnet_priority_before_write(
         };
         confirm_then_release_bacnet_point_owner(
             "station_runtime_bacnet_priority_recovery_confirmation_failed",
-            || deps.runtime_client.confirm_bacnet_priority_previous_relinquished(release.token).map_err(|_| ()),
-            || { let _ = deps.runtime_client.mark_bacnet_priority_uncertain(release.token); },
-            || release_confirmed_bacnet_point_owner(
-                deps, &relinquish_request_id, principal_id, station_id, point_id,
-                transition.requested_priority, record.prepared.artifact_generation, active.epoch,
-                active.worker_id(), &relinquish_request_id, &recovery_worker_result,
-            ).map_err(|_| ()),
+            || {
+                deps.runtime_client
+                    .confirm_bacnet_priority_previous_relinquished(release.token)
+                    .map_err(|_| ())
+            },
+            || {
+                let _ = deps
+                    .runtime_client
+                    .mark_bacnet_priority_uncertain(release.token);
+            },
+            || {
+                release_confirmed_bacnet_point_owner(
+                    deps,
+                    &relinquish_request_id,
+                    principal_id,
+                    station_id,
+                    point_id,
+                    transition.requested_priority,
+                    record.prepared.artifact_generation,
+                    active.epoch,
+                    active.worker_id(),
+                    &relinquish_request_id,
+                    &recovery_worker_result,
+                )
+                .map_err(|_| ())
+            },
         )?;
     }
     Ok(())
@@ -3015,9 +3122,24 @@ fn run_bacnet_point_write_command(
         .map_err(|_| "operator_session_validation_failed")?
         .ok_or("operator_session_invalid_or_expired")?;
     run_bacnet_point_write_command_for_principal(
-        supervisor, table, deps, request_id, installation_id, project_id, station_id,
-        driver_instance_id, &principal_id, point_id, device_instance, object_type,
-        object_instance, property_id, array_index, priority, value, timeout_ms,
+        supervisor,
+        table,
+        deps,
+        request_id,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        &principal_id,
+        point_id,
+        device_instance,
+        object_type,
+        object_instance,
+        property_id,
+        array_index,
+        priority,
+        value,
+        timeout_ms,
     )
 }
 
@@ -3031,10 +3153,19 @@ fn bacnet_lease_audit_callback(
 ) -> Box<dyn FnOnce(&crate::command_authority::CommandLease) -> Result<(), ()> + Send> {
     let audit = deps.audit_chain.clone();
     Box::new(move |lease| {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| ())?
+            .as_secs();
         let seed = format!("{request_id}:{action}:{}:{actor_id}", lease.lease_id);
         let digest = Sha256::digest(seed.as_bytes());
-        let event_id = format!("bacnet-lease-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let event_id = format!(
+            "bacnet-lease-{}",
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
         let details = serde_json::json!({
             "station_id": station_id, "point_id": point_id, "lease_id": lease.lease_id,
             "expires_at_ns": lease.expires_at_ns, "generation": lease.generation,
@@ -3042,11 +3173,19 @@ fn bacnet_lease_audit_callback(
             "allowed_bacnet_priorities": lease.allowed_bacnet_priorities,
             "point_scope": lease.point_scope,
         });
-        audit.append(AuditEvent {
-            event_id, occurred_at: format!("unix-seconds:{now}"), actor_id,
-            action: action.to_owned(), resource_type: "bacnet_command_lease".to_owned(),
-            resource_id: lease.lease_id.clone(), outcome: "authorized".to_owned(), details,
-        }).map(|_| ()).map_err(|_| ())
+        audit
+            .append(AuditEvent {
+                event_id,
+                occurred_at: format!("unix-seconds:{now}"),
+                actor_id,
+                action: action.to_owned(),
+                resource_type: "bacnet_command_lease".to_owned(),
+                resource_id: lease.lease_id.clone(),
+                outcome: "authorized".to_owned(),
+                details,
+            })
+            .map(|_| ())
+            .map_err(|_| ())
     })
 }
 
@@ -3060,11 +3199,22 @@ fn bacnet_lease_revoke_audit_callback(
 ) -> Box<dyn FnOnce(&str) -> Result<(), ()> + Send> {
     let audit = deps.audit_chain.clone();
     Box::new(move |revoked_id| {
-        if revoked_id != lease_id { return Err(()); }
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
+        if revoked_id != lease_id {
+            return Err(());
+        }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| ())?
+            .as_secs();
         let seed = format!("{request_id}:bacnet_lease_revoke:{revoked_id}:{actor_id}");
         let digest = Sha256::digest(seed.as_bytes());
-        let event_id = format!("bacnet-lease-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let event_id = format!(
+            "bacnet-lease-{}",
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
         audit.append(AuditEvent {
             event_id, occurred_at: format!("unix-seconds:{now}"), actor_id,
             action: "bacnet.lease.revoke".to_owned(),
@@ -3082,21 +3232,28 @@ fn authenticate_bacnet_lease_operator(
     project_id: &str,
     station_id: &str,
 ) -> Result<String, &'static str> {
-    let now_unix = SystemTime::now().duration_since(UNIX_EPOCH)
-        .map_err(|_| "operator_session_clock_unavailable")?.as_secs();
-    let principal_id = deps.operator_identity_store
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "operator_session_clock_unavailable")?
+        .as_secs();
+    let principal_id = deps
+        .operator_identity_store
         .validate_session_read_only(session_token, now_unix)
         .map_err(|_| "operator_session_validation_failed")?
         .ok_or("operator_session_invalid_or_expired")?;
-    let principal = deps.operator_identity_store.principal_for_user(&principal_id)
+    let principal = deps
+        .operator_identity_store
+        .principal_for_user(&principal_id)
         .map_err(|_| "operator_identity_unavailable")?;
-    principal.require_bacnet_lease_authority(installation_id, project_id, station_id)
+    principal
+        .require_bacnet_lease_authority(installation_id, project_id, station_id)
         .map_err(|_| "operator_bacnet_lease_scope_denied")?;
     Ok(principal_id)
 }
 
 fn station_now_ns(deps: &HostControlProvisioningDeps) -> Result<u64, &'static str> {
-    deps.runtime_client.monotonic_now_ms()
+    deps.runtime_client
+        .monotonic_now_ms()
         .map_err(|_| "station_runtime_clock_unavailable")?
         .checked_mul(1_000_000)
         .filter(|value| *value > 0)
@@ -3116,84 +3273,194 @@ fn run_grant_bacnet_command_lease(
     allowed_priorities: Vec<u8>,
     duration_ms: u64,
 ) -> Result<Value, &'static str> {
-    let principal_id = authenticate_bacnet_lease_operator(deps, session_token, installation_id, project_id, station_id)?;
-    let record = table.get(installation_id, project_id, station_id, driver_instance_id)
+    let principal_id = authenticate_bacnet_lease_operator(
+        deps,
+        session_token,
+        installation_id,
+        project_id,
+        station_id,
+    )?;
+    let record = table
+        .get(installation_id, project_id, station_id, driver_instance_id)
         .ok_or("driver_instance_not_registered")?;
-    if record.state != HostInstanceState::Active { return Err("driver_instance_not_active"); }
-    let manifest = record.provisioned_manifest.as_ref().ok_or("driver_instance_manifest_not_provisioned")?;
-    if point_ids.is_empty() || point_ids.iter().any(|id| !manifest.point_ids.iter().any(|candidate| candidate == id)) {
+    if record.state != HostInstanceState::Active {
+        return Err("driver_instance_not_active");
+    }
+    let manifest = record
+        .provisioned_manifest
+        .as_ref()
+        .ok_or("driver_instance_manifest_not_provisioned")?;
+    if point_ids.is_empty()
+        || point_ids
+            .iter()
+            .any(|id| !manifest.point_ids.iter().any(|candidate| candidate == id))
+    {
         return Err("bacnet_lease_point_outside_station_artifact");
     }
     let now_ns = station_now_ns(deps)?;
-    let first_point = point_ids.first().cloned().ok_or("bacnet_lease_point_scope_empty")?;
-    let snapshot = deps.runtime_client.command_authority_snapshot_for_principal(&principal_id, &first_point, "write", now_ns)
+    let first_point = point_ids
+        .first()
+        .cloned()
+        .ok_or("bacnet_lease_point_scope_empty")?;
+    let snapshot = deps
+        .runtime_client
+        .command_authority_snapshot_for_principal(&principal_id, &first_point, "write", now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
-    if snapshot.lease.is_some() { return Err("bacnet_lease_already_active_for_point"); }
-    let expires_at_ns = now_ns.checked_add(duration_ms.saturating_mul(1_000_000))
+    if snapshot.lease.is_some() {
+        return Err("bacnet_lease_already_active_for_point");
+    }
+    let expires_at_ns = now_ns
+        .checked_add(duration_ms.saturating_mul(1_000_000))
         .ok_or("bacnet_lease_expiry_overflow")?;
     let digest = Sha256::digest(request_id.as_bytes());
-    let lease_id = format!("bacnet-lease-{}", digest.iter().take(16).map(|b| format!("{b:02x}")).collect::<String>());
+    let lease_id = format!(
+        "bacnet-lease-{}",
+        digest
+            .iter()
+            .take(16)
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
     let lease = crate::command_authority::CommandLease {
-        lease_id: lease_id.clone(), principal_id: principal_id.clone(), station_id: station_id.to_owned(),
+        lease_id: lease_id.clone(),
+        principal_id: principal_id.clone(),
+        station_id: station_id.to_owned(),
         point_scope: point_ids.into_iter().collect(),
         // A write lease must also authorize relinquishing the exact
         // Priority_Array slot it owns. This does not grant a new write or
         // bypass owner/principal/slot checks in the relinquish path.
-        operations: ["write".to_owned(), "relinquish".to_owned()].into_iter().collect(),
+        operations: ["write".to_owned(), "relinquish".to_owned()]
+            .into_iter()
+            .collect(),
         allowed_bacnet_priorities: allowed_priorities.into_iter().collect(),
-        expires_at_ns, generation: snapshot.generation, fencing_epoch: snapshot.fencing_epoch,
+        expires_at_ns,
+        generation: snapshot.generation,
+        fencing_epoch: snapshot.fencing_epoch,
     };
-    let audit = bacnet_lease_audit_callback(deps, request_id.to_owned(), principal_id, "bacnet.lease.grant", station_id.to_owned(), first_point);
-    deps.runtime_client.grant_command_lease(lease, now_ns, audit)
+    let audit = bacnet_lease_audit_callback(
+        deps,
+        request_id.to_owned(),
+        principal_id,
+        "bacnet.lease.grant",
+        station_id.to_owned(),
+        first_point,
+    );
+    deps.runtime_client
+        .grant_command_lease(lease, now_ns, audit)
         .map_err(|_| "station_command_lease_grant_failed")?;
-    Ok(serde_json::json!({"lease_id":lease_id,"station_id":station_id,"expires_at_ns":expires_at_ns,"generation":snapshot.generation,"fencing_epoch":snapshot.fencing_epoch}))
+    Ok(
+        serde_json::json!({"lease_id":lease_id,"station_id":station_id,"expires_at_ns":expires_at_ns,"generation":snapshot.generation,"fencing_epoch":snapshot.fencing_epoch}),
+    )
 }
 
 fn run_renew_bacnet_command_lease(
-    table: &HostInstanceTable, deps: &HostControlProvisioningDeps, request_id: &str,
-    installation_id: &str, project_id: &str, station_id: &str, driver_instance_id: &str,
-    session_token: &str, lease_id: &str, point_id: &str, duration_ms: u64,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    session_token: &str,
+    lease_id: &str,
+    point_id: &str,
+    duration_ms: u64,
 ) -> Result<Value, &'static str> {
-    let principal_id = authenticate_bacnet_lease_operator(deps, session_token, installation_id, project_id, station_id)?;
-    let record = table.get(installation_id, project_id, station_id, driver_instance_id)
+    let principal_id = authenticate_bacnet_lease_operator(
+        deps,
+        session_token,
+        installation_id,
+        project_id,
+        station_id,
+    )?;
+    let record = table
+        .get(installation_id, project_id, station_id, driver_instance_id)
         .ok_or("driver_instance_not_registered")?;
-    if record.state != HostInstanceState::Active { return Err("driver_instance_not_active"); }
-    let manifest = record.provisioned_manifest.as_ref().ok_or("driver_instance_manifest_not_provisioned")?;
-    if !manifest.point_ids.iter().any(|candidate| candidate == point_id) {
+    if record.state != HostInstanceState::Active {
+        return Err("driver_instance_not_active");
+    }
+    let manifest = record
+        .provisioned_manifest
+        .as_ref()
+        .ok_or("driver_instance_manifest_not_provisioned")?;
+    if !manifest
+        .point_ids
+        .iter()
+        .any(|candidate| candidate == point_id)
+    {
         return Err("bacnet_lease_point_outside_station_artifact");
     }
     let now_ns = station_now_ns(deps)?;
-    let current = deps.runtime_client.station_admin_lease(lease_id, point_id)
+    let current = deps
+        .runtime_client
+        .station_admin_lease(lease_id, point_id)
         .map_err(|_| "station_command_authority_unavailable")?
         .ok_or("bacnet_lease_not_found_or_fenced")?;
-    if current.lease_id != lease_id || current.station_id != station_id
+    if current.lease_id != lease_id
+        || current.station_id != station_id
         || !current.point_scope.contains(point_id)
-    { return Err("bacnet_lease_not_found_or_fenced"); }
+    {
+        return Err("bacnet_lease_not_found_or_fenced");
+    }
     if current.expires_at_ns <= now_ns {
         return Err("bacnet_lease_expired_cannot_renew");
     }
-    let expires_at_ns = now_ns.checked_add(duration_ms.saturating_mul(1_000_000))
-        .filter(|expiry| *expiry > current.expires_at_ns).ok_or("bacnet_lease_expiry_not_increasing")?;
-    let audit = bacnet_lease_audit_callback(deps, request_id.to_owned(), principal_id, "bacnet.lease.renew", station_id.to_owned(), point_id.to_owned());
-    deps.runtime_client.renew_command_lease(lease_id.to_owned(), expires_at_ns, now_ns, audit)
+    let expires_at_ns = now_ns
+        .checked_add(duration_ms.saturating_mul(1_000_000))
+        .filter(|expiry| *expiry > current.expires_at_ns)
+        .ok_or("bacnet_lease_expiry_not_increasing")?;
+    let audit = bacnet_lease_audit_callback(
+        deps,
+        request_id.to_owned(),
+        principal_id,
+        "bacnet.lease.renew",
+        station_id.to_owned(),
+        point_id.to_owned(),
+    );
+    deps.runtime_client
+        .renew_command_lease(lease_id.to_owned(), expires_at_ns, now_ns, audit)
         .map_err(|_| "station_command_lease_renew_failed")?;
     Ok(serde_json::json!({"lease_id":lease_id,"expires_at_ns":expires_at_ns}))
 }
 
 fn run_revoke_bacnet_command_lease(
-    deps: &HostControlProvisioningDeps, request_id: &str,
-    installation_id: &str, project_id: &str, station_id: &str,
-    session_token: &str, lease_id: &str, point_id: &str,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    session_token: &str,
+    lease_id: &str,
+    point_id: &str,
 ) -> Result<Value, &'static str> {
-    let principal_id = authenticate_bacnet_lease_operator(deps, session_token, installation_id, project_id, station_id)?;
-    let current = deps.runtime_client.station_admin_lease(lease_id, point_id)
+    let principal_id = authenticate_bacnet_lease_operator(
+        deps,
+        session_token,
+        installation_id,
+        project_id,
+        station_id,
+    )?;
+    let current = deps
+        .runtime_client
+        .station_admin_lease(lease_id, point_id)
         .map_err(|_| "station_command_authority_unavailable")?
         .ok_or("bacnet_lease_not_found_or_fenced")?;
-    if current.lease_id != lease_id || current.station_id != station_id
+    if current.lease_id != lease_id
+        || current.station_id != station_id
         || !current.point_scope.contains(point_id)
-    { return Err("bacnet_lease_not_found_or_fenced"); }
-    let audit = bacnet_lease_revoke_audit_callback(deps, request_id.to_owned(), principal_id, station_id.to_owned(), lease_id.to_owned(), point_id.to_owned());
-    deps.runtime_client.revoke_command_lease(lease_id.to_owned(), audit)
+    {
+        return Err("bacnet_lease_not_found_or_fenced");
+    }
+    let audit = bacnet_lease_revoke_audit_callback(
+        deps,
+        request_id.to_owned(),
+        principal_id,
+        station_id.to_owned(),
+        lease_id.to_owned(),
+        point_id.to_owned(),
+    );
+    deps.runtime_client
+        .revoke_command_lease(lease_id.to_owned(), audit)
         .map_err(|_| "station_command_lease_revoke_failed")?;
     Ok(serde_json::json!({"lease_id":lease_id,"revoked":true}))
 }
@@ -3328,13 +3595,32 @@ pub(crate) fn run_bacnet_point_write_command_for_principal(
 
         confirm_then_release_bacnet_point_owner(
             "station_runtime_bacnet_priority_relinquish_confirmation_failed",
-            || deps.runtime_client.confirm_bacnet_priority_previous_relinquished(transition.token).map_err(|_| ()),
-            || { let _ = deps.runtime_client.mark_bacnet_priority_uncertain(transition.token); },
-            || release_confirmed_bacnet_point_owner(
-                deps, &relinquish_request_id, &principal_id, station_id, point_id,
-                transition.requested_priority, record.prepared.artifact_generation, active.epoch,
-                active.worker_id(), &relinquish_request_id, &relinquish_result,
-            ).map_err(|_| ()),
+            || {
+                deps.runtime_client
+                    .confirm_bacnet_priority_previous_relinquished(transition.token)
+                    .map_err(|_| ())
+            },
+            || {
+                let _ = deps
+                    .runtime_client
+                    .mark_bacnet_priority_uncertain(transition.token);
+            },
+            || {
+                release_confirmed_bacnet_point_owner(
+                    deps,
+                    &relinquish_request_id,
+                    &principal_id,
+                    station_id,
+                    point_id,
+                    transition.requested_priority,
+                    record.prepared.artifact_generation,
+                    active.epoch,
+                    active.worker_id(),
+                    &relinquish_request_id,
+                    &relinquish_result,
+                )
+                .map_err(|_| ())
+            },
         )?;
         if let Some(object) = result.as_object_mut() {
             object.insert(
@@ -3396,7 +3682,9 @@ fn validate_bacnet_owner_release_snapshot(
     fencing_epoch: u64,
     now_ns: u64,
 ) -> Result<(), &'static str> {
-    let owner = authority.owner.as_ref()
+    let owner = authority
+        .owner
+        .as_ref()
         .ok_or("station_command_authority_owner_missing_after_relinquish")?;
     if let Some(lease) = authority.lease.as_ref() {
         if lease.principal_id != principal_id
@@ -3441,17 +3729,28 @@ fn release_confirmed_bacnet_point_owner(
     readback_command_id: &str,
     worker_result: &Value,
 ) -> Result<(), &'static str> {
-    let now_ns = deps.runtime_client.monotonic_now_ms()
+    let now_ns = deps
+        .runtime_client
+        .monotonic_now_ms()
         .map_err(|_| "station_runtime_clock_unavailable")?
         .saturating_mul(1_000_000);
-    let authority = deps.runtime_client
+    let authority = deps
+        .runtime_client
         .command_authority_snapshot_for_principal(principal_id, point_id, "write", now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
     validate_bacnet_owner_release_snapshot(
-        &authority, principal_id, station_id, point_id,
-        expected_priority, generation, fencing_epoch, now_ns,
+        &authority,
+        principal_id,
+        station_id,
+        point_id,
+        expected_priority,
+        generation,
+        fencing_epoch,
+        now_ns,
     )?;
-    let owner = authority.owner.ok_or("station_command_authority_owner_missing_after_relinquish")?;
+    let owner = authority
+        .owner
+        .ok_or("station_command_authority_owner_missing_after_relinquish")?;
 
     // The Worker response is already authenticated by Supervisor and validated
     // by run_bacnet_point_worker_write_command. Re-check the exact NULL slot and
@@ -3459,24 +3758,34 @@ fn release_confirmed_bacnet_point_owner(
     if worker_result.get("worker_id").and_then(Value::as_str) != Some(expected_worker_id) {
         return Err("bacnet_owner_readback_worker_mismatch");
     }
-    let payload = worker_result.get("result").ok_or("bacnet_owner_readback_payload_missing")?;
+    let payload = worker_result
+        .get("result")
+        .ok_or("bacnet_owner_readback_payload_missing")?;
     if payload.get("command_id").and_then(Value::as_str) != Some(readback_command_id)
         || payload.get("acknowledged").and_then(Value::as_bool) != Some(true)
     {
         return Err("bacnet_owner_readback_command_mismatch");
     }
-    let reservation_sequence = payload.get("reservation_sequence").and_then(Value::as_u64)
+    let reservation_sequence = payload
+        .get("reservation_sequence")
+        .and_then(Value::as_u64)
         .filter(|sequence| *sequence > 0)
         .ok_or("bacnet_owner_readback_reservation_sequence_missing")?;
-    let readback_sequence = payload.get("readback_sequence").and_then(Value::as_u64)
+    let readback_sequence = payload
+        .get("readback_sequence")
+        .and_then(Value::as_u64)
         .filter(|sequence| *sequence > 0)
         .ok_or("bacnet_owner_readback_sequence_missing")?;
     // This timestamp belongs to the Worker monotonic clock. Do not compare
     // it with Host Instant: Windows and Unix monotonic epochs are not portable.
-    let observed_at_ns = payload.get("readback_observed_at_ns").and_then(Value::as_u64)
+    let observed_at_ns = payload
+        .get("readback_observed_at_ns")
+        .and_then(Value::as_u64)
         .filter(|observed| *observed > 0)
         .ok_or("bacnet_owner_readback_timestamp_invalid")?;
-    let slot = payload.get("priority_slot").ok_or("bacnet_owner_readback_slot_missing")?;
+    let slot = payload
+        .get("priority_slot")
+        .ok_or("bacnet_owner_readback_slot_missing")?;
     if reservation_sequence == 0
         || readback_sequence == 0
         || slot.get("value_type").and_then(Value::as_str) != Some("null")
@@ -3496,7 +3805,8 @@ fn release_confirmed_bacnet_point_owner(
         true,
         readback_sequence,
         observed_at_ns,
-    ).map_err(|_| "bacnet_owner_readback_proof_invalid")?;
+    )
+    .map_err(|_| "bacnet_owner_readback_proof_invalid")?;
 
     let expected_owner = owner.clone();
     let expected_proof = proof.clone();
@@ -3507,41 +3817,57 @@ fn release_confirmed_bacnet_point_owner(
     let point_id = point_id.to_owned();
     let audit_readback_command_id = readback_command_id.to_owned();
     let audit_worker_id = expected_worker_id.to_owned();
-    deps.runtime_client.release_command_owner_after_readback(
-        proof,
-        Box::new(move |released, proof| {
-            if released != &expected_owner || proof != &expected_proof { return Err(()); }
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
-            let seed = format!(
-                "{request_id}:bacnet_point_owner_release_after_relinquish:{}:{}:{actor_id}",
-                released.command_id, readback_sequence
-            );
-            let digest = Sha256::digest(seed.as_bytes());
-            let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
-            audit.append(AuditEvent {
-                event_id,
-                occurred_at: format!("unix-seconds:{now}"),
-                actor_id,
-                action: "bacnet.point_owner.release_after_relinquish".to_owned(),
-                resource_type: "bacnet_point_command_owner".to_owned(),
-                resource_id: released.command_id.clone(),
-                outcome: "completed".to_owned(),
-                details: serde_json::json!({
-                    "station_id": station_id,
-                    "point_id": point_id,
-                    "lease_id": released.lease_id,
-                    "priority": released.priority,
-                    "generation": released.generation,
-                    "fencing_epoch": released.fencing_epoch,
-                    "readback_command_id": audit_readback_command_id,
-                    "readback_sequence": readback_sequence,
-                    "readback_observed_at_ns": observed_at_ns,
-                    "worker_id": audit_worker_id,
-                    "slot_is_null": true,
-                }),
-            }).map(|_| ()).map_err(|_| ())
-        }),
-    ).map_err(|_| "station_command_authority_owner_readback_release_failed")
+    deps.runtime_client
+        .release_command_owner_after_readback(
+            proof,
+            Box::new(move |released, proof| {
+                if released != &expected_owner || proof != &expected_proof {
+                    return Err(());
+                }
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_err(|_| ())?
+                    .as_secs();
+                let seed = format!(
+                    "{request_id}:bacnet_point_owner_release_after_relinquish:{}:{}:{actor_id}",
+                    released.command_id, readback_sequence
+                );
+                let digest = Sha256::digest(seed.as_bytes());
+                let event_id = format!(
+                    "bacnet-owner-{}",
+                    digest
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>()
+                );
+                audit
+                    .append(AuditEvent {
+                        event_id,
+                        occurred_at: format!("unix-seconds:{now}"),
+                        actor_id,
+                        action: "bacnet.point_owner.release_after_relinquish".to_owned(),
+                        resource_type: "bacnet_point_command_owner".to_owned(),
+                        resource_id: released.command_id.clone(),
+                        outcome: "completed".to_owned(),
+                        details: serde_json::json!({
+                            "station_id": station_id,
+                            "point_id": point_id,
+                            "lease_id": released.lease_id,
+                            "priority": released.priority,
+                            "generation": released.generation,
+                            "fencing_epoch": released.fencing_epoch,
+                            "readback_command_id": audit_readback_command_id,
+                            "readback_sequence": readback_sequence,
+                            "readback_observed_at_ns": observed_at_ns,
+                            "worker_id": audit_worker_id,
+                            "slot_is_null": true,
+                        }),
+                    })
+                    .map(|_| ())
+                    .map_err(|_| ())
+            }),
+        )
+        .map_err(|_| "station_command_authority_owner_readback_release_failed")
 }
 
 fn bacnet_priority_write_value(
@@ -3707,8 +4033,13 @@ fn run_bacnet_point_write_command_once(
     // from an injectable admission plugin. The caller is already authenticated
     // as an operator at this Host boundary; this route therefore has Operator
     // command priority. Worker provisioning approval never grants point access.
-    let operation = if matches!(admission_value, CommandValue::Null) { "relinquish" } else { "write" };
-    let authority = deps.runtime_client
+    let operation = if matches!(admission_value, CommandValue::Null) {
+        "relinquish"
+    } else {
+        "write"
+    };
+    let authority = deps
+        .runtime_client
         .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
     if authority.generation != record.prepared.artifact_generation
@@ -3716,25 +4047,31 @@ fn run_bacnet_point_write_command_once(
     {
         return Err("station_command_authority_fenced");
     }
-    let durable_lease = authority.lease
+    let durable_lease = authority
+        .lease
         .ok_or("station_command_lease_missing_or_expired")?;
     let admission_lease = crate::command_admission::AccessLease {
         lease_id: durable_lease.lease_id,
         principal_id: durable_lease.principal_id,
         station_id: durable_lease.station_id,
         point_scope: durable_lease.point_scope,
-        operations: durable_lease.operations.iter().filter_map(|operation| match operation.as_str() {
-            "write" => Some(crate::command_admission::CommandOperation::Write),
-            "relinquish" => Some(crate::command_admission::CommandOperation::Relinquish),
-            _ => None,
-        }).collect(),
+        operations: durable_lease
+            .operations
+            .iter()
+            .filter_map(|operation| match operation.as_str() {
+                "write" => Some(crate::command_admission::CommandOperation::Write),
+                "relinquish" => Some(crate::command_admission::CommandOperation::Relinquish),
+                _ => None,
+            })
+            .collect(),
         allowed_bacnet_priorities: durable_lease.allowed_bacnet_priorities,
         expires_at_ns: durable_lease.expires_at_ns,
         revoked: false,
     };
     // ARB comes from the Station source registry plus the durable owner WAL
     // in one Station-owner turn. A missing/incomplete source registry denies.
-    let arbitration = deps.runtime_client
+    let arbitration = deps
+        .runtime_client
         .station_command_arbitration_snapshot(point_id, operation, now_ns)
         .map_err(|_| "station_command_arbitration_unavailable")?;
     if arbitration.active_generation != authority.generation
@@ -3742,7 +4079,8 @@ fn run_bacnet_point_write_command_once(
     {
         return Err("station_command_arbitration_fenced");
     }
-    let station_owned_point = deps.runtime_client
+    let station_owned_point = deps
+        .runtime_client
         .bacnet_point_command_snapshot(
             point_id,
             now_ns,
@@ -3776,7 +4114,8 @@ fn run_bacnet_point_write_command_once(
     // Re-read the principal/point grant after obtaining the Station Point
     // snapshot. The WAL owner and lease must still match the first admission
     // evidence; a concurrent grant, revoke or owner transition invalidates it.
-    let authority_before = deps.runtime_client
+    let authority_before = deps
+        .runtime_client
         .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
     let priority_slot = u8::try_from(priority).map_err(|_| "bacnet_write_priority_invalid")?;
@@ -3796,17 +4135,16 @@ fn run_bacnet_point_write_command_once(
                 && durable.command_id == arbitrated.command_id
                 && durable.principal_id == arbitrated.principal_id
                 && durable.command_priority == arbitrated.priority
-                && (
-                    (durable.generation == record.prepared.artifact_generation
-                        && durable.fencing_epoch == active.epoch)
+                && ((durable.generation == record.prepared.artifact_generation
+                    && durable.fencing_epoch == active.epoch)
                     || (is_relinquish
                         && durable.generation <= record.prepared.artifact_generation
-                        && durable.fencing_epoch < active.epoch)
-                ) => {}
+                        && durable.fencing_epoch < active.epoch)) => {}
         _ => return Err("station_command_authority_arbitration_mismatch"),
     }
     let durable_owner = if is_relinquish {
-        let existing = previous_owner.clone()
+        let existing = previous_owner
+            .clone()
             .ok_or("station_command_authority_relinquish_owner_missing")?;
         if existing.principal_id != principal_id || existing.priority != priority_slot {
             return Err("station_command_authority_relinquish_owner_mismatch");
@@ -3825,10 +4163,14 @@ fn run_bacnet_point_write_command_once(
             operation: operation.to_owned(),
         }
     };
-    let authority = deps.runtime_client
+    let authority = deps
+        .runtime_client
         .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
         .map_err(|_| "station_command_authority_unavailable")?;
-    let durable_lease = authority.lease.as_ref().ok_or("station_command_lease_missing_or_expired")?;
+    let durable_lease = authority
+        .lease
+        .as_ref()
+        .ok_or("station_command_lease_missing_or_expired")?;
     if authority.generation != record.prepared.artifact_generation
         || authority.fencing_epoch != active.epoch
         || durable_lease.lease_id != admission.lease.lease_id
@@ -3839,7 +4181,10 @@ fn run_bacnet_point_write_command_once(
         || durable_lease.expires_at_ns <= now_ns
         || !durable_lease.point_scope.contains(point_id)
         || !durable_lease.operations.contains(operation)
-        || (operation == "write" && !durable_lease.allowed_bacnet_priorities.contains(&priority_slot))
+        || (operation == "write"
+            && !durable_lease
+                .allowed_bacnet_priorities
+                .contains(&priority_slot))
     {
         return Err("station_command_authority_lease_mismatch");
     }
@@ -3978,7 +4323,9 @@ fn run_bacnet_point_write_command_once(
     // with one atomic WAL transfer; never emulate rollback as release + acquire.
     let previous_owner_for_rollback = previous_owner.clone();
     let rollback_owner_before_dispatch = || -> Result<(), &'static str> {
-        if is_relinquish { return Ok(()); }
+        if is_relinquish {
+            return Ok(());
+        }
         let audit = deps.audit_chain.clone();
         let audit_request_id = request_id.to_owned();
         let audit_actor_id = principal_id.to_owned();
@@ -3987,35 +4334,54 @@ fn run_bacnet_point_write_command_once(
         if let Some(previous) = previous_owner_for_rollback.clone() {
             let expected_new = durable_owner.clone();
             let expected_previous = previous.clone();
-            deps.runtime_client.transfer_command_owner(
-                expected_new,
-                previous,
-                now_ns,
-                Box::new(move |old, restored| {
-                    if old != &expected_new || restored != &expected_previous { return Err(()); }
-                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
-                    let seed = format!("{audit_request_id}:bacnet_point_owner_rollback:{}:{}:{audit_actor_id}", old.command_id, restored.command_id);
-                    let digest = Sha256::digest(seed.as_bytes());
-                    let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
-                    audit.append(AuditEvent {
-                        event_id,
-                        occurred_at: format!("unix-seconds:{now}"),
-                        actor_id: audit_actor_id,
-                        action: "bacnet.point_owner.rollback_before_dispatch".to_owned(),
-                        resource_type: "bacnet_point_command_owner".to_owned(),
-                        resource_id: restored.command_id.clone(),
-                        outcome: "restored_previous_owner".to_owned(),
-                        details: serde_json::json!({
-                            "station_id": audit_station_id,
-                            "point_id": audit_point_id,
-                            "rejected_command_id": old.command_id,
-                            "restored_command_id": restored.command_id,
-                            "generation": restored.generation,
-                            "fencing_epoch": restored.fencing_epoch,
-                        }),
-                    }).map(|_| ()).map_err(|_| ())
-                }),
-            ).map_err(|_| "station_command_authority_owner_rollback_failed")
+            deps.runtime_client
+                .transfer_command_owner(
+                    expected_new,
+                    previous,
+                    now_ns,
+                    Box::new(move |old, restored| {
+                        if old != &expected_new || restored != &expected_previous {
+                            return Err(());
+                        }
+                        let now = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_err(|_| ())?
+                            .as_secs();
+                        let seed = format!(
+                            "{audit_request_id}:bacnet_point_owner_rollback:{}:{}:{audit_actor_id}",
+                            old.command_id, restored.command_id
+                        );
+                        let digest = Sha256::digest(seed.as_bytes());
+                        let event_id = format!(
+                            "bacnet-owner-{}",
+                            digest
+                                .iter()
+                                .map(|b| format!("{b:02x}"))
+                                .collect::<String>()
+                        );
+                        audit
+                            .append(AuditEvent {
+                                event_id,
+                                occurred_at: format!("unix-seconds:{now}"),
+                                actor_id: audit_actor_id,
+                                action: "bacnet.point_owner.rollback_before_dispatch".to_owned(),
+                                resource_type: "bacnet_point_command_owner".to_owned(),
+                                resource_id: restored.command_id.clone(),
+                                outcome: "restored_previous_owner".to_owned(),
+                                details: serde_json::json!({
+                                    "station_id": audit_station_id,
+                                    "point_id": audit_point_id,
+                                    "rejected_command_id": old.command_id,
+                                    "restored_command_id": restored.command_id,
+                                    "generation": restored.generation,
+                                    "fencing_epoch": restored.fencing_epoch,
+                                }),
+                            })
+                            .map(|_| ())
+                            .map_err(|_| ())
+                    }),
+                )
+                .map_err(|_| "station_command_authority_owner_rollback_failed")
         } else {
             let expected_owner = durable_owner.clone();
             let proof = crate::command_authority::PreDispatchOwnerReleaseProof::from_host_pre_dispatch_abort(
@@ -4071,37 +4437,56 @@ fn run_bacnet_point_write_command_once(
         if let Some(previous) = authority.owner.clone() {
             let expected_previous = previous.clone();
             let expected_owner = durable_owner.clone();
-            deps.runtime_client.transfer_command_owner(
-                previous,
-                durable_owner.clone(),
-                now_ns,
-                Box::new(move |old, new| {
-                    if old != &expected_previous || new != &expected_owner { return Err(()); }
-                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| ())?.as_secs();
-                    let seed = format!("{audit_request_id}:bacnet_point_owner_transfer:{}:{}:{audit_actor_id}", old.command_id, new.command_id);
-                    let digest = Sha256::digest(seed.as_bytes());
-                    let event_id = format!("bacnet-owner-{}", digest.iter().map(|b| format!("{b:02x}")).collect::<String>());
-                    audit.append(AuditEvent {
-                        event_id,
-                        occurred_at: format!("unix-seconds:{now}"),
-                        actor_id: audit_actor_id,
-                        action: "bacnet.point_owner.transfer".to_owned(),
-                        resource_type: "bacnet_point_command_owner".to_owned(),
-                        resource_id: new.command_id.clone(),
-                        outcome: "authorized".to_owned(),
-                        details: serde_json::json!({
-                            "station_id": audit_station_id,
-                            "point_id": audit_point_id,
-                            "previous_command_id": old.command_id,
-                            "previous_principal_id": old.principal_id,
-                            "lease_id": new.lease_id,
-                            "priority": new.priority,
-                            "generation": new.generation,
-                            "fencing_epoch": new.fencing_epoch,
-                        }),
-                    }).map(|_| ()).map_err(|_| ())
-                }),
-            ).map_err(|_| "station_command_authority_owner_transfer_failed")?;
+            deps.runtime_client
+                .transfer_command_owner(
+                    previous,
+                    durable_owner.clone(),
+                    now_ns,
+                    Box::new(move |old, new| {
+                        if old != &expected_previous || new != &expected_owner {
+                            return Err(());
+                        }
+                        let now = SystemTime::now()
+                            .duration_since(UNIX_EPOCH)
+                            .map_err(|_| ())?
+                            .as_secs();
+                        let seed = format!(
+                            "{audit_request_id}:bacnet_point_owner_transfer:{}:{}:{audit_actor_id}",
+                            old.command_id, new.command_id
+                        );
+                        let digest = Sha256::digest(seed.as_bytes());
+                        let event_id = format!(
+                            "bacnet-owner-{}",
+                            digest
+                                .iter()
+                                .map(|b| format!("{b:02x}"))
+                                .collect::<String>()
+                        );
+                        audit
+                            .append(AuditEvent {
+                                event_id,
+                                occurred_at: format!("unix-seconds:{now}"),
+                                actor_id: audit_actor_id,
+                                action: "bacnet.point_owner.transfer".to_owned(),
+                                resource_type: "bacnet_point_command_owner".to_owned(),
+                                resource_id: new.command_id.clone(),
+                                outcome: "authorized".to_owned(),
+                                details: serde_json::json!({
+                                    "station_id": audit_station_id,
+                                    "point_id": audit_point_id,
+                                    "previous_command_id": old.command_id,
+                                    "previous_principal_id": old.principal_id,
+                                    "lease_id": new.lease_id,
+                                    "priority": new.priority,
+                                    "generation": new.generation,
+                                    "fencing_epoch": new.fencing_epoch,
+                                }),
+                            })
+                            .map(|_| ())
+                            .map_err(|_| ())
+                    }),
+                )
+                .map_err(|_| "station_command_authority_owner_transfer_failed")?;
         } else {
             let audit_owner = durable_owner.clone();
             deps.runtime_client.acquire_command_owner(
@@ -4135,8 +4520,10 @@ fn run_bacnet_point_write_command_once(
             ).map_err(|_| "station_command_authority_owner_acquire_failed")?;
         }
     }
-    let authority_after_acquire = match deps.runtime_client
-        .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns) {
+    let authority_after_acquire = match deps
+        .runtime_client
+        .command_authority_snapshot_for_principal(principal_id, point_id, operation, now_ns)
+    {
         Ok(snapshot) => snapshot,
         Err(_) => {
             rollback_owner_before_dispatch()?;
@@ -4184,9 +4571,14 @@ fn run_bacnet_point_write_command_once(
                 // returning an error. Release only when Station confirms that
                 // no transition exists for this point; inspection failure or
                 // any pending transition keeps the owner fail-closed.
-                match deps.runtime_client.pending_bacnet_priority_transition(point_id) {
+                match deps
+                    .runtime_client
+                    .pending_bacnet_priority_transition(point_id)
+                {
                     Ok(Some(pending)) if pending.command_id == request_id => {
-                        let _ = deps.runtime_client.mark_bacnet_priority_uncertain(pending.token);
+                        let _ = deps
+                            .runtime_client
+                            .mark_bacnet_priority_uncertain(pending.token);
                     }
                     Ok(None) => rollback_owner_before_dispatch()?,
                     Ok(Some(_)) | Err(_) => {}
@@ -4378,7 +4770,9 @@ fn run_bacnet_point_worker_write_command(
     let readback = payload.get("readback");
     let priority_slot = payload.get("priority_slot");
     let readback_sequence = payload.get("readback_sequence").and_then(Value::as_u64);
-    let readback_observed_at_ns = payload.get("readback_observed_at_ns").and_then(Value::as_u64);
+    let readback_observed_at_ns = payload
+        .get("readback_observed_at_ns")
+        .and_then(Value::as_u64);
     let requested_value = worker_payload
         .get("value")
         .and_then(|value| value.get("value"));
@@ -4441,15 +4835,22 @@ fn run_bacnet_poll_batch(
     max_apdu: u32,
 ) -> Result<Value, &'static str> {
     run_bacnet_point_worker_command(
-        supervisor, table, installation_id, project_id, station_id,
-        driver_instance_id, "poll_batch", "poll_batch_result",
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        "poll_batch",
+        "poll_batch_result",
         serde_json::json!({
             "device_instance": device_instance,
             "use_rpm": use_rpm,
             "max_apdu": max_apdu,
             "items": items.clone(),
             "timeout_ms": 10_000
-        }), None,
+        }),
+        None,
     )
 }
 
@@ -4493,25 +4894,38 @@ pub(crate) fn dispatch_bacnet_poll_list(
     let capability =
         runtime.bacnet_rpm_capability(list.network_number, list.device_instance, 1_476)?;
     let first = run_bacnet_poll_batch(
-        supervisor, table, &installation_id, &project_id, &station_id,
+        supervisor,
+        table,
+        &installation_id,
+        &project_id,
+        &station_id,
         &driver_instance_id,
         list.device_instance,
         &items,
         capability.enabled,
         capability.max_apdu,
     )?;
-    let remote_max_apdu = first.get("remote_max_apdu")
-        .or_else(|| first.get("batch_error").and_then(|error| error.get("remote_max_apdu")))
+    let remote_max_apdu = first
+        .get("remote_max_apdu")
+        .or_else(|| {
+            first
+                .get("batch_error")
+                .and_then(|error| error.get("remote_max_apdu"))
+        })
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok());
     if let Some(remote_max_apdu) = remote_max_apdu {
         runtime.update_bacnet_rpm_remote_max_apdu(
-            list.network_number, list.device_instance, remote_max_apdu,
+            list.network_number,
+            list.device_instance,
+            remote_max_apdu,
         )?;
     }
     let result = if capability.enabled && bacnet_rpm_unrecognized_service(&first) {
         runtime.record_bacnet_rpm_reject(
-            list.network_number, list.device_instance, NiagaraRpmReject::UnrecognizedService,
+            list.network_number,
+            list.device_instance,
+            NiagaraRpmReject::UnrecognizedService,
         )?;
         run_bacnet_poll_batch(
             supervisor,
@@ -4538,7 +4952,9 @@ pub(crate) fn dispatch_bacnet_poll_list(
         // Keep the downgrade per Device in Station and retry smaller lists;
         // never discard the original scheduler obligation on a partial failure.
         let recovery = runtime.record_bacnet_rpm_reject(
-            list.network_number, list.device_instance, NiagaraRpmReject::BufferOverflow,
+            list.network_number,
+            list.device_instance,
+            NiagaraRpmReject::BufferOverflow,
         )?;
         if recovery == NiagaraRpmRecovery::UseReadPropertyFallback {
             run_bacnet_poll_batch(
@@ -4553,9 +4969,7 @@ pub(crate) fn dispatch_bacnet_poll_list(
                 false,
                 capability.max_apdu,
             )?
-        } else if let Some((left, right)) =
-            niagara_split_failed_poll_list(list, 1, 0)
-        {
+        } else if let Some((left, right)) = niagara_split_failed_poll_list(list, 1, 0) {
             let left_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &left)?;
             let right_result = dispatch_bacnet_poll_list(supervisor, table, runtime, &right)?;
             let mut rows = Vec::new();
@@ -5361,21 +5775,60 @@ fn run_bacnet_point_worker_command(
             let results = payload.get("results").and_then(Value::as_array);
             let truncated = payload.get("truncated").and_then(Value::as_bool);
             let response_window_ms = payload.get("response_window_ms").and_then(Value::as_u64);
-            let valid_rows = results.is_some_and(|rows| rows.len() <= 128 && rows.iter().all(|row| {
-                row.get("device_instance").and_then(Value::as_u64).is_some_and(|v| v <= 4_194_302)
-                    && row.get("object_type").and_then(Value::as_u64).is_some_and(|v| v <= 1023)
-                    && row.get("object_instance").and_then(Value::as_u64).is_some_and(|v| v <= 4_194_302)
-                    && row.get("object_name").and_then(Value::as_str).is_some_and(|v| !v.is_empty() && v.len() <= 255)
-                    && row.get("source_network").and_then(Value::as_u64).is_some_and(|v| v <= u16::MAX as u64)
-                    && row.get("source_mac_length").and_then(Value::as_u64).is_some_and(|v| v <= 7)
-                    && row.get("source_mac_hex").and_then(Value::as_str).is_some_and(|v|
-                        v.len() <= 14 && v.len() % 2 == 0 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-                    && row.get("source_address_hex").and_then(Value::as_str).is_some_and(|v|
-                        v.len() <= 14 && v.len() % 2 == 0 && v.bytes().all(|b| b.is_ascii_hexdigit()))
-                    && row.get("source_address").and_then(Value::as_str).is_some_and(|v|
-                        !v.is_empty() && v.len() <= 95 && v.bytes().all(|b| b.is_ascii_graphic()))
-            }));
-            if results.is_none() || truncated.is_none()
+            let valid_rows = results.is_some_and(|rows| {
+                rows.len() <= 128
+                    && rows.iter().all(|row| {
+                        row.get("device_instance")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|v| v <= 4_194_302)
+                            && row
+                                .get("object_type")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|v| v <= 1023)
+                            && row
+                                .get("object_instance")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|v| v <= 4_194_302)
+                            && row
+                                .get("object_name")
+                                .and_then(Value::as_str)
+                                .is_some_and(|v| !v.is_empty() && v.len() <= 255)
+                            && row
+                                .get("source_network")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|v| v <= u16::MAX as u64)
+                            && row
+                                .get("source_mac_length")
+                                .and_then(Value::as_u64)
+                                .is_some_and(|v| v <= 7)
+                            && row
+                                .get("source_mac_hex")
+                                .and_then(Value::as_str)
+                                .is_some_and(|v| {
+                                    v.len() <= 14
+                                        && v.len() % 2 == 0
+                                        && v.bytes().all(|b| b.is_ascii_hexdigit())
+                                })
+                            && row
+                                .get("source_address_hex")
+                                .and_then(Value::as_str)
+                                .is_some_and(|v| {
+                                    v.len() <= 14
+                                        && v.len() % 2 == 0
+                                        && v.bytes().all(|b| b.is_ascii_hexdigit())
+                                })
+                            && row
+                                .get("source_address")
+                                .and_then(Value::as_str)
+                                .is_some_and(|v| {
+                                    !v.is_empty()
+                                        && v.len() <= 95
+                                        && v.bytes().all(|b| b.is_ascii_graphic())
+                                })
+                    })
+            });
+            if results.is_none()
+                || truncated.is_none()
                 || response_window_ms.is_none_or(|v| !(100..=30_000).contains(&v))
                 || !valid_rows
             {
@@ -5546,7 +5999,8 @@ impl HostControlRequest {
 
         let operation = match operation {
             "station_point_snapshot_page"
-                if (version == HOST_CONTROL_VERSION || version == HOST_CONTROL_MUTATION_VERSION)
+                if (version == HOST_CONTROL_VERSION
+                    || version == HOST_CONTROL_MUTATION_VERSION)
                     && payload.len() == 2
                     && payload.contains_key("station_id")
                     && payload.contains_key("point_ids") =>
@@ -5582,7 +6036,10 @@ impl HostControlRequest {
                     }
                     point_ids.push(point_id.to_owned());
                 }
-                HostControlOperation::StationPointSnapshotPage { station_id, point_ids }
+                HostControlOperation::StationPointSnapshotPage {
+                    station_id,
+                    point_ids,
+                }
             }
             "ping" | "list_workers"
                 if payload.is_empty()
@@ -5759,17 +6216,33 @@ impl HostControlRequest {
             "who_has_bacnet_objects"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 5
-                    && ["installation_id", "project_id", "station_id", "driver_instance_id", "probe"]
-                        .iter().all(|key| payload.contains_key(*key)) =>
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "probe",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
             {
                 let identifier = |key: &str| {
-                    payload.get(key).and_then(Value::as_str)
-                        .filter(|value| !value.trim().is_empty() && value.len() <= 128
-                            && value.bytes().all(|byte| byte.is_ascii_graphic()))
-                        .map(str::to_owned).ok_or(HostControlError::InvalidPayload)
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
                 };
-                let probe = payload.get("probe").filter(|value| value.is_object())
-                    .cloned().ok_or(HostControlError::InvalidPayload)?;
+                let probe = payload
+                    .get("probe")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .ok_or(HostControlError::InvalidPayload)?;
                 validate_bacnet_who_has_probe(&probe)?;
                 HostControlOperation::WhoHasBacnetObjects {
                     installation_id: identifier("installation_id")?,
@@ -6226,78 +6699,182 @@ impl HostControlRequest {
             "grant_bacnet_command_lease"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 8
-                    && ["installation_id","project_id","station_id","driver_instance_id","session_token","point_ids","allowed_priorities","duration_ms"]
-                        .iter().all(|key| payload.contains_key(*key)) =>
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "session_token",
+                        "point_ids",
+                        "allowed_priorities",
+                        "duration_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
             {
-                let identifier = |key: &str| payload.get(key).and_then(Value::as_str)
-                    .filter(|value| !value.trim().is_empty() && value.len() <= 128 && value.bytes().all(|b| b.is_ascii_graphic()))
-                    .map(str::to_owned).ok_or(HostControlError::InvalidPayload);
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|b| b.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
                 let session_token = identifier("session_token")?;
-                if session_token.len() != 64 || !session_token.bytes().all(|b| b.is_ascii_hexdigit()) {
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|b| b.is_ascii_hexdigit())
+                {
                     return Err(HostControlError::InvalidPayload);
                 }
-                let point_values = payload.get("point_ids").and_then(Value::as_array)
+                let point_values = payload
+                    .get("point_ids")
+                    .and_then(Value::as_array)
                     .filter(|values| !values.is_empty() && values.len() <= 128)
                     .ok_or(HostControlError::InvalidPayload)?;
                 let mut point_ids = Vec::with_capacity(point_values.len());
                 let mut unique = std::collections::BTreeSet::new();
                 for value in point_values {
-                    let point = value.as_str().filter(|v| !v.trim().is_empty() && v.len() <= 128 && v.bytes().all(|b| b.is_ascii_graphic()))
-                        .ok_or(HostControlError::InvalidPayload)?.to_owned();
-                    if !unique.insert(point.clone()) { return Err(HostControlError::InvalidPayload); }
+                    let point = value
+                        .as_str()
+                        .filter(|v| {
+                            !v.trim().is_empty()
+                                && v.len() <= 128
+                                && v.bytes().all(|b| b.is_ascii_graphic())
+                        })
+                        .ok_or(HostControlError::InvalidPayload)?
+                        .to_owned();
+                    if !unique.insert(point.clone()) {
+                        return Err(HostControlError::InvalidPayload);
+                    }
                     point_ids.push(point);
                 }
-                let priority_values = payload.get("allowed_priorities").and_then(Value::as_array)
+                let priority_values = payload
+                    .get("allowed_priorities")
+                    .and_then(Value::as_array)
                     .filter(|values| !values.is_empty() && values.len() <= 16)
                     .ok_or(HostControlError::InvalidPayload)?;
                 let mut allowed_priorities = Vec::with_capacity(priority_values.len());
                 let mut priority_set = std::collections::BTreeSet::new();
                 for value in priority_values {
-                    let priority = value.as_u64().and_then(|v| u8::try_from(v).ok())
-                        .filter(|v| (1..=16).contains(v)).ok_or(HostControlError::InvalidPayload)?;
-                    if !priority_set.insert(priority) { return Err(HostControlError::InvalidPayload); }
+                    let priority = value
+                        .as_u64()
+                        .and_then(|v| u8::try_from(v).ok())
+                        .filter(|v| (1..=16).contains(v))
+                        .ok_or(HostControlError::InvalidPayload)?;
+                    if !priority_set.insert(priority) {
+                        return Err(HostControlError::InvalidPayload);
+                    }
                     allowed_priorities.push(priority);
                 }
-                let duration_ms = payload.get("duration_ms").and_then(Value::as_u64)
-                    .filter(|v| (1_000..=300_000).contains(v)).ok_or(HostControlError::InvalidPayload)?;
+                let duration_ms = payload
+                    .get("duration_ms")
+                    .and_then(Value::as_u64)
+                    .filter(|v| (1_000..=300_000).contains(v))
+                    .ok_or(HostControlError::InvalidPayload)?;
                 HostControlOperation::GrantBacnetCommandLease {
-                    installation_id: identifier("installation_id")?, project_id: identifier("project_id")?,
-                    station_id: identifier("station_id")?, driver_instance_id: identifier("driver_instance_id")?,
-                    session_token, point_ids, allowed_priorities, duration_ms,
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
+                    point_ids,
+                    allowed_priorities,
+                    duration_ms,
                 }
             }
-            "renew_bacnet_command_lease" if version == HOST_CONTROL_MUTATION_VERSION
-                && payload.len() == 8
-                && ["installation_id","project_id","station_id","driver_instance_id","session_token","lease_id","point_id","duration_ms"]
-                    .iter().all(|key| payload.contains_key(*key)) =>
+            "renew_bacnet_command_lease"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 8
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "session_token",
+                        "lease_id",
+                        "point_id",
+                        "duration_ms",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
             {
-                let identifier = |key: &str| payload.get(key).and_then(Value::as_str)
-                    .filter(|v| !v.trim().is_empty() && v.len() <= 128 && v.bytes().all(|b| b.is_ascii_graphic()))
-                    .map(str::to_owned).ok_or(HostControlError::InvalidPayload);
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|v| {
+                            !v.trim().is_empty()
+                                && v.len() <= 128
+                                && v.bytes().all(|b| b.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
                 let session_token = identifier("session_token")?;
-                if session_token.len() != 64 || !session_token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(HostControlError::InvalidPayload); }
-                let duration_ms = payload.get("duration_ms").and_then(Value::as_u64)
-                    .filter(|v| (1_000..=300_000).contains(v)).ok_or(HostControlError::InvalidPayload)?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let duration_ms = payload
+                    .get("duration_ms")
+                    .and_then(Value::as_u64)
+                    .filter(|v| (1_000..=300_000).contains(v))
+                    .ok_or(HostControlError::InvalidPayload)?;
                 HostControlOperation::RenewBacnetCommandLease {
-                    installation_id: identifier("installation_id")?, project_id: identifier("project_id")?,
-                    station_id: identifier("station_id")?, driver_instance_id: identifier("driver_instance_id")?,
-                    session_token, lease_id: identifier("lease_id")?, point_id: identifier("point_id")?, duration_ms,
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
+                    lease_id: identifier("lease_id")?,
+                    point_id: identifier("point_id")?,
+                    duration_ms,
                 }
             }
-            "revoke_bacnet_command_lease" if version == HOST_CONTROL_MUTATION_VERSION
-                && payload.len() == 6
-                && ["installation_id","project_id","station_id","session_token","lease_id","point_id"]
-                    .iter().all(|key| payload.contains_key(*key)) =>
+            "revoke_bacnet_command_lease"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 6
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "session_token",
+                        "lease_id",
+                        "point_id",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
             {
-                let identifier = |key: &str| payload.get(key).and_then(Value::as_str)
-                    .filter(|v| !v.trim().is_empty() && v.len() <= 128 && v.bytes().all(|b| b.is_ascii_graphic()))
-                    .map(str::to_owned).ok_or(HostControlError::InvalidPayload);
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|v| {
+                            !v.trim().is_empty()
+                                && v.len() <= 128
+                                && v.bytes().all(|b| b.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
                 let session_token = identifier("session_token")?;
-                if session_token.len() != 64 || !session_token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(HostControlError::InvalidPayload); }
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
                 HostControlOperation::RevokeBacnetCommandLease {
-                    installation_id: identifier("installation_id")?, project_id: identifier("project_id")?,
-                    station_id: identifier("station_id")?, session_token,
-                    lease_id: identifier("lease_id")?, point_id: identifier("point_id")?,
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    session_token,
+                    lease_id: identifier("lease_id")?,
+                    point_id: identifier("point_id")?,
                 }
             }
             "write_bacnet_point"
@@ -7726,21 +8303,29 @@ mod tests {
             }
         });
         assert!(matches!(
-            HostControlRequest::parse(&serde_json::to_vec(&valid).unwrap()).unwrap().operation,
+            HostControlRequest::parse(&serde_json::to_vec(&valid).unwrap())
+                .unwrap()
+                .operation,
             HostControlOperation::WhoHasBacnetObjects { .. }
         ));
         let mut both = valid.clone();
         both["payload"]["probe"]["object_name"] = Value::String("AHU".into());
-        assert_eq!(HostControlRequest::parse(&serde_json::to_vec(&both).unwrap()),
-            Err(HostControlError::InvalidPayload));
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&both).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
         let mut too_long = valid.clone();
         too_long["payload"]["probe"]["response_window_ms"] = Value::from(30_001u64);
-        assert_eq!(HostControlRequest::parse(&serde_json::to_vec(&too_long).unwrap()),
-            Err(HostControlError::InvalidPayload));
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&too_long).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
         let mut extra = valid;
         extra["payload"]["probe"]["object_identifier"]["extra"] = Value::Bool(true);
-        assert_eq!(HostControlRequest::parse(&serde_json::to_vec(&extra).unwrap()),
-            Err(HostControlError::InvalidPayload));
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&extra).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
     }
 
     #[test]
@@ -12117,7 +12702,10 @@ mod bacnet_write_readback_tests {
 
 #[cfg(test)]
 mod bacnet_command_lease_request_tests {
-    use super::{HostControlOperation, HostControlRequest, HOST_CONTROL_CONTRACT, HOST_CONTROL_MUTATION_VERSION};
+    use super::{
+        HostControlOperation, HostControlRequest, HOST_CONTROL_CONTRACT,
+        HOST_CONTROL_MUTATION_VERSION,
+    };
     use serde_json::json;
 
     #[test]
@@ -12132,9 +12720,15 @@ mod bacnet_command_lease_request_tests {
             }
         });
         let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
-        assert!(matches!(parsed.operation, HostControlOperation::GrantBacnetCommandLease { duration_ms: 60000, .. }));
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::GrantBacnetCommandLease {
+                duration_ms: 60000,
+                ..
+            }
+        ));
         let mut invalid = request;
-        invalid["payload"]["allowed_priorities"] = json!([0,17]);
+        invalid["payload"]["allowed_priorities"] = json!([0, 17]);
         assert!(HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()).is_err());
     }
 
@@ -12149,7 +12743,10 @@ mod bacnet_command_lease_request_tests {
             }
         });
         let parsed = HostControlRequest::parse(&serde_json::to_vec(&request).unwrap()).unwrap();
-        assert!(matches!(parsed.operation, HostControlOperation::RevokeBacnetCommandLease { .. }));
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::RevokeBacnetCommandLease { .. }
+        ));
     }
 }
 
@@ -12163,27 +12760,45 @@ mod bacnet_owner_release_validation_tests {
 
     fn snapshot() -> CommandAuthoritySnapshot {
         let lease = CommandLease {
-            lease_id: "lease-1".into(), principal_id: "principal-1".into(),
+            lease_id: "lease-1".into(),
+            principal_id: "principal-1".into(),
             station_id: "station-1".into(),
             point_scope: ["point-1".to_owned()].into_iter().collect::<BTreeSet<_>>(),
             operations: ["write".to_owned()].into_iter().collect(),
             allowed_bacnet_priorities: [8].into_iter().collect(),
-            expires_at_ns: 10_000, generation: 7, fencing_epoch: 11,
+            expires_at_ns: 10_000,
+            generation: 7,
+            fencing_epoch: 11,
         };
         let owner = PointCommandOwner {
-            point_id: "point-1".into(), command_id: "command-1".into(),
-            lease_id: lease.lease_id.clone(), principal_id: lease.principal_id.clone(),
-            priority: 8, command_priority: CommandPriority::Operator,
-            generation: 7, fencing_epoch: 11, operation: "write".into(),
+            point_id: "point-1".into(),
+            command_id: "command-1".into(),
+            lease_id: lease.lease_id.clone(),
+            principal_id: lease.principal_id.clone(),
+            priority: 8,
+            command_priority: CommandPriority::Operator,
+            generation: 7,
+            fencing_epoch: 11,
+            operation: "write".into(),
         };
         CommandAuthoritySnapshot {
-            generation: 7, fencing_epoch: 11, lease: Some(lease), owner: Some(owner),
+            generation: 7,
+            fencing_epoch: 11,
+            lease: Some(lease),
+            owner: Some(owner),
         }
     }
 
     fn validate(authority: &CommandAuthoritySnapshot, now_ns: u64) -> Result<(), &'static str> {
         validate_bacnet_owner_release_snapshot(
-            authority, "principal-1", "station-1", "point-1", 8, 7, 11, now_ns,
+            authority,
+            "principal-1",
+            "station-1",
+            "point-1",
+            8,
+            7,
+            11,
+            now_ns,
         )
     }
 
@@ -12195,8 +12810,10 @@ mod bacnet_owner_release_validation_tests {
     #[test]
     fn release_rejects_expired_lease_without_mutating_owner_snapshot() {
         let authority = snapshot();
-        assert_eq!(validate(&authority, 10_000),
-            Err("station_command_authority_owner_mismatch_after_relinquish"));
+        assert_eq!(
+            validate(&authority, 10_000),
+            Err("station_command_authority_owner_mismatch_after_relinquish")
+        );
         assert!(authority.owner.is_some());
     }
 
@@ -12230,9 +12847,17 @@ mod bacnet_owner_release_order_tests {
         let events = RefCell::new(Vec::new());
         let result = confirm_then_release_bacnet_point_owner(
             "confirmation_failed",
-            || { events.borrow_mut().push("station_confirm"); Ok(()) },
-            || { events.borrow_mut().push("mark_uncertain"); },
-            || { events.borrow_mut().push("owner_release"); Ok(()) },
+            || {
+                events.borrow_mut().push("station_confirm");
+                Ok(())
+            },
+            || {
+                events.borrow_mut().push("mark_uncertain");
+            },
+            || {
+                events.borrow_mut().push("owner_release");
+                Ok(())
+            },
         );
         assert_eq!(result, Ok(()));
         assert_eq!(*events.borrow(), vec!["station_confirm", "owner_release"]);
@@ -12243,9 +12868,17 @@ mod bacnet_owner_release_order_tests {
         let events = RefCell::new(Vec::new());
         let result = confirm_then_release_bacnet_point_owner(
             "confirmation_failed",
-            || { events.borrow_mut().push("station_confirm"); Err(()) },
-            || { events.borrow_mut().push("mark_uncertain"); },
-            || { events.borrow_mut().push("owner_release"); Ok(()) },
+            || {
+                events.borrow_mut().push("station_confirm");
+                Err(())
+            },
+            || {
+                events.borrow_mut().push("mark_uncertain");
+            },
+            || {
+                events.borrow_mut().push("owner_release");
+                Ok(())
+            },
         );
         assert_eq!(result, Err("confirmation_failed"));
         assert_eq!(*events.borrow(), vec!["station_confirm", "mark_uncertain"]);
@@ -12256,12 +12889,19 @@ mod bacnet_owner_release_order_tests {
         let events = RefCell::new(Vec::new());
         let result = confirm_then_release_bacnet_point_owner(
             "confirmation_failed",
-            || { events.borrow_mut().push("station_confirm"); Ok(()) },
-            || { events.borrow_mut().push("mark_uncertain"); },
-            || { events.borrow_mut().push("owner_release"); Err(()) },
+            || {
+                events.borrow_mut().push("station_confirm");
+                Ok(())
+            },
+            || {
+                events.borrow_mut().push("mark_uncertain");
+            },
+            || {
+                events.borrow_mut().push("owner_release");
+                Err(())
+            },
         );
         assert_eq!(result, Err("bacnet_confirmed_point_owner_release_failed"));
         assert_eq!(*events.borrow(), vec!["station_confirm", "owner_release"]);
     }
 }
-

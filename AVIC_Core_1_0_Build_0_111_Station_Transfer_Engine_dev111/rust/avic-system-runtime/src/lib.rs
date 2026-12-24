@@ -13,11 +13,11 @@ pub mod command_ledger;
 // Physical BACnet writes enter only through Host Control after durable Station
 // reservation; WorkerSupervisor keeps ordinary protocol commands read-only.
 pub mod bacnet_device_handler_store;
-pub mod bacnet_priority;
 /// Station-scoped BACnet/IP peer grants and service/object authorization.
 pub mod bacnet_peer_registry;
 /// Durable, checksummed Station-owned BACnet peer grants and revocations.
 pub mod bacnet_peer_registry_store;
+pub mod bacnet_priority;
 pub mod bacnet_server_dispatch;
 /// Typed BACnet server APDU request/response RPC envelope and fencing.
 pub mod bacnet_server_rpc;
@@ -58,6 +58,7 @@ pub mod session_handshake;
 pub mod startup_grace;
 pub mod station_artifact_resolver;
 pub mod station_bacnet_file_store;
+pub mod station_command_ownership;
 pub mod station_control_handshake;
 #[cfg(windows)]
 pub mod station_control_named_pipe;
@@ -75,7 +76,6 @@ pub mod station_deployment_identity;
 pub mod station_deployment_journal;
 pub mod station_ingress;
 pub mod station_manifest_set;
-pub mod station_command_ownership;
 pub mod station_runtime;
 pub mod station_runtime_bootstrap;
 pub mod station_runtime_node;

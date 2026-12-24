@@ -226,13 +226,11 @@ impl WorkerSessionGuard {
             self.last_telemetry_payload_hash = if is_telemetry { payload_hash } else { None };
             let is_app_request1 =
                 frame.kind == crate::worker_contract::WorkerFrameKind::AppRequest1;
-            self.last_app_request1_correlation_id =
-                is_app_request1.then_some(frame.correlation_id);
+            self.last_app_request1_correlation_id = is_app_request1.then_some(frame.correlation_id);
             self.last_app_request1_payload_hash = if is_app_request1 { payload_hash } else { None };
             let is_app_request2 =
                 frame.kind == crate::worker_contract::WorkerFrameKind::AppRequest2;
-            self.last_app_request2_correlation_id =
-                is_app_request2.then_some(frame.correlation_id);
+            self.last_app_request2_correlation_id = is_app_request2.then_some(frame.correlation_id);
             self.last_app_request2_payload_hash = if is_app_request2 { payload_hash } else { None };
         }
         Ok(acceptance)
@@ -361,9 +359,19 @@ mod tests {
         request.kind = WorkerFrameKind::AppRequest1;
         request.correlation_id = 9002;
         let payload = br#"{"rpc_id":"one","value":42}"#;
-        assert!(!guard.preview_with_payload(&request, payload).unwrap().duplicate);
+        assert!(
+            !guard
+                .preview_with_payload(&request, payload)
+                .unwrap()
+                .duplicate
+        );
         guard.commit_with_payload(&request, payload).unwrap();
-        assert!(guard.preview_with_payload(&request, payload).unwrap().duplicate);
+        assert!(
+            guard
+                .preview_with_payload(&request, payload)
+                .unwrap()
+                .duplicate
+        );
         assert_eq!(
             guard.preview_with_payload(&request, br#"{"rpc_id":"one","value":43}"#),
             Err(WorkerSessionError::CorrelationIdPayloadMismatch)
@@ -378,9 +386,19 @@ mod tests {
         request.kind = WorkerFrameKind::AppRequest2;
         request.correlation_id = 9003;
         let payload = br#"{"action":"claim","rpc_id":"cov-one"}"#;
-        assert!(!guard.preview_with_payload(&request, payload).unwrap().duplicate);
+        assert!(
+            !guard
+                .preview_with_payload(&request, payload)
+                .unwrap()
+                .duplicate
+        );
         guard.commit_with_payload(&request, payload).unwrap();
-        assert!(guard.preview_with_payload(&request, payload).unwrap().duplicate);
+        assert!(
+            guard
+                .preview_with_payload(&request, payload)
+                .unwrap()
+                .duplicate
+        );
         assert_eq!(
             guard.preview_with_payload(&request, br#"{"action":"complete","rpc_id":"cov-one"}"#),
             Err(WorkerSessionError::CorrelationIdPayloadMismatch)

@@ -365,7 +365,8 @@ pub struct StationRuntime {
     /// Durable command ID/correlation reservations; owned by this Station Runtime.
     command_ledger: Option<CommandLedgerStore>,
     /// Generic Station command arbitration; separate from BACnet Priority_Array ownership.
-    station_command_ownership: Option<crate::station_command_ownership::StationCommandSourceRegistry>,
+    station_command_ownership:
+        Option<crate::station_command_ownership::StationCommandSourceRegistry>,
     /// Station-owned BACnet lastWriteLevel transition state and durable journal.
     bacnet_priority: BacnetPriorityOwnership,
     bacnet_priority_store: Option<BacnetPriorityJournalStore>,
@@ -780,10 +781,7 @@ impl StationRuntime {
         device_instance: u32,
         advertised_max_apdu: u32,
     ) -> Result<NiagaraRpmCapability, StationFbdError> {
-        if device_instance > 4_194_302
-            || advertised_max_apdu < 50
-            || advertised_max_apdu > 65_535
-        {
+        if device_instance > 4_194_302 || advertised_max_apdu < 50 || advertised_max_apdu > 65_535 {
             return Err(StationFbdError::InvalidOutputBinding);
         }
         if self.state != StationRuntimeState::Running {
@@ -832,12 +830,15 @@ impl StationRuntime {
         if self.state != StationRuntimeState::Running {
             return Err(StationFbdError::InvalidRuntimeState(self.state));
         }
-        let capability = self.bacnet_rpm_capabilities
+        let capability = self
+            .bacnet_rpm_capabilities
             .get_mut(&(network_number, device_instance))
             .ok_or(StationFbdError::InvalidOutputBinding)?;
-        Ok(avic_engineering_core::bacnet_manager_contract::niagara_apply_rpm_reject(
-            capability, reject,
-        ))
+        Ok(
+            avic_engineering_core::bacnet_manager_contract::niagara_apply_rpm_reject(
+                capability, reject,
+            ),
+        )
     }
 
     /// Bind one compiled FBD output to one canonical Station Point before start.
@@ -2501,7 +2502,9 @@ impl StationRuntime {
             if current.source_id != source_id || current.quality == PointQuality::CommLost {
                 continue;
             }
-            let sequence = current.sequence.checked_add(1)
+            let sequence = current
+                .sequence
+                .checked_add(1)
                 .ok_or(PointPublishError::PublicationPersistenceFailed)?;
             let lost = PointValue {
                 value: current.value,
@@ -3175,8 +3178,13 @@ impl StationRuntime {
         &mut self,
         fencing_epoch: u64,
     ) -> Result<(), crate::station_command_ownership::StationCommandSourceError> {
-        if !matches!(self.state, StationRuntimeState::Prepared | StationRuntimeState::Running) {
-            return Err(crate::station_command_ownership::StationCommandSourceError::InvalidConfiguration);
+        if !matches!(
+            self.state,
+            StationRuntimeState::Prepared | StationRuntimeState::Running
+        ) {
+            return Err(
+                crate::station_command_ownership::StationCommandSourceError::InvalidConfiguration,
+            );
         }
         if let Some(existing) = self.station_command_ownership.as_ref() {
             return if existing.matches_fence(self.generation, fencing_epoch) {
@@ -3186,7 +3194,10 @@ impl StationRuntime {
             };
         }
         self.station_command_ownership = Some(
-            crate::station_command_ownership::StationCommandSourceRegistry::new(self.generation, fencing_epoch)?
+            crate::station_command_ownership::StationCommandSourceRegistry::new(
+                self.generation,
+                fencing_epoch,
+            )?,
         );
         Ok(())
     }
@@ -3200,7 +3211,9 @@ impl StationRuntime {
     ) -> Result<(), crate::station_command_ownership::StationCommandSourceError> {
         self.station_command_ownership
             .as_mut()
-            .ok_or(crate::station_command_ownership::StationCommandSourceError::InvalidConfiguration)?
+            .ok_or(
+                crate::station_command_ownership::StationCommandSourceError::InvalidConfiguration,
+            )?
             .register_source(source, source_id)
     }
 
@@ -3210,26 +3223,33 @@ impl StationRuntime {
         generation: u64,
         fencing_epoch: u64,
     ) -> bool {
-        self.station_command_ownership.as_ref().is_some_and(|registry| {
-            registry.matches_fence(generation, fencing_epoch)
-                && match operation {
-                    "write" => registry.ready_for_operator_write(),
-                    "relinquish" => registry.has_source(
-                        crate::station_command_ownership::StationCommandSource::Operator
-                    ),
-                    _ => false,
-                }
-        })
+        self.station_command_ownership
+            .as_ref()
+            .is_some_and(|registry| {
+                registry.matches_fence(generation, fencing_epoch)
+                    && match operation {
+                        "write" => registry.ready_for_operator_write(),
+                        "relinquish" => registry.has_source(
+                            crate::station_command_ownership::StationCommandSource::Operator,
+                        ),
+                        _ => false,
+                    }
+            })
     }
 
     pub fn station_command_source_priority(
         &self,
         source: crate::station_command_ownership::StationCommandSource,
         source_id: &str,
-    ) -> Result<crate::command_authority::CommandPriority, crate::station_command_ownership::StationCommandSourceError> {
+    ) -> Result<
+        crate::command_authority::CommandPriority,
+        crate::station_command_ownership::StationCommandSourceError,
+    > {
         self.station_command_ownership
             .as_ref()
-            .ok_or(crate::station_command_ownership::StationCommandSourceError::InvalidConfiguration)?
+            .ok_or(
+                crate::station_command_ownership::StationCommandSourceError::InvalidConfiguration,
+            )?
             .priority_for(source, source_id)
     }
 
@@ -3300,35 +3320,39 @@ mod tests {
     fn station_owned_interlock_requires_good_fresh_current_generation_boolean_inputs() {
         let mut runtime = StationRuntime::new("station-interlocks", 7).unwrap();
         let mut station = canonical_station_model("station-interlocks");
-        station.points.push(avic_engineering_core::station_model::Point {
-            id: "ahu.supply_fan.enable".into(),
-            name: "Supply Fan Enable".into(),
-            revision: 1,
-            value_type: avic_engineering_core::station_model::PointValueType {
-                scalar: avic_engineering_core::station_model::ScalarType::Bool,
-                dimension: avic_engineering_core::station_model::UnitDimension::Dimensionless,
-                unit_code: "none".into(),
-            },
-            direction: avic_engineering_core::station_model::PointDirection::Output,
-            access: avic_engineering_core::station_model::PointAccess::ReadWrite,
-            owner: avic_engineering_core::station_model::PointOwner::Physical {
-                network_id: "network-1".into(),
-                driver_id: "bacnet-driver".into(),
-                device_id: "ahu-1".into(),
-                source_binding: "binary-value:1/present-value".into(),
-            },
-            quality_semantics: avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
-            bacnet_proxy: Some(BacnetProxyExt {
-                device_instance: 1001,
-                object_type: 5,
-                object_instance: 1,
-                property_id: 85,
-                array_index: None,
-                write_priority: 16,
-            }),
-        });
-        station.interlocks.push(
-            avic_engineering_core::station_model::StationInterlock {
+        station
+            .points
+            .push(avic_engineering_core::station_model::Point {
+                id: "ahu.supply_fan.enable".into(),
+                name: "Supply Fan Enable".into(),
+                revision: 1,
+                value_type: avic_engineering_core::station_model::PointValueType {
+                    scalar: avic_engineering_core::station_model::ScalarType::Bool,
+                    dimension: avic_engineering_core::station_model::UnitDimension::Dimensionless,
+                    unit_code: "none".into(),
+                },
+                direction: avic_engineering_core::station_model::PointDirection::Output,
+                access: avic_engineering_core::station_model::PointAccess::ReadWrite,
+                owner: avic_engineering_core::station_model::PointOwner::Physical {
+                    network_id: "network-1".into(),
+                    driver_id: "bacnet-driver".into(),
+                    device_id: "ahu-1".into(),
+                    source_binding: "binary-value:1/present-value".into(),
+                },
+                quality_semantics:
+                    avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
+                bacnet_proxy: Some(BacnetProxyExt {
+                    device_instance: 1001,
+                    object_type: 5,
+                    object_instance: 1,
+                    property_id: 85,
+                    array_index: None,
+                    write_priority: 16,
+                }),
+            });
+        station
+            .interlocks
+            .push(avic_engineering_core::station_model::StationInterlock {
                 id: "supply-fan-safety".into(),
                 target_point_id: "ahu.supply_fan.enable".into(),
                 max_age_ms: 1,
@@ -3342,8 +3366,7 @@ mod tests {
                         expected: true,
                     },
                 ],
-            },
-        );
+            });
         runtime.station_model = Some(station);
         runtime.state = StationRuntimeState::Running;
         let point = |value: bool, quality: PointQuality, generation: u64| PointValue {
@@ -3362,17 +3385,22 @@ mod tests {
             "ahu.supply_fan.enable".into(),
             point(false, PointQuality::Good, 7),
         );
-        runtime.point_receive_monotonic_ns.insert("ahu.supply_fan.enable".into(), 500);
-        runtime.points.insert(
-            "safety.chain_ok".into(),
-            point(true, PointQuality::Good, 7),
-        );
+        runtime
+            .point_receive_monotonic_ns
+            .insert("ahu.supply_fan.enable".into(), 500);
+        runtime
+            .points
+            .insert("safety.chain_ok".into(), point(true, PointQuality::Good, 7));
         runtime.points.insert(
             "smoke.detector_clear".into(),
             point(true, PointQuality::Good, 7),
         );
-        runtime.point_receive_monotonic_ns.insert("safety.chain_ok".into(), 500);
-        runtime.point_receive_monotonic_ns.insert("smoke.detector_clear".into(), 500);
+        runtime
+            .point_receive_monotonic_ns
+            .insert("safety.chain_ok".into(), 500);
+        runtime
+            .point_receive_monotonic_ns
+            .insert("smoke.detector_clear".into(), 500);
 
         assert!(runtime.interlocks_permissive_for_point("ahu.supply_fan.enable", 600));
         let snapshot = runtime
@@ -4112,30 +4140,73 @@ mod tests {
         assert!(first.enabled);
         assert_eq!(first.max_apdu, 1_476);
         assert_eq!(
-            runtime.record_bacnet_rpm_reject(7, 1001, NiagaraRpmReject::UnrecognizedService).unwrap(),
+            runtime
+                .record_bacnet_rpm_reject(7, 1001, NiagaraRpmReject::UnrecognizedService)
+                .unwrap(),
             NiagaraRpmRecovery::UseReadPropertyFallback
         );
-        assert!(!runtime.bacnet_rpm_capability(7, 1001, 1_476).unwrap().enabled);
-        assert!(runtime.bacnet_rpm_capability(7, 1002, 1_476).unwrap().enabled);
-        assert!(runtime.bacnet_rpm_capability(8, 1001, 1_476).unwrap().enabled);
+        assert!(
+            !runtime
+                .bacnet_rpm_capability(7, 1001, 1_476)
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            runtime
+                .bacnet_rpm_capability(7, 1002, 1_476)
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            runtime
+                .bacnet_rpm_capability(8, 1001, 1_476)
+                .unwrap()
+                .enabled
+        );
     }
 
     #[test]
     fn bacnet_rpm_reject_one_reduces_station_device_apdu_by_five_until_fallback() {
         let mut runtime = StationRuntime::new("rpm-apdu-adaptation", 1).unwrap();
         runtime.start().unwrap();
-        assert_eq!(runtime.bacnet_rpm_capability(7, 1001, 1_476).unwrap().max_apdu, 1_476);
-        runtime.update_bacnet_rpm_remote_max_apdu(7, 1001, 480).unwrap();
-        assert_eq!(runtime.bacnet_rpm_capability(7, 1001, 1_476).unwrap().max_apdu, 480);
-        // A later duplicate I-Am cannot raise a ceiling already reduced by a Reject.
-        runtime.update_bacnet_rpm_remote_max_apdu(7, 1001, 1_476).unwrap();
         assert_eq!(
-            runtime.record_bacnet_rpm_reject(7, 1001, NiagaraRpmReject::BufferOverflow).unwrap(),
+            runtime
+                .bacnet_rpm_capability(7, 1001, 1_476)
+                .unwrap()
+                .max_apdu,
+            1_476
+        );
+        runtime
+            .update_bacnet_rpm_remote_max_apdu(7, 1001, 480)
+            .unwrap();
+        assert_eq!(
+            runtime
+                .bacnet_rpm_capability(7, 1001, 1_476)
+                .unwrap()
+                .max_apdu,
+            480
+        );
+        // A later duplicate I-Am cannot raise a ceiling already reduced by a Reject.
+        runtime
+            .update_bacnet_rpm_remote_max_apdu(7, 1001, 1_476)
+            .unwrap();
+        assert_eq!(
+            runtime
+                .record_bacnet_rpm_reject(7, 1001, NiagaraRpmReject::BufferOverflow)
+                .unwrap(),
             NiagaraRpmRecovery::ReduceApduAndRetry
         );
-        assert_eq!(runtime.bacnet_rpm_capability(7, 1001, 1_476).unwrap().max_apdu, 475);
+        assert_eq!(
+            runtime
+                .bacnet_rpm_capability(7, 1001, 1_476)
+                .unwrap()
+                .max_apdu,
+            475
+        );
         for _ in 0..85 {
-            runtime.record_bacnet_rpm_reject(7, 1001, NiagaraRpmReject::BufferOverflow).unwrap();
+            runtime
+                .record_bacnet_rpm_reject(7, 1001, NiagaraRpmReject::BufferOverflow)
+                .unwrap();
         }
         let capability = runtime.bacnet_rpm_capability(7, 1001, 1_476).unwrap();
         assert_eq!(capability.max_apdu, 50);
@@ -4159,7 +4230,7 @@ mod tests {
             Err(StationFbdError::InvalidOutputBinding)
         );
     }
-    
+
     #[test]
     fn station_runtime_rejects_poll_list_entries_from_another_network() {
         let mut runtime = StationRuntime::new("station-a", 3).unwrap();
@@ -4167,10 +4238,8 @@ mod tests {
         invalid.entries[0].network_number = 8;
 
         assert_eq!(
-            runtime.configure_bacnet_poll_bucket(
-                NiagaraPollFrequency::Fast,
-                vec![invalid.clone()],
-            ),
+            runtime
+                .configure_bacnet_poll_bucket(NiagaraPollFrequency::Fast, vec![invalid.clone()],),
             Err(StationFbdError::InvalidOutputBinding)
         );
 
@@ -4294,14 +4363,18 @@ mod tests {
     fn worker_revoke_preserves_last_value_and_publishes_comm_lost() {
         let mut runtime = StationRuntime::new("station-comm-lost", 9).unwrap();
         runtime.start().unwrap();
-        runtime.publish_point("zone.temperature", point(9, 4)).unwrap();
+        runtime
+            .publish_point("zone.temperature", point(9, 4))
+            .unwrap();
 
-        let changed = runtime.mark_worker_points_comm_lost(
-            "worker:hvac-01",
-            &vec!["zone.temperature".to_owned()],
-            2_000,
-            2_000,
-        ).unwrap();
+        let changed = runtime
+            .mark_worker_points_comm_lost(
+                "worker:hvac-01",
+                &vec!["zone.temperature".to_owned()],
+                2_000,
+                2_000,
+            )
+            .unwrap();
 
         assert_eq!(changed, 1);
         let snapshot = runtime.point_snapshot("zone.temperature").unwrap();
@@ -4457,13 +4530,11 @@ mod tests {
     #[test]
     fn fbd_output_binding_rejects_canonical_physical_station_point() {
         use crate::fbd_runtime::FbdExecutionEngine;
-        use avic_engineering_core::{
-            standard_logic_block_registry, FbdGraph, GraphBlock,
-        };
         use avic_engineering_core::station_model::{
             Point, PointAccess, PointDirection, PointOwner, PointValueType, ScalarType,
             UnitDimension,
         };
+        use avic_engineering_core::{standard_logic_block_registry, FbdGraph, GraphBlock};
         use std::time::Duration;
 
         let registry = standard_logic_block_registry().unwrap();
@@ -4476,15 +4547,9 @@ mod tests {
             connections: vec![],
         };
         let ir = avic_engineering_core::compile_graph(&registry, &graph).unwrap();
-        let engine = FbdExecutionEngine::new(
-            &registry,
-            ir,
-            9,
-            "artifact-9",
-            100,
-            Duration::from_secs(1),
-        )
-        .unwrap();
+        let engine =
+            FbdExecutionEngine::new(&registry, ir, 9, "artifact-9", 100, Duration::from_secs(1))
+                .unwrap();
 
         let mut station = StationRuntime::new("station-1", 9).unwrap();
         let mut model = canonical_station_model("station-1");
@@ -5917,7 +5982,7 @@ mod tests {
             revision: 1,
             networks: vec![],
             points: vec![],
-                interlocks: vec![],
+            interlocks: vec![],
             bacnet_schedules: vec![],
             bacnet_calendars: vec![],
             bacnet_notification_classes: vec![],

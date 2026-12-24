@@ -99,9 +99,11 @@ fn build_linux_host_control_provisioning_deps(
     runtime_client: HostStationRuntimeControlAdapter,
     credential_store: Arc<EphemeralStationControlSecretStore>,
 ) -> io::Result<HostControlProvisioningDeps> {
-    let audit_chain = Arc::new(AuditChain::open(&config.audit_journal_path).map_err(|error| {
-        io::Error::other(format!("Host audit journal recovery failed: {error}"))
-    })?);
+    let audit_chain = Arc::new(
+        AuditChain::open(&config.audit_journal_path).map_err(|error| {
+            io::Error::other(format!("Host audit journal recovery failed: {error}"))
+        })?,
+    );
     let handshake_authority = build_linux_supervisor_session_handshake_authority(
         credential_store,
         config.runtime_transport,
@@ -280,7 +282,9 @@ fn start_linux_station_runtime_host_composition_inner(
         runtime.generation(),
     )
     .map_err(|error| {
-        io::Error::other(format!("Station command authority WAL recovery failed: {error}"))
+        io::Error::other(format!(
+            "Station command authority WAL recovery failed: {error}"
+        ))
     })?;
     let (runtime_owner, runtime_client) = match dispatcher {
         Some(dispatcher) =>

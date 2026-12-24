@@ -593,8 +593,7 @@ mod signed_admission_tests {
         // audit evidence. The production implementation must stay fail-closed.
         assert_eq!(
             crate::host_control::DriverAdmissionAuthority::point_command_admission(
-                &authority,
-                &request,
+                &authority, &request,
             ),
             Err("point_command_admission_not_configured")
         );
