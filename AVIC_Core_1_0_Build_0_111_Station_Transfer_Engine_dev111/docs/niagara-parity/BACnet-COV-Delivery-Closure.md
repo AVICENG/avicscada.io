@@ -52,7 +52,7 @@ Keep object-level and property-level subscriptions distinct. Subscriber identity
 - `journal_restart_requeues_in_flight_cov_delivery_for_worker_redelivery` claimed the retry at the same monotonic tick as recovery. The queue correctly applies its 25 ms first retry backoff, so the test was wrong. Commit `6ea5e05a80835f6dfed0ccf1adab25191bb1ac71` advances the test clock to the retry eligibility boundary (30 ms) and retains the backoff assertion.
 - Windows `compaction_keeps_latest_snapshot_and_stable_single_writer_lock` exposed `MoveFileExW` returning Access Denied while the source temp inode was byte-range locked. Commit `6ea5e05a80835f6dfed0ccf1adab25191bb1ac71` releases that temp lock immediately around replacement and reacquires it before returning, while retaining the stable sidecar lock. This is a targeted platform correction, not yet a Windows durability PASS.
 - Fresh exact-head CI for `6ea5e05a80835f6dfed0ccf1adab25191bb1ac71`: Architecture Gate passed; Rust runtime Linux/Windows, BACnet Worker Linux/Windows/fuzz, Rust-only Release Guard and the remaining worker matrices were still running at the last poll. No full CI PASS is claimed.
-- The real C Worker crash/restart and COV crash-window tests are included
+- The real C Worker crash/restart and COV crash-window tests are included in the Rust Supervisor and BACnet Worker CI paths; acceptance still requires exact-head Linux/Windows results.
 
 
 ## Consolidated single-line re-audit — 2026-12-20, HEAD d89272f80999a47508bd9572f107a552de458490
@@ -75,7 +75,7 @@ The earlier statement that repeated terminal settlement was rejected is supersed
 - Unit coverage verifies serialization/recovery, generation scoping, duplicate Complete, duplicate Fail, Complete-vs-Fail conflict, and stale old delivery IDs after reissue. A compatibility test verifies that empty receipt fields do not change the legacy serialized snapshot encoding.
 - Exact consolidated HEAD `bfe27240b6d3ddd522909d2eb30d619a9b587424`: Rust Supervisor Linux/Windows jobs, BACnet/IP C Worker Linux/Windows and sanitizer/fuzzer jobs, Worker Data Plane SDK, HTML5, Architecture Gate and Rust-only Release Guard all report PASS. This is CI evidence for that exact commit, not independent controller interoperability.
 
-This closes the previously documented **terminal-settlement idempotency implementation gap**
+This closes the previously documented **terminal-settlement idempotency implementation gap** at the code, unit-test and recorded exact-commit CI levels; it does not close the live replacement-Worker, dropped-RPC-response or physical-peer acceptance items below.
 
 ### Remaining COV acceptance
 - Exercise the complete Station → Worker RPC → UDP peer → protocol response → Station durable settlement path, not only the C UDP loopback.
