@@ -1135,17 +1135,23 @@ mod tests {
         assert_eq!(replay[0].worker_epoch, 4);
     }
     #[test]
-    fn unsubscribe_cannot_race_pending_subscribe() {
+    fn unsubscribe_supersedes_pending_subscribe_and_ignores_late_ack() {
         let mut r = CovRegistry::default();
         let subscribe = r.subscribe(key(), true, 120, 0, 7, 3).unwrap();
-        assert_eq!(
-            r.unsubscribe(&key(), 1, 7, 3),
-            Err(CovError::OperationPending)
-        );
+        let cancel = r.unsubscribe(&key(), 1, 7, 3).unwrap();
+        assert_eq!(cancel.operation, CovOperation::Unsubscribe);
         assert_eq!(r.len(), 1);
-        r.acknowledge("driver-1", subscribe.request_id, 2, 7, 3)
+        assert_eq!(
+            r.acknowledge("driver-1", subscribe.request_id, 2, 7, 3),
+            Err(CovError::OperationSuperseded)
+        );
+        assert_eq!(
+            r.snapshot(&key()).unwrap().state,
+            CovState::PendingUnsubscribe
+        );
+        r.acknowledge("driver-1", cancel.request_id, 3, 7, 3)
             .unwrap();
-        assert!(r.unsubscribe(&key(), 3, 7, 3).is_ok());
+        assert!(r.is_empty());
     }
     #[test]
     fn duplicate_unsubscribe_is_rejected_while_ack_is_pending() {
