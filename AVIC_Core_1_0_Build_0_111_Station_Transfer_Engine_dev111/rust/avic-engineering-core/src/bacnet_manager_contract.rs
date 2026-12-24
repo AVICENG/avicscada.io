@@ -5693,6 +5693,23 @@ impl BacnetChangeDeviceIdsRequest {
         }
         Ok(())
     }
+
+    /// Also reject targets already assigned to any other Device in the
+    /// Station's configured BACnet network, not just IDs in this batch.
+    pub fn validate_against_station_devices(
+        &self,
+        station_device_instances: &std::collections::BTreeSet<u32>,
+    ) -> Result<(), BacnetDeviceManagerRequestError> {
+        self.validate()?;
+        if self
+            .new_device_instances
+            .iter()
+            .any(|instance| station_device_instances.contains(instance))
+        {
+            return Err(BacnetDeviceManagerRequestError::TargetInstanceAlreadyInUse);
+        }
+        Ok(())
+    }
 }
 
 impl BacnetWhoHasRequest {
@@ -5764,6 +5781,15 @@ mod niagara_device_manager_job_contract_tests {
                 new_device_instances: vec![11, 10],
             }
             .validate(),
+            Err(BacnetDeviceManagerRequestError::TargetInstanceAlreadyInUse)
+        );
+        let station_devices = [10, 11, 20, 99].into_iter().collect();
+        assert_eq!(
+            BacnetChangeDeviceIdsRequest {
+                current_device_instances: vec![10, 11],
+                new_device_instances: vec![20, 21],
+            }
+            .validate_against_station_devices(&station_devices),
             Err(BacnetDeviceManagerRequestError::TargetInstanceAlreadyInUse)
         );
         assert_eq!(
