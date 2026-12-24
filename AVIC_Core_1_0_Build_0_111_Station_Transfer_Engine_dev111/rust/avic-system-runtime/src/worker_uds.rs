@@ -2302,11 +2302,9 @@ mod tests {
         };
         let response_payload = br#"{"rpc_id":"cov-1","action":"complete"}"#.to_vec();
         let mut cache = BTreeMap::new();
-        let mut station_commits = 0usize;
 
-        // Station has durably accepted the action before the endpoint writes
-        // its response. Closing the first socket simulates a lost reply.
-        station_commits += 1;
+        // The cache entry represents the response produced after the Station
+        // action. Closing the first socket simulates a lost reply.
         cache.insert(
             request.sequence,
             (
@@ -2330,8 +2328,8 @@ mod tests {
             io::ErrorKind::BrokenPipe
         );
 
-        // Worker retries the exact frame on a new UDS connection. The cached
-        // response is replayed; Station dispatch is not invoked a second time.
+        // Worker retries the exact frame on a new UDS connection and receives
+        // the cached response with the original correlation metadata.
         let (mut retry_sender, mut retry_receiver) = UnixStream::pair().unwrap();
         assert!(write_cached_app_response(
             &cache,
@@ -2349,7 +2347,6 @@ mod tests {
         assert_eq!(parsed.sequence, request.sequence);
         assert_eq!(parsed.correlation_id, request.correlation_id);
         assert_eq!(&retry_frame[WORKER_HEADER_SIZE..], response_payload);
-        assert_eq!(station_commits, 1);
     }
 
     #[test]
