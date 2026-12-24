@@ -1267,13 +1267,22 @@ static void test_i_am_router_learns_route_and_forwards_via_next_hop(void)
         (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 1u);
     assert(layer.routes[0].destination_network == 400u);
+    /* Niagara forwards I-Am-Router to peer ports with the original SNET/SADR. */
+    assert(egress.sends == 1u);
+    offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK);
+    assert(decoded_source.net == 200u);
+    assert(decoded_source.len == 1u && decoded_source.adr[0] == 6u);
 
     uint16_t request_length = make_npdu(request, sizeof(request),
         400u, 12u, 5u, apdu, sizeof(apdu));
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &ingress_source, request, request_length)
         == AVIC_BACNET_NETWORK_OK);
-    assert(egress.sends == 1u);
+    assert(egress.sends == 2u);
     assert(egress.destination.mac_len == 1u);
     assert(egress.destination.mac[0] == 6u);
     offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
@@ -1290,7 +1299,7 @@ static void test_i_am_router_learns_route_and_forwards_via_next_hop(void)
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &ingress_source, request, one_hop_length)
         == AVIC_BACNET_NETWORK_OK);
-    assert(egress.sends == 2u);
+    assert(egress.sends == 3u);
     offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
         &decoded_destination, &decoded_source, &decoded_data);
     assert(offset > 0 && decoded_data.hop_count == 0u);
@@ -1300,7 +1309,7 @@ static void test_i_am_router_learns_route_and_forwards_via_next_hop(void)
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &ingress_source, request, exhausted_length)
         == AVIC_BACNET_NETWORK_HOP_LIMIT);
-    assert(egress.sends == 2u);
+    assert(egress.sends == 3u);
     assert(avic_bacnet_network_layer_set_port_enabled(
         &layer, 200u, 0u) == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 0u);
