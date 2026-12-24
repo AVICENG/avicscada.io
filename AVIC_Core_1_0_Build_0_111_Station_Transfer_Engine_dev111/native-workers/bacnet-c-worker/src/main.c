@@ -5315,7 +5315,7 @@ static json_t *do_change_device_ids(json_t *payload, const char **kind)
     json_t *targets = json_object_get(payload, "new_device_instances");
     json_int_t timeout_value = 0;
     json_t *changed = NULL;
-    const discovery_entry_t *entries[ BACNET_DISCOVERY_MAX ] = {0};
+    discovery_entry_t *entries[ BACNET_DISCOVERY_MAX ] = {0};
     uint32_t target_ids[BACNET_DISCOVERY_MAX] = {0};
     size_t count;
 
@@ -5342,9 +5342,9 @@ static json_t *do_change_device_ids(json_t *payload, const char **kind)
         json_t *new_value = json_array_get(targets, i);
         if (!json_is_integer(old_value) || !json_is_integer(new_value) ||
             json_integer_value(old_value) < 0 ||
-            json_integer_value(old_value) > BACNET_MAX_INSTANCE ||
+            json_integer_value(old_value) >= BACNET_MAX_INSTANCE ||
             json_integer_value(new_value) < 0 ||
-            json_integer_value(new_value) > BACNET_MAX_INSTANCE) {
+            json_integer_value(new_value) >= BACNET_MAX_INSTANCE) {
             *kind = "change_device_ids_error";
             return error_payload("INVALID_DEVICE_INSTANCE",
                 "Device instances must be within the BACnet Device Instance range");
@@ -5436,9 +5436,40 @@ static json_t *do_change_device_ids(json_t *payload, const char **kind)
                 "message", "Object_Identifier WriteProperty did not receive a valid SimpleACK",
                 "completed_count", (json_int_t)i);
         }
+        json_t *identifier = read_object_property(
+            entries[i], OBJECT_DEVICE, target_ids[i],
+            PROP_OBJECT_IDENTIFIER, BACNET_ARRAY_ALL, 5000u);
+        json_t *identifier_value = identifier
+            ? json_object_get(identifier, "value") : NULL;
+        json_t *identifier_type = json_is_object(identifier_value)
+            ? json_object_get(identifier_value, "object_type") : NULL;
+        json_t *identifier_instance = json_is_object(identifier_value)
+            ? json_object_get(identifier_value, "instance") : NULL;
+        int readback_matches = json_is_string(
+                identifier ? json_object_get(identifier, "kind") : NULL) &&
+            strcmp(json_string_value(json_object_get(identifier, "kind")),
+                "object_identifier") == 0 &&
+            json_is_integer(identifier_type) &&
+            json_integer_value(identifier_type) == OBJECT_DEVICE &&
+            json_is_integer(identifier_instance) &&
+            (uint32_t)json_integer_value(identifier_instance) == target_ids[i];
+        if (identifier) json_decref(identifier);
+        if (!readback_matches) {
+            json_decref(changed);
+            *kind = "change_device_ids_error";
+            return json_pack("{s:s,s:s,s:I}",
+                "code", "DEVICE_INSTANCE_READBACK_MISMATCH",
+                "message", "WriteProperty was acknowledged but the remote Device Object_Identifier did not verify",
+                "completed_count", (json_int_t)i);
+        }
+        uint32_t old_instance = entries[i]->device_instance;
+        entries[i]->device_instance = target_ids[i];
+        address_add(target_ids[i],
+            entries[i]->max_apdu ? entries[i]->max_apdu : MAX_APDU,
+            &entries[i]->source);
+        address_set_device_TTL(target_ids[i], 0u, true);
         json_array_append_new(changed, json_pack("{s:i,s:i}",
-            "old_device_instance",
-            (int)entries[i]->device_instance,
+            "old_device_instance", (int)old_instance,
             "new_device_instance", (int)target_ids[i]));
     }
 
