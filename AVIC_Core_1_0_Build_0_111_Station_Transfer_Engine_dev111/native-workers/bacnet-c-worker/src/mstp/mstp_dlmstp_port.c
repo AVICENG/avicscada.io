@@ -31,19 +31,19 @@ static uint32_t driver_silence_ms(void)
     uint32_t now;
     if (selected_session == NULL) return UINT32_MAX;
     now = monotonic_ms();
-    return now - active_session->last_activity_ms;
+    return now - selected_session->last_activity_ms;
 }
 
 static void driver_silence_reset(void)
 {
-    if (active_session != NULL) {
-        active_session->last_activity_ms = monotonic_ms();
+    if (selected_session != NULL) {
+        selected_session->last_activity_ms = monotonic_ms();
     }
 }
 
 static bool driver_read(uint8_t *byte)
 {
-    avic_mstp_dlmstp_port *s = active_session;
+    avic_mstp_dlmstp_port *s = selected_session;
     uint8_t next = 0u;
     size_t count = 0u;
 
@@ -84,7 +84,7 @@ static bool driver_read(uint8_t *byte)
 
 static void driver_send(const uint8_t *bytes, uint16_t length)
 {
-    avic_mstp_dlmstp_port *s = active_session;
+    avic_mstp_dlmstp_port *s = selected_session;
     if (s == NULL || !s->started || s->faulted || bytes == NULL ||
         length == 0u) {
         if (s != NULL) s->faulted = true;
@@ -101,17 +101,17 @@ static void driver_send(const uint8_t *bytes, uint16_t length)
 
 static bool driver_transmitting(void)
 {
-    return active_session != NULL && active_session->transmitting;
+    return selected_session != NULL && selected_session->transmitting;
 }
 
 static uint32_t driver_baud_rate(void)
 {
-    return active_session == NULL ? 0u : active_session->config.baud_rate;
+    return selected_session == NULL ? 0u : selected_session->config.baud_rate;
 }
 
 static bool driver_baud_rate_set(uint32_t baud)
 {
-    avic_mstp_dlmstp_port *s = active_session;
+    avic_mstp_dlmstp_port *s = selected_session;
     avic_mstp_config candidate;
     if (s == NULL || !s->started || s->faulted) return false;
     if (s->config.baud_rate == baud) return true;
@@ -142,7 +142,7 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_start(
     const avic_mstp_config *config)
 {
     avic_mstp_serial_status status;
-    if (session == NULL || config == NULL || generation == 0u || active_session != NULL) {
+    if (session == NULL || config == NULL || generation == 0u || session->started) {
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
     }
     if (avic_mstp_config_validate(config) != AVIC_MSTP_CONFIG_OK) {
@@ -191,12 +191,11 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_start(
     session->port.Tturnaround_timeout =
         (uint8_t)((40000u + config->baud_rate - 1u) / config->baud_rate);
 
-    active_session = session;
     session->started = true;
+    select_session(session);
     if (!dlmstp_init((const char *)&session->port)) {
         session->started = false;
-        active_session = NULL;
-        (void)dlmstp_set_interface(NULL);
+        select_session(NULL);
         return AVIC_MSTP_SERIAL_CONFIG_FAILED;
     }
     dlmstp_set_mac_address(config->station_mac);
@@ -219,7 +218,7 @@ uint16_t avic_mstp_dlmstp_port_poll(
     uint8_t *npdu,
     uint16_t capacity)
 {
-    if (session == NULL || session != active_session || generation == 0u ||
+    if (session == NULL || generation == 0u ||
         generation != session->generation || !session->started ||
         session->faulted || source == NULL || npdu == NULL || capacity == 0u) {
         return 0u;
@@ -227,6 +226,7 @@ uint16_t avic_mstp_dlmstp_port_poll(
     /* Upstream dlmstp_receive() runs the receive and node FSMs synchronously.
      * Bound byte work per call so continuous line traffic cannot starve the
      * Supervisor IPC loop; a prefetched byte remains pending for next poll. */
+    select_session(session);
     session->poll_bytes_consumed = 0u;
     return dlmstp_receive(source, npdu, capacity, 0u);
 }
@@ -240,11 +240,12 @@ int avic_mstp_dlmstp_port_send(
     unsigned npdu_length)
 {
     BACNET_ADDRESS target;
-    if (session == NULL || session != active_session || generation == 0u ||
+    if (session == NULL || generation == 0u ||
         generation != session->generation || !session->started ||
         session->faulted || npdu_data == NULL || npdu == NULL) {
         return 0;
     }
+    select_session(session);
     if (destination == NULL) {
         dlmstp_get_broadcast_address(&target);
     } else {
@@ -266,7 +267,7 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_reconfigure(
 {
     avic_mstp_config previous;
     avic_mstp_serial_status status;
-    if (session == NULL || config == NULL || session != active_session ||
+    if (session == NULL || config == NULL ||
         generation == 0u || generation != session->generation ||
         !session->started || session->faulted ||
         strcmp(session->config.serial_port, config->serial_port) != 0) {
@@ -298,13 +299,14 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_reconfigure(
 void avic_mstp_dlmstp_port_stop(avic_mstp_dlmstp_port *session,
                                  uint64_t generation)
 {
-    if (session == NULL || session != active_session || generation == 0u ||
+    if (session == NULL || generation == 0u ||
         generation != session->generation) return;
     session->started = false;
     session->pending_rx_valid = false;
     session->transmitting = false;
-    active_session = NULL;
-    dlmstp_set_interface(NULL);
+    if (selected_session == session) {
+        select_session(NULL);
+    }
     session->inherited_handle = (intptr_t)-1;
     session->generation = 0u;
     /* Deliberately do not close the handle: Supervisor owns the lease. */
