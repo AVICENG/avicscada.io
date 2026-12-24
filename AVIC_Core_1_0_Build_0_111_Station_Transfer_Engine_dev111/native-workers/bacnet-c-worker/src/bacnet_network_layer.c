@@ -183,6 +183,9 @@ static avic_bacnet_network_result learn_router_table(
     if (offset != payload_length)
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
 
+    /* Build the learned table on a private snapshot. Capacity or topology
+     * errors must not leave a partially replaced router table visible. */
+    avic_bacnet_network_layer candidate = *layer;
     offset = 1u;
     for (uint16_t i = 0u; i < count; ++i) {
         uint16_t network_number = (uint16_t)(
@@ -192,13 +195,15 @@ static avic_bacnet_network_result learn_router_table(
             network_number != BACNET_BROADCAST_NETWORK) {
             avic_bacnet_network_result status =
                 avic_bacnet_network_layer_add_route(
-                    layer, network_number, ingress_network, router);
+                    &candidate, network_number, ingress_network, router);
             if (status != AVIC_BACNET_NETWORK_OK &&
                 status != AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
                 return status;
         }
         offset = (uint16_t)(offset + 4u + info_length);
     }
+    memcpy(layer->routes, candidate.routes, sizeof(layer->routes));
+    layer->route_count = candidate.route_count;
     return AVIC_BACNET_NETWORK_OK;
 }
 
