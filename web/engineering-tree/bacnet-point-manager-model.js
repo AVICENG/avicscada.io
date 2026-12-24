@@ -37,6 +37,17 @@ export function bacnetPointManagerRow(point, sample) {
   const writablePresentValue = point?.access === "read_write"
     && Number(point?.property_id) === 85
     && (point?.array_index === null || point?.array_index === undefined);
+  const objectType = Number(point?.object_type);
+  const priorityArrayManagedOutput = [1, 4, 14].includes(objectType);
+  const priorityArrayCheckedValue = [2, 5, 19].includes(objectType)
+    && point?.priority_array_checked === true;
+  const writeStatus = !writablePresentValue ? "readonly"
+    : priorityArrayManagedOutput ? "Writable · Priority Array managed"
+    : [2, 5, 19].includes(objectType)
+      ? !priorityArrayCheckedValue ? "Writable · Priority Array check required"
+        : point?.priority_array_used === true ? "Disabled · Priority Array in use"
+          : "Writable · Priority Array absent"
+      : "Writable · priority behavior not modeled";
 
   return {
     path: point?.path || "—",
@@ -54,8 +65,7 @@ export function bacnetPointManagerRow(point, sample) {
     data_type: point?.asn_type === undefined || point?.asn_type === null
       ? "Not modeled" : String(point.asn_type),
     read_status: String(quality),
-    write_status: writablePresentValue
-      ? "Writable · Priority Array verified" : "readonly",
+    write_status: writeStatus,
     device_facets: "Not modeled",
     facets: point?.bacnet_facets || point?.facets || "Not modeled",
     conversion: "Not modeled",
