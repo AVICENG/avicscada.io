@@ -15354,8 +15354,8 @@ mod bacnet_mstp_serial_manifest_tests {
                 mstp: Some(MstpPortConfig {
                     serial_port: "/dev/ttyS5".to_owned(),
                     baud_rate: 76800,
-                    node_role: MstpNodeRole::Master,
-                    station_mac: 6,
+                    node_role: MstpNodeRole::Slave,
+                    station_mac: 128,
                     max_master: 127,
                     max_info_frames: 1,
                     direction_control: Rs485DirectionControl::None,
