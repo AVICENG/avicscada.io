@@ -225,6 +225,65 @@ mod tests {
     }
 
     #[test]
+    fn signed_artifact_payload_preserves_bacnet_writable_point_contract() {
+        use crate::station_model::{
+            BacnetProxyExt, Point, PointAccess, PointDirection, PointOwner, PointValueType,
+            QualitySemantics, ScalarType, UnitDimension,
+        };
+
+        let mut source = compiled();
+        source.station.points.push(Point {
+            id: "ahu.supply_fan.enable".into(),
+            name: "Supply Fan Enable".into(),
+            revision: 4,
+            value_type: PointValueType {
+                scalar: ScalarType::Bool,
+                dimension: UnitDimension::Dimensionless,
+                unit_code: "none".into(),
+            },
+            direction: PointDirection::Bidirectional,
+            access: PointAccess::ReadWrite,
+            owner: PointOwner::Physical {
+                network_id: "bacnet-network".into(),
+                driver_id: "bacnet-driver".into(),
+                device_id: "ahu-1".into(),
+                source_binding: "bacnet://device/1001/object/4:1/property/85".into(),
+            },
+            quality_semantics: QualitySemantics::ReportedBySource,
+            bacnet_proxy: Some(BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 4,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            }),
+        });
+
+        let draft = StationArtifactDraft::from_compiled_station(&source, 12).unwrap();
+        let decoded: StationArtifactDraftPayload =
+            serde_json::from_slice(&draft.payload_bytes().unwrap()).unwrap();
+        let point = decoded.station.points.iter()
+            .find(|point| point.id == "ahu.supply_fan.enable")
+            .unwrap();
+        assert_eq!(point.access, PointAccess::ReadWrite);
+        assert_eq!(point.direction, PointDirection::Bidirectional);
+        assert_eq!(point.value_type.scalar, ScalarType::Bool);
+        assert_eq!(
+            point.bacnet_proxy,
+            Some(BacnetProxyExt {
+                device_instance: 1001,
+                object_type: 4,
+                object_instance: 1,
+                property_id: 85,
+                array_index: None,
+                write_priority: 16,
+            })
+        );
+        assert!(draft.verify_digest().unwrap());
+    }
+
+    #[test]
     fn artifact_identity_changes_with_deployment_generation() {
         let first = StationArtifactDraft::from_compiled_station(&compiled(), 12).unwrap();
         let second = StationArtifactDraft::from_compiled_station(&compiled(), 13).unwrap();
