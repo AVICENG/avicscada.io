@@ -1,4 +1,7 @@
-//! Rust-owned BACnet Change-of-Value subscription registry.
+//! Rust-owned BACnet Server Change-of-Value subscription registry.
+//!
+//! Scope is server-side: remote BACnet clients subscribe to AVIC Station values.
+//! It is not the client-side registry for AVIC subscribing to remote devices.
 //!
 //! Niagara archive references: BIBacnetCovSource and BBacnetCovWorker.
 //! The archive inventory proves these distinct source/worker surfaces exist;
