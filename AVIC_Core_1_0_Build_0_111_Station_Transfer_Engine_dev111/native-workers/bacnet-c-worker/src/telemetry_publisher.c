@@ -257,6 +257,47 @@ static int object_has_binding(
     return 0;
 }
 
+int avic_bacnet_telemetry_remap_device_instance(
+    avic_bacnet_telemetry_publisher *publisher,
+    uint32_t old_instance,
+    uint32_t new_instance)
+{
+    size_t matching_bindings = 0u;
+    size_t matching_status = 0u;
+    if (!publisher || old_instance > 4194302u ||
+        new_instance > 4194302u || old_instance == new_instance) return -1;
+
+    for (size_t i = 0; i < publisher->binding_count; ++i) {
+        const point_binding *binding = &publisher->bindings[i];
+        if (binding->device_instance == old_instance) {
+            matching_bindings += 1u;
+        } else if (binding->device_instance == new_instance) {
+            return -1;
+        }
+    }
+    for (size_t i = 0; i < publisher->status_cache_count; ++i) {
+        const object_status_cache *entry = &publisher->status_cache[i];
+        if (entry->device_instance == old_instance) {
+            matching_status += 1u;
+        } else if (entry->device_instance == new_instance) {
+            return -1;
+        }
+    }
+    if (matching_bindings == 0u && matching_status == 0u) return 0;
+
+    for (size_t i = 0; i < publisher->binding_count; ++i) {
+        point_binding *binding = &publisher->bindings[i];
+        if (binding->device_instance == old_instance)
+            binding->device_instance = new_instance;
+    }
+    for (size_t i = 0; i < publisher->status_cache_count; ++i) {
+        object_status_cache *entry = &publisher->status_cache[i];
+        if (entry->device_instance == old_instance)
+            entry->device_instance = new_instance;
+    }
+    return 1;
+}
+
 int avic_bacnet_telemetry_update_status_flags(
     avic_bacnet_telemetry_publisher *publisher,
     uint32_t device_instance,
