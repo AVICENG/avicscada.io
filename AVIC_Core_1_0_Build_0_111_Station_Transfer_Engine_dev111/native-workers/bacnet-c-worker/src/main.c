@@ -6467,6 +6467,9 @@ static int bacnet_idle_receive_tick(worker_t *w, uint64_t *previous_ms,
             if (avic_mstp_dlmstp_port_faulted(&port->session)) {
                 fprintf(stderr, "BACnet MS/TP port %s entered a faulted state\\n",
                     port->port_id);
+                (void)avic_bacnet_network_layer_set_port_enabled(
+                    &w->network_layer, port->network_number, 0u);
+                avic_mstp_dlmstp_port_stop(&port->session, w->generation);
                 port->started = 0;
             }
         }
