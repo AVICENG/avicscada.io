@@ -272,6 +272,29 @@ impl EngineeringPrincipal {
             && self.can_read_station(project_id, station_id)
     }
 
+    fn can_read_driver_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity
+                .require(
+                    "driver.read",
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
+        }
+        self.scopes.contains(DRIVER_READ_SCOPE)
+            && (self.installation_ids.contains("*")
+                || self.installation_ids.contains(installation_id))
+            && self.can_read_station(project_id, station_id)
+    }
+
     fn can_configure_driver_at(
         &self,
         installation_id: &str,
@@ -1548,9 +1571,6 @@ async fn record_discovery_inbox(
     validate_id(&application_id)?;
     validate_id(&station_id)?;
     validate_id(&driver_id)?;
-    if !principal.scopes.contains(DRIVER_CONFIGURE_SCOPE) {
-        return Err(ApiError::Forbidden);
-    }
     require_project_or_station_access(&principal, &project_id, &station_id)?;
     if request.transaction_id.trim().is_empty()
         || request.transaction_id.len() > 128
@@ -2653,7 +2673,13 @@ async fn learn_bacnet_points(
         .get(&key)
         .map_err(|_| ApiError::Unavailable)?
         .ok_or(ApiError::Unavailable)?;
-    if !principal.can_read_installation(&supervisor_entry.installation_id) {
+    if !principal.can_read_installation(&supervisor_entry.installation_id)
+        || !principal.can_read_driver_at(
+            &supervisor_entry.installation_id,
+            &project_id,
+            &station_id,
+        )
+    {
         return Err(ApiError::Forbidden);
     }
 
