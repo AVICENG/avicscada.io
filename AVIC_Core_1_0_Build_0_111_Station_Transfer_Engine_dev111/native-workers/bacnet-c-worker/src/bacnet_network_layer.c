@@ -242,11 +242,23 @@ static int request_router_for_network(
     BACNET_ADDRESS broadcast;
     int header_length;
     size_t slot = AVIC_BACNET_NETWORK_LAYER_MAX_DISCOVERIES;
+    size_t index = 0u;
     if (layer == NULL || destination_network == 0u ||
         destination_network == BACNET_BROADCAST_NETWORK)
         return 0;
-    for (size_t i = 0u; i < layer->discovery_count; ++i) {
-        avic_bacnet_network_discovery *entry = &layer->discoveries[i];
+
+    /* Expire unanswered lookups so the bounded table cannot fill forever. */
+    while (index < layer->discovery_count) {
+        avic_bacnet_network_discovery *entry = &layer->discoveries[index];
+        if (layer->now_ms >= entry->last_request_ms &&
+            layer->now_ms - entry->last_request_ms >=
+                AVIC_BACNET_NETWORK_LAYER_DISCOVERY_LIFETIME_MS) {
+            *entry = layer->discoveries[layer->discovery_count - 1u];
+            memset(&layer->discoveries[layer->discovery_count - 1u], 0,
+                sizeof(layer->discoveries[layer->discovery_count - 1u]));
+            --layer->discovery_count;
+            continue;
+        }
         if (entry->used != 0u &&
             entry->destination_network == destination_network) {
             if (layer->now_ms >= entry->last_request_ms &&
@@ -254,10 +266,10 @@ static int request_router_for_network(
                     AVIC_BACNET_NETWORK_LAYER_DISCOVERY_RETRY_MS)
                 return 0;
             entry->last_request_ms = layer->now_ms;
-            slot = discovery_index;
+            slot = index;
             break;
         }
-        ++discovery_index;
+        ++index;
     }
     if (slot == AVIC_BACNET_NETWORK_LAYER_MAX_DISCOVERIES) {
         if (layer->discovery_count >=
@@ -279,8 +291,8 @@ static int request_router_for_network(
     packet[header_length + 1u] = (uint8_t)destination_network;
     memset(&broadcast, 0, sizeof(broadcast));
     int sent = 0;
-    for (size_t i = 0u; i < layer->port_count; ++i) {
-        avic_bacnet_network_layer_port *port = &layer->ports[i];
+    for (size_t port_index = 0u; port_index < layer->port_count; ++port_index) {
+        avic_bacnet_network_layer_port *port = &layer->ports[port_index];
         if (port->enabled != 0u &&
             port->send(port->context, &broadcast, packet,
                 (uint16_t)(header_length + 2)))
