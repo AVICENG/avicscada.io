@@ -222,13 +222,16 @@ static void test_hop_limit_and_duplicate_network_are_rejected(void)
 {
     avic_bacnet_network_layer layer;
     capture_t egress;
-    BACNET_ADDRESS ingress_source;
+    BACNET_ADDRESS ingress_source, next_hop;
     uint8_t packet[32];
     const uint8_t apdu[] = { 0x10u };
     memset(&egress, 0, sizeof(egress));
     memset(&ingress_source, 0, sizeof(ingress_source));
+    memset(&next_hop, 0, sizeof(next_hop));
     ingress_source.mac_len = 1u;
     ingress_source.mac[0] = 1u;
+    next_hop.mac_len = 1u;
+    next_hop.mac[0] = 6u;
     avic_bacnet_network_layer_init(&layer, NULL, NULL);
     assert(avic_bacnet_network_layer_add_port(
         &layer, 0u, capture_send, &egress) == AVIC_BACNET_NETWORK_INVALID_ARGUMENT);
@@ -239,7 +242,9 @@ static void test_hop_limit_and_duplicate_network_are_rejected(void)
         == AVIC_BACNET_NETWORK_DUPLICATE_NETWORK);
     assert(avic_bacnet_network_layer_add_port(
         &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
-    uint16_t length = make_npdu(packet, sizeof(packet), 200u, 2u, 0u,
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 400u, 200u, &next_hop) == AVIC_BACNET_NETWORK_OK);
+    uint16_t length = make_npdu(packet, sizeof(packet), 400u, 2u, 1u,
         apdu, sizeof(apdu));
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &ingress_source, packet, length)
