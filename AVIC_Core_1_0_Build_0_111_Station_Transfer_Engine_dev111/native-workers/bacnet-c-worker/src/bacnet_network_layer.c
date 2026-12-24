@@ -1595,6 +1595,11 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                     layer, ingress_network, source, &routed_source,
                     destination.net, reject_reason);
             }
+            avic_bacnet_network_layer_port *configured_direct =
+                find_port_any(layer, destination.net);
+            if (configured_direct != NULL &&
+                configured_direct->enabled == 0u)
+                return AVIC_BACNET_NETWORK_NO_ROUTE;
             if (npdu_data.hop_count <= 1u)
                 return AVIC_BACNET_NETWORK_HOP_LIMIT;
             if (!queue_pending_npdu(layer, destination.net,
@@ -1696,6 +1701,11 @@ int avic_bacnet_network_layer_send(
         if (!queue_pending_npdu(
                 layer, destination->net, packet, encoded_length,
                 0, 0u, NULL))
+            return 0;
+        avic_bacnet_network_layer_port *configured_direct =
+            find_port_any(layer, destination->net);
+        if (configured_direct != NULL &&
+            configured_direct->enabled == 0u)
             return 0;
         avic_bacnet_network_route *known_route =
             find_route_any(layer, destination->net);
