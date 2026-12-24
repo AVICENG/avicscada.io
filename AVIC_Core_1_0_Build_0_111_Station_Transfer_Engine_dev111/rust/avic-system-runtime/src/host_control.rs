@@ -15604,6 +15604,31 @@ mod bacnet_cov_host_control_tests {
     }
 
     #[test]
+    fn cov_command_is_fenced_by_driver_generation_and_worker_epoch() {
+        let command = crate::bacnet_client_cov::CovCommand {
+            request_id: 17,
+            operation: crate::bacnet_client_cov::CovOperation::Subscribe,
+            key: crate::bacnet_client_cov::CovKey {
+                driver_instance_id: "bacnet-main".to_owned(),
+                device_instance: 123,
+                object_type: 0,
+                object_instance: 1,
+                process_identifier: 0,
+                property_identifier: None,
+                array_index: None,
+            },
+            confirmed: true,
+            lifetime_seconds: 300,
+            station_generation: 9,
+            worker_epoch: 4,
+        };
+        assert!(bacnet_cov_command_matches_session(&command, "bacnet-main", 9, 4));
+        assert!(!bacnet_cov_command_matches_session(&command, "other-driver", 9, 4));
+        assert!(!bacnet_cov_command_matches_session(&command, "bacnet-main", 10, 4));
+        assert!(!bacnet_cov_command_matches_session(&command, "bacnet-main", 9, 5));
+    }
+
+    #[test]
     fn cov_status_correlation_rejects_wrong_or_missing_request_ids() {
         let status = serde_json::json!({"request_id": 17, "state": "acknowledged"});
         assert!(bacnet_cov_status_request_matches(&status, 17));
