@@ -7282,7 +7282,6 @@ mod tests {
         );
     }
 
-
     use avic_engineering_core::{
         engineering_tree_service::EngineeringTreeReadService,
         project_model::{Application, ApplicationKind, ExecutionTarget, SystemProject},
