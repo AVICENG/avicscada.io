@@ -168,7 +168,7 @@ fn merge_signed_mstp_ports_config(
         .as_object()
         .and_then(|object| object.get("ports"))
         .and_then(Value::as_array)
-        .filter(|ports| !ports.is_empty() && ports.len() <= 2)
+        .filter(|ports| !ports.is_empty() && ports.len() <= u8::MAX as usize)
         .ok_or("driver_instance_serial_config_invalid")?;
     let mut endpoints = Vec::with_capacity(ports.len());
     let mut normalized_ports = Vec::with_capacity(ports.len());
