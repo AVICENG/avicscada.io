@@ -2628,7 +2628,11 @@ fn parse_signed_bacnet_network_ports(
         .map_err(|_| ArtifactResolveError::InvalidPointBindings(
             "invalid_bacnet_network_ports",
         ))?;
-    if ports.is_empty() || ports.len() > 255 {
+    /* WorkerProcess inherits at most 32 serial handles on Unix and
+     * Windows. One signed BACnet Network may therefore contain one IP
+     * uplink plus at most 32 MS/TP links. Enforce this at artifact resolution,
+     * before deployment reaches Host lease acquisition. */
+    if ports.is_empty() || ports.len() > 33 {
         return Err(ArtifactResolveError::InvalidPointBindings(
             "invalid_bacnet_network_port_count",
         ));
@@ -2646,7 +2650,7 @@ fn parse_signed_bacnet_network_ports(
         .iter()
         .filter(|port| port.transport == BacnetPortTransport::Mstp)
         .count();
-    if ip_count != 1 || mstp_count + 1 != network.ports.len() || mstp_count > 254 {
+    if ip_count != 1 || mstp_count + 1 != network.ports.len() || mstp_count > 32 {
         return Err(ArtifactResolveError::InvalidPointBindings(
             "invalid_bacnet_network_topology",
         ));
