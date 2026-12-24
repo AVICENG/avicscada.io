@@ -5160,6 +5160,9 @@ mod host_write_readback_tests {
         .unwrap();
         candidate.export_table.insert(exported).unwrap();
         event.priority = BacnetPriority(16);
+        // The exported Server slot stores the APDU value at priority 16;
+        // the Station ProxyExt independently routes the physical write at 8.
+        event.requested_value = BacnetServerValue::Real(27.0);
         let mut events = vec![event];
         let mut host_result = worker_result(
             "bwp-0123456789abcdef0123456789abcdef",
