@@ -30,6 +30,13 @@ typedef struct {
     char point_id[MAX_POINT_ID + 1u];
 } point_binding;
 
+typedef struct {
+    uint32_t device_instance;
+    uint32_t object_type;
+    uint32_t object_instance;
+    uint32_t status_flags;
+} object_status_cache;
+
 struct avic_bacnet_telemetry_publisher {
     avic_worker_uds_config transport;
     char endpoint[MAX_ENDPOINT + 1u];
@@ -45,6 +52,8 @@ struct avic_bacnet_telemetry_publisher {
     uint64_t next_sequence;
     point_binding *bindings;
     size_t binding_count;
+    object_status_cache status_cache[MAX_BINDINGS];
+    size_t status_cache_count;
 };
 
 static int exact_keys(json_t *object, const char *const *keys, size_t count)
@@ -232,6 +241,74 @@ fail:
     return -1;
 }
 
+static int object_has_binding(
+    const avic_bacnet_telemetry_publisher *publisher,
+    uint32_t device_instance,
+    uint32_t object_type,
+    uint32_t object_instance)
+{
+    if (!publisher) return 0;
+    for (size_t i = 0; i < publisher->binding_count; ++i) {
+        const point_binding *binding = &publisher->bindings[i];
+        if (binding->device_instance == device_instance
+            && binding->object_type == object_type
+            && binding->object_instance == object_instance) return 1;
+    }
+    return 0;
+}
+
+int avic_bacnet_telemetry_update_status_flags(
+    avic_bacnet_telemetry_publisher *publisher,
+    uint32_t device_instance,
+    uint32_t object_type,
+    uint32_t object_instance,
+    uint32_t status_flags)
+{
+    if (!publisher) return 0;
+    if ((status_flags & ~0x0fu) != 0u) return -1;
+    if (!object_has_binding(publisher, device_instance, object_type, object_instance))
+        return 0;
+    for (size_t i = 0; i < publisher->status_cache_count; ++i) {
+        object_status_cache *entry = &publisher->status_cache[i];
+        if (entry->device_instance == device_instance
+            && entry->object_type == object_type
+            && entry->object_instance == object_instance) {
+            entry->status_flags = status_flags;
+            return 1;
+        }
+    }
+    if (publisher->status_cache_count >= MAX_BINDINGS) return -1;
+    object_status_cache *entry = &publisher->status_cache[publisher->status_cache_count++];
+    entry->device_instance = device_instance;
+    entry->object_type = object_type;
+    entry->object_instance = object_instance;
+    entry->status_flags = status_flags;
+    return 1;
+}
+
+int avic_bacnet_telemetry_publish_cov_read(
+    avic_bacnet_telemetry_publisher *publisher,
+    uint32_t device_instance,
+    uint32_t object_type,
+    uint32_t object_instance,
+    uint32_t property_id,
+    uint32_t array_index,
+    const json_t *typed_value)
+{
+    if (!publisher) return 2;
+    for (size_t i = 0; i < publisher->status_cache_count; ++i) {
+        const object_status_cache *entry = &publisher->status_cache[i];
+        if (entry->device_instance == device_instance
+            && entry->object_type == object_type
+            && entry->object_instance == object_instance) {
+            return avic_bacnet_telemetry_publish_read(
+                publisher, device_instance, object_type, object_instance,
+                property_id, array_index, typed_value, entry->status_flags);
+        }
+    }
+    return 0; /* no trusted flags yet: PollList remains the source of truth */
+}
+
 int avic_bacnet_telemetry_publish_read(
     avic_bacnet_telemetry_publisher *publisher,
     uint32_t device_instance,
@@ -270,6 +347,9 @@ int avic_bacnet_telemetry_publish_read(
         }
     }
     if (!binding) return 0;
+    if (avic_bacnet_telemetry_update_status_flags(
+            publisher, device_instance, object_type, object_instance,
+            status_flags) < 0) return -1;
     if (publisher->next_sequence == 0 || publisher->next_sequence > (uint64_t)INT64_MAX)
         return -1;
     sequence = publisher->next_sequence++;
