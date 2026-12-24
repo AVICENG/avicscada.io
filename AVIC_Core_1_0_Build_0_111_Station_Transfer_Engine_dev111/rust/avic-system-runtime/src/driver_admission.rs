@@ -347,8 +347,7 @@ impl SignedDriverAdmissionAuthority {
         }
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map_err(|_| "system_clock_before_unix_epoch")?
-            .as_secs();
+            .map_err(|_| "system_clock_before_unix_epoch")?            .as_secs();
         if now < payload.issued_at_unix || now >= payload.expires_at_unix {
             return Err("admission_catalog_expired_or_not_yet_valid");
         }
@@ -697,8 +696,7 @@ mod signed_admission_tests {
         );
     }
 }
-/// Production point admission: combines the signed Worker release authority
-/// with current Station LEASE, ARB and VALID evidence and a durable audit record.
+/// Production point admission: combines the signed Worker release authority/// with current Station LEASE, ARB and VALID evidence and a durable audit record.
 pub struct StationBackedDriverAdmissionAuthority {
     worker: Box<dyn crate::host_control::DriverAdmissionAuthority>,
     station: std::sync::Arc<dyn crate::host_control::StationRuntimeControlClient>,
@@ -983,110 +981,6 @@ mod station_backed_admission_tests {
 
     struct UnconfiguredStation;
     impl StationRuntimeControlClient for UnconfiguredStation {
-        fn register_worker_lane(
-            &self,
-            _approval: super::DriverAdmissionApproval,
-            _source_id: &str,
-            _allowed_point_ids: Vec<String>,
-        ) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn unregister_worker_lane(&self, _worker_id: &str) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn prepare_binding(
-            &self,
-            _descriptor: crate::control_sync::BindingDescriptor,
-            _verified_session: crate::session_auth::VerifiedSession,
-        ) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn worker_ready(
-            &self,
-            _session_id: &str,
-            _process_identity: crate::control_sync::ProcessIdentity,
-        ) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn activate_binding(
-            &self,
-            _session_id: &str,
-        ) -> Result<crate::worker_ingress::TrustedWorkerIngressBinding, &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn revoke_binding(&self, _session_id: &str) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn monotonic_now_ms(&self) -> Result<u64, &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn confirm_process_reaped(
-            &self,
-            _session_id: &str,
-            _process_identity: crate::control_sync::ProcessIdentity,
-        ) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-    }
-        fn register_worker_lane(
-            &self,
-            _approval: super::DriverAdmissionApproval,
-            _source_id: &str,
-            _allowed_point_ids: Vec<String>,
-        ) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn unregister_worker_lane(&self, _worker_id: &str) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn prepare_binding(
-            &self,
-            _descriptor: crate::control_sync::BindingDescriptor,
-            _verified_session: crate::session_auth::VerifiedSession,
-        ) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn worker_ready(
-            &self,
-            _session_id: &str,
-            _process_identity: crate::control_sync::ProcessIdentity,
-        ) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn activate_binding(
-            &self,
-            _session_id: &str,
-        ) -> Result<crate::worker_ingress::TrustedWorkerIngressBinding, &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn revoke_binding(&self, _session_id: &str) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn monotonic_now_ms(&self) -> Result<u64, &'static str> {
-            Err("station_runtime_not_configured")
-        }
-
-        fn confirm_process_reaped(
-            &self,
-            _session_id: &str,
-            _process_identity: crate::control_sync::ProcessIdentity,
-        ) -> Result<(), &'static str> {
-            Err("station_runtime_not_configured")
-        }
-    }
 
     #[test]
     fn station_snapshot_failure_is_audited_and_denied() {
