@@ -315,6 +315,28 @@ impl EngineeringPrincipal {
                 .station_grants
                 .contains(&("*".to_owned(), "*".to_owned()))
     }
+
+    fn can_read_station_file_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity
+                .require(
+                    "station.file.read",
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
+        }
+        self.scopes.contains(STATION_FILE_READ_SCOPE)
+            && self.can_read_installation(installation_id)
+            && self.can_read_station(project_id, station_id)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1308,8 +1330,23 @@ async fn list_station_files(
 ) -> Result<Json<Vec<StationFileListItem>>, ApiError> {
     validate_id(&project_id)?;
     validate_id(&station_id)?;
-    require_project_or_station_access(&principal, &project_id, &station_id)?;
-    require_tree_scope(&principal)?;
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: _application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_station_file_at(
+        &supervisor.installation_id,
+        &project_id,
+        &station_id,
+    ) {
+        return Err(ApiError::Forbidden);
+    }
     let context = state.station_files.clone().ok_or(ApiError::Unavailable)?;
     let task = task::spawn_blocking(move || {
         let generation = current_station_file_generation(&context)?;
@@ -1356,8 +1393,21 @@ async fn read_station_file(
     validate_id(&project_id)?;
     validate_id(&station_id)?;
     validate_id(&file_id)?;
-    require_project_or_station_access(&principal, &project_id, &station_id)?;
-    if !principal.scopes.contains(STATION_FILE_READ_SCOPE) {
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: _application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_station_file_at(
+        &supervisor.installation_id,
+        &project_id,
+        &station_id,
+    ) {
         return Err(ApiError::Forbidden);
     }
     let context = state.station_files.clone().ok_or(ApiError::Unavailable)?;
