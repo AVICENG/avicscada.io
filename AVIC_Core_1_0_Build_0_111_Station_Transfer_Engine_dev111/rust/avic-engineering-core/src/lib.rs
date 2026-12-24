@@ -13,6 +13,8 @@ pub mod bacnet_application_value;
 /// Shared nested-tag decoder and property-envelope validator for all BACnet Creators.
 pub mod bacnet_creator_decode;
 pub mod bacnet_file_manager;
+/// Niagara Device Manager Change Device ID preflight/ACK/readback job state machine.
+pub mod bacnet_device_id_job;
 pub mod bacnet_manager_contract;
 pub mod bacnet_niagara_property_catalog;
 /// BACnet/IP and MS/TP link ports under one shared BACnet network.
