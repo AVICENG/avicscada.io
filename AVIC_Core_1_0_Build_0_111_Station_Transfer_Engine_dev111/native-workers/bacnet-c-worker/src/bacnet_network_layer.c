@@ -19,7 +19,8 @@ static avic_bacnet_network_route *find_route_any(
 static void purge_expired_pending(
     avic_bacnet_network_layer *layer);
 static int request_router_for_network(
-    avic_bacnet_network_layer *layer, uint16_t destination_network);
+    avic_bacnet_network_layer *layer, uint16_t destination_network,
+    uint16_t exclude_network);
 static void forget_route_discovery(
     avic_bacnet_network_layer *layer, uint16_t destination_network);
 static void flush_pending_for_route(
@@ -65,6 +66,27 @@ void avic_bacnet_network_layer_init(
     memset(layer, 0, sizeof(*layer));
     layer->deliver = deliver;
     layer->deliver_context = deliver_context;
+}
+
+avic_bacnet_network_result avic_bacnet_network_layer_set_source_address(
+    avic_bacnet_network_layer *layer,
+    const BACNET_ADDRESS *source_address)
+{
+    if (layer == NULL) return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
+    if (source_address == NULL) {
+        memset(&layer->local_source_address, 0,
+            sizeof(layer->local_source_address));
+        layer->local_source_address_set = 0u;
+        return AVIC_BACNET_NETWORK_OK;
+    }
+    if (source_address->net == 0u ||
+        source_address->net == BACNET_BROADCAST_NETWORK ||
+        source_address->len == 0u ||
+        source_address->len > MAX_MAC_LEN)
+        return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
+    layer->local_source_address = *source_address;
+    layer->local_source_address_set = 1u;
+    return AVIC_BACNET_NETWORK_OK;
 }
 
 avic_bacnet_network_result avic_bacnet_network_layer_add_port(
@@ -425,7 +447,8 @@ static void forget_route_discovery(
 }
 
 static int request_router_for_network(
-    avic_bacnet_network_layer *layer, uint16_t destination_network)
+    avic_bacnet_network_layer *layer, uint16_t destination_network,
+    uint16_t exclude_network)
 {
     uint8_t packet[8];
     BACNET_NPDU_DATA network_data;
@@ -484,6 +507,7 @@ static int request_router_for_network(
     for (size_t port_index = 0u; port_index < layer->port_count; ++port_index) {
         avic_bacnet_network_layer_port *port = &layer->ports[port_index];
         if (port->enabled != 0u &&
+            port->network_number != exclude_network &&
             port->send(port->context, &broadcast, packet,
                 (uint16_t)(header_length + 2)))
             sent = 1;
