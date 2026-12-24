@@ -109,6 +109,19 @@ fn build_linux_host_control_provisioning_deps(
         config.runtime_transport,
         config.lease_duration_ms,
     )?;
+    // Share the exact bounded Station owner handle with point admission. The
+    // signed Worker release catalog remains the provisioning approval source.
+    let station_admission_client: Arc<dyn crate::host_control::StationRuntimeControlClient> =
+        Arc::new(runtime_client.clone());
+    let admission_authority: Box<dyn DriverAdmissionAuthority> = Box::new(
+        crate::driver_admission::StationBackedDriverAdmissionAuthority::new(
+            admission_authority,
+            station_admission_client,
+            Arc::clone(&audit_chain),
+            5_000_000_000,
+        )
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?,
+    );
     let endpoint_registry = Arc::new(Mutex::new(
         WorkerUdsEndpointManager::new_with_runtime_directory(config.worker_runtime_directory),
     ));
