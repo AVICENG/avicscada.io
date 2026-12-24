@@ -5146,6 +5146,43 @@ mod host_write_readback_tests {
     }
 
     #[test]
+    fn host_readback_rejects_relinquish_without_fresh_independent_readback() {
+        let mut candidate = test_device();
+        let before_candidate = candidate.clone();
+        let mut events = vec![test_event()];
+        let before_events = events.clone();
+        let mut host_result = worker_result(
+            "bwp-0123456789abcdef0123456789abcdef",
+            8,
+            serde_json::json!({"value_type": "real", "value": 21.5}),
+            serde_json::json!({"value_type": "real", "value": 10.0}),
+        );
+        host_result["relinquished_priority"] = serde_json::json!(4);
+        host_result["relinquish_result"] = worker_result(
+            "bwp-relinquish-0123456789abcdef",
+            4,
+            serde_json::json!({"value_type": "null", "value": null}),
+            serde_json::json!({"value_type": "real", "value": 21.5}),
+        );
+        // A transport ACK without a new independent readback is not proof
+        // that the previous physical Priority_Array slot became NULL.
+        host_result["relinquish_result"]["result"]["readback_sequence"] =
+            serde_json::json!(0);
+
+        assert!(apply_host_bacnet_write_readback(
+            &mut candidate,
+            &mut events,
+            "bwp-0123456789abcdef0123456789abcdef",
+            (1234, 1, 17, 85),
+            8,
+            &host_result,
+        )
+        .is_err());
+        assert_eq!(candidate, before_candidate);
+        assert_eq!(events, before_events);
+    }
+
+    #[test]
     fn omitted_priority_keeps_server_slot_16_separate_from_proxy_priority() {
         let mut candidate = test_device();
         let mut event = test_event();
