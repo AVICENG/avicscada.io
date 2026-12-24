@@ -67,6 +67,10 @@ avic_bacnet_network_result avic_bacnet_network_layer_add_port(
     avic_bacnet_network_send_fn send,
     void *context);
 
+avic_bacnet_network_result avic_bacnet_network_layer_announce_port(
+    avic_bacnet_network_layer *layer,
+    uint16_t network_number);
+
 avic_bacnet_network_result avic_bacnet_network_layer_set_port_enabled(
     avic_bacnet_network_layer *layer,
     uint16_t network_number,
