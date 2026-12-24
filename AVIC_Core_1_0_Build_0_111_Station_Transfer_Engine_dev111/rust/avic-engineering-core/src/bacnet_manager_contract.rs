@@ -5817,7 +5817,7 @@ mod niagara_device_manager_job_contract_tests {
             BacnetManagerOperation::TimeSynchronize,
             BacnetManagerOperation::WhoHas,
         ] {
-            assert_eq!(job_for_operation(operation).is_some(), true);
+            assert!(job_for_operation(operation).is_some());
             assert_eq!(
                 worker_ipc_kind_for_operation(operation),
                 if operation == BacnetManagerOperation::WhoHas {
