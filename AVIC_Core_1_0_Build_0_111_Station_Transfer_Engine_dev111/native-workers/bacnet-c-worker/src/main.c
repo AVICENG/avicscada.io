@@ -133,7 +133,7 @@ typedef struct {
     int started;
 } mstp_runtime_port_t;
 
-#define AVIC_BACNET_WORKER_MAX_MSTP_PORTS AVIC_BACNET_MAX_NETWORK_PORTS
+#define AVIC_BACNET_WORKER_MAX_MSTP_PORTS (AVIC_BACNET_MAX_NETWORK_PORTS - 1u)
 
 typedef struct {
     char installation_id[129], project_id[129], station_id[129];
