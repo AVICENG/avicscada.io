@@ -1,3 +1,13 @@
+// Host Control mirrors the versioned RPC contract; its typed payloads and
+// explicit argument lists intentionally remain visible at this trust boundary.
+#![allow(
+    clippy::type_complexity,
+    clippy::too_many_arguments,
+    clippy::needless_borrow,
+    clippy::let_and_return,
+    clippy::clone_on_copy
+)]
+
 //! Strict, versioned local control-plane request envelope.
 //!
 //! DEV340-B starts with read-only operations. Mutations are gated until the
