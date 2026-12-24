@@ -60,6 +60,7 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 #include "bacnet/basic/service/h_apdu.h"
 #include "bacnet/basic/service/s_rp.h"
 #include "bacnet/basic/service/s_wp.h"
+#include "bacnet/basic/service/s_cov.h"
 #include "bacnet_server_value_codec.h"
 #include "bacnet/basic/service/s_rpm.h"
 #include "bacnet/basic/service/s_readrange.h"
@@ -217,6 +218,12 @@ static int32_t who_has_low, who_has_high;
 static int who_has_filter_by_name;
 static BACNET_OBJECT_ID who_has_expected_object;
 static char who_has_expected_name[256];
+
+static BACNET_ADDRESS cov_client_target;
+static uint8_t cov_client_invoke_id;
+static int cov_client_state;
+static unsigned cov_client_error_class, cov_client_error_code;
+static unsigned cov_client_abort_reason, cov_client_reject_reason;
 
 static int same_bacnet_source(const BACNET_ADDRESS *a, const BACNET_ADDRESS *b) {
     if (!a || !b || a->len > MAX_MAC_LEN || b->len > MAX_MAC_LEN ||
@@ -747,6 +754,12 @@ static void error_handler(BACNET_ADDRESS *src, uint8_t invoke,
         write_error_code = (unsigned)e;
         write_state = -2;
     }
+    if (src && cov_client_state == 0 &&
+        address_match(&cov_client_target, src) && invoke == cov_client_invoke_id) {
+        cov_client_error_class = (unsigned)c;
+        cov_client_error_code = (unsigned)e;
+        cov_client_state = -2;
+    }
     avic_bacnet_cov_transport_failure(src, invoke, (uint8_t)e);
 }
 
@@ -772,6 +785,11 @@ static void abort_handler(BACNET_ADDRESS *src, uint8_t invoke,
         write_abort_reason = reason;
         write_state = -3;
     }
+    if (src && cov_client_state == 0 &&
+        address_match(&cov_client_target, src) && invoke == cov_client_invoke_id) {
+        cov_client_abort_reason = reason;
+        cov_client_state = -3;
+    }
     avic_bacnet_cov_transport_failure(src, invoke, reason);
 }
 
@@ -795,8 +813,22 @@ static void reject_handler(BACNET_ADDRESS *src, uint8_t invoke, uint8_t reason)
         write_reject_reason = reason;
         write_state = -4;
     }
+    if (src && cov_client_state == 0 &&
+        address_match(&cov_client_target, src) && invoke == cov_client_invoke_id) {
+        cov_client_reject_reason = reason;
+        cov_client_state = -4;
+    }
     avic_bacnet_cov_transport_failure(src, invoke, reason);
 }
+static void cov_client_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
+{
+    if (source && cov_client_state == 0 &&
+        address_match(&cov_client_target, source) &&
+        invoke_id == cov_client_invoke_id) {
+        cov_client_state = 1;
+    }
+}
+
 static void write_property_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_id)
 {
     if (source && address_match(&write_target, source) &&
@@ -937,6 +969,8 @@ static int start_stack(worker_t *w) {
     apdu_set_confirmed_ack_handler(SERVICE_CONFIRMED_READ_RANGE, history_ack_handler);
     apdu_set_confirmed_simple_ack_handler(
         SERVICE_CONFIRMED_WRITE_PROPERTY, write_property_simple_ack);
+    apdu_set_confirmed_simple_ack_handler(
+        SERVICE_CONFIRMED_SUBSCRIBE_COV, cov_client_simple_ack);
     apdu_set_confirmed_simple_ack_handler(
         SERVICE_CONFIRMED_COV_NOTIFICATION, cov_notification_simple_ack);
     apdu_set_confirmed_handler(
@@ -5107,6 +5141,228 @@ static json_t *do_time_synchronize(json_t *payload, const char **kind)
     return json_pack("{s:s,s:s}", "mode", mode, "scope", scope);
 }
 
+static int valid_cov_subscription_keys(json_t *payload)
+{
+    static const char *const allowed[] = {
+        "request_id", "operation", "device_instance", "object_type",
+        "object_instance", "process_identifier", "property_id",
+        "array_index", "confirmed", "lifetime_seconds"
+    };
+    return object_has_only_keys(payload, allowed,
+        sizeof(allowed) / sizeof(allowed[0]));
+}
+
+/*
+ * COV client requests use the pinned BACnet Stack TSM. Rust request_id is a
+ * Station correlation token only; BACnet invoke IDs are allocated by the
+ * stack and are never supplied by the caller.
+ *
+ * This command waits for the correlated service result while continuing to
+ * service BACnet/IP, TSM retries, DCC and inbound COV traffic. Renewal is
+ * represented on the wire by another SubscribeCOV with a refreshed lifetime.
+ */
+static json_t *do_cov_subscription(worker_t *w, json_t *payload,
+                                   const char **kind)
+{
+    json_int_t request_id, device_value, object_type_value, object_value;
+    json_int_t process_value, lifetime_value, property_value = -1;
+    json_int_t array_value = -1;
+    const char *operation = strval(payload, "operation");
+    json_t *confirmed_json = json_object_get(payload, "confirmed");
+    const discovery_entry_t *entry = NULL;
+    BACNET_ADDRESS target = {0};
+    BACNET_SUBSCRIBE_COV_DATA subscription = {0};
+    uint8_t invoke_id = 0u;
+    uint64_t start_ms = 0u, previous_ms = 0u, now_ms = 0u;
+    uint64_t maintenance_ms = 0u;
+    int is_unsubscribe = operation && strcmp(operation, "unsubscribe") == 0;
+
+    if (!valid_cov_subscription_keys(payload) ||
+        !intval(payload, "request_id", &request_id) ||
+        request_id < 1 || request_id > UINT8_MAX ||
+        !operation ||
+        (strcmp(operation, "subscribe") != 0 &&
+         strcmp(operation, "renew") != 0 &&
+         strcmp(operation, "unsubscribe") != 0) ||
+        !intval(payload, "device_instance", &device_value) ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "object_type", &object_type_value) ||
+        object_type_value < 0 || object_type_value > MAX_BACNET_OBJECT ||
+        !intval(payload, "object_instance", &object_value) ||
+        object_value < 0 || object_value > BACNET_MAX_INSTANCE ||
+        !intval(payload, "process_identifier", &process_value) ||
+        process_value < 0 || (uint64_t)process_value > UINT32_MAX ||
+        !json_is_boolean(confirmed_json) ||
+        !intval(payload, "lifetime_seconds", &lifetime_value) ||
+        lifetime_value < 0 || lifetime_value > 86400 ||
+        (is_unsubscribe && lifetime_value != 0) ||
+        (!is_unsubscribe && lifetime_value == 0 &&
+            strcmp(operation, "subscribe") != 0)) {
+        *kind = "cov_subscription_error";
+        return error_payload("INVALID_COV_SUBSCRIPTION",
+            "Invalid COV request, operation, identity, lifetime or correlation token");
+    }
+
+    json_t *property_json = json_object_get(payload, "property_id");
+    json_t *array_json = json_object_get(payload, "array_index");
+    if (property_json &&
+        (!json_is_integer(property_json) ||
+         (property_value = json_integer_value(property_json)) < 0 ||
+         (uint64_t)property_value > UINT32_MAX)) {
+        *kind = "cov_subscription_error";
+        return error_payload("INVALID_COV_PROPERTY",
+            "property_id must be an unsigned BACnet property identifier");
+    }
+    if (array_json &&
+        (!json_is_integer(array_json) ||
+         (array_value = json_integer_value(array_json)) < 0 ||
+         (uint64_t)array_value > UINT32_MAX || !property_json)) {
+        *kind = "cov_subscription_error";
+        return error_payload("INVALID_COV_ARRAY_INDEX",
+            "array_index requires property_id and an unsigned value");
+    }
+
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        if (discovery_entries[i].device_instance == (uint32_t)device_value) {
+            if (entry) {
+                *kind = "cov_subscription_error";
+                return error_payload("AMBIGUOUS_DEVICE_INSTANCE",
+                    "COV requires one unambiguous discovered BACnet source");
+            }
+            entry = &discovery_entries[i];
+        }
+    }
+    if (!entry || entry->address_conflict) {
+        *kind = "cov_subscription_error";
+        return error_payload("DEVICE_NOT_UNIQUE",
+            "COV requires a previously discovered, unambiguous BACnet device");
+    }
+    target = entry->source;
+    if (target.mac_len > MAX_MAC_LEN || target.len > MAX_MAC_LEN) {
+        *kind = "cov_subscription_error";
+        return error_payload("INVALID_DEVICE_ADDRESS",
+            "Discovered BACnet address exceeds the supported address size");
+    }
+
+    subscription.subscriberProcessIdentifier = (uint32_t)process_value;
+    subscription.monitoredObjectIdentifier.type =
+        (BACNET_OBJECT_TYPE)object_type_value;
+    subscription.monitoredObjectIdentifier.instance = (uint32_t)object_value;
+    subscription.cancellationRequest = is_unsubscribe;
+    subscription.issueConfirmedNotifications =
+        json_is_true(confirmed_json) ? true : false;
+    subscription.lifetime = is_unsubscribe ? 0u : (uint32_t)lifetime_value;
+    subscription.covSubscribeToProperty = property_json != NULL;
+    if (property_json) {
+        subscription.monitoredProperty.property_identifier =
+            (BACNET_PROPERTY_ID)property_value;
+        subscription.monitoredProperty.property_array_index =
+            array_json ? (BACNET_ARRAY_INDEX)array_value : BACNET_ARRAY_ALL;
+    }
+
+    cov_client_target = target;
+    cov_client_invoke_id = 0u;
+    cov_client_state = 0;
+    cov_client_error_class = cov_client_error_code = 0u;
+    cov_client_abort_reason = cov_client_reject_reason = 0u;
+
+    invoke_id = Send_COV_Subscribe_Address(
+        &target,
+        (uint16_t)(entry->max_apdu ? entry->max_apdu : MAX_APDU),
+        &subscription);
+    if (!invoke_id) {
+        cov_client_state = 0;
+        *kind = "cov_subscription_error";
+        return error_payload("COV_TSM_UNAVAILABLE",
+            "BACnet Stack could not allocate or send a COV transaction");
+    }
+    cov_client_invoke_id = invoke_id;
+
+    if (!monotonic_milliseconds(&start_ms)) {
+        cov_client_state = -6;
+    } else {
+        previous_ms = start_ms;
+        while (cov_client_state == 0) {
+            if (!monotonic_milliseconds(&now_ms) ||
+                now_ms < start_ms || now_ms < previous_ms) {
+                cov_client_state = -6;
+                break;
+            }
+            uint64_t elapsed = now_ms - start_ms;
+            if (elapsed >= (uint64_t)w->timeout_ms) break;
+            uint64_t remaining = (uint64_t)w->timeout_ms - elapsed;
+            uint16_t receive_timeout =
+                (uint16_t)(remaining < 100u ? remaining : 100u);
+            BACNET_ADDRESS source = {0};
+            uint8_t rx[MAX_MPDU] = {0};
+            uint16_t received =
+                datalink_receive(&source, rx, MAX_MPDU, receive_timeout);
+            if (received > 0) npdu_handler(&source, rx, received);
+            if (!monotonic_milliseconds(&now_ms) || now_ms < previous_ms) {
+                cov_client_state = -6;
+                break;
+            }
+            uint64_t delta_ms = now_ms - previous_ms;
+            tsm_timer_milliseconds(
+                (uint16_t)(delta_ms > UINT16_MAX ? UINT16_MAX : delta_ms));
+            maintenance_ms += delta_ms;
+            while (maintenance_ms >= 1000u) {
+                datalink_maintenance_timer(1u);
+                dcc_timer_seconds(1u);
+                maintenance_ms -= 1000u;
+            }
+            avic_bacnet_cov_transport_tick();
+            if (w->telemetry && !avic_bacnet_cov_worker_pump(
+                    w->telemetry, w->device_instance, now_ms)) {
+                cov_client_state = -6;
+                break;
+            }
+            previous_ms = now_ms;
+            if (tsm_invoke_id_failed(invoke_id) && cov_client_state == 0)
+                cov_client_state = -5;
+        }
+    }
+
+    int acknowledged = cov_client_state == 1;
+    if (invoke_id && !tsm_invoke_id_free(invoke_id))
+        tsm_free_invoke_id(invoke_id);
+    cov_client_invoke_id = 0u;
+    if (!acknowledged) {
+        int state = cov_client_state;
+        cov_client_state = 0;
+        *kind = "cov_subscription_error";
+        if (state == -2)
+            return json_pack("{s:s,s:i,s:i,s:i}",
+                "code", "BACNET_ERROR",
+                "error_class", (int)cov_client_error_class,
+                "error_code", (int)cov_client_error_code,
+                "request_id", (int)request_id);
+        if (state == -3)
+            return json_pack("{s:s,s:i,s:i}",
+                "code", "BACNET_ABORT",
+                "abort_reason", (int)cov_client_abort_reason,
+                "request_id", (int)request_id);
+        if (state == -4)
+            return json_pack("{s:s,s:i,s:i}",
+                "code", "BACNET_REJECT",
+                "reject_reason", (int)cov_client_reject_reason,
+                "request_id", (int)request_id);
+        if (state == -5)
+            return json_pack("{s:s,s:i}",
+                "code", "BACNET_TIMEOUT", "request_id", (int)request_id);
+        return json_pack("{s:s,s:i}",
+            "code", "COV_TRANSACTION_FAILED", "request_id", (int)request_id);
+    }
+
+    cov_client_state = 0;
+    *kind = "cov_subscription_ack";
+    return json_pack("{s:i,s:i,s:s,s:i}",
+        "request_id", (int)request_id,
+        "bacnet_invoke_id", (int)invoke_id,
+        "operation", operation,
+        "device_instance", (int)device_value);
+}
+
 static int process(worker_t *w,json_t *r) {
     const char *kind=strval(r,"kind"),*contract=strval(r,"contract");
     json_int_t version,seq;json_t *p=json_object_get(r,"payload");
@@ -5213,6 +5469,11 @@ static int process(worker_t *w,json_t *r) {
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_read_calendar_details(w,p,&out_kind);
+    } else if(!strcmp(kind,"cov_subscription")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_cov_subscription(w,p,&out_kind);
     } else if(!strcmp(kind,"poll_batch")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
