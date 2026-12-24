@@ -827,7 +827,6 @@ impl StationRuntime {
             .map(|result| Some((decision.skipped_periods, result)))
     }
 
-
     /// Rebuild polling suppression from canonical Station Points and
     /// ACK-confirmed COV snapshots. Matching is deliberately one-to-one:
     /// ambiguous duplicate ProxyExts remain polled rather than losing fallback.
@@ -846,14 +845,44 @@ impl StationRuntime {
             })
             .collect();
         for snapshot in active {
+            // CovKey intentionally carries the transport identity, not a UI Point ID.
+            // Resolve it back through the signed Station topology and require a
+            // unique Device Instance within the exact DriverInstance. If the same
+            // instance is present on multiple networks/devices, keep polling.
+            let mut devices = station
+                .networks
+                .iter()
+                .flat_map(|network| network.drivers.iter())
+                .filter(|driver| driver.id == snapshot.key.driver_instance_id)
+                .flat_map(|driver| driver.devices.iter())
+                .filter(|device| {
+                    device
+                        .protocol_address
+                        .strip_prefix("device:")
+                        .and_then(|value| value.parse::<u32>().ok())
+                        == Some(snapshot.key.device_instance)
+                });
+            let Some(device) = devices.next() else {
+                continue;
+            };
+            if devices.next().is_some() {
+                continue;
+            }
+            let device_id = device.id.as_str();
             let mut matches = station.points.iter().filter(|point| {
-                let PointOwner::Physical { driver_id, .. } = &point.owner else {
+                let PointOwner::Physical {
+                    driver_id: point_driver_id,
+                    device_id: point_device_id,
+                    ..
+                } = &point.owner
+                else {
                     return false;
                 };
                 let Some(proxy) = point.bacnet_proxy.as_ref() else {
                     return false;
                 };
-                driver_id == &snapshot.key.driver_instance_id
+                point_driver_id == &snapshot.key.driver_instance_id
+                    && point_device_id == device_id
                     && proxy.device_instance == snapshot.key.device_instance
                     && proxy.object_type == u32::from(snapshot.key.object_type)
                     && proxy.object_instance == snapshot.key.object_instance
