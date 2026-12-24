@@ -93,7 +93,9 @@ function applyBacnetRuntimeSnapshot(context, snapshot) {
     if(live) updateNodeLive(node,live);
   });
   const selected=state.selected;
-  if(selected?.kind==="point" && selected.node_id.startsWith("application/"+context.appId+"/station/"+context.stationId+"/")) {
+  const pointIdentity=selected?.kind==="point"
+    ?selected.node_id.match(/^point\/([^/]+)\/([^/]+)\//):null;
+  if(pointIdentity && pointIdentity[1]===context.appId && pointIdentity[2]===context.stationId) {
     renderNodeDetails(selected);
   }
 }
