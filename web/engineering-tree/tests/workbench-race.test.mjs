@@ -17,6 +17,12 @@ async function loginWorkbench(page) {
   await page.locator("#login-password").fill("test-password");
   await page.locator("#login-form button[type=submit]").click();
   await page.locator("#project-form").waitFor({ state: "visible" });
+  const projectId = new URL(page.url()).searchParams.get("project");
+  if (projectId) {
+    await page.locator("#project-id").fill(projectId);
+    await page.locator("#project-form button[type=submit]").click();
+    await page.waitForFunction(id => document.querySelector("#status-message")?.textContent.includes("Project " + id), projectId);
+  }
 }
 
 function node(projectId, hasChildren = false) {
