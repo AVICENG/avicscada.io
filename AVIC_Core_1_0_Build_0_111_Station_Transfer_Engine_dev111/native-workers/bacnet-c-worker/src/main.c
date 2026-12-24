@@ -158,6 +158,17 @@ static worker_t *active_cov_worker;
 static worker_t *active_network_worker;
 static uint16_t active_receive_network;
 
+static int worker_age_router_table(worker_t *worker)
+{
+    uint64_t now_ms = 0u;
+    if (worker == NULL || !monotonic_milliseconds(&now_ms)) return 0;
+    avic_bacnet_network_layer_set_time(&worker->network_layer, now_ms);
+    (void)avic_bacnet_network_layer_purge_expired(
+        &worker->network_layer, now_ms,
+        AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
+    return 1;
+}
+
 uint16_t avic_bacnet_worker_active_receive_network(void)
 {
     return active_receive_network;
@@ -221,7 +232,8 @@ static int bacnet_station_network_send(
     BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
     uint8_t *apdu, unsigned apdu_length)
 {
-    if (active_network_worker == NULL || npdu_data == NULL)
+    if (active_network_worker == NULL || npdu_data == NULL ||
+        !worker_age_router_table(active_network_worker))
         return 0;
     return avic_bacnet_network_layer_send(
         &active_network_worker->network_layer,
@@ -248,15 +260,10 @@ static void dispatch_bacnet_network_npdu_on_port(
     avic_bacnet_network_result result;
     if (worker == NULL || source == NULL || npdu == NULL ||
         npdu_length == 0u) return;
-    uint64_t now_ms = 0u;
-    if (!monotonic_milliseconds(&now_ms)) {
+    if (!worker_age_router_table(worker)) {
         fprintf(stderr, "BACnet Network Layer cannot age router entries: monotonic clock unavailable\\n");
         return;
     }
-    avic_bacnet_network_layer_set_time(&worker->network_layer, now_ms);
-    (void)avic_bacnet_network_layer_purge_expired(
-        &worker->network_layer, now_ms,
-        AVIC_BACNET_ROUTER_ENTRY_LIFETIME_MS);
     result = avic_bacnet_network_layer_receive(
         &worker->network_layer, ingress_network,
         source, npdu, npdu_length);
