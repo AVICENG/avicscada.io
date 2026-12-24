@@ -606,6 +606,29 @@ mod tests {
     }
 
     #[test]
+    fn renewal_and_restart_are_isolated_per_driver_instance() {
+        let mut registry = CovRegistry::default();
+        let first_key = key();
+        let mut second_key = key();
+        second_key.driver_instance_id = "driver-2".to_owned();
+
+        let first = registry.subscribe(first_key.clone(), true, 60, 0, 7, 3).unwrap();
+        let second = registry.subscribe(second_key.clone(), true, 60, 0, 7, 9).unwrap();
+        registry.acknowledge(first.request_id, "driver-1", 1, 7, 3).unwrap();
+        registry.acknowledge(second.request_id, "driver-2", 1, 7, 9).unwrap();
+
+        assert_eq!(registry.tick("driver-1", 48_001, 7, 3).len(), 1);
+        assert_eq!(registry.tick("driver-2", 48_001, 7, 9).len(), 1);
+
+        let replay = registry.worker_restarted("driver-1", 48_002, 7, 4).unwrap();
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay[0].key.driver_instance_id, "driver-1");
+        let untouched = registry.snapshot(&second_key).unwrap();
+        assert_eq!(untouched.worker_epoch, 9);
+        assert_eq!(untouched.state, CovState::PendingRenew);
+    }
+
+    #[test]
     fn explicit_renewal_requires_active_matching_subscription_and_ack() {
         let mut registry = CovRegistry::default();
         let subscribe = registry.subscribe(key(), true, 300, 1_000, 7, 3).unwrap();
