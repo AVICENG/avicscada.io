@@ -715,74 +715,139 @@ impl StationBackedDriverAdmissionAuthority {
         audit: std::sync::Arc<avic_security_core::audit::AuditChain>,
         max_point_age_ns: u64,
     ) -> Result<Self, &'static str> {
-        if max_point_age_ns == 0 { return Err("command_admission_point_age_policy_invalid"); }
-        Ok(Self { worker, station, audit, max_point_age_ns })
+        if max_point_age_ns == 0 {
+            return Err("command_admission_point_age_policy_invalid");
+        }
+        Ok(Self {
+            worker,
+            station,
+            audit,
+            max_point_age_ns,
+        })
     }
 
     fn decide(
         &self,
         r: &crate::host_control::PointCommandAdmissionRequest,
     ) -> Result<crate::host_control::PointCommandAdmissionContext, &'static str> {
-        use crate::command_admission::{AccessLease, CommandOperation, CommandRequest, CommandPriority};
+        use crate::command_admission::{
+            AccessLease, CommandOperation, CommandPriority, CommandRequest,
+        };
         use std::collections::BTreeSet;
 
-        if r.command_id.trim().is_empty() || r.station_id.trim().is_empty()
-            || r.driver_instance_id.trim().is_empty() || r.principal_id.trim().is_empty()
-            || r.point_id.trim().is_empty() || r.generation == 0 || r.fencing_epoch == 0
-            || r.now_ns == 0 || r.deadline_ns <= r.now_ns || !(1..=16).contains(&r.bacnet_priority)
-        { return Err("bacnet_point_command_admission_request_invalid"); }
+        if r.command_id.trim().is_empty()
+            || r.station_id.trim().is_empty()
+            || r.driver_instance_id.trim().is_empty()
+            || r.principal_id.trim().is_empty()
+            || r.point_id.trim().is_empty()
+            || r.generation == 0
+            || r.fencing_epoch == 0
+            || r.now_ns == 0
+            || r.deadline_ns <= r.now_ns
+            || !(1..=16).contains(&r.bacnet_priority)
+        {
+            return Err("bacnet_point_command_admission_request_invalid");
+        }
 
-        let op = if matches!(r.value, crate::command_admission::CommandValue::Null) { "relinquish" } else { "write" };
+        let op = if matches!(r.value, crate::command_admission::CommandValue::Null) {
+            "relinquish"
+        } else {
+            "write"
+        };
         let auth = self.station.command_authority_snapshot_for_principal(
-            &r.principal_id, &r.point_id, op, r.now_ns
+            &r.principal_id,
+            &r.point_id,
+            op,
+            r.now_ns,
         )?;
         if auth.generation != r.generation || auth.fencing_epoch != r.fencing_epoch {
             return Err("station_command_authority_generation_fenced");
         }
-        let durable = auth.lease.as_ref().ok_or("station_command_lease_missing_or_expired")?;
-        if durable.station_id != r.station_id || durable.principal_id != r.principal_id
-            || durable.generation != r.generation || durable.fencing_epoch != r.fencing_epoch
-            || durable.expires_at_ns <= r.now_ns || !durable.point_scope.contains(&r.point_id)
+        let durable = auth
+            .lease
+            .as_ref()
+            .ok_or("station_command_lease_missing_or_expired")?;
+        if durable.station_id != r.station_id
+            || durable.principal_id != r.principal_id
+            || durable.generation != r.generation
+            || durable.fencing_epoch != r.fencing_epoch
+            || durable.expires_at_ns <= r.now_ns
+            || !durable.point_scope.contains(&r.point_id)
             || !durable.operations.contains(op)
-        { return Err("station_command_lease_scope_mismatch"); }
+        {
+            return Err("station_command_lease_scope_mismatch");
+        }
 
-        let arbitration = self.station.station_command_arbitration_snapshot(&r.point_id, op, r.now_ns)?;
-        if arbitration.active_generation != r.generation || arbitration.active_fencing_epoch != r.fencing_epoch {
+        let arbitration =
+            self.station
+                .station_command_arbitration_snapshot(&r.point_id, op, r.now_ns)?;
+        if arbitration.active_generation != r.generation
+            || arbitration.active_fencing_epoch != r.fencing_epoch
+        {
             return Err("station_command_arbitration_generation_fenced");
         }
         match (&auth.owner, &arbitration.owner) {
-            (None, None) => {},
-            (Some(d), Some(a)) if d.point_id == r.point_id && d.command_id == a.command_id
-                && d.principal_id == a.principal_id && d.command_priority == a.priority => {},
+            (None, None) => {}
+            (Some(d), Some(a))
+                if d.point_id == r.point_id
+                    && d.command_id == a.command_id
+                    && d.principal_id == a.principal_id
+                    && d.command_priority == a.priority => {}
             _ => return Err("station_command_authority_arbitration_mismatch"),
         }
 
-        let point = self.station.bacnet_point_command_snapshot(&r.point_id, r.now_ns, self.max_point_age_ns)?
+        let point = self
+            .station
+            .bacnet_point_command_snapshot(&r.point_id, r.now_ns, self.max_point_age_ns)?
             .ok_or("station_bacnet_point_command_snapshot_missing")?;
-        if point.station_id != r.station_id || point.point_id != r.point_id
-            || point.driver_id != r.driver_instance_id || point.generation != r.generation
-            || !point.matches_bacnet_target(r.device_instance, r.object_type, r.object_instance, r.property_id, r.bacnet_priority)
-        { return Err("station_bacnet_proxy_binding_mismatch"); }
+        if point.station_id != r.station_id
+            || point.point_id != r.point_id
+            || point.driver_id != r.driver_instance_id
+            || point.generation != r.generation
+            || !point.matches_bacnet_target(
+                r.device_instance,
+                r.object_type,
+                r.object_instance,
+                r.property_id,
+                r.bacnet_priority,
+            )
+        {
+            return Err("station_bacnet_proxy_binding_mismatch");
+        }
 
         let mut operations = BTreeSet::new();
         for value in &durable.operations {
             operations.insert(match value.as_str() {
-                "write" => CommandOperation::Write, "start" => CommandOperation::Start,
-                "stop" => CommandOperation::Stop, "relinquish" => CommandOperation::Relinquish,
+                "write" => CommandOperation::Write,
+                "start" => CommandOperation::Start,
+                "stop" => CommandOperation::Stop,
+                "relinquish" => CommandOperation::Relinquish,
                 _ => return Err("station_command_lease_operation_invalid"),
             });
         }
         let lease = AccessLease {
-            lease_id: durable.lease_id.clone(), principal_id: durable.principal_id.clone(),
-            station_id: durable.station_id.clone(), point_scope: durable.point_scope.clone(),
-            operations, allowed_bacnet_priorities: durable.allowed_bacnet_priorities.clone(),
-            expires_at_ns: durable.expires_at_ns, revoked: false,
+            lease_id: durable.lease_id.clone(),
+            principal_id: durable.principal_id.clone(),
+            station_id: durable.station_id.clone(),
+            point_scope: durable.point_scope.clone(),
+            operations,
+            allowed_bacnet_priorities: durable.allowed_bacnet_priorities.clone(),
+            expires_at_ns: durable.expires_at_ns,
+            revoked: false,
         };
         let command = CommandRequest {
-            command_id: r.command_id.clone(), principal_id: r.principal_id.clone(),
-            station_id: r.station_id.clone(), point_id: r.point_id.clone(),
-            operation: if op == "write" { CommandOperation::Write } else { CommandOperation::Relinquish },
-            generation: r.generation, fencing_epoch: r.fencing_epoch, value: r.value,
+            command_id: r.command_id.clone(),
+            principal_id: r.principal_id.clone(),
+            station_id: r.station_id.clone(),
+            point_id: r.point_id.clone(),
+            operation: if op == "write" {
+                CommandOperation::Write
+            } else {
+                CommandOperation::Relinquish
+            },
+            generation: r.generation,
+            fencing_epoch: r.fencing_epoch,
+            value: r.value,
             deadline_ns: r.deadline_ns,
         };
         // This Host endpoint is the authenticated operator path; the Station
@@ -790,19 +855,38 @@ impl StationBackedDriverAdmissionAuthority {
         let priority = CommandPriority::Operator;
         let admitted = if op == "write" {
             crate::command_admission::admit_bacnet_command(
-                &command, Some(&lease), &arbitration, &point.contract, priority, r.bacnet_priority, r.now_ns
+                &command,
+                Some(&lease),
+                &arbitration,
+                &point.contract,
+                priority,
+                r.bacnet_priority,
+                r.now_ns,
             )
         } else {
             crate::command_admission::admit_command(
-                &command, Some(&lease), &arbitration, &point.contract, priority, r.now_ns
+                &command,
+                Some(&lease),
+                &arbitration,
+                &point.contract,
+                priority,
+                r.now_ns,
             )
-        }.map_err(|_| "bacnet_point_command_admission_denied")?;
-        if admitted.lease_id != durable.lease_id || admitted.station_id != r.station_id
-            || admitted.point_id != r.point_id || admitted.generation != r.generation
+        }
+        .map_err(|_| "bacnet_point_command_admission_denied")?;
+        if admitted.lease_id != durable.lease_id
+            || admitted.station_id != r.station_id
+            || admitted.point_id != r.point_id
+            || admitted.generation != r.generation
             || admitted.fencing_epoch != r.fencing_epoch
-        { return Err("bacnet_point_command_admission_scope_mismatch"); }
+        {
+            return Err("bacnet_point_command_admission_scope_mismatch");
+        }
         Ok(crate::host_control::PointCommandAdmissionContext {
-            lease, arbitration, station_point: point, trusted_priority: priority,
+            lease,
+            arbitration,
+            station_point: point,
+            trusted_priority: priority,
         })
     }
 
@@ -814,35 +898,58 @@ impl StationBackedDriverAdmissionAuthority {
         use sha2::Digest as _;
         let seed = format!("{}:{}:{}", r.station_id, r.command_id, r.now_ns);
         let hash = sha2::Sha256::digest(seed.as_bytes());
-        let event_id = format!("bacnet-admission-{}", hash.iter().map(|b| format!("{b:02x}")).collect::<String>());
-        let (outcome, reason) = match result { Ok(_) => ("authorized", None), Err(e) => ("denied", Some(*e)) };
-        self.audit.append(avic_security_core::audit::AuditEvent {
-            event_id, occurred_at: format!("station-monotonic-ns:{}", r.now_ns),
-            actor_id: if r.principal_id.trim().is_empty() { "unauthenticated".into() } else { r.principal_id.clone() },
-            action: "bacnet.point_command.admission".into(), resource_type: "bacnet_point_command".into(),
-            resource_id: if r.point_id.trim().is_empty() { "invalid-point".into() } else { r.point_id.clone() },
-            outcome: outcome.into(),
-            details: serde_json::json!({
-                "command_id": r.command_id, "driver_instance_id": r.driver_instance_id,
-                "worker_id": r.worker_id, "artifact_id": r.artifact_id, "point_id": r.point_id,
-                "generation": r.generation, "fencing_epoch": r.fencing_epoch,
-                "device_instance": r.device_instance, "object_type": r.object_type,
-                "object_instance": r.object_instance, "property_id": r.property_id,
-                "bacnet_priority": r.bacnet_priority, "value": format!("{:?}", r.value),
-                "reason": reason
-            }),
-        }).map(|_| ()).map_err(|_| "bacnet_point_command_admission_audit_failed")
+        let event_id = format!(
+            "bacnet-admission-{}",
+            hash.iter().map(|b| format!("{b:02x}")).collect::<String>()
+        );
+        let (outcome, reason) = match result {
+            Ok(_) => ("authorized", None),
+            Err(e) => ("denied", Some(*e)),
+        };
+        self.audit
+            .append(avic_security_core::audit::AuditEvent {
+                event_id,
+                occurred_at: format!("station-monotonic-ns:{}", r.now_ns),
+                actor_id: if r.principal_id.trim().is_empty() {
+                    "unauthenticated".into()
+                } else {
+                    r.principal_id.clone()
+                },
+                action: "bacnet.point_command.admission".into(),
+                resource_type: "bacnet_point_command".into(),
+                resource_id: if r.point_id.trim().is_empty() {
+                    "invalid-point".into()
+                } else {
+                    r.point_id.clone()
+                },
+                outcome: outcome.into(),
+                details: serde_json::json!({
+                    "command_id": r.command_id, "driver_instance_id": r.driver_instance_id,
+                    "worker_id": r.worker_id, "artifact_id": r.artifact_id, "point_id": r.point_id,
+                    "generation": r.generation, "fencing_epoch": r.fencing_epoch,
+                    "device_instance": r.device_instance, "object_type": r.object_type,
+                    "object_instance": r.object_instance, "property_id": r.property_id,
+                    "bacnet_priority": r.bacnet_priority, "value": format!("{:?}", r.value),
+                    "reason": reason
+                }),
+            })
+            .map(|_| ())
+            .map_err(|_| "bacnet_point_command_admission_audit_failed")
     }
 }
 
 impl crate::host_control::DriverAdmissionAuthority for StationBackedDriverAdmissionAuthority {
     fn approve(
-        &self, prepared: &crate::worker_registry::PreparedWorkerInstance, protocol: &DriverProtocol,
-    ) -> Result<crate::host_control::DriverAdmissionApproval, &'static str> {
+        &self,
+        prepared: &crate::worker_registry::PreparedWorkerInstance,
+        protocol: &DriverProtocol,
+    ) -> Result<DriverAdmissionApproval, &'static str> {
         self.worker.approve(prepared, protocol)
     }
+
     fn point_command_admission(
-        &self, request: &crate::host_control::PointCommandAdmissionRequest,
+        &self,
+        request: &crate::host_control::PointCommandAdmissionRequest,
     ) -> Result<crate::host_control::PointCommandAdmissionContext, &'static str> {
         let result = self.decide(request);
         self.audit(request, &result)?;
