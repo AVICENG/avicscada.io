@@ -270,15 +270,18 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
 {
     avic_bacnet_network_layer layer;
     capture_t ip, mstp;
-    BACNET_ADDRESS destination;
-    BACNET_NPDU_DATA data;
-    uint8_t apdu[] = { 0x10u, 0x20u };
+    BACNET_ADDRESS destination, router_source;
+    BACNET_NPDU_DATA data, network_data, decoded_data;
     BACNET_ADDRESS decoded_destination, decoded_source;
-    BACNET_NPDU_DATA decoded_data;
+    uint8_t apdu[] = { 0x10u, 0x20u };
+    uint8_t advertisement[16];
     memset(&ip, 0, sizeof(ip));
     memset(&mstp, 0, sizeof(mstp));
     memset(&destination, 0, sizeof(destination));
+    memset(&router_source, 0, sizeof(router_source));
     memset(&data, 0, sizeof(data));
+    router_source.mac_len = 1u;
+    router_source.mac[0] = 0x0bu;
     avic_bacnet_network_layer_init(&layer, NULL, NULL);
     assert(avic_bacnet_network_layer_add_port(
         &layer, 100u, capture_send, &ip) == AVIC_BACNET_NETWORK_OK);
@@ -314,11 +317,43 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
     assert(ip.sends == 2u && mstp.sends == 2u);
 
-    /* An unanswered lookup is retired after its bounded lifetime. */
-    avic_bacnet_network_layer_set_time(&layer, 66000u);
+    /* I-Am-Router learns the DNET and clears its outstanding lookup. */
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    int header_length = npdu_encode_pdu(
+        advertisement, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    advertisement[header_length] = 0x01u;
+    advertisement[header_length + 1u] = 0x2cu;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router_source, advertisement,
+        (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.route_count == 1u);
+    assert(layer.discovery_count == 0u);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(ip.sends == 3u && mstp.sends == 2u);
+    assert(ip.destination.mac_len == 1u &&
+        ip.destination.mac[0] == router_source.mac[0]);
+
+    /* A separate unanswered DNET is retried, then its lookup state expires. */
+    destination.net = 301u;
+    avic_bacnet_network_layer_set_time(&layer, 7000u);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
-    assert(ip.sends == 3u && mstp.sends == 3u);
+    assert(ip.sends == 4u && mstp.sends == 3u);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+    assert(ip.sends == 4u && mstp.sends == 3u);
+    avic_bacnet_network_layer_set_time(&layer, 8000u);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+    assert(ip.sends == 5u && mstp.sends == 4u);
+    avic_bacnet_network_layer_set_time(&layer, 68000u);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+    assert(ip.sends == 6u && mstp.sends == 5u);
     assert(layer.discovery_count == 1u);
 }
 
