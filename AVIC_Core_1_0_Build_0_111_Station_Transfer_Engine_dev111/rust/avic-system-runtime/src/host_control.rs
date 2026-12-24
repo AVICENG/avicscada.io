@@ -5102,7 +5102,9 @@ fn bacnet_poll_failed_point_ids(
     let mut comm_lost = Vec::new();
     let mut bad = Vec::new();
     for row in rows {
-        let status = row.get("status").and_then(Value::as_str)
+        let status = row
+            .get("status")
+            .and_then(Value::as_str)
             .ok_or("bacnet_poll_worker_batch_failed")?;
         let target = match status {
             // No usable BACnet response: Niagara communication fault.
@@ -5111,7 +5113,9 @@ fn bacnet_poll_failed_point_ids(
             "property_error" | "decode_error" => &mut bad,
             _ => continue,
         };
-        let point_id = row.get("point_id").and_then(Value::as_str)
+        let point_id = row
+            .get("point_id")
+            .and_then(Value::as_str)
             .filter(|id| expected_point_ids.iter().any(|expected| expected == id))
             .ok_or("bacnet_poll_worker_batch_failed")?;
         if !target.iter().any(|existing| existing == point_id) {
