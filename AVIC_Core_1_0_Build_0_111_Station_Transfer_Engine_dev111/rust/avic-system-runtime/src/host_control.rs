@@ -7726,6 +7726,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quarantined_stop_retry_skips_only_already_removed_endpoint() {
+        let quarantined = crate::host_instance_table::HostInstanceState::Quarantined;
+        let active = crate::host_instance_table::HostInstanceState::Active;
+        assert!(stop_can_skip_endpoint_fence(&quarantined, false, false));
+        assert!(!stop_can_skip_endpoint_fence(&quarantined, true, false));
+        assert!(!stop_can_skip_endpoint_fence(&quarantined, false, true));
+        assert!(!stop_can_skip_endpoint_fence(&active, false, false));
+    }
+
+    #[test]
     fn final_bacnet_admission_rejects_latest_station_contract_changes_before_dispatch() {
         let request = CommandRequest {
             command_id: "cmd-final".into(),
