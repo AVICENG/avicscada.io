@@ -1299,10 +1299,12 @@ impl BacnetServerRuntimeDispatcher {
     /// trusted ingress Station generation.
     ///
     /// Supported initial values are Object_Name and Description for both
-    /// Creators, Calendar Date_List (typed BACnet date/range/week-and-day
-    /// entries), and NotificationClass Priority and Ack_Required. Recipient
-    /// List, EventEnrollment, Schedule and TrendLog remain fail-closed until
-    /// their Station manager bindings and typed persistence paths are composed.
+    /// Creators, Calendar Date_List, and NotificationClass Priority,
+    /// Ack_Required and device-addressed Recipient_List values at minute
+    /// precision. BACnet address-CHOICE recipients and sub-minute time ranges
+    /// remain fail-closed because the Station model cannot preserve them
+    /// losslessly. EventEnrollment, Schedule and TrendLog remain fail-closed
+    /// until their Station manager bindings and typed persistence paths exist.
     /// No incomplete descriptor is exported and no false ComplexACK is returned.
     pub fn with_transactional_station_store(
         self,
