@@ -654,6 +654,30 @@ struct BacnetPointWriteCommand {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct BacnetCommandLeaseGrant {
+    point_ids: Vec<String>,
+    allowed_priorities: Vec<u8>,
+    duration_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetCommandLeaseRenew {
+    lease_id: String,
+    point_id: String,
+    duration_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacnetCommandLeaseRevoke {
+    lease_id: String,
+    point_id: String,
+}
+
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BacnetScheduleDiscoverCommand {
     device_instance: u32,
     offset: u32,
@@ -1279,6 +1303,18 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/write",
                 post(write_bacnet_point),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/leases",
+                post(grant_bacnet_command_lease),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/leases/renew",
+                post(renew_bacnet_command_lease),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/points/leases/revoke",
+                post(revoke_bacnet_command_lease),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/networks/:network_id/drivers/:driver_id/discovery/:observation_id/accept",
@@ -5949,6 +5985,168 @@ async fn write_bacnet_point(
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
         Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+
+
+fn bacnet_lease_session(
+    principal: &EngineeringPrincipal,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+) -> Result<String, ApiError> {
+    if !principal.can_write_point_at(installation_id, project_id, station_id) {
+        return Err(ApiError::Forbidden);
+    }
+    principal.session_token.clone().ok_or(ApiError::Unauthorized)
+}
+
+fn request_supervisor_bacnet_lease_operation(
+    client: Arc<dyn HostControlRequestClient>,
+    installation_id: String,
+    project_id: String,
+    station_id: String,
+    driver_instance_id: Option<String>,
+    request_id: String,
+    operation: &'static str,
+    mut command_payload: serde_json::Value,
+) -> Result<serde_json::Value, ApiError> {
+    let payload = command_payload.as_object_mut().ok_or(ApiError::Internal)?;
+    payload.insert("installation_id".into(), installation_id.into());
+    payload.insert("project_id".into(), project_id.into());
+    payload.insert("station_id".into(), station_id.into());
+    if let Some(driver_id) = driver_instance_id {
+        payload.insert("driver_instance_id".into(), driver_id.into());
+    }
+    let body = serde_json::to_vec(&serde_json::json!({
+        "contract": HOST_CONTROL_CONTRACT,
+        "version": HOST_CONTROL_MUTATION_VERSION,
+        "request_id": request_id,
+        "operation": operation,
+        "payload": command_payload
+    })).map_err(|_| ApiError::Internal)?;
+    let response = client.request(body, Duration::from_secs(17))
+        .map_err(|_| ApiError::Unavailable)?;
+    let response: serde_json::Value =
+        serde_json::from_slice(&response).map_err(|_| ApiError::Unavailable)?;
+    if response.get("contract").and_then(serde_json::Value::as_str) != Some(HOST_CONTROL_CONTRACT)
+        || response.get("version").and_then(serde_json::Value::as_u64)
+            != Some(HOST_CONTROL_MUTATION_VERSION)
+        || response.get("request_id").and_then(serde_json::Value::as_str)
+            != Some(request_id.as_str())
+        || response.get("ok").and_then(serde_json::Value::as_bool) != Some(true)
+    {
+        return Err(ApiError::Unavailable);
+    }
+    response.get("result").cloned().map(JsonValueIntoApi).ok_or(ApiError::Unavailable)
+}
+
+struct JsonValueIntoApi(serde_json::Value);
+impl From<JsonValueIntoApi> for serde_json::Value {
+    fn from(value: JsonValueIntoApi) -> Self { value.0 }
+}
+
+async fn grant_bacnet_command_lease(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(String, String, String, String)>,
+    Json(request): Json<BacnetCommandLeaseGrant>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &driver_id] { validate_id(id)?; }
+    if request.point_ids.is_empty() || request.point_ids.len() > 256
+        || request.point_ids.iter().any(|id| validate_id(id).is_err())
+        || request.allowed_priorities.is_empty()
+        || request.allowed_priorities.len() > 16
+        || request.allowed_priorities.iter().any(|p| !(1..=16).contains(p))
+        || request.allowed_priorities.iter().collect::<BTreeSet<_>>().len() != request.allowed_priorities.len()
+        || !(1_000..=300_000).contains(&request.duration_ms)
+    {
+        return Err(ApiError::BadRequest("Invalid BACnet command lease scope or duration"));
+    }
+    let key = SupervisorStationKey { project_id: project_id.clone(), application_id: application_id.clone(), station_id: station_id.clone() };
+    let entry = state.supervisors.get(&key).map_err(|_| ApiError::Unavailable)?.ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&entry.installation_id) { return Err(ApiError::Forbidden); }
+    let session_token = bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
+    let client = entry.client.clone();
+    let installation_id = entry.installation_id.clone();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let request_id = next_supervisor_request_id();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(&store, &registry, &project_id, &application_id, &station_id, &driver_id)?;
+        if batch.protocol != "bacnet" { return Err(ApiError::BadRequest("Command leases are available only for BACnet drivers")); }
+        request_supervisor_bacnet_lease_operation(
+            client, installation_id, project_id, station_id, Some(driver_id), request_id,
+            "grant_bacnet_command_lease",
+            serde_json::json!({"session_token":session_token,"point_ids":request.point_ids,
+                "allowed_priorities":request.allowed_priorities,"duration_ms":request.duration_ms}),
+        )
+    });
+    match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok(value))) => Ok(Json(value)),
+        Ok(Ok(Err(error))) => Err(error),
+        _ => Err(ApiError::Unavailable),
+    }
+}
+
+async fn renew_bacnet_command_lease(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(String, String, String, String)>,
+    Json(request): Json<BacnetCommandLeaseRenew>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &driver_id, &request.lease_id, &request.point_id] { validate_id(id)?; }
+    if !(1_000..=300_000).contains(&request.duration_ms) { return Err(ApiError::BadRequest("Invalid BACnet lease duration")); }
+    let key = SupervisorStationKey { project_id: project_id.clone(), application_id: application_id.clone(), station_id: station_id.clone() };
+    let entry = state.supervisors.get(&key).map_err(|_| ApiError::Unavailable)?.ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&entry.installation_id) { return Err(ApiError::Forbidden); }
+    let session_token = bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
+    let client = entry.client.clone();
+    let installation_id = entry.installation_id.clone();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let request_id = next_supervisor_request_id();
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(&store, &registry, &project_id, &application_id, &station_id, &driver_id)?;
+        if batch.protocol != "bacnet" { return Err(ApiError::BadRequest("Command leases are available only for BACnet drivers")); }
+        request_supervisor_bacnet_lease_operation(client, installation_id, project_id, station_id,
+            Some(driver_id), request_id, "renew_bacnet_command_lease",
+            serde_json::json!({"session_token":session_token,"lease_id":request.lease_id,
+                "point_id":request.point_id,"duration_ms":request.duration_ms}))
+    });
+    match time::timeout(Duration::from_secs(20), task).await {
+        Ok(Ok(Ok(value))) => Ok(Json(value)),
+        Ok(Ok(Err(error))) => Err(error),
+        _ => Err(ApiError::Unavailable),
+    }
+}
+
+async fn revoke_bacnet_command_lease(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(String, String, String, String)>,
+    Json(request): Json<BacnetCommandLeaseRevoke>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    for id in [&project_id, &application_id, &station_id, &driver_id, &request.lease_id, &request.point_id] { validate_id(id)?; }
+    let key = SupervisorStationKey { project_id: project_id.clone(), application_id: application_id.clone(), station_id: station_id.clone() };
+    let entry = state.supervisors.get(&key).map_err(|_| ApiError::Unavailable)?.ok_or(ApiError::Unavailable)?;
+    if !principal.can_read_installation(&entry.installation_id) { return Err(ApiError::Forbidden); }
+    let session_token = bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
+    let client = entry.client.clone();
+    let installation_id = entry.installation_id.clone();
+    let request_id = next_supervisor_request_id();
+    let value = task::spawn_blocking(move || request_supervisor_bacnet_lease_operation(
+        client, installation_id, project_id, station_id, None, request_id,
+        "revoke_bacnet_command_lease",
+        serde_json::json!({"session_token":session_token,"lease_id":request.lease_id,"point_id":request.point_id}),
+    ));
+    match time::timeout(Duration::from_secs(20), value).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        _ => Err(ApiError::Unavailable),
     }
 }
 
