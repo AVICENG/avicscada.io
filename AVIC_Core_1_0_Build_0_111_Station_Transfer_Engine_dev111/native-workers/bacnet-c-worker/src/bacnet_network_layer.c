@@ -365,6 +365,7 @@ static avic_bacnet_network_result reply_network_number_is(
     const BACNET_ADDRESS *link_source)
 {
     uint8_t response[16];
+    BACNET_ADDRESS broadcast;
     BACNET_NPDU_DATA response_data;
     int header_length;
     avic_bacnet_network_layer_port *ingress;
@@ -372,6 +373,7 @@ static avic_bacnet_network_result reply_network_number_is(
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
     ingress = find_port(layer, ingress_network);
     if (ingress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+    memset(&broadcast, 0, sizeof(broadcast));
     npdu_encode_npdu_network(&response_data,
         NETWORK_MESSAGE_NETWORK_NUMBER_IS, false,
         MESSAGE_PRIORITY_NORMAL);
@@ -383,7 +385,7 @@ static avic_bacnet_network_result reply_network_number_is(
     response[header_length] = (uint8_t)(ingress_network >> 8);
     response[header_length + 1] = (uint8_t)ingress_network;
     response[header_length + 2] = 1u; /* configured network number */
-    return ingress->send(ingress->context, link_source, response,
+    return ingress->send(ingress->context, &broadcast, response,
         (uint16_t)(header_length + 3u))
         ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
 }
