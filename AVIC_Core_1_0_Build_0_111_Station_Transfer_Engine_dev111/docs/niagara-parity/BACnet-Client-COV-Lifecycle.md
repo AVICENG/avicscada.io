@@ -55,7 +55,11 @@ single BACnet C worker; AVIC must not implement a second APDU encoder.
 4. **Renewal:** renew before the confirmed server-side lifetime expires.
    Station monotonic time owns the deadline. A successful transport ACK
    updates the confirmed transport revision; a timeout must not extend the
-   Station's confirmed-until deadline.
+   Station's confirmed-until deadline. Match Niagara's
+   `BBacnetDevice.subscribeCov` behavior by clamping requested client
+   subscription lifetimes to at least 300 seconds. Apply the same normalized
+   lifetime to the durable Station intent, renewal deadline and C Worker APDU;
+   cancellation remains the separate lifetime-zero operation.
 5. **Notification admission:** accept a notification only when its source
    endpoint, initiating device, subscriber process identifier, monitored
    object and delivered property/index match an active Station-desired
