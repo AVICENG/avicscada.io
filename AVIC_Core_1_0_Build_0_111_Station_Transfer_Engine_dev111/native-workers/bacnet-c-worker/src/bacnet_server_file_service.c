@@ -40,19 +40,6 @@ void avic_bacnet_server_file_service_set_publisher(
     active_publisher = publisher;
 }
 
-static int source_endpoint(
-    const BACNET_ADDRESS *source, char address[16], uint16_t *port)
-{
-    if (!source || !address || !port || source->mac_len != 6u)
-        return 0;
-    if (snprintf(address, 16, "%u.%u.%u.%u",
-            (unsigned)source->mac[0], (unsigned)source->mac[1],
-            (unsigned)source->mac[2], (unsigned)source->mac[3]) <= 0)
-        return 0;
-    *port = (uint16_t)(((uint16_t)source->mac[4] << 8) | source->mac[5]);
-    return *port != 0;
-}
-
 static int send_response(
     BACNET_ADDRESS *source,
     BACNET_CONFIRMED_SERVICE_DATA *service_data,
@@ -95,7 +82,8 @@ static void handle_file_request(
     json_t *outcome;
     int dispatch_status;
     int encoded_length;
-    if (!service_data || !source_endpoint(source, source_ip, &source_port)) {
+    if (!service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            avic_bacnet_worker_active_receive_network(), source_ip, &source_port)) {
         return;
     }
     if (!active_publisher || !service_request || service_length == 0
@@ -193,7 +181,8 @@ static void handler_read_range_rust(
     int encoded_length;
     size_t max_response_length;
 
-    if (!service_data || !source_endpoint(source, source_ip, &source_port)) return;
+    if (!service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            avic_bacnet_worker_active_receive_network(), source_ip, &source_port)) return;
     max_response_length = service_data->max_resp > 0
         ? (size_t)service_data->max_resp : (size_t)MAX_APDU;
     if (max_response_length > MAX_APDU) max_response_length = MAX_APDU;
@@ -327,7 +316,8 @@ static void handler_read_property_rust(
     uint8_t apdu[MAX_NPDU];
     int apdu_length = 0, value_length = -1, status;
     size_t apdu_capacity;
-    if (!service_data || !source_endpoint(source, source_ip, &source_port)) return;
+    if (!service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            avic_bacnet_worker_active_receive_network(), source_ip, &source_port)) return;
     if (!active_publisher || !service_request || !service_length ||
         service_data->segmented_message) {
         apdu_length = abort_encode_apdu(apdu, service_data->invoke_id,
@@ -440,7 +430,8 @@ static void handler_read_property_multiple_rust(
     size_t i;
     int status;
 
-    if (!service_data || !source_endpoint(source, source_ip, &source_port))
+    if (!service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            avic_bacnet_worker_active_receive_network(), source_ip, &source_port))
         return;
     max_response = service_data->max_resp > 0
         ? (size_t)service_data->max_resp : (size_t)MAX_APDU;
@@ -845,7 +836,8 @@ static void handler_write_property_rust(
     write_property_cache_entry_t *cache_entry = NULL;
     int cache_status = 0;
     int decoded_length, response_length = 0;
-    if (!service_data || !source_endpoint(source, source_ip, &source_port))
+    if (!service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            avic_bacnet_worker_active_receive_network(), source_ip, &source_port))
         return;
     if (!active_publisher || !service_request || service_length == 0 ||
         service_data->segmented_message) {
@@ -1084,7 +1076,8 @@ static void handler_write_property_multiple_rust(
     json_t *outcome, *error_class, *error_code;
     uint8_t response_apdu[32];
     int response_length = 0;
-    if (!service_data || !source_endpoint(source, source_ip, &source_port))
+    if (!service_data || !avic_bacnet_server_peer_endpoint(source->mac, source->mac_len,
+            avic_bacnet_worker_active_receive_network(), source_ip, &source_port))
         return;
     if (!active_publisher || !service_request || service_length == 0 ||
         service_data->segmented_message) {
