@@ -622,7 +622,7 @@ static int object_has_only_keys(json_t *object,
 static int valid_bacnet_ip_config_keys(json_t *payload) {
     static const char *const allowed[] = {
         "protocol", "host", "port", "local_port", "network_number", "device_instance", "timeout_ms",
-        "data_plane", "point_bindings", "ports", "serial_port", "baud_rate",
+        "data_plane", "point_bindings", "ports", "ip_port_id", "serial_port", "baud_rate",
         "node_role", "station_mac", "max_master", "max_info_frames",
         "data_bits", "stop_bits", "parity", "direction_control"
     };
@@ -6306,8 +6306,12 @@ static int process(worker_t *w,json_t *r) {
             w->configured = 0;
             avic_bacnet_telemetry_publisher_destroy(w->telemetry);
             w->telemetry = NULL;
-            const char *proto=strval(p,"protocol");const char *host=strval(p,"host");json_int_t port,local_port,network_number,dev,to;
+            const char *proto=strval(p,"protocol");const char *host=strval(p,"host");
+            const char *ip_port_id=strval(p,"ip_port_id");
+            json_int_t port,local_port,network_number,dev,to;
+            if (ip_port_id == NULL) ip_port_id = "ip/default";
             if(!valid_bacnet_ip_config_keys(p)||
+               !ip_port_id[0] || strlen(ip_port_id) > AVIC_BACNET_MAX_PORT_ID_BYTES ||
                !proto||strcmp(proto,"bacnet-ip")||!host||strlen(host)>=sizeof(w->host)||
                !intval(p,"port",&port)||port<1||port>65535||
                !intval(p,"local_port",&local_port)||local_port<1||local_port>65535||
@@ -6333,7 +6337,7 @@ static int process(worker_t *w,json_t *r) {
                         avic_bacnet_network_ports_init(&w->network_ports);
                         avic_bacnet_ports_status port_status =
                             avic_bacnet_network_ports_add(&w->network_ports,
-                                "ip/default", (uint16_t)network_number, AVIC_BACNET_PORT_IP,
+                                ip_port_id, (uint16_t)network_number, AVIC_BACNET_PORT_IP,
                                 (intptr_t)-1, 1u);
                         if (port_status != AVIC_BACNET_PORTS_OK) {
                             avic_bacnet_telemetry_publisher_destroy(w->telemetry);
