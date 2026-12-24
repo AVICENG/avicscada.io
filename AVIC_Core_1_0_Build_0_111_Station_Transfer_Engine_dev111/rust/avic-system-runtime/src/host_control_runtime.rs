@@ -259,7 +259,8 @@ impl HostControlPendingRequest {
     }
 
     /// Poll a typed BACnet point-write completion. None remains pending;
-    /// an error envelope is a failed command, never an ACK.    pub fn wait(self, timeout: Duration) -> io::Result<Vec<u8>> {
+    /// an error envelope is a failed command, never an ACK.
+    pub fn wait(self, timeout: Duration) -> io::Result<Vec<u8>> {
         self.receiver
             .recv_timeout(timeout)
             .map_err(|error| match error {
