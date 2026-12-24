@@ -10820,6 +10820,7 @@ impl HostControlRequest {
                                     .and_then(Value::as_str)
                                     .unwrap_or("worker_cov_failed");
                                 deps.runtime_client.fail_bacnet_client_cov(
+                                    &driver_instance_id,
                                     station_request_id,
                                     reason,
                                     binding.epoch,
