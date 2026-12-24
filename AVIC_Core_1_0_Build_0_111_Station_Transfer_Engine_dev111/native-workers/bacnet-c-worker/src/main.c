@@ -5391,6 +5391,11 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
         }
         uint32_t old_id = (uint32_t)json_integer_value(old_value);
         uint32_t new_id = (uint32_t)json_integer_value(new_value);
+        if (w && old_id == w->device_instance) {
+            *kind = "change_device_ids_error";
+            return error_payload("LOCAL_DEVICE_ID_CHANGE_FORBIDDEN",
+                "Device Manager cannot change the BACnet C Worker's own Device Instance");
+        }
         if (old_id == new_id) {
             *kind = "change_device_ids_error";
             return error_payload("UNCHANGED_DEVICE_INSTANCE",
@@ -5513,6 +5518,7 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
                 "message", "Remote Device ID changed but the signed telemetry binding could not be remapped safely",
                 "completed_count", (json_int_t)i);
         }
+        address_remove_device(old_instance);
         entries[i]->device_instance = target_ids[i];
         address_add(target_ids[i],
             entries[i]->max_apdu ? entries[i]->max_apdu : MAX_APDU,
