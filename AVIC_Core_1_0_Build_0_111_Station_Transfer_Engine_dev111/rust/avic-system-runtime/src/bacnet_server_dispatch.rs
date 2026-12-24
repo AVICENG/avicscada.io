@@ -3248,38 +3248,85 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         // BACnet WPM error for the first uncommitted item. Never ACK the batch.
         pending.events.truncate(successful_count);
         if successful_count > 0 {
-            // A partial WPM result is journaled under a distinct deterministic
-            // key. A retry can then replay Host item command IDs and continue at
-            // the failed element instead of mistaking a partial prefix for a
-            // completed WPM transaction.
+            // Partial WPM commits are monotonic prefixes. When a retry makes
+            // additional progress, persist only the newly confirmed suffix;
+            // otherwise the already-audited prefix would be duplicated under
+            // a new partial-N idempotency key.
             let commit_id = if failed.is_some() {
                 format!("{}-partial-{successful_count}", pending.command_id)
             } else {
                 pending.command_id.clone()
             };
-            let replayed = if failed.is_some() {
-                let Some(first_event) = pending.events.first() else {
-                    return abort();
-                };
-                match self.durable_point_write_replay_lookup.as_mut() {
-                    Some(lookup) => match lookup(
-                        &commit_id,
-                        &pending.request,
-                        &pending.principal,
-                        first_event,
-                    ) {
-                        Ok(Some((device, _record))) => Some(device),
-                        Ok(None) => None,
+            let mut replayed_device = None;
+            let mut committed_prefix = 0usize;
+            if failed.is_some() {
+                // A partial-N transaction may begin at any suffix index,
+                // depending on how much of the WPM prefix was committed by an
+                // earlier attempt. Find its exact replay record by matching
+                // the first item actually included in that transaction.
+                for start_index in 0..successful_count {
+                    let Some(event) = pending.events.get(start_index) else {
+                        return abort();
+                    };
+                    let replay = match self.durable_point_write_replay_lookup.as_mut() {
+                        Some(lookup) => lookup(
+                            &commit_id,
+                            &pending.request,
+                            &pending.principal,
+                            event,
+                        ),
+                        None => return abort(),
+                    };
+                    match replay {
+                        Ok(Some((device, _record))) => {
+                            replayed_device = Some(device);
+                            break;
+                        }
+                        Ok(None) => {}
                         Err(_) => return abort(),
-                    },
-                    None => return abort(),
+                    }
                 }
-            } else {
-                None
-            };
-            if let Some(device) = replayed {
+
+                // If this exact prefix was not committed, locate the longest
+                // earlier committed prefix. Its count determines the first
+                // event that belongs in the next atomic suffix transaction.
+                if replayed_device.is_none() {
+                    'prefix_search: for prefix_count in (1..successful_count).rev() {
+                        let prefix_id =
+                            format!("{}-partial-{prefix_count}", pending.command_id);
+                        for start_index in 0..prefix_count {
+                            let Some(event) = pending.events.get(start_index) else {
+                                return abort();
+                            };
+                            let replay = match self.durable_point_write_replay_lookup.as_mut() {
+                                Some(lookup) => lookup(
+                                    &prefix_id,
+                                    &pending.request,
+                                    &pending.principal,
+                                    event,
+                                ),
+                                None => return abort(),
+                            };
+                            match replay {
+                                Ok(Some((_device, _record))) => {
+                                    committed_prefix = prefix_count;
+                                    break 'prefix_search;
+                                }
+                                Ok(None) => {}
+                                Err(_) => return abort(),
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some(device) = replayed_device {
                 self.device = device;
             } else {
+                let new_events = &pending.events[committed_prefix..];
+                if new_events.is_empty() {
+                    return abort();
+                }
                 let Some(commit) = self.durable_point_write_commit.as_mut() else {
                     return abort();
                 };
@@ -3288,7 +3335,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     &pending.request,
                     &pending.principal,
                     &pending.candidate,
-                    &pending.events,
+                    new_events,
                 ) {
                     Ok(device) => device,
                     Err(_) => return abort(),
