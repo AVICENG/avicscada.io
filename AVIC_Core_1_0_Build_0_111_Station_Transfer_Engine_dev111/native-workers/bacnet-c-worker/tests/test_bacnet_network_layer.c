@@ -196,7 +196,7 @@ static void test_global_broadcast_fans_out_and_decrements_hop_count(void)
 }
 
 
-static void test_global_broadcast_hop_one_is_forwarded_with_zero(void)
+static void test_global_broadcast_hop_one_is_not_forwarded(void)
 {
     avic_bacnet_network_layer layer;
     capture_t egress;
@@ -223,11 +223,7 @@ static void test_global_broadcast_hop_one_is_forwarded_with_zero(void)
         &layer, 100u, &ingress_source, packet, length)
         == AVIC_BACNET_NETWORK_OK);
     assert(delivered.deliveries == 1u);
-    assert(egress.sends == 1u);
-    offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
-        &decoded_destination, &decoded_source, &decoded_data);
-    assert(offset > 0);
-    assert(decoded_data.hop_count == 0u);
+    assert(egress.sends == 0u);
 
     length = make_npdu(packet, sizeof(packet),
         BACNET_BROADCAST_NETWORK, 0xffu, 0u, apdu, sizeof(apdu));
@@ -235,7 +231,7 @@ static void test_global_broadcast_hop_one_is_forwarded_with_zero(void)
         &layer, 100u, &ingress_source, packet, length)
         == AVIC_BACNET_NETWORK_OK);
     assert(delivered.deliveries == 2u);
-    assert(egress.sends == 1u);
+    assert(egress.sends == 0u);
 }
 
 
@@ -2414,7 +2410,7 @@ int main(void)
     test_direct_network_forwarding_preserves_snet_sadr();
     test_direct_network_packet_is_not_reflected_to_ingress();
     test_global_broadcast_fans_out_and_decrements_hop_count();
-    test_global_broadcast_hop_one_is_forwarded_with_zero();
+    test_global_broadcast_hop_one_is_not_forwarded();
     test_local_apdu_is_delivered_with_ingress_network();
     test_hop_limit_and_duplicate_network_are_rejected();
     test_i_am_router_learns_route_and_forwards_via_next_hop();
