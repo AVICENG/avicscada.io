@@ -1693,11 +1693,7 @@ fn real_bacnet_c_worker_cov_crash_before_ack_requeues_station_lease() {
     recovered.start().unwrap();
     thread::sleep(Duration::from_millis(40));
     let retry = recovered
-        .claim_next_bacnet_cov_delivery(
-            &subscriber,
-            recovery_clock.now_ms(),
-            50,
-        )
+        .claim_next_bacnet_cov_delivery(&subscriber, recovery_clock.now_ms(), 50)
         .unwrap()
         .expect("unsettled COV delivery must be requeued after Station restart");
     assert_eq!(
