@@ -11,7 +11,8 @@ pub const MAX_SUBSCRIPTIONS: usize = 255;
 pub const MAX_LIFETIME_SECONDS: u32 = 86_400;
 pub const REQUEST_TIMEOUT_MS: u64 = 10_000;
 
-/// BACnet REAL COV threshold stored as IEEE-754 bits.
+/// BACnet REAL COV threshold stored as IEEE-754 bits. The WAL serializes
+/// this lossless bit representation; Host IPC converts it back to a JSON REAL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct CovIncrement(u32);
