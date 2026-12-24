@@ -1612,7 +1612,7 @@ mod tests {
         );
         assert_eq!(
             runtime.point_receive_monotonic_ns("ahu.supply_temp"),
-            Some(&100_000_000)
+            Some(100_000_000)
         );
     }
 
