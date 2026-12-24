@@ -14035,3 +14035,100 @@ mod stop_retry_tests {
         assert!(!stop_can_skip_endpoint_fence(&active, false, false));
     }
 }
+
+#[cfg(test)]
+mod bacnet_cov_host_control_tests {
+    use super::*;
+
+    fn request(payload: Value) -> Value {
+        serde_json::json!({
+            "contract": HOST_CONTROL_CONTRACT,
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "cov-host-control-test",
+            "operation": "bacnet_cov_subscription",
+            "payload": payload
+        })
+    }
+
+    fn valid_payload() -> Value {
+        serde_json::json!({
+            "installation_id": "installation-1",
+            "project_id": "project-1",
+            "station_id": "station-1",
+            "driver_instance_id": "bacnet-main",
+            "request_id": 17,
+            "operation": "subscribe",
+            "device_instance": 123,
+            "object_type": 0,
+            "object_instance": 1,
+            "process_identifier": 0,
+            "confirmed": true,
+            "lifetime_seconds": 300,
+            "timeout_ms": 5000
+        })
+    }
+
+    #[test]
+    fn parses_object_level_and_property_level_cov_subscriptions() {
+        let parsed = HostControlRequest::parse(
+            &serde_json::to_vec(&request(valid_payload())).unwrap()
+        ).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::BacnetCovSubscription {
+                request_id: 17,
+                operation,
+                property_id: None,
+                array_index: None,
+                ..
+            } if operation == "subscribe"
+        ));
+
+        let mut property = valid_payload();
+        property["property_id"] = Value::from(85);
+        property["array_index"] = Value::from(u32::MAX);
+        let parsed = HostControlRequest::parse(
+            &serde_json::to_vec(&request(property)).unwrap()
+        ).unwrap();
+        assert!(matches!(
+            parsed.operation,
+            HostControlOperation::BacnetCovSubscription {
+                property_id: Some(85),
+                array_index: Some(value),
+                ..
+            } if value == u64::from(u32::MAX)
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_cov_request_ids_operations_and_property_shapes() {
+        let mut invalid = valid_payload();
+        invalid["request_id"] = Value::from(0);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid = valid_payload();
+        invalid["operation"] = Value::from("cancel");
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid = valid_payload();
+        invalid["array_index"] = Value::from(0);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
+        let mut invalid = valid_payload();
+        invalid["operation"] = Value::from("unsubscribe");
+        invalid["lifetime_seconds"] = Value::from(300);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(invalid)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+    }
+}
