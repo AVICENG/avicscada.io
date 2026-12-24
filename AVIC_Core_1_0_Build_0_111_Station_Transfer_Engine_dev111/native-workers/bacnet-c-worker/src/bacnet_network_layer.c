@@ -141,6 +141,78 @@ static int network_is_reachable(
         find_route(layer, network_number) != NULL;
 }
 
+static avic_bacnet_network_result learn_router_table(
+    avic_bacnet_network_layer *layer,
+    uint16_t ingress_network,
+    const BACNET_ADDRESS *router,
+    const uint8_t *payload,
+    uint16_t payload_length)
+{
+    uint16_t offset = 1u;
+    uint8_t count;
+    if (payload == NULL || payload_length < 1u ||
+        router == NULL || router->mac_len == 0u)
+        return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+    count = payload[0];
+    /* Validate the entire table before mutating the live routing table. */
+    for (uint16_t i = 0u; i < count; ++i) {
+        uint8_t info_length;
+        if ((uint16_t)(payload_length - offset) < 4u)
+            return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+        info_length = payload[offset + 3u];
+        if ((uint16_t)(payload_length - offset - 4u) < info_length)
+            return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+        offset = (uint16_t)(offset + 4u + info_length);
+    }
+    if (offset != payload_length)
+        return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+
+    offset = 1u;
+    for (uint16_t i = 0u; i < count; ++i) {
+        uint16_t network_number = (uint16_t)(
+            ((uint16_t)payload[offset] << 8) | payload[offset + 1u]);
+        uint8_t info_length = payload[offset + 3u];
+        if (network_number != 0u &&
+            network_number != BACNET_BROADCAST_NETWORK) {
+            avic_bacnet_network_result status =
+                avic_bacnet_network_layer_add_route(
+                    layer, network_number, ingress_network, router);
+            if (status != AVIC_BACNET_NETWORK_OK &&
+                status != AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
+                return status;
+        }
+        offset = (uint16_t)(offset + 4u + info_length);
+    }
+    return AVIC_BACNET_NETWORK_OK;
+}
+
+static avic_bacnet_network_result reply_init_routing_table_ack(
+    avic_bacnet_network_layer *layer,
+    uint16_t ingress_network,
+    const BACNET_ADDRESS *link_source)
+{
+    uint8_t response[8];
+    BACNET_NPDU_DATA response_data;
+    int header_length;
+    avic_bacnet_network_port *ingress;
+    if (link_source->mac_len == 0u)
+        return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
+    ingress = find_port(layer, ingress_network);
+    if (ingress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+    npdu_encode_npdu_network(&response_data,
+        NETWORK_MESSAGE_INIT_RT_TABLE_ACK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(
+        response, NULL, NULL, &response_data);
+    if (header_length <= 0 ||
+        (size_t)header_length + 1u > sizeof(response))
+        return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+    response[header_length] = 0u;
+    return ingress->send(ingress->context, link_source, response,
+        (uint16_t)(header_length + 1))
+        ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
+}
+
 static avic_bacnet_network_result reply_who_is_router(
     avic_bacnet_network_layer *layer,
     uint16_t ingress_network,
@@ -347,6 +419,20 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                     route_status != AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
                     return route_status;
             }
+            return AVIC_BACNET_NETWORK_OK;
+        }
+        if (npdu_data.network_message_type ==
+                NETWORK_MESSAGE_INIT_RT_TABLE ||
+            npdu_data.network_message_type ==
+                NETWORK_MESSAGE_INIT_RT_TABLE_ACK) {
+            avic_bacnet_network_result status = learn_router_table(
+                layer, ingress_network, source,
+                npdu + apdu_offset, payload_length);
+            if (status != AVIC_BACNET_NETWORK_OK) return status;
+            if (npdu_data.network_message_type ==
+                    NETWORK_MESSAGE_INIT_RT_TABLE)
+                return reply_init_routing_table_ack(
+                    layer, ingress_network, source);
             return AVIC_BACNET_NETWORK_OK;
         }
         if (npdu_data.network_message_type ==
