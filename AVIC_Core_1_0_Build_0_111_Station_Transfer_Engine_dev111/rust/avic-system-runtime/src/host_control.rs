@@ -233,16 +233,6 @@ fn stop_can_skip_endpoint_fence(
         && !endpoint_descriptor_attached
 }
 
-fn stop_can_skip_endpoint_fence(
-    state: &crate::host_instance_table::HostInstanceState,
-    runtime_session_present: bool,
-    endpoint_descriptor_attached: bool,
-) -> bool {
-    *state == crate::host_instance_table::HostInstanceState::Quarantined
-        && !runtime_session_present
-        && !endpoint_descriptor_attached
-}
-
 /// Resolves and verifies the exact immutable Station Artifact before any Host
 /// resource or Runtime lane is mutated.
 pub trait TrustedManifestResolver: Send + Sync {
@@ -9931,8 +9921,6 @@ impl HostControlRequest {
                         Ok(status) if status.state == crate::WorkerState::Stopped => {
                             let finalize_result = (|| -> Result<(), &'static str> {
                                 if let Some(session) = runtime_session.as_ref() {
-                                    let deps = provisioning_deps
-                                        .ok_or("driver_instance_endpoint_fence_unavailable")?;
                                     let deps = provisioning_deps
                                         .ok_or("driver_instance_endpoint_fence_unavailable")?;
                                     deps.runtime_client
