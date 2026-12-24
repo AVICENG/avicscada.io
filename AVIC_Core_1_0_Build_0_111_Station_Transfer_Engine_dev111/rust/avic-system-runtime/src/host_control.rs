@@ -1492,6 +1492,11 @@ pub fn provision_driver_instance_transaction(
     if expected_protocol.as_ref() != Some(&resolved.protocol) {
         return Err("driver_instance_protocol_profile_mismatch");
     }
+    if resolved.protocol != DriverProtocol::BacnetIp
+        && !resolved.bacnet_port_dispatches.is_empty()
+    {
+        return Err("driver_instance_unexpected_bacnet_port_dispatches");
+    }
     if resolved.protocol == DriverProtocol::BacnetIp
         && !resolved.bacnet_port_dispatches.is_empty()
         && resolved.serial_config.is_some()
