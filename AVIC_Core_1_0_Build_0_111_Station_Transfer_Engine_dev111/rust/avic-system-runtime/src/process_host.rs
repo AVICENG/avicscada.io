@@ -165,13 +165,19 @@ impl WorkerProcess {
         serial_handles: &[&File],
     ) -> io::Result<(Self, ProcessContainment)> {
         if serial_handles.len() > 32 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput,
-                "Worker supports at most 32 inherited serial leases"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Worker supports at most 32 inherited serial leases",
+            ));
         }
         #[cfg(unix)]
-        { spawn_unix(path, args, serial_handles) }
+        {
+            spawn_unix(path, args, serial_handles)
+        }
         #[cfg(windows)]
-        { windows_spawn(path, args, serial_handles) }
+        {
+            windows_spawn(path, args, serial_handles)
+        }
     }
 
     /// Backward-compatible single-lease handoff.
@@ -451,27 +457,41 @@ fn spawn_unix(
     command.process_group(0);
 
     if !serial_handles.is_empty() {
-        let sources: Vec<i32> = serial_handles.iter()
-            .map(|file| file.as_raw_fd()).collect();
+        let sources: Vec<i32> = serial_handles
+            .iter()
+            .map(|file| file.as_raw_fd())
+            .collect();
         if sources.iter().any(|source| *source < 3) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput,
-                "Supervisor serial descriptor must not alias standard streams"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Supervisor serial descriptor must not alias standard streams",
+            ));
         }
         let mut target_base = WORKER_SERIAL_FD;
         loop {
-            let range_end = target_base.checked_add(sources.len() as i32)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,
-                    "Worker descriptor range overflow"))?;
+            let range_end = target_base
+                .checked_add(sources.len() as i32)
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "Worker descriptor range overflow",
+                    )
+                })?;
             if sources.iter().all(|source| *source < target_base || *source >= range_end) {
                 break;
             }
             target_base = range_end;
         }
-        let mappings: Vec<(i32, i32)> = sources.iter().enumerate()
+        let mappings: Vec<(i32, i32)> = sources
+            .iter()
+            .enumerate()
             .map(|(index, source)| (*source, target_base + index as i32))
             .collect();
         for (index, (_, target)) in mappings.iter().enumerate() {
-            command.env(format!("AVIC_WORKER_SERIAL_FD_{index}"), target.to_string());
+            command.env(
+                format!("AVIC_WORKER_SERIAL_FD_{index}"),
+                target.to_string(),
+            );
         }
         command.env("AVIC_WORKER_SERIAL_FD", mappings[0].1.to_string());
         unsafe {
@@ -481,7 +501,9 @@ fn spawn_unix(
                         return Err(io::Error::last_os_error());
                     }
                     let flags = libc::fcntl(*target, libc::F_GETFD);
-                    if flags == -1 || libc::fcntl(*target, libc::F_SETFD, flags & !libc::FD_CLOEXEC) == -1 {
+                    if flags == -1
+                        || libc::fcntl(*target, libc::F_SETFD, flags & !libc::FD_CLOEXEC) == -1
+                    {
                         return Err(io::Error::last_os_error());
                     }
                 }
@@ -661,9 +683,17 @@ fn windows_spawn(
     for file in serial_handles {
         let mut duplicate: HANDLE = null_mut();
         if unsafe {
-            DuplicateHandle(current_process, file.as_raw_handle() as HANDLE,
-                current_process, &mut duplicate, 0, 1, DUPLICATE_SAME_ACCESS)
-        } == 0 {
+            DuplicateHandle(
+                current_process,
+                file.as_raw_handle() as HANDLE,
+                current_process,
+                &mut duplicate,
+                0,
+                1,
+                DUPLICATE_SAME_ACCESS,
+            )
+        } == 0
+        {
             return Err(io::Error::last_os_error());
         }
         serial_child_handles.push(Owned::new(duplicate)?);
@@ -750,8 +780,10 @@ fn windows_spawn(
 
     let (application, mut command_line) = build_windows_command_line(path, args)?;
 
-    let serial_values: Vec<usize> = serial_child_handles.iter()
-        .map(|handle| handle.raw() as usize).collect();
+    let serial_values: Vec<usize> = serial_child_handles
+        .iter()
+        .map(|handle| handle.raw() as usize)
+        .collect();
     let environment = windows_environment_block(&serial_values);
     let mut process_info: PROCESS_INFORMATION = unsafe { zeroed() };
     if unsafe {
