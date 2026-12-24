@@ -42,7 +42,7 @@ test("Station projection binds live Runtime value and canonical ProxyExt identit
   assert.equal(row.out, "21.75");
   assert.equal(row.read_value, "21.75");
   assert.equal(row.read_status, "good");
-  assert.equal(row.write_status, "Writable · priority behavior not modeled");
+  assert.equal(row.write_status, "readonly");
   assert.equal(row.facets, "Not modeled");
   assert.equal(row.fault_cause, "Not modeled");
 });
@@ -75,7 +75,7 @@ test("only whole Present_Value proxies with verified write access are commandabl
     point_scalar: "f32",
     access: "read_write",
   };
-  assert.equal(bacnetPointManagerRow({ ...base, property_id: 85 }, null).write_status, "Writable · priority behavior not modeled");
+  assert.equal(bacnetPointManagerRow({ ...base, property_id: 85 }, null).write_status, "readonly");
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 77 }, null).write_status, "readonly");
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 85, array_index: 1 }, null).write_status, "readonly");
   assert.equal(bacnetPointManagerRow({ ...base, property_id: 85, access: "read_only" }, null).write_status, "readonly");
@@ -127,4 +127,20 @@ test("Niagara output objects use Priority_Array directly while value objects req
     bacnetPointManagerRow({ ...base, object_type: 2, priority_array_checked: true, priority_array_used: false }, null).write_status,
     "Writable · Priority Array absent",
   );
+});
+
+test("unsupported BACnet object types never appear writable in the Point Manager", () => {
+  const base = {
+    point_id: "input.temperature",
+    property_id: 85,
+    access: "read_write",
+    array_index: null,
+  };
+  for (const objectType of [0, 3, 10, 13, 17, 20, 999]) {
+    assert.equal(
+      bacnetPointManagerRow({ ...base, object_type: objectType }, null).write_status,
+      "readonly",
+      "object type " + objectType + " must fail closed",
+    );
+  }
 });
