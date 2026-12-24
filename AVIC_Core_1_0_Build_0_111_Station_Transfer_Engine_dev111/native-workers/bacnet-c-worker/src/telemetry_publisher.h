@@ -17,6 +17,27 @@ int avic_bacnet_telemetry_publisher_configure(
 
 /* 1 = matching point was admitted by Runtime, 0 = no binding for this tuple,
  * 2 = Data Plane publisher is not configured, -1 = matched binding delivery failed. */
+/* Update the cached Status_Flags for an object from a validated COV notification.
+ * Returns 1 when the object is part of the signed point bindings, 0 when it is
+ * not bound, and -1 for invalid flags or an internal capacity failure. */
+int avic_bacnet_telemetry_update_status_flags(
+    avic_bacnet_telemetry_publisher *publisher,
+    uint32_t device_instance,
+    uint32_t object_type,
+    uint32_t object_instance,
+    uint32_t status_flags);
+
+/* Publish a COV property only when a trusted Status_Flags snapshot is cached.
+ * A cold cache deliberately falls back to the normal PollList path (0). */
+int avic_bacnet_telemetry_publish_cov_read(
+    avic_bacnet_telemetry_publisher *publisher,
+    uint32_t device_instance,
+    uint32_t object_type,
+    uint32_t object_instance,
+    uint32_t property_id,
+    uint32_t array_index,
+    const json_t *typed_value);
+
 int avic_bacnet_telemetry_publish_read(
     avic_bacnet_telemetry_publisher *publisher,
     uint32_t device_instance,
