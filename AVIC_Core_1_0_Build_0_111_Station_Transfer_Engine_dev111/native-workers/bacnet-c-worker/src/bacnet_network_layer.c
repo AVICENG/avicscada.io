@@ -5,6 +5,17 @@
 #include <limits.h>
 #include <string.h>
 
+static avic_bacnet_network_route *find_route_any(
+    avic_bacnet_network_layer *layer, uint16_t destination_network)
+{
+    if (layer == NULL) return NULL;
+    for (size_t i = 0u; i < layer->route_count; ++i) {
+        if (layer->routes[i].destination_network == destination_network)
+            return &layer->routes[i];
+    }
+    return NULL;
+}
+
 static void purge_expired_pending(
     avic_bacnet_network_layer *layer);
 static int request_router_for_network(
@@ -304,9 +315,14 @@ static void purge_expired_pending(
                 AVIC_BACNET_NETWORK_LAYER_MAX_PENDING_RETRIES) {
                 ++pending->retry_count;
                 pending->queued_at_ms = layer->now_ms;
-                if (route == NULL)
-                    (void)request_router_for_network(
+                if (route == NULL) {
+                    avic_bacnet_network_route *known_route = find_route_any(
                         layer, pending->destination_network);
+                    if (known_route == NULL ||
+                        known_route->router_status != AVIC_BACNET_ROUTER_BUSY)
+                        (void)request_router_for_network(
+                            layer, pending->destination_network);
+                }
                 ++index;
             } else {
                 layer->pending[index] =
@@ -1507,15 +1523,8 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     } else {
         route = find_route(layer, destination.net);
         if (route == NULL) {
-            avic_bacnet_network_route *known_route = NULL;
-            for (size_t route_index = 0u;
-                 route_index < layer->route_count; ++route_index) {
-                if (layer->routes[route_index].destination_network ==
-                    destination.net) {
-                    known_route = &layer->routes[route_index];
-                    break;
-                }
-            }
+            avic_bacnet_network_route *known_route =
+                find_route_any(layer, destination.net);
             if (known_route != NULL) {
                 uint8_t reject_reason =
                     known_route->router_status == AVIC_BACNET_ROUTER_BUSY ?
@@ -1620,7 +1629,11 @@ int avic_bacnet_network_layer_send(
         if (!queue_pending_npdu(
                 layer, destination->net, packet, encoded_length))
             return 0;
-        (void)request_router_for_network(layer, destination->net);
+        avic_bacnet_network_route *known_route =
+            find_route_any(layer, destination->net);
+        if (known_route == NULL ||
+            known_route->router_status != AVIC_BACNET_ROUTER_BUSY)
+            (void)request_router_for_network(layer, destination->net);
         /* Positive means accepted by the bounded pending queue, not yet
          * physically transmitted. This preserves datalink_send semantics. */
         return (int)encoded_length;
