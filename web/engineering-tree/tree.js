@@ -1965,7 +1965,10 @@ async function startBacnetDriverFromTree(node) {
   );
   if(result?.state!=="running") throw new Error("Supervisor не подтвердил запуск BACnet worker.");
   setStatus("BACnet Driver запущен · worker "+String(result.worker_id||"")+" · Runtime binding активен",true);
-  if(state.projectId===projectId) await openProject(projectId);
+  if(state.projectId===projectId && state.selected?.node_id===node.node_id) {
+    renderNodeDetails(node);
+    renderInspector(node);
+  }
 }
 async function stopBacnetDriverFromTree(node) {
   const match=(node.node_id||"").match(
@@ -1994,7 +1997,12 @@ async function stopBacnetDriverFromTree(node) {
   );
   if(result?.state!=="stopped") throw new Error("Supervisor не подтвердил остановку BACnet worker.");
   setStatus("BACnet Driver остановлен · worker "+String(result.worker_id||"")+" · процесс завершён",true);
-  if(state.projectId===projectId && state.selected?.kind==="station") await refreshRuntime();
+  if(state.projectId===projectId && state.selected?.node_id===node.node_id) {
+    renderNodeDetails(node);
+    renderInspector(node);
+  } else if(state.projectId===projectId && state.selected?.kind==="station") {
+    await refreshRuntime();
+  }
 }
 function showContextMenu(node,row,x,y) {
   const menu=$("tree-context-menu"); menu.replaceChildren();
