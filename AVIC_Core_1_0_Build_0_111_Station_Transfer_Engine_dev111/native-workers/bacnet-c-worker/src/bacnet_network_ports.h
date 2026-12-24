@@ -62,6 +62,8 @@ const avic_bacnet_network_port *avic_bacnet_network_ports_at(
     const avic_bacnet_network_ports *ports, size_t index);
 size_t avic_bacnet_network_ports_enabled_count(
     const avic_bacnet_network_ports *ports);
+avic_bacnet_ports_status avic_bacnet_network_ports_set_enabled(
+    avic_bacnet_network_ports *ports, uint16_t network_number, unsigned enabled);
 /* Current C Worker datalink is single BACnet/IP. Reject topologies it cannot
  * actually start; registry membership alone is not runtime capability. */
 avic_bacnet_ports_status avic_bacnet_network_ports_validate_ip_runtime(
