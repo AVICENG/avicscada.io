@@ -1595,11 +1595,7 @@ mod tests {
         let record = table.current.values_mut().next().unwrap();
         record.state = HostInstanceState::Active;
         record.data_plane_provisioned = true;
-        record.active_session = Some(test_active_runtime_session(
-            "worker-7",
-            7,
-            "session-stop-7",
-        ));
+        record.active_session = Some(test_active_runtime_session("worker-7", 7, "session-stop-7"));
         record.prepared.spec.initial_config = Some(serde_json::json!({
             "protocol": "bacnet-ip",
             "data_plane": {"endpoint": "/run/worker-7.sock"},
@@ -1608,24 +1604,44 @@ mod tests {
 
         table
             .clear_active_runtime_session(
-                "install-a", "project-a", "station-a", "instance-a", true, true,
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
             )
             .unwrap();
         table
             .clear_active_runtime_session(
-                "install-a", "project-a", "station-a", "instance-a", true, true,
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
             )
             .unwrap();
 
         table.current.values_mut().next().unwrap().state = HostInstanceState::Quarantined;
         table
             .clear_data_plane_provisioning(
-                "install-a", "project-a", "station-a", "instance-a", true, true,
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
             )
             .unwrap();
         table
             .clear_data_plane_provisioning(
-                "install-a", "project-a", "station-a", "instance-a", true, true,
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
             )
             .unwrap();
 
