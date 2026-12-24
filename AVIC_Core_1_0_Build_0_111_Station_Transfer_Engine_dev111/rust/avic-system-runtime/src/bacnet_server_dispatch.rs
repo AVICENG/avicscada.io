@@ -662,6 +662,24 @@ pub struct BacnetServerRuntimeDispatcher {
     pending_point_writes: BTreeMap<String, PendingPointWriteCommit>,
 }
 
+fn resolve_wpm_committed_prefix<F>(
+    command_id: &str,
+    successful_count: usize,
+    mut replay_exists: F,
+) -> Result<usize, ()>
+where
+    F: FnMut(&str, usize) -> Result<bool, ()>,
+{
+    let mut committed_prefix = 0usize;
+    for prefix_count in 1..successful_count {
+        let prefix_id = format!("{}-partial-{prefix_count}", command_id);
+        if replay_exists(&prefix_id, committed_prefix)? {
+            committed_prefix = prefix_count;
+        }
+    }
+    Ok(committed_prefix)
+}
+
 impl BacnetServerRuntimeDispatcher {
     /// Read-only convenience constructor backed by the durable Station
     /// peer registry store. The caller must keep the store alive for the
@@ -3265,29 +3283,29 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 // item NOT included in the preceding partial commit, not
                 // necessarily at item zero. Looking it up against item zero
                 // first turns a legitimate retry into an idempotency collision.
-                for prefix_count in 1..successful_count {
-                    let prefix_id =
-                        format!("{}-partial-{prefix_count}", pending.command_id);
-                    let Some(event) = pending.events.get(committed_prefix) else {
-                        return abort();
-                    };
-                    let replay = match self.durable_point_write_replay_lookup.as_mut() {
-                        Some(lookup) => lookup(
-                            &prefix_id,
-                            &pending.request,
-                            &pending.principal,
-                            event,
-                        ),
-                        None => return abort(),
-                    };
-                    match replay {
-                        Ok(Some((_device, _record))) => {
-                            committed_prefix = prefix_count;
+                committed_prefix = match resolve_wpm_committed_prefix(
+                    &pending.command_id,
+                    successful_count,
+                    |prefix_id, event_index| {
+                        let Some(event) = pending.events.get(event_index) else {
+                            return Err(());
+                        };
+                        match self.durable_point_write_replay_lookup.as_mut() {
+                            Some(lookup) => lookup(
+                                prefix_id,
+                                &pending.request,
+                                &pending.principal,
+                                event,
+                            )
+                            .map(|replay| replay.is_some())
+                            .map_err(|_| ()),
+                            None => Err(()),
                         }
-                        Ok(None) => {}
-                        Err(_) => return abort(),
-                    }
-                }
+                    },
+                ) {
+                    Ok(prefix) => prefix,
+                    Err(()) => return abort(),
+                };
 
                 // The exact current transaction begins immediately after the
                 // longest previously committed prefix. Preserve strict
@@ -4441,6 +4459,64 @@ fn stable_bacnet_write_command_id_survives_worker_epoch_change_only_within_retry
         stable_bacnet_server_write_command_id(&different_value, &principal, 2_000_000_000)
             .expect("different command ID");
     assert_ne!(first, different);
+}
+
+#[cfg(test)]
+mod wpm_replay_prefix_tests {
+    use super::*;
+
+    #[test]
+    fn wpm_replay_prefix_follows_partial_progression_and_uses_suffix_index() {
+        let mut lookups = Vec::new();
+        let prefix = resolve_wpm_committed_prefix("cmd", 6, |key, event_index| {
+            lookups.push((key.to_owned(), event_index));
+            Ok(matches!(key, "cmd-partial-2" | "cmd-partial-5"))
+        })
+        .unwrap();
+
+        assert_eq!(prefix, 5);
+        assert_eq!(
+            lookups,
+            vec![
+                ("cmd-partial-1".to_owned(), 0),
+                ("cmd-partial-2".to_owned(), 0),
+                ("cmd-partial-3".to_owned(), 2),
+                ("cmd-partial-4".to_owned(), 2),
+                ("cmd-partial-5".to_owned(), 2),
+            ]
+        );
+    }
+
+    #[test]
+    fn wpm_replay_prefix_returns_zero_when_no_prior_partial_exists() {
+        let prefix =
+            resolve_wpm_committed_prefix("cmd", 4, |_key, _event_index| Ok(false)).unwrap();
+        assert_eq!(prefix, 0);
+    }
+
+    #[test]
+    fn wpm_replay_prefix_fails_closed_when_lookup_fails() {
+        let result = resolve_wpm_committed_prefix("cmd", 4, |key, _event_index| {
+            if key == "cmd-partial-2" {
+                Err(())
+            } else {
+                Ok(false)
+            }
+        });
+        assert_eq!(result, Err(()));
+    }
+
+    #[test]
+    fn wpm_replay_prefix_does_not_probe_past_successful_count() {
+        let mut calls = 0;
+        let prefix = resolve_wpm_committed_prefix("cmd", 1, |_key, _event_index| {
+            calls += 1;
+            Ok(true)
+        })
+        .unwrap();
+        assert_eq!(prefix, 0);
+        assert_eq!(calls, 0);
+    }
 }
 
 #[cfg(test)]
