@@ -70,6 +70,12 @@ pub struct BacnetPortDispatch {
     pub network_id: String,
     pub port_id: String,
     pub network_number: u16,
+    /// Link-layer identity must survive dispatch; the shared worker owns
+    /// multiple port contexts rather than selecting one global datalink.
+    pub transport: BacnetPortTransport,
+    /// Present only for MS/TP. The Supervisor resolves serial_port to an
+    /// exclusive inherited handle; the C worker must never open this path.
+    pub mstp: Option<MstpPortConfig>,
     pub backend: BacnetPortWorkerBackend,
 }
 
@@ -82,14 +88,16 @@ pub fn dispatch_for_port(
     if !port.enabled {
         return Ok(None);
     }
-    // Transport is a link-layer property of the port, not a worker identity.
-    // The Supervisor launches one BACnet C worker and configures its selected
-    // link layer from this port's transport/profile.
+    // Preserve the complete per-port link profile. A single worker hosts
+    // independent link contexts under one shared BACnet Network/router state.
+    // It must not collapse the list to one process-global selected datalink.
     let backend = BacnetPortWorkerBackend::BacnetCWorker;
     Ok(Some(BacnetPortDispatch {
         network_id: port.identity.network_id.clone(),
         port_id: port.identity.port_id.clone(),
         network_number: port.identity.network_number,
+        transport: port.transport,
+        mstp: port.mstp.clone(),
         backend,
     }))
 }
@@ -386,6 +394,10 @@ mod tests {
         assert_eq!(ip_route.backend, BacnetPortWorkerBackend::BacnetCWorker);
         assert_eq!(mstp_route.backend, BacnetPortWorkerBackend::BacnetCWorker);
         assert_eq!(ip_route.backend, mstp_route.backend);
+        assert_eq!(ip_route.transport, BacnetPortTransport::Ip);
+        assert_eq!(ip_route.mstp, None);
+        assert_eq!(mstp_route.transport, BacnetPortTransport::Mstp);
+        assert_eq!(mstp_route.mstp, Some(valid_mstp()));
     }
 
     #[test]
