@@ -1362,6 +1362,38 @@ fn utc_rfc3339_now() -> String {
     )
 }
 
+fn acquire_serial_leases(
+    worker_id: &str,
+    endpoints: &[String],
+) -> Result<Vec<SerialLease>, SupervisorError> {
+    if endpoints.is_empty() || endpoints.len() > 32 {
+        return Err(SupervisorError::Ipc(
+            "BACnet serial endpoint set must contain 1..=32 ports".to_owned(),
+        ));
+    }
+    let mut unique = BTreeSet::new();
+    for endpoint in endpoints {
+        if endpoint.trim().is_empty() || !unique.insert(endpoint) {
+            return Err(SupervisorError::Ipc(
+                "BACnet serial endpoint set contains an empty or duplicate endpoint".to_owned(),
+            ));
+        }
+    }
+    let mut leases = Vec::with_capacity(endpoints.len());
+    for endpoint in endpoints {
+        match SerialLease::acquire(worker_id, endpoint) {
+            Ok(lease) => leases.push(lease),
+            Err(error) => {
+                // Acquired leases drop only after this function has proved no
+                // Worker process was created; the whole set is rolled back.
+                drop(leases);
+                return Err(SupervisorError::SerialLease(error));
+            }
+        }
+    }
+    Ok(leases)
+}
+
 /// Spawn a worker and immediately service both output pipes. stdout is parsed
 /// as framed IPC and delivered through a bounded queue; stderr is drained so
 /// diagnostics can never deadlock the protocol stream.
@@ -1881,6 +1913,17 @@ impl WorkerSupervisor {
         self.start_with_lease(spec, vec![lease], true)
     }
 
+    /// Start one Worker with several exclusive Supervisor-owned serial endpoints.
+    /// Leases are acquired as a set and retained across restart/quarantine.
+    pub fn start_deferred_with_serial_endpoints(
+        &mut self,
+        spec: WorkerSpec,
+        endpoints: &[String],
+    ) -> Result<WorkerStatus, SupervisorError> {
+        let leases = acquire_serial_leases(&spec.id, endpoints)?;
+        self.start_with_lease(spec, leases, true)
+    }
+
     /// Inject the final endpoint descriptor and point manifest only at READY.
     pub fn inject_config_before_configure(
         &mut self,
@@ -1959,6 +2002,16 @@ impl WorkerSupervisor {
         let lease =
             SerialLease::acquire(&spec.id, endpoint).map_err(SupervisorError::SerialLease)?;
         self.start_with_lease(spec, vec![lease], false)
+    }
+
+    /// Start one BACnet C Worker with multiple exclusive serial port leases.
+    pub fn start_with_serial_endpoints(
+        &mut self,
+        spec: WorkerSpec,
+        endpoints: &[String],
+    ) -> Result<WorkerStatus, SupervisorError> {
+        let leases = acquire_serial_leases(&spec.id, endpoints)?;
+        self.start_with_lease(spec, leases, false)
     }
 
     fn start_with_lease(
@@ -3281,12 +3334,14 @@ impl Drop for WorkerSupervisor {
             };
             if cleanup.is_ok() {
                 // Both paths have confirmed process exit and joined I/O.
-                worker.serial_lease.take();
-            } else if let Some(lease) = worker.serial_lease.take() {
-                // A failed final cleanup must not release the port while the
-                // process state is uncertain. Leak the OS handle until this
-                // Supervisor process exits; never hand it to another Worker.
-                std::mem::forget(lease);
+                worker.serial_leases.clear();
+            } else {
+                // A failed final cleanup must not release any port while the
+                // process state is uncertain. Leak every OS handle until this
+                // Supervisor process exits; never hand one to another Worker.
+                for lease in worker.serial_leases.drain(..) {
+                    std::mem::forget(lease);
+                }
             }
         }
         // Spawn failures without a ManagedWorker record are also fail-closed:
