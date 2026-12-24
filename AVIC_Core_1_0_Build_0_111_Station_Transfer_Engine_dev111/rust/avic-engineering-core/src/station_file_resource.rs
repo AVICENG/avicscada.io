@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 pub const STATION_FILE_RESOURCE_SCHEMA_VERSION: u16 = 1;
 pub const MAX_STATION_FILE_ID_BYTES: usize = 128;
 pub const MAX_STATION_FILE_NAME_BYTES: usize = 255;
-pub const MAX_STATION_FILE_CONTENT_BYTES: usize = 16 * 1024 * 1024;
+// The manifest stores JSON snapshots with bounded expansion for Vec<u8>.
+pub const MAX_STATION_FILE_CONTENT_BYTES: usize = 6 * 1024 * 1024;
 pub const MAX_STATION_FILE_MIME_BYTES: usize = 128;
 
 fn valid_token(value: &str, max_bytes: usize) -> bool {
@@ -311,6 +312,46 @@ mod tests {
         let mut resource = fixture();
         resource.content = vec![0; MAX_STATION_FILE_CONTENT_BYTES + 1];
         assert_eq!(resource.validate(), Err(StationFileResourceError::ContentTooLarge));
+    }
+
+    #[test]
+    fn durable_store_reopens_and_enforces_station_generation_and_revision() {
+        let root = std::env::temp_dir().join(format!(
+            "avic-station-file-resource-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = StationFileResourceStore::open(&root).unwrap();
+        let resource = fixture();
+        store.create(&resource).unwrap();
+        assert_eq!(
+            store.create(&resource),
+            Err(StationFileResourceStoreError::AlreadyExists)
+        );
+        let reopened = StationFileResourceStore::open(&root).unwrap();
+        assert_eq!(
+            reopened.load("station-1", "file-1", 7).unwrap(),
+            resource
+        );
+        assert_eq!(
+            reopened.load("station-1", "file-1", 8),
+            Err(StationFileResourceStoreError::StaleGeneration {
+                expected: 8,
+                actual: 7
+            })
+        );
+        let updated = reopened
+            .replace_content("station-1", "file-1", 7, 1, vec![7, 8, 9])
+            .unwrap();
+        assert_eq!(updated.revision, 2);
+        assert_eq!(
+            reopened.load("station-1", "file-1", 7).unwrap(),
+            updated
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
