@@ -50,10 +50,11 @@ endif()
 # The MS/TP adapter keeps independent per-port FSM/queue state, and
 # bacnet_network_layer.c provides tested direct-network NPDU forwarding,
 # learned I-Am-Router routes, SNET/SADR preservation and global-broadcast
-# fan-out. bacnet_network_link.c now implements raw IP/MS/TP link send/receive
-# callbacks, but main.c has not yet instantiated them from a single Network config;
-# dlenv_init() still starts one IP datalink. Keep routing disabled and do not
-# claim Niagara multi-port parity until those live link bindings exist.
+# fan-out. bacnet_network_link.c implements raw IP/MS/TP link send/receive
+# callbacks, and main.c now binds the shared router to one live IP link. The
+# Supervisor config still instantiates only that IP port: no inherited MS/TP
+# sessions are started or polled yet. Keep upstream BAC_ROUTING disabled and
+# do not claim Niagara multi-port parity until the common port lifecycle exists.
 if(TARGET bacnet-stack)
   target_compile_definitions(bacnet-stack PUBLIC BACDL_MULTIPLE=1)
 endif()
