@@ -4883,6 +4883,7 @@ mod host_write_readback_tests {
             &mut candidate,
             &mut events,
             "bwp-0123456789abcdef0123456789abcdef",
+            (1234, 1, 17, 85),
             8,
             &host_result,
         )
