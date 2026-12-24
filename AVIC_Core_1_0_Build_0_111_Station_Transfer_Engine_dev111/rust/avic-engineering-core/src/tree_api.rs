@@ -96,6 +96,9 @@ pub struct TreeNode {
     pub bacnet_port_transport: Option<crate::bacnet_port_contract::BacnetPortTransport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bacnet_port_enabled: Option<bool>,
+    /// BACnet network number configured on this physical link port (0 is invalid).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bacnet_port_network_number: Option<u16>,
     /// Read-only discovery evidence; never implies that device identity is verified.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub discovery_protocol: Option<String>,
