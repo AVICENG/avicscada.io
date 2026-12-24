@@ -357,6 +357,9 @@ pub struct Network {
 pub enum NetworkConfiguration {
     Ip(NetworkIpConfiguration),
     Serial(NetworkSerialConfiguration),
+    /// A Niagara-style BACnet Network owns mixed IP/MS-TP link ports.
+    /// Concrete adapter/serial resources are bound per port by the Host.
+    Bacnet,
     Virtual,
 }
 
@@ -380,6 +383,8 @@ pub struct NetworkSerialConfiguration {
 pub enum NetworkKind {
     Ip,
     Serial,
+    /// One canonical BACnet Network may contain IP and MS/TP ports together.
+    Bacnet,
     Virtual,
 }
 
@@ -833,6 +838,7 @@ pub fn validate_station_document(
                         .as_deref()
                         .map(valid_resource_id)
                         .unwrap_or(true),
+                    (NetworkKind::Bacnet, NetworkConfiguration::Bacnet) => true,
                     (NetworkKind::Virtual, NetworkConfiguration::Virtual) => true,
                     _ => false,
                 };
@@ -876,12 +882,16 @@ pub fn validate_station_document(
                         driver_id: driver.id.clone(),
                     });
                 }
-                let expected_network = match network.kind {
-                    NetworkKind::Ip => TransportKind::Ip,
-                    NetworkKind::Serial => TransportKind::Serial,
-                    NetworkKind::Virtual => TransportKind::Virtual,
+                let network_transport_matches = match network.kind {
+                    NetworkKind::Ip => transport == TransportKind::Ip,
+                    NetworkKind::Serial => transport == TransportKind::Serial,
+                    NetworkKind::Bacnet => {
+                        manifest.protocol.0 == "bacnet"
+                            && matches!(transport, TransportKind::Ip | TransportKind::Serial)
+                    }
+                    NetworkKind::Virtual => transport == TransportKind::Virtual,
                 };
-                if transport != expected_network {
+                if !network_transport_matches {
                     return Err(StationModelError::NetworkTransportMismatch {
                         network_id: network.id.clone(),
                         driver_id: driver.id.clone(),
