@@ -15,6 +15,10 @@ use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+fn default_file_read_only() -> bool {
+    true
+}
+
 pub struct BacnetFileExportMetadata {
     /// Stable Station file identity and generation; prevents stale row joins.
     pub binding: BacnetServerFileBinding,
@@ -27,6 +31,8 @@ pub struct BacnetFileExportMetadata {
     /// FileSize is the canonical Station resource byte length.
     pub file_size: u64,
     /// Station file access policy used when no BACnet File descriptor exists yet.
+    /// Older metadata without an explicit policy defaults to read-only.
+    #[serde(default = "default_file_read_only")]
     pub read_only: bool,
     /// LastModified is Unix time in milliseconds from the Station file service.
     pub last_modified_unix_ms: Option<i64>,
@@ -360,6 +366,24 @@ mod tests {
         assert_eq!(metadata.file_size, 6);
         assert!(metadata.read_only);
         assert_eq!(metadata.last_modified_unix_ms, None);
+    }
+
+    #[test]
+    fn legacy_file_export_metadata_defaults_to_read_only() {
+        let value = serde_json::json!({
+            "binding": {
+                "station_id": "station-1",
+                "file_id": "legacy-file",
+                "generation": 7
+            },
+            "file_ord": "file:^/legacy-file",
+            "file_name": "legacy.bin",
+            "file_type": "application/octet-stream",
+            "file_size": 1,
+            "last_modified_unix_ms": null
+        });
+        let metadata: BacnetFileExportMetadata = serde_json::from_value(value).unwrap();
+        assert!(metadata.read_only);
     }
 
     #[test]
