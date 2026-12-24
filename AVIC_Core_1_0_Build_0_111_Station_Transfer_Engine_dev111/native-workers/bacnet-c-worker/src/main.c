@@ -5265,12 +5265,15 @@ static int change_device_id_write(
     unsigned *reject_reason)
 {
     uint8_t encoded[8] = {0};
+    BACNET_APPLICATION_DATA_VALUE object_identifier = {0};
     int encoded_length;
     if (!entry || !error_class || !error_code ||
         !abort_reason || !reject_reason) return 0;
 
-    encoded_length = bacapp_encode_application_object_id(
-        encoded, OBJECT_DEVICE, new_instance);
+    object_identifier.tag = BACNET_APPLICATION_TAG_OBJECT_ID;
+    object_identifier.type.Object_Id.type = OBJECT_DEVICE;
+    object_identifier.type.Object_Id.instance = new_instance;
+    encoded_length = bacapp_encode_data(encoded, &object_identifier);
     if (encoded_length <= 0 || (size_t)encoded_length > sizeof(encoded))
         return 0;
 
