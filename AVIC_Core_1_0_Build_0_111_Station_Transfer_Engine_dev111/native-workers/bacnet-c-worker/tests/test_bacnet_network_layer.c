@@ -1852,6 +1852,8 @@ static void test_initialize_routing_table_learns_routes_and_acks(void)
     assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_UNKNOWN);
     assert(layer.pending_count == 1u); /* IRT does not confirm router status */
     assert(ingress_capture.sends == 2u); /* discovery + ACK */
+    assert(ingress_capture.destination.mac_len == 1u);
+    assert(ingress_capture.destination.mac[0] == router.mac[0]);
     offset = bacnet_npdu_decode(ingress_capture.npdu,
         ingress_capture.npdu_length, &decoded_destination,
         &decoded_source, &decoded_data);
