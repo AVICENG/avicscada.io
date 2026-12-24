@@ -203,6 +203,16 @@ fn is_bacnet_driver_id(driver_id: &str) -> bool {
     )
 }
 
+fn stop_can_skip_endpoint_fence(
+    state: &crate::host_instance_table::HostInstanceState,
+    runtime_session_present: bool,
+    endpoint_descriptor_attached: bool,
+) -> bool {
+    *state == crate::host_instance_table::HostInstanceState::Quarantined
+        && !runtime_session_present
+        && !endpoint_descriptor_attached
+}
+
 /// Resolves and verifies the exact immutable Station Artifact before any Host
 /// resource or Runtime lane is mutated.
 pub trait TrustedManifestResolver: Send + Sync {
@@ -7911,6 +7921,16 @@ mod tests {
     }
 
     #[test]
+    fn quarantined_stop_retry_skips_only_already_removed_endpoint() {
+        use crate::host_instance_table::HostInstanceState;
+
+        assert!(stop_can_skip_endpoint_fence(&HostInstanceState::Quarantined, false, false));
+        assert!(!stop_can_skip_endpoint_fence(&HostInstanceState::Quarantined, true, false));
+        assert!(!stop_can_skip_endpoint_fence(&HostInstanceState::Quarantined, false, true));
+        assert!(!stop_can_skip_endpoint_fence(&HostInstanceState::Active, false, false));
+    }
+
+    #[test]
     fn driver_instance_stop_is_restricted_to_bacnet_protocols() {
         assert!(is_bacnet_driver_id("bacnet-ip"));
         assert!(is_bacnet_driver_id("bacnet-mstp"));
@@ -9899,10 +9919,11 @@ impl HostControlRequest {
                         provisioning_deps
                             .ok_or("driver_instance_endpoint_fence_unavailable")
                             .and_then(|deps| fence_worker_data_plane(deps, &worker_id))
-                    } else if instance_state
-                        == crate::host_instance_table::HostInstanceState::Quarantined
-                        && runtime_session.is_none()
-                    {
+                    } else if stop_can_skip_endpoint_fence(
+                        &instance_state,
+                        runtime_session.is_some(),
+                        endpoint_attached,
+                    ) {
                         Ok(())
                     } else {
                         Err("driver_instance_endpoint_fence_unavailable")
