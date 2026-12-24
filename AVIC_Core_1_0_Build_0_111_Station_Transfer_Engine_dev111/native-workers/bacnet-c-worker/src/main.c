@@ -21,6 +21,10 @@
 #endif
 
 #include "bacnet/bacdef.h"
+#include "bacnet/bacapp.h"
+#include "bacnet/cov.h"
+#include "bacnet/basic/service/h_ccov.h"
+#include "bacnet/basic/service/h_ucov.h"
 #include "bacnet/dcc.h"
 #include "bacnet/bacstr.h"
 #include "bacnet/iam.h"
@@ -112,6 +116,24 @@ typedef struct {
     char host[64];
     unsigned port, local_port, device_instance, timeout_ms;
 } worker_t;
+
+static worker_t *active_cov_worker;
+static BACNET_ADDRESS active_cov_source;
+static int active_cov_source_valid;
+
+static void cov_notification_publish(BACNET_COV_DATA *notification);
+static void cov_confirmed_notification_handler(
+    uint8_t *request, uint16_t length, BACNET_ADDRESS *source,
+    BACNET_CONFIRMED_SERVICE_DATA *service_data);
+static void cov_unconfirmed_notification_handler(
+    uint8_t *request, uint16_t length, BACNET_ADDRESS *source);
+
+static BACNET_COV_NOTIFICATION confirmed_cov_callback = {
+    NULL, cov_notification_publish
+};
+static BACNET_COV_NOTIFICATION unconfirmed_cov_callback = {
+    NULL, cov_notification_publish
+};
 
 static BACNET_ADDRESS read_target;
 static uint8_t read_invoke_id;
@@ -788,6 +810,100 @@ static void cov_notification_simple_ack(BACNET_ADDRESS *source, uint8_t invoke_i
     avic_bacnet_cov_transport_simple_ack(source, invoke_id);
 }
 
+static const discovery_entry_t *cov_notification_device(
+    const BACNET_COV_DATA *notification)
+{
+    if (!notification || !active_cov_source_valid) return NULL;
+    const uint32_t device_instance = notification->initiatingDeviceIdentifier;
+    for (unsigned i = 0; i < discovery_count; ++i) {
+        const discovery_entry_t *entry = &discovery_entries[i];
+        if (entry->device_instance == device_instance
+            && !entry->address_conflict
+            && address_match(&entry->source, &active_cov_source)) return entry;
+    }
+    return NULL;
+}
+
+static json_t *cov_application_value_json(
+    const BACNET_APPLICATION_DATA_VALUE *value)
+{
+    uint8_t encoded[MAX_VALUE_BYTES];
+    int length;
+    if (!value) return NULL;
+    length = bacapp_encode_data(encoded, value);
+    if (length <= 0 || (size_t)length > sizeof(encoded)) return NULL;
+    return avic_bacnet_decode_application_value_or_sequence(
+        encoded, (size_t)length);
+}
+
+static void cov_notification_publish(BACNET_COV_DATA *notification)
+{
+    if (!active_cov_worker || !active_cov_worker->telemetry || !notification)
+        return;
+    if (!cov_notification_device(notification)) return;
+    const uint32_t device_instance = notification->initiatingDeviceIdentifier;
+    const uint32_t object_type = (uint32_t)notification->monitoredObjectIdentifier.type;
+    const uint32_t object_instance = notification->monitoredObjectIdentifier.instance;
+
+    /* Status_Flags is decoded first so values in the same notification inherit
+     * the exact object quality. A cold cache never invents GOOD: PollList will
+     * establish flags before a later COV value is admitted. */
+    for (BACNET_PROPERTY_VALUE *property = notification->listOfValues;
+         property; property = property->next) {
+        if ((uint32_t)property->propertyIdentifier != 111u) continue;
+        json_t *typed = cov_application_value_json(&property->value);
+        if (!typed) return;
+        uint32_t status_flags = 0u;
+        int valid = avic_bacnet_status_flags_decode(typed, &status_flags);
+        json_decref(typed);
+        if (!valid) return;
+        if (avic_bacnet_telemetry_update_status_flags(
+                active_cov_worker->telemetry, device_instance, object_type,
+                object_instance, status_flags) < 0) return;
+    }
+
+    for (BACNET_PROPERTY_VALUE *property = notification->listOfValues;
+         property; property = property->next) {
+        uint32_t property_id = (uint32_t)property->propertyIdentifier;
+        if (property_id == 111u) continue;
+        json_t *typed = cov_application_value_json(&property->value);
+        if (!typed) continue;
+        uint32_t array_index = property->propertyArrayIndex == BACNET_ARRAY_ALL
+            ? UINT32_MAX : (uint32_t)property->propertyArrayIndex;
+        int delivered = avic_bacnet_telemetry_publish_cov_read(
+            active_cov_worker->telemetry, device_instance, object_type,
+            object_instance, property_id, array_index, typed);
+        if (delivered < 0) {
+            fprintf(stderr, "BACnet COV: Station telemetry delivery failed for %u/%u property %u\\n",
+                object_type, object_instance, property_id);
+        }
+        json_decref(typed);
+    }
+}
+
+static void cov_confirmed_notification_handler(
+    uint8_t *request, uint16_t length, BACNET_ADDRESS *source,
+    BACNET_CONFIRMED_SERVICE_DATA *service_data)
+{
+    if (!source || !service_data) return;
+    active_cov_source = *source;
+    active_cov_source_valid = 1;
+    handler_ccov_notification(request, length, source, service_data);
+    active_cov_source_valid = 0;
+    memset(&active_cov_source, 0, sizeof(active_cov_source));
+}
+
+static void cov_unconfirmed_notification_handler(
+    uint8_t *request, uint16_t length, BACNET_ADDRESS *source)
+{
+    if (!source) return;
+    active_cov_source = *source;
+    active_cov_source_valid = 1;
+    handler_ucov_notification(request, length, source);
+    active_cov_source_valid = 0;
+    memset(&active_cov_source, 0, sizeof(active_cov_source));
+}
+
 static int start_stack(worker_t *w) {
     char local_port[16], broadcast_port[16];
     snprintf(local_port, sizeof(local_port), "%u", w->local_port);
@@ -818,6 +934,13 @@ static int start_stack(worker_t *w) {
         SERVICE_CONFIRMED_WRITE_PROPERTY, write_property_simple_ack);
     apdu_set_confirmed_simple_ack_handler(
         SERVICE_CONFIRMED_COV_NOTIFICATION, cov_notification_simple_ack);
+    apdu_set_confirmed_handler(
+        SERVICE_CONFIRMED_COV_NOTIFICATION, cov_confirmed_notification_handler);
+    apdu_set_unconfirmed_handler(
+        SERVICE_UNCONFIRMED_COV_NOTIFICATION, cov_unconfirmed_notification_handler);
+    handler_ccov_notification_add(&confirmed_cov_callback);
+    handler_ucov_notification_add(&unconfirmed_cov_callback);
+    active_cov_worker = w;
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROPERTY,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_PROP_MULTIPLE,error_handler);
     apdu_set_error_handler(SERVICE_CONFIRMED_READ_RANGE, error_handler);
@@ -834,6 +957,8 @@ static int start_stack(worker_t *w) {
     return 1;
 }
 static void stop_stack(worker_t *w) {
+    active_cov_worker = NULL;
+    active_cov_source_valid = 0;
     avic_bacnet_server_file_service_set_publisher(NULL);
     avic_bacnet_server_cov_service_set_publisher(NULL);
     avic_bacnet_server_device_service_set_publisher(NULL);
