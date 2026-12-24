@@ -1828,6 +1828,44 @@ int avic_bacnet_network_layer_send(
         packet, encoded_length) ? (int)encoded_length : 0;
 }
 
+int avic_bacnet_network_layer_send_local_broadcast_all_ports(
+    avic_bacnet_network_layer *layer,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *apdu,
+    unsigned apdu_length)
+{
+    uint8_t packet[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
+    const BACNET_ADDRESS *source_address;
+    int header_length;
+    uint16_t packet_length;
+    unsigned sent = 0u;
+    if (layer == NULL || npdu_data == NULL ||
+        (apdu_length != 0u && apdu == NULL) ||
+        apdu_length > sizeof(packet) - 16u)
+        return 0;
+    source_address = layer->local_source_address_set != 0u ?
+        &layer->local_source_address : NULL;
+    if (source_address != NULL &&
+        find_port(layer, source_address->net) == NULL)
+        return 0;
+    header_length = npdu_encode_pdu(packet, NULL, source_address, npdu_data);
+    if (header_length <= 0 ||
+        (unsigned)header_length + apdu_length > sizeof(packet))
+        return 0;
+    if (apdu_length != 0u)
+        memcpy(packet + header_length, apdu, apdu_length);
+    packet_length = (uint16_t)((unsigned)header_length + apdu_length);
+    BACNET_ADDRESS broadcast;
+    memset(&broadcast, 0, sizeof(broadcast));
+    for (size_t i = 0u; i < layer->port_count; ++i) {
+        avic_bacnet_network_layer_port *port = &layer->ports[i];
+        if (port->enabled != 0u &&
+            port->send(port->context, &broadcast, packet, packet_length))
+            sent += packet_length;
+    }
+    return sent > (unsigned)INT_MAX ? INT_MAX : (int)sent;
+}
+
 const char *avic_bacnet_network_result_string(
     avic_bacnet_network_result result)
 {
