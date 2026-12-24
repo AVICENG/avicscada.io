@@ -1674,8 +1674,6 @@ impl BacnetServerRuntimeDispatcher {
         let captured = Arc::new(Mutex::new(None));
         let capture_target = Arc::clone(&captured);
         let previous_point_writer = self.point_write_dispatcher.take();
-        let previous_authorizer =
-            std::mem::replace(&mut self.authorize_write, Box::new(|_| Ok(())));
         self.point_write_dispatcher = Some(Box::new(
             move |_runtime, _binding, _request, candidate, events, principal| {
                 if events.len() != 1 {
@@ -1695,7 +1693,6 @@ impl BacnetServerRuntimeDispatcher {
         ));
         let staged_response = self.dispatch(runtime, request, binding);
         self.point_write_dispatcher = previous_point_writer;
-        self.authorize_write = previous_authorizer;
 
         let staged = captured.lock().ok().and_then(|mut slot| slot.take());
         let Some((candidate, events, principal)) = staged else {
