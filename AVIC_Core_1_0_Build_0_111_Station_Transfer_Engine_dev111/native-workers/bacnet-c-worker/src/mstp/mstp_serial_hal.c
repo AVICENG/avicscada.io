@@ -89,6 +89,37 @@ avic_mstp_serial_status avic_mstp_serial_parse_inherited_handle(
     return AVIC_MSTP_SERIAL_OK;
 }
 
+avic_mstp_serial_status avic_mstp_serial_parse_inherited_handle_at(
+    size_t port_index, intptr_t *native_handle)
+{
+    char variable[64];
+    const char *value;
+    int written;
+    if (native_handle != NULL) *native_handle = (intptr_t)-1;
+    if (native_handle == NULL || port_index >= 32u)
+        return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
+#ifdef _WIN32
+    written = snprintf(variable, sizeof(variable),
+        "AVIC_WORKER_SERIAL_HANDLE_%zu", port_index);
+#else
+    written = snprintf(variable, sizeof(variable),
+        "AVIC_WORKER_SERIAL_FD_%zu", port_index);
+#endif
+    if (written < 0 || (size_t)written >= sizeof(variable))
+        return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
+    value = getenv(variable);
+    if ((value == NULL || value[0] == '\\0') && port_index == 0u) {
+#ifdef _WIN32
+        value = getenv("AVIC_WORKER_SERIAL_HANDLE");
+#else
+        value = getenv("AVIC_WORKER_SERIAL_FD");
+#endif
+    }
+    if (value == NULL || value[0] == '\\0')
+        return AVIC_MSTP_SERIAL_INVALID_HANDLE;
+    return avic_mstp_serial_parse_inherited_handle(value, native_handle);
+}
+
 avic_mstp_serial_status avic_mstp_serial_configure_inherited(
     intptr_t native_handle, const avic_mstp_config *config)
 {
