@@ -202,6 +202,9 @@ static void test_global_broadcast_hop_one_is_forwarded_with_zero(void)
     capture_t egress;
     delivery_capture_t delivered;
     BACNET_ADDRESS ingress_source;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA decoded_data;
+    int offset;
     uint8_t packet[32];
     const uint8_t apdu[] = { 0x10u };
     memset(&egress, 0, sizeof(egress));
@@ -987,7 +990,7 @@ int main(void)
     test_port_start_advertises_other_networks_and_its_network_number();
     test_what_is_network_number_replies_on_ingress_port();
     test_network_number_is_is_consumed_not_delivered_as_apdu();
-    test_single_network_accepts_and_advertises_forty_five_ports();
+    test_network_layer_accepts_more_than_four_logical_ports();
     test_routed_local_delivery_keeps_previous_hop_mac();
     test_station_send_selects_direct_network_port();
     test_station_send_routes_remote_network_via_learned_router();
