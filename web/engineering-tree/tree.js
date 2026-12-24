@@ -436,7 +436,8 @@ async function changeBacnetDeviceIdsFromManager(node,currentText,targetText,note
   );
   if(state.projectId!==projectId) return;
   if(response.station_configuration_committed!==true) {
-    note.textContent="Удалённая операция не подтверждена полностью. Station model не менялся; выполните Discovery перед повтором.";
+    const failure=String(response.change?.failure_code||"unknown");
+    note.textContent="Нет подтверждённых изменений для сохранения. Station model не менялся; выполните Discovery перед повтором. Причина: "+failure+".";
     setStatus("BACnet Change Device ID: требуется сверка сети и Station.");
     return;
   }
