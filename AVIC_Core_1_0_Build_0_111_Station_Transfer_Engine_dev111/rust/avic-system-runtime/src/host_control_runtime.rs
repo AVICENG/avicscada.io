@@ -523,7 +523,7 @@ impl HostControlRuntime {
                                     continue;
                                 }
                                 if let Some(deps) = provisioning_deps.as_ref() {
-                                    if crate::host_control::fence_watchdog_worker_data_plane(deps, instance_table, &event).is_err() {
+                                    if crate::host_control::fence_watchdog_worker_data_plane(deps, &instance_table, &event).is_err() {
                                         eprintln!("AVIC Runtime Host could not fence endpoint/session after watchdog event: worker_id={}", event.worker_id);
                                         if let Some(signal) = shutdown_signal.as_ref() {
                                             signal.store(true, Ordering::Release);
