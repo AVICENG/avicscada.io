@@ -8445,7 +8445,7 @@ mod tests {
     #[test]
     fn bacnet_niagara_writable_type_requires_verified_present_value_priority_array() {
         use std::collections::BTreeSet;
-        let writable = BTreeSet::from([(1, 42)]);
+        let writable = BTreeSet::from([(1, 42), (4, 42), (14, 42)]);
         let mut candidate = bacnet_import_candidate(None);
         candidate.object_type = 1;
         candidate.object_instance = 42;
