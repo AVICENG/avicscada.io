@@ -1,4 +1,5 @@
 #include "value_codec.h"
+#include "bacnet_status_flags.h"
 #include "bacnet_server_value_codec.h"
 
 #include "bacnet/bacapp.h"
@@ -481,6 +482,27 @@ static int expect_multistate_present_value_ranges(void)
     return ok;
 }
 
+static int expect_status_flags_decode(void)
+{
+    json_t *valid = json_pack("{s:s,s:[b,b,b,b]}",
+        "value_type", "bit_string", "value", 1, 0, 1, 1);
+    json_t *wrong_type = json_pack("{s:s,s:[b,b,b,b]}",
+        "value_type", "boolean", "value", 1, 0, 1, 1);
+    json_t *wrong_count = json_pack("{s:s,s:[b,b,b]}",
+        "value_type", "bit_string", "value", 1, 0, 1);
+    uint32_t flags = UINT32_MAX;
+    int ok = valid && wrong_type && wrong_count &&
+        avic_bacnet_status_flags_decode(valid, &flags) && flags == 0x0du &&
+        !avic_bacnet_status_flags_decode(wrong_type, &flags) &&
+        !avic_bacnet_status_flags_decode(wrong_count, &flags) &&
+        !avic_bacnet_status_flags_decode(valid, NULL);
+    if (!ok) fprintf(stderr, "status-flags: strict four-bit decode mismatch\\n");
+    if (valid) json_decref(valid);
+    if (wrong_type) json_decref(wrong_type);
+    if (wrong_count) json_decref(wrong_count);
+    return ok;
+}
+
 int main(void)
 {
     int failures = 0;
@@ -514,6 +536,7 @@ int main(void)
     const uint8_t unsigned_array[] = { 0x21, 0x01, 0x21, 0x02 };
 
     failures += !expect_priority_slot_comparisons();
+    failures += !expect_status_flags_decode();
     failures += !expect_multistate_wire_encoding();
     failures += !expect_multistate_present_value_ranges();
     failures += !expect_type("null", null_value, sizeof(null_value), "null");
