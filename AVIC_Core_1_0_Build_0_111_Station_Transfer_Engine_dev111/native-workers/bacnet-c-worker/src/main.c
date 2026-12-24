@@ -47,17 +47,6 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 extern void datalink_set_send_callback(
     int (*callback)(BACNET_ADDRESS *, BACNET_NPDU_DATA *, uint8_t *, unsigned));
 
-static int bacnet_station_network_send(
-    BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
-    uint8_t *apdu, unsigned apdu_length)
-{
-    if (active_network_worker == NULL || npdu_data == NULL)
-        return 0;
-    return avic_bacnet_network_layer_send(
-        &active_network_worker->network_layer,
-        destination, npdu_data, apdu, apdu_length);
-}
-
 #include "bacnet_object_type_metadata.h"
 #include "telemetry_publisher.h"
 #include "bacnet_server_file_service.h"
@@ -161,6 +150,18 @@ typedef struct {
 
 static worker_t *active_cov_worker;
 static worker_t *active_network_worker;
+
+static int bacnet_station_network_send(
+    BACNET_ADDRESS *destination, BACNET_NPDU_DATA *npdu_data,
+    uint8_t *apdu, unsigned apdu_length)
+{
+    if (active_network_worker == NULL || npdu_data == NULL)
+        return 0;
+    return avic_bacnet_network_layer_send(
+        &active_network_worker->network_layer,
+        destination, npdu_data, apdu, apdu_length);
+}
+
 
 static int bacnet_network_deliver_to_station(
     void *context, const BACNET_ADDRESS *source,
