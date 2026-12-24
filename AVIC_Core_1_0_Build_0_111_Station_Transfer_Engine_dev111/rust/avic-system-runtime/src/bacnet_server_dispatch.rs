@@ -1084,7 +1084,7 @@ impl BacnetServerRuntimeDispatcher {
                 }
                 let default_name = match request.object_type {
                     6 => format!("calendar_{}", object_id.instance),
-                    15 => format!("notificationClass{}", object_id.instance),
+                    15 => format!("notificationClass_{}", object_id.instance),
                     _ => unreachable!("object type was checked above"),
                 };
                 let descriptor_error = match request.object_type {
