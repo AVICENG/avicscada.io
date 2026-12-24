@@ -647,7 +647,7 @@ static avic_bacnet_network_result forward_network_message_to_peer_ports(
 
 static avic_bacnet_network_result learn_router_table(
     avic_bacnet_network_layer *layer,
-    uint16_t ingress_network,
+    uint16_t router_network,
     const BACNET_ADDRESS *router,
     const uint8_t *payload,
     uint16_t payload_length)
@@ -700,7 +700,7 @@ static avic_bacnet_network_result learn_router_table(
         } else {
             avic_bacnet_network_result status =
                 avic_bacnet_network_layer_add_route(
-                    &candidate, network_number, ingress_network, router);
+                    &candidate, network_number, router_network, router);
             if (status != AVIC_BACNET_NETWORK_OK &&
                 status != AVIC_BACNET_NETWORK_DUPLICATE_NETWORK)
                 return status;
@@ -772,20 +772,21 @@ static avic_bacnet_network_result learn_router_table(
 
 static avic_bacnet_network_result reply_init_routing_table_ack(
     avic_bacnet_network_layer *layer,
-    uint16_t ingress_network,
-    const BACNET_ADDRESS *link_source,
+    uint16_t router_network,
+    const BACNET_ADDRESS *router_address,
     int include_local_table)
 {
     uint8_t response[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
     BACNET_NPDU_DATA response_data;
     int header_length;
-    avic_bacnet_network_layer_port *ingress;
+    avic_bacnet_network_layer_port *reply_port;
     size_t entry_count = 0u;
     size_t table_bytes = 0u;
-    if (link_source->mac_len == 0u)
+    if (router_address == NULL || router_address->mac_len == 0u ||
+        router_address->mac_len > MAX_MAC_LEN)
         return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
-    ingress = find_port(layer, ingress_network);
-    if (ingress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
+    reply_port = find_port(layer, router_network);
+    if (reply_port == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
 
     npdu_encode_npdu_network(&response_data,
         NETWORK_MESSAGE_INIT_RT_TABLE_ACK, false,
@@ -845,7 +846,7 @@ static avic_bacnet_network_result reply_init_routing_table_ack(
             }
         }
     }
-    return ingress->send(ingress->context, link_source, response,
+    return reply_port->send(reply_port->context, router_address, response,
         (uint16_t)cursor)
         ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
 }
@@ -1362,14 +1363,16 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
             const uint8_t *table = npdu + apdu_offset;
             if (payload_length < 1u)
                 return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            if (router_source_valid == 0)
+                return AVIC_BACNET_NETWORK_OK;
             if (payload_length == 1u && table[0] == 0u)
                 return reply_init_routing_table_ack(
-                    layer, ingress_network, source, 1);
+                    layer, router_network, &router_address, 1);
             avic_bacnet_network_result status = learn_router_table(
-                layer, ingress_network, source, table, payload_length);
+                layer, router_network, &router_address, table, payload_length);
             if (status != AVIC_BACNET_NETWORK_OK) return status;
             return reply_init_routing_table_ack(
-                layer, ingress_network, source, 0);
+                layer, router_network, &router_address, 0);
         }
         if (npdu_data.network_message_type ==
                 NETWORK_MESSAGE_INIT_RT_TABLE_ACK) {
