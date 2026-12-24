@@ -8,7 +8,7 @@ import {
 
 const snapshot = (sequence, value, generation = 7) => ({
   generation,
-  points: [{ point_id: "zone.temp", value: { sequence, value } }],
+  points: [{ point_id: "zone.temp", value: { sequence, value, generation, quality: "Good" } }],
 });
 
 test("BACnet runtime baseline requires a generation and a sequenced sample", () => {
@@ -27,6 +27,18 @@ test("BACnet runtime readback requires a newer sample in the same generation", (
   assert.equal(bacnetRuntimeReadbackMatches(snapshot(13, 22, 8), "zone.temp", 22, baseline), false);
   assert.equal(bacnetRuntimeReadbackMatches(snapshot(13, 21.5), "zone.temp", 22, baseline), false);
   assert.equal(bacnetRuntimeReadbackMatches(snapshot(13, 22), "zone.temp", 22, baseline), true);
+  assert.equal(bacnetRuntimeReadbackMatches({
+    generation: 7,
+    points: [{ point_id: "zone.temp", value: { sequence: 13, value: 22, generation: 7, quality: "Bad" } }],
+  }, "zone.temp", 22, baseline), false);
+  assert.equal(bacnetRuntimeReadbackMatches({
+    generation: 7,
+    points: [{ point_id: "zone.temp", value: { sequence: 13, value: 22, generation: 7, quality: "CommLost" } }],
+  }, "zone.temp", 22, baseline), false);
+  assert.equal(bacnetRuntimeReadbackMatches({
+    generation: 7,
+    points: [{ point_id: "zone.temp", value: { sequence: 13, value: 22, generation: 8, quality: "Good" } }],
+  }, "zone.temp", 22, baseline), false);
 });
 
 test("BACnet REAL readback tolerates float serialization noise only", () => {
