@@ -317,10 +317,6 @@ void avic_mstp_dlmstp_port_stop(avic_mstp_dlmstp_port *session,
  * intentionally not linked: the Supervisor owns inherited handles and this
  * adapter owns only caller-allocated per-port state. datalink_cleanup() still
  * calls the upstream API, so provide its resource-free counterpart here. */
-void avic_mstp_dlmstp_port_cleanup(void)
-{
-    select_session(NULL);
-}
 
 bool avic_mstp_dlmstp_port_faulted(const avic_mstp_dlmstp_port *session)
 {
