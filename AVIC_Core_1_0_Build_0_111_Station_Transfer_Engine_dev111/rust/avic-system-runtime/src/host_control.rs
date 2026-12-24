@@ -10556,7 +10556,7 @@ impl HostControlRequest {
                     })();
                     match auth_result {
                         Err(error) => Err(error),
-                        Ok(principal_id) => {
+                        Ok(principal_id) => (|| -> Result<Value, &'static str> {
                             let driver = table.get(
                                 &installation_id, &project_id, &station_id, &driver_instance_id,
                             );
@@ -10634,7 +10634,7 @@ impl HostControlRequest {
                                         u32::try_from(lifetime_seconds)
                                             .map_err(|_| "bacnet_cov_lifetime_invalid")?,
                                         deps.runtime_client.monotonic_now_ms()?,
-                                        binding.epoch(),
+                                        binding.generation,
                                     )?;
                                     let station_request_id = u64::from(station_request.request_id);
                                     let mut worker_payload = serde_json::json!({
@@ -10676,7 +10676,7 @@ impl HostControlRequest {
                                             let station_failure = deps.runtime_client.fail_bacnet_client_cov(
                                                 station_request.request_id,
                                                 error,
-                                                binding.epoch(),
+                                                binding.generation,
                                             );
                                             match (station_failure, audit("failed", "failed")) {
                                                 (Err(station_error), _) => Err(station_error),
@@ -10687,7 +10687,7 @@ impl HostControlRequest {
                                     }
                                 }
                             }
-                        }
+                        })(),
                     }
                 } else {
                     Err("durable_instance_state_unavailable")
