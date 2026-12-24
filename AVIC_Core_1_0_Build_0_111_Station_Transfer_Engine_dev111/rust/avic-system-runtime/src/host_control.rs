@@ -15574,6 +15574,13 @@ mod bacnet_cov_host_control_tests {
             } if (value.value() - 0.25).abs() < f32::EPSILON
         ));
 
+        let mut too_long = valid_payload();
+        too_long["timeout_ms"] = Value::from(crate::bacnet_client_cov::REQUEST_TIMEOUT_MS + 1);
+        assert_eq!(
+            HostControlRequest::parse(&serde_json::to_vec(&request(too_long)).unwrap()),
+            Err(HostControlError::InvalidPayload)
+        );
+
         let mut invalid = valid_payload();
         invalid["property_id"] = Value::from(85);
         invalid["cov_increment"] = Value::from(-0.25);
