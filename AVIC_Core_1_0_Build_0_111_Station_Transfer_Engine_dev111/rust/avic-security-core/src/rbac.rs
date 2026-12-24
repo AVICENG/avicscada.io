@@ -181,6 +181,7 @@ pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
             "project.read",
             "station.read",
             "bacnet.time_sync",
+            "bacnet.change_device_id",
             "bacnet.cov.manage",
         ],
         "operator" => &[
@@ -396,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn bacnet_maintenance_role_has_only_explicit_time_sync_capability() {
+    fn bacnet_maintenance_role_has_only_explicit_device_manager_capabilities() {
         let maintenance = Principal::from_roles_and_grants(
             "bacnet-tech",
             ["bacnet_maintenance".to_owned()],
@@ -404,6 +405,7 @@ mod tests {
         )
         .unwrap();
         assert!(maintenance.permissions.contains("bacnet.time_sync"));
+        assert!(maintenance.permissions.contains("bacnet.change_device_id"));
         assert!(maintenance.permissions.contains("bacnet.cov.manage"));
         assert!(maintenance.permissions.contains("station.read"));
         assert!(!maintenance.permissions.contains("point.write"));
@@ -416,6 +418,7 @@ mod tests {
         )
         .unwrap();
         assert!(!engineer.permissions.contains("bacnet.time_sync"));
+        assert!(!engineer.permissions.contains("bacnet.change_device_id"));
         assert!(!engineer.permissions.contains("bacnet.cov.manage"));
     }
 
