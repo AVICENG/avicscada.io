@@ -5856,6 +5856,98 @@ fn bacnet_priority_array_state_is_valid(
     }
 }
 
+/// Replay durable Station-owned client COV intent only after the Host has
+/// installed a new ACTIVE session and Supervisor binding. Every command is
+/// revalidated against that exact session before entering the mutating Worker RPC.
+pub(crate) fn replay_bacnet_client_cov_for_session(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    runtime_client: &dyn StationRuntimeControlClient,
+    session: &crate::host_instance_table::ActiveRuntimeSession,
+) -> Result<usize, &'static str> {
+    let Some((installation_id, project_id, station_id, driver_instance_id)) =
+        table.active_instance_scope(&session.worker_id)
+    else {
+        return Err("bacnet_cov_replay_active_scope_missing");
+    };
+    if station_id != session.station_id
+        || driver_instance_id != session.driver_instance_id
+        || table.get(&installation_id, &project_id, &station_id, &driver_instance_id)
+            .and_then(|record| record.active_session.as_ref())
+            .is_none_or(|active| active.session_id != session.session_id
+                || active.epoch != session.epoch
+                || active.runtime_generation != session.runtime_generation)
+    {
+        return Err("bacnet_cov_replay_session_mismatch");
+    }
+    let binding = supervisor.runtime_binding(&session.worker_id)
+        .map_err(|_| "bacnet_cov_replay_binding_unavailable")?;
+    if binding.generation != session.runtime_generation
+        || binding.lifecycle_state != crate::WorkerLifecycleState::Ready
+    {
+        return Err("bacnet_cov_replay_binding_mismatch");
+    }
+
+    let now = runtime_client.monotonic_now_ms()?;
+    let commands = runtime_client.restart_bacnet_client_cov(
+        &driver_instance_id, now, session.epoch,
+    )?;
+    let mut dispatched = 0usize;
+    for command in commands {
+        if command.station_generation != session.runtime_generation
+            || command.worker_epoch != session.epoch
+            || command.key.driver_instance_id != driver_instance_id
+        {
+            return Err("bacnet_cov_replay_command_fence_mismatch");
+        }
+        let operation = match command.operation {
+            crate::bacnet_client_cov::CovOperation::Subscribe => "subscribe",
+            crate::bacnet_client_cov::CovOperation::Renew => "renew",
+            crate::bacnet_client_cov::CovOperation::Unsubscribe => "unsubscribe",
+        };
+        let mut payload = serde_json::json!({
+            "request_id": command.request_id,
+            "operation": operation,
+            "device_instance": command.key.device_instance,
+            "object_type": command.key.object_type,
+            "object_instance": command.key.object_instance,
+            "process_identifier": command.key.process_identifier,
+            "confirmed": command.confirmed,
+            "lifetime_seconds": command.lifetime_seconds
+        });
+        if let Some(property_id) = command.key.property_identifier {
+            payload["property_id"] = Value::from(property_id);
+        }
+        if let Some(array_index) = command.key.array_index {
+            payload["array_index"] = Value::from(array_index);
+        }
+        match run_bacnet_point_worker_command(
+            supervisor,
+            table,
+            &installation_id,
+            &project_id,
+            &station_id,
+            &driver_instance_id,
+            "cov_subscription",
+            "cov_subscription_pending",
+            payload,
+            Some((u64::from(command.key.object_type), u64::from(command.key.object_instance))),
+        ) {
+            Ok(_) => dispatched += 1,
+            Err(error) => {
+                runtime_client.fail_bacnet_client_cov(
+                    &driver_instance_id,
+                    command.request_id,
+                    error,
+                    session.epoch,
+                )?;
+                return Err(error);
+            }
+        }
+    }
+    Ok(dispatched)
+}
+
 fn run_bacnet_point_worker_command(
     supervisor: &mut crate::WorkerSupervisor,
     table: &HostInstanceTable,
