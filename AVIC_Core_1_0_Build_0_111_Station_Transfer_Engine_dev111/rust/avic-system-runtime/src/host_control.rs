@@ -3694,7 +3694,6 @@ pub(crate) fn run_bacnet_point_write_command_for_principal(
     Ok(result)
 }
 #[allow(clippy::too_many_arguments)]
-
 fn confirm_then_release_bacnet_point_owner<C, U, R>(
     confirmation_error: &'static str,
     confirm: C,
