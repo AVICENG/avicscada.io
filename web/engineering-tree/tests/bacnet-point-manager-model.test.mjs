@@ -203,15 +203,22 @@ test("Priority_Array is absent only on the explicit BACnet unknownProperty respo
   const point = { object_type: 2, object_instance: 7, access: "read_write", property_id: 85 };
   const absent = bacnetPointManagerWithPriorityArrayProbe(point, {
     object_type: 2, object_instance: 7, supported: false,
-    state: "absent",
+    state: "absent", error_class: 2, error_code: 32,
   });
   assert.equal(absent.priority_array_state, "absent");
   assert.equal(bacnetPointManagerRow(absent, null).write_status,
     "Writable · Priority Array absent");
 
-  for (const state of ["unknown", undefined]) {
+  for (const probe of [
+    { state: "unknown" },
+    { state: undefined },
+    { state: "absent", error_class: 2, error_code: 31 },
+    { state: "absent", error_class: 1, error_code: 32 },
+    { state: "absent" },
+    { state: "present", supported: false },
+  ]) {
     const failed = bacnetPointManagerWithPriorityArrayProbe(point, {
-      object_type: 2, object_instance: 7, supported: false, state,
+      object_type: 2, object_instance: 7, supported: false, ...probe,
     });
     assert.equal(failed.priority_array_state, "unknown");
     assert.equal(bacnetPointManagerRow(failed, null).write_status, "readonly");
