@@ -1049,6 +1049,62 @@ static void test_forwarded_i_am_learns_via_original_local_snet(void)
         decoded_source.adr[0] == original_router.adr[0]);
 }
 
+static void test_forwarded_who_is_reply_uses_original_snet_port(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t source_network, ingress;
+    BACNET_ADDRESS immediate_router, route_next_hop, request_source;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA network_data, decoded_data;
+    uint8_t packet[24];
+    int header_length, offset;
+
+    memset(&source_network, 0, sizeof(source_network));
+    memset(&ingress, 0, sizeof(ingress));
+    memset(&immediate_router, 0, sizeof(immediate_router));
+    memset(&route_next_hop, 0, sizeof(route_next_hop));
+    memset(&request_source, 0, sizeof(request_source));
+    immediate_router.mac_len = 1u;
+    immediate_router.mac[0] = 0x08u;
+    route_next_hop.mac_len = 1u;
+    route_next_hop.mac[0] = 0x06u;
+    request_source.net = 100u;
+    request_source.len = 1u;
+    request_source.adr[0] = 0x05u;
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &source_network) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &ingress) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 400u, 100u, &route_next_hop) == AVIC_BACNET_NETWORK_OK);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(
+        packet, NULL, &request_source, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x01u;
+    packet[header_length + 1u] = 0x90u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 200u, &immediate_router, packet,
+        (uint16_t)(header_length + 2u)) == AVIC_BACNET_NETWORK_OK);
+
+    assert(source_network.sends == 1u);
+    assert(ingress.sends == 0u);
+    offset = bacnet_npdu_decode(source_network.npdu,
+        source_network.npdu_length, &decoded_destination,
+        &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_layer_message != 0u);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK);
+    assert(source_network.npdu[offset] == 0x01u &&
+        source_network.npdu[offset + 1u] == 0x90u);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -2002,6 +2058,7 @@ int main(void)
     test_forwarded_i_am_learns_via_original_local_snet();
     test_who_is_router_replies_with_known_network();
     test_unknown_who_is_router_is_forwarded_with_original_snet();
+    test_forwarded_who_is_reply_uses_original_snet_port();
     test_initialize_routing_table_learns_routes_and_acks();
     test_initialize_routing_table_port_zero_withdraws_route();
     test_initialize_routing_table_empty_request_returns_local_table();
