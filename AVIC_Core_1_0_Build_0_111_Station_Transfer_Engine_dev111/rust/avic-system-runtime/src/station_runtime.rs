@@ -702,9 +702,8 @@ impl StationRuntime {
     pub fn bacnet_network_port_dispatches(
         &self,
         network_id: &str,
-    ) -> impl Iterator<
-        Item = &avic_engineering_core::bacnet_port_contract::BacnetPortDispatch,
-    > + '_ {
+    ) -> impl Iterator<Item = &avic_engineering_core::bacnet_port_contract::BacnetPortDispatch> + '_
+    {
         let network_id = network_id.to_owned();
         self.bacnet_port_dispatches
             .iter()
