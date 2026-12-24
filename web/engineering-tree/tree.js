@@ -466,11 +466,18 @@ async function withBacnetCommandLease(context,point,priority,activeLease,writeOp
   }
   // Reuse the lease already shown in Point Manager. A second grant for the
   // same point could create competing command ownership during WriteProperty.
-  const renewed=await postJson(base+"/renew",{
-    lease_id:activeLease.lease_id,
-    point_id:point.point_id,
-    duration_ms:60000
-  });
+  let renewed;
+  try {
+    renewed=await postJson(base+"/renew",{
+      lease_id:activeLease.lease_id,
+      point_id:point.point_id,
+      duration_ms:60000
+    });
+  } catch(error) {
+    // Drop stale or foreign browser recovery state; never retry a write with it.
+    forgetBacnetCommandLease(context.appId+"::"+context.stationId+"::"+point.point_id);
+    throw error;
+  }
   const leaseId=renewed.lease_id||activeLease.lease_id;
   if(leaseId!==activeLease.lease_id) {
     throw new Error("Station changed the BACnet lease identity during renewal");
@@ -1055,6 +1062,7 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
             setStatus(leaseState?"BACnet command lease продлён":"BACnet command lease получен · "+String(point.name||point.point_id),true);
             if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
           } catch(error) {
+            if(leaseState) forgetBacnetCommandLease(leaseKey);
             setStatus("BACnet lease: "+error.message);
           } finally { leaseButton.disabled=false; }
         });
