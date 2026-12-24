@@ -228,7 +228,11 @@ impl CovRegistry {
         generation: u64,
         epoch: u64,
     ) -> Result<(), CovError> {
-        let p = self.pending.get(&id).cloned().ok_or(CovError::UnknownRequestId)?;
+        let p = self
+            .pending
+            .get(&id)
+            .cloned()
+            .ok_or(CovError::UnknownRequestId)?;
         if p.generation != generation || p.epoch != epoch {
             return Err(CovError::StaleFence);
         }
@@ -284,7 +288,11 @@ impl CovRegistry {
         if reason.trim().is_empty() || reason.len() > 160 {
             return Err(CovError::InvalidErrorText);
         }
-        let p = self.pending.get(&id).cloned().ok_or(CovError::UnknownRequestId)?;
+        let p = self
+            .pending
+            .get(&id)
+            .cloned()
+            .ok_or(CovError::UnknownRequestId)?;
         if p.generation != generation || p.epoch != epoch {
             return Err(CovError::StaleFence);
         }
