@@ -795,19 +795,32 @@ pub trait StationRuntimeControlClient: Send + Sync {
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str> {
-        let _ = (key, operation, confirmed, lifetime_seconds, now_monotonic_ms, worker_epoch);
+        let _ = (
+            key,
+            operation,
+            confirmed,
+            lifetime_seconds,
+            now_monotonic_ms,
+            worker_epoch,
+        );
         Err("station_runtime_bacnet_client_cov_not_configured")
     }
 
     fn acknowledge_bacnet_client_cov(
-        &self, request_id: u8, now_monotonic_ms: u64, worker_epoch: u64,
+        &self,
+        request_id: u8,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
     ) -> Result<(), &'static str> {
         let _ = (request_id, now_monotonic_ms, worker_epoch);
         Err("station_runtime_bacnet_client_cov_ack_not_configured")
     }
 
     fn fail_bacnet_client_cov(
-        &self, request_id: u8, reason: &str, worker_epoch: u64,
+        &self,
+        request_id: u8,
+        reason: &str,
+        worker_epoch: u64,
     ) -> Result<(), &'static str> {
         let _ = (request_id, reason, worker_epoch);
         Err("station_runtime_bacnet_client_cov_failure_not_configured")
@@ -3570,8 +3583,14 @@ fn run_bacnet_change_device_ids(
         )
         .map_err(|_| "operator_bacnet_change_device_id_scope_denied")?;
 
-    let current = probe.get("current_device_instances").cloned().ok_or("bacnet_change_device_id_probe_invalid")?;
-    let targets = probe.get("new_device_instances").cloned().ok_or("bacnet_change_device_id_probe_invalid")?;
+    let current = probe
+        .get("current_device_instances")
+        .cloned()
+        .ok_or("bacnet_change_device_id_probe_invalid")?;
+    let targets = probe
+        .get("new_device_instances")
+        .cloned()
+        .ok_or("bacnet_change_device_id_probe_invalid")?;
     let audit_event = |phase: &str, outcome: &str| -> Result<(), &'static str> {
         let seed = format!("{request_id}:bacnet-change-device-id:{phase}:{principal_id}");
         let digest = Sha256::digest(seed.as_bytes());
@@ -3632,7 +3651,6 @@ fn run_bacnet_change_device_ids(
         }
     }
 }
-
 
 fn authenticate_bacnet_lease_operator(
     deps: &HostControlProvisioningDeps,
@@ -9795,7 +9813,6 @@ mod tests {
                 Err(HostControlError::InvalidPayload)
             );
         }
-
 
         let mut missing_session = valid.clone();
         missing_session["payload"]
