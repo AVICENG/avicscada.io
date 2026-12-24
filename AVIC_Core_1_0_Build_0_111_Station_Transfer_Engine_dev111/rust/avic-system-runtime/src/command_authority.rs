@@ -1779,7 +1779,6 @@ mod tests {
         let d = tempdir().unwrap();
         let p = d.path().join("expired-rollback.wal");
         let mut store = CommandAuthorityStore::open(&p, "s1", 2).unwrap();
-        let mut store = CommandAuthorityStore::open(&p, "s1", 2).unwrap();
         let epoch = store.fencing_epoch();
         let previous = PointCommandOwner {
             point_id: "pt1".into(),
