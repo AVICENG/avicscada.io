@@ -13,6 +13,9 @@ pub mod ingress_journal;
 #[path = "ingress_journal_store.rs"]
 pub mod ingress_journal_store;
 
+#[path = "bacnet_client_cov_store.rs"]
+pub mod bacnet_client_cov_store;
+
 #[path = "bacnet_cov_delivery_store.rs"]
 pub mod bacnet_cov_delivery_store;
 
@@ -22,11 +25,12 @@ pub mod bacnet_priority_store;
 #[path = "point_publication_store.rs"]
 pub mod point_publication_store;
 
+use self::bacnet_client_cov_store::BacnetClientCovJournalStore;
 use self::bacnet_cov_delivery_store::{BacnetCovDeliveryJournalStore, BacnetCovDeliverySnapshot};
 use self::bacnet_priority_store::BacnetPriorityJournalStore;
 use self::point_publication_store::{PointPublicationJournalStore, PointPublicationWalPayload};
 use crate::bacnet_client_cov::{
-    CovCommand, CovError, CovKey, CovOperation, CovRegistry, CovSnapshot,
+    CovCommand, CovDesiredSubscription, CovError, CovKey, CovOperation, CovRegistry, CovSnapshot,
 };
 use crate::bacnet_priority::{
     BacnetPriorityOwnership, BacnetPriorityWriteValue, PrioritySlotObservation, PriorityTransition,
@@ -375,6 +379,8 @@ pub struct StationRuntime {
     /// Outbound BACnet client COV desired state and transaction correlation.
     /// Mutated only by the Station Runtime owner thread; C Worker owns transport only.
     bacnet_client_cov: CovRegistry,
+    /// Durable desired-state WAL for outbound client COV; distinct from server delivery state.
+    bacnet_client_cov_store: Option<BacnetClientCovJournalStore>,
     bacnet_priority_store: Option<BacnetPriorityJournalStore>,
     point_publication_store: Option<PointPublicationJournalStore>,
     station_id: String,
@@ -475,6 +481,7 @@ impl StationRuntime {
             station_command_ownership: None,
             bacnet_priority: BacnetPriorityOwnership::default(),
             bacnet_client_cov: CovRegistry::default(),
+            bacnet_client_cov_store: None,
             bacnet_priority_store: None,
             point_publication_store: None,
             station_id,
@@ -1358,8 +1365,36 @@ impl StationRuntime {
         self.bacnet_priority.last_write_level(point_id)
     }
 
-    /// Begin an outbound BACnet client COV operation on the Station owner.
-    /// The Worker epoch is supplied by the trusted Host binding, never by a UI caller.
+    /// Attach the Station-owned durable client COV intent journal before activation.
+    /// The trusted Host supplies the path; no Worker/API caller may choose it.
+    pub fn attach_bacnet_client_cov_journal(
+        &mut self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<usize, CovError> {
+        if self.state != StationRuntimeState::Prepared || self.bacnet_client_cov_store.is_some()
+            || !self.bacnet_client_cov.is_empty() {
+            return Err(CovError::AlreadyExists);
+        }
+        let (store, desired) = BacnetClientCovJournalStore::open(path, &self.station_id)
+            .map_err(|_| CovError::Persistence)?;
+        self.bacnet_client_cov.restore_desired(desired.clone())?;
+        self.bacnet_client_cov_store = Some(store);
+        Ok(desired.len())
+    }
+
+    fn persist_bacnet_client_cov_intent(&mut self) -> Result<(), CovError> {
+        let Some(store) = self.bacnet_client_cov_store.as_mut() else {
+            return Ok(());
+        };
+        let desired: Vec<CovDesiredSubscription> = self.bacnet_client_cov.desired_subscriptions();
+        if store.persist(&desired).is_err() {
+            self.fault_owner();
+            return Err(CovError::Persistence);
+        }
+        Ok(())
+    }
+
+    /// Begin a COV operation; its desired state is fsynced before the command may leave Station.
     pub fn begin_bacnet_client_cov(
         &mut self,
         key: CovKey,
@@ -1369,33 +1404,26 @@ impl StationRuntime {
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Result<CovCommand, CovError> {
-        match operation {
+        let previous = self.bacnet_client_cov.clone();
+        let command = match operation {
             CovOperation::Subscribe => self.bacnet_client_cov.subscribe(
-                key,
-                confirmed,
-                lifetime_seconds,
-                now_monotonic_ms,
-                self.generation,
-                worker_epoch,
+                key, confirmed, lifetime_seconds, now_monotonic_ms, self.generation, worker_epoch,
             ),
             CovOperation::Unsubscribe => self.bacnet_client_cov.unsubscribe(
-                &key,
-                now_monotonic_ms,
-                self.generation,
-                worker_epoch,
+                &key, now_monotonic_ms, self.generation, worker_epoch,
             ),
             CovOperation::Renew => self.bacnet_client_cov.renew(
-                &key,
-                confirmed,
-                lifetime_seconds,
-                now_monotonic_ms,
-                self.generation,
-                worker_epoch,
+                &key, confirmed, lifetime_seconds, now_monotonic_ms, self.generation, worker_epoch,
             ),
+        }?;
+        if let Err(error) = self.persist_bacnet_client_cov_intent() {
+            self.bacnet_client_cov = previous;
+            return Err(error);
         }
+        Ok(command)
     }
 
-    /// Apply a verified C Worker SimpleACK to the Station-owned COV registry.
+    /// Apply a verified C Worker SimpleACK and persist the resulting desired state.
     pub fn acknowledge_bacnet_client_cov(
         &mut self,
         driver_instance_id: &str,
@@ -1403,16 +1431,18 @@ impl StationRuntime {
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Result<(), CovError> {
+        let previous = self.bacnet_client_cov.clone();
         self.bacnet_client_cov.acknowledge(
-            driver_instance_id,
-            request_id,
-            now_monotonic_ms,
-            self.generation,
-            worker_epoch,
-        )
+            driver_instance_id, request_id, now_monotonic_ms, self.generation, worker_epoch,
+        )?;
+        if let Err(error) = self.persist_bacnet_client_cov_intent() {
+            self.bacnet_client_cov = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
-    /// Apply a verified C Worker Error/Reject/Abort/timeout to the registry.
+    /// Apply a verified C Worker Error/Reject/Abort/timeout and persist the intent.
     pub fn fail_bacnet_client_cov(
         &mut self,
         driver_instance_id: &str,
@@ -1420,20 +1450,34 @@ impl StationRuntime {
         reason: &str,
         worker_epoch: u64,
     ) -> Result<(), CovError> {
-        self.bacnet_client_cov
-            .fail(driver_instance_id, request_id, reason, self.generation, worker_epoch)
+        let previous = self.bacnet_client_cov.clone();
+        self.bacnet_client_cov.fail(
+            driver_instance_id, request_id, reason, self.generation, worker_epoch,
+        )?;
+        if let Err(error) = self.persist_bacnet_client_cov_intent() {
+            self.bacnet_client_cov = previous;
+            return Err(error);
+        }
+        Ok(())
     }
 
-    /// Reconcile desired subscriptions after a Worker epoch changes.
-    /// Pending BACnet transaction IDs are discarded and fresh requests are returned.
+    /// Reconcile only after a new trusted Worker binding is installed.
+    /// The intent snapshot is committed before any returned command is dispatched.
     pub fn restart_bacnet_client_cov(
         &mut self,
         driver_instance_id: &str,
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Result<Vec<CovCommand>, CovError> {
-        self.bacnet_client_cov
-            .worker_restarted(driver_instance_id, now_monotonic_ms, self.generation, worker_epoch)
+        let previous = self.bacnet_client_cov.clone();
+        let commands = self.bacnet_client_cov.worker_restarted(
+            driver_instance_id, now_monotonic_ms, self.generation, worker_epoch,
+        )?;
+        if let Err(error) = self.persist_bacnet_client_cov_intent() {
+            self.bacnet_client_cov = previous;
+            return Err(error);
+        }
+        Ok(commands)
     }
 
     pub fn bacnet_client_cov_tick(
@@ -1442,8 +1486,15 @@ impl StationRuntime {
         now_monotonic_ms: u64,
         worker_epoch: u64,
     ) -> Vec<CovCommand> {
-        self.bacnet_client_cov
-            .tick(driver_instance_id, now_monotonic_ms, self.generation, worker_epoch)
+        let previous = self.bacnet_client_cov.clone();
+        let commands = self.bacnet_client_cov.tick(
+            driver_instance_id, now_monotonic_ms, self.generation, worker_epoch,
+        );
+        if self.persist_bacnet_client_cov_intent().is_err() {
+            self.bacnet_client_cov = previous;
+            return Vec::new();
+        }
+        commands
     }
 
     pub fn bacnet_client_cov_snapshot(&self, key: &CovKey) -> Option<CovSnapshot> {
