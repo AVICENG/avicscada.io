@@ -72,6 +72,7 @@ extern uint32_t avic_bacnet_segmented_ack_reassembled_count(void);
 
 #define MAX_FRAME (1024u * 1024u)
 #define MAX_VALUE_BYTES 4096u
+#define COV_RESULT_RETENTION_MS 60000u
 static int monotonic_milliseconds(uint64_t *value);
 
 /* Monotonic per-process sequence for independently completed BACnet readbacks.
@@ -2277,6 +2278,21 @@ static json_t *do_discover(worker_t *w, json_t *p, const char **kind) {
                 tsm_invoke_id_failed(cov_client_invoke_id)) {
                 cov_client_state = -5;
             }
+        }
+        if (cov_client_invoke_id != 0u && cov_client_state != 0 &&
+            now_ms >= cov_client_started_ms &&
+            now_ms - cov_client_started_ms >=
+                (uint64_t)cov_client_timeout_ms + COV_RESULT_RETENTION_MS) {
+            if (!tsm_invoke_id_free(cov_client_invoke_id))
+                tsm_free_invoke_id(cov_client_invoke_id);
+            cov_client_invoke_id = 0u;
+            cov_client_request_id = 0u;
+            cov_client_device_instance = 0u;
+            cov_client_timeout_ms = 0u;
+            cov_client_started_ms = 0u;
+            cov_client_state = 0;
+            memset(cov_client_operation, 0, sizeof(cov_client_operation));
+            memset(&cov_client_target, 0, sizeof(cov_client_target));
         }
         avic_bacnet_cov_transport_tick();
         maintenance_ms += delta_ms;
