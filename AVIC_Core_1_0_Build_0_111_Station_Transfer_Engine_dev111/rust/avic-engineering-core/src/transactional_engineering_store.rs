@@ -1796,11 +1796,12 @@ impl TransactionalEngineeringStore {
                 "BACnet Server write Station does not exist".into(),
             )
         })?;
-        if !canonical_station
-            .points
-            .iter()
-            .any(|point| point.id == event.point_id)
-        {
+        if events.iter().any(|event| {
+            !canonical_station
+                .points
+                .iter()
+                .any(|point| point.id == event.point_id)
+        }) {
             return Err(EngineeringSnapshotStoreError::InvalidSnapshot(
                 "BACnet Server write Point binding is not in the canonical Station".into(),
             ));
