@@ -576,7 +576,10 @@ int avic_bacnet_server_peer_endpoint(
     uint16_t *port)
 {
     if (!mac || !endpoint || !port
-        || (source_adr_length != 0u && source_adr == NULL))
+        || (source_adr_length != 0u && source_adr == NULL)
+        || (source_adr_length != 0u
+            && source_adr_length != 1u && source_adr_length != 6u)
+        || (source_adr_length != 0u && source_network == 0u))
         return 0;
 
     /* A routed NPDU carries the original peer in SNET/SADR. Preserve that
