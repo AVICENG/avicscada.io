@@ -60,6 +60,8 @@ static void test_routed_mstp_ack_matches_original_sadr_not_router_mac(void)
     avic_bacnet_cov_transport_event_t event;
 
     destination.net = 2001u;
+    destination.len = 1u;
+    destination.adr[0] = 42u;
     destination.mac_len = 1u;
     destination.mac[0] = 42u;
 
@@ -86,6 +88,7 @@ static void test_routed_bacnet_ip_ack_matches_original_sadr_not_router_mac(void)
     avic_bacnet_cov_transport_event_t event;
 
     destination.net = 3001u;
+    destination.len = 6u;
     destination.mac_len = 6u;
     destination.mac[0] = 192u;
     destination.mac[1] = 0u;
@@ -93,6 +96,7 @@ static void test_routed_bacnet_ip_ack_matches_original_sadr_not_router_mac(void)
     destination.mac[3] = 42u;
     destination.mac[4] = 0xbau;
     destination.mac[5] = 0xc0u;
+    memcpy(destination.adr, destination.mac, 6u);
 
     routed_source.net = 3001u;
     routed_source.len = 6u;
