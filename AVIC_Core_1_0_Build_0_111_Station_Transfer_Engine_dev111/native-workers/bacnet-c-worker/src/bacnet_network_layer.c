@@ -119,7 +119,6 @@ size_t avic_bacnet_network_layer_purge_expired(
     size_t removed = 0u;
     if (layer == NULL || lifetime_ms == 0u) return 0u;
     layer->now_ms = now_ms;
-    purge_expired_pending(layer);
     size_t index = 0u;
     while (index < layer->route_count) {
         avic_bacnet_network_route *route = &layer->routes[index];
@@ -155,6 +154,9 @@ size_t avic_bacnet_network_layer_purge_expired(
             ++index;
         }
     }
+    /* Resolve Busy timeouts before aging pending NPDUs. The transition to
+     * AVAILABLE flushes the bounded queue through the normal route path. */
+    purge_expired_pending(layer);
     return removed;
 }
 
@@ -236,12 +238,6 @@ static avic_bacnet_network_route *find_route(
     if (layer == NULL) return NULL;
     for (size_t i = 0u; i < layer->route_count; ++i) {
         avic_bacnet_network_route *route = &layer->routes[i];
-        if (route->router_status == AVIC_BACNET_ROUTER_BUSY &&
-            layer->now_ms >= route->busy_until_ms) {
-            route->router_status = AVIC_BACNET_ROUTER_AVAILABLE;
-            route->busy_until_ms = 0u;
-            forget_route_discovery(layer, route->destination_network);
-        }
         if (route->enabled != 0u &&
             route->router_status == AVIC_BACNET_ROUTER_AVAILABLE &&
             route->destination_network == destination_network &&
