@@ -22,15 +22,25 @@ single BACnet C worker; AVIC must not implement a second APDU encoder.
   clients subscribe to AVIC Station values. Its subscription registry,
   durable delivery queue and COV delivery lease are not the client subscription
   registry for AVIC monitoring remote BACnet devices.
-- The C worker currently registers Confirmed and Unconfirmed COV Notification
-  receive handlers and can deliver mapped values to telemetry after source,
-  object-binding and Status_Flags checks.
-- No end-to-end client SubscribeCOV / SubscribeCOVProperty command, ACK
-  correlation, renewal/cancel flow or restart reconciliation is wired through
-  Station → Host → worker. Receipt of a COV notification alone is not proof
-  that AVIC owns an active subscription.
-- PollList/RPM remains the authoritative fallback when client COV is not
-  subscribed, not confirmed, expired or unavailable.
+- **Client subscription transport is wired** through Station → Host
+  owner pump → the single BACnet C Worker. Rust owns desired-state WAL,
+  operation state, retry/renewal deadlines and generation/epoch fencing.
+  Host dispatches only against the current ACTIVE worker session and polls
+  correlated status incrementally; it does not block the dispatcher waiting
+  for a SimpleACK.
+- The C Worker uses the pinned Stack `Send_COV_Subscribe_Address`, separates
+  Station request IDs from BACnet TSM invoke IDs, and reports SimpleACK,
+  Error, Abort, Reject, send failure and timeout. The acknowledged-subscription
+  allowlist is updated only after the matching successful ACK; inbound COV
+  telemetry is admitted against that allowlist and exact source/object/
+  process/property identity.
+- **PollList/RPM is dispatched independently by the Station scheduler** and
+  remains available during pending, failed, expired or unavailable COV.
+  Current implementation deliberately keeps polling active; it does not yet
+  remove individual active-COV points from PollLists. This is safe fallback
+  behavior, but not yet Niagara's optimized event-driven polling transition.
+- Client and server COV remain separate: server delivery leases and outbound
+  notification transport do not prove client subscription parity.
 
 ## Required client-side ownership model
 
