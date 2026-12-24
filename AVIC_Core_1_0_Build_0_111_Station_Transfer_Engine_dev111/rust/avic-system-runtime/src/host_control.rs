@@ -3735,6 +3735,7 @@ fn validate_bacnet_owner_release_snapshot(
             || lease.generation != generation
             || lease.fencing_epoch != fencing_epoch
             || lease.expires_at_ns <= now_ns
+            || owner.lease_id != lease.lease_id
         {
             return Err("station_command_authority_release_lease_mismatch");
         }
@@ -13063,7 +13064,7 @@ mod bacnet_owner_release_validation_tests {
         let authority = snapshot();
         assert_eq!(
             validate(&authority, 10_000),
-            Err("station_command_authority_owner_mismatch_after_relinquish")
+            Err("station_command_authority_release_lease_mismatch")
         );
         assert!(authority.owner.is_some());
     }
