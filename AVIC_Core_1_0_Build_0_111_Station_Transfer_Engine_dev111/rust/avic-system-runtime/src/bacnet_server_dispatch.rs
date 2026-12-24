@@ -10,6 +10,7 @@ use crate::bacnet_device_handler_store::{
     BacnetDeviceHandlerJournalStore, BacnetDeviceHandlerStoreError,
 };
 use crate::station_runtime::StationHistoryError;
+use crate::bacnet_server_rpc::BacnetServerRpcTransport;
 use avic_engineering_core::bacnet_creator_decode::BacnetCreatorNode;
 use avic_engineering_core::bacnet_server_calendar::{
     BacnetCalendarDate, BacnetCalendarEntry, BacnetTime,
@@ -5246,6 +5247,7 @@ mod tests {
 #[cfg(test)]
 mod host_write_readback_tests {
     use super::*;
+    use crate::bacnet_server_rpc::BacnetServerRpcTransport;
     use avic_engineering_core::bacnet_server_contract::{
         BacnetExportObject, BacnetExportObjectType, BacnetPointBinding, BacnetPriority,
         BacnetSegmentationSupport, BacnetServerAuxObjectTable, BacnetServerExportFolderTable,
@@ -5532,7 +5534,7 @@ mod host_write_readback_tests {
             object_type: 1,
             instance: 18,
         };
-        let exported = BacnetExportObject::new(
+        let mut exported = BacnetExportObject::new(
             event.object,
             BacnetExportObjectType::AnalogOutput,
             "Exported-Point".to_owned(),
@@ -5544,6 +5546,14 @@ mod host_write_readback_tests {
             BacnetServerValue::Real(18.0),
         )
         .unwrap();
+        // Keep the exported Server Priority_Array independent from the
+        // physical ProxyExt priority selected by the Host write.
+        exported
+            .write_present_value(BacnetServerValue::Real(10.0), BacnetPriority(4))
+            .unwrap();
+        exported
+            .write_present_value(BacnetServerValue::Real(21.5), BacnetPriority(8))
+            .unwrap();
         candidate.export_table.insert(exported).unwrap();
         event.priority = BacnetPriority(16);
         // The exported Server slot stores the APDU value at priority 16;
