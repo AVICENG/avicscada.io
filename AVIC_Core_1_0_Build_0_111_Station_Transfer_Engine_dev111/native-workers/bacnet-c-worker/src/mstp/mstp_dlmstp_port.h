@@ -35,12 +35,15 @@ typedef struct avic_mstp_dlmstp_port {
     uint16_t poll_bytes_consumed;
 } avic_mstp_dlmstp_port;
 
-/* CURRENT LIMITATION: upstream generic dlmstp.c and this adapter use process-global
- * state (`active_session`), so only one MS/TP link can run and it is not yet
- * integrated with the BACnet/IP main.c event loop. This is NOT Niagara multi-port
- * parity. Replace the singleton with per-port dlmstp contexts before enabling
- * multiple MS/TP ports. The serial handle remains Supervisor-owned and is never
- * closed here. */
+/* The pinned upstream dlmstp.c exposes one process-global current-port
+ * selector, while each port structure owns its FSM, queues and timers. This
+ * adapter selects a port before every synchronous stack operation, allowing
+ * multiple independent MS/TP ports to be time-sliced by one worker thread.
+ *
+ * IMPORTANT: this adapter is not yet wired into main.c's shared IP/MS/TP
+ * Network Layer dispatch. Multi-port MS/TP adapter support alone is not full
+ * Niagara BACnet Network parity. The serial handle remains Supervisor-owned
+ * and is never closed here. */
 avic_mstp_serial_status avic_mstp_dlmstp_port_start(
     avic_mstp_dlmstp_port *session,
     intptr_t inherited_handle,
@@ -64,7 +67,7 @@ int avic_mstp_dlmstp_port_send(
     uint8_t *npdu,
     unsigned npdu_length);
 
-/* Reconfigure the active session without changing physical-port identity. */
+/* Reconfigure one selected session without changing physical-port identity. */
 avic_mstp_serial_status avic_mstp_dlmstp_port_reconfigure(
     avic_mstp_dlmstp_port *session,
     uint64_t generation,
