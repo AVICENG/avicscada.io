@@ -284,6 +284,9 @@ impl EngineeringPrincipal {
         {
             scopes.insert(HISTORY_CONFIGURE_SCOPE.to_owned());
         }
+        if principal.permissions.contains("station.file.read") || principal.permissions.contains("*") {
+            scopes.insert(STATION_FILE_READ_SCOPE.to_owned());
+        }
         Self::new_scoped(
             subject,
             scopes,
