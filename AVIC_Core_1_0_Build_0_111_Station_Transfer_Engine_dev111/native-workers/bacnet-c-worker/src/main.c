@@ -1476,6 +1476,19 @@ static int start_stack(worker_t *w) {
         datalink_cleanup();
         return 0;
     }
+    BACNET_ADDRESS station_source = { 0 };
+    station_source.net = (uint16_t)w->network_number;
+    station_source.len = local_address.mac_len;
+    station_source.mac_len = local_address.mac_len;
+    memcpy(station_source.adr, local_address.mac,
+        local_address.mac_len);
+    memcpy(station_source.mac, local_address.mac,
+        local_address.mac_len);
+    if (avic_bacnet_network_layer_set_source_address(
+            &w->network_layer, &station_source) != AVIC_BACNET_NETWORK_OK) {
+        datalink_cleanup();
+        return 0;
+    }
     for (size_t i = 0u; i < w->mstp_port_count; ++i) {
         mstp_runtime_port_t *port = &w->mstp_ports[i];
         if (avic_mstp_dlmstp_port_start(
