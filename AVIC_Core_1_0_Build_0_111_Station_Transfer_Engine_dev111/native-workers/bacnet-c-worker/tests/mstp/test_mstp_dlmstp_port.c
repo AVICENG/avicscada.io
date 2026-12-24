@@ -141,22 +141,33 @@ int main(void)
                 (void)close(master);
                 return 1;
             }
-            if (session.port.This_Station != config.station_mac ||
-                second_session.port.This_Station != second_config.station_mac ||
-                avic_mstp_dlmstp_port_poll(&session, 41u, &source, npdu,
-                    (uint16_t)sizeof(npdu)) != 0u ||
-                avic_mstp_dlmstp_port_poll(&second_session, 51u, &source, npdu,
-                    (uint16_t)sizeof(npdu)) != 0u ||
-                session.port.This_Station != config.station_mac ||
-                second_session.port.This_Station != second_config.station_mac) {
+            {
+                BACNET_ADDRESS peer_address;
+                memset(&peer_address, 0, sizeof(peer_address));
+                peer_address.mac_len = 1u;
+                peer_address.mac[0] = 11u;
+                npdu[0] = 0x01u;
+                if (session.port.This_Station != config.station_mac ||
+                    second_session.port.This_Station != second_config.station_mac ||
+                    avic_mstp_dlmstp_port_poll(&session, 41u, &source, npdu,
+                        (uint16_t)sizeof(npdu)) != 0u ||
+                    avic_mstp_dlmstp_port_poll(&second_session, 51u, &source, npdu,
+                        (uint16_t)sizeof(npdu)) != 0u ||
+                    avic_mstp_dlmstp_port_send(&session, 41u, &peer_address,
+                        &npdu_data, npdu, 1u) != 1 ||
+                    avic_mstp_dlmstp_port_send(&second_session, 51u, &peer_address,
+                        &npdu_data, npdu, 1u) != 1 ||
+                    session.port.This_Station != config.station_mac ||
+                    second_session.port.This_Station != second_config.station_mac) {
                 (void)fprintf(stderr, "MS/TP context switching mixed per-port state\n");
-                avic_mstp_dlmstp_port_stop(&second_session, 51u);
-                avic_mstp_dlmstp_port_stop(&session, 41u);
-                (void)close(second_slave);
-                (void)close(second_master);
-                (void)close(slave);
-                (void)close(master);
-                return 1;
+                    avic_mstp_dlmstp_port_stop(&second_session, 51u);
+                    avic_mstp_dlmstp_port_stop(&session, 41u);
+                    (void)close(second_slave);
+                    (void)close(second_master);
+                    (void)close(slave);
+                    (void)close(master);
+                    return 1;
+                }
             }
             avic_mstp_dlmstp_port_stop(&second_session, 51u);
             if (fcntl(second_slave, F_GETFD) < 0) {
