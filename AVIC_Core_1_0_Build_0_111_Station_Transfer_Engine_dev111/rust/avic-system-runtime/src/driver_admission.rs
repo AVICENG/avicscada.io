@@ -960,8 +960,10 @@ impl crate::host_control::DriverAdmissionAuthority for StationBackedDriverAdmiss
 #[cfg(test)]
 mod station_backed_admission_tests {
     use super::*;
-    use crate::host_control::{DriverAdmissionAuthority, PointCommandAdmissionRequest, StationRuntimeControlClient};
     use crate::command_admission::CommandValue;
+    use crate::host_control::{
+        DriverAdmissionAuthority, PointCommandAdmissionRequest, StationRuntimeControlClient,
+    };
     use avic_security_core::audit::AuditChain;
     use std::sync::Arc;
 
