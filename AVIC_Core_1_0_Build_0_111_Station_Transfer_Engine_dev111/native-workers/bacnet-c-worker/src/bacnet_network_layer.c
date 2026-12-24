@@ -317,7 +317,10 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
     memset(&npdu_data, 0, sizeof(npdu_data));
     apdu_offset = bacnet_npdu_decode(
         npdu, npdu_length, &destination, &decoded_source, &npdu_data);
-    if (apdu_offset <= 0 || apdu_offset > npdu_length)
+    if (apdu_offset <= 0 || apdu_offset > npdu_length ||
+        (decoded_source.net != 0u && decoded_source.len == 0u) ||
+        (destination.net == BACNET_BROADCAST_NETWORK &&
+         destination.len != 0u))
         return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
     apdu_length = (uint16_t)(npdu_length - (uint16_t)apdu_offset);
 
