@@ -1500,11 +1500,10 @@ pub fn provision_driver_instance_transaction(
     {
         return Err("driver_instance_unexpected_bacnet_port_dispatches");
     }
-    if resolved.protocol == DriverProtocol::BacnetIp
+    if resolved.protocol != DriverProtocol::BacnetIp
         && !resolved.bacnet_port_dispatches.is_empty()
-        && resolved.serial_config.is_some()
     {
-        return Err("driver_instance_bacnet_port_config_duplicated");
+        return Err("driver_instance_unexpected_bacnet_port_dispatches");
     }
     match (&resolved.protocol, &resolved.serial_config) {
         (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, Some(config))
@@ -1512,13 +1511,8 @@ pub fn provision_driver_instance_transaction(
         (DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp, _) => {
             return Err("driver_instance_serial_config_missing");
         }
-        (DriverProtocol::BacnetIp, Some(config))
-            if config
-                .get("ports")
-                .and_then(Value::as_array)
-                .is_some_and(|ports| !ports.is_empty() && ports.len() < u8::MAX as usize) => {}
         (DriverProtocol::BacnetIp, Some(_)) => {
-            return Err("driver_instance_serial_config_invalid");
+            return Err("driver_instance_unexpected_serial_config");
         }
         (_, None) => {}
         (_, Some(_)) => return Err("driver_instance_unexpected_serial_config"),
@@ -1836,11 +1830,7 @@ impl StagedStartDriverInstance {
                 config,
                 &manifest.bacnet_port_dispatches,
             )?)
-        } else if matches!(
-            protocol,
-            DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp | DriverProtocol::BacnetIp
-        ) && (protocol != DriverProtocol::BacnetIp || manifest.serial_config.is_some())
-        {
+        } else if matches!(protocol, DriverProtocol::ModbusRtu | DriverProtocol::BacnetMstp) {
             let serial = manifest
                 .serial_config
                 .as_ref()
@@ -1851,24 +1841,12 @@ impl StagedStartDriverInstance {
                 .as_mut()
                 .and_then(Value::as_object_mut)
                 .ok_or("driver_instance_staged_start_input_invalid")?;
-            if matches!(protocol, DriverProtocol::BacnetMstp | DriverProtocol::BacnetIp) {
-                if serial
-                    .as_object()
-                    .is_some_and(|object| object.contains_key("ports"))
-                {
-                    Some(merge_signed_mstp_ports_config(config, serial)?)
-                } else if protocol == DriverProtocol::BacnetMstp {
-                    Some(vec![merge_signed_mstp_config(config, serial)?])
-                } else {
-                    return Err("driver_instance_serial_config_invalid");
-                }
+            if protocol == DriverProtocol::BacnetMstp {
+                Some(vec![merge_signed_mstp_config(config, serial)?])
             } else {
                 Some(vec![merge_signed_serial_config(config, serial)?])
             }
         } else {
-            if manifest.serial_config.is_some() {
-                return Err("driver_instance_unexpected_serial_config");
-            }
             None
         };
         let start_result = match serial_endpoints.as_deref() {
