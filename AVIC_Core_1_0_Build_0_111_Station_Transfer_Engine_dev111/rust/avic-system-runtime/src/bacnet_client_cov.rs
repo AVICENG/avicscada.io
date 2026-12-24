@@ -36,7 +36,7 @@ pub struct CovSnapshot {
 pub enum CovError {
     InvalidDevice, InvalidObjectType, InvalidObjectInstance, InvalidProcess,
     InvalidPropertyReference, InvalidLifetime, InvalidFence, Capacity,
-    AlreadyExists, OperationPending, NotFound, NoInvokeIds, UnknownInvokeId, StaleFence, InvalidErrorText,
+    AlreadyExists, OperationPending, NotFound, NoInvokeIds, UnknownInvokeId, StaleFence, OperationSuperseded, InvalidErrorText,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Pending {
@@ -101,12 +101,33 @@ impl CovRegistry {
     /// SimpleACK completion; invoke ID and both fencing values must match.
     pub fn acknowledge(&mut self, id: u8, now: u64, generation: u64, epoch: u64) -> Result<(), CovError> {
         let p = *self.pending.get(&id).ok_or(CovError::UnknownInvokeId)?;
-        if p.generation != generation || p.epoch != epoch { return Err(CovError::StaleFence); }
+        if p.generation != generation || p.epoch != epoch {
+            return Err(CovError::StaleFence);
+        }
+        let snapshot = self.subscriptions.get(&p.key).ok_or(CovError::NotFound)?;
+        if snapshot.station_generation != generation || snapshot.worker_epoch != epoch {
+            return Err(CovError::StaleFence);
+        }
+        let expected_state = match p.operation {
+            CovOperation::Subscribe => CovState::PendingSubscribe,
+            CovOperation::Renew => CovState::PendingRenew,
+            CovOperation::Unsubscribe => CovState::PendingUnsubscribe,
+        };
+        if snapshot.state != expected_state {
+            // A later operation for the same key superseded this response. Consume
+            // the old invoke ID, but never let its ACK overwrite the newer intent.
+            self.pending.remove(&id);
+            return Err(CovError::OperationSuperseded);
+        }
         self.pending.remove(&id);
-        if p.operation == CovOperation::Unsubscribe { self.subscriptions.remove(&p.key); return Ok(()); }
+        if p.operation == CovOperation::Unsubscribe {
+            self.subscriptions.remove(&p.key);
+            return Ok(());
+        }
         let s = self.subscriptions.get_mut(&p.key).ok_or(CovError::NotFound)?;
-        if s.station_generation != generation || s.worker_epoch != epoch { return Err(CovError::StaleFence); }
-        s.state = CovState::Active; s.last_error = None; s.failed_operation = None;
+        s.state = CovState::Active;
+        s.last_error = None;
+        s.failed_operation = None;
         if s.lifetime_seconds == 0 { s.expires_at_ms = None; s.renew_at_ms = None; }
         else {
             let ms = u64::from(s.lifetime_seconds).saturating_mul(1000);
@@ -251,6 +272,22 @@ mod tests {
         r.acknowledge(c.invoke_id, 10, 7, 3).unwrap();
         let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap(); assert_eq!(r.len(), 1);
         r.acknowledge(cancel.invoke_id, 30, 7, 3).unwrap(); assert!(r.is_empty());
+    }
+    #[test] fn stale_subscribe_ack_cannot_override_newer_unsubscribe_intent() {
+        let mut r = CovRegistry::default();
+        let subscribe = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
+        let cancel = r.unsubscribe(&key(), 1, 7, 3).unwrap();
+
+        assert_eq!(
+            r.acknowledge(subscribe.invoke_id, 2, 7, 3),
+            Err(CovError::OperationSuperseded)
+        );
+        assert_eq!(
+            r.snapshot(&key()).unwrap().state,
+            CovState::PendingUnsubscribe
+        );
+        r.acknowledge(cancel.invoke_id, 3, 7, 3).unwrap();
+        assert!(r.is_empty());
     }
     #[test] fn restart_resubscribes_with_new_fence_and_stale_ack_is_rejected() {
         let mut r = CovRegistry::default(); let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
