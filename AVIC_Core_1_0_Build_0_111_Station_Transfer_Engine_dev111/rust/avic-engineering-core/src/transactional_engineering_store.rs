@@ -5605,8 +5605,8 @@ mod tests {
         let target = wpm_candidate.export_table.get_mut(object).unwrap();
         let mut wpm_events = Vec::new();
         for (priority, value) in [
-            (9, BacnetServerValue::Real(23.0)),
-            (10, BacnetServerValue::Real(24.0)),
+            (4, BacnetServerValue::Real(23.0)),
+            (4, BacnetServerValue::Real(24.0)),
         ] {
             let previous_value = target.present_value.clone();
             let outcome = target
