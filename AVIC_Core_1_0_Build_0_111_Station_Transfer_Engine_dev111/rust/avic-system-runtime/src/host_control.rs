@@ -168,7 +168,7 @@ fn merge_signed_mstp_ports_config(
         .as_object()
         .and_then(|object| object.get("ports"))
         .and_then(Value::as_array)
-        .filter(|ports| !ports.is_empty() && ports.len() <= 255)
+        .filter(|ports| !ports.is_empty() && ports.len() <= 2)
         .ok_or("driver_instance_serial_config_invalid")?;
     let mut endpoints = Vec::with_capacity(ports.len());
     let mut normalized_ports = Vec::with_capacity(ports.len());
@@ -15277,7 +15277,7 @@ mod bacnet_mstp_serial_manifest_tests {
             merge_signed_mstp_ports_config(&mut config, &duplicate),
             Err("driver_instance_serial_endpoint_duplicate")
         );
-        let excessive = serde_json::json!({"ports": vec![port; 256]});
+        let excessive = serde_json::json!({"ports": vec![port; 3]});
         assert_eq!(
             merge_signed_mstp_ports_config(&mut config, &excessive),
             Err("driver_instance_serial_config_invalid")
@@ -15285,8 +15285,8 @@ mod bacnet_mstp_serial_manifest_tests {
     }
 
     #[test]
-    fn signed_niagara_mstp_port_array_accepts_forty_five_physical_ports() {
-        let ports = (0..45)
+    fn signed_niagara_mstp_port_array_accepts_two_physical_rs485_lines() {
+        let ports = (0..2)
             .map(|index| serde_json::json!({
                 "endpoint": format!("/dev/ttyS{index}"),
                 "baud_rate": 38400,
@@ -15303,10 +15303,10 @@ mod bacnet_mstp_serial_manifest_tests {
         let serial = serde_json::json!({"ports": ports});
         let mut config = serde_json::Map::new();
         let endpoints = merge_signed_mstp_ports_config(&mut config, &serial).unwrap();
-        assert_eq!(endpoints.len(), 45);
+        assert_eq!(endpoints.len(), 2);
         assert_eq!(config["ports"][0]["port_id"], "port-0");
-        assert_eq!(config["ports"][44]["port_id"], "port-44");
-        assert_eq!(endpoints[44], "/dev/ttyS44");
+        assert_eq!(config["ports"][1]["port_id"], "port-1");
+        assert_eq!(endpoints[1], "/dev/ttyS1");
     }
 
     #[test]
