@@ -267,9 +267,12 @@ fn merge_bacnet_port_dispatches_config(
             }
         }
     }
+    /* WorkerProcess currently inherits at most 32 serial handles on both
+     * Unix and Windows. Reject oversized signed topologies here, before lease
+     * acquisition or process creation, rather than failing late in spawn. */
     if ip_count != 1
         || endpoints.len() + 1 != dispatches.len()
-        || endpoints.len() >= u8::MAX as usize
+        || endpoints.len() > 32
     {
         return Err("driver_instance_bacnet_network_topology_invalid");
     }
@@ -15378,6 +15381,46 @@ mod bacnet_mstp_serial_manifest_tests {
         assert_eq!(config["ports"][1]["network_number"], 201);
         assert_eq!(config["ports"][0]["data_bits"], 8);
         assert_eq!(config["ports"][0]["parity"], "N");
+    }
+
+    #[test]
+    fn bacnet_network_rejects_more_serial_ports_than_supervisor_can_inherit() {
+        use avic_engineering_core::bacnet_port_contract::{
+            BacnetPortDispatch, BacnetPortTransport, BacnetPortWorkerBackend,
+            MstpNodeRole, MstpPortConfig, Rs485DirectionControl,
+        };
+        let mut dispatches = vec![BacnetPortDispatch {
+            network_id: "network-A".to_owned(),
+            port_id: "ip-main".to_owned(),
+            network_number: 100,
+            transport: BacnetPortTransport::Ip,
+            mstp: None,
+            backend: BacnetPortWorkerBackend::BacnetCWorker,
+        }];
+        for index in 0..33u16 {
+            dispatches.push(BacnetPortDispatch {
+                network_id: "network-A".to_owned(),
+                port_id: format!("mstp-{index}"),
+                network_number: 200 + index,
+                transport: BacnetPortTransport::Mstp,
+                mstp: Some(MstpPortConfig {
+                    serial_port: format!("/dev/ttyS{index}"),
+                    baud_rate: 38400,
+                    node_role: MstpNodeRole::Master,
+                    station_mac: 1 + index as u8,
+                    max_master: 127,
+                    max_info_frames: 1,
+                    direction_control: Rs485DirectionControl::None,
+                }),
+                backend: BacnetPortWorkerBackend::BacnetCWorker,
+            });
+        }
+        let mut config = serde_json::Map::new();
+        config.insert("network_number".to_owned(), Value::from(100));
+        assert_eq!(
+            merge_bacnet_port_dispatches_config(&mut config, &dispatches),
+            Err("driver_instance_bacnet_network_topology_invalid")
+        );
     }
 
     #[test]
