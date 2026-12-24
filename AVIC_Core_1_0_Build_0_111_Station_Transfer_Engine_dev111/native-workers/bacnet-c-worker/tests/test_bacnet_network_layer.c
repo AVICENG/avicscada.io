@@ -428,6 +428,15 @@ static void test_who_is_router_replies_with_known_network(void)
     assert(ingress_capture.npdu[offset] == 0x01u);
     assert(ingress_capture.npdu[offset + 1] == 0x90u);
     assert(egress_capture.sends == 0u);
+
+    /* A router does not claim the network on which the request arrived. */
+    who_is[header_length] = 0u;
+    who_is[header_length + 1u] = 100u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &requester, who_is,
+        (uint16_t)(header_length + 2))
+        == AVIC_BACNET_NETWORK_NO_ROUTE);
+    assert(ingress_capture.sends == 1u);
 }
 
 
