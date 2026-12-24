@@ -76,7 +76,7 @@ use crate::command_authority::CommandAuthorityStore;
 use crate::host_control_runtime::{
     HostBacnetPointWriteRequest, HostControlClientSlot, HostControlPendingRequest,
 };
-use crate::station_bacnet_file_store::StationBacnetFileStore;
+use crate::station_bacnet_file_store::{StationBacnetFileStore, StationBacnetFileStoreError};
 use crate::station_control_service::{
     BacnetServerRpcContinuation, BacnetServerRpcDispatch, BacnetServerRpcDispatcher,
 };
@@ -1479,7 +1479,6 @@ impl BacnetServerRuntimeDispatcher {
         }));
         let modification_clock = std::sync::Arc::new(std::sync::Mutex::new(clock));
         let snapshot_store = store.clone();
-        let snapshot_resources = resources.clone();
         let snapshot_device = self.device.clone();
         self.file_snapshot = Some(Box::new(move |object| {
             let descriptor = snapshot_device
@@ -1488,34 +1487,10 @@ impl BacnetServerRuntimeDispatcher {
                 .values()
                 .find(|descriptor| descriptor.id == object)
                 .ok_or_else(|| "BACnet File descriptor not found".to_owned())?;
-            let resource = snapshot_resources
-                .load(
-                    &descriptor.file.station_id,
-                    &descriptor.file.file_id,
-                    descriptor.file.generation,
-                )
-                .map_err(|error| format!("canonical Station file load failed: {error:?}"))?;
-            let projected = match snapshot_store.load(&descriptor.file) {
-                Ok(projected) => projected,
-                Err(StationBacnetFileStoreError::NotFound) => {
-                    snapshot_store
-                        .provision_from_station_resource(&snapshot_resources, descriptor.clone())
-                        .map_err(|error| format!("Station File projection provision failed: {error:?}"))?;
-                    snapshot_store
-                        .load(&descriptor.file)
-                        .map_err(|error| format!("Station File projection load failed: {error:?}"))?
-                }
-                Err(error) => return Err(format!("Station FileStore load failed: {error:?}")),
-            };
-            if projected.snapshot.content_revision != resource.revision
-                || projected.snapshot.stream_data.as_ref() != Some(&resource.content)
-            {
-                return Err(
-                    "Station File projection is stale relative to canonical Station resource"
-                        .to_owned(),
-                );
-            }
-            Ok(projected.snapshot)
+            snapshot_store
+                .load(&descriptor.file)
+                .map(|projected| projected.snapshot)
+                .map_err(|error| format!("Station FileStore load failed: {error:?}"))
         }));
         let atomic_clock = modification_clock.clone();
         let atomic_store = store.clone();
