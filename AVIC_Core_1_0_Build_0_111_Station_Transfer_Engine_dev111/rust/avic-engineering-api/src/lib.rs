@@ -17,7 +17,7 @@ use avic_engineering_core::{
         niagara_point_manager_parity::{
             html5_to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
         },
-        BacnetScheduleValueKind as InferredBacnetScheduleValueKind, BacnetTimeSyncRequest,
+        BacnetScheduleValueKind as InferredBacnetScheduleValueKind, BacnetChangeDeviceIdsRequest, BacnetTimeSyncRequest,
         BacnetWhoHasRequest,
     },
     bacnet_schedule_import::{
@@ -87,6 +87,7 @@ const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
 const BACNET_TIME_SYNC_SCOPE: &str = "bacnet.time_sync";
+const BACNET_CHANGE_DEVICE_ID_SCOPE: &str = "bacnet.change_device_id";
 const HISTORY_CONFIGURE_SCOPE: &str = "engineering.history.configure";
 const STATION_FILE_READ_SCOPE: &str = "station.file.read";
 const POINT_WRITE_SCOPE: &str = "point.write";
@@ -248,6 +249,29 @@ impl EngineeringPrincipal {
             && self.can_read_station(project_id, station_id)
     }
 
+    fn can_change_bacnet_device_id_at(
+        &self,
+        installation_id: &str,
+        project_id: &str,
+        station_id: &str,
+    ) -> bool {
+        if let Some(identity) = &self.scoped_identity {
+            return identity
+                .require(
+                    BACNET_CHANGE_DEVICE_ID_SCOPE,
+                    avic_security_core::rbac::Scope::Station,
+                    Some(installation_id),
+                    Some(project_id),
+                    Some(station_id),
+                )
+                .is_ok();
+        }
+        self.scopes.contains(BACNET_CHANGE_DEVICE_ID_SCOPE)
+            && (self.installation_ids.contains("*")
+                || self.installation_ids.contains(installation_id))
+            && self.can_read_station(project_id, station_id)
+    }
+
     fn can_configure_driver_at(
         &self,
         installation_id: &str,
@@ -308,6 +332,11 @@ impl EngineeringPrincipal {
             || principal.permissions.contains("*")
         {
             scopes.insert(BACNET_TIME_SYNC_SCOPE.to_owned());
+        }
+        if principal.permissions.contains(BACNET_CHANGE_DEVICE_ID_SCOPE)
+            || principal.permissions.contains("*")
+        {
+            scopes.insert(BACNET_CHANGE_DEVICE_ID_SCOPE.to_owned());
         }
         if principal.permissions.contains("history.configure")
             || principal.permissions.contains("*")
@@ -1284,6 +1313,10 @@ fn router_with_runtime_and_supervisor_registries_and_discovery(
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/time-synchronize",
                 post(time_synchronize_bacnet_device),
+            )
+            .route(
+                "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/device-manager/change-device-ids",
+                post(change_bacnet_device_ids),
             )
             .route(
                 "/api/v1/projects/:project_id/applications/:application_id/stations/:station_id/drivers/:driver_id/schedules/discover",
@@ -2972,6 +3005,100 @@ async fn who_has_bacnet_objects(
         }))
     });
     match time::timeout(Duration::from_secs(45), task).await {
+        Ok(Ok(Ok(result))) => Ok(Json(result)),
+        Ok(Ok(Err(error))) => Err(error),
+        Ok(Err(_)) => Err(ApiError::Internal),
+        Err(_) => Err(ApiError::Unavailable),
+    }
+}
+
+async fn change_bacnet_device_ids(
+    State(state): State<ApiState>,
+    Extension(principal): Extension<EngineeringPrincipal>,
+    Extension(command): Extension<Arc<DiscoveryCommandContext>>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
+    Json(request): Json<BacnetChangeDeviceIdsRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_id(&project_id)?;
+    validate_id(&application_id)?;
+    validate_id(&station_id)?;
+    validate_id(&driver_id)?;
+    request
+        .validate()
+        .map_err(|_| ApiError::BadRequest("Invalid BACnet Change Device ID batch"))?;
+    require_project_or_station_access(&principal, &project_id, &station_id)?;
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let supervisor_entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
+    if !principal.can_change_bacnet_device_id_at(
+        &supervisor_entry.installation_id,
+        &project_id,
+        &station_id,
+    ) {
+        return Err(ApiError::Forbidden);
+    }
+    let session_token = principal
+        .session_token
+        .clone()
+        .ok_or(ApiError::Unauthorized)?;
+    let client = supervisor_entry.client;
+    let installation_id = supervisor_entry.installation_id;
+    let request_id = next_supervisor_request_id();
+    let store = command.store.clone();
+    let registry = command.registry.clone();
+    let batch_timeout_secs = (request.current_device_instances.len() as u64)
+        .saturating_mul(5)
+        .saturating_add(30);
+    let task = task::spawn_blocking(move || {
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Change Device ID is available only for BACnet drivers",
+            ));
+        }
+        let mut probe = serde_json::to_value(&request).map_err(|_| ApiError::Internal)?;
+        let object = probe.as_object_mut().ok_or(ApiError::Internal)?;
+        object.insert("timeout_ms".to_owned(), serde_json::json!(5_000));
+        let result = request_supervisor_bacnet_point_command_with_timeout(
+            client,
+            installation_id,
+            project_id.clone(),
+            station_id.clone(),
+            driver_id.clone(),
+            request_id,
+            "change_bacnet_device_ids",
+            serde_json::json!({ "session_token": session_token, "probe": probe }),
+            Duration::from_secs(batch_timeout_secs),
+        )?;
+        Ok::<_, ApiError>(serde_json::json!({
+            "project_id": project_id,
+            "station_id": station_id,
+            "driver_id": driver_id,
+            "worker_id": result.get("worker_id"),
+            "runtime_generation": result.get("runtime_generation"),
+            "change": result.get("result")
+        }))
+    });
+    match time::timeout(Duration::from_secs(batch_timeout_secs.saturating_add(5)), task).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
