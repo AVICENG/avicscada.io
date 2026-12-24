@@ -459,6 +459,43 @@ impl TreeIndex {
         self.add(driver_node);
 
         if is_bacnet_driver {
+            if !driver.bacnet_ports.is_empty() {
+                let ports_folder_id = format!("{driver_id}/ports");
+                self.add(make_node(
+                    ports_folder_id.clone(),
+                    Some(driver_id.clone()),
+                    TreeNodeKind::BacnetPortsFolder,
+                    "Ports".into(),
+                    true,
+                    driver.revision,
+                    project.revision,
+                    ConfigState::Structural,
+                ));
+                for port in &driver.bacnet_ports {
+                    let transport_name = match port.transport {
+                        crate::bacnet_port_contract::BacnetPortTransport::Ip => "BACnet/IP",
+                        crate::bacnet_port_contract::BacnetPortTransport::Mstp => "MS/TP",
+                    };
+                    let operational_name = if port.enabled { "enabled" } else { "disabled" };
+                    let mut port_node = make_node(
+                        format!("{ports_folder_id}/{}", port.identity.port_id),
+                        Some(ports_folder_id.clone()),
+                        TreeNodeKind::BacnetPort,
+                        format!(
+                            "{transport_name} — network {} — {operational_name}",
+                            port.identity.network_number
+                        ),
+                        false,
+                        driver.revision,
+                        project.revision,
+                        ConfigState::Configured,
+                    );
+                    port_node.bacnet_port_id = Some(port.identity.port_id.clone());
+                    port_node.bacnet_port_transport = Some(port.transport);
+                    port_node.bacnet_port_enabled = Some(port.enabled);
+                    self.add(port_node);
+                }
+            }
             for descriptor in manager_descriptors_for(BacnetManagerOwner::BacnetNetwork) {
                 let (_, label) = bacnet_manager_tree_identity(descriptor.id);
                 self.add(make_node(
