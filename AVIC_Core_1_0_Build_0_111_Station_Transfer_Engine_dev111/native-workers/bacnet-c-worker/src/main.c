@@ -4989,6 +4989,124 @@ static int bacnet_initiation_blocked(void)
         || dcc_communication_initiation_disabled();
 }
 
+
+/* Device Manager TimeSynchronization is an explicit Supervisor command.
+ * The worker never chooses the clock source or broadcast scope implicitly. */
+static int send_device_time_synchronization(const char *mode, const char *scope)
+{
+    time_t now = time(NULL);
+    struct tm broken_down;
+    BACNET_DATE date = { 0 };
+    BACNET_TIME time_value = { 0 };
+    BACNET_ADDRESS destination = { 0 };
+    BACNET_ADDRESS local_address = { 0 };
+    BACNET_NPDU_DATA npdu_data = { 0 };
+    uint8_t packet[MAX_NPDU];
+    int npdu_length;
+    int apdu_length;
+    int sent;
+
+    if (now == (time_t)-1 || !mode || !scope ||
+        (strcmp(mode, "local") != 0 && strcmp(mode, "utc") != 0) ||
+        (strcmp(scope, "local_network_ports") != 0 &&
+         strcmp(scope, "global_broadcast") != 0) ||
+        !dcc_communication_enabled()) {
+        return 0;
+    }
+
+#ifdef _WIN32
+    if ((strcmp(mode, "utc") == 0
+            ? gmtime_s(&broken_down, &now)
+            : localtime_s(&broken_down, &now)) != 0) {
+        return 0;
+    }
+#else
+    if (!(strcmp(mode, "utc") == 0
+            ? gmtime_r(&now, &broken_down)
+            : localtime_r(&now, &broken_down))) {
+        return 0;
+    }
+#endif
+
+    if (broken_down.tm_year < 0 || broken_down.tm_year > 254 ||
+        broken_down.tm_mon < 0 || broken_down.tm_mon > 11 ||
+        broken_down.tm_mday < 1 || broken_down.tm_mday > 31 ||
+        broken_down.tm_hour < 0 || broken_down.tm_hour > 23 ||
+        broken_down.tm_min < 0 || broken_down.tm_min > 59 ||
+        broken_down.tm_sec < 0 || broken_down.tm_sec > 59) {
+        return 0;
+    }
+
+    date.year = (uint16_t)(broken_down.tm_year + 1900);
+    date.month = (uint8_t)(broken_down.tm_mon + 1);
+    date.day = (uint8_t)broken_down.tm_mday;
+    date.wday = (uint8_t)(broken_down.tm_wday == 0
+        ? 7 : broken_down.tm_wday);
+    time_value.hour = (uint8_t)broken_down.tm_hour;
+    time_value.min = (uint8_t)broken_down.tm_min;
+    time_value.sec = (uint8_t)broken_down.tm_sec;
+    time_value.hundredths = 0u;
+
+    if (strcmp(scope, "local_network_ports") == 0) {
+        /* Datalink broadcast is confined to this configured BACnet port. */
+        datalink_get_broadcast_address(&destination);
+    } else {
+        /* DNET 0xFFFF with an empty DADR is BACnet global broadcast. */
+        destination.net = BACNET_BROADCAST_NETWORK;
+        destination.len = 0u;
+    }
+
+    datalink_get_my_address(&local_address);
+    npdu_encode_npdu_data(&npdu_data, false, MESSAGE_PRIORITY_NORMAL);
+    npdu_length = npdu_encode_pdu(
+        packet, &destination, &local_address, &npdu_data);
+    if (npdu_length <= 0 || (size_t)npdu_length >= sizeof(packet)) {
+        return 0;
+    }
+    if (strcmp(mode, "utc") == 0) {
+        apdu_length = timesync_utc_encode_apdu(
+            packet + npdu_length, &date, &time_value);
+    } else {
+        apdu_length = timesync_encode_apdu(
+            packet + npdu_length, &date, &time_value);
+    }
+    if (apdu_length <= 0 ||
+        (size_t)npdu_length + (size_t)apdu_length > sizeof(packet)) {
+        return 0;
+    }
+    sent = datalink_send_pdu(
+        &destination, &npdu_data, packet,
+        (uint16_t)((size_t)npdu_length + (size_t)apdu_length));
+    return sent > 0;
+}
+
+static json_t *do_time_synchronize(json_t *payload, const char **kind)
+{
+    json_t *mode_value = json_object_get(payload, "mode");
+    json_t *scope_value = json_object_get(payload, "scope");
+    const char *mode = json_is_string(mode_value)
+        ? json_string_value(mode_value) : NULL;
+    const char *scope = json_is_string(scope_value)
+        ? json_string_value(scope_value) : NULL;
+
+    if (!json_is_object(payload) || json_object_size(payload) != 2u ||
+        !mode || !scope ||
+        (strcmp(mode, "local") != 0 && strcmp(mode, "utc") != 0) ||
+        (strcmp(scope, "local_network_ports") != 0 &&
+         strcmp(scope, "global_broadcast") != 0)) {
+        *kind = "time_synchronize_error";
+        return error_payload("INVALID_TIME_SYNCHRONIZATION",
+            "Expected exactly mode=local|utc and scope=local_network_ports|global_broadcast");
+    }
+    if (!send_device_time_synchronization(mode, scope)) {
+        *kind = "time_synchronize_error";
+        return error_payload("TIME_SYNCHRONIZATION_SEND_FAILED",
+            "BACnet TimeSynchronization datalink send failed or the system clock is unavailable");
+    }
+    *kind = "time_synchronized";
+    return json_pack("{s:s,s:s}", "mode", mode, "scope", scope);
+}
+
 static int process(worker_t *w,json_t *r) {
     const char *kind=strval(r,"kind"),*contract=strval(r,"contract");
     json_int_t version,seq;json_t *p=json_object_get(r,"payload");
@@ -5060,6 +5178,11 @@ static int process(worker_t *w,json_t *r) {
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
         else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
         else out=do_who_has(p,&out_kind);
+    } else if(!strcmp(kind,"time_synchronize")){
+        if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
+        else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
+        else if(has_secret(p))out=error_payload("SECRET_IN_REQUEST","Secret field rejected");
+        else out=do_time_synchronize(p,&out_kind);
     } else if(!strcmp(kind,"discover")){
         if(!w->started)out=error_payload("DRIVER_NOT_RUNNING","Worker is not running");
         else if(bacnet_initiation_blocked())out=error_payload("COMMUNICATION_DISABLED","BACnet DeviceCommunicationControl blocks initiated requests");
