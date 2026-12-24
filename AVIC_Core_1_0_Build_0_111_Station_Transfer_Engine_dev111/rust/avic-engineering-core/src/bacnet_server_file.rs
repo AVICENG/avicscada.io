@@ -849,7 +849,7 @@ mod tests {
         device
             .file_descriptors
             .objects
-            .get_mut(&object)
+            .get_mut(&format!("{}:{}", object.object_type, object.instance))
             .unwrap()
             .file_size = MAX_STATION_FILE_CONTENT_BYTES as u64;
         let descriptor = file_descriptor(&device, object).unwrap().clone();
