@@ -17,8 +17,8 @@ use avic_engineering_core::{
         niagara_point_manager_parity::{
             html5_to_types as niagara_point_learn_types, LearnTargetType, PointLearnCandidate,
         },
-        BacnetScheduleValueKind as InferredBacnetScheduleValueKind, BacnetChangeDeviceIdsRequest, BacnetTimeSyncRequest,
-        BacnetWhoHasRequest,
+        BacnetChangeDeviceIdsRequest, BacnetScheduleValueKind as InferredBacnetScheduleValueKind,
+        BacnetTimeSyncRequest, BacnetWhoHasRequest,
     },
     bacnet_schedule_import::{
         normalize_schedule_primitive_value, schedule_value_matches_component,
@@ -333,7 +333,9 @@ impl EngineeringPrincipal {
         {
             scopes.insert(BACNET_TIME_SYNC_SCOPE.to_owned());
         }
-        if principal.permissions.contains(BACNET_CHANGE_DEVICE_ID_SCOPE)
+        if principal
+            .permissions
+            .contains(BACNET_CHANGE_DEVICE_ID_SCOPE)
             || principal.permissions.contains("*")
         {
             scopes.insert(BACNET_CHANGE_DEVICE_ID_SCOPE.to_owned());
@@ -3098,7 +3100,12 @@ async fn change_bacnet_device_ids(
             "change": result.get("result")
         }))
     });
-    match time::timeout(Duration::from_secs(batch_timeout_secs.saturating_add(5)), task).await {
+    match time::timeout(
+        Duration::from_secs(batch_timeout_secs.saturating_add(5)),
+        task,
+    )
+    .await
+    {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
         Ok(Err(_)) => Err(ApiError::Internal),
