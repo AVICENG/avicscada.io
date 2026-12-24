@@ -192,6 +192,35 @@ static void test_global_broadcast_hop_one_is_local_only(void)
 }
 
 
+
+static void test_global_broadcast_hop_one_is_local_only(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t egress;
+    delivery_capture_t delivered;
+    BACNET_ADDRESS ingress_source;
+    uint8_t packet[32];
+    const uint8_t apdu[] = { 0x10u };
+    memset(&egress, 0, sizeof(egress));
+    memset(&delivered, 0, sizeof(delivered));
+    memset(&ingress_source, 0, sizeof(ingress_source));
+    ingress_source.mac_len = 1u;
+    ingress_source.mac[0] = 7u;
+    avic_bacnet_network_layer_init(&layer, capture_delivery, &delivered);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
+    uint16_t length = make_npdu(packet, sizeof(packet),
+        BACNET_BROADCAST_NETWORK, 0xffu, 1u, apdu, sizeof(apdu));
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &ingress_source, packet, length)
+        == AVIC_BACNET_NETWORK_OK);
+    assert(delivered.deliveries == 1u);
+    assert(egress.sends == 0u);
+}
+
+
 static void test_local_apdu_is_delivered_with_ingress_network(void)
 {
     avic_bacnet_network_layer layer;
@@ -304,6 +333,12 @@ static void test_i_am_router_learns_route_and_forwards_via_next_hop(void)
     assert(decoded_source.net == 100u);
     assert(decoded_source.len == 1u && decoded_source.adr[0] == 5u);
     assert(decoded_data.hop_count == 4u);
+    uint16_t one_hop_length = make_npdu(request, sizeof(request),
+        400u, 12u, 1u, apdu, sizeof(apdu));
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &ingress_source, request, one_hop_length)
+        == AVIC_BACNET_NETWORK_HOP_LIMIT);
+    assert(egress.sends == 1u);
     uint16_t one_hop_length = make_npdu(request, sizeof(request),
         400u, 12u, 1u, apdu, sizeof(apdu));
     assert(avic_bacnet_network_layer_receive(
@@ -426,6 +461,122 @@ static void test_initialize_routing_table_learns_routes_and_acks(void)
 
 
 
+
+static void test_initialize_routing_table_port_zero_withdraws_route(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t capture;
+    BACNET_ADDRESS router;
+    BACNET_NPDU_DATA network_data, decoded_data;
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    uint8_t packet[16];
+    int header_length, offset;
+    memset(&capture, 0, sizeof(capture));
+    memset(&router, 0, sizeof(router));
+    router.mac_len = 1u;
+    router.mac[0] = 8u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 400u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_INIT_RT_TABLE, false, MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(NULL, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    assert(npdu_encode_pdu(packet, NULL, NULL, &network_data) == header_length);
+    packet[header_length] = 1u;
+    packet[header_length + 1u] = 0x01u;
+    packet[header_length + 2u] = 0x90u;
+    packet[header_length + 3u] = 0u; /* Niagara: portId zero withdraws DNET */
+    packet[header_length + 4u] = 0u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, packet, (uint16_t)(header_length + 5u))
+        == AVIC_BACNET_NETWORK_OK);
+    assert(layer.route_count == 0u);
+    assert(capture.sends == 1u);
+    offset = bacnet_npdu_decode(capture.npdu, capture.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_message_type == NETWORK_MESSAGE_INIT_RT_TABLE_ACK);
+    assert(capture.npdu[offset] == 0u);
+}
+
+static void test_initialize_routing_table_empty_request_returns_local_table(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t capture;
+    BACNET_ADDRESS requester, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA network_data, decoded_data;
+    uint8_t packet[16];
+    int header_length, offset;
+    memset(&capture, 0, sizeof(capture));
+    memset(&requester, 0, sizeof(requester));
+    requester.mac_len = 1u;
+    requester.mac[0] = 9u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_INIT_RT_TABLE, false, MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(NULL, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    assert(npdu_encode_pdu(packet, NULL, NULL, &network_data) == header_length);
+    packet[header_length] = 0u; /* empty table requests our current table */
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &requester, packet, (uint16_t)(header_length + 1u))
+        == AVIC_BACNET_NETWORK_OK);
+    assert(capture.sends == 1u);
+    offset = bacnet_npdu_decode(capture.npdu, capture.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_message_type == NETWORK_MESSAGE_INIT_RT_TABLE_ACK);
+    assert(capture.npdu[offset] == 2u);
+    assert(capture.npdu[offset + 1u] == 0u);
+    assert(capture.npdu[offset + 2u] == 100u);
+    assert(capture.npdu[offset + 3u] == 1u);
+    assert(capture.npdu[offset + 4u] == 0u);
+    assert(capture.npdu[offset + 5u] == 0u);
+    assert(capture.npdu[offset + 6u] == 200u);
+    assert(capture.npdu[offset + 7u] == 2u);
+    assert(capture.npdu[offset + 8u] == 0u);
+}
+
+static void test_initialize_routing_table_ack_does_not_learn_routes(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t capture;
+    BACNET_ADDRESS router;
+    BACNET_NPDU_DATA network_data;
+    uint8_t packet[16];
+    int header_length;
+    memset(&capture, 0, sizeof(capture));
+    memset(&router, 0, sizeof(router));
+    router.mac_len = 1u;
+    router.mac[0] = 8u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_INIT_RT_TABLE_ACK, false, MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(NULL, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    assert(npdu_encode_pdu(packet, NULL, NULL, &network_data) == header_length);
+    packet[header_length] = 1u;
+    packet[header_length + 1u] = 0x01u;
+    packet[header_length + 2u] = 0x90u;
+    packet[header_length + 3u] = 1u;
+    packet[header_length + 4u] = 0u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, packet, (uint16_t)(header_length + 5u))
+        == AVIC_BACNET_NETWORK_OK);
+    assert(layer.route_count == 0u);
+    assert(capture.sends == 0u);
+}
+
+
 static void test_router_table_capacity_failure_is_atomic(void)
 {
     avic_bacnet_network_layer layer;
@@ -513,11 +664,15 @@ int main(void)
     test_direct_network_forwarding_preserves_snet_sadr();
     test_global_broadcast_fans_out_and_decrements_hop_count();
     test_global_broadcast_hop_one_is_local_only();
+    test_global_broadcast_hop_one_is_local_only();
     test_local_apdu_is_delivered_with_ingress_network();
     test_hop_limit_and_duplicate_network_are_rejected();
     test_i_am_router_learns_route_and_forwards_via_next_hop();
     test_who_is_router_replies_with_known_network();
     test_initialize_routing_table_learns_routes_and_acks();
+    test_initialize_routing_table_port_zero_withdraws_route();
+    test_initialize_routing_table_empty_request_returns_local_table();
+    test_initialize_routing_table_ack_does_not_learn_routes();
     test_router_table_capacity_failure_is_atomic();
     test_routed_local_delivery_keeps_previous_hop_mac();
     puts("BACnet shared Network Layer tests passed");
