@@ -5,6 +5,18 @@
 
 #define AVIC_BACNET_POINT_ID_MAX 128u
 
+/* BACnet Status_Flags: In_Alarm=bit 0, Fault=bit 1,
+ * Overridden=bit 2, Out_Of_Service=bit 3.
+ * Alarm and override describe operating state, not value validity. A reported
+ * Fault makes the sample BAD; Out_Of_Service without Fault makes it UNCERTAIN.
+ * Fault has precedence when both bits are set. */
+static const char *point_quality_from_status_flags(uint32_t status_flags)
+{
+    if ((status_flags & (UINT32_C(1) << 1)) != 0u) return "BAD";
+    if ((status_flags & (UINT32_C(1) << 3)) != 0u) return "UNCERTAIN";
+    return "GOOD";
+}
+
 static int valid_point_id(const char *point_id)
 {
     if (!point_id || !*point_id || strlen(point_id) > AVIC_BACNET_POINT_ID_MAX)
@@ -24,7 +36,8 @@ json_t *avic_bacnet_build_telemetry_batch(
 {
     if (!valid_point_id(point_id) || !json_is_object(typed_value)
         || sequence == 0 || sequence > (uint64_t)INT64_MAX
-        || source_timestamp_ns > (uint64_t)INT64_MAX) {
+        || source_timestamp_ns > (uint64_t)INT64_MAX
+        || (status_flags & ~UINT32_C(0x0f)) != 0u) {
         return NULL;
     }
 
@@ -39,7 +52,8 @@ json_t *avic_bacnet_build_telemetry_batch(
 
     if (json_object_set_new(item, "point_id", json_string(point_id)) != 0
         || json_object_set(item, "value", value) != 0
-        || json_object_set_new(item, "quality", json_string("GOOD")) != 0
+        || json_object_set_new(item, "quality",
+               json_string(point_quality_from_status_flags(status_flags))) != 0
         || json_object_set_new(item, "sequence", json_integer((json_int_t)sequence)) != 0) {
         goto fail;
     }
