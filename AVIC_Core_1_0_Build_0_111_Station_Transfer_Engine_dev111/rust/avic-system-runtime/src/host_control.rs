@@ -3578,9 +3578,9 @@ pub(crate) fn run_bacnet_point_write_command_for_principal(
             return Err("bacnet_write_worker_generation_mismatch");
         }
         (
-            write_generation,
-            write_epoch,
-            write_worker_id.as_str().to_owned(),
+            record.prepared.artifact_generation,
+            active.epoch,
+            active.worker_id().to_owned(),
         )
     };
     if transition.phase == crate::bacnet_priority::TransitionPhase::RelinquishPreviousSlot {
