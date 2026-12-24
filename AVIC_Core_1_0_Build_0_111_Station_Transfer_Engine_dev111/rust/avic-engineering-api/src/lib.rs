@@ -10830,6 +10830,7 @@ mod real_http_e2e {
         supervisor: Mutex<WorkerSupervisor>,
         worker_id: String,
         requests: Mutex<Vec<(u64, u64, usize)>>,
+        last_worker_error: Mutex<Option<String>>,
     }
 
     impl HostControlRequestClient for RealWorkerHostClient {
@@ -10859,12 +10860,19 @@ mod real_http_e2e {
                 }
                 _ => return Err(io::Error::other("unexpected Host Control operation")),
             };
-            let frame = self
+            let frame = match self
                 .supervisor
                 .lock()
                 .unwrap()
                 .request_worker_command(&self.worker_id, command_kind, worker_payload, timeout)
-                .map_err(|error| io::Error::other(format!("{error:?}")))?;
+            {
+                Ok(frame) => frame,
+                Err(error) => {
+                    let detail = format!("{error:?}");
+                    *self.last_worker_error.lock().unwrap() = Some(detail.clone());
+                    return Err(io::Error::other(detail));
+                }
+            };
             let envelope = IpcEnvelope::parse(&frame)
                 .map_err(|error| io::Error::other(format!("{error:?}")))?;
             let expected_kind = if operation == "who_has_bacnet_objects" {
@@ -10873,10 +10881,12 @@ mod real_http_e2e {
                 "point_object_enumeration_result"
             };
             if envelope.kind != expected_kind {
-                return Err(io::Error::other(format!(
-                    "unexpected BACnet Worker response kind: {}",
-                    envelope.kind
-                )));
+                let detail = format!(
+                    "unexpected BACnet Worker response kind: {}; payload: {}",
+                    envelope.kind, envelope.payload
+                );
+                *self.last_worker_error.lock().unwrap() = Some(detail.clone());
+                return Err(io::Error::other(detail));
             }
             let response = json!({
                 "contract": HOST_CONTROL_CONTRACT,
@@ -10944,6 +10954,7 @@ mod real_http_e2e {
             supervisor: Mutex::new(supervisor),
             worker_id: worker_id.clone(),
             requests: Mutex::new(Vec::new()),
+            last_worker_error: Mutex::new(None),
         });
         let supervisors = SupervisorWorkerRegistry::new();
         supervisors
@@ -11173,8 +11184,9 @@ mod real_http_e2e {
         assert_eq!(
             who_has_status,
             StatusCode::OK,
-            "HTTP Who-Has response: {}",
-            String::from_utf8_lossy(&who_has_body)
+            "HTTP Who-Has response: {}; Worker detail: {:?}",
+            String::from_utf8_lossy(&who_has_body),
+            client.last_worker_error.lock().unwrap()
         );
         let who_has: Value = serde_json::from_slice(&who_has_body).unwrap();
         let results = who_has["who_has"]["results"]
