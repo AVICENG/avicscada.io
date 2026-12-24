@@ -116,8 +116,8 @@ use process_host::{ProcessContainment, ProcessExit, VerifiedExecutable, WorkerPr
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
-use std::io::{self, Read, Write};
 use std::fs::File;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
