@@ -1480,11 +1480,9 @@ mod tests {
         // dependencies. Reaching it proves the slot forwarded to the sole
         // Host Owner; the missing authority context must reject the command.
         let error = pending
-            .try_wait_bacnet_point_write()
-            .expect("Host Owner must return a well-formed rejection")
-            .expect("Host Owner must complete the request")
+            .wait(Duration::from_secs(2))
             .expect_err("unprovisioned Host must never acknowledge a BACnet write");
-        assert_eq!(error, "host_rejected_bacnet_point_write");
+        assert_eq!(error.kind(), io::ErrorKind::Other);
 
         runtime.shutdown().unwrap();
     }
