@@ -2476,13 +2476,14 @@ impl StationRuntime {
         Ok(())
     }
 
-    /// Mark only points owned by the revoked Worker lane as communication-lost.
-    /// Last values and source timestamps are retained; each quality transition
-    /// advances the point sequence and is appended to the publication journal.
-    pub fn mark_worker_points_comm_lost(
+    /// Mark only points owned by the exact Worker lane with a BACnet quality
+    /// transition. The last value and source timestamp are retained; sequence
+    /// advances and the transition is appended to the Station publication journal.
+    pub fn mark_worker_points_quality(
         &mut self,
         source_id: &str,
         point_ids: &[String],
+        quality: PointQuality,
         now_unix_ns: u64,
         received_monotonic_ns: u64,
     ) -> Result<usize, PointPublishError> {
@@ -2491,6 +2492,7 @@ impl StationRuntime {
             || now_unix_ns == 0
             || received_monotonic_ns == 0
             || point_ids.len() > 4_096
+            || !matches!(quality, PointQuality::Bad | PointQuality::CommLost)
         {
             return Err(PointPublishError::StartupReadinessRejected);
         }
@@ -2499,16 +2501,16 @@ impl StationRuntime {
             let Some(current) = self.points.get(point_id).cloned() else {
                 continue;
             };
-            if current.source_id != source_id || current.quality == PointQuality::CommLost {
+            if current.source_id != source_id || current.quality == quality {
                 continue;
             }
             let sequence = current
                 .sequence
                 .checked_add(1)
                 .ok_or(PointPublishError::PublicationPersistenceFailed)?;
-            let lost = PointValue {
+            let updated = PointValue {
                 value: current.value,
-                quality: PointQuality::CommLost,
+                quality,
                 source_timestamp_ns: current.source_timestamp_ns,
                 receive_timestamp_ns: now_unix_ns,
                 server_timestamp_ns: now_unix_ns,
@@ -2518,11 +2520,28 @@ impl StationRuntime {
                 status_flags: current.status_flags,
                 schema_version: current.schema_version,
             };
-            self.validate_point(point_id, &lost)?;
-            self.commit_point_value(point_id.clone(), lost, received_monotonic_ns)?;
+            self.validate_point(point_id, &updated)?;
+            self.commit_point_value(point_id.clone(), updated, received_monotonic_ns)?;
             changed += 1;
         }
         Ok(changed)
+    }
+
+    /// Worker lifecycle revocation uses the same Station-owned quality path.
+    pub fn mark_worker_points_comm_lost(
+        &mut self,
+        source_id: &str,
+        point_ids: &[String],
+        now_unix_ns: u64,
+        received_monotonic_ns: u64,
+    ) -> Result<usize, PointPublishError> {
+        self.mark_worker_points_quality(
+            source_id,
+            point_ids,
+            PointQuality::CommLost,
+            now_unix_ns,
+            received_monotonic_ns,
+        )
     }
 
     /// Append one accepted publication to the Runtime-owned event stream.
