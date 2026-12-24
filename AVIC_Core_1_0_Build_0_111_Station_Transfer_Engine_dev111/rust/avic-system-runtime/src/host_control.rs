@@ -6545,6 +6545,33 @@ fn run_bacnet_point_worker_command(
                 return Err("bacnet_calendar_details_result_invalid");
             }
         }
+        "change_device_ids_result" => {
+            let current = worker_payload
+                .get("current_device_instances")
+                .and_then(Value::as_array);
+            let targets = worker_payload
+                .get("new_device_instances")
+                .and_then(Value::as_array);
+            let changed = payload.get("changed").and_then(Value::as_array);
+            let valid = payload.as_object().is_some_and(|fields| fields.len() == 2)
+                && payload.get("all_writes_acknowledged").and_then(Value::as_bool) == Some(true)
+                && current.zip(targets).zip(changed).is_some_and(
+                    |((current, targets), changed)| {
+                        current.len() == targets.len()
+                            && changed.len() == current.len()
+                            && changed.iter().enumerate().all(|(index, row)| {
+                                row.as_object().is_some_and(|fields| fields.len() == 2)
+                                    && row.get("old_device_instance").and_then(Value::as_u64)
+                                        == current[index].as_u64()
+                                    && row.get("new_device_instance").and_then(Value::as_u64)
+                                        == targets[index].as_u64()
+                            })
+                    },
+                );
+            if !valid {
+                return Err("bacnet_change_device_ids_result_invalid");
+            }
+        }
         "time_synchronized" => {
             let requested_mode = worker_payload.get("mode").and_then(Value::as_str);
             let requested_scope = worker_payload.get("scope").and_then(Value::as_str);
