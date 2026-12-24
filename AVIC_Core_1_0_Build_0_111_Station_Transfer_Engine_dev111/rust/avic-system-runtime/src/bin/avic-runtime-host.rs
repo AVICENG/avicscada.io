@@ -555,15 +555,16 @@ fn build_linux_station_provisioning(
         let dispatcher_clock = clock.clone();
         let file_authorization_clock = clock.clone();
         let file_peer_registry = peer_registry_store.shared_registry();
-        let file_store = avic_system_runtime::station_bacnet_file_store::StationBacnetFileStore::open(
-            state_dir.join("bacnet-files"),
-        )
-        .map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("BACnet Station FileStore recovery failed: {error:?}"),
+        let file_store =
+            avic_system_runtime::station_bacnet_file_store::StationBacnetFileStore::open(
+                state_dir.join("bacnet-files"),
             )
-        })?;
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("BACnet Station FileStore recovery failed: {error:?}"),
+                )
+            })?;
         Some(Box::new(
             avic_system_runtime::bacnet_server_dispatch::BacnetServerRuntimeDispatcher::new_read_only_with_owned_station_peer_registry_store(
                 device,
