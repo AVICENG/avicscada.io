@@ -622,7 +622,9 @@ static int object_has_only_keys(json_t *object,
 static int valid_bacnet_ip_config_keys(json_t *payload) {
     static const char *const allowed[] = {
         "protocol", "host", "port", "local_port", "network_number", "device_instance", "timeout_ms",
-        "data_plane", "point_bindings", "ports"
+        "data_plane", "point_bindings", "ports", "serial_port", "baud_rate",
+        "node_role", "station_mac", "max_master", "max_info_frames",
+        "data_bits", "stop_bits", "parity", "direction_control"
     };
     return object_has_only_keys(payload, allowed, sizeof(allowed) / sizeof(allowed[0]));
 }
@@ -1267,6 +1269,11 @@ static int configure_mstp_ports(worker_t *w, json_t *payload)
 {
     json_t *array = json_object_get(payload, "ports");
     size_t count = json_is_array(array) ? json_array_size(array) : 0u;
+    static const char *const legacy_keys[] = {
+        "serial_port", "baud_rate", "node_role", "station_mac",
+        "max_master", "max_info_frames", "data_bits", "stop_bits",
+        "parity", "direction_control"
+    };
     if (count > AVIC_BACNET_WORKER_MAX_MSTP_PORTS) return 0;
     if (count == 0u) {
         if (array != NULL && !json_is_array(array)) return 0;
@@ -1277,6 +1284,18 @@ static int configure_mstp_ports(worker_t *w, json_t *payload)
     }
     mstp_runtime_port_t *ports = calloc(count, sizeof(*ports));
     if (ports == NULL) return 0;
+    json_t *first_port = json_array_get(array, 0u);
+    for (size_t key_index = 0u;
+         key_index < sizeof(legacy_keys) / sizeof(legacy_keys[0]);
+         ++key_index) {
+        json_t *legacy_value = json_object_get(payload, legacy_keys[key_index]);
+        json_t *port_value = json_object_get(first_port, legacy_keys[key_index]);
+        if (legacy_value != NULL &&
+            (port_value == NULL || !json_equal(legacy_value, port_value))) {
+            free(ports);
+            return 0;
+        }
+    }
     for (size_t i = 0u; i < count; ++i) {
         uint16_t network_number = 0u;
         if (!parse_mstp_port_config(
