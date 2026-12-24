@@ -3288,7 +3288,7 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     successful_count,
                     |prefix_id, event_index| {
                         let Some(event) = pending.events.get(event_index) else {
-                            return Err(());
+                            return None;
                         };
                         match self.durable_point_write_replay_lookup.as_mut() {
                             Some(lookup) => lookup(
