@@ -29,6 +29,29 @@ pub struct BacnetFileExportMetadata {
 }
 
 impl BacnetFileExportMetadata {
+    /// Build a File Export Manager row binding from the canonical Station
+    /// resource. File type is the declared MIME type, never inferred by suffix.
+    pub fn from_station_resource(
+        resource: &crate::station_file_resource::StationFileResource,
+    ) -> Result<Self, BacnetFileManagerError> {
+        resource
+            .validate()
+            .map_err(|_| BacnetFileManagerError::InvalidMetadata)?;
+        let metadata = Self {
+            binding: BacnetServerFileBinding {
+                station_id: resource.station_id.clone(),
+                file_id: resource.file_id.clone(),
+                generation: resource.station_generation,
+            },
+            file_ord: resource.file_ord.clone(),
+            file_name: resource.name.clone(),
+            file_type: resource.mime_type.clone(),
+            last_modified_unix_ms: None,
+        };
+        metadata.validate()?;
+        Ok(metadata)
+    }
+
     pub fn validate(&self) -> Result<(), BacnetFileManagerError> {
         if self.binding.station_id.trim().is_empty()
             || self.binding.file_id.trim().is_empty()
