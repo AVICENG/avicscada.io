@@ -14,6 +14,32 @@
     "{\"data_plane\":{\"endpoint\":\"/run/avic/station/worker.sock\",\"expected_server_pid\":1,\"connect_timeout_ms\":1000,\"io_timeout_ms\":1000,\"worker_id\":\"12345678-1234-4234-8234-123456789abc\",\"generation\":9,\"runtime_generation\":99,\"epoch\":99,\"session_id\":\"session-99\",\"expected_server_uid\":0,\"expected_server_gid\":0},\"point_bindings\":[{\"device_instance\":123,\"object_type\":0,\"object_instance\":1,\"property_id\":85,\"point_id\":\"ahu.supply_temp\"}]}"
 #endif
 
+static void test_peer_endpoint_normalizes_ip_and_mstp(void)
+{
+    char endpoint[97];
+    uint16_t port = 0u;
+    const uint8_t ip_mac[6] = {192u, 0u, 2u, 10u, 0xbau, 0xc0u};
+    const uint8_t mstp_mac[1] = {42u};
+    const uint8_t invalid_mac[1] = {128u};
+
+    assert(avic_bacnet_server_peer_endpoint(
+        ip_mac, 6u, 0u, endpoint, &port) == 1);
+    assert(strcmp(endpoint, "192.0.2.10") == 0);
+    assert(port == 47808u);
+
+    assert(avic_bacnet_server_peer_endpoint(
+        mstp_mac, 1u, 2001u, endpoint, &port) == 1);
+    assert(strcmp(endpoint, "mstp://2001/42") == 0);
+    assert(port == 0u);
+
+    assert(avic_bacnet_server_peer_endpoint(
+        mstp_mac, 1u, 0u, endpoint, &port) == 0);
+    assert(avic_bacnet_server_peer_endpoint(
+        mstp_mac, 1u, 0xffffu, endpoint, &port) == 0);
+    assert(avic_bacnet_server_peer_endpoint(
+        invalid_mac, 1u, 2001u, endpoint, &port) == 0);
+}
+
 static void test_configure_and_unmapped_read(void)
 {
     json_error_t error;
@@ -206,6 +232,7 @@ static void test_absent_data_plane_is_disabled_not_authority(void)
 
 int main(void)
 {
+    test_peer_endpoint_normalizes_ip_and_mstp();
     test_configure_and_unmapped_read();
     test_partial_and_duplicate_configuration_fail_closed();
     test_device_scoped_bindings_allow_same_object_tuple();
