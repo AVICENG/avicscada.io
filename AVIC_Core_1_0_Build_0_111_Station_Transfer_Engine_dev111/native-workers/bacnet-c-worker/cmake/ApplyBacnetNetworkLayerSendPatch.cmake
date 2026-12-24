@@ -8,6 +8,7 @@ file(READ "${_avic_datalink}" _avic_datalink_content)
 if(NOT _avic_datalink_content MATCHES "AVIC_NETWORK_LAYER_SEND_CALLBACK")
   set(_avic_include_anchor [=[#include "bacnet/bacstr.h"]=])
   set(_avic_include_replacement [=[#include "bacnet/bacstr.h"
+#include "bacnet/bacaddr.h"
 #include "bacnet/npdu.h"
 
 /* AVIC_NETWORK_LAYER_SEND_CALLBACK: route Station-originated APDUs over the shared BACnet Network. */
