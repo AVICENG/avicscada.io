@@ -1,3 +1,5 @@
+#![allow(clippy::type_complexity)]
+
 //! Windows per-Worker Named Pipe telemetry transport.
 //!
 //! The pipe DACL limits access to the configured Worker SID. Every accepted
