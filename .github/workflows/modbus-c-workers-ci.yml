@@ -4,8 +4,11 @@ on:
   pull_request:
     paths:
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/native-workers/c-worker/**'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/src/**'
       - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/rust/avic-system-runtime/tests/modbus_tcp_data_plane_admission_gate.rs'
       - '.github/workflows/modbus-c-workers-ci.yml'
+      - '.github/workflows/architecture-gate.yml'
+      - 'AVIC_Core_1_0_Build_0_111_Station_Transfer_Engine_dev111/docs/BUILD_TEST_LOG_DEV409_C_MODBUS_BACNET_WORKERS_RU.md'
   push:
     branches:
       - 'feature/c-native-workers-next-wave-dev353b'
