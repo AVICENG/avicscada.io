@@ -142,16 +142,22 @@ avic_mstp_serial_status avic_mstp_dlmstp_port_start(
     const avic_mstp_config *config)
 {
     avic_mstp_serial_status status;
+    avic_mstp_config selected_config;
     if (session == NULL || config == NULL || generation == 0u || session->started) {
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
     }
-    if (avic_mstp_config_validate(config) != AVIC_MSTP_CONFIG_OK) {
+    /* The worker stores the parsed config inside session and passes
+     * &session->config here. Preserve it before clearing per-session FSM state;
+     * otherwise memset() erases the input through this aliased pointer. */
+    selected_config = *config;
+    if (avic_mstp_config_validate(&selected_config) != AVIC_MSTP_CONFIG_OK) {
         return AVIC_MSTP_SERIAL_INVALID_ARGUMENT;
     }
     memset(session, 0, sizeof(*session));
     session->inherited_handle = inherited_handle;
     session->generation = generation;
-    session->config = *config;
+    session->config = selected_config;
+    config = &selected_config;
     status = avic_mstp_serial_configure_inherited(inherited_handle, config);
     if (status != AVIC_MSTP_SERIAL_OK) return status;
 
