@@ -1105,6 +1105,37 @@ mod tests {
         assert_eq!(c.operation, CovOperation::Subscribe);
     }
     #[test]
+    fn failed_cov_operation_retries_after_bounded_backoff_with_same_operation() {
+        let mut registry = CovRegistry::default();
+        let command = registry.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+
+        registry.tick("driver-1", REQUEST_TIMEOUT_MS, 7, 3);
+        assert_eq!(registry.snapshot(&key()).unwrap().state, CovState::Failed);
+
+        let too_early = registry.tick(
+            "driver-1",
+            REQUEST_TIMEOUT_MS + COV_RETRY_BACKOFF_MS - 1,
+            7,
+            3,
+        );
+        assert!(too_early.is_empty());
+
+        let retry = registry.tick(
+            "driver-1",
+            REQUEST_TIMEOUT_MS + COV_RETRY_BACKOFF_MS,
+            7,
+            3,
+        );
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0].operation, CovOperation::Subscribe);
+        assert_ne!(retry[0].request_id, command.request_id);
+        assert_eq!(
+            registry.snapshot(&key()).unwrap().state,
+            CovState::PendingSubscribe
+        );
+    }
+
+    #[test]
     fn timeout_uses_the_target_driver_instance_not_a_hard_coded_driver() {
         let mut registry = CovRegistry::default();
         let mut subscription_key = key();
