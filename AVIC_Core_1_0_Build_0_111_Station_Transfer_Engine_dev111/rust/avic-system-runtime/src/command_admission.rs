@@ -151,12 +151,15 @@ pub fn point_contract_from_station(
         configured.access,
         PointAccess::WriteOnly | PointAccess::ReadWrite
     );
-    let data_type = match configured.value_type.scalar {
-        ScalarType::Bool => PointDataType::Boolean,
-        ScalarType::I32 | ScalarType::I64 => PointDataType::Signed,
-        ScalarType::U32 | ScalarType::U64 => PointDataType::Unsigned,
-        ScalarType::F32 | ScalarType::F64 => PointDataType::Number,
-        ScalarType::String => return None,
+    // The BACnet object type is part of the canonical value contract.
+    // In particular, Niagara BEnumWritable may use I32 or U32 engineering
+    // storage, but BACnet MSO/MSV Present_Value is dispatched as Enumerated
+    // (Unsigned on the wire). Never infer the command type from scalar alone.
+    let data_type = match (proxy.object_type, configured.value_type.scalar) {
+        (1 | 2, ScalarType::F32 | ScalarType::F64) => PointDataType::Number,
+        (4 | 5, ScalarType::Bool) => PointDataType::Boolean,
+        (14 | 19, ScalarType::I32 | ScalarType::U32) => PointDataType::Unsigned,
+        _ => return None,
     };
     Some(PointContract {
         data_type,
@@ -478,7 +481,7 @@ mod tests {
                 avic_engineering_core::station_model::QualitySemantics::ReportedBySource,
             bacnet_proxy: Some(avic_engineering_core::station_model::BacnetProxyExt {
                 device_instance: 1001,
-                object_type: 1,
+                object_type: 4,
                 object_instance: 1,
                 property_id: 85,
                 array_index: None,
@@ -530,6 +533,38 @@ mod tests {
                 .unwrap()
                 .writable
         );
+
+        // Object-specific command types must match the C Worker wire tags.
+        let mut analog = point.clone();
+        analog.bacnet_proxy.as_mut().unwrap().object_type = 1;
+        analog.value_type.scalar = ScalarType::F64;
+        assert_eq!(
+            point_contract_from_station(&analog, true, 9, 90_000, 100_000, 20_000)
+                .unwrap()
+                .data_type,
+            PointDataType::Number
+        );
+
+        let mut multistate = point.clone();
+        multistate.bacnet_proxy.as_mut().unwrap().object_type = 14;
+        multistate.value_type.scalar = ScalarType::I32;
+        assert_eq!(
+            point_contract_from_station(&multistate, true, 9, 90_000, 100_000, 20_000)
+                .unwrap()
+                .data_type,
+            PointDataType::Unsigned
+        );
+        multistate.value_type.scalar = ScalarType::U32;
+        assert_eq!(
+            point_contract_from_station(&multistate, true, 9, 90_000, 100_000, 20_000)
+                .unwrap()
+                .data_type,
+            PointDataType::Unsigned
+        );
+        multistate.value_type.scalar = ScalarType::F32;
+        assert!(point_contract_from_station(
+            &multistate, true, 9, 90_000, 100_000, 20_000
+        ).is_none());
 
         let mut unsupported = point;
         unsupported.value_type.scalar = ScalarType::String;
