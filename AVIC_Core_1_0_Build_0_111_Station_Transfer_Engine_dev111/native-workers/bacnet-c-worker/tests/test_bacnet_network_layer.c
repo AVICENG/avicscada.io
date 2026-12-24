@@ -380,7 +380,7 @@ static void test_initialize_routing_table_learns_routes_and_acks(void)
     assert(ingress_capture.npdu[offset] == 0u);
 
     /* Truncated table entries are rejected without changing the route table. */
-    initialize[header_length + 5u] = 2u;
+    initialize[header_length + 5u] = 3u;
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &router, initialize,
         (uint16_t)(header_length + 6)) ==
