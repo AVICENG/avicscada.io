@@ -29,6 +29,8 @@
 
 #include "bacnet/bacdef.h"
 #include "bacnet/bacapp.h"
+#include "bacnet/bacaddr.h"
+#include "bacnet/npdu.h"
 #include "bacnet/bacdcode.h"
 #include "bacnet/cov.h"
 #include "bacnet/basic/service/h_ccov.h"
@@ -174,7 +176,8 @@ static uint16_t worker_datalink_receive(
         }
     }
     active_receive_network = (uint16_t)worker->network_number;
-    return datalink_receive(source, npdu, capacity, timeout_ms);
+    return datalink_receive(source, npdu, capacity,
+        timeout_ms > 1u ? 1u : timeout_ms);
 }
 
 static int bacnet_station_network_send(
