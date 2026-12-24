@@ -313,6 +313,13 @@ static void test_unknown_remote_network_requests_router_with_rate_limit(void)
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
     assert(ip.sends == 2u && mstp.sends == 2u);
+
+    /* An unanswered lookup is retired after its bounded lifetime. */
+    avic_bacnet_network_layer_set_time(&layer, 66000u);
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) == 0);
+    assert(ip.sends == 3u && mstp.sends == 3u);
+    assert(layer.discovery_count == 1u);
 }
 
 static void test_router_route_lifetime_refresh_and_expiry(void)
