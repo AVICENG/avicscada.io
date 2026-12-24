@@ -945,12 +945,19 @@ try {
     object_instance: priorityPoint.object_instance,
     timeout_ms: 10000
   }, 9);
+  const priorityProbe = response.payload;
+  const priorityProbeStateValid = priorityProbe?.supported === true
+    ? priorityProbe.state === "present"
+    : priorityProbe?.state === "absent"
+      ? priorityProbe.error_class === 2 && priorityProbe.error_code === 32
+      : priorityProbe?.state === "unknown";
   if (response.kind !== "point_priority_array_result"
-      || response.payload?.property_id !== 87
-      || typeof response.payload?.supported !== "boolean"
-      || response.payload?.strategy !== "read_property_probe"
+      || priorityProbe?.property_id !== 87
+      || typeof priorityProbe?.supported !== "boolean"
+      || priorityProbe?.strategy !== "read_property_probe"
+      || !priorityProbeStateValid
       || (hasPriorityFacet
-        && response.payload.supported !== priorityFacet.value)) {
+        && priorityProbe.supported !== priorityFacet.value)) {
     throw new Error("Niagara Priority_Array probe contract mismatch: "
       + JSON.stringify(response.payload));
   }
