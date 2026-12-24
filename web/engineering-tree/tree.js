@@ -445,7 +445,9 @@ async function changeBacnetDeviceIdsFromManager(node,currentText,targetText,note
     note.textContent="Change Device ID завершён. Station Tree, ProxyExt и BACnet resource references обновлены.";
     setStatus("BACnet Change Device ID committed · "+mapping.replace(/\n/g,"; "),true);
   } else {
-    note.textContent="Часть устройств успешно переименована и сохранена в Station. Для незавершённой части требуется Discovery и ручная сверка; не повторяйте пакет целиком.";
+    const failure=String(response.change?.failure_code||"unknown");
+    const failedIndex=Number(response.change?.failed_index);
+    note.textContent="Часть устройств успешно переименована и сохранена в Station. Незавершённая часть требует Discovery и ручной сверки; не повторяйте пакет целиком. Причина: "+failure+(Number.isInteger(failedIndex)?"; позиция: "+String(failedIndex+1):"")+".";
     setStatus("BACnet Change Device ID partial · подтверждённая часть сохранена · требуется Discovery.");
   }
 }
