@@ -10,9 +10,9 @@
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::sync::{Mutex, OnceLock};
 #[cfg(unix)]
 use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 
 static ACTIVE_SERIAL_ENDPOINTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
@@ -20,7 +20,9 @@ fn open_and_reserve_endpoint(endpoint: &str) -> io::Result<(String, File)> {
     // Serialize OS open + registry insertion. This closes the privileged
     // Linux race where CAP_SYS_ADMIN permits two concurrent TIOCEXCL opens.
     let registry = ACTIVE_SERIAL_ENDPOINTS.get_or_init(|| Mutex::new(HashSet::new()));
-    let mut active = registry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut active = registry
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let (endpoint_key, handle) = open_exclusive(endpoint)?;
     if !active.insert(endpoint_key.clone()) {
         drop(handle);
@@ -81,7 +83,9 @@ impl Drop for SerialLease {
         // Serialize kernel unlock with a subsequent open/reservation. Keep
         // the registry entry until TIOCNXCL has completed.
         let registry = ACTIVE_SERIAL_ENDPOINTS.get_or_init(|| Mutex::new(HashSet::new()));
-        let mut active = registry.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut active = registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         #[cfg(unix)]
         {
             use std::os::fd::AsRawFd;
