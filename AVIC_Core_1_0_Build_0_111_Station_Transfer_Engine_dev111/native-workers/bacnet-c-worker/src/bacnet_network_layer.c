@@ -1767,8 +1767,14 @@ int avic_bacnet_network_layer_send(
     }
     if (egress == NULL || egress->enabled == 0u) {
         if (destination->net == 0u ||
-            destination->net == BACNET_BROADCAST_NETWORK ||
-            find_port_any(layer, destination->net) != NULL)
+            destination->net == BACNET_BROADCAST_NETWORK)
+            return 0;
+        avic_bacnet_network_layer_port *configured_direct =
+            find_port_any(layer, destination->net);
+        if (configured_direct != NULL &&
+            configured_direct->enabled == 0u)
+            return 0;
+        if (configured_direct != NULL)
             return 0;
         header_length = npdu_encode_pdu(
             packet, &local_destination, source_address, npdu_data);
@@ -1784,11 +1790,6 @@ int avic_bacnet_network_layer_send(
                 layer->local_source_address_set != 0u ?
                     layer->local_source_address.net : 0u,
                 NULL))
-            return 0;
-        avic_bacnet_network_layer_port *configured_direct =
-            find_port_any(layer, destination->net);
-        if (configured_direct != NULL &&
-            configured_direct->enabled == 0u)
             return 0;
         avic_bacnet_network_route *known_route =
             find_route_any(layer, destination->net);
