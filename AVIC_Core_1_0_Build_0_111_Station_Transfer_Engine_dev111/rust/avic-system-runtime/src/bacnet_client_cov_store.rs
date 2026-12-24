@@ -9,12 +9,17 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static COMPACTION_NONCE: AtomicU64 = AtomicU64::new(1);
 
 const MAGIC: &str = "AVIC-BACNET-CLIENT-COV-WAL";
 const VERSION: u16 = 1;
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_RECORD_BYTES: usize = 128 * 1024;
 const MAX_RECORDS: u64 = 65_536;
+const COMPACT_AT_BYTES: u64 = 8 * 1024 * 1024;
+const COMPACT_AT_RECORDS: u64 = 4_096;
 
 #[derive(Debug)]
 pub enum BacnetClientCovStoreError {
@@ -66,6 +71,71 @@ fn open_secure(path: &Path) -> std::io::Result<File> {
     }
     options.open(path)
 }
+
+fn compaction_temp_path(path: &Path) -> PathBuf {
+    let nonce = COMPACTION_NONCE.fetch_add(1, Ordering::Relaxed);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    path.with_file_name(format!(".{name}.compact-{}-{nonce}.tmp", std::process::id()))
+}
+
+fn open_compaction_temp(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.custom_flags(0x0020_0000);
+    }
+    options.open(path)
+}
+
+fn sync_parent_directory(path: &Path) -> Result<(), BacnetClientCovStoreError> {
+    #[cfg(unix)]
+    {
+        let parent = path.parent().filter(|value| !value.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        File::open(parent).and_then(|directory| directory.sync_all())
+            .map_err(|error| ioerr("sync_parent_directory", error))?;
+    }
+    #[cfg(windows)]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+fn atomic_replace(source: &Path, destination: &Path) -> Result<(), BacnetClientCovStoreError> {
+    #[cfg(unix)]
+    {
+        fs::rename(source, destination).map_err(|error| ioerr("atomic_replace", error))?;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let source_w: Vec<u16> = source.as_os_str().encode_wide().chain(Some(0)).collect();
+        let destination_w: Vec<u16> = destination.as_os_str().encode_wide().chain(Some(0)).collect();
+        let moved = unsafe {
+            MoveFileExW(
+                source_w.as_ptr(),
+                destination_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if moved == 0 {
+            return Err(ioerr("atomic_replace", std::io::Error::last_os_error()));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub struct BacnetClientCovJournalStore {
     path: PathBuf,
@@ -73,6 +143,9 @@ pub struct BacnetClientCovJournalStore {
     file: File,
     _lock_file: File,
     sequence: u64,
+    record_count: u64,
+    header_record: Vec<u8>,
+    last_record: Option<Vec<u8>>,
 }
 impl Drop for BacnetClientCovJournalStore {
     fn drop(&mut self) {
@@ -124,6 +197,9 @@ impl BacnetClientCovJournalStore {
             file,
             _lock_file: lock_file,
             sequence: 0,
+            record_count: 0,
+            header_record: Vec::new(),
+            last_record: None,
         };
         let recovered = store.recover()?;
         Ok((store, recovered))
@@ -156,6 +232,7 @@ impl BacnetClientCovJournalStore {
             encoded.push(b'\n');
             self.file.write_all(&encoded).map_err(|error| ioerr("write_header", error))?;
             self.file.sync_all().map_err(|error| ioerr("sync_header", error))?;
+            self.header_record = encoded;
             #[cfg(unix)]
             {
                 let parent = self.path.parent().filter(|value| !value.as_os_str().is_empty())
@@ -177,9 +254,10 @@ impl BacnetClientCovJournalStore {
         if header.station_id != self.station_id {
             return Err(BacnetClientCovStoreError::StationMismatch);
         }
+        self.header_record = header_line.iter().copied().chain(std::iter::once(b'\n')).collect();
         let mut latest = Vec::new();
         for line in lines {
-            if line.len() > MAX_RECORD_BYTES || self.sequence >= MAX_RECORDS {
+            if line.len() > MAX_RECORD_BYTES || self.record_count >= MAX_RECORDS {
                 return Err(BacnetClientCovStoreError::LimitExceeded);
             }
             let record: Record = serde_json::from_slice(line).map_err(|_| BacnetClientCovStoreError::Corrupt)?;
@@ -193,6 +271,8 @@ impl BacnetClientCovJournalStore {
                 return Err(BacnetClientCovStoreError::Corrupt);
             }
             self.sequence = record.sequence;
+            self.record_count += 1;
+            self.last_record = Some(line.iter().copied().chain(std::iter::once(b'\n')).collect());
             latest = record.subscriptions;
         }
         self.file.seek(SeekFrom::End(0)).map_err(|error| ioerr("seek_append", error))?;
@@ -205,9 +285,6 @@ impl BacnetClientCovJournalStore {
             return Err(BacnetClientCovStoreError::LimitExceeded);
         }
         let sequence = self.sequence.checked_add(1).ok_or(BacnetClientCovStoreError::SequenceOverflow)?;
-        if sequence > MAX_RECORDS {
-            return Err(BacnetClientCovStoreError::LimitExceeded);
-        }
         let payload = (sequence, self.station_id.as_str(), subscriptions);
         let record = Record {
             sequence,
@@ -220,7 +297,13 @@ impl BacnetClientCovJournalStore {
             return Err(BacnetClientCovStoreError::LimitExceeded);
         }
         encoded.push(b'\n');
-        let current = self.file.metadata().map_err(|error| ioerr("metadata_append", error))?.len();
+        let mut current = self.file.metadata().map_err(|error| ioerr("metadata_append", error))?.len();
+        if current.saturating_add(encoded.len() as u64) > MAX_FILE_BYTES
+            || self.record_count >= MAX_RECORDS
+        {
+            self.compact()?;
+            current = self.file.metadata().map_err(|error| ioerr("metadata_after_compact", error))?.len();
+        }
         if current.saturating_add(encoded.len() as u64) > MAX_FILE_BYTES {
             return Err(BacnetClientCovStoreError::LimitExceeded);
         }
@@ -228,7 +311,53 @@ impl BacnetClientCovJournalStore {
         self.file.write_all(&encoded).map_err(|error| ioerr("append", error))?;
         self.file.sync_all().map_err(|error| ioerr("sync_record", error))?;
         self.sequence = sequence;
+        self.record_count += 1;
+        self.last_record = Some(encoded);
+        let committed_len = self.file.metadata().map_err(|error| ioerr("metadata_after_append", error))?.len();
+        if committed_len >= COMPACT_AT_BYTES || self.record_count >= COMPACT_AT_RECORDS {
+            self.compact()?;
+        }
         Ok(())
+    }
+
+    /// Keep only the header and latest checksummed desired-state snapshot.
+    /// The stable sidecar lock remains held across replacement.
+    pub fn compact(&mut self) -> Result<(), BacnetClientCovStoreError> {
+        if self.header_record.is_empty() {
+            return Err(BacnetClientCovStoreError::Corrupt);
+        }
+        let temp_path = compaction_temp_path(&self.path);
+        let result = (|| {
+            let mut temp = open_compaction_temp(&temp_path)
+                .map_err(|error| ioerr("create_compaction_temp", error))?;
+            temp.write_all(&self.header_record)
+                .map_err(|error| ioerr("write_compaction_header", error))?;
+            if let Some(record) = self.last_record.as_ref() {
+                if record.len() > MAX_RECORD_BYTES + 1 {
+                    return Err(BacnetClientCovStoreError::LimitExceeded);
+                }
+                temp.write_all(record)
+                    .map_err(|error| ioerr("write_compaction_snapshot", error))?;
+            }
+            temp.sync_all().map_err(|error| ioerr("sync_compaction_temp", error))?;
+            FileExt::unlock(&self.file).map_err(|error| ioerr("unlock_old_journal", error))?;
+            drop(temp);
+            atomic_replace(&temp_path, &self.path)?;
+            let replacement = open_secure(&self.path)
+                .map_err(|error| ioerr("reopen_replaced_journal", error))?;
+            FileExt::try_lock_exclusive(&replacement)
+                .map_err(|_| BacnetClientCovStoreError::LockUnavailable)?;
+            self.file = replacement;
+            self.file.seek(SeekFrom::End(0))
+                .map_err(|error| ioerr("seek_replaced_journal", error))?;
+            self.record_count = u64::from(self.last_record.is_some());
+            sync_parent_directory(&self.path)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&temp_path);
+        }
+        result
     }
 }
 
