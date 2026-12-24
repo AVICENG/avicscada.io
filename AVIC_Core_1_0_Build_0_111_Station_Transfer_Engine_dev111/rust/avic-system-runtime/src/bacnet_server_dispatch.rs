@@ -2108,6 +2108,19 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     error_code: 37,
                 });
             }
+            // Match Niagara's first two DeleteObject gates before
+            // object lookup or Deletor resolution. Authorization remains an
+            // additional Station security gate before candidate mutation.
+            if !self.object_lifecycle_policy.delete_enabled {
+                return response(map_object_lifecycle_error(
+                    BacnetObjectLifecycleError::DeleteDisabled,
+                ));
+            }
+            if apdu_request.object.object_type == 8 {
+                return response(map_object_lifecycle_error(
+                    BacnetObjectLifecycleError::DeviceObjectNotDeletable,
+                ));
+            }
             let Some(authorize) = self.authorize_object_lifecycle.as_mut() else {
                 return response(BacnetServerRpcOutcome::Abort { reason: 0 });
             };
