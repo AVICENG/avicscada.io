@@ -69,6 +69,18 @@ single BACnet C worker; AVIC must not implement a second APDU encoder.
    and point removal must stop renewal and send a best-effort network cancel
    while Station revokes local desired state durably.
 
+## COV Increment — implementation gap
+
+The current Rust `CovKey`, `CovDesiredSubscription` and `CovCommand`
+types do not carry an optional COV increment. Host replay therefore cannot
+forward one, and the C Worker IPC allowlist/SubscribeCOV payload does not
+accept or apply one to the pinned stack request. The current client path must
+not claim Niagara parity for configured COV increment thresholds. Add the
+field as an optional, range-validated value end-to-end (including backward-
+compatible WAL deserialization), then verify exact wire encoding and restart
+replay. A missing increment must retain BACnet's default behavior; it must not
+be silently converted to zero.
+
 ## Client desired-state WAL — release blocker
 
 The current `BacnetClientCovJournalStore` is a separate Station-owned journal
