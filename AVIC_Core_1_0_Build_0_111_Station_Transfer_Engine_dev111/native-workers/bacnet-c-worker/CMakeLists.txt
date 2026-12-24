@@ -225,7 +225,8 @@ if(BUILD_TESTING)
     COMMAND avic-bacnet-object-type-metadata-tests)
 
   add_executable(avic-bacnet-segmented-ack-tests
-    tests/test_bacnet_segmented_ack.c)
+    tests/test_bacnet_segmented_ack.c
+    src/mstp/dlmstp_cleanup_compat.c)
   target_include_directories(avic-bacnet-segmented-ack-tests PRIVATE
     ${bacnet_stack_SOURCE_DIR}/src)
   target_link_libraries(avic-bacnet-segmented-ack-tests PRIVATE
