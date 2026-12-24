@@ -44,6 +44,11 @@ static void test_peer_endpoint_normalizes_ip_and_mstp(void)
         2001u, endpoint, &port) == 1);
     assert(strcmp(endpoint, "mstp://3001/99") == 0);
     assert(port == 0u);
+    assert(avic_bacnet_server_peer_endpoint(
+        ip_mac, 6u, 3001u, ip_mac, 6u,
+        2001u, endpoint, &port) == 1);
+    assert(strcmp(endpoint, "bip://3001/192.0.2.10:47808") == 0);
+    assert(port == 0u);
 }
 
 static void test_configure_and_unmapped_read(void)
