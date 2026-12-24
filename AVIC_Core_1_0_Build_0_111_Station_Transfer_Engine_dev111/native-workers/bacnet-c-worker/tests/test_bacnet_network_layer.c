@@ -533,6 +533,44 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
     assert(layer.pending_count == 1u);
 }
 
+static void test_router_status_list_validation_is_atomic(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t capture;
+    BACNET_ADDRESS router;
+    BACNET_NPDU_DATA network_data;
+    uint8_t packet[16];
+    int header_length;
+
+    memset(&capture, 0, sizeof(capture));
+    memset(&router, 0, sizeof(router));
+    router.mac_len = 1u;
+    router.mac[0] = 0x08u;
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &capture) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 400u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 500u, 100u, &router) == AVIC_BACNET_NETWORK_OK);
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_ROUTER_BUSY_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = 0x01u;
+    packet[header_length + 1u] = 0x90u; /* valid DNET 400 */
+    packet[header_length + 2u] = 0xffu;
+    packet[header_length + 3u] = 0xffu; /* invalid global-broadcast DNET */
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &router, packet,
+        (uint16_t)(header_length + 4u)) ==
+        AVIC_BACNET_NETWORK_MALFORMED_NPDU);
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
+    assert(layer.routes[1].router_status == AVIC_BACNET_ROUTER_AVAILABLE);
+}
+
 static void test_router_route_lifetime_refresh_and_expiry(void)
 {
     avic_bacnet_network_layer layer;
@@ -1404,6 +1442,7 @@ int main(void)
     test_station_broadcast_sends_on_every_enabled_port();
     test_unknown_remote_network_requests_router_with_rate_limit();
     test_router_busy_available_reject_and_busy_timeout();
+    test_router_status_list_validation_is_atomic();
     test_pending_npdu_retries_router_discovery_then_expires();
     test_transit_unknown_dnet_requests_router_discovery();
     test_router_route_lifetime_refresh_and_expiry();
