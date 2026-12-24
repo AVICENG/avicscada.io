@@ -3162,8 +3162,9 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         };
         if encoded_results.is_empty()
             || encoded_results.len() > pending.events.len()
-            || encoded_results.len() != pending.item_command_ids.len()
-                && encoded_results.len() == pending.events.len()
+            || pending.item_command_ids.len() != pending.events.len()
+            || pending.host_targets.len() != pending.events.len()
+            || pending.host_priorities.len() != pending.events.len()
         {
             return abort();
         }
@@ -3233,15 +3234,6 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         }
 
         if let Some((failed_index, _reason)) = failed {
-            let failed_event = pending
-                .events
-                .get(failed_index)
-                .or_else(|| {
-                    // The failed item follows all successful events, which were
-                    // truncated above; use the original decoded WPM item to
-                    // reconstruct the failed object/property identity below.
-                    None
-                });
             let writes = pending
                 .request
                 .decoded_request
@@ -3266,7 +3258,6 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                 .get("array_index")
                 .and_then(Value::as_u64)
                 .and_then(|value| u32::try_from(value).ok());
-            let _ = failed_event;
             response.outcome = BacnetServerRpcOutcome::WritePropertyMultipleError {
                 error_class: 2,
                 error_code: 41,
