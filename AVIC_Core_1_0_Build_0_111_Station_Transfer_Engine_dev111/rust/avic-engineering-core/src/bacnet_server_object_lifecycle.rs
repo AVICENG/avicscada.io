@@ -1595,6 +1595,22 @@ mod tests {
                 BacnetServerError::UnknownObject
             ))
         );
+        // Niagara checks Object_List membership before looking up a
+        // type-specific Deletor. An absent object of a type with no built-in
+        // Deletor is still unknownObject, not objectDeletionNotPermitted.
+        assert_eq!(
+            delete_managed_object(
+                &mut model,
+                enabled(),
+                BacnetObjectId {
+                    object_type: 0,
+                    instance: 99,
+                },
+            ),
+            Err(BacnetObjectLifecycleError::Model(
+                BacnetServerError::UnknownObject
+            ))
+        );
         assert_eq!(model.object_list().len(), 1);
     }
 }
