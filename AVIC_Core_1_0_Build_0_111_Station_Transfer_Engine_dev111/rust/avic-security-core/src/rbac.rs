@@ -181,6 +181,7 @@ pub fn role_permissions(role_id: &str) -> &'static [&'static str] {
             "project.read",
             "station.read",
             "bacnet.time_sync",
+            "bacnet.cov.manage",
         ],
         "operator" => &[
             "project.read",
