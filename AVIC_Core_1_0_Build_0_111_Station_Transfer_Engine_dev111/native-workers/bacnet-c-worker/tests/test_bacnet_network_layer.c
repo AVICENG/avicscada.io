@@ -385,8 +385,7 @@ static void test_who_is_router_replies_with_known_network(void)
         &layer, 100u, &requester, who_is,
         (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
     assert(ingress_capture.sends == 1u);
-    assert(ingress_capture.destination.mac_len == 1u);
-    assert(ingress_capture.destination.mac[0] == 5u);
+    assert(ingress_capture.destination.mac_len == 0u);
     offset = bacnet_npdu_decode(ingress_capture.npdu,
         ingress_capture.npdu_length, &decoded_destination,
         &decoded_source, &decoded_data);
@@ -642,6 +641,8 @@ static void test_what_is_network_number_replies_on_ingress_port(void)
         &decoded_destination, &decoded_source, &decoded_data);
     assert(offset > 0);
     assert(decoded_data.network_message_type == NETWORK_MESSAGE_NETWORK_NUMBER_IS);
+    assert(decoded_destination.net == 0u && decoded_destination.len == 0u);
+    assert(capture.destination.mac_len == 0u);
     assert(response[offset] == 0u);
     assert(response[offset + 1u] == 100u);
     assert(response[offset + 2u] == NETWORK_NUMBER_CONFIGURED);
