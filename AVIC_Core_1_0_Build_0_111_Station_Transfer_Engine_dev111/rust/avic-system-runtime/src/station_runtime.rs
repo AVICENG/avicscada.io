@@ -7000,26 +7000,25 @@ mod bacnet_network_port_runtime_tests {
     }
 
     #[test]
-    fn one_station_network_indexes_ip_and_mstp_under_one_shared_c_worker() {
+    fn one_station_network_indexes_two_rj45_and_two_rs485_links_to_one_worker() {
         let id = "site-a/bacnet";
+        let mut second_mstp = mstp_port(id, "mstp/floor-2", 201);
+        second_mstp.mstp.as_mut().unwrap().serial_port = "/dev/ttyUSB1".into();
         let ports = vec![
-            ip_port(id, "ip/uplink", 100),
+            ip_port(id, "ip/eth0", 100),
+            ip_port(id, "ip/eth1", 101),
             mstp_port(id, "mstp/floor-1", 200),
+            second_mstp,
         ];
         let index = build_bacnet_network_port_dispatch_index([(id.into(), ports)]).unwrap();
 
-        assert_eq!(index.len(), 2);
-        assert_eq!(
-            index.get(&(id.into(), "ip/uplink".into())).unwrap().backend,
-            BacnetPortWorkerBackend::BacnetCWorker
-        );
-        assert_eq!(
-            index
-                .get(&(id.into(), "mstp/floor-1".into()))
-                .unwrap()
-                .backend,
-            BacnetPortWorkerBackend::BacnetCWorker
-        );
+        assert_eq!(index.len(), 4);
+        for port_id in ["ip/eth0", "ip/eth1", "mstp/floor-1", "mstp/floor-2"] {
+            assert_eq!(
+                index.get(&(id.into(), port_id.into())).unwrap().backend,
+                BacnetPortWorkerBackend::BacnetCWorker
+            );
+        }
         assert!(index.values().all(|entry| entry.network_id == id));
     }
 
