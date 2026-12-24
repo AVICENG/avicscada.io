@@ -82,7 +82,36 @@ pub struct WorkerNamedPipeEndpoint {
     pipe: OwnedHandle,
     config: WorkerNamedPipeConfig,
     session_guard: Mutex<WorkerSessionGuard>,
+    /// Exact BACnet RPC responses are replayed for duplicate sequence/correlation IDs.
+    app_response_cache: Mutex<BTreeMap<u64, (u64, WorkerFrameKind, Vec<u8>)>>,
     receive_lock: Mutex<()>,
+}
+
+fn build_cached_app_response(
+    header: &WorkerFrameHeader,
+    kind: WorkerFrameKind,
+    payload: &[u8],
+) -> io::Result<Vec<u8>> {
+    if !matches!(kind, WorkerFrameKind::AppResponse1 | WorkerFrameKind::AppResponse2)
+        || payload.len() > WORKER_MAX_PAYLOAD_BYTES
+    {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid cached BACnet RPC response"));
+    }
+    let mut reply = vec![0u8; WORKER_HEADER_SIZE + payload.len()];
+    reply[0..4].copy_from_slice(&WORKER_FRAME_MAGIC.to_be_bytes());
+    reply[4..6].copy_from_slice(&WORKER_PROTOCOL_MAJOR.to_be_bytes());
+    reply[6..8].copy_from_slice(&WORKER_PROTOCOL_MINOR.to_be_bytes());
+    reply[8..10].copy_from_slice(&(WORKER_HEADER_SIZE as u16).to_be_bytes());
+    reply[10..12].copy_from_slice(&(kind as u16).to_be_bytes());
+    reply[16..20].copy_from_slice(&(payload.len() as u32).to_be_bytes());
+    reply[20..20 + header.worker_id.len()].copy_from_slice(header.worker_id.as_bytes());
+    reply[84..92].copy_from_slice(&header.station_generation.to_be_bytes());
+    reply[92..100].copy_from_slice(&header.sequence.to_be_bytes());
+    reply[100..108].copy_from_slice(&header.correlation_id.to_be_bytes());
+    reply[WORKER_HEADER_SIZE..].copy_from_slice(payload);
+    validate_worker_frame(&reply)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}")))?;
+    Ok(reply)
 }
 
 impl WorkerNamedPipeEndpoint {
@@ -104,6 +133,7 @@ impl WorkerNamedPipeEndpoint {
             pipe,
             config,
             session_guard: Mutex::new(session_guard),
+            app_response_cache: Mutex::new(BTreeMap::new()),
             receive_lock: Mutex::new(()),
         })
     }
@@ -449,12 +479,22 @@ impl WorkerNamedPipeEndpoint {
             }
 
             if parsed.kind == WorkerFrameKind::AppRequest2 {
+                let mut response_cache = self.app_response_cache.lock()
+                    .map_err(|_| io::Error::other("BACnet RPC response cache poisoned"))?;
                 if acceptance.duplicate {
-                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "duplicate BACnet COV delivery RPC rejected",
-                    ));
+                    let cached = response_cache.get(&parsed.sequence)
+                        .filter(|(correlation, kind, _)| *correlation == parsed.correlation_id
+                            && *kind == WorkerFrameKind::AppResponse2)
+                        .map(|(_, _, payload)| payload.clone());
+                    let Some(payload) = cached else {
+                        write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
+                        return Err(io::Error::new(io::ErrorKind::InvalidData,
+                            "duplicate BACnet COV RPC has no cached response"));
+                    };
+                    let reply = build_cached_app_response(&parsed, WorkerFrameKind::AppResponse2, &payload)?;
+                    let mut output = PipeDeadlineIo { pipe, deadline };
+                    output.write_all(&reply)?;
+                    return Ok((actual_pid, parsed, acceptance, 1));
                 }
                 let request: crate::bacnet_server_rpc::BacnetCovDeliveryRequest =
                     serde_json::from_slice(payload).map_err(|error| {
@@ -556,18 +596,32 @@ impl WorkerNamedPipeEndpoint {
                     .map_err(|error| {
                         io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
                     })?;
+                response_cache.insert(parsed.sequence, (parsed.correlation_id, WorkerFrameKind::AppResponse2, response_payload.clone()));
+                while response_cache.len() > 4096 {
+                    if let Some(oldest) = response_cache.keys().next().copied() { response_cache.remove(&oldest); } else { break; }
+                }
+                drop(response_cache);
                 let mut output = PipeDeadlineIo { pipe, deadline };
                 output.write_all(&reply)?;
                 return Ok((actual_pid, parsed, acceptance, 1));
             }
 
+            let mut response_cache = self.app_response_cache.lock()
+                .map_err(|_| io::Error::other("BACnet RPC response cache poisoned"))?;
             if acceptance.duplicate {
-                // No durable response cache exists yet; never replay a mutating RPC.
-                write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "duplicate BACnet RPC rejected without re-execution",
-                ));
+                let cached = response_cache.get(&parsed.sequence)
+                    .filter(|(correlation, kind, _)| *correlation == parsed.correlation_id
+                        && *kind == WorkerFrameKind::AppResponse1)
+                    .map(|(_, _, payload)| payload.clone());
+                let Some(payload) = cached else {
+                    write_delivery_reply(pipe, &parsed, WorkerFrameKind::Nack, 5, deadline)?;
+                    return Err(io::Error::new(io::ErrorKind::InvalidData,
+                        "duplicate BACnet RPC has no cached response"));
+                };
+                let reply = build_cached_app_response(&parsed, WorkerFrameKind::AppResponse1, &payload)?;
+                let mut output = PipeDeadlineIo { pipe, deadline };
+                output.write_all(&reply)?;
+                return Ok((actual_pid, parsed, acceptance, 1));
             }
             let request: crate::bacnet_server_rpc::BacnetServerRpcRequest =
                 serde_json::from_slice(payload).map_err(|error| {
@@ -621,6 +675,11 @@ impl WorkerNamedPipeEndpoint {
                 .map_err(|error| {
                     io::Error::new(io::ErrorKind::InvalidData, format!("{error:?}"))
                 })?;
+            response_cache.insert(parsed.sequence, (parsed.correlation_id, WorkerFrameKind::AppResponse1, response_payload.clone()));
+            while response_cache.len() > 4096 {
+                if let Some(oldest) = response_cache.keys().next().copied() { response_cache.remove(&oldest); } else { break; }
+            }
+            drop(response_cache);
             let mut output = PipeDeadlineIo { pipe, deadline };
             output.write_all(&reply)?;
             Ok((actual_pid, parsed, acceptance, 1))
