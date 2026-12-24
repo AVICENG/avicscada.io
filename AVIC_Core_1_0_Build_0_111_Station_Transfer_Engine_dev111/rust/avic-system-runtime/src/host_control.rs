@@ -232,7 +232,8 @@ fn merge_bacnet_port_dispatches_config(
                     }
                     || mstp.max_master == 0
                     || mstp.max_master > 127
-                    || mstp.station_mac > mstp.max_master
+                    || (mstp.node_role == MstpNodeRole::Master
+                        && mstp.station_mac > mstp.max_master)
                     || mstp.max_info_frames == 0
                     || endpoints.iter().any(|endpoint| endpoint == &mstp.serial_port)
                 {
