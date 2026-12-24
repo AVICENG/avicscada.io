@@ -2806,6 +2806,11 @@ fn bacnet_worker_command_timeout(command_kind: &str, worker_payload: &Value) -> 
     // and Object_Name per Schedule. Detail pages read fixed properties plus
     // each Exception_Schedule element. Calendar pages read bounded array items.
     let read_count = match command_kind {
+        "change_device_ids" => worker_payload
+            .get("current_device_instances")
+            .and_then(Value::as_array)
+            .map(|instances| (instances.len() as u64).saturating_mul(3))
+            .unwrap_or(1),
         "discover_schedules" => worker_payload
             .get("limit")
             .and_then(Value::as_u64)
