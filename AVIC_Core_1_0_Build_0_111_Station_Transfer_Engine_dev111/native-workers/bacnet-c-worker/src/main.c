@@ -5413,7 +5413,7 @@ static json_t *do_change_device_ids(worker_t *w, json_t *payload, const char **k
         for (unsigned j = 0; j < discovery_count; ++j) {
             if (discovery_entries[j].device_instance == old_id &&
                 !discovery_entries[j].address_conflict &&
-                discovery_entries[j].source.mac_len == 6u) {
+                discovery_entries[j].source.mac_len > 0u) {
                 if (entries[i]) {
                     *kind = "change_device_ids_error";
                     return error_payload("AMBIGUOUS_SOURCE_DEVICE",
