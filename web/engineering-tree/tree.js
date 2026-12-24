@@ -3,7 +3,7 @@ import { bacnetRuntimeReadbackBaseline, bacnetRuntimeReadbackMatches } from "./b
 import { BACNET_POINT_MANAGER_COLUMNS, bacnetPointManagerColumnIds, bacnetPointManagerCanWrite, bacnetPointManagerWithPriorityArrayProbe, bacnetPointManagerRow } from "./bacnet-point-manager-model.js";
 export { bacnetPointManagerColumnIds };
 const $ = (id) => document.getElementById(id);
-const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
+const state = { accessToken: null, projectId: "", selected: null, runtimeByStation: new Map(), discoveryContexts: new Map(), bacnetPointLearnResults: new Map(), bacnetPointDiscoverResults: new Map(), bacnetPointFacetResults: new Map(), bacnetPointArrayElementResults: new Map(), bacnetPriorityArrayResults: new Map(), bacnetHistoryResults: new Map(), bacnetHistoryDiscoverResults: new Map(), bacnetHistoryArchiveResults: new Map(), bacnetScheduleResults: new Map(), bacnetScheduleDetailResults: new Map(), bacnetScheduleImportResults: new Map(), bacnetCalendarDetailResults: new Map(), bacnetCalendarImportResults: new Map(), bacnetCommandLeases: new Map(), expanded: new Set(), nodes: new Map(), searchActive: false, viewEpoch: 0, selectionEpoch: 0, activeController: null, loadingNodes: new Map() };
 const iconFor = (kind) => ({project:"▣",applications_folder:"▤",application:"▣",station:"▦",networks_folder:"⌘",network:"⌁",bacnet_network:"⌁",bacnet_device_folder:"▤",driver_instance:"⚙",device:"▣",points_folder:"◉",schedules_folder:"▦",schedule:"◷",calendar:"▦",notification_class:"♧",event_enrollment:"⚑",trend_log:"▥",virtual_points_folder:"◉",derived_points_folder:"∑",point:"●",fbd_folder:"◇",pages_folder:"▤",page:"▧",blocks_folder:"▦",block:"▧",connections_folder:"⇄",connection:"↔",discovery_inbox_folder:"⌕",discovery_observation:"◌"})[kind] || "·";
 const labelFor = (kind) => String(kind || "object").replaceAll("_"," ");
 function setStatus(message, connected = null) {
@@ -955,6 +955,58 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
       const cell=document.createElement("td");cell.dataset.column=column.id;
       cell.textContent=String(cells[column.id]??"—");cell.hidden=!visibility.get(column.id);
       if(column.id==="write_status" && bacnetPointManagerCanWrite(cells)) {
+        const context=entry.context;
+        const leaseKey=context.appId+"::"+context.stationId+"::"+point.point_id;
+        const leasePath="/api/v1/projects/"+encodeURIComponent(context.projectId)
+          +"/applications/"+encodeURIComponent(context.appId)
+          +"/stations/"+encodeURIComponent(context.stationId)
+          +"/drivers/"+encodeURIComponent(context.driverId)+"/points/leases";
+        const leaseState=state.bacnetCommandLeases.get(leaseKey);
+        const leaseButton=document.createElement("button");leaseButton.type="button";
+        leaseButton.className="secondary-button";
+        leaseButton.textContent=leaseState?"Продлить lease":"Взять управление";
+        leaseButton.title="Station-owned command lease · RBAC + audit + generation/fencing";
+        leaseButton.addEventListener("click",async event=>{
+          event.stopPropagation();
+          let priority=leaseState?.priority;
+          if(!leaseState) {
+            const priorityText=window.prompt("BACnet priority для управления (1..16)","16");
+            if(priorityText===null) return;
+            if(!/^(?:[1-9]|1[0-6])$/.test(priorityText.trim())) {
+              setStatus("BACnet priority must be an integer from 1 to 16.");return;
+            }
+            priority=Number(priorityText.trim());
+          }
+          leaseButton.disabled=true;
+          try {
+            const result=await postJson(leasePath+(leaseState?"/renew":""),leaseState
+              ?{lease_id:leaseState.lease_id,point_id:point.point_id,duration_ms:60000}
+              :{point_ids:[point.point_id],allowed_priorities:[priority],duration_ms:60000});
+            const leaseId=result.lease_id||leaseState?.lease_id;
+            if(!leaseId) throw new Error("Host did not return a Station lease id");
+            state.bacnetCommandLeases.set(leaseKey,{lease_id:leaseId,priority,expires_at_ns:result.expires_at_ns});
+            setStatus(leaseState?"BACnet command lease продлён":"BACnet command lease получен · "+String(point.name||point.point_id),true);
+            if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+          } catch(error) {
+            setStatus("BACnet lease: "+error.message);
+          } finally { leaseButton.disabled=false; }
+        });
+        cell.append(document.createTextNode(" "),leaseButton);
+        if(leaseState) {
+          const release=document.createElement("button");release.type="button";
+          release.className="secondary-button";release.textContent="Освободить";
+          release.addEventListener("click",async event=>{
+            event.stopPropagation();release.disabled=true;
+            try {
+              await postJson(leasePath+"/revoke",{lease_id:leaseState.lease_id,point_id:point.point_id});
+              state.bacnetCommandLeases.delete(leaseKey);
+              setStatus("BACnet command lease отозван · "+String(point.name||point.point_id),true);
+              if(state.selected?.node_id===managerNode.node_id) renderNodeDetails(managerNode);
+            } catch(error) { setStatus("BACnet lease revoke: "+error.message); }
+            finally { release.disabled=false; }
+          });
+          cell.append(document.createTextNode(" "),release);
+        }
         const write=document.createElement("button");write.type="button";
         write.className="secondary-button";write.textContent="Write";
         write.title="BACnet WriteProperty · selectable priority 1..16 · ACK + remote readback";
@@ -976,16 +1028,9 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
             current===null||current===undefined?"":String(current)
           );
           if(entered===null) return;
-          const priorityText=window.prompt(
-            "BACnet priority 1..16 (1 highest, 16 lowest)",
-            "16"
-          );
-          if(priorityText===null) return;
-          if(!/^(?:[1-9]|1[0-6])$/.test(priorityText.trim())) {
-            setStatus("BACnet priority must be an integer from 1 to 16.");
-            return;
-          }
-          const priority=Number(priorityText.trim());
+          const activeLease=state.bacnetCommandLeases.get(leaseKey);
+          if(!activeLease) { setStatus("Сначала нажмите «Взять управление» и получите активный Station lease."); return; }
+          const priority=activeLease.priority;
           let typed;
           if(kind==="boolean") {
             if(!["true","false"].includes(entered.trim().toLowerCase())) {
@@ -1051,16 +1096,9 @@ function addBacnetExistingPointManagerTable(managerNode,host,entry) {
         relinquish.title="BACnet WriteProperty NULL · only the Station-owned lastWriteLevel can be relinquished";
         relinquish.addEventListener("click",async event=>{
           event.stopPropagation();
-          const priorityText=window.prompt(
-            "Relinquish BACnet priority slot 1..16 (1 highest, 16 lowest)",
-            "16"
-          );
-          if(priorityText===null) return;
-          if(!/^(?:[1-9]|1[0-6])$/.test(priorityText.trim())) {
-            setStatus("BACnet priority must be an integer from 1 to 16.");
-            return;
-          }
-          const priority=Number(priorityText.trim());
+          const activeLease=state.bacnetCommandLeases.get(leaseKey);
+          if(!activeLease) { setStatus("Для Relinquish сначала получите Station lease."); return; }
+          const priority=activeLease.priority;
           relinquish.disabled=true;relinquish.textContent="Relinquishing…";
           try {
             const context=entry.context;
