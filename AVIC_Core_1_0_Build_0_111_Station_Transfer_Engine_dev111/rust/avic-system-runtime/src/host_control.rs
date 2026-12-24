@@ -330,7 +330,10 @@ fn merge_bacnet_port_dispatches_config(
                 if mstp.serial_port.trim().is_empty()
                     || mstp.serial_port.len() >= 256
                     || mstp.baud_rate == 0
-                    || mstp.station_mac > 127
+                    || match mstp.node_role {
+                        MstpNodeRole::Master => mstp.station_mac > 127,
+                        MstpNodeRole::Slave => !(128..=254).contains(&mstp.station_mac),
+                    }
                     || mstp.max_master == 0
                     || mstp.max_master > 127
                     || mstp.station_mac > mstp.max_master
