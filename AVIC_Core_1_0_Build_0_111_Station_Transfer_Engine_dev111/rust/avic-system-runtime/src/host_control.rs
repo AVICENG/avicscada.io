@@ -6578,25 +6578,49 @@ fn run_bacnet_point_worker_command(
                 .get("new_device_instances")
                 .and_then(Value::as_array);
             let changed = payload.get("changed").and_then(Value::as_array);
-            let valid = payload.as_object().is_some_and(|fields| fields.len() == 2)
-                && payload
-                    .get("all_writes_acknowledged")
-                    .and_then(Value::as_bool)
+            let all_acknowledged = payload
+                .get("all_writes_acknowledged")
+                .and_then(Value::as_bool);
+            let rows_match = current.zip(targets).zip(changed).is_some_and(
+                |((current, targets), changed)| {
+                    current.len() == targets.len()
+                        && changed.len() <= current.len()
+                        && changed.iter().enumerate().all(|(index, row)| {
+                            row.as_object().is_some_and(|fields| fields.len() == 2)
+                                && row.get("old_device_instance").and_then(Value::as_u64)
+                                    == current[index].as_u64()
+                                && row.get("new_device_instance").and_then(Value::as_u64)
+                                    == targets[index].as_u64()
+                        })
+                },
+            );
+            let complete = all_acknowledged == Some(true)
+                && payload.as_object().is_some_and(|fields| fields.len() == 2)
+                && changed.is_some_and(|rows| {
+                    current.is_some_and(|sources| rows.len() == sources.len())
+                });
+            let partial = all_acknowledged == Some(false)
+                && payload.as_object().is_some_and(|fields| {
+                    fields.keys().all(|key| {
+                        matches!(
+                            key.as_str(),
+                            "changed"
+                                | "all_writes_acknowledged"
+                                | "failed_index"
+                                | "reconciliation_required"
+                                | "failure_code"
+                                | "error_class"
+                                | "error_code"
+                                | "abort_or_reject_reason"
+                        )
+                    })
+                })
+                && payload.get("reconciliation_required").and_then(Value::as_bool)
                     == Some(true)
-                && current.zip(targets).zip(changed).is_some_and(
-                    |((current, targets), changed)| {
-                        current.len() == targets.len()
-                            && changed.len() == current.len()
-                            && changed.iter().enumerate().all(|(index, row)| {
-                                row.as_object().is_some_and(|fields| fields.len() == 2)
-                                    && row.get("old_device_instance").and_then(Value::as_u64)
-                                        == current[index].as_u64()
-                                    && row.get("new_device_instance").and_then(Value::as_u64)
-                                        == targets[index].as_u64()
-                            })
-                    },
-                );
-            if !valid {
+                && payload.get("failure_code").and_then(Value::as_str).is_some()
+                && payload.get("failed_index").and_then(Value::as_u64)
+                    == changed.map(|rows| rows.len() as u64);
+            if !rows_match || !(complete || partial) {
                 return Err("bacnet_change_device_ids_result_invalid");
             }
         }
