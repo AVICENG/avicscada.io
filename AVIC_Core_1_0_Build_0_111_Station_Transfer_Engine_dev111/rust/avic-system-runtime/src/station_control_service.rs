@@ -4846,7 +4846,8 @@ mod tests {
     fn one_shot_transport_session_key_can_be_released_and_registered_again() {
         let context = context();
         let capability_digest = [0x55; 32];
-        let runtime = StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        let mut runtime = StationRuntime::new(context.station_id.clone(), context.generation).unwrap();
+        runtime.start().unwrap();
         let service =
             StationRuntimeControlService::start(runtime, StationMonotonicClock::new()).unwrap();
         let client = service.client();
