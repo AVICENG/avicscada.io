@@ -125,6 +125,70 @@ pub struct ResolvedPointManifest {
     pub serial_config: Option<Value>,
 }
 
+fn merge_signed_serial_config(
+    worker_config: &mut serde_json::Map<String, Value>,
+    serial: &Value,
+) -> Result<String, &'static str> {
+    let serial = serial
+        .as_object()
+        .ok_or("driver_instance_serial_config_invalid")?;
+    let endpoint = serial
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty() && value.len() <= 255)
+        .ok_or("driver_instance_serial_endpoint_missing")?;
+
+    // The immutable signed manifest is authoritative. A worker's pre-filled
+    // values may only agree with it; unsigned config can never override a port.
+    for (worker_key, signed_key) in [
+        ("serial_port", "endpoint"),
+        ("baud_rate", "baud_rate"),
+        ("parity", "parity"),
+        ("data_bits", "data_bits"),
+        ("stop_bits", "stop_bits"),
+        ("rts_mode", "rts_mode"),
+        ("timeout", "timeout"),
+    ] {
+        let signed_value = serial
+            .get(signed_key)
+            .ok_or("driver_instance_serial_config_invalid")?;
+        if worker_config
+            .get(worker_key)
+            .is_some_and(|existing| existing != signed_value)
+        {
+            return Err("driver_instance_serial_config_mismatch");
+        }
+        worker_config.insert(worker_key.to_owned(), signed_value.clone());
+    }
+
+    if !serial
+        .get("baud_rate")
+        .and_then(Value::as_u64)
+        .is_some_and(|value| value > 0)
+        || !matches!(serial.get("data_bits").and_then(Value::as_u64), Some(7 | 8))
+        || !matches!(serial.get("stop_bits").and_then(Value::as_u64), Some(1 | 2))
+        || !matches!(
+            serial.get("parity").and_then(Value::as_str),
+            Some("N" | "E" | "O")
+        )
+        || !serial
+            .get("timeout")
+            .and_then(Value::as_f64)
+            .is_some_and(|value| value.is_finite() && value > 0.0)
+    {
+        return Err("driver_instance_serial_config_invalid");
+    }
+    let rts_mode = serial
+        .get("rts_mode")
+        .and_then(Value::as_str)
+        .ok_or("driver_instance_serial_config_invalid")?;
+    if !matches!(rts_mode, "none" | "rts" | "rtscts" | "xonxoff") {
+        return Err("driver_instance_serial_config_invalid");
+    }
+
+    Ok(endpoint.to_owned())
+}
+
 fn merge_signed_mstp_config(
     worker_config: &mut serde_json::Map<String, Value>,
     serial: &Value,
@@ -1464,6 +1528,7 @@ pub fn provision_driver_instance_transaction(
         point_bindings: resolved.point_bindings,
         point_ids: resolved.point_ids.clone(),
         fbd_input_bindings: resolved.fbd_input_bindings,
+        bacnet_port_dispatches: resolved.bacnet_port_dispatches,
         serial_config: resolved.serial_config,
     };
     if table
@@ -13338,7 +13403,7 @@ pub(crate) mod provisioning_fault_injection_tests {
         assert_eq!(endpoint, "/dev/ttyUSB0");
         assert_eq!(worker["serial_port"], "/dev/ttyUSB0");
         assert_eq!(worker["baud_rate"], 9600);
-        assert_eq!(worker["parity"], "E");
+        assert_eq!(worker["parity"], "N");
     }
 
     #[test]
