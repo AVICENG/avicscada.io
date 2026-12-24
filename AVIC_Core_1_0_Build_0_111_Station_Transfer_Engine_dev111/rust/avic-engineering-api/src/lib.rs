@@ -7786,7 +7786,7 @@ mod tests {
                                 },
                             ],
                             interlocks: vec![],
-                            bacnet_schedules: vec![]
+                            bacnet_schedules: vec![],
                             bacnet_calendars: vec![],
                             bacnet_notification_classes: vec![],
                             bacnet_event_enrollments: vec![],
@@ -9706,6 +9706,7 @@ mod tests {
                                 quality_semantics: QualitySemantics::NotProvidedBySource,
                                 bacnet_proxy: None,
                             }],
+                            interlocks: vec![],
                             bacnet_schedules: vec![],
                             bacnet_calendars: vec![],
                             bacnet_notification_classes: vec![],
