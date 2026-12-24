@@ -1374,6 +1374,148 @@ mod tests {
     }
 
     #[test]
+    fn confirmed_stop_clears_endpoint_and_allows_new_runtime_epoch() {
+        let mut table = HostInstanceTable::new();
+        let descriptor = descriptor(7, "127.0.0.1");
+        table
+            .insert_prepared(prepared(7), descriptor_digest(&descriptor).unwrap())
+            .unwrap();
+        let point_bindings = serde_json::json!([{
+            "unit_id": 1,
+            "function": 3,
+            "address": 100,
+            "point_id": "ahu.supply_temp"
+        }]);
+        let manifest_sha256 = "c".repeat(64);
+        table
+            .attach_manifest_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                ProvisionedManifestState {
+                    verified_identity: crate::host_control::VerifiedStationArtifactIdentity {
+                        installation_id: "install-a".into(),
+                        project_id: "project-a".into(),
+                        station_id: "station-a".into(),
+                        driver_instance_id: "instance-a".into(),
+                        artifact_id: "station-artifact-7".into(),
+                        generation: 7,
+                    },
+                    manifest_id: "station-artifact-7".into(),
+                    manifest_sha256: manifest_sha256.clone(),
+                    source_id: "source-a".into(),
+                    point_bindings: point_bindings.clone(),
+                    point_ids: vec!["ahu.supply_temp".into()],
+                    fbd_input_bindings: Vec::new(),
+                    serial_config: None,
+                },
+            )
+            .unwrap();
+        table
+            .attach_data_plane_provisioning_for_manifest(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                &manifest_sha256,
+                test_data_plane_descriptor("worker-7", 7, 1, "session-first"),
+                point_bindings.clone(),
+            )
+            .unwrap();
+        table
+            .attach_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                test_active_runtime_session("worker-7", 7, "session-first"),
+            )
+            .unwrap();
+        table
+            .transition(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                HostInstanceState::Active,
+            )
+            .unwrap();
+
+        table
+            .clear_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+        table
+            .clear_data_plane_provisioning(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                true,
+                true,
+            )
+            .unwrap();
+        table
+            .transition(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                HostInstanceState::Stopped,
+            )
+            .unwrap();
+        assert!(!table.data_plane_provisioned("install-a", "project-a", "station-a", "instance-a"));
+        assert!(!table.endpoint_descriptor_attached("install-a", "project-a", "station-a", "instance-a"));
+
+        table
+            .attach_data_plane_provisioning_for_manifest(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                &manifest_sha256,
+                test_data_plane_descriptor("worker-7", 7, 2, "session-second"),
+                point_bindings,
+            )
+            .unwrap();
+        let mut next_session =
+            test_active_runtime_session("worker-7", 7, "session-second");
+        next_session.runtime_generation = 2;
+        next_session.epoch = 2;
+        next_session.data_plane_descriptor =
+            test_data_plane_descriptor("worker-7", 7, 2, "session-second");
+        table
+            .attach_active_runtime_session(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                next_session,
+            )
+            .unwrap();
+        table
+            .transition(
+                "install-a",
+                "project-a",
+                "station-a",
+                "instance-a",
+                HostInstanceState::Active,
+            )
+            .unwrap();
+        assert_eq!(
+            table.get("install-a", "project-a", "station-a", "instance-a").unwrap().state,
+            HostInstanceState::Active
+        );
+    }
+
+    #[test]
     fn host_table_refuses_to_seal_when_any_registered_worker_is_unprovisioned() {
         let mut table = HostInstanceTable::new();
         let descriptor = descriptor(7, "127.0.0.1");
