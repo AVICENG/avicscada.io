@@ -402,6 +402,7 @@ static avic_bacnet_network_result reply_who_is_router(
         AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES];
     size_t advertised_count = 0u;
     uint8_t response[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
+    BACNET_ADDRESS broadcast;
     BACNET_NPDU_DATA response_data;
     int header_length;
 
@@ -452,7 +453,8 @@ static avic_bacnet_network_result reply_who_is_router(
     }
     avic_bacnet_network_layer_port *ingress = find_port(layer, ingress_network);
     if (ingress == NULL) return AVIC_BACNET_NETWORK_NO_ROUTE;
-    return ingress->send(ingress->context, link_source, response,
+    memset(&broadcast, 0, sizeof(broadcast));
+    return ingress->send(ingress->context, &broadcast, response,
         (uint16_t)((size_t)header_length + advertised_count * 2u))
         ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
 }
