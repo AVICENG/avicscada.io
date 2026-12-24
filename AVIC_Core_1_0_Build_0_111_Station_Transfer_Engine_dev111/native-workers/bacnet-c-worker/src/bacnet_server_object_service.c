@@ -22,16 +22,29 @@ void avic_bacnet_server_object_service_set_publisher(
 }
 
 static int object_source_endpoint(
-    const BACNET_ADDRESS *source, char address[16], uint16_t *port)
+    const BACNET_ADDRESS *source, char address[97], uint16_t *port)
 {
-    if (!source || !address || !port || source->mac_len != 6u)
+    if (!source || !address || !port)
         return 0;
-    if (snprintf(address, 16, "%u.%u.%u.%u",
-            (unsigned)source->mac[0], (unsigned)source->mac[1],
-            (unsigned)source->mac[2], (unsigned)source->mac[3]) <= 0)
-        return 0;
-    *port = (uint16_t)(((uint16_t)source->mac[4] << 8) | source->mac[5]);
-    return *port != 0;
+    if (source->mac_len == 6u) {
+        if (snprintf(address, 97, "%u.%u.%u.%u",
+                (unsigned)source->mac[0], (unsigned)source->mac[1],
+                (unsigned)source->mac[2], (unsigned)source->mac[3]) <= 0)
+            return 0;
+        *port = (uint16_t)(((uint16_t)source->mac[4] << 8) | source->mac[5]);
+        return *port != 0;
+    }
+    if (source->mac_len == 1u && source->mac[0] <= 127u) {
+        uint16_t network = avic_bacnet_worker_active_receive_network();
+        if (network == 0u || network == 0xffffu)
+            return 0;
+        if (snprintf(address, 97, "mstp://%u/%u",
+                (unsigned)network, (unsigned)source->mac[0]) <= 0)
+            return 0;
+        *port = 0u; /* MS/TP peer identity has no UDP port. */
+        return 1;
+    }
+    return 0;
 }
 
 static int object_send_response(
@@ -107,7 +120,7 @@ static void handler_delete_object_rust(
     BACNET_ADDRESS *source,
     BACNET_CONFIRMED_SERVICE_DATA *service_data)
 {
-    char source_ip[16];
+    char source_ip[97];
     uint16_t source_port = 0;
     BACNET_DELETE_OBJECT_DATA decoded = { 0 };
     uint8_t response_apdu[64];
