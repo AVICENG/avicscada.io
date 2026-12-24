@@ -54,15 +54,16 @@ BACnetManagerId намеренно не получает отдельный MS/T
 
 ## Текущий integration gap (обновлено по HEAD PR #285)
 
-Port contract уже включён в canonical `station_model::DriverInstance.bacnet_ports`; `Device.port_id` и `DiscoveryObservation.port_id` сохраняют транспортную provenance. Валидация проверяет принадлежность портов одному Network, уникальность `port_id`/network number/serial path и существование ссылки на порт. В PR #285 дополнительно введено обязательное указание `port_id` для каждого Device и discovery observation, если у BACnet driver настроен хотя бы один порт; legacy-документы без port set сохраняют прежнюю совместимость.
+Canonical Station model хранит `DriverInstance.bacnet_ports`; Device и DiscoveryObservation сохраняют `port_id`. Валидация требует точную привязку к порту, если port set задан. В HTML Engineering Tree добавлены узлы `BacnetNetwork → Ports → BacnetPort`; каждый узел публикует `bacnet_port_id`, transport и enabled state. Device Manager / Point Manager остаются общими для сети. Добавлен regression test дерева для BACnet/IP port.
 
-Это закрывает конфигурационную идентичность портов, но **не доказывает runtime dispatch**. У DriverInstance остаётся legacy `TransportBinding` для обратной совместимости; необходимо подтвердить, что Host/Supervisor выбирает C backend по конкретному `port_id`, а не только по этому общему transport binding. Не найдено достаточного evidence, что HTML tree уже отображает Ports как дочерние элементы BacnetNetwork и что device discovery/write/poll/COV сохраняют port provenance на всём пути.
+**Ключевой runtime-разрыв подтверждён по Host-коду:** `host_control.rs` при старте разрешает один `DriverProtocol` из `expected_identity.driver_id` (`bacnet-ip` или `bacnet-mstp`) и запускает один worker по этому профилю. В staged-start участке нет чтения `DriverInstance.bacnet_ports`, выбора backend по `port_id` или передачи port identity в Supervisor admission. Значит multi-port Station пока не запускает набор link ports как один Niagara BacnetNetwork. Не маскировать это созданием второго BACnet driver: это вернёт запрещённую дублирующую manager/device line.
 
 Следующий обязательный кодовый переход:
-1. Провести `port_id` через API → Host → Supervisor lease/generation → выбранный C transport worker; не принимать transport/port identity от недоверенного Worker.
-2. Привязать ingress, discovery, poll, write/readback и COV response к тому же `port_id`; отклонять неизвестный/отключённый порт.
-3. Обновить Engineering API, canonical tree API и HTML5 tree так, чтобы Ports были дочерними элементами BacnetNetwork, а Device/Point managers оставались общими.
-4. Закрыть MS/TP C worker lifecycle: RS-485 HAL, exclusive serial lease, RX→FSM→TX, BACnet datalink/APDU, authenticated Data Plane, simulator и hardware acceptance.
-5. Отдельно реализовать Router Table / DNET forwarding / pending DNET queue, а затем BBMD BDT и Foreign Device Table; не считать port model реализацией BACnet routing или BBMD.
+1. Ввести доверенный Supervisor-owned BACnet Network runtime binding: один canonical driver/network identity, коллекция port bindings, отдельные worker leases/epochs на каждый enabled transport port.
+2. На staged start проверить signed Station model, что каждый worker связан с существующим enabled `port_id`; backend выводить из signed port transport, не из пользовательского payload или worker ответа.
+3. Провести `port_id` через ingress, discovery, poll, write/readback и COV correlation; отклонять неизвестный, disabled, stale generation/epoch или чужой port.
+4. Сохранить общие Device Manager, Point Manager, object identity и Station tree; IP/MS/TP — только link backends.
+5. Реализовать BACnet Router Table / DNET forwarding / pending DNET queue, затем BBMD BDT и Foreign Device Table. Наличие BDT/FDT manager node не означает реализацию сетевых сервисов.
+6. MS/TP остаётся NOT_OPERATIONAL и fail-closed до RS-485 HAL, exclusive serial lease, RX→FSM→TX, BACnet datalink/APDU integration, simulator и hardware acceptance.
 
-До выполнения этих пунктов multi-port модель считается **configuration-modelled, runtime-not-closed**. MS/TP port должен оставаться NOT_OPERATIONAL и fail-closed, пока реальный транспорт и Supervisor admission не подтверждены.
+Статус: **Station model + Tree projection implemented; Supervisor multi-port dispatch NOT IMPLEMENTED; Router/BBMD NOT IMPLEMENTED; MS/TP runtime NOT_OPERATIONAL.** CI для последнего HEAD ещё выполняется/ожидает запуска и не является доказательством зелёной сборки.
