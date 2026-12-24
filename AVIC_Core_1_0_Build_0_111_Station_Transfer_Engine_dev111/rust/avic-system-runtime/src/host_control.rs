@@ -5835,6 +5835,36 @@ fn bacnet_cov_status_request_matches(result: &Value, request_id: u8) -> bool {
     result.get("request_id").and_then(Value::as_u64) == Some(u64::from(request_id))
 }
 
+fn bacnet_cov_command_payload(
+    command: &crate::bacnet_client_cov::CovCommand,
+) -> Value {
+    let operation = match command.operation {
+        crate::bacnet_client_cov::CovOperation::Subscribe => "subscribe",
+        crate::bacnet_client_cov::CovOperation::Renew => "renew",
+        crate::bacnet_client_cov::CovOperation::Unsubscribe => "unsubscribe",
+    };
+    let mut payload = serde_json::json!({
+        "request_id": command.request_id,
+        "operation": operation,
+        "device_instance": command.key.device_instance,
+        "object_type": command.key.object_type,
+        "object_instance": command.key.object_instance,
+        "process_identifier": command.key.process_identifier,
+        "confirmed": command.confirmed,
+        "lifetime_seconds": command.lifetime_seconds
+    });
+    if let Some(increment) = command.cov_increment {
+        payload["cov_increment"] = Value::from(f64::from(increment.value()));
+    }
+    if let Some(property_id) = command.key.property_identifier {
+        payload["property_id"] = Value::from(property_id);
+    }
+    if let Some(array_index) = command.key.array_index {
+        payload["array_index"] = Value::from(array_index);
+    }
+    payload
+}
+
 fn bacnet_cov_command_matches_session(
     command: &crate::bacnet_client_cov::CovCommand,
     driver_instance_id: &str,
@@ -5943,25 +5973,7 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
             crate::bacnet_client_cov::CovOperation::Renew => "renew",
             crate::bacnet_client_cov::CovOperation::Unsubscribe => "unsubscribe",
         };
-        let mut payload = serde_json::json!({
-            "request_id": command.request_id,
-            "operation": operation,
-            "device_instance": command.key.device_instance,
-            "object_type": command.key.object_type,
-            "object_instance": command.key.object_instance,
-            "process_identifier": command.key.process_identifier,
-            "confirmed": command.confirmed,
-            "lifetime_seconds": command.lifetime_seconds
-        });
-        if let Some(increment) = command.cov_increment {
-            payload["cov_increment"] = Value::from(f64::from(increment.value()));
-        }
-        if let Some(property_id) = command.key.property_identifier {
-            payload["property_id"] = Value::from(property_id);
-        }
-        if let Some(array_index) = command.key.array_index {
-            payload["array_index"] = Value::from(array_index);
-        }
+        let payload = bacnet_cov_command_payload(&command);
         match run_bacnet_point_worker_command(
             supervisor, table, &installation_id, &project_id, &station_id,
             &driver_instance_id, "cov_subscription", "cov_subscription_pending",
@@ -15604,3 +15616,35 @@ mod bacnet_cov_host_control_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod bacnet_cov_command_payload_tests {
+    use super::*;
+
+    #[test]
+    fn configured_increment_is_forwarded_as_bacnet_real_and_default_is_omitted() {
+        let key = crate::bacnet_client_cov::CovKey {
+            driver_instance_id: "driver-1".to_owned(),
+            device_instance: 123,
+            object_type: 0,
+            object_instance: 9,
+            process_identifier: 1,
+            property_identifier: Some(85),
+            array_index: None,
+        };
+        let mut registry = crate::bacnet_client_cov::CovRegistry::default();
+        let increment = crate::bacnet_client_cov::CovIncrement::new(0.25).unwrap();
+        let configured = registry.subscribe_with_increment(
+            key.clone(), true, 300, Some(increment), 0, 7, 3,
+        ).unwrap();
+        let payload = bacnet_cov_command_payload(&configured);
+        assert_eq!(payload["cov_increment"].as_f64(), Some(0.25));
+        assert_eq!(payload["property_id"].as_u64(), Some(85));
+
+        let mut default_registry = crate::bacnet_client_cov::CovRegistry::default();
+        let default_command = default_registry.subscribe(key, true, 300, 0, 7, 3).unwrap();
+        let default_payload = bacnet_cov_command_payload(&default_command);
+        assert!(default_payload.get("cov_increment").is_none());
+    }
+}
+
