@@ -6,7 +6,6 @@
 //! connection is additionally bound to the Supervisor-pinned PID and the
 //! impersonated client TokenUser SID. This endpoint carries telemetry only.
 
-#![cfg(windows)]
 
 use crate::driver_admission::DriverAdmissionApproval;
 use crate::host_control::{DataPlaneEndpointLease, DataPlaneEndpointManager};
