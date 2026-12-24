@@ -2498,6 +2498,15 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
                     Ok(snapshot) => snapshot,
                     Err(_) => return response(BacnetServerRpcOutcome::Abort { reason: 0 }),
                 };
+                // Match AtomicWriteFile's Station fence: never serve bytes from
+                // a stale descriptor/FileStore snapshot after redeployment.
+                if !bacnet_file_snapshot_matches_station(
+                    &snapshot,
+                    runtime.station_id(),
+                    runtime.generation(),
+                ) {
+                    return response(BacnetServerRpcOutcome::Abort { reason: 0 });
+                }
                 if let Some(handler) = self.device_handler.as_mut() {
                     if note_backup_file_communication(handler, request, &principal).is_err() {
                         return response(BacnetServerRpcOutcome::Abort { reason: 0 });
@@ -3879,6 +3888,19 @@ fn map_file_write_error(error: BacnetFileTransferError) -> BacnetServerRpcOutcom
     }
 }
 
+/// File snapshots are Station-generation scoped. A descriptor retained by an
+/// old dispatcher must never expose bytes after the Station has been redeployed.
+fn bacnet_file_snapshot_matches_station(
+    snapshot: &BacnetFileContentSnapshot,
+    station_id: &str,
+    generation: u64,
+) -> bool {
+    !station_id.trim().is_empty()
+        && generation > 0
+        && snapshot.binding.station_id == station_id
+        && snapshot.binding.generation == generation
+}
+
 fn map_file_read_error(error: BacnetFileTransferError) -> BacnetServerRpcOutcome {
     match error {
         BacnetFileTransferError::UnknownFile => BacnetServerRpcOutcome::Error {
@@ -4442,6 +4464,24 @@ mod tests {
                 ..
             }) if file_record_data.len() == 2
         ));
+    }
+
+    #[test]
+    fn atomic_read_file_rejects_snapshot_from_previous_station_generation() {
+        let snapshot = BacnetFileContentSnapshot {
+            binding: avic_engineering_core::bacnet_server_contract::BacnetServerFileBinding {
+                station_id: "station-a".to_owned(),
+                file_id: "backup.station".to_owned(),
+                generation: 12,
+            },
+            content_revision: 4,
+            stream_data: Some(b"old-generation".to_vec()),
+            records: None,
+        };
+        assert!(bacnet_file_snapshot_matches_station(&snapshot, "station-a", 12));
+        assert!(!bacnet_file_snapshot_matches_station(&snapshot, "station-a", 13));
+        assert!(!bacnet_file_snapshot_matches_station(&snapshot, "station-b", 12));
+        assert!(!bacnet_file_snapshot_matches_station(&snapshot, "station-a", 0));
     }
 
     #[test]
