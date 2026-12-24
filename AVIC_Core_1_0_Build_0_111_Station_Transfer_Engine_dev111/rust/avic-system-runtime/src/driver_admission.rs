@@ -838,7 +838,7 @@ impl StationBackedDriverAdmissionAuthority {
 impl crate::host_control::DriverAdmissionAuthority for StationBackedDriverAdmissionAuthority {
     fn approve(
         &self, prepared: &crate::worker_registry::PreparedWorkerInstance, protocol: &DriverProtocol,
-    ) -> Result<crate::host_control::DriverAdmissionApproval, &'static str> {
+    ) -> Result<DriverAdmissionApproval, &'static str> {
         self.worker.approve(prepared, protocol)
     }
     fn point_command_admission(
@@ -864,7 +864,7 @@ mod station_backed_admission_tests {
             &self,
             prepared: &crate::worker_registry::PreparedWorkerInstance,
             protocol: &DriverProtocol,
-        ) -> Result<crate::host_control::DriverAdmissionApproval, &'static str> {
+        ) -> Result<DriverAdmissionApproval, &'static str> {
             DriverAdmissionGate::evaluate(
                 prepared.spec.id.clone(),
                 protocol.clone(),
