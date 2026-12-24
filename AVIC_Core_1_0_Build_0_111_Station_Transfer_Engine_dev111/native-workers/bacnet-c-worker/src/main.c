@@ -5688,6 +5688,8 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
         return error_payload("INVALID_COV_ARRAY_INDEX",
             "array_index requires property_id and an unsigned value");
     }
+    /* COV Increment is SubscribeCOVProperty-only. Keep omission distinct
+     * from REAL 0.0 so the remote object retains its configured default. */
     if (cov_increment_json &&
         (!property_json || is_unsubscribe ||
          !(json_is_real(cov_increment_json) || json_is_integer(cov_increment_json)) ||
