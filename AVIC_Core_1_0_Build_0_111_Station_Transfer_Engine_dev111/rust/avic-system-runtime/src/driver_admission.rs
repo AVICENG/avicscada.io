@@ -880,9 +880,8 @@ mod station_backed_admission_tests {
     #[test]
     fn station_snapshot_failure_is_audited_and_denied() {
         let path = std::env::temp_dir().join(format!(
-            "avic-bacnet-admission-audit-{}-{}.wal",
-            std::process::id(),
-            std::thread::current().name().unwrap_or("test")
+            "avic-bacnet-admission-audit-{}.wal",
+            std::process::id()
         ));
         let _ = std::fs::remove_file(&path);
         let audit = Arc::new(AuditChain::open(&path).unwrap());
