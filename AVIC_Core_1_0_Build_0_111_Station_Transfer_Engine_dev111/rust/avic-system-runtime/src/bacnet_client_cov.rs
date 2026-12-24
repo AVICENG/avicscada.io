@@ -961,13 +961,21 @@ mod tests {
     #[test]
     fn subscribe_ack_and_renewal() {
         let mut r = CovRegistry::default();
-        let c = r.subscribe(key(), true, 600, 1_000, 7, 3).unwrap();
+        let mut property_key = key();
+        property_key.property_identifier = Some(85);
+        let increment = CovIncrement::new(0.25).unwrap();
+        let c = r.subscribe_with_increment(
+            property_key.clone(), true, 600, Some(increment), 1_000, 7, 3,
+        ).unwrap();
         r.acknowledge("driver-1", c.request_id, 2_000, 7, 3).unwrap();
-        let s = r.snapshot(&key()).unwrap();
+        let s = r.snapshot(&property_key).unwrap();
         assert_eq!(s.expires_at_ms, Some(602_000));
         assert_eq!(s.renew_at_ms, Some(482_000));
+        assert_eq!(s.cov_increment, Some(increment));
         assert!(r.tick("driver-1", 481_999, 7, 3).is_empty());
-        assert_eq!(r.tick("driver-1", 482_000, 7, 3)[0].operation, CovOperation::Renew);
+        let renew = r.tick("driver-1", 482_000, 7, 3).remove(0);
+        assert_eq!(renew.operation, CovOperation::Renew);
+        assert_eq!(renew.cov_increment, Some(increment));
     }
     #[test]
     fn unsubscribe_waits_for_ack() {
