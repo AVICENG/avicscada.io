@@ -6068,7 +6068,6 @@ async fn grant_bacnet_command_lease(
         || request.point_ids.iter().any(|id| validate_id(id).is_err())
         || request.allowed_priorities.is_empty()
         || request.allowed_priorities.len() > 16
-        || request.allowed_priorities.len() > 16
         || request
             .allowed_priorities
             .iter()
