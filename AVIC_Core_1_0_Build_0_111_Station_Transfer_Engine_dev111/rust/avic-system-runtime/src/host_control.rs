@@ -10710,6 +10710,7 @@ impl HostControlRequest {
                                 }
                                 Err(error) => {
                                     let station_failure = deps.runtime_client.fail_bacnet_client_cov(
+                                        &driver_instance_id,
                                         station_request.request_id,
                                         error,
                                         binding.epoch,
