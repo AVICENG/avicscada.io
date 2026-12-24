@@ -563,6 +563,9 @@ static void test_router_busy_available_reject_and_busy_timeout(void)
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &router, packet,
         (uint16_t)(header_length + 2)) == AVIC_BACNET_NETWORK_OK);
+    /* Queue just before Busy expires so pending-NPDU expiry cannot mask a
+     * missing flush on the 30-second Router-Busy transition. */
+    avic_bacnet_network_layer_set_time(&layer, 30000u);
     assert(avic_bacnet_network_layer_send(
         &layer, &destination, &send_data, apdu, sizeof(apdu)) > 0);
     assert(layer.pending_count == 1u);
