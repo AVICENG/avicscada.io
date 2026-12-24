@@ -92,8 +92,12 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
-add_library(avic_bacnet_network_ports STATIC src/bacnet_network_ports.c)
-target_include_directories(avic_bacnet_network_ports PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_library(avic_bacnet_network_ports STATIC
+  src/bacnet_network_ports.c
+  src/bacnet_network_layer.c)
+target_include_directories(avic_bacnet_network_ports PUBLIC
+  ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(avic_bacnet_network_ports PUBLIC bacnet-stack)
 
 add_library(avic_bacnet_mstp_config STATIC src/mstp/mstp_config.c)
 target_include_directories(avic_bacnet_mstp_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/mstp)
@@ -157,6 +161,18 @@ if(BUILD_TESTING)
     tests/test_bacnet_network_ports.c)
   target_link_libraries(avic-bacnet-network-ports-tests PRIVATE
     avic_bacnet_network_ports)
+  add_executable(avic-bacnet-network-layer-tests
+    tests/test_bacnet_network_layer.c)
+  target_link_libraries(avic-bacnet-network-layer-tests PRIVATE
+    avic_bacnet_network_ports)
+  if(MSVC)
+    target_compile_options(avic-bacnet-network-layer-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-network-layer-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-network-layer
+    COMMAND avic-bacnet-network-layer-tests)
   if(MSVC)
     target_compile_options(avic-bacnet-network-ports-tests PRIVATE /W4 /WX)
   else()
