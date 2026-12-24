@@ -7,13 +7,14 @@
 
 /* BACnet Status_Flags: In_Alarm=bit 0, Fault=bit 1,
  * Overridden=bit 2, Out_Of_Service=bit 3.
- * Alarm and override describe operating state, not value validity. A reported
- * Fault makes the sample BAD; Out_Of_Service without Fault makes it UNCERTAIN.
- * Fault has precedence when both bits are set. */
+ * In_Alarm is alarm state, not source quality. Fault makes the sample BAD;
+ * Overridden or Out_Of_Service makes it UNCERTAIN unless Fault is also set.
+ * Fault has precedence when multiple status bits are set. */
 static const char *point_quality_from_status_flags(uint32_t status_flags)
 {
     if ((status_flags & (UINT32_C(1) << 1)) != 0u) return "BAD";
-    if ((status_flags & (UINT32_C(1) << 3)) != 0u) return "UNCERTAIN";
+    if ((status_flags & ((UINT32_C(1) << 2) | (UINT32_C(1) << 3))) != 0u)
+        return "UNCERTAIN";
     return "GOOD";
 }
 
