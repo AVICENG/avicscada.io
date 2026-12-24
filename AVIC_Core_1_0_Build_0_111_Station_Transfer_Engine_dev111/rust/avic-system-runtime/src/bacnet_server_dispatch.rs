@@ -2840,16 +2840,22 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
         authority: Option<&CommandAuthorityStore>,
         now_ns: u64,
     ) -> BacnetServerRpcDispatch {
+        let abort = || BacnetServerRpcResponse {
+            schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
+            rpc_id: request.rpc_id.clone(),
+            invoke_id: request.invoke_id,
+            service: request.service,
+            station_generation: request.station_generation,
+            worker_epoch: request.worker_epoch,
+            outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
+        };
+        if request.service == BacnetServerRpcService::WritePropertyMultiple {
+            // WPM has no batch Host Control transaction yet. Never let it fall
+            // through to the synchronous model-only dispatcher: that path
+            // cannot prove controller readback for every linked ProxyExt.
+            return BacnetServerRpcDispatch::Complete(abort());
+        }
         if request.service == BacnetServerRpcService::WriteProperty {
-            let abort = || BacnetServerRpcResponse {
-                schema_version: BACNET_SERVER_RPC_SCHEMA_VERSION,
-                rpc_id: request.rpc_id.clone(),
-                invoke_id: request.invoke_id,
-                service: request.service,
-                station_generation: request.station_generation,
-                worker_epoch: request.worker_epoch,
-                outcome: BacnetServerRpcOutcome::Abort { reason: 0 },
-            };
             let Some(authority) = authority else {
                 return BacnetServerRpcDispatch::Complete(abort());
             };
