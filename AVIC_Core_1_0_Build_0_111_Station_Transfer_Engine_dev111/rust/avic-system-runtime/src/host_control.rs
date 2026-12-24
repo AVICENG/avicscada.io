@@ -2246,6 +2246,16 @@ pub enum HostControlOperation {
         session_token: String,
         probe: Value,
     },
+    /// Niagara Device Manager Change Device ID batch, requiring an authenticated
+    /// Station operator and an explicit audit record.
+    ChangeBacnetDeviceIds {
+        installation_id: String,
+        project_id: String,
+        station_id: String,
+        driver_instance_id: String,
+        session_token: String,
+        probe: Value,
+    },
     LearnBacnetPoints {
         installation_id: String,
         project_id: String,
@@ -2561,6 +2571,48 @@ fn validate_bacnet_time_sync_probe(probe: &Value) -> Result<(), HostControlError
         )
     {
         return Err(HostControlError::InvalidPayload);
+    }
+    Ok(())
+}
+
+fn validate_bacnet_change_device_ids_probe(probe: &Value) -> Result<(), HostControlError> {
+    let object = probe.as_object().ok_or(HostControlError::InvalidPayload)?;
+    if object.len() != 3
+        || object.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "current_device_instances" | "new_device_instances" | "timeout_ms"
+            )
+        })
+        || object.get("timeout_ms").and_then(Value::as_u64) != Some(5_000)
+    {
+        return Err(HostControlError::InvalidPayload);
+    }
+    let current = object
+        .get("current_device_instances")
+        .and_then(Value::as_array)
+        .ok_or(HostControlError::InvalidPayload)?;
+    let targets = object
+        .get("new_device_instances")
+        .and_then(Value::as_array)
+        .ok_or(HostControlError::InvalidPayload)?;
+    if current.is_empty() || current.len() > 128 || current.len() != targets.len() {
+        return Err(HostControlError::InvalidPayload);
+    }
+    let mut sources = std::collections::BTreeSet::new();
+    let mut destinations = std::collections::BTreeSet::new();
+    for (source, target) in current.iter().zip(targets) {
+        let source = source
+            .as_u64()
+            .filter(|value| *value <= 4_194_302)
+            .ok_or(HostControlError::InvalidPayload)?;
+        let target = target
+            .as_u64()
+            .filter(|value| *value <= 4_194_302)
+            .ok_or(HostControlError::InvalidPayload)?;
+        if source == target || !sources.insert(source) || !destinations.insert(target) {
+            return Err(HostControlError::InvalidPayload);
+        }
     }
     Ok(())
 }
@@ -3482,6 +3534,105 @@ fn run_bacnet_time_synchronize(
         }
     }
 }
+
+fn run_bacnet_change_device_ids(
+    supervisor: &mut crate::WorkerSupervisor,
+    table: &HostInstanceTable,
+    deps: &HostControlProvisioningDeps,
+    request_id: &str,
+    installation_id: &str,
+    project_id: &str,
+    station_id: &str,
+    driver_instance_id: &str,
+    session_token: &str,
+    probe: Value,
+) -> Result<Value, &'static str> {
+    let now_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "operator_session_clock_unavailable")?
+        .as_secs();
+    let principal_id = deps
+        .operator_identity_store
+        .validate_session_read_only(session_token, now_unix)
+        .map_err(|_| "operator_session_validation_failed")?
+        .ok_or("operator_session_invalid_or_expired")?;
+    let principal = deps
+        .operator_identity_store
+        .principal_for_user(&principal_id)
+        .map_err(|_| "operator_identity_unavailable")?;
+    principal
+        .require(
+            "bacnet.change_device_id",
+            Scope::Station,
+            Some(installation_id),
+            Some(project_id),
+            Some(station_id),
+        )
+        .map_err(|_| "operator_bacnet_change_device_id_scope_denied")?;
+
+    let current = probe.get("current_device_instances").cloned().ok_or("bacnet_change_device_id_probe_invalid")?;
+    let targets = probe.get("new_device_instances").cloned().ok_or("bacnet_change_device_id_probe_invalid")?;
+    let audit_event = |phase: &str, outcome: &str| -> Result<(), &'static str> {
+        let seed = format!("{request_id}:bacnet-change-device-id:{phase}:{principal_id}");
+        let digest = Sha256::digest(seed.as_bytes());
+        let event_id = format!(
+            "bacnet-change-device-id-{}",
+            digest
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        );
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| "audit_clock_unavailable")?
+            .as_secs();
+        deps.audit_chain
+            .append(AuditEvent {
+                event_id,
+                occurred_at: format!("unix-seconds:{now}"),
+                actor_id: principal_id.clone(),
+                action: "bacnet.device.change_id".to_owned(),
+                resource_type: "bacnet_device_manager".to_owned(),
+                resource_id: driver_instance_id.to_owned(),
+                outcome: outcome.to_owned(),
+                details: serde_json::json!({
+                    "station_id": station_id,
+                    "driver_instance_id": driver_instance_id,
+                    "current_device_instances": current,
+                    "new_device_instances": targets,
+                    "phase": phase,
+                    "request_id": request_id,
+                }),
+            })
+            .map(|_| ())
+            .map_err(|_| "audit_append_failed")
+    };
+
+    audit_event("requested", "requested")?;
+    let result = run_bacnet_point_worker_command(
+        supervisor,
+        table,
+        installation_id,
+        project_id,
+        station_id,
+        driver_instance_id,
+        "change_device_ids",
+        "change_device_ids_result",
+        probe,
+        None,
+    );
+    match result {
+        Ok(value) => {
+            audit_event("completed", "sent")?;
+            Ok(value)
+        }
+        Err(error) => {
+            audit_event("failed", error)?;
+            Err(error)
+        }
+    }
+}
+
 
 fn authenticate_bacnet_lease_operator(
     deps: &HostControlProvisioningDeps,
@@ -6951,6 +7102,60 @@ impl HostControlRequest {
                 return Err(HostControlError::InvalidPayload)
             }
 
+            "change_bacnet_device_ids"
+                if version == HOST_CONTROL_MUTATION_VERSION
+                    && payload.len() == 6
+                    && [
+                        "installation_id",
+                        "project_id",
+                        "station_id",
+                        "driver_instance_id",
+                        "session_token",
+                        "probe",
+                    ]
+                    .iter()
+                    .all(|key| payload.contains_key(*key)) =>
+            {
+                let identifier = |key: &str| {
+                    payload
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| {
+                            !value.trim().is_empty()
+                                && value.len() <= 128
+                                && value.bytes().all(|byte| byte.is_ascii_graphic())
+                        })
+                        .map(str::to_owned)
+                        .ok_or(HostControlError::InvalidPayload)
+                };
+                let session_token = identifier("session_token")?;
+                if session_token.len() != 64
+                    || !session_token.bytes().all(|byte| byte.is_ascii_hexdigit())
+                {
+                    return Err(HostControlError::InvalidPayload);
+                }
+                let probe = payload
+                    .get("probe")
+                    .filter(|value| value.is_object())
+                    .cloned()
+                    .ok_or(HostControlError::InvalidPayload)?;
+                validate_bacnet_change_device_ids_probe(&probe)?;
+                HostControlOperation::ChangeBacnetDeviceIds {
+                    installation_id: identifier("installation_id")?,
+                    project_id: identifier("project_id")?,
+                    station_id: identifier("station_id")?,
+                    driver_instance_id: identifier("driver_instance_id")?,
+                    session_token,
+                    probe,
+                }
+            }
+            "change_bacnet_device_ids" if version == HOST_CONTROL_VERSION => {
+                return Err(HostControlError::UnknownOperation)
+            }
+            "change_bacnet_device_ids" if version == HOST_CONTROL_MUTATION_VERSION => {
+                return Err(HostControlError::InvalidPayload)
+            }
+
             "learn_bacnet_points"
                 if version == HOST_CONTROL_MUTATION_VERSION
                     && payload.len() == 8
@@ -9527,6 +9732,43 @@ mod tests {
                 .operation,
             HostControlOperation::TimeSynchronizeBacnetDevice { .. }
         ));
+        let change_ids = serde_json::json!({
+            "version": HOST_CONTROL_MUTATION_VERSION,
+            "request_id": "change-device-id-01",
+            "operation": "change_bacnet_device_ids",
+            "payload": {
+                "installation_id": "install-1",
+                "project_id": "project-1",
+                "station_id": "station-1",
+                "driver_instance_id": "bacnet-main",
+                "session_token": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "probe": {
+                    "current_device_instances": [10, 11],
+                    "new_device_instances": [20, 21],
+                    "timeout_ms": 5000
+                }
+            }
+        });
+        assert!(matches!(
+            HostControlRequest::parse(&serde_json::to_vec(&change_ids).unwrap())
+                .unwrap()
+                .operation,
+            HostControlOperation::ChangeBacnetDeviceIds { .. }
+        ));
+        for invalid_probe in [
+            serde_json::json!({"current_device_instances":[10],"new_device_instances":[10],"timeout_ms":5000}),
+            serde_json::json!({"current_device_instances":[10,11],"new_device_instances":[20],"timeout_ms":5000}),
+            serde_json::json!({"current_device_instances":[10,11],"new_device_instances":[20,20],"timeout_ms":5000}),
+            serde_json::json!({"current_device_instances":[10],"new_device_instances":[20],"timeout_ms":4000}),
+        ] {
+            let mut invalid = change_ids.clone();
+            invalid["payload"]["probe"] = invalid_probe;
+            assert_eq!(
+                HostControlRequest::parse(&serde_json::to_vec(&invalid).unwrap()),
+                Err(HostControlError::InvalidPayload)
+            );
+        }
+
 
         let mut missing_session = valid.clone();
         missing_session["payload"]
@@ -9901,6 +10143,24 @@ impl HostControlRequest {
                     (instance_state.as_ref(), provisioning_deps)
                 {
                     run_bacnet_time_synchronize(
+                        supervisor, table, deps, &request_id, &installation_id,
+                        &project_id, &station_id, &driver_instance_id,
+                        &session_token, probe,
+                    )
+                } else {
+                    Err("durable_instance_state_unavailable")
+                }
+            }
+            HostControlOperation::ChangeBacnetDeviceIds {
+                installation_id, project_id, station_id, driver_instance_id,
+                session_token, probe,
+            } => {
+                if version != HOST_CONTROL_MUTATION_VERSION {
+                    Err("unsupported_version")
+                } else if let (Some((table, _)), Some(deps)) =
+                    (instance_state.as_ref(), provisioning_deps)
+                {
+                    run_bacnet_change_device_ids(
                         supervisor, table, deps, &request_id, &installation_id,
                         &project_id, &station_id, &driver_instance_id,
                         &session_token, probe,
