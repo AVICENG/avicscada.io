@@ -1098,6 +1098,7 @@ impl HostInstanceTable {
                 point_ids: manifest.point_ids.clone(),
                 point_bindings: manifest.point_bindings.clone(),
                 fbd_input_bindings: manifest.fbd_input_bindings.clone(),
+                bacnet_port_dispatches: manifest.bacnet_port_dispatches.clone(),
                 serial_config: manifest.serial_config.clone(),
             };
             if set.is_none() {
