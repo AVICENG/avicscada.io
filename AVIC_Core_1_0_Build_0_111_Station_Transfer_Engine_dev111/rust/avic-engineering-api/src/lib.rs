@@ -1789,9 +1789,7 @@ fn bacnet_import_point_access(
     writable_objects: &BTreeSet<(u32, u32)>,
 ) -> PointAccess {
     if bacnet_import_candidate_is_writable(candidate)
-        && candidate.property_id == 85
-        && candidate.array_index.is_none()
-        && writable_objects.contains(&(candidate.object_type, candidate.object_instance))
+        && bacnet_import_write_type_is_verified(candidate, writable_objects)
     {
         PointAccess::ReadWrite
     } else {
@@ -8471,6 +8469,7 @@ mod tests {
         candidate.scalar = ScalarType::F32;
         candidate.object_type = 4;
         assert!(!bacnet_import_write_type_is_verified(&candidate, &writable));
+        assert_eq!(bacnet_import_point_access(&candidate, &writable), PointAccess::ReadOnly);
         candidate.niagara_type = "BBooleanWritable".into();
         candidate.scalar = ScalarType::Bool;
         candidate.object_type = 4;
