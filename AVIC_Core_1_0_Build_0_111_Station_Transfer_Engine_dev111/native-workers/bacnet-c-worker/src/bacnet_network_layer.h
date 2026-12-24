@@ -86,6 +86,16 @@ avic_bacnet_network_result avic_bacnet_network_layer_remove_route(
     avic_bacnet_network_layer *layer,
     uint16_t destination_network);
 
+/* Build a local APDU NPDU and route it through the configured Network
+ * Layer ports. A NULL/zero-MAC destination is broadcast on every enabled
+ * local network; routed destinations use the learned router table. */
+int avic_bacnet_network_layer_send(
+    avic_bacnet_network_layer *layer,
+    BACNET_ADDRESS *destination,
+    BACNET_NPDU_DATA *npdu_data,
+    const uint8_t *apdu,
+    unsigned apdu_length);
+
 /* source is the link-layer sender address returned by the ingress driver.
  * The router preserves SNET/SADR, decrements hop count, and sends through the
  * selected egress port. Local APDUs are passed intact to deliver(). */
