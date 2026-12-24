@@ -53,15 +53,14 @@ pub struct MstpPortConfig {
     pub direction_control: Rs485DirectionControl,
 }
 
-/// Native C backend selected by the BACnet link-layer choice.
+/// One native C BACnet worker shared by all link-layer ports.
 ///
-/// This is transport routing beneath one BACnet Network. It does not create
-/// another Station driver or another Device/Point manager.
+/// IP and MS/TP select a link-layer inside the same BACnet process. A port
+/// never creates a second protocol worker or a second Device/Point manager.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BacnetPortWorkerBackend {
-    BacnetIpCWorker,
-    BacnetMstpCWorker,
+    BacnetCWorker,
 }
 
 /// Resolved dispatch identity for one configured BACnet link port.
