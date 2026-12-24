@@ -203,7 +203,7 @@ test("Priority_Array is absent only on the explicit BACnet unknownProperty respo
   const point = { object_type: 2, object_instance: 7, access: "read_write", property_id: 85 };
   const absent = bacnetPointManagerWithPriorityArrayProbe(point, {
     object_type: 2, object_instance: 7, supported: false,
-    state: "absent", error_class:  propertyErrorClassForTest(),
+    state: "absent",
   });
   assert.equal(absent.priority_array_state, "absent");
   assert.equal(bacnetPointManagerRow(absent, null).write_status,
@@ -217,11 +217,6 @@ test("Priority_Array is absent only on the explicit BACnet unknownProperty respo
     assert.equal(bacnetPointManagerRow(failed, null).write_status, "readonly");
   }
 });
-
-function propertyErrorClassForTest() {
-  // The model trusts the Worker’s normalized state, not numeric enum values.
-  return "property";
-}
 
 test("unsupported BACnet object types never appear writable in the Point Manager", () => {
   const base = {
