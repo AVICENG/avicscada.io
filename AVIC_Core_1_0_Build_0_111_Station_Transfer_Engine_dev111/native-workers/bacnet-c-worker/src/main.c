@@ -1277,6 +1277,12 @@ static int configure_mstp_ports(worker_t *w, json_t *payload)
     if (count > AVIC_BACNET_WORKER_MAX_MSTP_PORTS) return 0;
     if (count == 0u) {
         if (array != NULL && !json_is_array(array)) return 0;
+        for (size_t key_index = 0u;
+             key_index < sizeof(legacy_keys) / sizeof(legacy_keys[0]);
+             ++key_index) {
+            if (json_object_get(payload, legacy_keys[key_index]) != NULL)
+                return 0;
+        }
         free(w->mstp_ports);
         w->mstp_ports = NULL;
         w->mstp_port_count = 0u;
