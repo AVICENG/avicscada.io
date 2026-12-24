@@ -26,6 +26,8 @@ pub struct BacnetFileExportMetadata {
     pub file_type: String,
     /// FileSize is the canonical Station resource byte length.
     pub file_size: u64,
+    /// Station file access policy used when no BACnet File descriptor exists yet.
+    pub read_only: bool,
     /// LastModified is Unix time in milliseconds from the Station file service.
     pub last_modified_unix_ms: Option<i64>,
 }
@@ -50,6 +52,7 @@ impl BacnetFileExportMetadata {
             file_type: resource.mime_type.clone(),
             file_size: u64::try_from(resource.content.len())
                 .map_err(|_| BacnetFileManagerError::InvalidMetadata)?,
+            read_only: resource.read_only,
             last_modified_unix_ms: None,
         };
         metadata.validate()?;
@@ -329,6 +332,7 @@ mod tests {
             file_name: name.into(),
             file_type: "application/octet-stream".into(),
             file_size: if file_id == "backup-a" { 100 } else { 200 },
+            read_only: false,
             last_modified_unix_ms: Some(1_800_000_000_000),
         }
     }
@@ -354,6 +358,7 @@ mod tests {
         assert_eq!(metadata.file_name, "backup-2025.bin");
         assert_eq!(metadata.file_type, "application/octet-stream");
         assert_eq!(metadata.file_size, 6);
+        assert!(metadata.read_only);
         assert_eq!(metadata.last_modified_unix_ms, None);
     }
 
