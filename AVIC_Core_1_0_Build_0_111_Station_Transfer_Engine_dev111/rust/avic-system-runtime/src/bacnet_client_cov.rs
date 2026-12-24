@@ -518,10 +518,23 @@ impl CovRegistry {
         if generation == 0 || epoch == 0 {
             return Err(CovError::InvalidFence);
         }
-        self.pending.retain(|_, pending| pending.key.driver_instance_id != driver_instance_id);
         let keys: Vec<CovKey> = self.subscriptions.keys()
             .filter(|key| key.driver_instance_id == driver_instance_id)
             .cloned().collect();
+        // Supervisor lifecycle notifications may be delivered more than once.
+        // A repeated notification for the already-current fence is a no-op:
+        // keep live request IDs and avoid duplicate network transactions.
+        if !keys.is_empty()
+            && keys.iter().all(|key| {
+                self.subscriptions.get(key).is_some_and(|subscription| {
+                    subscription.station_generation == generation
+                        && subscription.worker_epoch == epoch
+                })
+            })
+        {
+            return Ok(Vec::new());
+        }
+        self.pending.retain(|_, pending| pending.key.driver_instance_id != driver_instance_id);
         let mut out = Vec::with_capacity(keys.len());
         for key in keys {
             let s = self
@@ -818,6 +831,22 @@ mod tests {
         assert_eq!(replay[0].lifetime_seconds, 0);
         let _ = cancel;
     }
+    #[test]
+    fn repeated_restart_notification_for_same_worker_epoch_is_idempotent() {
+        let mut registry = CovRegistry::default();
+        let first = registry.subscribe(key(), true, 60, 0, 7, 3).unwrap();
+
+        assert!(registry.worker_restarted("driver-1", 1, 7, 3).unwrap().is_empty());
+        assert_eq!(
+            registry.snapshot(&key()).unwrap().state,
+            CovState::PendingSubscribe
+        );
+        // A duplicate lifecycle notification must not invalidate the original
+        // Station request correlation token.
+        registry.acknowledge(first.request_id, "driver-1", 2, 7, 3).unwrap();
+        assert_eq!(registry.snapshot(&key()).unwrap().state, CovState::Active);
+    }
+
     #[test]
     fn restart_resubscribes_with_new_fence_and_stale_ack_is_rejected() {
         let mut r = CovRegistry::default();
