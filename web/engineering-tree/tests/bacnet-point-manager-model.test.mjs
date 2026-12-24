@@ -251,3 +251,19 @@ test("unsupported BACnet object types never appear writable in the Point Manager
     );
   }
 });
+
+
+test("Point Manager preserves a real BACnet NULL Runtime value", () => {
+  const row = bacnetPointManagerRow({
+    point_id: "zone.override",
+    name: "Zone Override",
+    object_type: 2,
+    object_instance: 4,
+    property_id: 85,
+    access: "read_only",
+  }, { value: null, quality: "good" });
+
+  assert.equal(row.out, "—");
+  assert.equal(row.read_value, "—");
+  assert.equal(row.read_status, "good");
+});
