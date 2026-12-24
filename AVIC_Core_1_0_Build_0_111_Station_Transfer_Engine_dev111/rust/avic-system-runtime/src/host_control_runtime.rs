@@ -819,6 +819,12 @@ fn run_dispatcher_with_watchdog<F>(
     // Revision 1 is installed by ActivateBinding. Keep the next revision and
     // last renewal time per exact active session; sessions are process-ephemeral.
     let mut lease_renewals: BTreeMap<String, (u64, Instant)> = BTreeMap::new();
+    // COV TSM requests survive dispatcher cycles but never cross a Station
+    // session boundary; a fresh session replays durable desired intent instead.
+    let mut pending_cov: BTreeMap<
+        String,
+        Vec<crate::host_control::PendingBacnetClientCovStatus>,
+    > = BTreeMap::new();
 
     'dispatcher: loop {
         let mut watchdog_events = watchdog_tick(&mut supervisor);
@@ -955,6 +961,40 @@ fn run_dispatcher_with_watchdog<F>(
                     break 'dispatcher;
                 }
                 *entry = (next_revision, Instant::now());
+            }
+        }
+
+        // Station owns COV desired state and retry/renewal deadlines. The
+        // Host owner dispatches only against the exact ACTIVE session and
+        // advances TSM correlations incrementally on each 100 ms cycle.
+        if let Some(deps) = provisioning_deps.as_ref() {
+            let active_sessions = instance_table.active_runtime_sessions();
+            pending_cov.retain(|session_id, _| {
+                active_sessions.iter().any(|session| &session.session_id == session_id)
+            });
+            for session in active_sessions {
+                let pending = pending_cov.entry(session.session_id.clone()).or_default();
+                match crate::host_control::pump_bacnet_client_cov_for_session(
+                    &mut supervisor,
+                    instance_table,
+                    deps.runtime_client.as_ref(),
+                    &session,
+                    pending,
+                ) {
+                    Ok((dispatched, failed)) if dispatched > 0 || failed > 0 => {
+                        eprintln!(
+                            "AVIC BACnet client COV pump session={} dispatched={} failed={}",
+                            session.session_id, dispatched, failed
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        eprintln!(
+                            "AVIC BACnet client COV pump deferred for session {}: {error}",
+                            session.session_id
+                        );
+                    }
+                }
             }
         }
 
