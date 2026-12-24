@@ -92,6 +92,9 @@ else()
   set(JANSSON_TARGET PkgConfig::JANSSON)
 endif()
 
+add_library(avic_bacnet_network_ports STATIC src/bacnet_network_ports.c)
+target_include_directories(avic_bacnet_network_ports PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
 add_library(avic_bacnet_mstp_config STATIC src/mstp/mstp_config.c)
 target_include_directories(avic_bacnet_mstp_config PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/mstp)
 add_library(avic_bacnet_mstp_serial_hal STATIC src/mstp/mstp_serial_hal.c)
@@ -110,7 +113,8 @@ target_link_libraries(avic-bacnet-c-worker PRIVATE
   ${JANSSON_TARGET}
   avic_worker_data_v1
   avic_worker_retry
-  avic_bacnet_mstp_dlmstp_port)
+  avic_bacnet_mstp_dlmstp_port
+  avic_bacnet_network_ports)
 if(WIN32)
   target_link_libraries(avic-bacnet-c-worker PRIVATE avic_worker_named_pipe_client)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -147,6 +151,19 @@ endif()
 
 
 if(BUILD_TESTING)
+  add_executable(avic-bacnet-network-ports-tests
+    tests/test_bacnet_network_ports.c)
+  target_link_libraries(avic-bacnet-network-ports-tests PRIVATE
+    avic_bacnet_network_ports)
+  if(MSVC)
+    target_compile_options(avic-bacnet-network-ports-tests PRIVATE /W4 /WX)
+  else()
+    target_compile_options(avic-bacnet-network-ports-tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror)
+  endif()
+  add_test(NAME bacnet-network-ports
+    COMMAND avic-bacnet-network-ports-tests)
+
   add_executable(avic-bacnet-client-cov-registry-tests
     tests/test_bacnet_client_cov_registry.c
     src/bacnet_client_cov_registry.c)
