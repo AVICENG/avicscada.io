@@ -2720,7 +2720,7 @@ impl StationRuntimeControlService {
     }
 
     fn start_inner(
-        runtime: StationRuntime,
+        mut runtime: StationRuntime,
         clock: StationMonotonicClock,
         dispatcher: Option<Box<dyn BacnetServerRpcDispatcher>>,
         admission_authority: Option<crate::driver_admission::SignedDriverAdmissionAuthority>,
