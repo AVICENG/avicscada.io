@@ -282,11 +282,15 @@ fn merge_bacnet_port_dispatches_config(
         return Err("driver_instance_bacnet_network_ports_missing");
     }
     let network_id = dispatches[0].network_id.as_str();
+    if network_id.trim().is_empty() {
+        return Err("driver_instance_bacnet_network_port_invalid");
+    }
     let ip_network_number = worker_config
         .get("network_number")
         .and_then(Value::as_u64)
         .ok_or("driver_instance_bacnet_ip_network_number_missing")?;
     let mut ip_count = 0usize;
+    let mut ip_port_id: Option<String> = None;
     let mut port_ids: Vec<&str> = Vec::new();
     let mut network_numbers: Vec<u16> = Vec::new();
     let mut endpoints: Vec<String> = Vec::new();
@@ -311,10 +315,12 @@ fn merge_bacnet_port_dispatches_config(
             BacnetPortTransport::Ip => {
                 if dispatch.mstp.is_some()
                     || dispatch.network_number as u64 != ip_network_number
+                    || ip_port_id.is_some()
                 {
                     return Err("driver_instance_bacnet_ip_port_mismatch");
                 }
                 ip_count += 1;
+                ip_port_id = Some(dispatch.port_id.clone());
             }
             BacnetPortTransport::Mstp => {
                 let mstp = dispatch
@@ -361,18 +367,45 @@ fn merge_bacnet_port_dispatches_config(
             }
         }
     }
-    if ip_count != 1 || endpoints.len() + 1 != dispatches.len() ||
-        endpoints.len() >= u8::MAX as usize
+    if ip_count != 1
+        || endpoints.len() + 1 != dispatches.len()
+        || endpoints.len() >= u8::MAX as usize
     {
         return Err("driver_instance_bacnet_network_topology_invalid");
     }
     let normalized = Value::Array(mstp_ports);
-    if worker_config
-        .get("ports")
-        .is_some_and(|existing| existing != &normalized)
-    {
-        return Err("driver_instance_serial_config_mismatch");
+    if let Some(existing) = worker_config.get("ports") {
+        let existing_ports = existing
+            .as_array()
+            .ok_or("driver_instance_serial_config_mismatch")?;
+        let normalized_ports = normalized
+            .as_array()
+            .ok_or("driver_instance_serial_config_mismatch")?;
+        if existing_ports.len() != normalized_ports.len() {
+            return Err("driver_instance_serial_config_mismatch");
+        }
+        for (existing_port, expected_port) in existing_ports.iter().zip(normalized_ports) {
+            for key in [
+                "port_id", "network_number", "serial_port", "baud_rate",
+                "node_role", "station_mac", "max_master", "max_info_frames",
+                "data_bits", "stop_bits", "parity", "direction_control",
+            ] {
+                if existing_port.get(key).is_some()
+                    && existing_port.get(key) != expected_port.get(key)
+                {
+                    return Err("driver_instance_serial_config_mismatch");
+                }
+            }
+        }
     }
+    let ip_port_id = ip_port_id.ok_or("driver_instance_bacnet_ip_port_missing")?;
+    if worker_config
+        .get("ip_port_id")
+        .is_some_and(|existing| existing.as_str() != Some(ip_port_id.as_str()))
+    {
+        return Err("driver_instance_bacnet_ip_port_mismatch");
+    }
+    worker_config.insert("ip_port_id".to_owned(), Value::String(ip_port_id));
     worker_config.insert("ports".to_owned(), normalized.clone());
     if let Some(Value::Object(first)) = normalized
         .as_array()
@@ -385,6 +418,9 @@ fn merge_bacnet_port_dispatches_config(
             "parity", "direction_control",
         ] {
             if let Some(value) = first.get(key) {
+                if worker_config.get(key).is_some_and(|existing| existing != value) {
+                    return Err("driver_instance_serial_config_mismatch");
+                }
                 worker_config.insert(key.to_owned(), value.clone());
             }
         }
