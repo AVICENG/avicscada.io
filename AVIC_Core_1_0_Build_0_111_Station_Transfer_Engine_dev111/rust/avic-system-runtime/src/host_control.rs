@@ -5314,10 +5314,6 @@ fn bacnet_poll_failed_point_ids(
     Ok((comm_lost, bad))
 }
 
-fn bacnet_poll_batch_all_points_delivered(result: &Value, expected_count: usize) -> bool {
-    bacnet_poll_batch_failure(result, expected_count).is_none()
-}
-
 fn bacnet_poll_batch_failure(result: &Value, expected_count: usize) -> Option<&'static str> {
     if result.get("batch_error").is_some() {
         return Some("bacnet_poll_worker_batch_failed");
