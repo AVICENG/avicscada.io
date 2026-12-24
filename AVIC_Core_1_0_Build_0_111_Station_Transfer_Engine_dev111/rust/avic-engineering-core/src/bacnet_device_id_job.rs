@@ -249,6 +249,10 @@ mod tests {
         failed_write.collision_result(0, false).unwrap();
         failed_write.collision_result(1, false).unwrap();
         failed_write.write_result(0, false).unwrap();
+        assert_eq!(failed_write.phase, DeviceIdJobPhase::Writing);
+        failed_write.write_result(1, true).unwrap();
+        assert_eq!(failed_write.phase, DeviceIdJobPhase::Readback);
+        failed_write.readback_result(1, Some(21)).unwrap();
         assert_eq!(failed_write.phase, DeviceIdJobPhase::Partial);
         assert!(!failed_write.station_commit_allowed());
 
