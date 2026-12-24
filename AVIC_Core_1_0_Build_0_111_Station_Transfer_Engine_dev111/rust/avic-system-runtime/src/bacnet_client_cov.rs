@@ -181,14 +181,43 @@ impl CovRegistry {
         let mut out = Vec::with_capacity(keys.len());
         for key in keys {
             let s = self.subscriptions.get(&key).cloned().ok_or(CovError::NotFound)?;
-            let id = self.begin(&key, CovOperation::Subscribe, now, generation, epoch)?;
+            // A pending/failed cancellation is durable desired state too: after a
+            // worker restart, retry the network cancellation instead of resurrecting
+            // a subscription the Station has already asked to remove.
+            let operation = if s.state == CovState::PendingUnsubscribe
+                || (s.state == CovState::Failed
+                    && s.failed_operation == Some(CovOperation::Unsubscribe))
+            {
+                CovOperation::Unsubscribe
+            } else {
+                CovOperation::Subscribe
+            };
+            let id = self.begin(&key, operation, now, generation, epoch)?;
             let entry = self.subscriptions.get_mut(&key).ok_or(CovError::NotFound)?;
-            entry.state = CovState::PendingSubscribe; entry.expires_at_ms = None; entry.renew_at_ms = None;
-            entry.station_generation = generation; entry.worker_epoch = epoch; entry.last_error = None;
+            entry.state = if operation == CovOperation::Unsubscribe {
+                CovState::PendingUnsubscribe
+            } else {
+                CovState::PendingSubscribe
+            };
+            entry.expires_at_ms = None;
+            entry.renew_at_ms = None;
+            entry.station_generation = generation;
+            entry.worker_epoch = epoch;
+            entry.last_error = None;
             entry.failed_operation = None;
-            out.push(CovCommand { invoke_id: id, operation: CovOperation::Subscribe, key,
-                confirmed: s.confirmed, lifetime_seconds: s.lifetime_seconds,
-                station_generation: generation, worker_epoch: epoch });
+            out.push(CovCommand {
+                invoke_id: id,
+                operation,
+                key,
+                confirmed: s.confirmed,
+                lifetime_seconds: if operation == CovOperation::Unsubscribe {
+                    0
+                } else {
+                    s.lifetime_seconds
+                },
+                station_generation: generation,
+                worker_epoch: epoch,
+            });
         }
         Ok(out)
     }
@@ -252,6 +281,31 @@ mod tests {
         r.fail(renew.invoke_id, "remote_error", 7, 3).unwrap();
         let retry = r.retry_failed(&key(), 80_010, 7, 3).unwrap();
         assert_eq!(retry.operation, CovOperation::Renew);
+    }
+    #[test] fn restart_retries_pending_unsubscribe_without_resubscribing() {
+        let mut r = CovRegistry::default();
+        let first = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
+        r.acknowledge(first.invoke_id, 10, 7, 3).unwrap();
+        let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap();
+        assert_eq!(cancel.operation, CovOperation::Unsubscribe);
+
+        let replay = r.worker_restarted(30, 8, 4).unwrap();
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay[0].operation, CovOperation::Unsubscribe);
+        assert_eq!(replay[0].lifetime_seconds, 0);
+        assert_eq!(r.snapshot(&key()).unwrap().state, CovState::PendingUnsubscribe);
+    }
+    #[test] fn restart_retries_failed_unsubscribe_without_resubscribing() {
+        let mut r = CovRegistry::default();
+        let first = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
+        r.acknowledge(first.invoke_id, 10, 7, 3).unwrap();
+        let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap();
+        r.fail(cancel.invoke_id, "timeout", 7, 3).unwrap();
+
+        let replay = r.worker_restarted(30, 8, 4).unwrap();
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay[0].operation, CovOperation::Unsubscribe);
+        assert_eq!(replay[0].lifetime_seconds, 0);
     }
     #[test] fn timeout_becomes_failed_and_property_reference_is_validated() {
         let mut r = CovRegistry::default(); let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
