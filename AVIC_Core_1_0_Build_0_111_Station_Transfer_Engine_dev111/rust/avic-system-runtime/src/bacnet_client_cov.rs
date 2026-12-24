@@ -1,5 +1,6 @@
 //! Bounded Station-owned lifecycle for outbound BACnet client COV subscriptions.
 //! BACnet APDU encoding/TSM remains in the pinned C Worker stack.
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 // BACnet Stack's Send_COV_Subscribe_Address returns invoke ID 0 when it
@@ -8,7 +9,7 @@ pub const MAX_SUBSCRIPTIONS: usize = 255;
 pub const MAX_LIFETIME_SECONDS: u32 = 86_400;
 pub const REQUEST_TIMEOUT_MS: u64 = 10_000;
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CovKey {
     /// Exact Host DriverInstance owning this remote BACnet device.
     pub driver_instance_id: String,
@@ -19,7 +20,7 @@ pub struct CovKey {
     pub property_identifier: Option<u32>,
     pub array_index: Option<u32>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CovOperation {
     Subscribe,
     Renew,
@@ -56,6 +57,16 @@ pub struct CovSnapshot {
     pub failed_operation: Option<CovOperation>,
     pub station_generation: u64,
     pub worker_epoch: u64,
+}
+/// Durable intent only: no transient Station request ID, BACnet invoke ID,
+/// timeout, generation, or Worker epoch is persisted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CovDesiredSubscription {
+    pub key: CovKey,
+    pub confirmed: bool,
+    pub lifetime_seconds: u32,
+    /// True means Station requested cancellation; recovery must unsubscribe.
+    pub unsubscribe_requested: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CovError {
@@ -558,6 +569,69 @@ impl CovRegistry {
         }
         Ok(out)
     }
+    /// Export only the durable intent. Runtime correlations and fences are
+    /// deliberately excluded so they cannot be replayed across process epochs.
+    pub fn desired_subscriptions(&self) -> Vec<CovDesiredSubscription> {
+        self.subscriptions.values().map(|snapshot| CovDesiredSubscription {
+            key: snapshot.key.clone(),
+            confirmed: snapshot.confirmed,
+            lifetime_seconds: snapshot.lifetime_seconds,
+            unsubscribe_requested: snapshot.state == CovState::PendingUnsubscribe
+                || (snapshot.state == CovState::Failed
+                    && snapshot.failed_operation == Some(CovOperation::Unsubscribe)),
+        }).collect()
+    }
+
+    /// Restore durable intent into an empty registry. Every restored entry is
+    /// marked failed/pending-reconciliation; callers must obtain a fresh trusted
+    /// Worker binding and call worker_restarted before sending any command.
+    pub fn restore_desired(
+        &mut self,
+        desired: Vec<CovDesiredSubscription>,
+    ) -> Result<(), CovError> {
+        if !self.subscriptions.is_empty() || !self.pending.is_empty() {
+            return Err(CovError::AlreadyExists);
+        }
+        if desired.len() > MAX_SUBSCRIPTIONS {
+            return Err(CovError::Capacity);
+        }
+        for item in &desired {
+            Self::validate_key(&item.key)?;
+            if item.lifetime_seconds > MAX_LIFETIME_SECONDS
+                || (!item.unsubscribe_requested && item.lifetime_seconds == 0)
+            {
+                return Err(CovError::InvalidLifetime);
+            }
+        }
+        let mut restored = BTreeMap::new();
+        for item in desired {
+            let operation = if item.unsubscribe_requested {
+                CovOperation::Unsubscribe
+            } else {
+                CovOperation::Subscribe
+            };
+            let snapshot = CovSnapshot {
+                key: item.key.clone(),
+                confirmed: item.confirmed,
+                lifetime_seconds: item.lifetime_seconds,
+                state: CovState::Failed,
+                expires_at_ms: None,
+                renew_at_ms: None,
+                last_error: Some("station_restart_reconciliation_required".to_owned()),
+                failed_operation: Some(operation),
+                station_generation: 0,
+                worker_epoch: 0,
+            };
+            if restored.insert(item.key, snapshot).is_some() {
+                return Err(CovError::AlreadyExists);
+            }
+        }
+        self.subscriptions = restored;
+        self.pending.clear();
+        self.next_request_id = 1;
+        Ok(())
+    }
+
     pub fn snapshot(&self, key: &CovKey) -> Option<CovSnapshot> {
         self.subscriptions.get(key).cloned()
     }
@@ -585,6 +659,39 @@ mod tests {
             array_index: None,
         }
     }
+    #[test]
+    fn durable_intent_restore_replays_with_fresh_fence_and_preserves_unsubscribe() {
+        let mut source = CovRegistry::default();
+        let subscribe = source.subscribe(key(), true, 300, 0, 7, 3).unwrap();
+        source.acknowledge(subscribe.request_id, "driver-1", 1, 7, 3).unwrap();
+        let cancel = source.unsubscribe(&key(), 2, 7, 3).unwrap();
+        let encoded = serde_json::to_vec(&source.desired_subscriptions()).unwrap();
+        let desired: Vec<CovDesiredSubscription> = serde_json::from_slice(&encoded).unwrap();
+
+        let mut recovered = CovRegistry::default();
+        recovered.restore_desired(desired).unwrap();
+        let replay = recovered.worker_restarted("driver-1", 10, 8, 4).unwrap();
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay[0].operation, CovOperation::Unsubscribe);
+        assert_eq!(replay[0].station_generation, 8);
+        assert_eq!(replay[0].worker_epoch, 4);
+        assert_ne!(replay[0].request_id, cancel.request_id);
+    }
+
+    #[test]
+    fn durable_intent_restore_does_not_reuse_transient_request_ids() {
+        let mut source = CovRegistry::default();
+        let first = source.subscribe(key(), true, 300, 0, 7, 3).unwrap();
+        let desired = source.desired_subscriptions();
+        let mut recovered = CovRegistry::default();
+        recovered.restore_desired(desired).unwrap();
+        let replay = recovered.worker_restarted("driver-1", 10, 8, 4).unwrap();
+        assert_eq!(replay[0].operation, CovOperation::Subscribe);
+        assert_ne!(replay[0].request_id, first.request_id);
+        assert_eq!(replay[0].station_generation, 8);
+        assert_eq!(replay[0].worker_epoch, 4);
+    }
+
     #[test]
     fn request_cannot_be_completed_by_a_different_driver_instance() {
         let mut r = CovRegistry::default();
