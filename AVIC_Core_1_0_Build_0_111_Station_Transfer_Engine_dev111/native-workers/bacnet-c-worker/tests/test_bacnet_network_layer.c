@@ -919,6 +919,31 @@ static void test_busy_transit_route_returns_reject_to_original_source(void)
     assert(ingress.npdu[offset] == NETWORK_REJECT_ROUTER_BUSY);
     assert(ingress.npdu[offset + 1u] == 0x01u &&
         ingress.npdu[offset + 2u] == 0x90u);
+
+    /* A Reject-No-Route from the selected router is returned upstream. */
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_REJECT_MESSAGE_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(packet, NULL, NULL, &network_data);
+    assert(header_length > 0);
+    packet[header_length] = NETWORK_REJECT_NO_ROUTE;
+    packet[header_length + 1u] = 0x01u;
+    packet[header_length + 2u] = 0x90u;
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 200u, &router, packet,
+        (uint16_t)(header_length + 3u)) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.routes[0].router_status == AVIC_BACNET_ROUTER_UNAVAILABLE);
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &device_source, packet, npdu_length) ==
+        AVIC_BACNET_NETWORK_OK);
+    assert(ingress.sends == 3u);
+    offset = bacnet_npdu_decode(ingress.npdu, ingress.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_layer_message != 0u);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_REJECT_MESSAGE_TO_NETWORK);
+    assert(ingress.npdu[offset] == NETWORK_REJECT_NO_ROUTE);
 }
 
 static void test_router_route_lifetime_refresh_and_expiry(void)
