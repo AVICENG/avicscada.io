@@ -929,6 +929,40 @@ mod tests {
     }
 
     #[test]
+    fn niagara_minimum_lifetime_is_applied_to_subscribe_renew_and_recovery() {
+        let mut registry = CovRegistry::default();
+        let command = registry.subscribe(key(), true, 1, 0, 7, 3).unwrap();
+        assert_eq!(command.lifetime_seconds, MIN_LIFETIME_SECONDS);
+        assert_eq!(
+            registry.snapshot(&key()).unwrap().lifetime_seconds,
+            MIN_LIFETIME_SECONDS
+        );
+        registry
+            .acknowledge("driver-1", command.request_id, 1, 7, 3)
+            .unwrap();
+
+        let renewal = registry
+            .renew(&key(), true, 1, 2, 7, 3)
+            .unwrap();
+        assert_eq!(renewal.lifetime_seconds, MIN_LIFETIME_SECONDS);
+
+        let mut recovered = CovRegistry::default();
+        recovered
+            .restore_desired(vec![CovDesiredSubscription {
+                key: key(),
+                confirmed: true,
+                lifetime_seconds: 1,
+                cov_increment: None,
+                unsubscribe_requested: false,
+            }])
+            .unwrap();
+        assert_eq!(
+            recovered.snapshot(&key()).unwrap().lifetime_seconds,
+            MIN_LIFETIME_SECONDS
+        );
+    }
+
+    #[test]
     fn subscribe_ack_and_renewal() {
         let mut r = CovRegistry::default();
         let c = r.subscribe(key(), true, 600, 1_000, 7, 3).unwrap();
