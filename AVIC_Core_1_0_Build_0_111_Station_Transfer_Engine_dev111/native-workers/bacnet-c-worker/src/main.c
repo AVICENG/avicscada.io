@@ -5085,8 +5085,9 @@ static int send_device_time_synchronization(const char *mode, const char *scope)
     time_value.hundredths = 0u;
 
     if (strcmp(scope, "local_network_ports") == 0) {
-        /* Datalink broadcast is confined to this configured BACnet port. */
-        datalink_get_broadcast_address(&destination);
+        /* DNET 0 with an empty DADR is a local-network broadcast.
+         * datalink_get_broadcast_address() is global (DNET 0xFFFF). */
+        memset(&destination, 0, sizeof(destination));
     } else {
         /* DNET 0xFFFF with an empty DADR is BACnet global broadcast. */
         destination.net = BACNET_BROADCAST_NETWORK;
