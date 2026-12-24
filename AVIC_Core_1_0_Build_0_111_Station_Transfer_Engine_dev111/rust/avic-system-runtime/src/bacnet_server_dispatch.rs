@@ -1401,25 +1401,7 @@ impl BacnetServerRuntimeDispatcher {
                 }
             },
             move |principal, candidate, event| {
-                // The RPC ID is stable across retransmission of one APDU,
-                // but differs for a later legitimate create after delete/reuse of
-                // the same Object Identifier. Include the audit reason fingerprint
-                // in the durable idempotency key so instance reuse cannot replay
-                // an earlier lifecycle transaction.
-                let fingerprint = Sha256::digest(event.reason.as_bytes());
-                let transaction_id = format!(
-                    "bacnet-{}-{}-{}-{}-{}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-                    event.station_generation,
-                    event.lease_epoch,
-                    event.object.object_type,
-                    event.object.instance,
-                    match event.operation {
-                        BacnetObjectLifecycleOperation::Create => "create",
-                        BacnetObjectLifecycleOperation::Delete => "delete",
-                    },
-                    fingerprint[0], fingerprint[1], fingerprint[2], fingerprint[3],
-                    fingerprint[4], fingerprint[5], fingerprint[6], fingerprint[7],
-                );
+                let transaction_id = stable_bacnet_server_lifecycle_transaction_id(event);
                 let store = store
                     .lock()
                     .map_err(|_| "BACnet engineering store lock poisoned".to_owned())?;
@@ -3338,6 +3320,32 @@ impl BacnetServerRpcDispatcher for BacnetServerRuntimeDispatcher {
     }
 }
 
+fn stable_bacnet_server_lifecycle_transaction_id(
+    event: &BacnetObjectLifecycleAuditEvent,
+) -> String {
+    // Lifecycle retries retain the same RPC ID in the audit reason. A later
+    // create after DeleteObject may legitimately reuse the same object instance,
+    // so object/generation/epoch alone are not a sufficient idempotency key.
+    let fingerprint = Sha256::digest(event.reason.as_bytes());
+    let fingerprint_hex = fingerprint[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    let operation = match event.operation {
+        BacnetObjectLifecycleOperation::Create => "create",
+        BacnetObjectLifecycleOperation::Delete => "delete",
+    };
+    format!(
+        "bacnet-{}-{}-{}-{}-{}-{}",
+        event.station_generation,
+        event.lease_epoch,
+        event.object.object_type,
+        event.object.instance,
+        operation,
+        fingerprint_hex,
+    )
+}
+
 fn stable_bacnet_server_write_command_id(
     request: &BacnetServerRpcRequest,
     principal: &BacnetWritePrincipal,
@@ -4394,6 +4402,34 @@ mod wpm_replay_prefix_tests {
 mod tests {
     use super::*;
     use avic_engineering_core::bacnet_server_write::BacnetServerWriteError;
+
+    #[test]
+    fn lifecycle_transaction_id_is_retry_stable_but_distinguishes_object_reuse() {
+        let event = BacnetObjectLifecycleAuditEvent {
+            principal_id: "operator".into(),
+            station_id: "station".into(),
+            station_generation: 7,
+            lease_epoch: 3,
+            peer_id: "192.0.2.10:47808".into(),
+            operation: BacnetObjectLifecycleOperation::Create,
+            object: BacnetObjectId { object_type: 6, instance: 12 },
+            outcome: "accepted".into(),
+            reason: "CreateObject rpc_id=11111111-1111-4111-8111-111111111111".into(),
+        };
+        let retry = event.clone();
+        let later_reuse = BacnetObjectLifecycleAuditEvent {
+            reason: "CreateObject rpc_id=22222222-2222-4222-8222-222222222222".into(),
+            ..event.clone()
+        };
+        assert_eq!(
+            stable_bacnet_server_lifecycle_transaction_id(&event),
+            stable_bacnet_server_lifecycle_transaction_id(&retry)
+        );
+        assert_ne!(
+            stable_bacnet_server_lifecycle_transaction_id(&event),
+            stable_bacnet_server_lifecycle_transaction_id(&later_reuse)
+        );
+    }
 
     #[test]
     fn create_object_creator_errors_keep_niagara_error_class_code_and_index() {
