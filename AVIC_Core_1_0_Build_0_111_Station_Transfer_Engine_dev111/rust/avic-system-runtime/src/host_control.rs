@@ -785,6 +785,34 @@ pub trait StationRuntimeControlClient: Send + Sync {
         Err("station_command_owner_transfer_not_configured")
     }
 
+    /// Station-owner admission for outbound client COV subscriptions.
+    fn begin_bacnet_client_cov(
+        &self,
+        key: crate::bacnet_client_cov::CovKey,
+        operation: crate::bacnet_client_cov::CovOperation,
+        confirmed: bool,
+        lifetime_seconds: u32,
+        now_monotonic_ms: u64,
+        worker_epoch: u64,
+    ) -> Result<crate::bacnet_client_cov::CovCommand, &'static str> {
+        let _ = (key, operation, confirmed, lifetime_seconds, now_monotonic_ms, worker_epoch);
+        Err("station_runtime_bacnet_client_cov_not_configured")
+    }
+
+    fn acknowledge_bacnet_client_cov(
+        &self, request_id: u8, now_monotonic_ms: u64, worker_epoch: u64,
+    ) -> Result<(), &'static str> {
+        let _ = (request_id, now_monotonic_ms, worker_epoch);
+        Err("station_runtime_bacnet_client_cov_ack_not_configured")
+    }
+
+    fn fail_bacnet_client_cov(
+        &self, request_id: u8, reason: &str, worker_epoch: u64,
+    ) -> Result<(), &'static str> {
+        let _ = (request_id, reason, worker_epoch);
+        Err("station_runtime_bacnet_client_cov_failure_not_configured")
+    }
+
     /// Publish a point-scoped communication loss for a BACnet poll failure.
     /// Station verifies that every requested Point belongs to this live Worker lane.
     fn mark_bacnet_poll_points_quality(
