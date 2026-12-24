@@ -998,6 +998,9 @@ static int start_stack(worker_t *w) {
 static void stop_stack(worker_t *w) {
     active_cov_worker = NULL;
     active_cov_source_valid = 0;
+    cov_client_invoke_id = 0u;
+    cov_client_state = 0;
+    memset(&cov_client_target, 0, sizeof(cov_client_target));
     avic_bacnet_server_file_service_set_publisher(NULL);
     avic_bacnet_server_cov_service_set_publisher(NULL);
     avic_bacnet_server_device_service_set_publisher(NULL);
@@ -5208,7 +5211,7 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
     if (property_json &&
         (!json_is_integer(property_json) ||
          (property_value = json_integer_value(property_json)) < 0 ||
-         (uint64_t)property_value > UINT32_MAX)) {
+         (uint64_t)property_value > (uint64_t)INT_MAX)) {
         *kind = "cov_subscription_error";
         return error_payload("INVALID_COV_PROPERTY",
             "property_id must be an unsigned BACnet property identifier");
