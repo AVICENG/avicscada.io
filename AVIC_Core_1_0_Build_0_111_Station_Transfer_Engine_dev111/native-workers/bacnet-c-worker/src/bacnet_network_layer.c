@@ -822,6 +822,40 @@ avic_bacnet_network_result avic_bacnet_network_layer_announce_port(
         ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
 }
 
+static avic_bacnet_network_result reply_network_reject(
+    avic_bacnet_network_layer *layer, uint16_t ingress_network,
+    const BACNET_ADDRESS *link_source,
+    const BACNET_ADDRESS *decoded_source, uint16_t rejected_network)
+{
+    BACNET_ADDRESS reply_destination;
+    BACNET_NPDU_DATA response_data;
+    uint8_t reject_payload[3];
+    const uint8_t reason = NETWORK_REJECT_UNKNOWN_ERROR;
+    if (layer == NULL || link_source == NULL || decoded_source == NULL ||
+        link_source->mac_len == 0u || link_source->mac_len > MAX_MAC_LEN)
+        return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
+
+    memset(&reply_destination, 0, sizeof(reply_destination));
+    if (decoded_source->net != 0u && decoded_source->len != 0u) {
+        reply_destination = *decoded_source;
+    } else {
+        reply_destination.net = ingress_network;
+        reply_destination.mac_len = link_source->mac_len;
+        memcpy(reply_destination.mac, link_source->mac,
+            link_source->mac_len);
+    }
+    npdu_encode_npdu_network(&response_data,
+        NETWORK_MESSAGE_REJECT_MESSAGE_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    reject_payload[0] = reason;
+    reject_payload[1] = (uint8_t)(rejected_network >> 8);
+    reject_payload[2] = (uint8_t)rejected_network;
+    return avic_bacnet_network_layer_send(
+        layer, &reply_destination, &response_data,
+        reject_payload, sizeof(reject_payload)) > 0 ?
+        AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
+}
+
 static avic_bacnet_network_result reply_network_number_is(
     avic_bacnet_network_layer *layer,
     uint16_t ingress_network,
@@ -1149,6 +1183,32 @@ avic_bacnet_network_result avic_bacnet_network_layer_receive(
                 decoded_source.net != 0u || decoded_source.len != 0u)
                 return AVIC_BACNET_NETWORK_OK;
             return reply_network_number_is(layer, ingress_network, source);
+        }
+        if (npdu_data.network_message_type ==
+                NETWORK_MESSAGE_ESTABLISH_CONNECTION_TO_NETWORK) {
+            if (payload_length != 3u)
+                return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            uint16_t network_number = (uint16_t)(
+                ((uint16_t)npdu[apdu_offset] << 8) |
+                npdu[apdu_offset + 1u]);
+            if (network_number == 0u ||
+                network_number == BACNET_BROADCAST_NETWORK)
+                return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            return reply_network_reject(layer, ingress_network, source,
+                &decoded_source, network_number);
+        }
+        if (npdu_data.network_message_type ==
+                NETWORK_MESSAGE_DISCONNECT_CONNECTION_TO_NETWORK) {
+            if (payload_length != 2u)
+                return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            uint16_t network_number = (uint16_t)(
+                ((uint16_t)npdu[apdu_offset] << 8) |
+                npdu[apdu_offset + 1u]);
+            if (network_number == 0u ||
+                network_number == BACNET_BROADCAST_NETWORK)
+                return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+            return reply_network_reject(layer, ingress_network, source,
+                &decoded_source, network_number);
         }
         if (npdu_data.network_message_type ==
                 NETWORK_MESSAGE_NETWORK_NUMBER_IS) {
