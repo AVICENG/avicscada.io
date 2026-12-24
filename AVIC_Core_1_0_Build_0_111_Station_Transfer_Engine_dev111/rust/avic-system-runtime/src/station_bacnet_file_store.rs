@@ -15,6 +15,7 @@ use avic_engineering_core::bacnet_server_file::{
 use avic_engineering_core::bacnet_server_write::{
     BacnetFileDescriptorWriteCommit, BacnetFileWriteAuditEvent, BacnetWritePrincipal,
 };
+use avic_engineering_core::station_file_resource::MAX_STATION_FILE_CONTENT_BYTES;
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -455,6 +456,7 @@ impl StationBacnetFileStore {
             || candidate.descriptor.validate().is_err()
             || candidate.descriptor.read_only
             || candidate.descriptor.access_method != BacnetServerFileAccessMethod::Stream
+            || expected_bytes.len() > MAX_STATION_FILE_CONTENT_BYTES
             || candidate.snapshot.stream_data.as_ref() != Some(&expected_bytes)
             || u64::try_from(expected_bytes.len()).ok() != Some(candidate.descriptor.file_size)
             || candidate.snapshot.records.is_some()
@@ -1342,6 +1344,47 @@ mod tests {
         assert_eq!(committed.snapshot.stream_data.as_deref(), Some(&[][..]));
         assert_eq!(committed.descriptor.content_revision, 2);
         assert_eq!(store.audit_history(&snapshot.binding).unwrap().len(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn atomic_write_store_rejects_content_beyond_canonical_station_limit() {
+        let (descriptor, snapshot, object, root) = fixture();
+        let store = StationBacnetFileStore::open(&root).unwrap();
+        store.create(descriptor.clone(), snapshot.clone()).unwrap();
+        let principal = BacnetWritePrincipal {
+            principal_id: "engineer-1".into(),
+            station_id: "station-atomic".into(),
+            expected_station_generation: 9,
+            lease_epoch: 17,
+        };
+        let oversized = vec![0u8; MAX_STATION_FILE_CONTENT_BYTES + 1];
+        let plan = BacnetFileWritePlan::Stream {
+            binding: snapshot.binding.clone(),
+            start_position: 0,
+            file_data: oversized.clone(),
+            expected_content_revision: 1,
+        };
+        let candidate = BacnetFileWriteCommit {
+            descriptor: BacnetServerFileDescriptor {
+                file_size: oversized.len() as u64,
+                content_revision: 2,
+                ..descriptor
+            },
+            snapshot: BacnetFileContentSnapshot {
+                binding: snapshot.binding.clone(),
+                content_revision: 2,
+                stream_data: Some(oversized),
+                records: None,
+            },
+        };
+        assert_eq!(
+            store.commit_atomic_write(&principal, object, 1, &plan, candidate),
+            Err(StationBacnetFileStoreError::InvalidCommit)
+        );
+        let unchanged = store.load(&snapshot.binding).unwrap();
+        assert_eq!(unchanged.snapshot, snapshot);
+        assert!(store.audit_history(&snapshot.binding).unwrap().is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 
