@@ -74,6 +74,7 @@ static void test_bacnet_status_flag_quality_policy(void)
     expect_quality(7u, "BAD");
     /* Fault is BAD; Out_Of_Service and Overridden are UNCERTAIN. */
     expect_quality(2u, "BAD");
+    expect_quality(3u, "BAD");
     expect_quality(8u, "UNCERTAIN");
     expect_quality(9u, "UNCERTAIN");
     expect_quality(10u, "BAD");
