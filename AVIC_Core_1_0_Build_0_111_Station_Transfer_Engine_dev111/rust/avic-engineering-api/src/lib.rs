@@ -6071,10 +6071,26 @@ async fn grant_bacnet_command_lease(
     let registry = command.registry.clone();
     let request_id = next_supervisor_request_id();
     let task = task::spawn_blocking(move || {
-        let batch = current_discovery_batch(&store, &registry, &project_id, &application_id, &station_id, &driver_id)?;
-        if batch.protocol != "bacnet" { return Err(ApiError::BadRequest("Command leases are available only for BACnet drivers")); }
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Command leases are available only for BACnet drivers",
+            ));
+        }
         request_supervisor_bacnet_lease_operation(
-            client, installation_id, project_id, station_id, Some(driver_id), request_id,
+            client,
+            installation_id,
+            project_id,
+            station_id,
+            Some(driver_id),
+            request_id,
             "grant_bacnet_command_lease",
             serde_json::json!({"session_token":session_token,"point_ids":request.point_ids,
                 "allowed_priorities":request.allowed_priorities,"duration_ms":request.duration_ms}),
@@ -6094,25 +6110,63 @@ async fn renew_bacnet_command_lease(
     Path((project_id, application_id, station_id, driver_id)): Path<(String, String, String, String)>,
     Json(request): Json<BacnetCommandLeaseRenew>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    for id in [&project_id, &application_id, &station_id, &driver_id, &request.lease_id, &request.point_id] { validate_id(id)?; }
-    if !(1_000..=300_000).contains(&request.duration_ms) { return Err(ApiError::BadRequest("Invalid BACnet lease duration")); }
-    let key = SupervisorStationKey { project_id: project_id.clone(), application_id: application_id.clone(), station_id: station_id.clone() };
-    let entry = state.supervisors.get(&key).map_err(|_| ApiError::Unavailable)?.ok_or(ApiError::Unavailable)?;
+    for id in [
+        &project_id,
+        &application_id,
+        &station_id,
+        &driver_id,
+        &request.lease_id,
+        &request.point_id,
+    ] {
+        validate_id(id)?;
+    }
+    if !(1_000..=300_000).contains(&request.duration_ms) {
+        return Err(ApiError::BadRequest("Invalid BACnet lease duration"));
+    }
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
     // bacnet_lease_session performs the authoritative installation/project/station RBAC check.
     // Do not consult the legacy installation_ids cache: persisted scoped principals intentionally leave it empty.
-    let session_token = bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
+    let session_token =
+        bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
     let client = entry.client.clone();
     let installation_id = entry.installation_id.clone();
     let store = command.store.clone();
     let registry = command.registry.clone();
     let request_id = next_supervisor_request_id();
     let task = task::spawn_blocking(move || {
-        let batch = current_discovery_batch(&store, &registry, &project_id, &application_id, &station_id, &driver_id)?;
-        if batch.protocol != "bacnet" { return Err(ApiError::BadRequest("Command leases are available only for BACnet drivers")); }
-        request_supervisor_bacnet_lease_operation(client, installation_id, project_id, station_id,
-            Some(driver_id), request_id, "renew_bacnet_command_lease",
+        let batch = current_discovery_batch(
+            &store,
+            &registry,
+            &project_id,
+            &application_id,
+            &station_id,
+            &driver_id,
+        )?;
+        if batch.protocol != "bacnet" {
+            return Err(ApiError::BadRequest(
+                "Command leases are available only for BACnet drivers",
+            ));
+        }
+        request_supervisor_bacnet_lease_operation(
+            client,
+            installation_id,
+            project_id,
+            station_id,
+            Some(driver_id),
+            request_id,
+            "renew_bacnet_command_lease",
             serde_json::json!({"session_token":session_token,"lease_id":request.lease_id,
-                "point_id":request.point_id,"duration_ms":request.duration_ms}))
+                "point_id":request.point_id,"duration_ms":request.duration_ms}),
+        )
     });
     match time::timeout(Duration::from_secs(20), task).await {
         Ok(Ok(Ok(value))) => Ok(Json(value)),
@@ -6124,23 +6178,53 @@ async fn renew_bacnet_command_lease(
 async fn revoke_bacnet_command_lease(
     State(state): State<ApiState>,
     Extension(principal): Extension<EngineeringPrincipal>,
-    Path((project_id, application_id, station_id, driver_id)): Path<(String, String, String, String)>,
+    Path((project_id, application_id, station_id, driver_id)): Path<(
+        String,
+        String,
+        String,
+        String,
+    )>,
     Json(request): Json<BacnetCommandLeaseRevoke>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    for id in [&project_id, &application_id, &station_id, &driver_id, &request.lease_id, &request.point_id] { validate_id(id)?; }
-    let key = SupervisorStationKey { project_id: project_id.clone(), application_id: application_id.clone(), station_id: station_id.clone() };
-    let entry = state.supervisors.get(&key).map_err(|_| ApiError::Unavailable)?.ok_or(ApiError::Unavailable)?;
+    for id in [
+        &project_id,
+        &application_id,
+        &station_id,
+        &driver_id,
+        &request.lease_id,
+        &request.point_id,
+    ] {
+        validate_id(id)?;
+    }
+    let key = SupervisorStationKey {
+        project_id: project_id.clone(),
+        application_id: application_id.clone(),
+        station_id: station_id.clone(),
+    };
+    let entry = state
+        .supervisors
+        .get(&key)
+        .map_err(|_| ApiError::Unavailable)?
+        .ok_or(ApiError::Unavailable)?;
     // bacnet_lease_session performs the authoritative installation/project/station RBAC check.
     // Do not consult the legacy installation_ids cache: persisted scoped principals intentionally leave it empty.
-    let session_token = bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
+    let session_token =
+        bacnet_lease_session(&principal, &entry.installation_id, &project_id, &station_id)?;
     let client = entry.client.clone();
     let installation_id = entry.installation_id.clone();
     let request_id = next_supervisor_request_id();
-    let value = task::spawn_blocking(move || request_supervisor_bacnet_lease_operation(
-        client, installation_id, project_id, station_id, None, request_id,
-        "revoke_bacnet_command_lease",
-        serde_json::json!({"session_token":session_token,"lease_id":request.lease_id,"point_id":request.point_id}),
-    ));
+    let value = task::spawn_blocking(move || {
+        request_supervisor_bacnet_lease_operation(
+            client,
+            installation_id,
+            project_id,
+            station_id,
+            None,
+            request_id,
+            "revoke_bacnet_command_lease",
+            serde_json::json!({"session_token":session_token,"lease_id":request.lease_id,"point_id":request.point_id}),
+        )
+    });
     match time::timeout(Duration::from_secs(20), value).await {
         Ok(Ok(Ok(result))) => Ok(Json(result)),
         Ok(Ok(Err(error))) => Err(error),
@@ -10328,9 +10412,18 @@ mod tests {
             "Debug must redact bearer token"
         );
         assert!(principal.can_write_point_at("install-A", "project-A", "station-A"));
-        assert!(!principal.can_read_installation("install-A"), "scoped principals do not populate the legacy installation cache");
-        assert!(bacnet_lease_session(&principal, "install-A", "project-A", "station-A").is_ok(), "lease authorization must use the exact persisted Station grant");
-        assert_eq!(bacnet_lease_session(&principal, "install-A", "project-A", "station-B"), Err(ApiError::Forbidden));
+        assert!(
+            !principal.can_read_installation("install-A"),
+            "scoped principals do not populate the legacy installation cache"
+        );
+        assert!(
+            bacnet_lease_session(&principal, "install-A", "project-A", "station-A").is_ok(),
+            "lease authorization must use the exact persisted Station grant"
+        );
+        assert_eq!(
+            bacnet_lease_session(&principal, "install-A", "project-A", "station-B"),
+            Err(ApiError::Forbidden)
+        );
         assert!(!principal.can_write_point_at("install-A", "project-A", "station-B"));
         assert!(!principal.can_write_point_at("install-B", "project-A", "station-A"));
     }
