@@ -1071,6 +1071,61 @@ static void test_router_route_lifetime_refresh_and_expiry(void)
         capture.last_npdu[decoded_length + 1] == 0x2eu); /* DNET 302 */
 }
 
+static void test_stopped_egress_restarts_pending_route_discovery(void)
+{
+    avic_bacnet_network_layer layer;
+    capture_t surviving, stopped;
+    BACNET_ADDRESS router, destination, decoded_destination, decoded_source;
+    BACNET_NPDU_DATA data, decoded_data;
+    const uint8_t apdu[] = { 0x10u, 0x20u };
+
+    memset(&surviving, 0, sizeof(surviving));
+    memset(&stopped, 0, sizeof(stopped));
+    memset(&router, 0, sizeof(router));
+    memset(&destination, 0, sizeof(destination));
+    memset(&data, 0, sizeof(data));
+    router.mac_len = 1u;
+    router.mac[0] = 7u;
+    destination.net = 300u;
+    destination.len = 1u;
+    destination.adr[0] = 9u;
+
+    avic_bacnet_network_layer_init(&layer, NULL, NULL);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 100u, capture_send, &surviving) == AVIC_BACNET_NETWORK_OK);
+    assert(avic_bacnet_network_layer_add_port(
+        &layer, 200u, capture_send, &stopped) == AVIC_BACNET_NETWORK_OK);
+    avic_bacnet_network_layer_set_time(&layer, 1000u);
+    assert(avic_bacnet_network_layer_add_route(
+        &layer, 300u, 200u, &router) == AVIC_BACNET_NETWORK_OK);
+
+    /* A Busy route queues application traffic and starts one discovery on
+     * both live links. Stopping its egress must not strand that queue. */
+    layer.routes[0].router_status = AVIC_BACNET_ROUTER_BUSY;
+    layer.routes[0].busy_until_ms = 31000u;
+    assert(avic_bacnet_network_layer_send(
+        &layer, &destination, &data, apdu, sizeof(apdu)) > 0);
+    assert(layer.pending_count == 1u);
+    assert(surviving.sends == 1u && stopped.sends == 1u);
+
+    assert(avic_bacnet_network_layer_set_port_enabled(
+        &layer, 200u, 0u) == AVIC_BACNET_NETWORK_OK);
+    assert(layer.route_count == 0u);
+    assert(layer.pending_count == 1u);
+    assert(layer.discovery_count == 1u);
+    assert(surviving.sends == 2u);
+    assert(stopped.sends == 1u);
+
+    int offset = bacnet_npdu_decode(surviving.npdu, surviving.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.network_layer_message != 0u);
+    assert(decoded_data.network_message_type ==
+        NETWORK_MESSAGE_WHO_IS_ROUTER_TO_NETWORK);
+    assert(surviving.npdu[offset] == 0x01u &&
+        surviving.npdu[offset + 1u] == 0x2cu);
+}
+
 static void test_disabled_local_network_cannot_be_shadowed_by_route(void)
 {
     avic_bacnet_network_layer layer;
@@ -1906,6 +1961,7 @@ int main(void)
     test_pending_npdu_retries_router_discovery_then_expires();
     test_transit_unknown_dnet_requests_router_discovery();
     test_router_route_lifetime_refresh_and_expiry();
+    test_stopped_egress_restarts_pending_route_discovery();
     test_disabled_local_network_cannot_be_shadowed_by_route();
     test_global_broadcast_routes_without_local_apdu_consumer();
     puts("BACnet shared Network Layer tests passed");
