@@ -1375,7 +1375,10 @@ impl StationRuntime {
             CovOperation::Unsubscribe => self.bacnet_client_cov.unsubscribe(
                 &key, now_monotonic_ms, self.generation, worker_epoch,
             ),
-            CovOperation::Renew => Err(CovError::OperationPending),
+            CovOperation::Renew => self.bacnet_client_cov.renew(
+                &key, confirmed, lifetime_seconds, now_monotonic_ms,
+                self.generation, worker_epoch,
+            ),
         }
     }
 
