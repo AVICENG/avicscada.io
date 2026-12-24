@@ -15613,11 +15613,12 @@ mod bacnet_cov_host_control_tests {
 
     #[test]
     fn cov_ack_requires_matching_operation_and_device() {
-        let status = Some(&serde_json::json!({
+        let status_value = serde_json::json!({
             "state": "acknowledged",
             "operation": "subscribe",
             "device_instance": 123
-        }));
+        });
+        let status = Some(&status_value);
         assert!(bacnet_cov_ack_identity_matches(status, "subscribe", 123));
         assert!(!bacnet_cov_ack_identity_matches(status, "renew", 123));
         assert!(!bacnet_cov_ack_identity_matches(status, "subscribe", 124));
