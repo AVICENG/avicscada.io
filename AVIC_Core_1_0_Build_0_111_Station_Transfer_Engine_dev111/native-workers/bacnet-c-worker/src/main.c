@@ -5684,7 +5684,7 @@ static json_t *do_cov_subscription(worker_t *w, json_t *payload,
          strcmp(operation, "renew") != 0 &&
          strcmp(operation, "unsubscribe") != 0) ||
         !intval(payload, "device_instance", &device_value) ||
-        device_value < 0 || device_value > BACNET_MAX_INSTANCE ||
+        device_value < 0 || device_value > BACNET_MAX_INSTANCE - 1 ||
         !intval(payload, "object_type", &object_type_value) ||
         object_type_value < 0 || object_type_value >= 64 ||
         !intval(payload, "object_instance", &object_value) ||
