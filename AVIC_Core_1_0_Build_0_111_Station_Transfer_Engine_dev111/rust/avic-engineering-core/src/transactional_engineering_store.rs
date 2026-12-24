@@ -1674,6 +1674,8 @@ impl TransactionalEngineeringStore {
     /// Commit one Server WriteProperty projection and its audit record without
     /// advancing the Station engineering generation. Lifecycle/Create/Delete
     /// transactions use commit_bacnet_server_lifecycle and do advance it.
+    // Keep the full trusted ingress tuple explicit at this transaction boundary.
+    #[allow(clippy::too_many_arguments)]
     pub fn commit_bacnet_server_write(
         &self,
         request_id: &str,
@@ -1698,6 +1700,8 @@ impl TransactionalEngineeringStore {
         )
     }
 
+    // Retry context remains explicit so each CAS attempt is generation/lease fenced.
+    #[allow(clippy::too_many_arguments)]
     fn commit_bacnet_server_write_attempt(
         &self,
         request_id: &str,
@@ -2146,6 +2150,8 @@ impl TransactionalEngineeringStore {
     /// bounded idempotency key. The caller supplies the authenticated peer
     /// identity and decoded operation; a key collision with different content
     /// is an error, never a cache hit.
+    // Replay identity is deliberately explicit: every field participates in collision checks.
+    #[allow(clippy::too_many_arguments)]
     pub fn lookup_bacnet_server_write_replay(
         &self,
         request_id: &str,
