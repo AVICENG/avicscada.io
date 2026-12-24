@@ -263,7 +263,10 @@ mod tests {
         let draft = StationArtifactDraft::from_compiled_station(&source, 12).unwrap();
         let decoded: StationArtifactDraftPayload =
             serde_json::from_slice(&draft.payload_bytes().unwrap()).unwrap();
-        let point = decoded.station.points.iter()
+        let point = decoded
+            .station
+            .points
+            .iter()
             .find(|point| point.id == "ahu.supply_fan.enable")
             .unwrap();
         assert_eq!(point.access, PointAccess::ReadWrite);
