@@ -86,7 +86,6 @@ const RUNTIME_READ_SCOPE: &str = "engineering.runtime.read";
 const DRIVER_READ_SCOPE: &str = "engineering.driver.read";
 const DRIVER_CONFIGURE_SCOPE: &str = "engineering.driver.configure";
 const HISTORY_CONFIGURE_SCOPE: &str = "engineering.history.configure";
-const STATION_FILE_READ_SCOPE: &str = "engineering.station.files.read";
 const POINT_WRITE_SCOPE: &str = "point.write";
 const MAX_RUNTIME_POINT_IDS: usize = MAX_POINT_SNAPSHOT_PAGE;
 const MAX_REGISTERED_RUNTIME_STATIONS: usize = 4_096;
@@ -1292,9 +1291,7 @@ async fn list_station_files(
     validate_id(&project_id)?;
     validate_id(&station_id)?;
     require_project_or_station_access(&principal, &project_id, &station_id)?;
-    if !principal.scopes.contains(STATION_FILE_READ_SCOPE) {
-        return Err(ApiError::Forbidden);
-    }
+    require_tree_scope(&principal)?;
     let context = state.station_files.clone().ok_or(ApiError::Unavailable)?;
     let task = task::spawn_blocking(move || {
         let generation = current_station_file_generation(&context)?;
