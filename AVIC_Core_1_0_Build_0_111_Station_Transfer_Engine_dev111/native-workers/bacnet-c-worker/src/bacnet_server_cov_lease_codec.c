@@ -61,7 +61,8 @@ static int subscriber_address(json_t *subscriber, BACNET_ADDRESS *address)
             || udp_port == 0u || udp_port > UINT16_MAX)
             return 0;
         address->net = (uint16_t)network;
-        address->len = 0u;
+        address->len = 6u;
+        memcpy(address->adr, address->mac, 6u);
         address->mac_len = 6u;
 #ifdef _WIN32
         if (InetPtonA(AF_INET, ip, address->mac) != 1)
@@ -86,7 +87,8 @@ static int subscriber_address(json_t *subscriber, BACNET_ADDRESS *address)
         if (end == mac_text || *end != '\0' || mac > 127u)
             return 0;
         address->net = (uint16_t)network;
-        address->len = 0u;
+        address->len = 1u;
+        address->adr[0] = (uint8_t)mac;
         address->mac_len = 1u;
         address->mac[0] = (uint8_t)mac;
         return 1;
