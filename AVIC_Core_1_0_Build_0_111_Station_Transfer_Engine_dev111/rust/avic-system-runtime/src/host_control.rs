@@ -6303,6 +6303,18 @@ pub(crate) fn pump_bacnet_client_cov_for_session(
                     deadline,
                 });
             }
+            Err(error) if bacnet_cov_status_error_is_retryable(error) => {
+                // The Worker may have accepted the subscription command even
+                // though its IPC response was lost. Preserve the Station
+                // correlation token and query status; never turn an ambiguous
+                // delivery into a terminal failure or resend the APDU.
+                pending.push(PendingBacnetClientCovStatus {
+                    request_id: command.request_id,
+                    operation: operation.to_owned(),
+                    key: command.key.clone(),
+                    deadline,
+                });
+            }
             Err(error) => {
                 failed += 1;
                 let _ = runtime_client.fail_bacnet_client_cov(
