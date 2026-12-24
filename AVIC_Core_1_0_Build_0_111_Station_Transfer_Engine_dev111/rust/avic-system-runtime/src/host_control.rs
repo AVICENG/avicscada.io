@@ -5830,6 +5830,7 @@ fn bacnet_priority_array_state_is_valid(
 /// Replay durable Station-owned client COV intent only after the Host has
 /// installed a new ACTIVE session and Supervisor binding. Every command is
 /// revalidated against that exact session before entering the mutating Worker RPC.
+#[cfg(test)]
 fn bacnet_cov_status_request_matches(result: &Value, request_id: u8) -> bool {
     result.get("request_id").and_then(Value::as_u64) == Some(u64::from(request_id))
 }
@@ -5845,6 +5846,7 @@ fn bacnet_cov_command_matches_session(
         && command.key.driver_instance_id == driver_instance_id
 }
 
+#[cfg(test)]
 fn bacnet_cov_ack_identity_matches(
     result: Option<&Value>,
     expected_operation: &str,
