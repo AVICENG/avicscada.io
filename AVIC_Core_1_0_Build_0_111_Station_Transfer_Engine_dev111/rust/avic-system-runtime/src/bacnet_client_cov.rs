@@ -675,7 +675,7 @@ mod tests {
     fn durable_intent_restore_replays_with_fresh_fence_and_preserves_unsubscribe() {
         let mut source = CovRegistry::default();
         let subscribe = source.subscribe(key(), true, 300, 0, 7, 3).unwrap();
-        source.acknowledge(subscribe.request_id, "driver-1", 1, 7, 3).unwrap();
+        source.acknowledge("driver-1", subscribe.request_id, 1, 7, 3).unwrap();
         let cancel = source.unsubscribe(&key(), 2, 7, 3).unwrap();
         let encoded = serde_json::to_vec(&source.desired_subscriptions()).unwrap();
         let desired: Vec<CovDesiredSubscription> = serde_json::from_slice(&encoded).unwrap();
@@ -709,19 +709,19 @@ mod tests {
         let mut r = CovRegistry::default();
         let command = r.subscribe(key(), false, 60, 1, 7, 3).unwrap();
         assert_eq!(
-            r.acknowledge(command.request_id, "driver-2", 2, 7, 3),
+            r.acknowledge("driver-2", command.request_id, 2, 7, 3),
             Err(CovError::DriverMismatch)
         );
-        r.acknowledge(command.request_id, "driver-1", 2, 7, 3).unwrap();
+        r.acknowledge("driver-1", command.request_id, 2, 7, 3).unwrap();
 
         let mut other = key();
         other.driver_instance_id = "driver-2".to_owned();
         let second = r.subscribe(other, false, 60, 3, 7, 9).unwrap();
         assert_eq!(
-            r.acknowledge(second.request_id, "driver-1", 4, 7, 9),
+            r.acknowledge("driver-1", second.request_id, 4, 7, 9),
             Err(CovError::DriverMismatch)
         );
-        r.acknowledge(second.request_id, "driver-2", 4, 7, 9).unwrap();
+        r.acknowledge("driver-2", second.request_id, 4, 7, 9).unwrap();
     }
 
     #[test]
@@ -733,8 +733,8 @@ mod tests {
 
         let first = registry.subscribe(first_key.clone(), true, 60, 0, 7, 3).unwrap();
         let second = registry.subscribe(second_key.clone(), true, 60, 0, 7, 9).unwrap();
-        registry.acknowledge(first.request_id, "driver-1", 1, 7, 3).unwrap();
-        registry.acknowledge(second.request_id, "driver-2", 1, 7, 9).unwrap();
+        registry.acknowledge("driver-1", first.request_id, 1, 7, 3).unwrap();
+        registry.acknowledge("driver-2", second.request_id, 1, 7, 9).unwrap();
 
         assert_eq!(registry.tick("driver-1", 48_001, 7, 3).len(), 1);
         assert_eq!(registry.tick("driver-2", 48_001, 7, 9).len(), 1);
@@ -752,7 +752,7 @@ mod tests {
         let mut registry = CovRegistry::default();
         let subscribe = registry.subscribe(key(), true, 300, 1_000, 7, 3).unwrap();
         registry
-            .acknowledge(subscribe.request_id, "driver-1", 2_000, 7, 3)
+            .acknowledge("driver-1", subscribe.request_id, 2_000, 7, 3)
             .unwrap();
 
         assert_eq!(
@@ -767,7 +767,7 @@ mod tests {
             CovState::PendingRenew
         );
         registry
-            .acknowledge(renewal.request_id, "driver-1", 4_000, 7, 3)
+            .acknowledge("driver-1", renewal.request_id, 4_000, 7, 3)
             .unwrap();
         let active = registry.snapshot(&key()).unwrap();
         assert_eq!(active.state, CovState::Active);
@@ -779,7 +779,7 @@ mod tests {
     fn subscribe_ack_and_renewal() {
         let mut r = CovRegistry::default();
         let c = r.subscribe(key(), true, 600, 1_000, 7, 3).unwrap();
-        r.acknowledge(c.request_id, "driver-1", 2_000, 7, 3).unwrap();
+        r.acknowledge("driver-1", c.request_id, 2_000, 7, 3).unwrap();
         let s = r.snapshot(&key()).unwrap();
         assert_eq!(s.expires_at_ms, Some(602_000));
         assert_eq!(s.renew_at_ms, Some(482_000));
@@ -790,10 +790,10 @@ mod tests {
     fn unsubscribe_waits_for_ack() {
         let mut r = CovRegistry::default();
         let c = r.subscribe(key(), false, 300, 0, 7, 3).unwrap();
-        r.acknowledge(c.request_id, "driver-1", 10, 7, 3).unwrap();
+        r.acknowledge("driver-1", c.request_id, 10, 7, 3).unwrap();
         let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap();
         assert_eq!(r.len(), 1);
-        r.acknowledge(cancel.request_id, "driver-1", 30, 7, 3).unwrap();
+        r.acknowledge("driver-1", cancel.request_id, 30, 7, 3).unwrap();
         assert!(r.is_empty());
     }
     #[test]
@@ -803,14 +803,14 @@ mod tests {
         let cancel = r.unsubscribe(&key(), 1, 7, 3).unwrap();
 
         assert_eq!(
-            r.acknowledge(subscribe.request_id, "driver-1", 2, 7, 3),
+            r.acknowledge("driver-1", subscribe.request_id, 2, 7, 3),
             Err(CovError::OperationSuperseded)
         );
         assert_eq!(
             r.snapshot(&key()).unwrap().state,
             CovState::PendingUnsubscribe
         );
-        r.acknowledge(cancel.request_id, "driver-1", 3, 7, 3).unwrap();
+        r.acknowledge("driver-1", cancel.request_id, 3, 7, 3).unwrap();
         assert!(r.is_empty());
     }
     #[test]
@@ -820,7 +820,7 @@ mod tests {
         let cancel = r.unsubscribe(&key(), 1, 7, 3).unwrap();
 
         assert_eq!(
-            r.fail(subscribe.request_id, "driver-1", "timeout", 7, 3),
+            r.fail("driver-1", subscribe.request_id, "timeout", 7, 3),
             Err(CovError::OperationSuperseded)
         );
         assert_eq!(
@@ -844,7 +844,7 @@ mod tests {
         );
         // A duplicate lifecycle notification must not invalidate the original
         // Station request correlation token.
-        registry.acknowledge(first.request_id, "driver-1", 2, 7, 3).unwrap();
+        registry.acknowledge("driver-1", first.request_id, 2, 7, 3).unwrap();
         assert_eq!(registry.snapshot(&key()).unwrap().state, CovState::Active);
     }
 
@@ -853,7 +853,7 @@ mod tests {
         let mut r = CovRegistry::default();
         let c = r.subscribe(key(), true, 60, 0, 7, 3).unwrap();
         assert_eq!(
-            r.acknowledge(c.request_id, "driver-1", 1, 8, 3),
+            r.acknowledge("driver-1", c.request_id, 1, 8, 3),
             Err(CovError::StaleFence)
         );
         let replay = r.worker_restarted("driver-1", 2, 8, 4).unwrap();
@@ -870,28 +870,28 @@ mod tests {
             Err(CovError::OperationPending)
         );
         assert_eq!(r.len(), 1);
-        r.acknowledge(subscribe.request_id, "driver-1", 2, 7, 3).unwrap();
+        r.acknowledge("driver-1", subscribe.request_id, 2, 7, 3).unwrap();
         assert!(r.unsubscribe(&key(), 3, 7, 3).is_ok());
     }
     #[test]
     fn duplicate_unsubscribe_is_rejected_while_ack_is_pending() {
         let mut r = CovRegistry::default();
         let subscribe = r.subscribe(key(), false, 300, 0, 7, 3).unwrap();
-        r.acknowledge(subscribe.request_id, "driver-1", 1, 7, 3).unwrap();
+        r.acknowledge("driver-1", subscribe.request_id, 1, 7, 3).unwrap();
         let cancel = r.unsubscribe(&key(), 2, 7, 3).unwrap();
         assert_eq!(
             r.unsubscribe(&key(), 3, 7, 3),
             Err(CovError::OperationPending)
         );
         assert_eq!(r.len(), 1);
-        r.acknowledge(cancel.request_id, "driver-1", 4, 7, 3).unwrap();
+        r.acknowledge("driver-1", cancel.request_id, 4, 7, 3).unwrap();
         assert!(r.is_empty());
     }
     #[test]
     fn failed_subscribe_can_be_retried_with_new_request_id() {
         let mut r = CovRegistry::default();
         let first = r.subscribe(key(), true, 120, 0, 7, 3).unwrap();
-        r.fail(first.request_id, "driver-1", "remote_reject", 7, 3).unwrap();
+        r.fail("driver-1", first.request_id, "remote_reject", 7, 3).unwrap();
         let retry = r.retry_failed(&key(), 20, 7, 3).unwrap();
         assert_eq!(retry.operation, CovOperation::Subscribe);
         assert_ne!(retry.request_id, first.request_id);
@@ -904,25 +904,25 @@ mod tests {
     fn failed_unsubscribe_retries_unsubscribe_not_subscribe() {
         let mut r = CovRegistry::default();
         let first = r.subscribe(key(), false, 300, 0, 7, 3).unwrap();
-        r.acknowledge(first.request_id, "driver-1", 10, 7, 3).unwrap();
+        r.acknowledge("driver-1", first.request_id, 10, 7, 3).unwrap();
         let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap();
-        r.fail(cancel.request_id, "driver-1", "timeout", 7, 3).unwrap();
+        r.fail("driver-1", cancel.request_id, "timeout", 7, 3).unwrap();
         let retry = r.retry_failed(&key(), 40, 7, 3).unwrap();
         assert_eq!(retry.operation, CovOperation::Unsubscribe);
         assert_eq!(
             r.snapshot(&key()).unwrap().state,
             CovState::PendingUnsubscribe
         );
-        r.acknowledge(retry.request_id, "driver-1", 50, 7, 3).unwrap();
+        r.acknowledge("driver-1", retry.request_id, 50, 7, 3).unwrap();
         assert!(r.is_empty());
     }
     #[test]
     fn failed_renew_retries_renew() {
         let mut r = CovRegistry::default();
         let first = r.subscribe(key(), true, 100, 0, 7, 3).unwrap();
-        r.acknowledge(first.request_id, "driver-1", 1, 7, 3).unwrap();
+        r.acknowledge("driver-1", first.request_id, 1, 7, 3).unwrap();
         let renew = r.tick("driver-1", 80_001, 7, 3).pop().unwrap();
-        r.fail(renew.request_id, "driver-1", "remote_error", 7, 3).unwrap();
+        r.fail("driver-1", renew.request_id, "remote_error", 7, 3).unwrap();
         let retry = r.retry_failed(&key(), 80_010, 7, 3).unwrap();
         assert_eq!(retry.operation, CovOperation::Renew);
     }
@@ -930,7 +930,7 @@ mod tests {
     fn restart_retries_pending_unsubscribe_without_resubscribing() {
         let mut r = CovRegistry::default();
         let first = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
-        r.acknowledge(first.request_id, "driver-1", 10, 7, 3).unwrap();
+        r.acknowledge("driver-1", first.request_id, 10, 7, 3).unwrap();
         let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap();
         assert_eq!(cancel.operation, CovOperation::Unsubscribe);
 
@@ -949,10 +949,10 @@ mod tests {
         let subscribe = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
         let cancel = r.unsubscribe(&key(), 1, 7, 3).unwrap();
 
-        r.acknowledge(cancel.request_id, "driver-1", 2, 7, 3).unwrap();
+        r.acknowledge("driver-1", cancel.request_id, 2, 7, 3).unwrap();
         assert!(r.is_empty());
         assert_eq!(
-            r.acknowledge(subscribe.request_id, "driver-1", 3, 7, 3),
+            r.acknowledge("driver-1", subscribe.request_id, 3, 7, 3),
             Err(CovError::UnknownRequestId)
         );
         assert!(r.pending.is_empty());
@@ -961,9 +961,9 @@ mod tests {
     fn restart_retries_failed_unsubscribe_without_resubscribing() {
         let mut r = CovRegistry::default();
         let first = r.subscribe(key(), true, 300, 0, 7, 3).unwrap();
-        r.acknowledge(first.request_id, "driver-1", 10, 7, 3).unwrap();
+        r.acknowledge("driver-1", first.request_id, 10, 7, 3).unwrap();
         let cancel = r.unsubscribe(&key(), 20, 7, 3).unwrap();
-        r.fail(cancel.request_id, "driver-1", "timeout", 7, 3).unwrap();
+        r.fail("driver-1", cancel.request_id, "timeout", 7, 3).unwrap();
 
         let replay = r.worker_restarted("driver-1", 30, 8, 4).unwrap();
         assert_eq!(replay.len(), 1);
