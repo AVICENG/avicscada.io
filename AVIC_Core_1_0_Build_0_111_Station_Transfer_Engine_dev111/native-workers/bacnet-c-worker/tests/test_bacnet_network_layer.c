@@ -116,6 +116,7 @@ static void test_direct_network_forwarding_preserves_snet_sadr(void)
     assert(decoded_destination.net == 0u);
     assert(decoded_source.net == 100u);
     assert(decoded_source.len == 1u && decoded_source.adr[0] == 5u);
+    assert(decoded_data.hop_count == 0u);
     assert((uint16_t)(egress.npdu_length - (uint16_t)offset) == sizeof(apdu));
     assert(memcmp(egress.npdu + offset, apdu, sizeof(apdu)) == 0);
 }
@@ -163,7 +164,7 @@ static void test_global_broadcast_fans_out_and_decrements_hop_count(void)
 }
 
 
-static void test_global_broadcast_hop_one_is_local_only(void)
+static void test_global_broadcast_hop_one_is_forwarded_with_zero(void)
 {
     avic_bacnet_network_layer layer;
     capture_t egress;
@@ -187,7 +188,21 @@ static void test_global_broadcast_hop_one_is_local_only(void)
         &layer, 100u, &ingress_source, packet, length)
         == AVIC_BACNET_NETWORK_OK);
     assert(delivered.deliveries == 1u);
-    assert(egress.sends == 0u);
+    assert(egress.sends == 1u);
+    BACNET_ADDRESS decoded_destination, decoded_source;
+    BACNET_NPDU_DATA decoded_data;
+    int offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0);
+    assert(decoded_data.hop_count == 0u);
+
+    length = make_npdu(packet, sizeof(packet),
+        BACNET_BROADCAST_NETWORK, 0xffu, 0u, apdu, sizeof(apdu));
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &ingress_source, packet, length)
+        == AVIC_BACNET_NETWORK_OK);
+    assert(delivered.deliveries == 2u);
+    assert(egress.sends == 1u);
 }
 
 
@@ -244,7 +259,7 @@ static void test_hop_limit_and_duplicate_network_are_rejected(void)
         &layer, 200u, capture_send, &egress) == AVIC_BACNET_NETWORK_OK);
     assert(avic_bacnet_network_layer_add_route(
         &layer, 400u, 200u, &next_hop) == AVIC_BACNET_NETWORK_OK);
-    uint16_t length = make_npdu(packet, sizeof(packet), 400u, 2u, 1u,
+    uint16_t length = make_npdu(packet, sizeof(packet), 400u, 2u, 0u,
         apdu, sizeof(apdu));
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &ingress_source, packet, length)
@@ -315,8 +330,18 @@ static void test_i_am_router_learns_route_and_forwards_via_next_hop(void)
         400u, 12u, 1u, apdu, sizeof(apdu));
     assert(avic_bacnet_network_layer_receive(
         &layer, 100u, &ingress_source, request, one_hop_length)
+        == AVIC_BACNET_NETWORK_OK);
+    assert(egress.sends == 2u);
+    offset = bacnet_npdu_decode(egress.npdu, egress.npdu_length,
+        &decoded_destination, &decoded_source, &decoded_data);
+    assert(offset > 0 && decoded_data.hop_count == 0u);
+
+    uint16_t exhausted_length = make_npdu(request, sizeof(request),
+        400u, 12u, 0u, apdu, sizeof(apdu));
+    assert(avic_bacnet_network_layer_receive(
+        &layer, 100u, &ingress_source, request, exhausted_length)
         == AVIC_BACNET_NETWORK_HOP_LIMIT);
-    assert(egress.sends == 1u);
+    assert(egress.sends == 2u);
     assert(avic_bacnet_network_layer_set_port_enabled(
         &layer, 200u, 0u) == AVIC_BACNET_NETWORK_OK);
     assert(layer.route_count == 0u);
@@ -741,8 +766,7 @@ int main(void)
 {
     test_direct_network_forwarding_preserves_snet_sadr();
     test_global_broadcast_fans_out_and_decrements_hop_count();
-    test_global_broadcast_hop_one_is_local_only();
-    test_global_broadcast_hop_one_is_local_only();
+    test_global_broadcast_hop_one_is_forwarded_with_zero();
     test_local_apdu_is_delivered_with_ingress_network();
     test_hop_limit_and_duplicate_network_are_rejected();
     test_i_am_router_learns_route_and_forwards_via_next_hop();
