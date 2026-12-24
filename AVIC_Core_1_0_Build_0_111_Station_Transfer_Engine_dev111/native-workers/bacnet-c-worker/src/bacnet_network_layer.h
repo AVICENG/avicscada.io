@@ -36,12 +36,22 @@ typedef struct avic_bacnet_network_layer_port {
     unsigned enabled;
 } avic_bacnet_network_layer_port;
 
+typedef enum avic_bacnet_router_status {
+    AVIC_BACNET_ROUTER_AVAILABLE = 0,
+    AVIC_BACNET_ROUTER_UNAVAILABLE = 1,
+    AVIC_BACNET_ROUTER_BUSY = 2,
+    AVIC_BACNET_ROUTER_NOT_CONNECTED = 3,
+    AVIC_BACNET_ROUTER_UNKNOWN = 4
+} avic_bacnet_router_status;
+
 typedef struct avic_bacnet_network_route {
     uint16_t destination_network;
     uint16_t egress_network;
     BACNET_ADDRESS next_hop;
     unsigned enabled;
     uint64_t last_update_ms;
+    uint64_t busy_until_ms;
+    avic_bacnet_router_status router_status;
 } avic_bacnet_network_route;
 
 typedef struct avic_bacnet_network_discovery {
