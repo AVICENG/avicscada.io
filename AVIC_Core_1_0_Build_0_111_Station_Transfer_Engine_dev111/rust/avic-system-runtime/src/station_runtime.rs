@@ -3165,6 +3165,11 @@ impl StationRuntime {
         Ok(recovered)
     }
 
+    /// Monotonic receive time of the latest live sample, if one was accepted.
+    pub(crate) fn point_receive_monotonic_ns(&self, point_id: &str) -> Option<u64> {
+        self.point_receive_monotonic_ns.get(point_id).copied()
+    }
+
     pub fn point_snapshot(&self, point_id: &str) -> Option<PointValue> {
         self.points.get(point_id).cloned()
     }
