@@ -2388,6 +2388,7 @@ static void test_station_broadcast_sends_on_every_enabled_port(void)
     memset(&ip, 0, sizeof(ip));
     memset(&mstp, 0, sizeof(mstp));
     memset(&broadcast, 0, sizeof(broadcast));
+    broadcast.net = BACNET_BROADCAST_NETWORK;
     npdu_encode_npdu_data(&data, true, MESSAGE_PRIORITY_NORMAL);
     avic_bacnet_network_layer_init(&layer, NULL, NULL);
     assert(avic_bacnet_network_layer_add_port(
