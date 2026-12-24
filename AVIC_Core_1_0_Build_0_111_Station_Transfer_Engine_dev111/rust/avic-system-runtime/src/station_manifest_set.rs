@@ -484,6 +484,7 @@ mod tests {
             point_ids: points.iter().map(|point| (*point).to_owned()).collect(),
             point_bindings: Value::Null,
             fbd_input_bindings: Vec::<FbdInputBinding>::new(),
+            bacnet_port_dispatches: Vec::new(),
             serial_config: None,
         }
     }
