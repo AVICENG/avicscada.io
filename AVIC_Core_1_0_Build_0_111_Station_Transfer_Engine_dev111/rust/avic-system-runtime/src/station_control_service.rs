@@ -988,7 +988,7 @@ fn cache_completed_bacnet_server_rpc(
     }
 }
 
-pub(crate) trait BacnetServerRpcDispatcher: Send {
+pub trait BacnetServerRpcDispatcher: Send {
     /// Periodic Station-owner maintenance for DCC expiry and related DeviceHandler timers.
     fn tick(&mut self, _runtime: &mut StationRuntime) {}
 
