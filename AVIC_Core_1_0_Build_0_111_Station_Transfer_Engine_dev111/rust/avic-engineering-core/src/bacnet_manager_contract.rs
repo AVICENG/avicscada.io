@@ -388,7 +388,7 @@ pub fn worker_ipc_kind_for_operation(operation: BacnetManagerOperation) -> Optio
         // These Niagara jobs have validated Rust contracts but are deliberately
         // not exposed as Worker IPC until their C transport implementation and
         // end-to-end response correlation are present.
-        BacnetDiscoveryJob::ChangeDeviceIds => None,
+        BacnetDiscoveryJob::ChangeDeviceIds => Some("change_device_ids"),
         BacnetDiscoveryJob::TimeSynchronize => Some("time_synchronize"),
         BacnetDiscoveryJob::WhoHas => Some("who_has"),
         BacnetDiscoveryJob::PointLearn => Some("enumerate_point_objects"),
