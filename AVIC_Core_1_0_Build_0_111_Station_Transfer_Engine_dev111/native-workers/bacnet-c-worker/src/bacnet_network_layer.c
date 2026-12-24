@@ -288,6 +288,77 @@ static avic_bacnet_network_result reply_init_routing_table_ack(
         ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
 }
 
+avic_bacnet_network_result avic_bacnet_network_layer_announce_port(
+    avic_bacnet_network_layer *layer,
+    uint16_t network_number)
+{
+    uint8_t router_message[AVIC_BACNET_NETWORK_LAYER_MAX_PDU];
+    uint8_t number_message[16];
+    BACNET_ADDRESS broadcast;
+    BACNET_NPDU_DATA network_data;
+    avic_bacnet_network_layer_port *port;
+    uint16_t announced[AVIC_BACNET_NETWORK_LAYER_MAX_PORTS +
+        AVIC_BACNET_NETWORK_LAYER_MAX_ROUTES];
+    size_t announced_count = 0u;
+    int header_length;
+
+    if (layer == NULL || network_number == 0u)
+        return AVIC_BACNET_NETWORK_INVALID_ARGUMENT;
+    port = find_port(layer, network_number);
+    if (port == NULL || port->enabled == 0u)
+        return AVIC_BACNET_NETWORK_NO_ROUTE;
+    memset(&broadcast, 0, sizeof(broadcast));
+
+    for (size_t i = 0u; i < layer->port_count; ++i) {
+        const avic_bacnet_network_layer_port *candidate = &layer->ports[i];
+        if (candidate->enabled == 0u) continue;
+        announced[announced_count++] = candidate->network_number;
+    }
+    for (size_t i = 0u; i < layer->route_count; ++i) {
+        const avic_bacnet_network_route *route = &layer->routes[i];
+        int duplicate = 0;
+        if (route->enabled == 0u ||
+            find_port(layer, route->egress_network) == NULL)
+            continue;
+        for (size_t j = 0u; j < announced_count; ++j)
+            if (announced[j] == route->destination_network) duplicate = 1;
+        if (!duplicate) announced[announced_count++] = route->destination_network;
+    }
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_I_AM_ROUTER_TO_NETWORK, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(
+        router_message, NULL, NULL, &network_data);
+    if (header_length <= 0 ||
+        (size_t)header_length + announced_count * 2u >
+            sizeof(router_message))
+        return AVIC_BACNET_NETWORK_CAPACITY;
+    size_t cursor = (size_t)header_length;
+    for (size_t i = 0u; i < announced_count; ++i) {
+        router_message[cursor++] = (uint8_t)(announced[i] >> 8);
+        router_message[cursor++] = (uint8_t)announced[i];
+    }
+    if (!port->send(port->context, &broadcast, router_message,
+            (uint16_t)cursor))
+        return AVIC_BACNET_NETWORK_DELIVERY_FAILED;
+
+    npdu_encode_npdu_network(&network_data,
+        NETWORK_MESSAGE_NETWORK_NUMBER_IS, false,
+        MESSAGE_PRIORITY_NORMAL);
+    header_length = npdu_encode_pdu(
+        number_message, NULL, NULL, &network_data);
+    if (header_length <= 0 ||
+        (size_t)header_length + 3u > sizeof(number_message))
+        return AVIC_BACNET_NETWORK_MALFORMED_NPDU;
+    number_message[header_length] = (uint8_t)(network_number >> 8);
+    number_message[header_length + 1u] = (uint8_t)network_number;
+    number_message[header_length + 2u] = NETWORK_NUMBER_CONFIGURED;
+    return port->send(port->context, &broadcast, number_message,
+        (uint16_t)(header_length + 3u))
+        ? AVIC_BACNET_NETWORK_OK : AVIC_BACNET_NETWORK_DELIVERY_FAILED;
+}
+
 static avic_bacnet_network_result reply_network_number_is(
     avic_bacnet_network_layer *layer,
     uint16_t ingress_network,
