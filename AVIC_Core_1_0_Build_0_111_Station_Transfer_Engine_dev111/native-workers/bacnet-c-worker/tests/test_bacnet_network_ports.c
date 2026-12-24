@@ -99,6 +99,16 @@ static void test_runtime_gate_accepts_one_ip_plus_multiple_mstp_links(void)
         AVIC_BACNET_PORT_MSTP, (intptr_t)198, 1u) == AVIC_BACNET_PORTS_OK);
     assert(avic_bacnet_network_ports_add(&ports, "mstp/floor-2", 201,
         AVIC_BACNET_PORT_MSTP, (intptr_t)199, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/floor-3", 202,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)200, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/floor-4", 203,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)201, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/floor-5", 204,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)202, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(avic_bacnet_network_ports_add(&ports, "mstp/floor-6", 205,
+        AVIC_BACNET_PORT_MSTP, (intptr_t)203, 1u) == AVIC_BACNET_PORTS_OK);
+    assert(ports.count == 7u);
+    assert(avic_bacnet_network_ports_enabled_count(&ports) == 7u);
     assert(avic_bacnet_network_ports_validate_ip_runtime(&ports) ==
         AVIC_BACNET_PORTS_OK);
 
