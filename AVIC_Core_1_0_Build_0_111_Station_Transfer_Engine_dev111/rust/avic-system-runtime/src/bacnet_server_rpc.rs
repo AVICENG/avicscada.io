@@ -191,6 +191,17 @@ impl Drop for BacnetServerRpcRequest {
 }
 
 impl BacnetServerRpcRequest {
+    /// Stable peer identity for audit and subscription correlation.
+    /// MS/TP has no UDP port, so keep its canonical network/MAC key intact.
+    pub fn peer_id(&self) -> String {
+        match self.transport {
+            BacnetServerRpcTransport::BacnetIp => {
+                format!("{}:{}", self.source, self.source_port)
+            }
+            BacnetServerRpcTransport::BacnetMstp => self.source.clone(),
+        }
+    }
+
     pub fn validate(&self) -> Result<(), BacnetServerRpcError> {
         if self.schema_version != BACNET_SERVER_RPC_SCHEMA_VERSION {
             return Err(BacnetServerRpcError::UnsupportedSchema);
