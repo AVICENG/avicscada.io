@@ -5596,6 +5596,80 @@ mod tests {
         assert_eq!(replay.transaction_id, committed.transaction_id);
         assert_eq!(store.load_bacnet_server_write_audit("s").unwrap().len(), 1);
 
+        // A WPM batch is one atomic projection transaction with one durable
+        // audit record per ordered item, including repeated writes to one object.
+        let mut wpm_candidate = store
+            .load_bacnet_server_projection("s")
+            .unwrap()
+            .expect("committed BACnet Server projection");
+        let target = wpm_candidate.export_table.get_mut(object).unwrap();
+        let mut wpm_events = Vec::new();
+        for (priority, value) in [
+            (9, BacnetServerValue::Real(23.0)),
+            (10, BacnetServerValue::Real(24.0)),
+        ] {
+            let previous_value = target.present_value.clone();
+            let outcome = target
+                .write_present_value(value.clone(), BacnetPriority(priority))
+                .unwrap();
+            let mut item = event.clone();
+            item.priority = BacnetPriority(priority);
+            item.previous_value = previous_value;
+            item.requested_value = value;
+            item.resulting_value = outcome.present_value;
+            item.resulting_revision = outcome.value_revision;
+            wpm_events.push(item);
+        }
+        let wpm_commit = store
+            .commit_bacnet_server_write(
+                "rpc-wpm-0001",
+                2,
+                "s",
+                "engineer",
+                7,
+                "192.0.2.1:47808",
+                &wpm_candidate,
+                &wpm_events,
+            )
+            .unwrap();
+        assert_eq!(store.load_bacnet_server_write_audit("s").unwrap().len(), 3);
+        let wpm_audit = store.load_bacnet_server_write_audit("s").unwrap();
+        assert_eq!(wpm_audit[1].request_id, "rpc-wpm-0001");
+        assert_eq!(wpm_audit[2].request_id, "rpc-wpm-0001-01");
+        let wpm_replay = store
+            .lookup_bacnet_server_write_replay(
+                "rpc-wpm-0001",
+                "s",
+                2,
+                "engineer",
+                "192.0.2.1:47808",
+                &wpm_events[0].point_id,
+                wpm_events[0].object,
+                wpm_events[0].property_id,
+                wpm_events[0].priority.0,
+                &wpm_events[0].requested_value,
+            )
+            .unwrap()
+            .expect("WPM first item must be replayable");
+        assert_eq!(
+            wpm_replay.1.resulting_value,
+            BacnetServerValue::Real(23.0)
+        );
+        let wpm_commit_replay = store
+            .commit_bacnet_server_write(
+                "rpc-wpm-0001",
+                2,
+                "s",
+                "engineer",
+                7,
+                "192.0.2.1:47808",
+                &wpm_candidate,
+                &wpm_events,
+            )
+            .unwrap();
+        assert_eq!(wpm_commit_replay.transaction_id, wpm_commit.transaction_id);
+        assert_eq!(store.load_bacnet_server_write_audit("s").unwrap().len(), 3);
+
         let mut tampered = candidate.clone();
         tampered.object_name = "Unrelated mutation".into();
         assert!(store
